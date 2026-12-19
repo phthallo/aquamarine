@@ -30,6 +30,7 @@ pub mod onboarding;
 pub mod people;
 pub mod providers;
 mod references;
+pub(crate) mod reviewer;
 pub mod runs;
 pub mod servers;
 pub mod settings;

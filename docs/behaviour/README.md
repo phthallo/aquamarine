@@ -405,6 +405,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/proposed-actions | drafted |
 | ai/change-marks | drafted |
 | ai/agents-screen | drafted |
+| ai/reviewer | drafted |
 | ai/drafts | drafted |
 | ai/context-now | drafted |
 | ai/models-and-servers | drafted |

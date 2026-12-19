@@ -6426,6 +6426,7 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
         .execute(&mut *conn)
         .await?;
     let followed = async {
+        super::ai::reviewer::review(&mut *conn, run).await?;
         count_and_notify(&mut *conn, run).await?;
         sessions::after(&mut *conn, run).await
     };
@@ -6540,10 +6541,11 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     let row = sqlx::query(&format!(
         "SELECT ended.status, ended.error, w.id, w.account_id, w.user_id, w.name, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = ended.id \
-          AND a.status = 'proposed' AND NOT {}) AS waiting \
+          AND a.status = 'proposed' AND NOT {} AND NOT {}) AS waiting \
          FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
          AND NOT ended.context ?| array['replay', 'retrying']",
-        agent::auto_apply_sql()
+        agent::auto_apply_sql(),
+        super::ai::reviewer::HELD_SQL
     ))
     .bind(run)
     .fetch_optional(&mut *conn)

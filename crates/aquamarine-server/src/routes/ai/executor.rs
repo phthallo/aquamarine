@@ -1493,6 +1493,10 @@ async fn revert(
         Some("page") => {
             save_page(conn, account, changes, None, Some(&id), &Params(attrs)).await?;
         }
+        // The Reviewer's hold: the set waits in Needs you again.
+        Some(super::reviewer::RELEASE) => {
+            super::reviewer::release(conn, account, &id).await?;
+        }
         // A notification already seen can't be unseen; undo takes it out of
         // the list.
         Some("destroy_notification") => {

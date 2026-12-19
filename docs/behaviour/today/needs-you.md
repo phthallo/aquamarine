@@ -40,6 +40,8 @@ Cards come in this order, then the groups:
 6. **"Tasks from your journal"**: tasks the journal sweep found that were never made into tasks. Each row shows the title (the quoted sentence is its tooltip), "Add" and a dismiss button labelled "Dismiss <title>".
 7. **"Entries to file"**: entries held unfiled while filing is set to Suggest. Each row reads "<block title> in <place>", with "Add" and a dismiss button.
 
+Among the proposed changes (1), sets from the member's agents are grouped by agent under the agent's name, three sets and then "+N more". When the [Reviewer](../ai/reviewer.md) held sets back from an agent, the group ends with "Reviewer held back N" and "Show" or "Hide". Held sets are left out of the count and the notification. A held card says why and has "Restore". A card that shows another agent's merged set has "Restore" too, which separates the two. A Suggest-tier agent's sets show only as change marks.
+
 A group shows 3 rows, then a link "<n> more" that shows the rest. With two or more rows waiting, its heading has "Add all" and "Dismiss all", which act on every waiting row, one after the other. A row once added or filed stays in its place as a quiet line, "Added “<title>”" or "Filed “<title>” in <place>", with "Undo", which deletes the task or takes the entry back out of the place it was filed.
 
 With nothing waiting the tab shows "Nothing needs you".

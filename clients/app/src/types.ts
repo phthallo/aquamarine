@@ -864,6 +864,12 @@ export interface AiAction {
   // A device run's change made from a note or record its device sent: that
   // one's updated_at as it was read. Accepting it after it changed is refused.
   read_updated_at?: string;
+  // The agent whose workflow's run made it; its tier is null until set.
+  agent?: { id: string; name: string; tier: "off" | "suggest" | "ask" | "auto" | null };
+  // What the Reviewer found about its set (routes/ai/reviewer.rs). `held`:
+  // kept out of Needs you until shown; `receipt_id`: the hold, whose Undo
+  // puts the set back; `merged_into`: the run whose card shows it.
+  review?: { kind: "duplicate" | "stale" | "merged"; reason: string; held: boolean; merged_into: string | null; receipt_id: string | null };
 }
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";

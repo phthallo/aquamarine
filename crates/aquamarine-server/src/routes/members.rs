@@ -691,12 +691,19 @@ struct AgentPatch {
     name: Option<String>,
     instructions: params::Patch<String>,
     provider_id: params::Patch<String>,
+    /// The standing agent (`community/agents/`) it is installed from. Only
+    /// on create.
+    slug: Option<String>,
 }
+
+const AGENT_SLUG_LIMIT: usize = 40;
 
 /// `POST /settings/agents`: a member with AI on adds an agent to the
 /// workspace. It gets a memory note in "System/Agents" when notes are not
 /// end-to-end encrypted, and a workflow that runs, as "Ask me first", when
-/// a task is assigned to it. Answers the member list.
+/// a task is assigned to it. A standing agent (`slug`) gets no workflow:
+/// its pack brings its own, and a member has at most one of each. Answers
+/// the member list.
 async fn create_agent(
     ctx: Ctx<MembersController>,
     State(state): State<AppState>,
@@ -729,6 +736,29 @@ async fn create_agent(
             "A workspace can have at most {MAX_AGENTS} agents. Remove one first."
         ));
     }
+    let slug = sent
+        .slug
+        .map(|s| params::strip(&s).to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(slug) = &slug {
+        if !agent_slug_ok(slug) {
+            errors.push(
+                "Slug must be lowercase letters, digits and dashes, starting with a letter"
+                    .to_string(),
+            );
+        } else if sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE account_id = $1 AND owner_id = $2 \
+             AND agent_slug = $3)",
+        )
+        .bind(account)
+        .bind(ctx.user.id)
+        .bind(slug)
+        .fetch_one(&mut *tx)
+        .await?
+        {
+            errors.push("You already have this agent".to_string());
+        }
+    }
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
@@ -736,8 +766,9 @@ async fn create_agent(
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO users (id, identity_id, name, timezone, created_at, updated_at, ai_enabled, \
-         is_agent, owner_id, account_id, ai_provider_id, ai_instructions) \
-         SELECT $1, NULL, $2, timezone, $3, $3, true, true, id, $4, $5, $6 FROM users WHERE id = $7",
+         is_agent, owner_id, account_id, ai_provider_id, ai_instructions, agent_slug) \
+         SELECT $1, NULL, $2, timezone, $3, $3, true, true, id, $4, $5, $6, $8 FROM users \
+         WHERE id = $7",
     )
     .bind(id)
     .bind(&name)
@@ -746,6 +777,7 @@ async fn create_agent(
     .bind(provider)
     .bind(&instructions)
     .bind(ctx.user.id)
+    .bind(&slug)
     .execute(&mut *tx)
     .await?;
     let mut changes = Changes::new(account);
@@ -756,7 +788,9 @@ async fn create_agent(
             .execute(&mut *tx)
             .await?;
     }
-    super::workflows::add_for_agent(&mut tx, account, ctx.user.id, ctx.zone, id, &name).await?;
+    if slug.is_none() {
+        super::workflows::add_for_agent(&mut tx, account, ctx.user.id, ctx.zone, id, &name).await?;
+    }
     let events = changes.save(&mut tx).await?;
     let out = payload(&mut tx, &ctx, &state.files).await?;
     tx.commit().await?;
@@ -927,6 +961,15 @@ pub(crate) async fn owns_agent(
 /// What is wrong with `name` for an agent of `account`: blank, too long,
 /// unfit for a note's title, or a name a member or another agent already
 /// answers to, in full or by first name, as "@name" reads them.
+/// A standing agent's slug, as `community/agents/index.json` names it.
+fn agent_slug_ok(slug: &str) -> bool {
+    slug.len() <= AGENT_SLUG_LIMIT
+        && slug.starts_with(|c: char| c.is_ascii_lowercase())
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 async fn agent_name_problem(
     conn: &mut PgConnection,
     account: Uuid,

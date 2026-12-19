@@ -106,6 +106,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [agents screen](behaviour/ai/agents-screen.md).
 - **Proof:** `agents.test.tsx`; contract cases `agents/tiers`, `notifications/interruption-budget-quiets-the-rest`; `node script/drive.mjs go agents screenshot /tmp/x.png`
 
+### Reviewer
+- **Reach:** Today, the Needs you tab: "Reviewer held back N" and Show at the end of an agent's group; Settings, Models and tools, Agents.
+- **Route:** `go today`
+- **Behaviour:** [reviewer](behaviour/ai/reviewer.md).
+- **Proof:** `needs_you.test.tsx`; contract case `reviewer/holds-repeated-and-stale-sets`; `node script/drive.mjs seed --agents-night`, then `go today click 'Needs you 4' click Show screenshot /tmp/x.png`
+
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip, search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`

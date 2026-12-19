@@ -15,7 +15,7 @@ import { attempt } from "../notify";
 import { kindSummary, summaryText, type Verb } from "../ai_session";
 import { noteTitle } from "../format";
 import { isTyping } from "../keys";
-import { dropPaused, dropRemoteQuestion, openQuestions, pausedWorkflows, proposalSets, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf, type PausedWorkflow } from "../needs";
+import { agentGroups, dropPaused, dropRemoteQuestion, heldSets, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf, type AgentGroup, type PausedWorkflow } from "../needs";
 import { Button } from "~/ui/button";
 import { ChangeSet } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
@@ -37,6 +37,8 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const host = () => (store(), hostFor(props.store));
   const today = () => (store(), todayOf(props.store));
   const sets = createMemo(() => (store(), proposalSets(props.store)));
+  const held = createMemo(() => (store(), heldSets(props.store)));
+  const groups = createMemo(() => agentGroups(sets(), held()));
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
   const paused = () => (store(), pausedWorkflows(props.store));
@@ -50,7 +52,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const found = () => chat().found;
   const toFile = () => chat().toFile;
   const PeopleProposals = lazy(() => (hostFor(props.store) as ExtensionHost).peopleProposalView());
-  const empty = () => !sets().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length;
+  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length;
 
   let list!: HTMLDivElement;
   const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
@@ -81,7 +83,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   return (
     <div class="needs" ref={list}>
       <Show when={!empty()} fallback={<EmptyState title="Nothing needs you" />}>
-        <For each={sets()}>{(set) => <ProposalCard store={props.store} nav={props.nav} actions={set} />}</For>
+        <For each={groups()}>{(group) => <AgentSets store={props.store} nav={props.nav} group={group} />}</For>
         <For each={asked()}>{(run) => (
           <Asked title={run.question!.text} from="AI" options={run.question!.options}
             answer={(text) => props.store.ai.ask(text, {} as AiContext, props.store.ai.threads.find((t) => t.runs.includes(run))?.id)}
@@ -118,10 +120,62 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   );
 }
 
-// One run's proposed changes, decided together.
-function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
+// One agent's sets under its name, three until asked for the rest, then
+// the sets the Reviewer held back, behind Show. Sets of no agent stand
+// alone, as before.
+function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup }) {
+  const [all, setAll] = createSignal(false);
+  const [showHeld, setShowHeld] = createSignal(false);
+  const more = () => (all() ? 0 : Math.max(0, props.group.sets.length - SHOWN));
+  const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets);
+  const card = (set: AiAction[], held = false) => <ProposalCard store={props.store} nav={props.nav} actions={set} held={held} />;
+  return (
+    <Show when={props.group.agent} fallback={<For each={props.group.sets}>{(set) => card(set)}</For>}>{(agent) => (
+      <section class="needs-group" aria-label={agent().name}>
+        <h2 class="needs-agent"><span class="needs-dot" aria-hidden="true" />{agent().name}</h2>
+        <For each={shown()}>{(set) => card(set)}</For>
+        <Show when={more() || props.group.held.length}>
+          <p class="needs-foot">
+            <Show when={more()}>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setAll(true)}>+{more()} more</Button>
+            </Show>
+            <Show when={props.group.held.length}>
+              <span class="needs-held">
+                Reviewer held back {props.group.held.length}
+                <Button variant="link" size="sm" class="h-auto p-0" aria-expanded={showHeld()} onClick={() => setShowHeld(!showHeld())}>{showHeld() ? "Hide" : "Show"}</Button>
+              </span>
+            </Show>
+          </p>
+        </Show>
+        <Show when={showHeld()}><For each={props.group.held}>{(set) => card(set, true)}</For></Show>
+      </section>
+    )}</Show>
+  );
+}
+
+// The Reviewer's line on a card: why it held the set back, why it put
+// another agent's changes in it, or, when it may not hold, what it found.
+function reviewLine(actions: AiAction[], held: boolean): string | null {
+  const own = actions[0]?.review;
+  if (held) return own?.reason ?? null;
+  const merged = actions.find((a) => a.review?.held && a.review.kind === "merged");
+  if (merged?.review) return `With ${merged.agent?.name ?? "another agent"}'s changes: ${merged.review.reason}`;
+  return own && !own.held ? `Reviewer: ${own.reason}` : null;
+}
+
+// One run's proposed changes, decided together. `held`: the Reviewer held
+// it back, so it says why and can be put back in Needs you.
+function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; held?: boolean }) {
   const store = useStore(props.store);
   const [why, setWhy] = createSignal(false);
+  const review = () => reviewLine(props.actions, !!props.held);
+  const [returning, setReturning] = createSignal(false);
+  // The held set, or the set merged into this card, which Restore separates.
+  const held = () => props.actions.filter((a) => a.review?.held && a.review.receipt_id);
+  const back = async () => {
+    setReturning(true);
+    try { await attempt(() => putBack(props.store, held())); } finally { setReturning(false); }
+  };
   const actions = () => (store(), props.actions.map((a) => props.store.ai.latest(a)));
   const first = () => props.actions[0];
   const from = () => first().workflow_name ?? first().client ?? "AI";
@@ -142,6 +196,14 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
       <Show when={why()}>
         <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
       </Show>
+      <Show when={review()}>{(line) => (
+        <p class="needs-review">
+          <span>{line()}</span>
+          <Show when={held().length}>
+            <Button variant="link" size="sm" class="h-auto p-0" disabled={returning()} onClick={back}>Restore</Button>
+          </Show>
+        </p>
+      )}</Show>
       <ChangeSet label={kindSummary(actions())} actions={actions()} busy={busy()} decide={decide}
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}

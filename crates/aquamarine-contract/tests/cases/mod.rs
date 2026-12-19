@@ -26,6 +26,7 @@ mod presence;
 mod projects;
 mod published;
 mod reports;
+mod reviewer;
 mod routines;
 mod runner;
 mod runs_on_auto;
@@ -74,6 +75,7 @@ pub fn all() -> Vec<Case> {
         extensions::CASES,
         settings::CASES,
         agents::CASES,
+        reviewer::CASES,
         integrations::CASES,
         signin::CASES,
         site::CASES,

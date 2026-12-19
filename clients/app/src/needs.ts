@@ -8,13 +8,64 @@ import { hostFor } from "./extensions/hosts";
 import { dayOf } from "./zone";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
+// A Suggest agent's show only where they apply, as change marks. Sets the
+// Reviewer held back are left out (`heldSets`), except a merged one, which
+// joins the set it was merged into.
 export function proposalSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
   for (const action of store.ai.proposals) {
+    if (action.agent?.tier === "suggest") continue;
+    const into = mergedInto(action);
+    if (action.review?.held && !into) continue;
+    const key = into ?? action.run_id ?? action.id;
+    sets.set(key, [...(sets.get(key) ?? []), action]);
+  }
+  return [...sets.values()];
+}
+
+// The run whose card shows this held change; null when its set stands alone.
+function mergedInto(action: AiAction): string | null {
+  return action.review?.held && action.review.kind === "merged" ? action.review.merged_into : null;
+}
+
+// Sets the Reviewer held back, one per run, shown when the member asks.
+export function heldSets(store: Store): AiAction[][] {
+  const sets = new Map<string, AiAction[]>();
+  for (const action of store.ai.proposals) {
+    if (!action.review?.held || mergedInto(action) || action.agent?.tier === "suggest") continue;
     const key = action.run_id ?? action.id;
     sets.set(key, [...(sets.get(key) ?? []), action]);
   }
   return [...sets.values()];
+}
+
+// Sets grouped by the agent that proposed them, in the order each agent
+// first shows; sets of no agent (the AI, MCP clients, plain workflows)
+// come first, under no heading. Each group carries the sets the Reviewer
+// held back from it.
+export interface AgentGroup { agent: { id: string; name: string } | null; sets: AiAction[][]; held: AiAction[][] }
+export function agentGroups(sets: AiAction[][], held: AiAction[][]): AgentGroup[] {
+  const groups = new Map<string, AgentGroup>();
+  const none: AgentGroup = { agent: null, sets: [], held: [] };
+  const of = (set: AiAction[]) => {
+    const agent = set[0]?.agent;
+    if (!agent) return none;
+    let group = groups.get(agent.id);
+    if (!group) groups.set(agent.id, (group = { agent: { id: agent.id, name: agent.name }, sets: [], held: [] }));
+    return group;
+  };
+  for (const set of sets) of(set).sets.push(set);
+  for (const set of held) of(set).held.push(set);
+  return [...(none.sets.length ? [none] : []), ...groups.values()];
+}
+
+// Undoes the Reviewer's hold on a set, which then waits in Needs you again.
+export async function putBack(store: Store, set: AiAction[]) {
+  const receipt = set[0]?.review?.receipt_id;
+  if (!receipt) return;
+  await store.api.undoAiAction(receipt);
+  for (const { review: _, ...action } of set) store.ai.actions.set(action.id, action);
+  store.changed();
 }
 
 // Questions the AI asked in a thread on this device that nobody answered.

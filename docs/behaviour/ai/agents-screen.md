@@ -6,7 +6,7 @@ The Agents screen lists the agents the member made, each with a tier that says h
 
 The list holds the member's own agents only: agent users the member made, in name order. A workspace can have at most 10 agents. Agents belong to one member, so no other member sees them.
 
-It lives at the route `agents`. The sidebar shows it in the More group after Workflows, and the command palette has an entry for it. A narrow window and a phone show the same screen in a stacked layout. The screen needs a full session: API tokens are refused. Counts and token sums come from the server and hold no record text, so the screen works the same in an encrypted workspace and with AI off.
+It lives at the route `agents`. The sidebar shows it in the More group after Workflows, and the command palette has an entry for it. Settings > Models and tools has an "Agents" row that opens it. A narrow window and a phone show the same screen in a stacked layout. The screen needs a full session: API tokens are refused. Counts and token sums come from the server and hold no record text, so the screen works the same in an encrypted workspace and with AI off.
 
 ## The simple case
 
@@ -176,6 +176,7 @@ The member is left with the list as it was, or with the new tier shown and the n
 - A workspace with more than 8 agents groups them, so with 9 or 10 agents the headings show. Agents with no standing-agent kind go under "Other", last.
 - A quiet week shows "Nothing this week" and "No tokens". The weekly report leaves such an agent out.
 - The kept percentage ignores waiting changes. An agent with 3 changes saved and 1 waiting shows 100% kept.
+- The [Reviewer](reviewer.md) is listed like any agent. Each set it holds back counts as one change it saved, and each "Restore" counts as undone. Sets it holds back from other agents still count in their "waiting".
 - If the report job does not run between 18:00 and midnight on Sunday in the workspace's time zone, no report is written for that week.
 - The budget field accepts 0, which makes every `workflow_review` notification quiet.
 - An empty list shows "No agents yet" and a link, "Add one in Workspace settings", which opens Workspace settings where agents are added.

@@ -34,6 +34,9 @@ pub(crate) const FOCUS_EXTEND_DUE: &str = "FocusExtendDueJob";
 pub(crate) const HELD_DUE: &str = "AgentPendingJob";
 /// Not from Rails: writes the agents' weekly report on Sunday evening.
 pub(crate) const AGENTS_WEEKLY: &str = "AgentsWeeklyJob";
+/// Not from Rails: asks the Reviewer's model whether two overlapping
+/// change sets should be decided together.
+pub(crate) const REVIEW_OVERLAP: &str = "ReviewOverlapJob";
 /// Not from Rails: the server stats page's daily counts.
 pub(crate) const INSTANCE_STATS: &str = "InstanceStatsJob";
 /// `deliver_later` of each mailer method.
@@ -78,6 +81,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         FOCUS_EXTEND_DUE => routes::focus::extend_due(pool).await,
         HELD_DUE => ai::etiquette::save_held(pool).await,
         AGENTS_WEEKLY => routes::agent_report::write_due(pool).await,
+        REVIEW_OVERLAP => ai::reviewer::merge_overlap(pool, &args).await,
         INSTANCE_STATS => crate::instance_stats::nightly(pool).await,
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             mailer::deliver(pool, kind, &args).await

@@ -11,12 +11,14 @@ import type { Nav } from "../src/screens/shell";
 const task = (id: string, title: string, run_id?: string) => ({ id, run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
 const question = { kind: "question", id: "r9", at: "2026-11-03T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home", "Work"] }, conversation_id: "c9" };
 
-async function open(more: object[] = [], options: Record<string, unknown> = { needs: [question] }) {
+type Fetch = typeof fetch;
+
+async function open(more: object[] = [], options: Record<string, unknown> = { needs: [question] }, wrap: (fetch: Fetch) => Fetch = (f) => f) {
   const server = fakeServer(options);
   server.me.user.ai_enabled = true;
   // Two changes from one run, and one an MCP client proposed alone.
   const ai = fakeAi(server, [task("a1", "Call the bank", "r1"), task("a2", "Pay rent", "r1"), task("a3", "Water the plants"), ...more], { saved: true });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: wrap(ai.fetch) });
   await store.refresh();
   await store.ai.loadProposals();
   // Today's page, with the tab that was clicked to show the list.
@@ -95,6 +97,64 @@ describe("Needs you", () => {
     await vi.waitFor(() => expect(card()).toBeUndefined());
     expect(server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/w1").map((r: { body: unknown }) => r.body)).toEqual([{ enabled: true }]);
     expect(needsCount(store)).toBe(count - 1);
+  });
+});
+
+describe("Needs you with agents and the Reviewer", () => {
+  const stuck = { id: "ag1", name: "Stuck detector", tier: "ask" };
+  const agentTask = (id: string, title: string, run_id: string, agent: object, review?: object) => ({ ...task(id, title, run_id), agent, ...(review && { review }) });
+  const night = [
+    ...["s1", "s2", "s3", "s4"].map((run, i) => agentTask(`x${i}`, `Follow up ${i + 1}`, run, stuck)),
+    agentTask("h1", "Walk the venue", "h", stuck, { kind: "duplicate", reason: "Already waiting from Merge finder.", held: true, merged_into: null, receipt_id: "rc1" }),
+    agentTask("m1", "Book the caterer", "m", { id: "ag3", name: "Inbox sorter", tier: "ask" }, { kind: "merged", reason: "Both move the venue's due date.", held: true, merged_into: "s1", receipt_id: "rc2" }),
+    agentTask("g1", "Link Budget", "g", { id: "ag2", name: "Link gardener", tier: "suggest" })
+  ];
+
+  it("groups agents' sets under their name, three and +N more, holds back what the Reviewer held, and leaves a Suggest agent's out", async () => {
+    const undone: string[] = [];
+    const { el, store } = await open(night, { needs: [question] }, (fetch) => async (url, init) => {
+      const put = /\/ai\/actions\/([^/]+)\/undo$/.exec(String(url));
+      if (put && init?.method === "POST") {
+        undone.push(put[1]);
+        return new Response(JSON.stringify({ id: put[1], status: "undone" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return fetch(url, init);
+    });
+    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
+    const text = (node: Element | null) => node?.textContent?.replace(/\s+/g, " ").trim();
+    // Each button and line of the group's foot, in order.
+    const foot = () => [...group().querySelector(".needs-foot")!.querySelectorAll(".needs-foot > button, .needs-held")]
+      .flatMap((n) => {
+        if (n.matches("button")) return [n.textContent];
+        const show = n.querySelector("button")!.textContent!;
+        return [n.textContent!.slice(0, -show.length).trim(), show];
+      });
+    await vi.waitFor(() => expect(group()).not.toBeNull());
+    // The run's set, the MCP change, the question and Stuck detector's 4 sets.
+    expect(needsCount(store)).toBe(7);
+    expect(el.textContent).not.toContain("Link Budget");
+    expect(group().querySelectorAll("[data-need]")).toHaveLength(3);
+    expect(foot()).toEqual(["+1 more", "Reviewer held back 1", "Show"]);
+    // The merged set shows inside the older one, with why.
+    const first = group().querySelector("[data-need]")!;
+    expect(first.textContent).toContain("Book the caterer");
+    expect(first.querySelector(".needs-review > span")!.textContent).toBe("With Inbox sorter's changes: Both move the venue's due date.");
+
+    const button = (label: string) => [...group().querySelectorAll("button")].find((b) => b.textContent === label)!;
+    button("Show").click();
+    await vi.waitFor(() => expect(group().textContent).toContain("Walk the venue"));
+    const held = [...group().querySelectorAll<HTMLElement>("[data-need]")].find((c) => c.textContent!.includes("Walk the venue"))!;
+    expect(held.querySelector(".needs-review > span")!.textContent).toBe("Already waiting from Merge finder.");
+
+    [...held.querySelectorAll("button")].find((b) => b.textContent === "Restore")!.click();
+    await vi.waitFor(() => expect(needsCount(store)).toBe(8));
+    expect(undone).toEqual(["rc1"]);
+    expect(foot()).toEqual(["+2 more"]);
+
+    // Restore on the merged card shows the merged set on its own again.
+    [...group().querySelector("[data-need]")!.querySelectorAll("button")].find((b) => b.textContent === "Restore")!.click();
+    await vi.waitFor(() => expect(needsCount(store)).toBe(9));
+    expect(undone).toEqual(["rc1", "rc2"]);
   });
 });
 

@@ -1,0 +1,23 @@
+{
+  "slug": "reviewer",
+  "name": "Reviewer",
+  "kind": "team",
+  "description": "Other agents' changes before Needs you shows them",
+  "tier": "auto",
+  "workflows": [
+    {
+      "id": "review_waiting_changes",
+      "purpose": "run “Review waiting changes”",
+      "name": "Review waiting changes",
+      "instructions": "Look at another agent's change set when its run ends. Hold it back when a newer edit or a deleted record makes it stale, or when the same changes already wait. Show it with an older set when both change the same records. Never accept or dismiss a change.",
+      "tool": null,
+      "tool_arguments": null,
+      "saves": true,
+      "fetches": false,
+      "runs_on": "server",
+      "conditions": null,
+      "trigger": "manual",
+      "starts": []
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 // Drives the web app in headless Chromium against script/drive-server, so an
 // agent can check a change by using it and keep a screenshot as proof.
 //
-//   node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--set hackathon|coursework]
+//   node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--set hackathon|coursework] [--agents-night]
 //   node script/drive.mjs perf    timings for docs/performance-history.md
 //   node script/drive.mjs [--size 1280x800] [--dpr 1] [--touch] [--video <dir>] <step>...
 //   node script/drive.mjs loop <file> [--out <dir>]
@@ -29,7 +29,9 @@
 // sealed by the `seal` step, in the same run, since the keys stay in that
 // browser. --mcp adds a second session named <client>, for `mcp` steps.
 // --long adds a long note and 300 tasks. --set finishes onboarding with that
-// starter set (onboarding.rs STARTER_SETS). --video records the run as a
+// starter set (onboarding.rs STARTER_SETS). --agents-night (implies --ai)
+// adds four agents and the Reviewer and runs a night of their changes
+// against the stand-in model (seedAgentsNight). --video records the run as a
 // WebM in <dir>. --dpr sets the device pixel ratio, and --touch makes the
 // page a touch screen (hover: none, pointer: coarse), as on a phone or a
 // Supernote.
@@ -172,7 +174,8 @@ async function seed(options) {
     )
     SELECT id FROM workspace;`).split("\n").pop();
   const real = realModel();
-  const session = { server, token, account, email, ai: options.includes("--ai") || sealed, sealed, real: !!real };
+  const agentsNight = options.includes("--agents-night");
+  const session = { server, token, account, email, ai: options.includes("--ai") || sealed || agentsNight, sealed, real: !!real };
   // Finishing onboarding with a starter set (onboarding.rs STARTER_SETS)
   // makes its records, as the demo shows them.
   if (set) await api(session, "PATCH", "/onboarding", { step: "first", starter: set });
@@ -202,9 +205,57 @@ async function seed(options) {
     const project = await api(session, "POST", "/projects", { name: "Long list", color: "blue" });
     for (let i = 1; i <= 300; i++) await api(session, "POST", "/tasks", { title: `Task ${i} with a title of typical length`, project_id: project.id, priority: i % 4 });
   }
+  if (agentsNight) {
+    if (real) fail("--agents-night needs the stand-in model: unset AQUAMARINE_DRIVE_MODEL_KIND");
+    await seedAgentsNight(session);
+  }
   mkdirSync(state, { recursive: true });
   writeFileSync(sessionFile, JSON.stringify(session, null, 2), { mode: 0o600 });
-  console.log(`seeded ${email}, workspace ${account}${session.ai ? `, AI on${real ? ` (${real.model})` : ""}` : ""}${sealed ? ", device workflow" : ""}${mcp ? `, MCP client ${mcp}` : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}`);
+  console.log(`seeded ${email}, workspace ${account}${session.ai ? `, AI on${real ? ` (${real.model})` : ""}` : ""}${sealed ? ", device workflow" : ""}${mcp ? `, MCP client ${mcp}` : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}${agentsNight ? ", four agents, the Reviewer and a night of their changes" : ""}`);
+}
+
+// `seed --agents-night`: four agents on Ask and the Reviewer on Auto, then
+// a night of their runs against the stand-in model, so Needs you has agent
+// groups, "+N more" and sets the Reviewer held back (stale, duplicate and,
+// from its model, merged). Each run is waited for, in order, so the
+// Reviewer sees the sets in the same order every time.
+async function seedAgentsNight(session) {
+  const model = await standInModel().catch((e) => fail(`the stand-in model could not listen on ${AI_PORT}: ${e.message}`));
+  try {
+    night.records.walkthrough = (await api(session, "POST", "/tasks", { title: "Venue walkthrough", due_on: "2026-12-12" })).id;
+    night.records.packets = (await api(session, "POST", "/tasks", { title: "Sponsor packets" })).id;
+    night.editDuring = () => api(session, "PATCH", `/tasks/${night.records.packets}`, { notes: "4 of 6 sent." });
+    const agentOf = async (name, slug = null) => {
+      const before = new Set((await api(session, "GET", "/agents")).agents.map((a) => a.id));
+      await api(session, "POST", "/settings/agents", { name, ...(slug && { slug }) });
+      return (await api(session, "GET", "/agents")).agents.find((a) => !before.has(a.id) && a.name === name).id;
+    };
+    const workflowOf = async (agent, name, instructions, starts = []) => (await api(session, "POST", "/workflows", {
+      name, instructions, tool: null, tool_arguments: null, saves: false, fetches: false, remote_server_ids: [], starts, conditions: null, agent_id: agent
+    })).id;
+    const reviewer = await agentOf("Reviewer", "reviewer");
+    await workflowOf(reviewer, "Review waiting changes", "Look at another agent's change set when its run ends.");
+    await api(session, "PUT", `/agents/${reviewer}/tiers`, { tier: "auto" });
+    const agents = [["A", "Stuck detector"], ["B", "Merge finder"], ["C", "Deadline watcher"], ["D", "Inbox sorter"]];
+    const flows = {};
+    for (const [letter, name] of agents) {
+      const id = await agentOf(name);
+      flows[letter] = await workflowOf(id, `${name}: tonight`, `DRIVE-NIGHT-${letter} Propose today's changes.`);
+      await api(session, "PUT", `/agents/${id}/tiers`, { tier: "ask" });
+    }
+    for (const letter of ["A", "B", "C", "D", "A", "A", "A"]) {
+      const { run_id } = await api(session, "POST", `/workflows/${flows[letter]}/run`);
+      for (let i = 0; i < 60; i++) {
+        const run = await api(session, "GET", `/ai/runs/${run_id}`);
+        if (run.status !== "running") break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+    // The Reviewer's overlap check is a queued job: give it a moment.
+    await new Promise((r) => setTimeout(r, 3000));
+  } finally {
+    model.close();
+  }
 }
 
 // A real provider to record fixtures from, from the environment.
@@ -249,6 +300,12 @@ function standInCalls(request) {
   const results = messages.filter((m) => m.role === "tool");
   const call = (name, args, i = 0) => ({ id: `call_${results.length}_${i}`, type: "function", function: { name, arguments: JSON.stringify(args) } });
   if (!request.tools) return null;
+  // The Reviewer's overlap check (ai/reviewer.rs) asks for one "review" call.
+  if (request.tools.some((t) => t.function?.name === "review")) {
+    return [call("review", { merge: true, reason: "Both move the due date of Venue walkthrough." })];
+  }
+  const nightAgent = /DRIVE-NIGHT-([A-Z])/.exec(JSON.stringify(messages.filter((m) => m.role !== "tool")))?.[1];
+  if (nightAgent && results.length === 0) return nightCalls(nightAgent).map(([name, args], i) => call(name, args, i));
   if (asked.includes("DRIVE-SET")) {
     if (results.length === 0) return [call("notes_create", { title: "Lisbon trip", body: "Flights on Friday." })];
     const made = /change ([0-9a-f-]{36})/.exec(String(results[0].content))?.[1];
@@ -260,12 +317,36 @@ function standInCalls(request) {
   return null;
 }
 
+// `seed --agents-night`: the records the agents' runs change, by name, and
+// how many runs each agent has made, so its later runs propose new tasks.
+const night = { records: {}, runs: {}, editDuring: null };
+
+// A simulated night: A and D change the same task (overlap), B repeats one
+// of A's changes (duplicate), C changes a task someone edits while its run
+// is going (stale). A's later runs each add a task, to fill its group.
+function nightCalls(agent) {
+  const n = (night.runs[agent] = (night.runs[agent] ?? 0) + 1);
+  const { walkthrough, packets } = night.records;
+  if (agent === "A" && n === 1) return [["tasks_update", { id: walkthrough, due_on: "2026-12-22" }], ["tasks_create", { title: "Walk the venue with Sam" }]];
+  if (agent === "A") return [["tasks_create", { title: `Confirm venue detail ${n}` }]];
+  if (agent === "B") return [["tasks_create", { title: "Walk the venue with Sam" }]];
+  if (agent === "C") return [["tasks_update", { id: packets, priority: 3 }]];
+  if (agent === "D") return [["tasks_update", { id: walkthrough, due_on: "2026-12-23" }], ["tasks_create", { title: "Book the caterer" }]];
+  return [];
+}
+
 async function standInModel() {
   const { createServer } = await import("node:http");
   const model = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
-    req.on("end", () => {
+    req.on("end", async () => {
+      // An edit made while C's run is going, before its change is proposed.
+      if (night.editDuring && body.includes("DRIVE-NIGHT-C") && !body.includes('"role":"tool"')) {
+        const edit = night.editDuring;
+        night.editDuring = null;
+        await edit().catch(() => {});
+      }
       const out = answer(body);
       res.writeHead(200, { "Content-Type": out.type });
       res.end(out.body);
@@ -941,4 +1022,4 @@ if (args[0] === "seed") await seed(args.slice(1));
 else if (args[0] === "perf") await perf();
 else if (args[0] === "loop") process.exit(await playLoop(args.slice(1)));
 else if (args.length) process.exit((await drive(args)).code);
-else fail("usage: node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] | node script/drive.mjs [--size WxH] [--video <dir>] <step>... | node script/drive.mjs loop <file> [--out <dir>]");
+else fail("usage: node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--agents-night] |node script/drive.mjs [--size WxH] [--video <dir>] <step>... | node script/drive.mjs loop <file> [--out <dir>]");

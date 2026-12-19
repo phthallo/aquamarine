@@ -64,6 +64,12 @@ fn columns() -> String {
          a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, s.name AS server_name, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
+         (SELECT jsonb_build_object('id', ag.id, 'name', ag.name, 'tier', ag.agent_tier) \
+          FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+          JOIN users ag ON ag.id = w.agent_id AND ag.is_agent WHERE r.id = a.ai_run_id) AS agent, \
+         (SELECT jsonb_build_object('kind', h.kind, 'reason', h.reason, 'held', h.held, \
+            'merged_into', h.merged_into, 'receipt_id', h.receipt_id) \
+          FROM review_holds h WHERE h.ai_run_id = a.ai_run_id) AS review, \
          {} AS auto_apply",
         crate::public_form::booking::RUN_KEY,
         agent::auto_apply_sql()
@@ -114,6 +120,10 @@ pub(super) struct Action {
     pub(super) workflow_name: Option<String>,
     /// A booking request's run: its title, "Booking request from <name>".
     booking: Option<String>,
+    /// The agent whose workflow's run made the change: id, name, tier.
+    agent: Option<Value>,
+    /// What the Reviewer found about the change's set (`reviewer.rs`).
+    review: Option<Value>,
     /// A workflow run with "Save at once" made it, so the app applies it
     /// without asking when it is still waiting.
     auto_apply: bool,
@@ -204,6 +214,12 @@ impl Action {
         }
         if let Some(title) = &self.booking {
             out["booking"] = json!(title);
+        }
+        if let Some(agent) = &self.agent {
+            out["agent"] = agent.clone();
+        }
+        if let Some(review) = &self.review {
+            out["review"] = review.clone();
         }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));

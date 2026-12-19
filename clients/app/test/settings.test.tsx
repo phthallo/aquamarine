@@ -59,8 +59,9 @@ describe("settings", () => {
       show(tab);
       await tick();
       collect();
-      for (let i = 0; i < el.querySelectorAll(".subpage-link").length; i++) {
-        el.querySelectorAll<HTMLElement>(".subpage-link")[i].click();
+      // Link rows open another screen, not a subpage.
+      for (let i = 0; i < el.querySelectorAll("button.subpage-link").length; i++) {
+        el.querySelectorAll<HTMLElement>("button.subpage-link")[i].click();
         await tick();
         collect();
         el.querySelector<HTMLElement>(".settings-crumb")!.click();
