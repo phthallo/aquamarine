@@ -60,6 +60,23 @@ describe("Welcome back", () => {
     expect(nav.go).toHaveBeenCalledWith("activity/away");
   });
 
+  it("starts collapsed to its header line on a phone, with the totals in it", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(max-width: 599.98px)" }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const { el, lines } = await open({
+      away: { away_since: since, held: [{ reason: "quiet", count: 3 }], waiting_for_device: 1 },
+      activity: [
+        receipt("c:2", { kind: "agent", name: "Link gardener" }, [item("p1", "Venue"), item("p2", "Budget")]),
+        receipt("c:1", { kind: "workflow", name: "Lecture recap" }, [item("p3", "COMP2310")])
+      ]
+    });
+    await vi.waitFor(() => expect(el.querySelector(".wb-tally")?.textContent).toBe(" · 4 changes · 3 held"));
+    expect(lines()).toHaveLength(0);
+    el.querySelector<HTMLButtonElement>(".wb-head button")!.click();
+    expect(lines()).toHaveLength(4);
+    expect(el.querySelector(".wb-tally")).toBeNull();
+  });
+
   it("stays collapsed for this time away, and opens again for the next", async () => {
     const away = { away_since: since, held: [{ reason: "digest", count: 2 }], waiting_for_device: 0 };
     const first = await open({ away });

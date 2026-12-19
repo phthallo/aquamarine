@@ -27,6 +27,9 @@ export interface AwaySummary {
 const LINES = 5;
 // Receipts read for the card: Activity's largest page.
 const RECEIPTS = 200;
+// Below this window width the card starts collapsed, so the Now card stays
+// on the first screen.
+const PHONE = "(max-width: 599.98px)";
 
 const HELD: Record<string, (n: string) => string> = {
   quiet: (n) => `Quiet hours held ${n}`,
@@ -81,7 +84,8 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
   // A read that fails leaves the card out: Activity still has it all.
   const loaded = () => (data.error ? null : data());
   const since = () => loaded()?.away.away_since ?? null;
-  const collapsed = () => { const s = state(); return !!s && s.since === since() && s.collapsed; };
+  const phone = !!window.matchMedia?.(PHONE).matches;
+  const collapsed = () => { const s = state(); return s && s.since === since() ? s.collapsed : phone; };
   const toggle = () => {
     const next = { since: since()!, collapsed: !collapsed() };
     setState(next);
@@ -103,6 +107,12 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
     const day = fmtDay(dayOf(new Date(at), tz), dayOf(new Date(), tz));
     return `Since ${day === "today" ? "" : `${day} `}${props.store.clock(at)}`;
   };
+  // What the collapsed card still says: "· 6 changes · 3 held".
+  const tally = () => {
+    const changes = groups().reduce((n, g) => n + merged(g).count, 0) + waiting();
+    const heldCount = held().reduce((n, h) => n + h.count, 0);
+    return `${changes ? ` · ${plural(changes, "change")}` : ""}${heldCount ? ` · ${heldCount} held` : ""}`;
+  };
   // More writers than lines, or more receipts than one read.
   const extra = () => groups().length > LINES || !!loaded()?.more;
 
@@ -110,7 +120,7 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
     <Show when={since() && !empty()}>
       <section class="welcome-back" aria-label="While you were away">
         <header class="wb-head">
-          <h2 class="wb-since">{sinceLabel()}</h2>
+          <h2 class="wb-since">{sinceLabel()}<Show when={collapsed()}><span class="wb-tally">{tally()}</span></Show></h2>
           <IconButton size="sm" label={collapsed() ? "Show what happened" : "Hide what happened"} aria-expanded={!collapsed()} onClick={toggle}>
             <Show when={collapsed()} fallback={<ChevronUp size={16} aria-hidden="true" />}><ChevronDown size={16} aria-hidden="true" /></Show>
           </IconButton>
