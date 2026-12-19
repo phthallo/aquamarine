@@ -41,7 +41,7 @@ The workflow starts 60 minutes before each event whose meeting link is set or wh
 
 ## Page watchers
 
-"Watch page" in the record menu of a clipped note (a note whose frontmatter `source:` is an https address) adds the page to the member's watches, with Undo; on a watched clip the item is "Stop watching". The record menu opens on a note from an AI answer's reference chip or a canvas note card.
+"Watch page" in the record menu of a clipped note (a note whose frontmatter `source:` is an https address) adds the page to the member's watches, with Undo; on a watched clip the item is "Stop watching". The item is in the note's ⋯ menu, its row menu in the sidebar and the Notes list, and the record menu (an AI answer's reference chip or a canvas note card). A row menu opened on a note listed without its body loads the body, and the item shows once it arrives.
 
 - `GET /web/watches` lists them with `id`, `url`, `site`, `page_id`, `every_hours`, `checked_at`, `changed_at`, `failures` and `failing`.
 - `POST /web/watches {url, every_hours?}` answers 201, or 200 with the watch already there. Only https pages: "Only https pages can be watched". `every_hours` is at least 6 ("A page is read at most every 6 hours"). At most 50 a member: "You can watch at most 50 pages".
@@ -53,7 +53,7 @@ A failed read keeps the page as it was and counts towards `failures`; a good rea
 
 ## Kickoff
 
-On a note tagged `project` made or changed by a person, the AI reads it and stops if it already has a "Kickoff" heading. Otherwise it appends a "Kickoff" section with an outline of at most 6 headings and links to up to 5 earlier notes on the subject, and proposes 3 to 5 starter tasks. It starts only from notes; projects made in the Projects screen do not start it. On the Ask tier every change waits for the member.
+When a person makes a note tagged `project`, or adds the tag to a note, the AI reads it (the `tag {tag: "project", added: true}` condition: a later edit that adds no tag starts nothing) and stops if it already has a "Kickoff" heading. Otherwise it appends a "Kickoff" section with an outline of at most 6 headings and links to up to 5 earlier notes on the subject, and proposes 3 to 5 starter tasks. It starts only from notes; projects made in the Projects screen do not start it. On the Ask tier every change waits for the member.
 
 ## Reading digest
 

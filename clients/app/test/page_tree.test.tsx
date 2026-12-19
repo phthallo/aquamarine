@@ -312,4 +312,23 @@ describe("page tree", () => {
     expect(server.state.pages.filter((p: { kind?: string }) => p.kind === "folder").map((p: { title: string }) => p.title).sort()).toEqual(["Home", "Trips", "Work"]);
     store.stop();
   });
+
+  it("offers Watch page in a listed web clip's row menu, which loads the clip's body", async () => {
+    const clip = { id: "c1", title: "Tents", kind: "page", parent_id: null, body: "---\nsource: \"https://www.example.com/tents\"\n---\nText\n", tags: [], updated_at: "2026-11-01T00:00:00Z" };
+    const server = fakeServer({ pages: [clip] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={nav} />, root);
+    const item = (label: string) => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === label);
+    expect(store.pages.get("c1")!.body).toBeUndefined();
+    root.querySelector('.page-tree > [href="#/page/c1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    await vi.waitFor(() => expect(item("Watch page")).toBeDefined());
+    item("Watch page")!.focus();
+    item("Watch page")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    item("Watch page")?.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(server.state.webWatches.map((w: { url: string }) => w.url)).toEqual(["https://www.example.com/tents"]));
+    store.stop();
+  });
 });

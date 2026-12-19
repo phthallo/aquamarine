@@ -16,6 +16,7 @@ import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
 import { archivePage, duplicatePage } from "./page_actions";
+import { listedBody, watchItem } from "../web_watches";
 import { renameNote, skippedLinksNote } from "../note_rename";
 import { SEPARATOR, isGroup, type Action, type MenuEntry } from "../actions/action";
 import { createListSelection, SelectionSlot } from "../views/selection";
@@ -248,6 +249,7 @@ export function PageTree(props: TreeProps) {
   // the menu stays disabled and the browser's own menu shows.
   const [menuRow, setMenuRow] = createSignal<{ page: Page; el: HTMLElement } | null>(null);
   const [menuOpen, setMenuOpen] = createSignal(false);
+  const [menuBody, setMenuBody] = createSignal<{ id: string; body: string | null } | null>(null);
   function rowOf(e: Event) {
     const el = (e.target as Element | null)?.closest?.<HTMLElement>("[data-menu-trigger]");
     const id = el?.dataset.pageId;
@@ -259,6 +261,10 @@ export function PageTree(props: TreeProps) {
   }
   function menuOpenChange(open: boolean) {
     setMenuOpen(open);
+    const page = menuRow()?.page;
+    if (open && page && page.body == null) {
+      void listedBody(props.store, page).then((body) => { if (menuRow()?.page.id === page.id) setMenuBody({ id: page.id, body }); });
+    }
     const el = menuRow()?.el;
     if (!el) return;
     el.toggleAttribute("data-expanded", open);
@@ -359,6 +365,11 @@ export function PageTree(props: TreeProps) {
 
   function Menu(p: { page: Page }) {
     const noteRow = () => isNoteOrCanvas(p.page);
+    const watch = () => {
+      const fetched = menuBody();
+      const body = p.page.body ?? (fetched?.id === p.page.id ? fetched.body : null);
+      return body == null ? null : watchItem(props.store, { body });
+    };
     const focusRow = (e: Event) => { const el = menuRow()?.el; if (el?.isConnected) { e.preventDefault(); el.focus(); } };
     return (
       <Show when={bulk(p.page)} fallback={
@@ -391,6 +402,9 @@ export function PageTree(props: TreeProps) {
             <Star size={14} />{p.page.favorite ? "Unstar" : "Star"}
           </ContextMenuItem>
         </Show>
+        <Show when={noteRow() && watch()}>{(w) => (
+          <ContextMenuItem onSelect={w().run}><Dynamic component={w().glyph} size={14} />{w().label}</ContextMenuItem>
+        )}</Show>
         <Show when={destinations(p.page).length}>
           <ContextMenuSub overlap gutter={4}>
             <ContextMenuSubTrigger><FolderInput size={14} />Move to</ContextMenuSubTrigger>

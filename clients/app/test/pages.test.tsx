@@ -108,6 +108,26 @@ describe("a draft answer in a note", () => {
   });
 });
 
+describe("a web clip's own menu", () => {
+  it("offers Stop watching while the clip's page is watched", async () => {
+    const body = "---\nsource: \"https://www.example.com/tents\"\n---\nTwo-person tents\n";
+    const watch = { id: "w1", url: "https://www.example.com/tents", site: "example.com", page_id: "c1", every_hours: 24, checked_at: null, changed_at: null, failures: 0, failing: false };
+    const server = fakeServer({ pages: [{ id: "c1", title: "Tents", body, updated_at: "2026-11-01T10:00:00Z" }], webWatches: [watch] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "c1");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen.el.querySelector("[aria-label='Note options']")).not.toBeNull());
+    const menu = await openNoteMenu(screen.el);
+    const stop = await vi.waitFor(() => [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Stop watching") ?? Promise.reject(new Error("no Stop watching")));
+    stop.focus();
+    stop.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    stop.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(server.state.webWatches).toEqual([]));
+    screen.dispose!();
+  });
+});
+
 describe("page uploads", () => {
   it("shows a refused upload only on the note it was added to", async () => {
     const pages = [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }, { id: "p2", title: "Kit", body: "", updated_at: "2026-11-01T10:00:00Z" }];

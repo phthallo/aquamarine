@@ -337,6 +337,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [web page reading](behaviour/external/web-read.md); [capture from the browser](behaviour/browser-extension/capture-from-the-browser.md), "Clip page".
 - **Proof:** `cargo test -p aquamarine-server --lib web_read a_read_of_a_clip`; contract cases `web/read`, `web/read-refused`, `web/clip`, `ai/workflows-read-clip-is-outside-text`; `extension_popup.test.js` "clips the active tab"; `extensions.test.tsx` "fills the new recipe form from a web page…" and "…sending a web address out".
 
+### Research agents and watched pages
+- **Reach:** "Watch page" or "Stop watching" on a web clip's ⋯ menu, its row menu in the sidebar and the Notes list, and its record menu; Needs you's "Can't read <site>" line; a draft answer's Keep and Discard in the editor; the agent packs in `community/agents/research/`.
+- **Behaviour:** [research agents](behaviour/agents/research.md).
+- **Proof:** contract cases `research/watches`, `research/draft-answer-and-discard`, `research/reading-digest`, `research/kickoff-once`; `page_tree.test.tsx` "offers Watch page in a listed web clip's row menu…"; `pages.test.tsx` "offers Stop watching while…"; `actions.test.tsx` "watching a web clip"; `needs_you.test.tsx` "shows a quiet line for each watched page…"; `editor.test.ts` "a draft answer".
+
 ## Server commands
 
 ### Server check

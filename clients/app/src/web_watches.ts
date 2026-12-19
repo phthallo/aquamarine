@@ -2,6 +2,7 @@
 // `GET /web/watches`: fetched the first time something reads them and
 // again after each change made here.
 import { createSignal } from "solid-js";
+import { Eye, EyeOff } from "lucide-solid";
 import type { Store } from "./store";
 import type { Page, WebWatch } from "./types";
 import { properties } from "./markdown";
@@ -78,6 +79,32 @@ export function watchPage(store: Store, url: string) {
     let watch = await add(store, url);
     undoNote(`Watching ${watch.site}`, () => remove(store, watch), async () => { watch = await add(store, url); });
   });
+}
+
+// The note list leaves bodies out, and the watch item reads a clip's source
+// from its body: a menu opening on a listed note loads it.
+export function loadForWatch(store: Store, page: Page | undefined) {
+  if (page && mayBeClip(page)) store.loadPage(page.id).catch(() => {});
+}
+
+// The body of a listed note, fetched without putting it in the store: a row
+// menu that loaded it there would redraw the row it opened on.
+export async function listedBody(store: Store, page: Page): Promise<string | null> {
+  if (!mayBeClip(page)) return page.body ?? null;
+  return store.api.page(page.id).then((full) => full.body ?? null, () => null);
+}
+
+const mayBeClip = (page: Page) => page.body == null && !page.locked && (page.kind ?? "page") === "page";
+
+// "Watch page" or "Stop watching" for a note menu, or null when the note is
+// not a clip of an https page.
+export function watchItem(store: Store, page: Pick<Page, "body">): { label: string; glyph: typeof Eye; run: () => void } | null {
+  const source = clipSource(page);
+  if (!source) return null;
+  const watched = webWatches(store)?.find((w) => w.url === source);
+  return watched
+    ? { label: "Stop watching", glyph: EyeOff, run: () => void stopWatching(store, watched) }
+    : { label: "Watch page", glyph: Eye, run: () => void watchPage(store, source) };
 }
 
 export function stopWatching(store: Store, stopped: WebWatch) {

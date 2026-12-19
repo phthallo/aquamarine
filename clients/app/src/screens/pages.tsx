@@ -1,5 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import type { AttachmentSource } from "./page_editor_common";
+import { watchItem } from "../web_watches";
 import { canvasLinkTitle } from "../note_links";
 import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
@@ -1141,6 +1143,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
         <DropdownMenuItem onSelect={props.onHistory}><History size={14} />History</DropdownMenuItem>
         <Show when={props.onPublish}>{(run) => <DropdownMenuItem onSelect={run()}><Globe size={14} />Publish</DropdownMenuItem>}</Show>
         <Show when={props.onWriting}>{(run) => <DropdownMenuItem onSelect={run()}><Focus size={14} />Writing mode</DropdownMenuItem>}</Show>
+        <Show when={watchItem(props.store, { body: props.body })}>{(w) => <DropdownMenuItem onSelect={w().run}><Dynamic component={w().glyph} size={14} />{w().label}</DropdownMenuItem>}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, !props.store.pages.get(props.pageId)?.template)}>
           <LayoutTemplate size={14} />{props.store.pages.get(props.pageId)?.template ? "Stop using as template" : "Use as template"}
