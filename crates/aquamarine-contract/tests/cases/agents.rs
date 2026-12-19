@@ -409,6 +409,22 @@ fn ask_in_place(env: &Env) -> Outcome {
         .ok()?;
         let listed = ws.get(&format!("/agents/{writer}"))?;
         listed.same("/askable", json!(true))?;
+        // The Reviewer and Self-tuning have instructions workflows, as their
+        // packs install them, but the server runs those itself.
+        for (name, slug) in [("Reviewer", "reviewer"), ("Self-tuning", "self-tuning")] {
+            let agent = add_agent(&ws, json!({ "name": name, "slug": slug }))?;
+            ws.create(
+                "/workflows",
+                json!({ "name": name, "instructions": "Look.", "saves": false, "agent_id": agent }),
+            )?;
+            ws.get(&format!("/agents/{agent}"))?
+                .same("/askable", json!(false))?;
+            ws.post(
+                &format!("/agents/{agent}/asks"),
+                json!({ "page_id": note, "block_from": 1, "block_to": 1 }),
+            )?
+            .status(404)?;
+        }
         let asks = format!("/agents/{writer}/asks");
         let marks = format!("/records/page/{note}/marks");
 

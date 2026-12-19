@@ -3672,9 +3672,12 @@ pub(crate) async fn hand_off(
 
 /// Whether a row `w` of `workflows` is one a selection can be asked of: an
 /// agent's own instructions, run on the server. An agent with none, such as
-/// one whose workflows are rules or fixed steps, is not offered.
+/// one whose workflows are rules or fixed steps, is not offered. Nor are the
+/// Reviewer and Self-tuning: the server runs their instructions itself.
 pub(crate) const ASKABLE: &str = "(w.agent_id IS NOT NULL AND w.tool IS NULL AND w.steps IS NULL \
-     AND w.proposed_by IS NULL AND w.extension_id IS NULL AND w.runs_on = 'server')";
+     AND w.proposed_by IS NULL AND w.extension_id IS NULL AND w.runs_on = 'server' \
+     AND NOT EXISTS (SELECT 1 FROM users ag WHERE ag.id = w.agent_id \
+     AND ag.agent_slug IN ('reviewer', 'self-tuning')))";
 pub(crate) const NOT_ASKABLE: &str = "This agent has no instructions to run on a selection.";
 
 /// Starts agent `agent`'s first askable workflow on the owner's selection

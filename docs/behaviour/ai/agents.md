@@ -117,7 +117,7 @@ Kim selects the paragraph "We need a **hall** for 60." and types `@`. The select
 #### Starting
 
 - `@` over a selection works in the rich and the source editor, typed or from a phone keyboard. The `@` is not typed into the note.
-- The list shows only the member's own agents that have an instructions workflow on the server. Agents whose workflows are rules or fixed steps, such as Link gardener, are left out. Typing filters the list; Backspace on an empty filter or Escape closes it.
+- The list shows only the member's own agents that have an instructions workflow on the server. Agents whose workflows are rules or fixed steps, such as Link gardener, are left out, and so are the Reviewer and Self-tuning, whose instructions the server runs itself. Typing filters the list; Backspace on an empty filter or Escape closes it.
 - After a pick, the field "Ask <Name> (optional)" takes the focus. Enter asks, also with the field empty, which runs the agent's instructions alone. Escape or clicking away closes it and asks nothing.
 - `@` with no selection still makes a task for the agent, as before.
 
