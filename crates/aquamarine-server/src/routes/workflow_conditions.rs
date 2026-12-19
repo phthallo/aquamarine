@@ -119,7 +119,7 @@ const SPECS: &[Spec] = &[
         "tag",
         Group::Record,
         RECORD_KINDS,
-        &[("tag", Type::Tag, false)],
+        &[("tag", Type::Tag, false), ("added", Type::Bool, true)],
     ),
     spec(
         "task_project",
@@ -263,8 +263,9 @@ pub(crate) enum Maker {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Condition {
     MadeBy(Maker),
-    /// A tag's name, normalized.
-    Tag(String),
+    /// A tag's name, normalized; with `added`, only when the change made
+    /// the record or added a tag to it.
+    Tag(String, bool),
     TaskProject(Uuid),
     /// The task is assigned to this user; with `changed`, only when the
     /// change created it so or set its assignee.
@@ -560,7 +561,10 @@ fn condition(value: &Value, add: &mut impl FnMut(String)) -> Option<Parsed> {
                 _ => Condition::MadeBy(Maker::Person),
             }
         }
-        "tag" => Condition::Tag(text("tag")),
+        "tag" => Condition::Tag(
+            text("tag"),
+            matches!(fields.get("added"), Some(Field::Bool(true))),
+        ),
         "task_project" => Condition::TaskProject(id("project_id")),
         "task_assignee" => Condition::TaskAssignee {
             user: id("user_id"),
@@ -685,7 +689,7 @@ impl Condition {
     fn spec(&self) -> &'static Spec {
         let kind = match self {
             Condition::MadeBy(_) => "made_by",
-            Condition::Tag(_) => "tag",
+            Condition::Tag(..) => "tag",
             Condition::TaskProject(_) => "task_project",
             Condition::TaskAssignee { .. } => "task_assignee",
             Condition::TaskPriority(_) => "task_priority",
@@ -728,7 +732,13 @@ impl Condition {
                 }
                 out
             }
-            Condition::Tag(tag) => json!({ "kind": kind, "tag": tag }),
+            Condition::Tag(tag, added) => {
+                let mut out = json!({ "kind": kind, "tag": tag });
+                if *added {
+                    out["added"] = json!(true);
+                }
+                out
+            }
             Condition::TaskProject(id) => json!({ "kind": kind, "project_id": id.to_string() }),
             Condition::TaskAssignee { user, changed } => {
                 let mut out = json!({ "kind": kind, "user_id": user.to_string() });
@@ -794,7 +804,9 @@ impl Condition {
                 .is_some_and(|title| title.to_lowercase().contains(&text.to_lowercase()))
         };
         match (self, &record.fields) {
-            (Condition::Tag(tag), _) => record.tags.iter().any(|name| name == tag),
+            (Condition::Tag(tag, added), _) => {
+                record.tags.iter().any(|name| name == tag) && (!added || change.tagged)
+            }
             (Condition::TaskProject(id), Fields::Task { project_id, .. }) => {
                 *project_id == Some(*id)
             }
@@ -1025,7 +1037,7 @@ pub(crate) async fn gone(
     let mut people = Vec::new();
     for (_, condition) in conditions.placed() {
         match condition {
-            Condition::Tag(tag) => tags.push(tag.clone()),
+            Condition::Tag(tag, _) => tags.push(tag.clone()),
             Condition::TaskProject(id) => projects.push(*id),
             Condition::NoteFolder(id) => pages.push(*id),
             Condition::TaskAssignee { user, .. } => people.push(*user),
@@ -1053,7 +1065,7 @@ pub(crate) async fn gone(
     Ok(conditions
         .placed()
         .filter(|(_, condition)| match condition {
-            Condition::Tag(tag) => !tags.contains(tag),
+            Condition::Tag(tag, _) => !tags.contains(tag),
             Condition::TaskProject(id) => !projects.contains(id),
             Condition::NoteFolder(id) => !pages.contains(id),
             Condition::TaskAssignee { user, .. } => !people.contains(user),
@@ -1079,7 +1091,7 @@ pub(crate) async fn problems(
             Condition::RecordField(field, test) => {
                 record_field_problem(conn, account, field, test, starts).await?
             }
-            Condition::Tag(tag) => {
+            Condition::Tag(tag, _) => {
                 let found: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM tags WHERE account_id = $1 AND name = $2)",
                 )
@@ -1277,6 +1289,8 @@ pub(crate) struct Changed<'a> {
     /// Whether the change made the record or named `assignee_id` among the
     /// fields it changed.
     pub(crate) assigned: bool,
+    /// Whether the change made the record or added a tag to it.
+    pub(crate) tagged: bool,
 }
 
 /// A record's state as the conditions read it: plain columns only.
@@ -1690,6 +1704,7 @@ mod tests {
             origin: None,
             client: None,
             assigned: false,
+            tagged: false,
         };
         let assigned = || Changed {
             assigned: true,
@@ -1700,12 +1715,14 @@ mod tests {
             origin: Some("mcp"),
             client: Some(name),
             assigned: false,
+            tagged: false,
         };
         let sync = |kind| Changed {
             kind,
             origin: Some("sync"),
             client: None,
             assigned: false,
+            tagged: false,
         };
         let cases: Vec<(Value, Changed, Option<Record>, bool)> = vec![
             (
@@ -1920,6 +1937,7 @@ mod tests {
             origin: None,
             client: None,
             assigned: false,
+            tagged: false,
         };
         let check = |sent: Value| passes(Some(&parsed(sent)), &change, Some(&task()), now, Tz::UTC);
         let yes = json!({"kind": "tag", "tag": "work"});
@@ -1954,6 +1972,7 @@ mod tests {
             origin: None,
             client: None,
             assigned: false,
+            tagged: false,
         };
         let now = utc("2026-12-08 01:00");
         let with = |template, archived| Record {

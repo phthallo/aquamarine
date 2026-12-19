@@ -5115,6 +5115,8 @@ struct Change {
     passes: bool,
     /// Whether it made the record or set its `assignee_id`.
     assigned: bool,
+    /// Whether it made the record or added a tag to it.
+    tagged: bool,
     /// An extension record's extension and collection.
     collection: Option<(String, String)>,
     /// The session that made it; `None` for the server's own changes.
@@ -5253,7 +5255,7 @@ async fn unhandled(
     let rows = sqlx::query(&format!(
         "SELECT DISTINCT ON (c.id) c.id, c.record_type, c.record_id, c.action, c.origin, \
          c.client, c.created_at, c.echo, c.extension_id, c.collection, c.writer_id, \
-         c.writer_identity_id, c.writer_scopes, c.assigned \
+         c.writer_identity_id, c.writer_scopes, c.assigned, c.tagged \
          FROM unnest($2::text[], $3::text[], $7::text[], $8::text[]) \
          AS s(on_record, on_action, extension_id, collection) \
          CROSS JOIN LATERAL (SELECT c.id, c.record_type, c.record_id, \
@@ -5261,6 +5263,7 @@ async fn unhandled(
          c.origin, c.client, c.created_at, c.extension_id, c.collection, c.writer_id, \
          c.writer_identity_id, c.writer_scopes, \
          c.action = 'created' OR 'assignee_id' = ANY(c.fields) AS assigned, \
+         c.action = 'created' OR 'tags' = ANY(c.fields) AS tagged, \
          c.origin IS NOT DISTINCT FROM 'sync' AND EXISTS (SELECT 1 FROM changes p \
          WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
          AND p.record_type = c.record_type AND p.id < c.id AND p.created_at >= c.created_at - $5 \
@@ -5307,6 +5310,7 @@ async fn unhandled(
                 echo: row.try_get("echo")?,
                 passes: true,
                 assigned: row.try_get::<Option<bool>, _>("assigned")?.unwrap_or(false),
+                tagged: row.try_get::<Option<bool>, _>("tagged")?.unwrap_or(false),
                 collection: extension.zip(collection),
             })
         })
@@ -5347,6 +5351,7 @@ async fn sift(
             origin: row.origin.as_deref(),
             client: row.client.as_deref(),
             assigned: row.assigned,
+            tagged: row.tagged,
         };
         let record = records.get(&(row.kind.clone(), row.record));
         row.passes = workflow_conditions::passes(conditions, &changed, record, now, zone);
@@ -5721,6 +5726,7 @@ async fn passing(
             origin: None,
             client: None,
             assigned: false,
+            tagged: false,
         };
         for record in records.iter().filter(|(k, ..)| k == kind) {
             // A record deleted since it was read starts nothing.
@@ -6202,12 +6208,13 @@ pub(crate) async fn started_by_write(
         };
         let starts_it = changed.iter().any(|(kind, action, record)| {
             // The fields an update changed are not known here; counting it as
-            // an assignment errs towards warning of a run.
+            // an assignment or a new tag errs towards warning of a run.
             let change = workflow_conditions::Changed {
                 kind,
                 origin: Some("mcp"),
                 client: Some(client),
                 assigned: true,
+                tagged: true,
             };
             let source = sources.get(record);
             let watches = watched.iter().any(|(on, at, extension, collection)| {
@@ -6681,6 +6688,7 @@ mod tests {
             echo: false,
             passes: true,
             assigned: false,
+            tagged: false,
             collection: None,
             writer: None,
             reach: Reach::Full,

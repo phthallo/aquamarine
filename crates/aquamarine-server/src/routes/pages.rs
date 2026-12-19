@@ -758,6 +758,13 @@ impl Save {
             }
         }
         if let Some(ids) = tag_ids {
+            // A workflow's `tag {added}` condition reads this field.
+            if before_columns.is_some() {
+                let had = current_tags(conn, row.id).await?;
+                if ids.iter().any(|id| !had.contains(id)) {
+                    changes.changed_fields("Page", row.id, &["tags"]);
+                }
+            }
             tags::replace(conn, account, "Page", row.id, &ids).await?;
         }
         let links_changed = match &self.before {

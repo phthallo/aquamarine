@@ -9306,7 +9306,16 @@ fn condition_kinds() -> Value {
                 { "field": "client", "type": "text", "optional": true },
             ]),
         ),
-        kind("tag", "record", all, false, json!([field("tag", "tag")])),
+        kind(
+            "tag",
+            "record",
+            all,
+            false,
+            json!([
+                field("tag", "tag"),
+                { "field": "added", "type": "bool", "optional": true },
+            ]),
+        ),
         kind(
             "task_project",
             "record",

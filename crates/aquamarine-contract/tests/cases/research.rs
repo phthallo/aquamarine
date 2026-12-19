@@ -10,7 +10,65 @@ pub const CASES: &[Case] = &[
     case("research/watches", watches),
     case("research/draft-answer-and-discard", questions),
     case("research/reading-digest", digest),
+    case("research/kickoff-once", kickoff_once),
 ];
+
+/// Kickoff's `tag {added: true}` condition starts a run when a note is made
+/// with the tag or the tag is added, and not on a later edit that adds no
+/// tag.
+fn kickoff_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Kickoff", "instructions": null, "saves": false, "tool": "tasks_create",
+            "tool_arguments": { "title": "First step" },
+            "starts": [
+                { "kind": "change", "on_record": "Page", "on_action": "created" },
+                { "kind": "change", "on_record": "Page", "on_action": "updated" },
+            ],
+            "conditions": { "match": "all",
+                "items": [{ "kind": "tag", "tag": "project", "added": true }] } }),
+    )?;
+    let runs = |want: usize, when: &str| -> Outcome {
+        super::run_job(env, "WorkflowsDueJob", json!({}))?;
+        let found = ws
+            .get(&format!("/workflows/{workflow}/runs"))?
+            .body
+            .as_array()
+            .map_or(0, Vec::len);
+        if found != want {
+            return Err(format!("{when}: the workflow has {found} runs, not {want}"));
+        }
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_runs SET created_at = created_at - interval '6 minutes' \
+                 WHERE workflow_id = $1",
+            )
+            .bind(uuid::Uuid::parse_str(&workflow).map_err(|e| e.to_string())?),
+        )?;
+        Ok(())
+    };
+    runs(0, "before any note")?;
+    let plans = ws.create(
+        "/pages",
+        json!({ "title": "Shed", "body": "Build a shed #project" }),
+    )?;
+    runs(1, "after a note made with the tag")?;
+    ws.patch(
+        &format!("/pages/{plans}"),
+        json!({ "body": "Build a shed #project\n\nTimber first." }),
+    )?
+    .ok()?;
+    runs(1, "after an edit that adds no tag")?;
+    let garden = ws.create("/pages", json!({ "title": "Garden", "body": "Beds" }))?;
+    runs(1, "after a note made without the tag")?;
+    ws.patch(
+        &format!("/pages/{garden}"),
+        json!({ "body": "Beds #project" }),
+    )?
+    .ok()?;
+    runs(2, "after the tag was added")
+}
 
 /// A member watches https pages only, each once, read at most every 6
 /// hours, and at most 50 of them.

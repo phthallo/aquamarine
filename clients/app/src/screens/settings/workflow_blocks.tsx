@@ -181,7 +181,7 @@ const KINDS: Kind[] = [
     kind: "made_by", label: "Made by", record: null, key: "by", value: "maker", compare: "Is", initial: { by: "person" },
     phrase: (c) => (c.by === "client" ? `made by ${c.client ? String(c.client) : "an outside client"}` : c.by === "sync" ? "made by a sync" : "made by a person or API client")
   },
-  { kind: "tag", label: "Tag", record: null, key: "tag", value: "tag", compare: "Is", initial: { tag: "" }, phrase: (c) => `tagged ${String(c.tag)}` },
+  { kind: "tag", label: "Tag", record: null, key: "tag", value: "tag", compare: "Is", initial: { tag: "" }, phrase: (c) => `${c.added ? "newly tagged" : "tagged"} ${String(c.tag)}` },
   { kind: "task_project", label: "Project", record: "Task", key: "project_id", value: "project", compare: "Is", initial: { project_id: "" }, phrase: (c, n) => `in ${n.project(String(c.project_id)) ?? "a deleted project"}` },
   { kind: "task_assignee", label: "Assignee", record: "Task", key: "user_id", value: "member", compare: "Is", initial: { user_id: "" }, phrase: (c, n) => `${c.changed ? "newly assigned" : "assigned"} to ${n.member?.(String(c.user_id)) ?? "a former member"}` },
   { kind: "task_priority", label: "Priority", record: "Task", key: "priority", value: "priority", compare: "Is", initial: { priority: 3 }, phrase: (c) => PRIORITIES[Number(c.priority)]?.toLowerCase() ?? "a priority" },
