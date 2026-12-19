@@ -36,7 +36,7 @@ pub fn router() -> Router<AppState> {
 pub(crate) const CORE: &str = "aquamarine";
 
 const ACTIONS: &[&str] = &["list", "get", "create", "update", "delete"];
-const MAX_COLLECTIONS: usize = 5;
+const MAX_COLLECTIONS: usize = 8;
 const MAX_TOOLS: usize = 20;
 const MAX_SCHEMA_BYTES: usize = 32 * 1024;
 const MAX_SCOPE_CHOICES: usize = 5;
@@ -810,6 +810,34 @@ mod tests {
                 "tool \"add\" names an unknown collection",
                 "tool \"add\" action must be one of list, get, create, update, delete",
                 "every tool must be an object",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_declaration_holds_at_most_8_collections_and_20_tools() {
+        let schema = json!({ "schema": { "type": "object" } });
+        let collections = |n: usize| -> Value {
+            (0..n)
+                .map(|i| (format!("c{i}"), schema.clone()))
+                .collect::<Map<_, _>>()
+                .into()
+        };
+        let tools = |n: usize| -> Value {
+            (0..n).map(|i| json!({ "name": format!("t{i}"), "description": "Lists", "collection": "c0", "action": "list" })).collect::<Vec<_>>().into()
+        };
+        let problems = |c: usize, t: usize| {
+            let mut problems = Vec::new();
+            collection_problems(&collections(c), &mut problems);
+            tool_problems(&tools(t), &collections(c), &mut problems);
+            problems
+        };
+        assert_eq!(problems(8, 20), Vec::<String>::new());
+        assert_eq!(
+            problems(9, 21),
+            vec![
+                "declares more than 8 collections",
+                "declares more than 20 tools"
             ]
         );
     }

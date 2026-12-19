@@ -216,6 +216,14 @@ function control(kind, name, prop, value, required) {
       return tagPicker(name, value);
     case "note":
       return notePicker(name, value, { required });
+    case "records":
+      return recordPicker(name, Array.isArray(value) ? value : []);
+    case "image": {
+      // The hidden field carries a stored handle, or an image chosen before
+      // a failed save, so a retry keeps it.
+      const shown = typeof value === "string" && value && !value.startsWith("data:") ? image(value, { size: 96 }) : "";
+      return html`<span class="ext-image-field">${shown}<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input${raw(prop["x-original"] === true ? " data-image-original" : "")}><input type="hidden" name="${name}" value="${value ?? ""}"><span class="btn">${value ? "Replace image" : "Choose an image"}</span></label></span>`;
+    }
     default:
       return null;
   }
@@ -239,6 +247,8 @@ function field(key, prop, value, required, error) {
   }
   const input = control(kind, name, prop, value, required);
   if (!input) return "";
+  // The image control holds its own label, and labels do not nest.
+  if (kind === "image") return html`<div class="ext-field${error ? " invalid" : ""}" role="group" aria-label="${label}"><span>${label}</span>${input}${hint ? html`<small>${hint}</small>` : ""}${problem}</div>`;
   return html`<label class="ext-field${error ? " invalid" : ""}"><span>${label}${required ? html` <abbr title="required">*</abbr>` : ""}</span>${input}${hint ? html`<small>${hint}</small>` : ""}${problem}</label>`;
 }
 
@@ -273,9 +283,15 @@ export function readForm(schema, fields = {}, opts = {}) {
     const kind = fieldKind(prop);
     const name = FIELD + key;
     const value = fields[name];
+    // An image field sends a newly chosen image or the stored handle; an
+    // empty one leaves the stored image as it is.
+    if (kind === "image") {
+      if (typeof value === "string" && value) data[key] = value;
+      continue;
+    }
     let out = null;
     if (kind === "checkbox") out = value === "true" || value === true;
-    else if (kind === "checkboxes" || kind === "tags") out = [...new Set(listOf(value).map((s) => String(s).trim()).filter(Boolean))];
+    else if (kind === "checkboxes" || kind === "tags" || kind === "records") out = [...new Set(listOf(value).map((s) => String(s).trim()).filter(Boolean))];
     else if (kind === "lines") out = String(value ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
     else if (value != null && String(value).trim() !== "") {
       const text = String(value).trim();
@@ -793,6 +809,10 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       const { tags, ...data } = values;
       return [data, { tags: tags || [] }];
     };
+    // `base` puts the crud's paths under one part of another view's routes.
+    const base = typeof def.base === "string" ? def.base.replace(/^\/+|\/+$/g, "") : "";
+    const at = (p) => (base ? (p ? `${base}/${p}` : base) : p);
+    const local = (p) => (base && (p === base || p.startsWith(`${base}/`)) ? p.slice(base.length + 1) : p);
     const one = def.singular || "item";
     const title = typeof def.title === "function" ? def.title : (r) => r.data.name ?? r.data.title ?? "Untitled";
     const subtitle = typeof def.subtitle === "function" ? def.subtitle : null;
@@ -812,7 +832,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     if (kinds.includes("board") && !groupField) throw new Error("a ui.crud board needs `group`, a field with choices or a checkbox");
     const pictureField = def.image != null ? fieldNamed(def.image) : fields.find((f) => f.type === "image") || null;
     const get = (record, key) => valuesOf(record)[key];
-    const pathOf = (kind) => (kind === kinds[0] ? "" : `as-${kind}`);
+    const pathOf = (kind) => at(kind === kinds[0] ? "" : `as-${kind}`);
 
     const facts = (record) => {
       const values = valuesOf(record);
@@ -824,6 +844,8 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         const shown = kind === "checkbox" ? (v ? "Yes" : "No")
           : kind === "date" || kind === "datetime" ? formatDate(v)
           : kind === "note" ? noteLink(v, "Open page")
+          : kind === "image" ? image(v, { alt: prop.title || humanize(key) })
+          : kind === "records" ? v.map((ref) => recordLink(ref))
           : kind === "select" ? optionLabel(prop, v)
           : kind === "checkboxes" ? v.map((x) => optionLabel(prop.items, x)).join(", ")
           : tagged && key === "tags" ? v.map((t) => tag(t))
@@ -844,20 +866,20 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       return out;
     }
 
-    const row = (r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${r.id}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`;
+    const row = (r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${at(r.id)}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`;
     const columns = () => Array.isArray(def.columns) ? def.columns : [
       { id: "__title", label: "Name", value: title },
       ...fields.filter((f) => f.type !== "image" && f.type !== "note" && (typeof def.title === "function" || (f.id !== "name" && f.id !== "title"))).slice(0, 4).map((f) => ({ id: f.id, label: f.label, value: (r) => valueText(f, get(r, f.id)), align: f.type === "number" ? "end" : undefined }))
     ];
 
     function body(kind, items) {
-      if (kind === "table") return table(items, { id, columns: columns(), row: (r) => r.id });
+      if (kind === "table") return table(items, { id, columns: columns(), row: (r) => at(r.id) });
       if (kind === "board") {
         const groups = groupItems(items, groupField, get);
         return html`<div class="ext-board">${groups.map((g) => html`<section class="ext-board-col" aria-label="${g.label}, ${g.items.length}"><h2>${g.label} <span class="count">${g.items.length}</span></h2><ul class="ext-rows">${g.items.map(row)}</ul></section>`)}</div>`;
       }
       if (kind === "gallery") {
-        return html`<ul class="ext-gallery">${items.map((r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${r.id}">${pictureField ? image(get(r, pictureField.id), { size: 360 }) : ""}<strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`)}</ul>`;
+        return html`<ul class="ext-gallery">${items.map((r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${at(r.id)}">${pictureField ? image(get(r, pictureField.id), { size: 360 }) : ""}<strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`)}</ul>`;
       }
       return html`<ul class="ext-rows">${items.map(row)}</ul>`;
     }
@@ -865,11 +887,11 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     async function renderList(kind = kinds[0]) {
       const records = await allRecords();
       const { items, total, active, toolbar, more } = control.apply(records);
-      const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="new" data-key="n">New ${one}</button></div></header>`;
+      const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="${at("new")}" data-key="n">New ${one}</button></div></header>`;
       if (!records.length) {
-        return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`, { label: `New ${one}`, go: "new" })}`;
+        return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`, { label: `New ${one}`, go: at("new") })}`;
       }
-      const switcher = kinds.length > 1 ? tabs(kinds.map((k) => ({ label: CRUD_VIEWS[k], go: pathOf(k) })), pathOf(kind), { label: "Show as" }) : "";
+      const switcher = kinds.length > 1 && def.switcher !== false ? tabs(kinds.map((k) => ({ label: CRUD_VIEWS[k], go: pathOf(k) })), pathOf(kind), { label: "Show as" }) : "";
       if (!total) {
         return html`${head}${switcher}${toolbar}${emptyState("Nothing matches these filters", { label: "Clear filters", action: control.clearAction })}`;
       }
@@ -886,16 +908,19 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       try {
         record = await call("records.get", [collection, recordId]);
       } catch {
-        return html`${backLink({ label: def.name, go: "" })}${emptyState(`This ${one} was deleted`)}`;
+        return html`${backLink({ label: def.name, go: at("") })}${emptyState(`This ${one} was deleted`)}`;
       }
-      if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${title(record)}`, { label: title(record), go: recordId });
+      if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${title(record)}`, { label: title(record), go: at(recordId) });
       const body = typeof def.detail === "function" ? await def.detail(record) : facts(record);
+      // `actions(record)` adds the extension's own buttons after Edit.
+      const extra = typeof def.actions === "function" ? (await def.actions(record)) || [] : [];
       return html`${recordHeader({
-        back: { label: def.name, go: "" },
+        back: { label: def.name, go: at("") },
         title: title(record),
         record: `${collection}/${recordId}`,
         actions: [
-          { label: "Edit", icon: "pencil", go: `${recordId}/edit`, key: "e", primary: true },
+          { label: "Edit", icon: "pencil", go: at(`${recordId}/edit`), key: "e", primary: true },
+          ...extra,
           { label: `Delete ${one}`, action: own("delete"), value: recordId, danger: true }
         ]
       })}${body}`;
@@ -913,19 +938,36 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         return;
       }
       try {
+        // A newly chosen image is stored first, and the record keeps its handle.
+        for (const f of fields) {
+          const chosen = values[f.id];
+          if (f.type !== "image" || typeof chosen !== "string" || !chosen.startsWith("data:image/")) continue;
+          const prop = schema.properties[f.id];
+          const attach = prop["x-original"] === true;
+          const type = /^data:image\/(\w+)/.exec(chosen)[1].replace("jpeg", "jpg");
+          // A name of its own, so two records never share one workspace file
+          // and a sealed record's title never names a file.
+          const put = await call("files.put", [chosen, attach ? { attach: true, name: `${collection}-${crypto.randomUUID().slice(0, 8)}.${type}` } : undefined]);
+          values[f.id] = attach ? put.handle : put;
+          // `x-name` names the property that keeps the workspace file's name,
+          // which a canvas card or a note's image link goes by.
+          if (attach && typeof prop["x-name"] === "string") values[prop["x-name"]] = put.name;
+        }
         const [payload, options] = split(typeof def.beforeSave === "function" ? (await def.beforeSave(values)) || values : values);
         const record = editing
           ? await call("records.update", [collection, recordId, payload, options])
           : await call("records.create", [collection, withoutNulls(payload), options]);
         drafts.delete(path);
-        return { go: record.id, toast: "Saved" };
+        // `afterSave` may answer a toast of its own, such as one with Undo.
+        const toast = typeof def.afterSave === "function" ? await def.afterSave(record, { created: !editing }) : null;
+        return { go: at(record.id), toast: toast || "Saved" };
       } catch (e) {
         drafts.set(path, { values, error: String((e && e.message) || e) });
       }
     }
 
     cruds.set(id, async (what, data, ctx) => {
-      const path = String(ctx.path || "");
+      const path = local(String(ctx.path || ""));
       if (what === "save") return save(data, path);
       if (what === "delete") {
         const recordId = String(data.value || "");
@@ -934,27 +976,39 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         // The same id, so links and mentions of the record work again.
         const restore = async () => {
           const back = await call("records.create", [collection, record.data, { id: record.id, ...(tagged && { tags: record.tags || [] }) }]);
-          return { go: back.id };
+          return { go: at(back.id) };
         };
-        return { go: "", toast: { text: `Deleted ${one}`, undo: undo(restore) } };
+        return { go: at(""), toast: { text: `Deleted ${one}`, undo: undo(restore) } };
       }
     });
 
-    registerView({
+    const view = {
       id,
       name: def.name,
       icon: def.icon,
+      // `path` is the crud's own part of the route, after `base`.
       render({ path }) {
         if (!path) return renderList();
         if (path.startsWith("as-") && kinds.includes(path.slice(3))) return renderList(path.slice(3));
-        if (path === "new") return renderForm("new", def.defaults || {}, `New ${one}`, { label: def.name, go: "" });
+        if (path === "new") return renderForm("new", def.defaults || {}, `New ${one}`, { label: def.name, go: at("") });
         const [recordId, sub] = path.split("/");
         return renderRecord(recordId, sub);
       },
       action(name, data, ctx) {
         if (typeof def.action === "function") return def.action(name, data, ctx);
       }
-    });
+    };
+    // `register: false` leaves the tab to the extension, which shows the
+    // crud inside one of its own views through `render` and `action`.
+    if (def.register !== false) registerView(view);
+    // With `switcher: false` the list shows no "Show as" tabs; the view that
+    // holds the crud puts this small segmented control in its own row.
+    const showAs = (path) => {
+      if (kinds.length < 2) return "";
+      const current = typeof path === "string" && path.startsWith("as-") && kinds.includes(path.slice(3)) ? path.slice(3) : kinds[0];
+      return html`<div class="ext-toggle" role="group" aria-label="Show as">${kinds.map((k) => html`<button type="button" data-go="${pathOf(k)}" aria-pressed="${k === current ? "true" : "false"}">${CRUD_VIEWS[k]}</button>`)}</div>`;
+    };
+    return { render: view.render, action: view.action, showAs };
   }
 
   const form = (ref, values, opts) => buildForm(schemaOf(ref), values, opts);

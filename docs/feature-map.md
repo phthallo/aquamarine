@@ -151,9 +151,9 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `task_screens.test.tsx`, `shell_routes.test.tsx`; `node script/drive.mjs go tag/home screenshot /tmp/x.png`
 
 ### Extension view
-- **Reach:** sidebar item added by an installed extension (People, Recipes, Subscriptions and others).
+- **Reach:** sidebar item added by an installed extension (People, Recipes, Subscriptions, Studio and others).
 - **Route:** `go ext/<extension>/<view>` (path after the view is optional)
-- **Proof:** `extensions.test.tsx`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`; `node script/drive.mjs go ext/people/people screenshot /tmp/x.png`
+- **Proof:** `extensions.test.tsx`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`, `extensions/studio.test.ts`, `extensions/word_count.test.ts`; `node script/drive.mjs go ext/people/people screenshot /tmp/x.png`
 
 ### Study pack: Study, Flashcards, References
 - **Reach:** sidebar items "Study", "Flashcards" and "References" once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.

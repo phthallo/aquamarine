@@ -174,9 +174,34 @@ record again with the same id.
 | `defaults` | `{}` | Values a new record's form starts with |
 | `detail(record)` | a list of the fields | The record page's body, as HTML |
 | `beforeSave(data)` | | Returns the data to save, for derived fields |
+| `afterSave(record, { created })` | | Runs after a save; a toast it returns, such as one with `undo`, replaces "Saved" |
 | `empty` | "No … yet" | Text when the collection is empty |
 | `action(name, data, ctx)` | | Runs any other action the view's HTML sends |
+| `actions(record)` | | More buttons for the record page's header, after Edit, as for [ui.recordHeader](#uirecordheader) |
+| `register` | `true` | `false` adds no tab: `ui.crud` returns `{ render, action }` for one of the extension's own views to call |
+| `base` | `""` | The part of the route the crud's paths go under, such as `"palettes"`, when another view shows it |
+| `switcher` | `true` | `false` leaves out the "Show as" tabs over the list; `showAs(path)` from the returned object draws the same choice as a small `ext-toggle` for the holding view's own row, so the page has one strip of tabs |
 | `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#extension-records), coloured chips on its page |
+
+An extension with several collections can keep them in one tab: each
+`ui.crud` gets `register: false` and a `base`, and the tab's view passes
+it the rest of the path.
+
+```js
+const parts = {
+  palettes: aquamarine.ui.crud({ id: "palettes", name: "Palettes", collection: "palettes", base: "palettes", register: false }),
+  characters: aquamarine.ui.crud({ id: "characters", name: "Characters", collection: "characters", base: "characters", register: false })
+};
+aquamarine.views.register({
+  id: "studio", name: "Studio", icon: "star",
+  async render({ path, size }) {
+    const [part = "palettes", ...rest] = path.split("/");
+    const nav = aquamarine.ui.tabs([{ label: "Palettes", go: "palettes" }, { label: "Characters", go: "characters" }], part);
+    return aquamarine.ui.html`${nav}${await parts[part].render({ path: rest.join("/"), size })}`;
+  },
+  action: (name, data, ctx) => parts[ctx.path.split("/")[0] || "palettes"].action(name, data, ctx)
+});
+```
 
 The list reads every record, 500 at a time. Search and sorting see the
 whole collection. Press `n` on the list for a new record, `e` on a record
@@ -278,7 +303,8 @@ Each property becomes a field:
 `description` goes under it. Properties marked `readOnly` are left out.
 Two keywords the server ignores change how the form looks:
 
-- `"x-input"`: `"textarea"`, `"tags"` (a [tag picker](#uitagpicker)), `"note"` (a [page picker](#uinotepicker)), `"hidden"` or any field kind from the table, such as `"text"`.
+- `"x-input"`: `"textarea"`, `"tags"` (a [tag picker](#uitagpicker)), `"note"` (a [page picker](#uinotepicker)), `"image"` (an [image input](api.md#client-api-aquamarine) showing the stored image), `"records"` on an array of strings (a [record picker](api.md#registrations) whose links show as `ui.recordLink` on the record page), `"hidden"` or any field kind from the table, such as `"text"`.
+- `"x-original": true` on an `"image"` property keeps the image as chosen, up to 25 MB, as a workspace file; without it the image is shrunk to 1024 pixels a side and encrypted with the record. The field carries the stored handle, so saving without a new image keeps it, and an image chosen before a failed save is kept for the retry. `ui.crud` stores a newly chosen image with `files.put` and saves its handle; with `"x-original"` the workspace file gets a name of its own, such as `references-1a2b3c4d.png`, never the record's title. With `"x-original"`, `"x-name": "<property>"` also saves the workspace file's name in that property (mark it `"x-input": "hidden"`), for a canvas `file` card or an image link in a note.
 - `"x-labels"`: labels for `enum` values, as `{ "value": "Label" }`.
 
 The fields are named `f.<property>`, which keeps a property called `name`

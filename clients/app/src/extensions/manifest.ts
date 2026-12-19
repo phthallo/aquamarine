@@ -47,8 +47,9 @@ export interface Manifest {
 }
 
 // A note goes in `folder` ("Meetings/2026"), made when missing; `template`
-// makes it a note template.
-export interface BlueprintNote { title: string; body: string; folder: string | null; template: boolean; icon: string | null }
+// makes it a note template; `kind` "canvas" makes it a canvas, its body a
+// JSON Canvas file.
+export interface BlueprintNote { title: string; body: string; folder: string | null; template: boolean; icon: string | null; kind: "page" | "canvas" }
 export interface BlueprintTask { title: string; notes: string | null; project: string | null; tags: string[]; checklist: string[] }
 export interface BlueprintRoutine { name: string; days: string[]; steps: { name: string; minutes: number }[] }
 
@@ -98,7 +99,9 @@ function validateBlueprints(raw: unknown, workflows: ManifestWorkflow[]): Bluepr
       const folder = text(n?.folder, '"folder" of a note', 200, false);
       if (folder.split("/").some((s) => !s.trim()) && folder) throw new Error(`${where} note folder ${JSON.stringify(folder)} has an empty folder name`);
       const icon = text(n?.icon, '"icon" of a note', 16, false);
-      return { title: text(n?.title, '"title" for each note', 200), body: text(n?.body, '"body" of a note', MAX_TEMPLATE_BYTES, false), folder: folder || null, template: n?.template === true, icon: icon || null };
+      if (n?.kind != null && n.kind !== "page" && n.kind !== "canvas") throw new Error(`${where} note "kind" must be "page" or "canvas"`);
+      const kind: BlueprintNote["kind"] = n?.kind === "canvas" ? "canvas" : "page";
+      return { title: text(n?.title, '"title" for each note', 200), body: text(n?.body, '"body" of a note', MAX_TEMPLATE_BYTES, false), folder: folder || null, template: n?.template === true, icon: icon || null, kind };
     });
     const projects = list("projects").map((p) => text(p as unknown, "a project name", 100));
     const tasks = list("tasks").map((t) => {

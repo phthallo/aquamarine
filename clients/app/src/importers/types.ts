@@ -27,6 +27,8 @@ export interface PlannedNote {
   daily?: boolean;
   template?: boolean;
   icon?: string | null;
+  // A canvas: `body` is a JSON Canvas file.
+  canvas?: boolean;
 }
 
 export interface PlannedProject { key: string; name: string }

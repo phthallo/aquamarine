@@ -1443,6 +1443,12 @@ export function fakeServer(options = {}) {
     }
     const extension = path.match(/^\/extensions\/([^/]+)$/);
     if (extension && method === "PUT") {
+      // The server's limits (routes/extensions.rs MAX_COLLECTIONS, MAX_TOOLS).
+      const problems = [
+        ...(Object.keys(body?.collections ?? {}).length > 8 ? ["Declaration declares more than 8 collections"] : []),
+        ...((body?.tools ?? []).length > 20 ? ["Declaration declares more than 20 tools"] : [])
+      ];
+      if (problems.length) return json({ error: problems.join(" and ") }, 422);
       state.extensions[extension[1]] = body;
       return json({ extension_id: extension[1], ...body });
     }

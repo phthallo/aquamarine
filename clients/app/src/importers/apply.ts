@@ -46,7 +46,7 @@ export async function applyPlan(store: Store, plan: ChangeSetPlan, ticked: strin
   };
   const pages: NewPage[] = [
     ...folders.map((f) => ({ id: f.id, title: f.title, body: "", kind: f.kind, parent_id: idOf(f.parent) })),
-    ...notes.map((n) => ({ id: n.id, title: n.title, body: n.body, kind: "page" as const, parent_id: idOf(n.parent), ...(n.note.template && { template: true }), ...(n.note.icon && { icon: n.note.icon }) }))
+    ...notes.map((n) => ({ id: n.id, title: n.title, body: n.body, kind: n.note.canvas ? "canvas" as const : "page" as const, parent_id: idOf(n.parent), ...(n.note.template && { template: true }), ...(n.note.icon && { icon: n.note.icon }) }))
   ];
   if (pages.length) {
     const written = await store.writePages(pages);

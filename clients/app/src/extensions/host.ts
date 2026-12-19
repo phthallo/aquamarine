@@ -43,6 +43,8 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
 import { cleanSaved, LOOK_KEYS } from "../theme";
 import { undoNote } from "../notify";
+import { noteTitle } from "../format";
+import { isNoteOrCanvas } from "../page_kind";
 
 const CODE_LIMIT = 512 * 1024;
 // How often a running app looks for new versions of official extensions.
@@ -2414,9 +2416,15 @@ const BODIES_SETTLE = 50;
 // the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
   // An extension may make the note it finds missing.
-  async "notes.list"() {
+  async "notes.list"(_ext, [options]) {
+    const kind = options == null ? "page" : obj(options, "options").kind ?? "page";
+    if (kind !== "page" && kind !== "canvas") throw new Error('kind must be "page" or "canvas"');
     await this.store.allNotes();
-    return this.store.pageList.map(withoutBody);
+    if (kind === "page") return this.store.pageList.map(withoutBody);
+    return [...this.store.pages.values()]
+      .filter((p) => p.kind === "canvas" && !p.archived_at)
+      .sort((a, b) => Date.parse(b.updated_at ?? "") - Date.parse(a.updated_at ?? ""))
+      .map(withoutBody);
   },
   async "notes.get"(ext, [pageId]) {
     const known = this.store.pages.get(id(pageId))?.body != null;
@@ -2437,13 +2445,15 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
-    const a = pick(attrs, ["title", "body", "parent_id"], "note");
+    const a = pick(attrs, ["title", "body", "parent_id", "kind"], "note");
+    if (a.kind != null && a.kind !== "page" && a.kind !== "canvas") throw new Error('kind must be "page" or "canvas"');
+    const kind = a.kind === "canvas" ? "canvas" : "page";
     const parent = a.parent_id == null ? null : folderId(this.store, a.parent_id);
     const title = str(a.title, "title");
     const body = typeof a.body === "string" ? a.body : "";
     // Picked here, so the id the extension keeps is the note's for good.
     const pageId = crypto.randomUUID();
-    return this.writeNote(ext, () => ext.api.createPage(title, body, parent, "page", pageId), () => this.store.createPage(title, body, parent, "page", pageId));
+    return this.writeNote(ext, () => ext.api.createPage(title, body, parent, kind, pageId), () => this.store.createPage(title, body, parent, kind, pageId));
   },
   async "notes.systemFolder"(ext) {
     await this.store.allNotes();
@@ -2465,6 +2475,21 @@ const HANDLERS: Record<string, Handler> = {
     const wanted = id(pageId);
     // Offline, only a note this device holds, so the change merges with its body.
     return this.writeNote(ext, () => ext.api.updatePage(wanted, a), () => (this.store.pages.has(wanted) ? this.store.updatePage(wanted, a as Partial<Page>) : undefined));
+  },
+  // Through the app's own archive, so the note goes to Archived and the
+  // app's Undo restores it. A person's action only, never a background
+  // pass, and never a folder or a published note.
+  async "notes.archive"(ext, [pageId]) {
+    if (!ext.commandsRunning) throw new Error("notes.archive only works while one of the extension's commands or a view's action runs");
+    const wanted = id(pageId);
+    const page = this.store.pages.get(wanted) ?? await this.fetchPage(ext, wanted);
+    if (!isNoteOrCanvas(page)) throw new Error("only a note or a canvas can be archived");
+    if (page.archived_at) return withoutBody(page);
+    if (page.publication?.live) throw new Error("a published note is archived by the person, who confirms taking it offline");
+    const archived = await this.store.archivePage(wanted);
+    const title = noteTitle(page);
+    undoNote(`Archived ${title}`, () => this.store.restorePage(wanted), () => this.store.archivePage(wanted));
+    return withoutBody(archived ?? page);
   },
   "tasks.list"() {
     const tasks = [...this.store.tasks.values()];
@@ -2574,9 +2599,12 @@ const HANDLERS: Record<string, Handler> = {
     const uses: TagUse[] = await this.store.api.tagUses();
     return uses.filter((t) => t.uses > 0).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).map((t) => ({ name: t.name, count: t.uses }));
   },
-  "workspace.info"() {
+  async "workspace.info"(ext) {
     const timezone = this.store.pref("timezone");
-    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone), ai_off: !this.store.aiEnabled };
+    const keys = keysFor(this.store);
+    const known = await keys.ready().then(() => true, () => false);
+    const encrypted = known ? Object.keys(ext.manifest.collections).filter((name) => keys.encrypted(ext.manifest.id, name)) : [];
+    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone), ai_off: !this.store.aiEnabled, encrypted };
   },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
   "workspace.dateFormat"() { return this.store.pref("date_format") || "day_month"; },
@@ -2840,6 +2868,19 @@ const HANDLERS: Record<string, Handler> = {
   async "files.get"(ext, [handle]) {
     return this.image(ext.manifest.id, str(handle, "handle"));
   },
+  // Only from a press in the extension's view or a command, so an extension
+  // never drops files on the person unasked.
+  async "files.save"(ext, [name, data]) {
+    if (!ext.commandsRunning) throw new Error("files.save only works while one of the extension's commands or a view's action runs");
+    const filename = str(name, "name").split(/[\\/]/).pop()!.trim().slice(0, 120);
+    if (!filename) throw new Error("name must be a file name");
+    const m = typeof data === "string" ? /^data:([\w.+-]+\/[\w.+-]+)?(;base64)?,(.*)$/s.exec(data) : null;
+    if (!m) throw new Error("data must be a data: URL");
+    const bytes = m[2] ? Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(m[3]));
+    if (bytes.length > SAVE_LIMIT) throw new Error("the file is over 25 MB");
+    const { saveFile } = await import("../platform");
+    return saveFile(filename, bytes, m[1] || "application/octet-stream");
+  },
   async "files.delete"(ext, [handle]) {
     if (ATTACHMENT_HANDLE.test(String(handle))) throw new Error("files.delete keeps workspace files, since a note may show them");
     await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
@@ -2875,6 +2916,7 @@ const HANDLERS: Record<string, Handler> = {
 };
 
 const WEB_READS = ["article", "metadata", "jsonld", "json"];
+const SAVE_LIMIT = 25 * 1024 * 1024;
 
 async function sha256Hex(text: string) {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));

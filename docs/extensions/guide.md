@@ -171,7 +171,9 @@ below does not change:
 
 Bump `version` (to `0.2.0`) whenever `collections` or `tools` change. The
 app registers them with the server only when it sees a new version.
-Without the bump the server keeps the old schema.
+Without the bump the server keeps the old schema. A manifest declares at
+most 8 collections and 20 tools; the server refuses to install one with
+more.
 
 The extension reads and writes its own records without any scope:
 
@@ -615,7 +617,9 @@ workflows and saved views. Nothing is added until they ask for it.
 - A note needs `title`. `body` is up to 64 KB; `{{date}}` and `{{title}}`
   stay in it and are filled in when the person makes a note from it.
   `folder` is a path such as `"Reading/Books"`. `template: true` marks it
-  as a template, and `icon` (up to 16 bytes) sets its icon.
+  as a template, and `icon` (up to 16 bytes) sets its icon. `kind:
+  "canvas"` makes it a canvas, its `body` a [JSON Canvas](https://jsoncanvas.org/spec/1.0/)
+  file; `"page"` is the default and any other kind is refused.
 - A task's `project` names one of the blueprint's `projects`. `checklist`
   holds up to 20 steps, added as subtasks.
 - A routine's `days` are lowercase weekday names, and it has 1 to 20

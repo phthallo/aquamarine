@@ -1,0 +1,228 @@
+{
+  "id": "studio",
+  "name": "Studio",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.9",
+  "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
+  "capture": "A reference image, palette, commission, planned post or character the user mentions: add it with the studio_*_add tools, or change one with the matching update tool. A palette's colours are #rrggbb hex codes.",
+  "author": "Aquamarine",
+  "scopes": ["read:notes", "write:notes", "read:calendar", "write:calendar", "read:workspace", "write:settings:theme"],
+  "main": "main.js",
+  "collections": {
+    "references": {
+      "description": "One reference image for the library.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "image": { "type": "string", "maxLength": 2000, "title": "Image", "x-input": "image", "x-original": true, "x-name": "file", "description": "Kept at full size as a workspace file" },
+          "file": { "type": "string", "maxLength": 300, "x-input": "hidden", "description": "Kept by the app: the workspace file's name. Leave unset." },
+          "kind": { "enum": ["photo", "artwork", "pose", "texture", "colour", "screenshot", "other"], "title": "Kind", "x-labels": { "photo": "Photo", "artwork": "Artwork", "pose": "Pose", "texture": "Texture", "colour": "Colour", "screenshot": "Screenshot", "other": "Other" } },
+          "source": { "type": "string", "format": "uri", "maxLength": 2000, "title": "Source", "description": "Where it came from" },
+          "credit": { "type": "string", "maxLength": 200, "title": "Credit", "description": "Who made it" },
+          "notes": { "type": "string", "maxLength": 5000, "title": "Notes" }
+        }
+      }
+    },
+    "palettes": {
+      "description": "One colour palette.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "colors"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "colors": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "title": "Colours",
+            "description": "One per line: a hex code, then a name if you like, such as #1d3557 Navy",
+            "items": { "type": "string", "pattern": "^#[0-9a-f]{6}( [^\\n]{1,40})?$" }
+          },
+          "notes": { "type": "string", "maxLength": 2000, "title": "Notes" }
+        }
+      }
+    },
+    "commissions": {
+      "description": "One commission: a piece of work made for a client.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "status"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "status": { "enum": ["enquiry", "accepted", "in_progress", "delivered", "paid", "cancelled"], "title": "Status", "x-labels": { "enquiry": "Enquiry", "accepted": "Accepted", "in_progress": "In progress", "delivered": "Delivered", "paid": "Paid", "cancelled": "Cancelled" } },
+          "client": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "title": "Client", "x-input": "records", "description": "The person it is for, as \"people/<record id>\"" },
+          "price": { "type": "number", "minimum": 0, "title": "Price" },
+          "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "title": "Currency", "description": "ISO 4217 code, such as USD, EUR or AUD" },
+          "deposit_paid": { "type": "boolean", "title": "Deposit paid" },
+          "due": { "type": "string", "format": "date", "title": "Due" },
+          "brief": { "type": "string", "maxLength": 5000, "title": "Brief" },
+          "references": { "type": "array", "maxItems": 30, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "title": "References", "x-input": "records", "description": "Library images, notes or other records, as \"<extension>/<record id>\"" }
+        }
+      }
+    },
+    "posts": {
+      "description": "One planned post, which the app puts on the calendar.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "post_at"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "post_at": { "type": "string", "format": "date-time", "title": "Post at" },
+          "status": { "enum": ["draft", "ready", "posted"], "title": "Status", "x-labels": { "draft": "Draft", "ready": "Ready", "posted": "Posted" } },
+          "where": { "type": "string", "maxLength": 80, "title": "Where", "description": "Such as Instagram, Bluesky or a newsletter" },
+          "image": { "type": "string", "maxLength": 2000, "title": "Image", "x-input": "image", "x-original": true, "x-name": "file" },
+          "file": { "type": "string", "maxLength": 300, "x-input": "hidden", "description": "Kept by the app. Leave unset." },
+          "caption": { "type": "string", "maxLength": 5000, "title": "Caption" },
+          "link": { "type": "string", "format": "uri", "maxLength": 2000, "title": "Link", "description": "The post once it is up" }
+        }
+      }
+    },
+    "boards": {
+      "description": "One moodboard: a canvas note with library images on it.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "tag": { "type": "string", "maxLength": 50, "title": "Library tag", "description": "Library images with this tag go on it; blank for the newest" },
+          "note_id": { "type": "string", "maxLength": 64, "x-input": "hidden", "description": "Kept by the app: the canvas note's id. Leave unset." }
+        }
+      }
+    },
+    "characters": {
+      "description": "One character in a story.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "role": { "type": "string", "maxLength": 80, "title": "Role", "description": "Such as narrator, antagonist or mentor" },
+          "portrait": { "type": "string", "maxLength": 2000, "title": "Portrait", "x-input": "image" },
+          "story": { "type": "string", "maxLength": 64, "title": "Story", "x-input": "note", "description": "The manuscript note or folder they belong to" },
+          "description": { "type": "string", "maxLength": 5000, "title": "Description" },
+          "wants": { "type": "string", "maxLength": 1000, "title": "Wants" },
+          "notes": { "type": "string", "maxLength": 5000, "title": "Notes" }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "references_add", "collection": "references", "action": "create", "description": "Add a reference to the library: a title, and the source page's address in `source`. An image can only be added in the app." },
+    { "name": "references_list", "collection": "references", "action": "list", "description": "List library references, newest first; `query` matches a title, credit, note or tag, and `tag` keeps one tag." },
+    { "name": "references_update", "collection": "references", "action": "update", "description": "Change a reference's title, kind, source, credit, notes or tags." },
+    { "name": "boards_create", "collection": "boards", "action": "create", "description": "Make a moodboard: a `title`, and `tag`, a library tag whose images go on it (blank for the newest). `tags` are workspace tags for the board itself. The app makes its canvas note within a minute while Studio runs on one of the user's devices, and sets `note_id` then; read it back with boards_list." },
+    { "name": "boards_list", "collection": "boards", "action": "list", "description": "List moodboards. Each `note_id` is a canvas note; add a library image to it with notes_add_card and the reference's `file`." },
+    { "name": "palettes_add", "collection": "palettes", "action": "create", "description": "Add a palette: a name and `colors`, a list such as [\"#1d3557 Navy\", \"#e63946\"] with a lowercase #rrggbb code and an optional name after a space. Tag it to group palettes, such as by project." },
+    { "name": "palettes_list", "collection": "palettes", "action": "list", "description": "List palettes, newest first; `query` matches a name, note or tag, and `tag` keeps one tag." },
+    { "name": "palettes_update", "collection": "palettes", "action": "update", "description": "Change a palette's name, colours, notes or tags. `colors` replaces the whole list." },
+    { "name": "commissions_add", "collection": "commissions", "action": "create", "description": "Add a commission. `client` holds \"people/<record id>\" from people_find; `price` with a 3-letter `currency`; `due` is YYYY-MM-DD." },
+    { "name": "commissions_list", "collection": "commissions", "action": "list", "description": "List commissions, newest first; `query` matches a title or brief, and `filter` such as { \"status\": \"in_progress\" } keeps one status." },
+    { "name": "commissions_update", "collection": "commissions", "action": "update", "description": "Change a commission, such as its status, price, due date or brief." },
+    { "name": "posts_add", "collection": "posts", "action": "create", "description": "Plan a post: a title, `post_at` as an ISO date and time, where it goes, and a caption. The app puts it on the calendar." },
+    { "name": "posts_list", "collection": "posts", "action": "list", "description": "List planned posts, newest first; `filter` such as { \"status\": \"ready\" } keeps one status." },
+    { "name": "posts_update", "collection": "posts", "action": "update", "description": "Change a post: its time, caption, where it goes, or `status` (draft, ready or posted)." },
+    { "name": "characters_add", "collection": "characters", "action": "create", "description": "Add a character: a name, role, description and what they want." },
+    { "name": "characters_list", "collection": "characters", "action": "list", "description": "List characters; `query` matches a name, role or any text." },
+    { "name": "characters_update", "collection": "characters", "action": "update", "description": "Change a character's details." }
+  ],
+  "links": [
+    { "collection": "commissions", "fields": ["client", "references"], "title": "title" }
+  ],
+  "references": [
+    { "icon": "file", "collection": "references", "title": "title", "view": "studio" },
+    { "icon": "tag", "collection": "palettes", "title": "name", "view": "studio" },
+    { "icon": "briefcase", "collection": "commissions", "title": "title", "subtitle": "status", "view": "studio" },
+    { "icon": "calendar", "collection": "posts", "title": "title", "subtitle": "where", "view": "studio" },
+    { "icon": "user", "collection": "characters", "title": "name", "subtitle": "role", "view": "studio" }
+  ],
+  "workflows": [
+    {
+      "id": "post_prep",
+      "name": "Get posts ready",
+      "purpose": "draft captions for the posts planned for the next two days",
+      "instructions": "Find the posts planned for today and the next two days with studio_posts_list (their `post_at`). For each one whose status is not posted and whose caption is empty, write a short caption in the user's voice from its title, where it goes and any linked notes, and save it with studio_posts_update. Leave captions the user wrote alone. Do not post anything anywhere. If studio_posts_list answers that it does not carry the key for the posts, they are end-to-end encrypted: change nothing, guess nothing, and end with the line \"Waiting: the posts are end-to-end encrypted, and this run can't read them.\"",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "08:00",
+      "runs_on": "server"
+    }
+  ],
+  "blueprints": [
+    {
+      "id": "moodboard",
+      "name": "Moodboard",
+      "description": "A moodboard canvas with spaces for mood, colour, texture and references, in a Moodboards folder.",
+      "notes": [
+        {
+          "title": "Moodboard",
+          "folder": "Studio/Moodboards",
+          "kind": "canvas",
+          "body": "{\"nodes\":[{\"id\":\"mood\",\"type\":\"group\",\"label\":\"Mood\",\"x\":0,\"y\":0,\"width\":640,\"height\":420},{\"id\":\"colour\",\"type\":\"group\",\"label\":\"Colour\",\"x\":680,\"y\":0,\"width\":420,\"height\":420},{\"id\":\"texture\",\"type\":\"group\",\"label\":\"Texture\",\"x\":0,\"y\":460,\"width\":640,\"height\":360},{\"id\":\"refs\",\"type\":\"group\",\"label\":\"References\",\"x\":680,\"y\":460,\"width\":420,\"height\":360}],\"edges\":[]}"
+        }
+      ],
+      "views": [
+        { "name": "Library", "source": { "kind": "records", "collection": "references" }, "kind": "gallery", "image": "image", "subtitle": "kind" }
+      ]
+    },
+    {
+      "id": "manuscript",
+      "name": "Manuscript",
+      "description": "A Manuscript folder with an outline, chapter and scene templates, and a daily writing routine.",
+      "notes": [
+        { "title": "Outline", "folder": "Manuscript", "body": "# Outline\n\n## Premise\n\n## Acts\n\n1. \n2. \n3. \n\n## Open questions\n" },
+        { "title": "Chapter", "folder": "Manuscript/Templates", "template": true, "body": "---\nword_goal: 3000\nstatus: draft\n---\n# {{title}}\n\n## Scenes\n\n- \n\n## Notes\n" },
+        { "title": "Scene", "folder": "Manuscript/Templates", "template": true, "body": "---\nword_goal: 1000\npov: \nstatus: draft\n---\n# {{title}}\n\nWhere: \nWho: \nWhat changes: \n\n" }
+      ],
+      "routines": [
+        { "name": "Morning pages", "days": ["monday", "tuesday", "wednesday", "thursday", "friday"], "steps": [{ "name": "Reread yesterday's last paragraph", "minutes": 5 }, { "name": "Write", "minutes": 45 }, { "name": "Note where to pick up", "minutes": 5 }] }
+      ],
+      "views": [
+        { "name": "Characters", "source": { "kind": "records", "collection": "characters" }, "kind": "gallery", "image": "portrait", "subtitle": "role" }
+      ]
+    },
+    {
+      "id": "practice",
+      "name": "Practice routines",
+      "description": "Drawing practice routines, a practice log template and a gallery of practice notes by tag.",
+      "notes": [
+        { "title": "Practice session", "folder": "Studio/Practice", "template": true, "body": "---\ntags: [practice]\n---\n# {{title}}\n\n{{date}}\n\nFocus: \nTime: \n\n## What worked\n\n## What to try next\n" }
+      ],
+      "routines": [
+        { "name": "Warm-up sketches", "days": ["monday", "wednesday", "friday"], "steps": [{ "name": "Lines and ellipses", "minutes": 5 }, { "name": "Gesture drawings", "minutes": 10 }, { "name": "One study from a reference", "minutes": 15 }] },
+        { "name": "Weekend study", "days": ["saturday"], "steps": [{ "name": "Pick a reference from the library", "minutes": 5 }, { "name": "Value study", "minutes": 20 }, { "name": "Colour study", "minutes": 30 }, { "name": "Log the session", "minutes": 5 }] }
+      ],
+      "views": [
+        { "name": "Practice by tag", "source": { "kind": "notes" }, "kind": "gallery", "group": "tags", "subtitle": "edited", "sort": { "field": "edited", "desc": true } }
+      ]
+    },
+    {
+      "id": "commissions",
+      "name": "Commission views",
+      "description": "A commissions board by status, a table by due date and a checklist note for new commissions.",
+      "notes": [
+        { "title": "New commission checklist", "folder": "Studio", "body": "# New commission checklist\n\n- [ ] Brief and references agreed\n- [ ] Price, deposit and deadline agreed\n- [ ] Deposit paid\n- [ ] Sketch approved\n- [ ] Final delivered\n- [ ] Paid in full\n" }
+      ],
+      "views": [
+        { "name": "Commissions by status", "source": { "kind": "records", "collection": "commissions" }, "kind": "board", "group": "status", "subtitle": "due", "sort": { "field": "due" } },
+        { "name": "Commissions due", "source": { "kind": "records", "collection": "commissions" }, "kind": "table", "columns": ["status", "due", "price", "currency"], "sort": { "field": "due" } }
+      ]
+    },
+    {
+      "id": "posting",
+      "name": "Posting plan",
+      "description": "A board of planned posts by status and the workflow that drafts captions before they go up.",
+      "views": [
+        { "name": "Posts by status", "source": { "kind": "records", "collection": "posts" }, "kind": "board", "group": "status", "subtitle": "post_at", "sort": { "field": "post_at" } }
+      ],
+      "workflows": ["post_prep"]
+    }
+  ]
+}

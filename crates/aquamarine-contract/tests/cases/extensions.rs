@@ -27,6 +27,7 @@ pub const CASES: &[Case] = &[
     case("extensions/files", files),
     case("extensions/community-index", community_index),
     case("extensions/study-pack", study_pack),
+    case("extensions/studio", studio),
 ];
 
 /// Free-form record data and per-collection maps.
@@ -964,6 +965,54 @@ fn study_pack(env: &Env) -> Outcome {
     let titles: Vec<Value> = titles.iter().map(|d| d["title"].clone()).collect();
     if titles != vec![json!("Lab report"), json!("Midterm")] {
         return Err(format!("the course lists {titles:?}"));
+    }
+    Ok(())
+}
+
+/// Studio's palettes refuse a colour line without a lowercase hex code, and
+/// an MCP client can add a palette and ask for a moodboard, whose canvas the
+/// app makes later.
+fn studio(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "studio")?;
+    let palettes = "/extensions/studio/records/palettes";
+    ws.post(
+        palettes,
+        json!({ "data": { "name": "Dusk", "colors": ["slate"] } }),
+    )?
+    .status(422)?;
+    ws.post(
+        palettes,
+        json!({ "data": { "name": "Dusk", "colors": ["#7a8b99 Slate", "#a3b18a"] } }),
+    )?
+    .status(201)?;
+
+    let call = |name: &str, arguments: Value| {
+        super::mcp::rpc(
+            &ws,
+            &ws.token,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    call(
+        "studio_palettes_add",
+        json!({ "name": "Sea glass", "colors": ["#1d3557 Navy"] }),
+    )?
+    .same("/result/isError", json!(false))?;
+    call(
+        "studio_boards_create",
+        json!({ "title": "Winter", "tag": "blue", "tags": ["moodboard"] }),
+    )?
+    .same("/result/isError", json!(false))?;
+    let boards = ws.get("/extensions/studio/records/boards")?;
+    let data = boards.pluck("", "data");
+    if data != vec![json!({ "title": "Winter", "tag": "blue" })] {
+        return Err(format!("the boards are {data:?}"));
+    }
+    let tags = boards.pluck("", "tags");
+    if tags != vec![json!(["moodboard"])] {
+        return Err(format!("the board's tags are {tags:?}"));
     }
     Ok(())
 }

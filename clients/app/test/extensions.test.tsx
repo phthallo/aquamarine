@@ -50,7 +50,12 @@ import { CollectionEncryption } from "../src/screens/settings/collection_encrypt
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__, clientKind: () => "web" }));
+// `saved` keeps what `saveFile`, the download or save dialog, was handed.
+const saved: { name: string; text: string; type: string }[] = [];
+vi.mock("../src/platform.js", () => ({
+  openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__, clientKind: () => "web",
+  saveFile: async (name: string, bytes: Uint8Array, type: string) => { saved.push({ name, text: new TextDecoder().decode(bytes), type }); return true; }
+}));
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -132,8 +137,10 @@ describe("manifest", () => {
     expect(validateManifest(MANIFEST).blueprints).toEqual([]);
     expect(validateManifest(bp({ notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews/Weekly", template: true }], workflows: ["brief"] })).blueprints).toEqual([{
       id: "starter", name: "Starter", description: "", projects: [], tasks: [], routines: [], workflows: ["brief"], views: [],
-      notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews/Weekly", template: true, icon: null }]
+      notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews/Weekly", template: true, icon: null, kind: "page" }]
     }]);
+    expect(validateManifest(bp({ notes: [{ title: "Moodboard", body: "{}", kind: "canvas", template: true }] })).blueprints[0].notes[0].kind).toBe("canvas");
+    expect(() => validateManifest(bp({ notes: [{ title: "A", kind: "folder" }] }))).toThrow(/note "kind" must be "page" or "canvas"/);
     // Views are checked when previewed, so a bad one does not refuse the extension.
     expect(validateManifest(bp({ views: [{ name: "Board", source: { kind: "records", collection: "missing" } }] })).blueprints[0].views).toHaveLength(1);
     expect(() => validateManifest(bp({}))).toThrow(/blueprint starter adds nothing/);
@@ -209,7 +216,7 @@ describe("install, enable, disable, uninstall", () => {
       { id: "00000000-0000-4000-8000-000000000002", title: "Trip", body: "four five", updated_at: "2026-11-01T09:00:00Z" }
     ] });
     const entries = await host.index();
-    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal", "subscriptions", "highlights", "study", "flashcards", "citations"]);
+    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal", "subscriptions", "highlights", "study", "flashcards", "citations", "studio"]);
     await host.install(entries[0]);
     expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index", official: true }]);
 
@@ -221,7 +228,7 @@ describe("install, enable, disable, uninstall", () => {
     await settle();
     expect(host.states()[0]).toMatchObject({ enabled: true, running: true, error: null });
     expect(host.widgets()).toEqual([{ extensionId: "word-count", kind: "count", name: "Word count" }]);
-    expect(host.commands().map((c) => c.name)).toEqual(["Count every note"]);
+    expect(host.commands().map((c) => c.name)).toEqual(["Count every note", "Change daily word goal"]);
 
     const page = store.pageList[0];
     // Frontmatter is not counted, as the note's own footer does not count it.
@@ -1234,6 +1241,24 @@ describe("the aquamarine object", () => {
     expect(server.state.pages.find((p: any) => p.id === note).parent_id).toBe(life);
   });
 
+  it("makes a canvas when asked for one, and no other kind of page", async () => {
+    const { call, server } = await running("", ["read:notes", "write:notes"]);
+    const body = JSON.stringify({ nodes: [{ id: "a", type: "file", file: "mood.png", x: 0, y: 0, width: 300, height: 200 }], edges: [] });
+    const made = await call("notes.create", { title: "Moodboard", body, kind: "canvas" }) as { id: string };
+    expect(server.state.pages.find((p: any) => p.id === made.id)).toMatchObject({ kind: "canvas", body });
+    await expect(call("notes.create", { title: "Box", kind: "folder" })).rejects.toThrow('kind must be "page" or "canvas"');
+  });
+
+  it("hands over a file the extension made only from a command", async () => {
+    const code = `aquamarine.commands.register({ id: "export", name: "Export", run: () => aquamarine.files.save("Dusk.css", "data:text/css,:root%20%7B%20--dusk%3A%20%23223344%20%7D") });`;
+    const { call, host } = await running(code, []);
+    saved.length = 0;
+    await expect(call("files.save", "a.css", "data:text/css,x")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
+    expect(saved).toEqual([]);
+    await host.runCommand("probe", "export");
+    expect(saved).toEqual([{ name: "Dusk.css", text: ":root { --dusk: #223344 }", type: "text/css" }]);
+  });
+
   // Personal writes the answer to a tray question into the memory note.
   it("keeps a note an extension makes and edits offline, with what the person typed into it meanwhile", async () => {
     const { call, server, store } = await running("", ["read:notes", "write:notes"]);
@@ -1929,7 +1954,10 @@ describe("the aquamarine object", () => {
     const brief = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
     const blueprint = {
       id: "weekly", name: "Weekly review",
-      notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews", template: true }],
+      notes: [
+        { title: "Weekly review", body: "## {{date}}", folder: "Reviews", template: true },
+        { title: "Week board", body: '{"nodes":[],"edges":[]}', folder: "Reviews", kind: "canvas" }
+      ],
       projects: ["Home"],
       tasks: [{ title: "Book van", project: "Home", checklist: ["Get a quote"] }],
       routines: [{ name: "Evening", days: ["monday"], steps: [{ name: "Tidy", minutes: 10 }] }],
@@ -1948,20 +1976,21 @@ describe("the aquamarine object", () => {
     pick.click();
     const sheet = await vi.waitFor(() => found(document.querySelector<HTMLElement>(".imp-sheet")));
     // The folder is no row of its own: it comes with the note in it.
-    expect([...sheet.querySelectorAll(".imp-row .n")].map((n) => n.textContent)).toEqual(["Weekly review", "Home", "Book van", "Evening", "Morning brief", "Home board"]);
+    expect([...sheet.querySelectorAll(".imp-row .n")].map((n) => n.textContent)).toEqual(["Weekly review", "Week board", "Home", "Book van", "Evening", "Morning brief", "Home board"]);
     expect(sheet.querySelector(".imp-group")!.textContent).toBe("Saved views");
     // A view the app could not show is left out with a line; the rest still comes.
     expect(sheet.querySelector(".imp-refused")!.textContent).toBe("Saved view “Broken” left out: unknown field “renews”.");
     // Leaving out the project leaves out its task with it.
     const ticks = [...sheet.querySelectorAll<HTMLInputElement>(".uc-tick")];
-    ticks[1].click();
-    expect(ticks.map((t) => t.checked)).toEqual([true, false, false, true, true, true]);
-    [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Accept 4")!.click();
+    ticks[2].click();
+    expect(ticks.map((t) => t.checked)).toEqual([true, true, false, false, true, true, true]);
+    [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Accept 5")!.click();
     await done;
     const views = () => Object.values((store.preferences.saved_views ?? {}) as Record<string, { name: string }>);
     expect(views()).toEqual([expect.objectContaining({ name: "Home board", source: { kind: "tasks" }, kind: "board", group: "column", filter: { status: "open", tag: "home" } })]);
     const template = store.templates.find((t) => t.title === "Weekly review")!;
     expect(store.pages.get(template.parent_id!)).toMatchObject({ title: "Reviews", kind: "folder" });
+    expect(server.state.pages.find((p: { title: string }) => p.title === "Week board")).toMatchObject({ kind: "canvas", body: '{"nodes":[],"edges":[]}', parent_id: template.parent_id });
     expect(server.state.projects.map((p: { name: string }) => p.name)).not.toContain("Home");
     expect(server.state.routines.map((r: { name: string; days: string[] }) => [r.name, r.days])).toEqual([["Evening", ["monday"]]]);
     expect(server.state.workflows.map((w: { extension?: { id: string; key: string } }) => w.extension && [w.extension.id, w.extension.key])).toEqual([["probe", "brief"]]);
@@ -3863,6 +3892,40 @@ describe("extension tabs", () => {
     // A second press of the same Undo makes nothing.
     await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
     expect(server.state.records.filter((r: any) => r.id === id)).toHaveLength(1);
+  });
+
+  it("stores an image chosen in a ui.crud form and keeps it when the record is saved without a new one", async () => {
+    const refs = { schema: { type: "object", additionalProperties: false, required: ["title"], properties: {
+      title: { type: "string", maxLength: 200 }, picture: { type: "string", maxLength: 2000, "x-input": "image", "x-original": true, "x-name": "file" },
+      file: { type: "string", maxLength: 300, "x-input": "hidden" }, note: { type: "string", maxLength: 500 },
+      who: { type: "array", items: { type: "string" }, "x-input": "records" }
+    } } };
+    const { host, server, store, call } = await running(`aquamarine.ui.crud({ id: "refs", name: "Refs", icon: "image", collection: "refs", singular: "reference" })`, [], { collections: { refs } });
+    const act = (data: Record<string, unknown>, path: string) => host.viewAction("probe", "refs", "crud:refs:save", data, path);
+    const form = document.createElement("div");
+    form.innerHTML = sanitizeView(await host.renderView("probe", "refs", "new"));
+    expect(form.querySelector("input[type=file][data-image-input][data-image-original]")).not.toBeNull();
+
+    const photo = `data:image/png;base64,${btoa("dusk pixels")}`;
+    vi.stubGlobal("File", NodeFile);
+    vi.stubGlobal("Blob", NodeBlob);
+    // A missing title stops the save; the chosen image waits in the form for the retry.
+    await act({ "f.title": "", "f.picture": photo }, "new");
+    const retry = submitted(await host.renderView("probe", "refs", "new"), "save");
+    const id = (await act({ ...retry, "f.title": "Harbour dusk" }, "new")).path;
+    // Two records with the same title each get a workspace file of their own.
+    const twin = (await act({ "f.title": "Harbour dusk", "f.picture": `data:image/png;base64,${btoa("other pixels")}` }, "new").finally(() => vi.unstubAllGlobals())).path;
+    const record = (rid = id) => server.state.records.find((r: any) => r.id === rid)!.data;
+    expect(record().file).toMatch(/^refs-[0-9a-f]{8}\.png$/);
+    expect(record()).toEqual({ title: "Harbour dusk", picture: `attachment:${store.attachments.find(record().file)?.id}`, file: record().file });
+    expect(record(twin).picture).not.toBe(record().picture);
+    expect(await call("files.get", record().picture)).toBe(photo);
+
+    const { picture: kept, file: keptFile } = record();
+    const form2 = submitted(await host.renderView("probe", "refs", `${id}/edit`), "save");
+    // The record picker submits one comma-joined field.
+    await act({ ...form2, "f.title": "Harbour at dusk", "f.note": "Blue hour", "f.who": "people/p1,people/p2" }, `${id}/edit`);
+    expect(record()).toEqual({ title: "Harbour at dusk", picture: kept, file: keptFile, note: "Blue hour", who: ["people/p1", "people/p2"] });
   });
 
   it("keeps a form page's Save on, puts a missing field's error under it, asks before leaving a changed form, and saves on Ctrl+Enter", async () => {

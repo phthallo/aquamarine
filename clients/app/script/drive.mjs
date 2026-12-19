@@ -46,6 +46,8 @@
 //                           drive-server. Later go steps open its routes
 //   go <route>              open #/<route>, e.g. go today, go settings/account
 //   click <name>            click the button, link, tab, menu item, checkbox or text field with this accessible name
+//   extclick <name>         click the first button, link, tab or menu item whose name contains <name>,
+//                           or the menu named <name>, inside an extension view's frame
 //   fill <label> <text>     type into the field with this label or placeholder
 //   press <key>             press a key, e.g. Enter, Control+k
 //   type <text>             type at the focus, key by key; \n is Enter
@@ -492,6 +494,10 @@ async function drive(args, loop = null) {
       await einkFrame();
     },
     click: async (name) => target(name).click({ timeout: 5000 }),
+    extclick: async (name) => {
+      const view = ui().frameLocator("iframe").first();
+      await view.getByRole("button", { name }).or(view.getByRole("link", { name })).or(view.getByRole("tab", { name })).or(view.getByRole("menuitem", { name })).or(view.locator(`summary[aria-label="${name}"]`)).first().click({ timeout: 5000 });
+    },
     fill: async (label, text) => ui().getByLabel(label, { exact: true }).or(ui().getByPlaceholder(label, { exact: true })).first().fill(text, { timeout: 5000 }),
     press: async (key) => page.keyboard.press(key),
     type: async (text) => page.keyboard.type(text.replaceAll("\\n", "\n"), { delay: 5 }),

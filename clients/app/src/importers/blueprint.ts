@@ -36,7 +36,8 @@ export function blueprintPreview(manifest: Pick<Manifest, "id" | "name" | "workf
     title: n.title,
     body: n.body,
     ...(n.template && { template: true }),
-    ...(n.icon && { icon: n.icon })
+    ...(n.icon && { icon: n.icon }),
+    ...(n.kind === "canvas" && { canvas: true })
   }));
   preview.projects = blueprint.projects.map((name) => ({ key: `project:${name}`, name }));
   preview.tasks = blueprint.tasks.map((t, i) => ({

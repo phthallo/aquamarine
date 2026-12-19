@@ -2,11 +2,11 @@
   {
     "id": "word-count",
     "name": "Word count",
-    "description": "A widget with the word, character and reading-time count of the open note.",
+    "description": "A widget with the word, character and reading-time count of the open note, its progress to the note's word goal, and the words you wrote today against a daily goal.",
     "author": "Aquamarine",
-    "version": "1.0.4",
+    "version": "1.1.0",
     "url": "word-count/",
-    "sha256": "8e986797cb4f7f833955c133ca3b846b4acd6b1f8134b4cd2ed9a08419b5497b"
+    "sha256": "e0a501ad0ddb817dbe813feaa9c6e2496606d594bef0b3f9c8aeff6d17bbcd07"
   },
   {
     "id": "recipes",
@@ -79,5 +79,14 @@
     "version": "0.1.0",
     "url": "citations/",
     "sha256": "cb22e91fe724930ccf2d94908f1fced919d0fc30bae69d1cccf1a3d2a998a087"
+  },
+  {
+    "id": "studio",
+    "name": "Studio",
+    "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
+    "author": "Aquamarine",
+    "version": "1.0.0",
+    "url": "studio/",
+    "sha256": "77287a5a22654953116612b4d46045f6e0e34440e7f169b2939b8dc8aa88241a"
   }
 ]
