@@ -178,7 +178,19 @@ fn open_note(env: &Env) -> Outcome {
     let after = ws.get(&marks)?;
     after.same("/unseen", json!(0))?;
     after.same("/marks", json!([]))?;
-    ws.get("/records/unseen")?.same("/pages", json!([]))
+    ws.get("/records/unseen")?.same("/pages", json!([]))?;
+    // History keeps a seen change.
+    let history = ws.get(&format!("/activity?record_type=Page&record_id={note}"))?;
+    history.ok()?;
+    if !history.body["receipts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|r| r["writer"]["name"] == json!("Link gardener"))
+    {
+        return Err(format!("Activity lost the seen change: {}", history.body));
+    }
+    Ok(())
 }
 
 /// A note the member edits while a write waits gets that write as a

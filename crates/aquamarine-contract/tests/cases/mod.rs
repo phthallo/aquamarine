@@ -2,6 +2,7 @@
 //! (see docs/server-routes.md). A case's name starts with its module.
 mod activity;
 mod agents;
+mod agents_done;
 mod ai;
 mod attachments;
 mod audience_agents;
@@ -83,6 +84,7 @@ pub fn all() -> Vec<Case> {
         extensions::CASES,
         settings::CASES,
         agents::CASES,
+        agents_done::CASES,
         reviewer::CASES,
         integrations::CASES,
         signin::CASES,
