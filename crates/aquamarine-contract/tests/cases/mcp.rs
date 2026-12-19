@@ -72,6 +72,8 @@ const ALL_TOOLS: &[&str] = &[
     "events_update",
     "events_delete",
     "today",
+    "reports_time",
+    "meetings_tasks",
     "search",
     "workflows_list",
     "workflows_run",
