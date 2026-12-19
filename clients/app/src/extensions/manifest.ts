@@ -158,17 +158,23 @@ export interface ManifestWorkflow {
   name: string;
   purpose: string;
   instructions: string;
-  trigger: "manual" | "schedule" | "interval" | "change";
+  trigger: "manual" | "schedule" | "interval" | "change" | "relative";
   days?: string;
   run_at?: string;
   every_hours?: number;
   on_record?: string;
   on_action?: string;
+  // relative: the record time it counts from, and minutes after it
+  // (negative: before), at most a week either way.
+  anchor?: "event_start" | "task_due" | "task_overdue";
+  offset_minutes?: number;
   saves?: boolean;
   runs_on?: "server" | "device";
 }
 
-const WORKFLOW_TRIGGERS = ["manual", "schedule", "interval", "change"];
+const WORKFLOW_TRIGGERS = ["manual", "schedule", "interval", "change", "relative"];
+const WORKFLOW_ANCHORS = ["event_start", "task_due", "task_overdue"];
+const MAX_OFFSET_MINUTES = 7 * 24 * 60;
 const MAX_WORKFLOWS = 5;
 const MAX_READINGS = 5;
 const READING_KEYWORD = /^[a-z][a-z0-9-]{1,19}$/;
@@ -355,6 +361,12 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
       if (typeof w![key] !== "string" || !(w![key] as string).trim()) throw new Error(`manifest.json workflow ${wid} needs "${key}"`);
     }
     if (!WORKFLOW_TRIGGERS.includes(String(w!.trigger))) throw new Error(`manifest.json workflow ${wid} "trigger" must be one of ${WORKFLOW_TRIGGERS.join(", ")}`);
+    if (w!.trigger === "relative") {
+      if (!WORKFLOW_ANCHORS.includes(String(w!.anchor))) throw new Error(`manifest.json workflow ${wid} "anchor" must be one of ${WORKFLOW_ANCHORS.join(", ")}`);
+      const offset = w!.offset_minutes;
+      if (!Number.isInteger(offset) || Math.abs(offset as number) > MAX_OFFSET_MINUTES) throw new Error(`manifest.json workflow ${wid} "offset_minutes" must be a whole number from -${MAX_OFFSET_MINUTES} to ${MAX_OFFSET_MINUTES}`);
+      if (w!.runs_on === "device") throw new Error(`manifest.json workflow ${wid} with a "relative" trigger runs on the server`);
+    }
     return w as unknown as ManifestWorkflow;
   });
   if (new Set(workflows.map((w) => w.id)).size < workflows.length) throw new Error("manifest.json declares one workflow id twice");

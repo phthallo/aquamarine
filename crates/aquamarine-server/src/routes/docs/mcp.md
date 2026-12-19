@@ -56,6 +56,14 @@ curl {origin}/mcp \
 
 A call needing a scope the token lacks is refused with HTTP 403 and `{ "error", "scopes" }` before it reaches the server. `tools/list` and `resources/templates/list` show only what the token can use. The scopes are the same as the [REST API's](/docs/api#scopes).
 
+## Workflows
+
+A client can reach the member's workflows only through the two scopes the member ticks at sign-in, and never runs or changes one they have not reviewed:
+
+- `workflows_list` lists the workflows that writes may start: those with a change start, with what they watch, and those the member lets outside clients ask to run (`can_run`). Call it before writing in response to a change you saw.
+- `workflows_run` (`run:workflows`) asks a workflow to run. Only a workflow the member gave the start "An outside client asks" can be asked; any other answers that it is not callable. `input` reaches only its AI steps, as data; a workflow whose steps are all tools, whose tool step uses an AI step's output, or that holds a key copy takes none.
+- `workflows_propose` (`propose:workflows`) proposes a workflow. It takes instructions, one tool, or up to 8 `steps`, and any start: schedule, interval, change, relative to an event or a task's due time, or an outside ask. A proposal stays paused and never runs until the member reviews and saves it, with "Save at once" and web pages off. When the member changes it as they save, the proposal as sent is kept in the workflow's history.
+
 ## Tools
 
 {{tools}}

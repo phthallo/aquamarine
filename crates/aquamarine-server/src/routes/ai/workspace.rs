@@ -509,7 +509,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "workflows_run",
             "run:workflows",
-            "Ask one of the owner's workflows to run, one whose `can_run` is true in `workflows_list`. Answers the run's id only; read what the run did through the records it changed. `input` is text the run is given as data from you, not as instructions; a workflow that runs one tool or holds a key copy takes none. A run sent `input`, and any run you ask for until the owner allows you for that workflow, reaches only what your scopes reach and cannot fetch web pages, search the web or use remote servers. A workflow runs at most once in 5 minutes and 24 times in 24 hours, counting runs that changes started.",
+            "Ask one of the owner's workflows to run, one whose `can_run` is true in `workflows_list`. Answers the run's id only; read what the run did through the records it changed. `input` is text the run is given as data from you, not as instructions; a workflow takes none when all its steps are tools, when a tool step uses what an AI step wrote, or when it holds a key copy. A run sent `input`, and any run you ask for until the owner allows you for that workflow, reaches only what your scopes reach in its AI steps and cannot fetch web pages, search the web or use remote servers. Its tool steps run with the arguments the owner saved, and one that publishes or uses another service is not started. A workflow runs at most once in 5 minutes and 24 times in 24 hours, counting runs that changes started.",
             json!({
                 "workflow": { "type": "string", "description": "The workflow's id or exact name" },
                 "input": { "type": "string", "maxLength": 2000, "description": "Text for the run, at most 2,000 characters" },
@@ -519,14 +519,30 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "workflows_propose",
             "propose:workflows",
-            "Propose a workflow to the owner. It is saved paused and never runs until the owner reviews every setting and saves it in the app; the owner is notified. Give `instructions` for the owner's AI, or a `tool` and its `tool_arguments` to run one tool with no AI. A proposal cannot use remote servers, hold a key copy or run on a device. `saves` and `fetches` are shown to the owner as asked for and take effect only if the owner turns them on. At most 10 proposals wait for review at once, and one not reviewed in 30 days is deleted. Answers the proposed workflow.",
+            "Propose a workflow to the owner. It is saved paused and never runs until the owner reviews every setting and saves it in the app; the owner is notified. Give `instructions` for the owner's AI, a `tool` and its `tool_arguments` to run one tool with no AI, or up to 8 `steps` run one after another in one run. A proposal cannot use remote servers, hold a key copy or run on a device. `saves` and `fetches` are shown to the owner as asked for and take effect only if the owner turns them on. At most 10 proposals wait for review at once, and one not reviewed in 30 days is deleted. Answers the proposed workflow.",
             json!({
                 "name": { "type": "string", "maxLength": 80 },
-                "starts": { "type": "array", "maxItems": 5, "items": { "type": "object" }, "description": "What starts it, each `{kind, ...}`: `schedule {days, run_at}`, `interval {every_hours}`, `change {on_record, on_action}` (with `extension_id` and `collection` for ExtensionRecord) or `call`. None: it runs only when the owner runs it" },
+                "starts": { "type": "array", "maxItems": 5, "items": { "type": "object" }, "description": "What starts it, each `{kind, ...}`: `schedule {days, run_at}`, `interval {every_hours}`, `change {on_record, on_action}` (with `extension_id` and `collection` for ExtensionRecord), `relative {anchor, offset_minutes}` (anchor `event_start`, `task_due` or `task_overdue`; minutes after it, negative for before, at most a week either way) or `call`. None: it runs only when the owner runs it" },
                 "conditions": { "type": "object", "description": "`{clock, match, items}`, as the workflows API takes them. Leave out for none" },
                 "instructions": { "type": "string", "maxLength": 4000, "description": "What the owner's AI is told to do" },
                 "tool": { "type": "string", "description": "A tool the owner's workflows may run with no AI" },
                 "tool_arguments": { "type": "object" },
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": { "type": "string", "enum": ["tool", "ai"] },
+                            "tool": { "type": "string" },
+                            "arguments": { "type": "object" },
+                            "instructions": { "type": "string", "maxLength": 4000 },
+                        },
+                        "required": ["kind"],
+                    },
+                    "description": "In place of `instructions` or `tool`: each `{kind: \"tool\", tool, arguments}` or `{kind: \"ai\", instructions}`. A later step uses an earlier one's output by writing `{{step N}}` in an argument or its instructions. Tool steps alone run with AI off",
+                },
                 "saves": { "type": "boolean", "description": "Asks for \"Save at once\": the run's changes are saved without asking the owner" },
                 "fetches": { "type": "boolean", "description": "Asks for \"Fetch web pages\"" },
             }),

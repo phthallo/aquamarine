@@ -13005,6 +13005,19 @@ fn workflow_call_refused(env: &Env) -> Outcome {
         json!({ "name": "Step", "tool": "tasks_create", "tool_arguments": { "title": "From outside" }, "starts": call }),
     )?;
     ask(&client, &step, json!({ "input": "Do more." }))?.refused(422, INPUT_REFUSED)?;
+    // A tool step runs with the workflow's own reach, so input cannot reach
+    // its arguments through what an AI step wrote.
+    let relay = ws.create(
+        "/workflows",
+        json!({ "name": "Relay", "starts": call, "steps": [
+            { "kind": "ai", "instructions": "Pick a title." },
+            { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "{{step 1}}" } },
+        ] }),
+    )?;
+    ask(&client, &relay, json!({ "input": "Do more." }))?.refused(
+        422,
+        "This workflow takes no input: a tool step uses what an AI step wrote.",
+    )?;
     ask(&client, &brief, json!({ "input": "x".repeat(2001) }))?
         .refused(422, "Input is too long (maximum is 2000 characters)")?;
     ask(&client, &brief, json!({ "input": 5 }))?.refused(422, "Input must be text")?;
@@ -13388,11 +13401,31 @@ fn workflow_proposed(env: &Env) -> Outcome {
         &client,
         "tools/call",
         json!({ "name": "workflows_propose", "arguments": {
-            "name": "Weekly", "instructions": "Plan the week.",
-            "starts": [{ "kind": "schedule", "days": "MO", "run_at": "08:00" }], "saves": true,
+            "name": "Weekly",
+            "steps": [
+                { "kind": "tool", "tool": "tasks_list", "arguments": {} },
+                { "kind": "ai", "instructions": "Plan the week from {{step 1}}." },
+            ],
+            "starts": [
+                { "kind": "schedule", "days": "MO", "run_at": "08:00" },
+                { "kind": "relative", "anchor": "task_due", "offset_minutes": -60 },
+            ],
+            "saves": true,
         } }),
     )?;
     mcp.same("/result/isError", json!(false))?;
+    mcp.same(
+        "/result/structuredContent/steps/1",
+        json!({ "kind": "ai", "instructions": "Plan the week from {{step 1}}." }),
+    )?;
+    mcp.same(
+        "/result/structuredContent/starts/1/anchor",
+        json!("task_due"),
+    )?;
+    mcp.same(
+        "/result/structuredContent/starts/1/offset_minutes",
+        json!(-60),
+    )?;
     mcp.same("/result/structuredContent/proposed_by", json!("Contract"))?;
     mcp.same("/result/structuredContent/enabled", json!(false))?;
     mcp.same("/result/structuredContent/proposed_saves", json!(true))?;

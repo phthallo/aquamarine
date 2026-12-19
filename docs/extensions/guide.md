@@ -524,10 +524,14 @@ instructions for their AI model:
   pausing it.
 - `trigger`: `manual`, `schedule` (with `days`, such as `daily`,
   `weekdays` or `MO,WE`, and `run_at`, `HH:MM`), `interval` (with
-  `every_hours`, 1 to 168) or `change` (with `on_record`, `Task`,
+  `every_hours`, 1 to 168), `change` (with `on_record`, `Task`,
   `CalendarEvent` or `Page`, and `on_action`, `created`, `updated` or
-  `deleted`, or `completed` for a task). The server keeps it as the
-  workflow's one start, which `GET /workflows` lists in `starts`.
+  `deleted`, or `completed` for a task) or `relative` (with `anchor`,
+  `event_start`, `task_due` or `task_overdue`, and `offset_minutes`, the
+  minutes after it, negative for before, at most 10080 either way). The
+  server keeps it as the workflow's one start, which `GET /workflows`
+  lists in `starts`. `call` is refused: only the person lets outside
+  clients start a workflow.
 - `saves`: `true` saves changes at once; the default asks first.
 - `runs_on`: `device` runs it from the person's open app, which sends the
   notes changed since the last run, so it works in an end-to-end
@@ -535,6 +539,9 @@ instructions for their AI model:
   run only when the extension's scopes include `read:notes`; notes that
   changed while they did not are not sent later. Only `manual`,
   `schedule` and `interval` can run on a device. The default is `server`.
+
+A manifest's workflow is one set of instructions: a tool, `steps`, web
+pages and remote servers are not taken from a manifest.
 
 Declaring a workflow sets nothing up. Call
 `aquamarine.workflows.ensure("weekly")` from a command or a view's action,

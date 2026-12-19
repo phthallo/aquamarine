@@ -130,6 +130,14 @@ describe("manifest", () => {
     expect(() => validateIndex([{ id: "xy", name: "X", url: "xy/", sha256: "not hex" }])).toThrow(/sha256/);
   });
 
+  it("takes a workflow that starts relative to a record's time, on the server only", () => {
+    const due = { id: "nudge", name: "Due nudge", purpose: "remind you a day before a task is due", instructions: "Remind me", trigger: "relative", anchor: "task_due", offset_minutes: -1440 };
+    expect(validateManifest({ ...MANIFEST, workflows: [due] }).workflows[0]).toMatchObject({ anchor: "task_due", offset_minutes: -1440 });
+    expect(() => validateManifest({ ...MANIFEST, workflows: [{ ...due, anchor: "lunch" }] })).toThrow(/"anchor" must be one of event_start, task_due, task_overdue/);
+    expect(() => validateManifest({ ...MANIFEST, workflows: [{ ...due, offset_minutes: 20000 }] })).toThrow(/"offset_minutes" must be a whole number from -10080 to 10080/);
+    expect(() => validateManifest({ ...MANIFEST, workflows: [{ ...due, runs_on: "device" }] })).toThrow(/"relative" trigger runs on the server/);
+  });
+
   it("reads blueprints with their defaults and refuses ones the app could not add", () => {
     const flow = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
     const base = { ...MANIFEST, workflows: [flow] };

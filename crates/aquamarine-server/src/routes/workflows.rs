@@ -2754,8 +2754,15 @@ fn manifest_key(text: &str) -> bool {
 const MANIFEST_FIELDS: [&str; 4] = ["name", "instructions", "saves", "runs_on"];
 /// A manifest's workflow names its one start with `trigger` and that
 /// kind's fields, which the app checks in this form.
-const MANIFEST_START_FIELDS: [&str; 5] =
-    ["days", "run_at", "every_hours", "on_record", "on_action"];
+const MANIFEST_START_FIELDS: [&str; 7] = [
+    "days",
+    "run_at",
+    "every_hours",
+    "on_record",
+    "on_action",
+    "anchor",
+    "offset_minutes",
+];
 
 /// The start a manifest's workflow declares: none for `manual` or no
 /// `trigger`.
@@ -3359,6 +3366,8 @@ fn not_callable() -> ApiError {
 }
 const INPUT_REFUSED: &str = "This workflow takes no input: it holds a key copy or runs one \
     tool.";
+const INPUT_TO_TOOL: &str = "This workflow takes no input: a tool step uses what an AI step \
+    wrote.";
 const STEP_REFUSED: &str = "This workflow's step uses another service or publishes, which only \
     a client its owner allowed for this workflow can start.";
 const CALL_FAILED: &str = "The run could not start. Its owner can see why in the app.";
@@ -3612,6 +3621,14 @@ async fn begin(
         let fixed = row.try_get::<bool, _>("model_free")?;
         if call.input.is_some() && (fixed || row.try_get::<bool, _>("key_copy")?) {
             return Err(params::invalid(&[INPUT_REFUSED.to_string()]));
+        }
+        // A tool step runs with the workflow's own reach, so input must not
+        // reach its arguments through an AI step's output.
+        if call.input.is_some()
+            && steps_of(row.try_get("steps")?)
+                .is_some_and(|steps| workflow_steps::model_output_reaches_tool(&steps))
+        {
+            return Err(params::invalid(&[INPUT_TO_TOOL.to_string()]));
         }
         if !row.try_get::<bool, _>("enabled")? {
             return Err(ApiError::new(
@@ -6764,6 +6781,31 @@ mod tests {
                 "workflow daily instructions can't be blank",
                 "workflow daily only a workflow with instructions that starts at a time or by hand can run on a device",
                 "declares the workflow daily twice",
+            ]
+        );
+        // A relative start, on the server only.
+        let relative = json!({
+            "trigger": "relative", "anchor": "task_due", "offset_minutes": -1440,
+            "days": null, "run_at": null, "runs_on": "server",
+        });
+        let (_, before_due) = from_manifest(&daily(relative.clone())).unwrap();
+        assert_eq!(
+            (
+                before_due.starts[0].anchor.as_deref(),
+                before_due.starts[0].offset_minutes
+            ),
+            (Some("task_due"), Some(-1440))
+        );
+        let mut on_device = relative.clone();
+        on_device["runs_on"] = json!("device");
+        let mut no_anchor = relative.clone();
+        no_anchor["id"] = json!("lunch");
+        no_anchor["anchor"] = json!("lunch");
+        assert_eq!(
+            manifest_problems(&json!([daily(on_device), daily(no_anchor)])),
+            vec![
+                "workflow daily only a workflow with instructions that starts at a time or by hand can run on a device",
+                "workflow lunch anchor must be event_start, task_due or task_overdue",
             ]
         );
         assert_eq!(

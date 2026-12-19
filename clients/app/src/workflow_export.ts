@@ -3,7 +3,7 @@
 // (`routes/workflow_versions.rs`); restoring one saves those settings. A file
 // holds workflows in the shape of a manifest's `workflows` (F9), with their
 // starts and conditions in full beside the one `trigger` a manifest takes.
-import type { Workflow, WorkflowAttrs, WorkflowStart } from "./types";
+import type { Workflow, WorkflowAttrs, WorkflowStart, WorkflowStep } from "./types";
 
 export interface WorkflowVersion { id: string; replaced_at: string; settings: Record<string, unknown> }
 
@@ -74,7 +74,7 @@ export function settingsText(settings: Record<string, unknown>, phrase: (s: Reco
 
 export const FILE_KIND = "aquamarine.workflows";
 
-const TRIGGERS = new Set(["schedule", "interval", "change"]);
+const TRIGGERS = new Set(["schedule", "interval", "change", "relative"]);
 
 // A manifest id: a lowercase letter, then up to 30 letters, digits and underscores.
 const slug = (name: string) => {
@@ -96,7 +96,9 @@ export function exportEntry(w: Workflow, taken = new Set<string>()): Record<stri
     ...(first.run_at != null && { run_at: first.run_at }),
     ...(first.every_hours != null && { every_hours: first.every_hours }),
     ...(first.on_record != null && { on_record: first.on_record }),
-    ...(first.on_action != null && { on_action: first.on_action })
+    ...(first.on_action != null && { on_action: first.on_action }),
+    ...(first.anchor != null && { anchor: first.anchor }),
+    ...(first.offset_minutes != null && { offset_minutes: first.offset_minutes })
   } : { trigger: "manual" };
   const rest = settingsOf(w);
   delete rest.remote_server_ids;
@@ -123,15 +125,17 @@ export function importFile(raw: string): (WorkflowAttrs & { enabled: false })[] 
   return list.map((entry: Record<string, unknown>, i) => {
     const name = text(entry?.name);
     if (!name) throw new Error(`Workflow ${i + 1} in this file has no name.`);
-    const tool = text(entry.tool);
-    const instructions = tool ? null : text(entry.instructions);
-    if (!tool && !instructions) throw new Error(`“${name}” has neither instructions nor a tool.`);
+    const steps = Array.isArray(entry.steps) && entry.steps.length > 1 ? (entry.steps as WorkflowStep[]) : null;
+    const tool = steps ? null : text(entry.tool);
+    const instructions = steps || tool ? null : text(entry.instructions);
+    if (!steps && !tool && !instructions) throw new Error(`“${name}” has neither instructions nor a tool.`);
     const starts = Array.isArray(entry.starts) ? (entry.starts as WorkflowStart[]) : startFromTrigger(entry);
     return {
       name: name.slice(0, 80),
       instructions,
       tool,
       tool_arguments: tool && entry.tool_arguments && typeof entry.tool_arguments === "object" ? (entry.tool_arguments as Record<string, unknown>) : null,
+      ...(steps && { steps }),
       saves: false,
       fetches: false,
       remote_server_ids: [],
@@ -147,5 +151,6 @@ function startFromTrigger(entry: Record<string, unknown>): WorkflowStart[] {
   const kind = entry.trigger;
   if (typeof kind !== "string" || !TRIGGERS.has(kind)) return [];
   const field = <T>(k: string) => (entry[k] ?? null) as T | null;
-  return [{ kind: kind as WorkflowStart["kind"], days: field("days"), run_at: field("run_at"), every_hours: field("every_hours"), on_record: field("on_record"), on_action: field("on_action") }];
+  const start: WorkflowStart = { kind: kind as WorkflowStart["kind"], days: field("days"), run_at: field("run_at"), every_hours: field("every_hours"), on_record: field("on_record"), on_action: field("on_action") };
+  return [kind === "relative" ? { ...start, anchor: field("anchor"), offset_minutes: field("offset_minutes") } : start];
 }

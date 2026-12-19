@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { validateManifest } from "../src/extensions/manifest";
 import { exportFile, importFile } from "../src/workflow_export";
-import type { Workflow } from "../src/types";
+import type { Workflow, WorkflowStep } from "../src/types";
 
 const workflow = (over: Partial<Workflow>): Workflow => ({
   id: "w1", name: "Weekly review", instructions: "List what I finished.", tool: null, tool_arguments: null,
@@ -31,6 +31,18 @@ describe("workflow files", () => {
   it("reads an extension manifest's trigger as the start", () => {
     const [read] = importFile(JSON.stringify({ workflows: [{ id: "x", name: "Hourly", purpose: "p", instructions: "Check.", trigger: "interval", every_hours: 2 }] }));
     expect(read.starts).toEqual([{ kind: "interval", days: null, run_at: null, every_hours: 2, on_record: null, on_action: null }]);
+  });
+
+  it("keeps a relative start and a workflow's steps through a file", () => {
+    const steps: WorkflowStep[] = [{ kind: "tool", tool: "tasks_list", arguments: {} }, { kind: "ai", instructions: "Sum up {{step 1}}" }];
+    const due = { id: "s2", kind: "relative", anchor: "task_due", offset_minutes: -60, days: null, run_at: null, every_hours: null, on_record: null, on_action: null } as const;
+    const file = exportFile([workflow({ instructions: null, steps, starts: [due] })]);
+    expect(JSON.parse(file).workflows[0]).toMatchObject({ trigger: "relative", anchor: "task_due", offset_minutes: -60 });
+    const [read] = importFile(file);
+    expect(read).toMatchObject({ instructions: null, tool: null, steps });
+    expect(read.starts).toEqual([{ kind: "relative", anchor: "task_due", offset_minutes: -60, days: null, run_at: null, every_hours: null, on_record: null, on_action: null }]);
+    const [fromTrigger] = importFile(JSON.stringify({ workflows: [{ id: "x", name: "Nudge", purpose: "p", instructions: "Nudge.", trigger: "relative", anchor: "event_start", offset_minutes: -15 }] }));
+    expect(fromTrigger.starts[0]).toMatchObject({ kind: "relative", anchor: "event_start", offset_minutes: -15 });
   });
 
   it.each([

@@ -96,6 +96,28 @@ pub fn needs_model(steps: &[Step]) -> bool {
     steps.iter().any(Step::is_ai)
 }
 
+/// Whether a tool step's arguments use the output of an earlier step after
+/// an AI step, so what the model wrote, and any outside input it read, can
+/// reach the tool's arguments.
+pub fn model_output_reaches_tool(steps: &[Step]) -> bool {
+    let mut after_ai = false;
+    for step in steps {
+        match step {
+            Step::Ai { .. } => after_ai = true,
+            Step::Tool { arguments, .. } => {
+                if after_ai
+                    && strings(arguments)
+                        .iter()
+                        .any(|text| !references(text).is_empty())
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The step numbers `text` refers to with `{{step N}}`, counted from 1.
 pub fn references(text: &str) -> Vec<usize> {
     tokens(text).into_iter().map(|(_, _, n)| n).collect()
@@ -184,6 +206,25 @@ fn tokens(text: &str) -> Vec<(usize, usize, usize)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn model_output_reaches_a_tool_only_through_a_reference_after_an_ai_step() {
+        let read = |steps: Value| parse(&steps).unwrap();
+        let ai = json!({ "kind": "ai", "instructions": "Pick a title" });
+        let uses = json!({ "kind": "tool", "tool": "tasks_create", "arguments": { "title": "{{step 1}}" } });
+        let plain =
+            json!({ "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Fixed" } });
+        assert!(model_output_reaches_tool(&read(json!([ai, uses]))));
+        assert!(!model_output_reaches_tool(&read(json!([ai, plain]))));
+        let tool_first = json!({ "kind": "tool", "tool": "tasks_list", "arguments": {} });
+        let uses_tool = json!({ "kind": "tool", "tool": "tasks_create", "arguments": { "notes": ["{{ step 1 }}"] } });
+        assert!(!model_output_reaches_tool(&read(json!([
+            tool_first, uses_tool
+        ]))));
+        assert!(model_output_reaches_tool(&read(
+            json!([tool_first, ai, { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "{{step 1}}" } }])
+        )));
+    }
 
     #[test]
     fn a_later_step_gets_an_earlier_output_in_text_and_nested_arguments() {

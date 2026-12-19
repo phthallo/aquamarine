@@ -1989,6 +1989,14 @@
           "path": "/workflows/keys",
           "scope": "full",
           "description": "Every workflow in the workspace that holds key copies, for any member: `workflow_id`, `workflow_name`, `owner_name`, `collections` (with `label`), `expires_at`, `expired` (also true when the copy no longer opens because the server's encryption key changed), `web_search`, `search_after_read`, `save_after_read`, `provider_host`, `search_host` (null when web search is off) and `removable`. Never the instructions."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/workflows/:id/versions",
+          "scope": "full",
+          "description": "Earlier settings of one of the member's own workflows, newest first, each `{id, replaced_at, settings}`: `settings` is the workflow as `GET /workflows` answered it before a save changed it, without its run state, proposal fields or start ids. A save from the member's own full session that changes the settings keeps one; a client's edits of its own proposal do not, so when the member changes a proposal as they save it, the proposal as the client last sent it is kept. Restoring a version is a `PATCH /workflows/:id` of its settings. At most 50 are kept. Another member's workflow answers 404."
         }
       ]
     },
