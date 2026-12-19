@@ -414,14 +414,57 @@ async fn destination_exists(
         .await?)
 }
 
-/// The answer in order: the reply, the record lists, a capture run's
-/// journal, filing and link blocks, the proposed changes (shown from the
-/// run's actions), then the follow-up buttons.
+pub(super) const SOURCES: &str = "sources";
+const SOURCE_NOTES_LIMIT: usize = 10;
+const SOURCE_URLS_LIMIT: usize = 5;
+
+/// Adds to a search-first answer's one `sources` block: the notes a
+/// `show_records` call showed, and whether and where it read the web.
+pub(super) fn add_sources(stored: &mut Vec<Value>, notes: &[Value], web: bool, url: Option<&str>) {
+    let at = match stored.iter().position(|b| b["type"] == json!(SOURCES)) {
+        Some(at) => at,
+        None => {
+            stored.push(json!({ "type": SOURCES, "notes": [], "web": false, "urls": [] }));
+            stored.len() - 1
+        }
+    };
+    let block = &mut stored[at];
+    if let Some(kept) = block["notes"].as_array_mut() {
+        for note in notes {
+            if kept.len() < SOURCE_NOTES_LIMIT && !kept.iter().any(|k| k["id"] == note["id"]) {
+                kept.push(json!({ "id": note["id"], "title": note["title"] }));
+            }
+        }
+    }
+    if web {
+        block["web"] = json!(true);
+    }
+    if let (Some(url), Some(kept)) = (url, block["urls"].as_array_mut())
+        && kept.len() < SOURCE_URLS_LIMIT
+        && !kept.iter().any(|k| k == url)
+    {
+        kept.push(json!(url));
+    }
+}
+
+/// The notes of a `records` block when it lists notes only, as a
+/// search-first answer's sources.
+pub(super) fn only_notes(block: &Value) -> Option<&Vec<Value>> {
+    let items = block["items"].as_array()?;
+    (!items.is_empty() && items.iter().all(|i| i["kind"] == json!("note"))).then_some(items)
+}
+
+/// The answer in order: the reply, a search-first answer's sources, the
+/// record lists, a capture run's journal, filing and link blocks, the
+/// proposed changes (shown from the run's actions), then the follow-up
+/// buttons. `searched_first`: a finished search-first run, whose reply
+/// says it is not from the notes when nothing else says where it is from.
 pub(super) fn answer(
     reply: Option<&str>,
     stored: &Value,
     proposed: bool,
     question: Option<&Value>,
+    searched_first: bool,
 ) -> Value {
     let stored = stored.as_array().map_or(&[][..], Vec::as_slice);
     let of = |kind: &'static str| {
@@ -438,8 +481,15 @@ pub(super) fn answer(
         (reply, _) => reply,
     };
     let mut out = Vec::new();
-    if let Some(reply) = reply.filter(|r| !params::blank(r)) {
+    let replied = reply.filter(|r| !params::blank(r));
+    if let Some(reply) = replied {
         out.push(json!({ "type": "text", "text": reply }));
+    }
+    let mut sources = of(SOURCES).peekable();
+    if sources.peek().is_some() {
+        out.extend(sources);
+    } else if searched_first && replied.is_some() && !proposed && asked.is_none() {
+        out.push(json!({ "type": SOURCES, "notes": [], "web": false, "urls": [] }));
     }
     out.extend(of("records"));
     out.extend(of("journal"));
@@ -576,6 +626,7 @@ mod tests {
             &json!([{ "type": "actions", "items": [] }]),
             true,
             Some(&question),
+            false,
         );
         assert_eq!(
             got,
@@ -586,5 +637,87 @@ mod tests {
                 { "type": "actions", "items": [] },
             ])
         );
+    }
+
+    #[test]
+    fn a_search_first_reply_says_not_from_the_notes_only_when_nothing_else_does() {
+        let none = json!({ "type": SOURCES, "notes": [], "web": false, "urls": [] });
+        let noted = json!({ "type": SOURCES, "notes": [{ "id": "n", "title": "Budget" }], "web": false, "urls": [] });
+        let question = json!({ "text": "Which one?", "options": [] });
+        // Name, reply, stored blocks, proposed, question, search-first, the sources wanted.
+        type Case<'a> = (
+            &'a str,
+            Option<&'a str>,
+            Value,
+            bool,
+            Option<&'a Value>,
+            bool,
+            Option<&'a Value>,
+        );
+        let cases: [Case; 6] = [
+            (
+                "plain reply",
+                Some("Paris."),
+                json!([]),
+                false,
+                None,
+                true,
+                Some(&none),
+            ),
+            (
+                "not search-first",
+                Some("Paris."),
+                json!([]),
+                false,
+                None,
+                false,
+                None,
+            ),
+            (
+                "no reply text",
+                Some(" "),
+                json!([]),
+                false,
+                None,
+                true,
+                None,
+            ),
+            (
+                "proposed changes",
+                Some("Added."),
+                json!([]),
+                true,
+                None,
+                true,
+                None,
+            ),
+            (
+                "asked a question",
+                Some("Which one?"),
+                json!([]),
+                false,
+                Some(&question),
+                true,
+                None,
+            ),
+            (
+                "showed notes",
+                Some("Paris."),
+                json!([noted.clone()]),
+                false,
+                None,
+                true,
+                Some(&noted),
+            ),
+        ];
+        for (name, reply, stored, proposed, asked, searched, want) in cases {
+            let got = answer(reply, &stored, proposed, asked, searched);
+            let sources = got
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["type"] == json!(SOURCES));
+            assert_eq!(sources, want, "{name}");
+        }
     }
 }

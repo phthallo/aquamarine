@@ -157,6 +157,86 @@ async fn pick(
     .await
 }
 
+/// Notes a search-first answer starts from, and how much of each.
+pub(crate) const FOUND_LIMIT: i64 = 5;
+pub(crate) const FOUND_CHARS: usize = 1_500;
+/// Words this long also match by their first [`PREFIX_CHARS`] letters.
+const PREFIX_FROM: usize = 5;
+const PREFIX_CHARS: usize = 4;
+
+/// A note a search-first answer starts from.
+pub(crate) struct Found {
+    pub id: Uuid,
+    pub title: String,
+    pub text: String,
+}
+
+/// `found`: up to [`FOUND_LIMIT`] notes that share a word with `question`,
+/// best first, each cut to [`FOUND_CHARS`]: active, readable here, and not
+/// a template, a draft or a folder. Any one word is enough, so a question
+/// put another way still finds a note through the words they share.
+pub(crate) async fn found(
+    conn: &mut PgConnection,
+    account: Uuid,
+    question: &str,
+) -> Result<Vec<Found>, sqlx::Error> {
+    let lexemes: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT lexeme FROM unnest(to_tsvector('english', $1)) ORDER BY lexeme",
+    )
+    .bind(question)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(query) = or_query(&lexemes) else {
+        return Ok(Vec::new());
+    };
+    let text = canvas::SEARCHED_BODY;
+    let vector = format!("to_tsvector('english', title || ' ' || {text})");
+    let notes: Vec<Note> = sqlx::query_as(&format!(
+        "SELECT id, title, icon, {text} AS body FROM pages \
+         WHERE account_id = $1 AND archived_at IS NULL AND ciphertext IS NULL \
+         AND NOT template AND NOT draft AND kind IN ('page', 'canvas') \
+         AND {vector} @@ $2::tsquery \
+         ORDER BY ts_rank({vector}, $2::tsquery) DESC, updated_at DESC LIMIT $3"
+    ))
+    .bind(account)
+    .bind(&query)
+    .bind(FOUND_LIMIT)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(notes
+        .into_iter()
+        .map(|note| Found {
+            id: note.id,
+            title: note.display_title().to_string(),
+            text: note
+                .body
+                .as_deref()
+                .unwrap_or("")
+                .chars()
+                .take(FOUND_CHARS)
+                .collect(),
+        })
+        .collect())
+}
+
+/// The lexemes as one OR query, each quoted, and a long one also by its
+/// first letters, so one typo after them still matches.
+fn or_query(lexemes: &[String]) -> Option<String> {
+    let quoted = |word: &str| format!("'{}'", word.replace('\\', "").replace('\'', "''"));
+    let mut terms: Vec<String> = Vec::new();
+    for lexeme in lexemes.iter().filter(|l| !l.is_empty()) {
+        terms.push(quoted(lexeme));
+        if lexeme.chars().count() >= PREFIX_FROM {
+            let prefix: String = lexeme.chars().take(PREFIX_CHARS).collect();
+            let term = format!("{}:*", quoted(&prefix));
+            if !terms.contains(&term) {
+                terms.push(term);
+            }
+        }
+    }
+    (!terms.is_empty()).then(|| terms.join(" | "))
+}
+
 fn prompt(question: &str, notes: &[Note]) -> String {
     let notes: Vec<String> = notes
         .iter()

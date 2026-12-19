@@ -34,6 +34,7 @@ mod routines;
 mod runner;
 mod runs_on_auto;
 mod sealed;
+mod search_first;
 mod settings;
 mod signin;
 mod site;
@@ -104,6 +105,7 @@ pub fn all() -> Vec<Case> {
         research::CASES,
         task_agents::CASES,
         resurfacing::CASES,
+        search_first::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

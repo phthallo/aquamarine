@@ -82,6 +82,7 @@ const CONTEXT_SCALARS: &[&str] = &[
     "capture",
     "journal_page_id",
     "journal_anchor",
+    "search_first",
 ];
 // Kept from the conversation's first message, so that a reply cannot turn a
 // question into a capture run, which saves changes at once.
@@ -140,6 +141,15 @@ struct AiRun {
 }
 
 impl AiRun {
+    /// A search-first run whose blocks the server keeps. A device that
+    /// drives the run keeps none, so where its answer came from is unknown.
+    fn searched_first(&self) -> bool {
+        self.context.as_object().is_some_and(|context| {
+            super::agent::searches_first(context)
+                && context.get("device_loop") != Some(&json!(true))
+        })
+    }
+
     /// `as_json` without its actions; `proposed` when it has some, which the
     /// answer's blocks place.
     fn json(&self, zone: Tz, proposed: bool) -> Map<String, Value> {
@@ -170,6 +180,7 @@ impl AiRun {
                 &self.blocks,
                 proposed,
                 question.as_ref(),
+                self.status == RunStatus::Done && self.searched_first(),
             ),
         );
         out.insert(
@@ -672,6 +683,12 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
             }
             continue;
         }
+        if key == "found_notes" {
+            if let Some(kept_notes) = found_notes(value) {
+                kept.insert(key.clone(), kept_notes);
+            }
+            continue;
+        }
         let keep = if key == "file_autonomy" {
             value.as_str().is_some_and(|v| FILE_AUTONOMY.contains(&v))
         } else if CONTEXT_SCALARS.contains(&key.as_str()) {
@@ -720,6 +737,39 @@ fn destinations(sent: &Value) -> Option<Value> {
             })
         })
         .take(DESTINATIONS_LIMIT)
+        .collect();
+    (!kept.is_empty()).then_some(Value::Array(kept))
+}
+
+/// The notes a device found for a search-first question where notes are
+/// end-to-end encrypted: the first `ask::FOUND_LIMIT` well-formed ones, each
+/// title on one line and each text cut as the server cuts its own.
+fn found_notes(sent: &Value) -> Option<Value> {
+    let limit = usize::try_from(super::ask::FOUND_LIMIT).unwrap_or(0);
+    let kept: Vec<Value> = sent
+        .as_array()?
+        .iter()
+        .filter_map(|note| {
+            let id = Uuid::parse_str(note.get("id")?.as_str()?.trim()).ok()?;
+            let title: String = note
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(DESTINATION_TITLE_LIMIT)
+                .collect();
+            let text: String = note
+                .get("text")?
+                .as_str()?
+                .chars()
+                .take(super::ask::FOUND_CHARS)
+                .collect();
+            Some(json!({ "id": id.to_string(), "title": title, "text": text }))
+        })
+        .take(limit)
         .collect();
     (!kept.is_empty()).then_some(Value::Array(kept))
 }

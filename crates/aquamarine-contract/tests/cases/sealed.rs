@@ -35,6 +35,10 @@ pub const CASES: &[Case] = &[
         keyless_mcp_no_ciphertext,
     ),
     case("sealed/edited-by-names-only-the-member", edited_by),
+    case(
+        "sealed/search-first-sends-no-note-text-without-consent",
+        search_first_no_consent,
+    ),
     case("sealed/key-token-adds-a-canvas-card", key_token_canvas_card),
     case("sealed/key-token-edits-canvas-cards", key_token_canvas_edit),
 ];
@@ -316,7 +320,11 @@ struct Sealed<'a> {
 }
 
 fn sealed_workspace(env: &Env) -> Result<Sealed<'_>, String> {
-    let ws = env.workspace()?;
+    sealing(env, env.workspace()?)
+}
+
+/// [`sealed_workspace`] from `ws`, which may already hold plain records.
+fn sealing<'e>(env: &'e Env, ws: Workspace<'e>) -> Result<Sealed<'e>, String> {
     let desktop = keys::device(env, &ws, ws.token.clone())?;
     let (resp, kim) = keys::create_key(env, &ws, &desktop)?;
     resp.status(201)?;
@@ -858,6 +866,77 @@ fn assistant_no_ciphertext(env: &Env) -> Outcome {
             if !request.body.contains("can't be read here") {
                 return Err(format!("{what} is not marked encrypted: {}", request.body));
             }
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Where notes are end-to-end encrypted the server never searches them for
+/// a search-first question, not even a note from before they were: without
+/// the device's notes (sent only under the person's consent) the model gets
+/// no `<notes>` and no note text. Notes the device sends go with the
+/// question and are gone from the run once it ends.
+fn search_first_no_consent(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let plain = env.workspace()?;
+    plain.create(
+        "/pages",
+        json!({ "title": "Lantern fair", "body": "The lantern fair budget is 300." }),
+    )?;
+    let Sealed { ws, .. } = sealing(env, plain)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    const TURNS: &[&str] = &[
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
+    let listener = super::ai::listen_in_turn(port, requests.clone(), stop.clone(), TURNS)?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "selected": true }),
+        )?;
+        let ask = |context: Value| -> Result<String, String> {
+            let started = ws.post(
+                "/ai/runs",
+                json!({ "prompt": "What is the lantern fair budget?", "context": context }),
+            )?;
+            started.status(202)?;
+            let run = aquamarine_contract::id_of(&started.body)?;
+            super::ai::finished(&ws, &run)?.same("/status", json!("done"))?;
+            Ok(run)
+        };
+        ask(json!({ "search_first": true }))?;
+        let first = super::search_first::asked(&requests.lock().unwrap()[0]);
+        if first.contains("<notes>") || first.contains("300") {
+            return Err(format!("the model got note text without consent: {first}"));
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let run = ask(json!({
+            "search_first": true,
+            "found_notes": [{ "id": id, "title": "Diary", "text": "Dear diary, the lantern stall costs 40." }],
+        }))?;
+        let second = super::search_first::asked(&requests.lock().unwrap()[1]);
+        if !second.contains("<notes>") || !second.contains("the lantern stall costs 40") {
+            return Err(format!(
+                "the device's notes did not go with the question: {second}"
+            ));
+        }
+        let kept: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT context::text || transcript::text FROM ai_runs WHERE id = $1::uuid",
+            )
+            .bind(run),
+        )?;
+        if kept.contains("lantern stall") {
+            return Err(format!("the run kept the device's notes: {kept}"));
         }
         Ok(())
     })();

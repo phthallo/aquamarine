@@ -31,7 +31,7 @@ pub(crate) mod device;
 
 pub(super) const ASK: &str = "ask_user";
 pub(super) const FIND_TOOLS: &str = "find_tools";
-const WEB_SEARCH: &str = "web_search";
+pub(super) const WEB_SEARCH: &str = "web_search";
 pub(super) const WEB_FETCH: &str = "web_fetch";
 /// Names the assistant's own tools take, which no other tool may use.
 const RESERVED: &[&str] = &[

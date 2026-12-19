@@ -322,6 +322,60 @@ describe("the answer card", () => {
     store.stop();
   });
 
+  it("asks from Today's box notes first and says in one line where the answer came from", async () => {
+    const page = { id: "n1", title: "Lisbon trip", body: "Flights leave May 4.", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" };
+    const lines: [unknown, string][] = [
+      [{ type: "sources", notes: [{ id: "n1", title: "Lisbon trip" }], web: false, urls: [] }, "From your notesLisbon trip"],
+      [{ type: "sources", notes: [], web: true, urls: ["https://www.metrolisboa.pt/horarios"] }, "From the webmetrolisboa.pt"],
+      [{ type: "sources", notes: [], web: false, urls: [] }, "Not from your notes"]
+    ];
+    for (const [sources, line] of lines) {
+      const { store, runs } = await open("today", { pages: [page] }, [], { actions: [], blocks: [{ type: "text", text: "Tuesday at 07:10." }, sources] });
+      ctrlJ();
+      await wait();
+      type(box(), "when do we fly to lisbon");
+      await vi.waitFor(() => expect(runs()).toHaveLength(1));
+      expect(runs()[0].body.context.search_first).toBe(true);
+      // The server reads plain notes itself.
+      expect(runs()[0].body.context).not.toHaveProperty("found_notes");
+      await vi.waitFor(() => expect(card()?.querySelector(".ai-sources")?.textContent).toBe(line), { timeout: 3000 });
+      if (line.startsWith("From your notes")) {
+        fireEvent.click(button(card()!, "Lisbon trip"));
+        await vi.waitFor(() => expect(location.hash).toBe("#/page/n1"));
+      }
+      store.stop();
+      cleanup();
+      setAskMode(false);
+    }
+  });
+
+  it("sends the notes this device found where notes are encrypted, only under the AI opt-in", async () => {
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const pages = [
+      { id: "n1", title: "Lisbon trip", body: "Flights leave May 4.", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" },
+      { id: "n2", title: "Garden", body: "Water the tomatoes.", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }
+    ];
+    const { store, runs } = await open("today", { pages }, [provider], { actions: [] });
+    const keys = keysFor(store);
+    keys.ready = async () => {};
+    keys.encrypted = () => true;
+    ctrlJ();
+    await wait();
+    type(box(), "when do the lisbn flights leave");
+    await vi.waitFor(() => expect(runs()).toHaveLength(1));
+    expect(runs()[0].body.context.search_first).toBe(true);
+    expect(runs()[0].body.context).not.toHaveProperty("found_notes");
+
+    localStorage.setItem("aquamarine.capture-ai.a1", JSON.stringify({ terms: 2, hosts: ["api.anthropic.com"] }));
+    await vi.waitFor(() => expect(store.ai.thread.busy).toBe(false));
+    // The bodies as this device decrypts them (`loadEncryptedBodies`).
+    for (const page of pages) store.pages.set(page.id, { ...store.pages.get(page.id)!, body: page.body });
+    type(box(), "when do the lisbn flights leave");
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    expect(runs()[1].body.context.found_notes).toEqual([{ id: "n1", title: "Lisbon trip", text: "Flights leave May 4." }]);
+    store.stop();
+  });
+
   it("lists a change Today doesn't show with its buttons, not as a link to its own rows", async () => {
     const note = { id: "a1", tool: "notes_create", summary: "Add note “Lisbon trip”", arguments: { title: "Lisbon trip" } };
     const { store } = await open("today", {}, [], { actions: [note] });

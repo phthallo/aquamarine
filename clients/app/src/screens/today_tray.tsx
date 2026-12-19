@@ -27,6 +27,7 @@ import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
 import { anchoredAsk, askMode, setAskMode } from "../ask_mode";
 import { screenContext } from "../screen_context";
+import { foundNotes } from "../found_notes";
 
 // What a card asked from the box points at on a wide window.
 const BESIDE_BOX = ".today-tray .composer";
@@ -319,7 +320,7 @@ export function DayTray(props: {
   // wide window it shows in a card beside the box instead, whose own field
   // takes the replies, so the box goes back to writing to the note.
   async function ask(text: string) {
-    const context = screenContext(props.route?.() ?? "today");
+    const context = { ...screenContext(props.route?.() ?? "today"), search_first: true, ...(await foundNotes(props.store, text)) };
     if (anchoredAsk()) {
       const current = props.store.ai.thread;
       const thread = current.anchor === BESIDE_BOX && !current.label ? current : props.store.ai.branch({ anchor: BESIDE_BOX, route: props.route?.() ?? "today" });

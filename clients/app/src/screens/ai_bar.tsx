@@ -23,6 +23,7 @@ import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
 import { ActionArgs } from "./ai_args";
 import { Chip } from "~/ui/chip";
+import "../styles/related.css";
 
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
 
@@ -375,6 +376,33 @@ function whenOf(item: AiRecordItem, today: string, timeFormat?: string, tz?: str
 // Records the assistant looked up, under a heading such as "Next week".
 // Tasks and events are rows with their time; notes are chips. Each opens
 // its record. Titles follow the record as it is now when this device has it.
+type SourcesBlock = Extract<AiBlock, { type: "sources" }>;
+
+// Where a search-first answer came from, as one quiet line: the notes it
+// drew on, the sites it read, or that it is not from the notes.
+function Sources(props: { store: Store; nav: Navigate; block: SourcesBlock }) {
+  const store = useStore(props.store);
+  const sites = () => [...new Set(props.block.urls.map((url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } }).filter(Boolean))];
+  const titleOf = (note: SourcesBlock["notes"][number]) => noteTitle({ title: store().pages.get(note.id)?.title || note.title || "" });
+  return (
+    <p class="related-strip ai-sources">
+      <Show when={props.block.notes.length}>
+        <span class="related-label">From your notes</span>
+        <For each={props.block.notes}>{(note) => (
+          <button type="button" class="link related-link" data-tone="quiet" title={titleOf(note)} onClick={() => props.nav.page(note.id)}>{titleOf(note)}</button>
+        )}</For>
+      </Show>
+      <Show when={props.block.web}>
+        <span class="related-label">From the web</span>
+        <For each={sites()}>{(site) => <span class="related-site">{site}</span>}</For>
+      </Show>
+      <Show when={!props.block.notes.length && !props.block.web}>
+        <span class="related-label">Not from your notes</span>
+      </Show>
+    </p>
+  );
+}
+
 function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
   const store = useStore(props.store);
   const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note");
@@ -501,6 +529,8 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
       const at = list.findIndex((b) => b.type === "actions");
       list.splice(at < 0 ? list.length : at, 0, { type: "proposals" });
     }
+    // Proposed changes are not an answer to label as not from the notes.
+    if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
     return list;
   };
   return (
@@ -514,6 +544,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
             <ToCanvas store={props.store} route={props.route} run={props.run} block={blockIndex(props.run, block())} text={text()} />
           </>
         )}</Match>
+        <Match when={block().type === "sources" && (block() as SourcesBlock)}>{(b) => <Sources store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => <Records store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => {
           const shown = () => text().split("\n").map(plainText).filter(Boolean).join(" ");

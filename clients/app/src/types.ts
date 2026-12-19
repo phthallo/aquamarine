@@ -1035,6 +1035,9 @@ export type AiBlock =
   | { type: "not_journal" }
   // A page a capture run read from a link in the message.
   | { type: "link"; url: string; title: string; site: string }
+  // Where a search-first answer came from: the notes it showed, and the
+  // web. None of either: not from the notes.
+  | { type: "sources"; notes: { id: string; title: string | null }[]; web: boolean; urls: string[] }
   // A capture run's guess at where an entry belongs besides the daily note,
   // which the app files itself. `anchor`: the entry's stamp. `destination_id`:
   // a folder or note for "note" (null for the top level), a note for
@@ -1392,6 +1395,11 @@ export interface AiContext {
   // The memory note's text, sent when it is end-to-end encrypted, since the
   // server can't read it.
   memory?: string;
+  // Answer from the notes first, then the web or the model's own knowledge.
+  search_first?: boolean;
+  // Where notes are end-to-end encrypted: the notes this device found for
+  // the question, sent only under the capture opt-in.
+  found_notes?: { id: string; title: string; text: string }[];
 }
 
 export interface TagUse {
