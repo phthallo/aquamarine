@@ -29,5 +29,7 @@
   { "slug": "exam-practice", "name": "Exam practice", "kind": "tasks", "path": "study/exam-practice.json", "description": "A practice quiz 3 days before each exam" },
   { "slug": "study-sessions", "name": "Study sessions", "kind": "tasks", "path": "study/study-sessions.json", "description": "Times for study sessions and practice quizzes" },
   { "slug": "image-palettes", "name": "Image palettes", "kind": "notes", "path": "studio/image-palettes.json", "description": "A palette or palette tag for each new library image" },
-  { "slug": "moodboard-offers", "name": "Moodboard offers", "kind": "notes", "path": "studio/moodboard-offers.json", "description": "New library images on the moodboards that share their tag" }
+  { "slug": "moodboard-offers", "name": "Moodboard offers", "kind": "notes", "path": "studio/moodboard-offers.json", "description": "New library images on the moodboards that share their tag" },
+  { "slug": "dev-log", "name": "Dev log", "kind": "tasks", "path": "dev/dev-log.json", "description": "A Journal line for each finished task with a pull request" },
+  { "slug": "pull-requests", "name": "Pull requests", "kind": "tasks", "path": "dev/pull-requests.json", "description": "Tasks ticked when their pull request merges, and a task when CI fails" }
 ]

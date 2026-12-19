@@ -111,6 +111,10 @@ const LABELS: &[(&str, &str)] = &[
         super::workspace::studio_agents::MOODBOARD_OFFERS,
         "Offer new images to moodboards",
     ),
+    (
+        super::workspace::dev_agents::DEV_LOG,
+        "Log finished pull requests",
+    ),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the
@@ -323,6 +327,7 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
     tools.extend(super::workspace::people_pages::tools());
     tools.extend(super::workspace::study_agents::tools());
     tools.extend(super::workspace::studio_agents::tools());
+    tools.extend(super::workspace::dev_agents::tools());
     tools.extend(remote);
     Ok(tools)
 }
@@ -632,6 +637,10 @@ pub(super) async fn run(
     if super::workspace::studio_agents::SCANS.contains(&tool.name.as_str()) {
         drop(conn);
         return super::workspace::studio_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
+    }
+    if super::workspace::dev_agents::SCANS.contains(&tool.name.as_str()) {
+        drop(conn);
+        return super::workspace::dev_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
     }
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {

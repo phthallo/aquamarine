@@ -371,9 +371,8 @@ async fn run_claimed(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let coding = coding.and_then(|c| coding::tool(c, &tools).map(|tool| (c, tool)));
-    if let Some((_, tool)) = &coding {
-        tools.push(tool.clone());
+    if let Some(c) = coding {
+        tools.extend(coding::tools(c, &tools));
     }
     let failed = |message: String| End {
         reply: None,
@@ -420,7 +419,7 @@ async fn run_claimed(
                 .await
             } else {
                 match coding {
-                    Some((coding, _)) => {
+                    Some(coding) => {
                         let mut device = coding::WithCoding {
                             runner,
                             coding,

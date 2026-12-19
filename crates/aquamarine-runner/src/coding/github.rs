@@ -47,6 +47,56 @@ pub fn push_refspec(branch: &str, default: &str) -> Result<String, String> {
     Ok(format!("HEAD:refs/heads/{branch}"))
 }
 
+/// The repository and number of a pull request's address,
+/// `https://github.com/<owner>/<repo>/pull/<number>`, and nothing else: no
+/// query, fragment, other host or other page.
+pub fn pull_address(url: &str) -> Option<(String, u64)> {
+    let rest = url.trim().strip_prefix(ORIGIN)?;
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [owner, repo, "pull", number] = parts.as_slice() else {
+        return None;
+    };
+    let name = format!("{owner}/{repo}");
+    let number = (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+        .then(|| number.parse::<u64>().ok())
+        .flatten()
+        .filter(|n| *n > 0)?;
+    valid_repo(&name).then_some((name, number))
+}
+
+/// The most failing checks a status names.
+const FAILING_NAMED: usize = 5;
+const CHECK_NAME_CHARS: usize = 80;
+
+/// What the checks on a commit come to: `failing` when one failed or timed
+/// out, else `pending` while one runs, else `passing`, or `none` when there
+/// are none. Each check is (status, conclusion, name), as GitHub's check
+/// runs give them. Also the names of the failing ones.
+pub fn checks_state(runs: &[(String, String, String)]) -> (&'static str, Vec<String>) {
+    let failing: Vec<String> = runs
+        .iter()
+        .filter(|(_, conclusion, _)| {
+            matches!(
+                conclusion.as_str(),
+                "failure" | "timed_out" | "startup_failure"
+            )
+        })
+        .map(|(_, _, name)| name.chars().take(CHECK_NAME_CHARS).collect())
+        .take(FAILING_NAMED)
+        .collect();
+    let state = if !failing.is_empty() {
+        "failing"
+    } else if runs.iter().any(|(status, _, _)| status != "completed") {
+        "pending"
+    } else if runs.is_empty() {
+        "none"
+    } else {
+        "passing"
+    };
+    (state, failing)
+}
+
 pub struct Repo {
     pub full_name: String,
     pub default_branch: String,
@@ -121,6 +171,94 @@ impl GitHub<'_> {
             return Err(format!("{} has no default branch.", repo.full_name));
         }
         Ok(repo)
+    }
+
+    /// A GET's JSON answer, or what went wrong by status only.
+    async fn get_json(&self, path: &str, what: &str) -> Result<Value, String> {
+        let response = self
+            .request(reqwest::Method::GET, path)
+            .send()
+            .await
+            .map_err(|_| "Could not reach GitHub.".to_string())?;
+        match response.status() {
+            StatusCode::OK => {}
+            s if s.is_redirection() => return Err(format!("{what} has moved on GitHub.")),
+            StatusCode::UNAUTHORIZED => return Err("GitHub rejected the runner's token.".into()),
+            StatusCode::NOT_FOUND => {
+                return Err(format!(
+                    "{what} is not on GitHub, or the runner's token cannot see it."
+                ));
+            }
+            s => return Err(format!("GitHub answered {} for {what}.", s.as_u16())),
+        }
+        response
+            .bytes()
+            .await
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .ok_or_else(|| "GitHub sent an answer that could not be read.".to_string())
+    }
+
+    /// The state of pull request `number` of `name` and the checks on its
+    /// newest commit, when GitHub names its repository as one of `repos`.
+    /// Only fixed fields are answered.
+    pub async fn pull_status(
+        &self,
+        name: &str,
+        number: u64,
+        repos: &[String],
+    ) -> Result<Value, String> {
+        let what = format!("{name}#{number}");
+        let pull = self
+            .get_json(&format!("/repos/{name}/pulls/{number}"), &what)
+            .await?;
+        let text = |pointer: &str| pull.pointer(pointer).and_then(Value::as_str).unwrap_or("");
+        if !allowed(repos, text("/base/repo/full_name")) {
+            return Err(format!("{name} is not one this runner may read."));
+        }
+        let merged = pull.get("merged").and_then(Value::as_bool) == Some(true);
+        let state = match (merged, text("/state")) {
+            (true, _) => "merged",
+            (false, "open") => "open",
+            _ => "closed",
+        };
+        let sha = text("/head/sha");
+        let valid_sha = !sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit());
+        let runs = if valid_sha {
+            let found = self
+                .get_json(
+                    &format!("/repos/{name}/commits/{sha}/check-runs?per_page=100"),
+                    &what,
+                )
+                .await?;
+            found
+                .get("check_runs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|run| {
+                    let field = |key: &str| {
+                        run.get(key)
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    (field("status"), field("conclusion"), field("name"))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (checks, failing) = checks_state(&runs);
+        let branch: String = text("/head/ref").chars().take(200).collect();
+        Ok(json!({
+            "url": format!("{ORIGIN}{name}/pull/{number}"),
+            "state": state,
+            "draft": pull.get("draft").and_then(Value::as_bool).unwrap_or(false),
+            "branch": branch,
+            "checks": checks,
+            "failing_checks": failing,
+        }))
     }
 
     /// Opens a pull request from `branch` into the default branch and
@@ -375,6 +513,77 @@ mod tests {
         assert_eq!(body["draft"], json!(true));
         assert_eq!(body["base"], "main");
         assert_eq!(body["head"], "aquamarine/task-1");
+    }
+
+    #[test]
+    fn only_a_pull_request_address_on_github_is_read() {
+        let cases = [
+            (
+                "https://github.com/owner/repo/pull/12",
+                Some(("owner/repo", 12)),
+            ),
+            (
+                "https://github.com/Owner/Repo/pull/12/",
+                Some(("Owner/Repo", 12)),
+            ),
+            (" https://github.com/a/b.c/pull/1 ", Some(("a/b.c", 1))),
+            ("https://github.com/owner/repo/pull/12/files", None),
+            ("https://github.com/owner/repo/pull/12?x=1", None),
+            ("https://github.com/owner/repo/pull/0", None),
+            ("https://github.com/owner/repo/pull/-1", None),
+            ("https://github.com/owner/repo/issues/12", None),
+            ("https://github.com/../repo/pull/12", None),
+            ("http://github.com/owner/repo/pull/12", None),
+            ("https://github.com.evil.test/owner/repo/pull/12", None),
+            ("https://gist.github.com/owner/repo/pull/12", None),
+        ];
+        for (url, want) in cases {
+            assert_eq!(
+                pull_address(url),
+                want.map(|(name, n)| (name.to_string(), n)),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn checks_come_to_failing_pending_passing_or_none() {
+        let run = |status: &str, conclusion: &str, name: &str| {
+            (status.to_string(), conclusion.to_string(), name.to_string())
+        };
+        let cases = [
+            (vec![], ("none", vec![])),
+            (
+                vec![run("completed", "success", "test")],
+                ("passing", vec![]),
+            ),
+            (
+                vec![
+                    run("completed", "success", "lint"),
+                    run("completed", "skipped", "deploy"),
+                    run("completed", "neutral", "info"),
+                ],
+                ("passing", vec![]),
+            ),
+            (
+                vec![
+                    run("completed", "success", "lint"),
+                    run("in_progress", "", "test"),
+                ],
+                ("pending", vec![]),
+            ),
+            (
+                vec![
+                    run("in_progress", "", "build"),
+                    run("completed", "failure", "test"),
+                    run("completed", "timed_out", "e2e"),
+                ],
+                ("failing", vec!["test".to_string(), "e2e".to_string()]),
+            ),
+        ];
+        for (runs, (state, failing)) in cases {
+            assert_eq!(checks_state(&runs), (state, failing), "{runs:?}");
+        }
     }
 
     #[test]

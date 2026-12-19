@@ -24,6 +24,8 @@ use container::Runtime;
 use github::{Git, GitHub, Repo};
 
 pub const TOOL: &str = "code_change";
+/// Read-only: a pull request's state and checks, for the Dev agents.
+pub const STATUS_TOOL: &str = "pull_request_status";
 /// The clone and the coding loop. The run makes no request to the server
 /// meanwhile, and the server fails a device run after 15 idle minutes, so
 /// this leaves time to commit and check the run before pushing.
@@ -102,8 +104,54 @@ pub fn tool(coding: &Coding, tools: &[Value]) -> Option<Value> {
     }))
 }
 
-/// The run's device with `code_change` answered here. Every other call goes
-/// to the server as before.
+/// The tools this runner adds to a run: `code_change` when the run can read
+/// and write tasks, and `pull_request_status` always.
+pub fn tools(coding: &Coding, tools: &[Value]) -> Vec<Value> {
+    tool(coding, tools)
+        .into_iter()
+        .chain([json!({
+            "name": STATUS_TOOL,
+            "description": "Read a GitHub pull request's state (open, closed or merged), its \
+                branch and whether its checks are passing, failing, pending or none, with the \
+                names of failing checks. Give its address, \
+                https://github.com/<owner>/<repo>/pull/<number>, in one of the repositories \
+                this runner allows. It changes nothing.",
+            "input_schema": {
+                "type": "object",
+                "properties": { "url": { "type": "string" } },
+                "required": ["url"],
+            },
+        })])
+        .collect()
+}
+
+/// `pull_request_status`: refuses an address that is not a pull request of
+/// an allowed repository before asking GitHub anything.
+async fn pull_request_status(
+    hub: &GitHub<'_>,
+    repos: &[String],
+    args: &Value,
+) -> Result<String, String> {
+    let url = args.get("url").and_then(Value::as_str).unwrap_or("");
+    let Some((name, number)) = github::pull_address(url) else {
+        return Err(
+            "Give a pull request's address, https://github.com/<owner>/<repo>/pull/<number>."
+                .into(),
+        );
+    };
+    if !github::allowed(repos, &name) {
+        return Err(format!(
+            "{name} is not one this runner may read. It may read: {}.",
+            repos.join(", ")
+        ));
+    }
+    hub.pull_status(&name, number, repos)
+        .await
+        .map(|status| status.to_string())
+}
+
+/// The run's device with `code_change` and `pull_request_status` answered
+/// here. Every other call goes to the server as before.
 pub struct WithCoding<'a> {
     pub runner: Runner<'a>,
     pub coding: &'a Coding,
@@ -117,9 +165,12 @@ impl Device for WithCoding<'_> {
     }
 
     async fn tool_calls(&mut self, calls: Vec<Value>) -> Result<Vec<Value>, Stop> {
-        let (mine, theirs): (Vec<Value>, Vec<Value>) = calls
-            .into_iter()
-            .partition(|c| c.get("name").and_then(Value::as_str) == Some(TOOL));
+        let (mine, theirs): (Vec<Value>, Vec<Value>) = calls.into_iter().partition(|c| {
+            matches!(
+                c.get("name").and_then(Value::as_str),
+                Some(TOOL | STATUS_TOOL)
+            )
+        });
         let mut results = if theirs.is_empty() {
             Vec::new()
         } else {
@@ -129,6 +180,19 @@ impl Device for WithCoding<'_> {
         for call in mine {
             let id = call.get("id").cloned().unwrap_or(Value::Null);
             let args = call.get("arguments").cloned().unwrap_or(Value::Null);
+            if call.get("name").and_then(Value::as_str) == Some(STATUS_TOOL) {
+                let hub = GitHub {
+                    client: self.runner.client,
+                    token: &self.coding.github_token,
+                };
+                let (content, error) =
+                    match pull_request_status(&hub, &self.coding.repos, &args).await {
+                        Ok(text) => (text, false),
+                        Err(text) => (text, true),
+                    };
+                results.push(json!({ "id": id, "content": content, "is_error": error }));
+                continue;
+            }
             let (content, error) = match self.code(&args).await {
                 Ok(text) => (text, false),
                 Err(CodeError::Ended) => return Err(Stop::Ended),
@@ -620,5 +684,57 @@ mod tests {
         let cut = json!(r#"{"id":"a","title":"T","notes":"long text cut he"#);
         assert!(parse_task(&cut).is_none());
         assert!(parse_task(&json!("Task not found")).is_none());
+    }
+
+    #[test]
+    fn the_status_tool_is_offered_to_every_run() {
+        let coding = configure(&["owner/repo".into()], "img", None, "t").unwrap();
+        let names = |offered: Vec<Value>| -> Vec<String> {
+            offered.iter().map(|t| t["name"].to_string()).collect()
+        };
+        assert_eq!(names(tools(&coding, &[])), [format!("{STATUS_TOOL:?}")]);
+        let task_tools = [
+            json!({ "name": "tasks_get" }),
+            json!({ "name": "tasks_update" }),
+        ];
+        assert_eq!(
+            names(tools(&coding, &task_tools)),
+            [format!("{TOOL:?}"), format!("{STATUS_TOOL:?}")]
+        );
+    }
+
+    /// Without the allowlist check first, these calls would go to GitHub
+    /// and answer its error instead.
+    #[tokio::test]
+    async fn the_status_tool_refuses_other_repositories_before_asking_github() {
+        let client = Client::new();
+        let hub = GitHub {
+            client: &client,
+            token: "t",
+        };
+        let repos = vec!["owner/repo".to_string()];
+        let status =
+            async |url: &str| pull_request_status(&hub, &repos, &json!({ "url": url })).await;
+        assert_eq!(
+            status("https://github.com/other/repo/pull/3").await,
+            Err("other/repo is not one this runner may read. It may read: owner/repo.".into())
+        );
+        assert_eq!(
+            status("https://github.com/owner/repo-fork/pull/3").await,
+            Err("owner/repo-fork is not one this runner may read. It may read: owner/repo.".into())
+        );
+        for bad in [
+            "https://github.com/owner/repo/issues/3",
+            "https://github.com.evil.test/owner/repo/pull/3",
+            "https://api.github.com/repos/owner/repo/pulls/3",
+        ] {
+            assert!(
+                status(bad)
+                    .await
+                    .unwrap_err()
+                    .starts_with("Give a pull request's address"),
+                "{bad}"
+            );
+        }
     }
 }

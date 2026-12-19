@@ -377,6 +377,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [studio agents](behaviour/agents/studio.md).
 - **Proof:** `cargo test -p aquamarine-server --lib studio_agents`; contract cases `audience-agents/studio-image-palettes`, `audience-agents/studio-moodboard-offers`.
 
+### Dev agents
+- **Reach:** the agent packs in `community/agents/dev/`, added from the Agents screen: Dev log and Pull requests. Their changes wait in Needs you: a Journal line in the daily note for a finished task with a pull request, a ticked task when its pull request merges, and a "Fix CI on <branch>" task when checks fail. Pull requests runs only on a runner with coding on.
+- **Behaviour:** [dev agents](behaviour/agents/dev.md); [code changes on a runner](behaviour/ai/coding-on-runners.md).
+- **Proof:** `cargo test -p aquamarine-server --lib dev_agents`; `cargo test -p aquamarine-runner`; contract case `audience-agents/dev-log`.
+
 ### Task agents
 - **Reach:** the agent packs in `community/agents/tasks/` (Stuck detector, Close-out, Commitment catcher, Waiting-on, Best hours, Week defender); their changes in Needs you; the Best hours band on Today's timeline; Settings › Workday › "Focus time a week".
 - **Behaviour:** [task agents](behaviour/agents/tasks.md).

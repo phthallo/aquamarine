@@ -15,6 +15,7 @@ pub const CASES: &[Case] = &[
     case("audience-agents/study-sessions", study_sessions),
     case("audience-agents/studio-image-palettes", image_palettes),
     case("audience-agents/studio-moodboard-offers", moodboard_offers),
+    case("audience-agents/dev-log", dev_log),
 ];
 
 fn uuid(text: &str) -> Result<Uuid, String> {
@@ -483,4 +484,84 @@ fn moodboard_offers(env: &Env) -> Outcome {
         json!("file names no file in this workspace"),
     )?;
     stays_dismissed(env, &ws, &workflow, &offers[0])
+}
+
+/// A completed task with a "Draft PR:" line gets a line in the Journal of
+/// its day's daily note, stamped when it was completed; an open one and
+/// one with no pull request get none. Accepted, the line is in the note.
+fn dev_log(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = |title: &str, notes: &str, complete: bool| -> Result<String, String> {
+        let id = ws.create("/tasks", json!({ "title": title, "notes": notes }))?;
+        if complete {
+            ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+        }
+        Ok(id)
+    };
+    task(
+        "Fix login",
+        "Draft PR: https://github.com/owner/repo/pull/7\n\nAdded a check.",
+        true,
+    )?;
+    task(
+        "Tidy [docs]",
+        "Draft PR: https://github.com/owner/repo/pull/8",
+        true,
+    )?;
+    task("Buy milk", "From the shop", true)?;
+    task(
+        "Still open",
+        "Draft PR: https://github.com/owner/repo/pull/9",
+        false,
+    )?;
+    let workflow = pass(&ws, "Dev log", "dev_log")?;
+    let done = run(&ws, &workflow)?;
+    if done["reply"].as_str() != Some("2 finished pull requests for the dev log.") {
+        return Err(format!("the run answered {done}"));
+    }
+    let ends = [
+        "Done: [Fix login](https://github.com/owner/repo/pull/7)",
+        "Done: [Tidy docs](https://github.com/owner/repo/pull/8)",
+    ];
+    let mut offers = waiting(&ws, "notes_append")?;
+    offers.sort_by_key(|o| {
+        !o["arguments"]["text"]
+            .as_str()
+            .is_some_and(|t| t.ends_with(ends[0]))
+    });
+    let lines: Vec<&str> = offers
+        .iter()
+        .filter_map(|o| o["arguments"]["text"].as_str())
+        .collect();
+    if lines.len() != 2
+        || lines
+            .iter()
+            .zip(ends)
+            .any(|(line, end)| !line.starts_with("## Journal\n\n**") || !line.ends_with(end))
+    {
+        return Err(format!(
+            "not a Journal line for each pull request: {lines:?}"
+        ));
+    }
+    let day = offers[0]["arguments"]["date"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [offers[0]["id"]], "decision": "accept" }),
+    )?
+    .ok()?;
+    let body: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT body FROM pages WHERE account_id = $1 AND title = $2 AND kind = 'page'",
+        )
+        .bind(ws.account_id)
+        .bind(&day),
+    )?;
+    let entry = lines[0].trim_start_matches("## Journal\n\n");
+    if !body.contains(&format!("## Journal\n\n{entry}")) {
+        return Err(format!("the daily note's Journal has no line: {body:?}"));
+    }
+    stays_dismissed(env, &ws, &workflow, &offers[1])
 }

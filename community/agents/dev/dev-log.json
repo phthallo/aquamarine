@@ -1,0 +1,23 @@
+{
+  "slug": "dev-log",
+  "name": "Dev log",
+  "kind": "tasks",
+  "description": "A Journal line for each finished task with a pull request",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "dev_log",
+      "name": "Dev log",
+      "purpose": "log finished pull requests in the daily note",
+      "tool": "dev_log",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [{ "kind": "interval", "every_hours": 1 }],
+      "conditions": null
+    }
+  ]
+}

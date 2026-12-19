@@ -25,6 +25,12 @@ In a device run this runner claims, the run gets one more tool, `code_change`, w
 
 The job reads only the task's title and notes. It never sees the notes the run decrypted, so their text cannot reach GitHub or the task in plain form.
 
+## The pull_request_status tool
+
+When coding is on, every device run this runner claims also gets `pull_request_status`, which reads and changes nothing on GitHub. It takes `url`, a pull request's address in the form `https://github.com/<owner>/<repo>/pull/<number>`. Any other host, page, query or fragment is refused, and so is a repository outside the allowlist; both are refused before any request is made. GitHub's answer must name an allowlisted repository as the pull request's base, so a renamed or moved repository is refused too. The runner's token is used, as for `code_change`.
+
+It answers fixed fields only: `url`, `state` (open, closed or merged), `draft`, `branch` (cut to 200 characters), `checks` and `failing_checks`. `checks` comes from GitHub's check runs on the branch's newest commit: `failing` when one failed, timed out or failed to start, else `pending` while one runs, else `passing`, or `none` when there are none. `failing_checks` names up to 5 failing checks, each cut to 80 characters. Commit statuses from the older status API are not read. The Dev agents' Pull requests pack uses it ([dev agents](../agents/dev.md)).
+
 ## Steps of a job
 
 1. Asks GitHub for the repository and refuses it unless GitHub's own name for it is on the allowlist and the token can push to it. A repository that moved gets a redirect, which the runner does not follow, so it is refused as well.
@@ -96,8 +102,12 @@ A welcome-back brief can read all of these from the run and the task. The server
 - `coding::github::tests::pushes_only_to_a_branch_of_its_own`
 - `coding::github::tests::the_pull_request_opens_as_a_draft_into_the_default_branch`
 - `coding::github::tests::the_token_goes_in_a_basic_header`
+- `coding::github::tests::only_a_pull_request_address_on_github_is_read`
+- `coding::github::tests::checks_come_to_failing_pending_passing_or_none`
 - `coding::tests::coding_is_set_up_only_with_repositories_an_image_and_a_token`
 - `coding::tests::the_tool_is_offered_only_to_a_run_that_reads_and_writes_tasks`
+- `coding::tests::the_status_tool_is_offered_to_every_run`
+- `coding::tests::the_status_tool_refuses_other_repositories_before_asking_github`
 - `coding::tests::a_task_reads_from_tasks_get_content_only_when_whole`
 
-Not confirmed against GitHub: the clone, push and pull request were not run with a real token. One real podman run was checked on Fedora with rootless podman: the container had only `lo`, a connection to 1.1.1.1 failed with `ENETUNREACH`, files it wrote belonged to the runner's user, a commit did not run a hook the container wrote, and a command stopped at its limit left no container behind.
+Not confirmed against GitHub: the clone, push, pull request and `pull_request_status` were not run with a real token. One real podman run was checked on Fedora with rootless podman: the container had only `lo`, a connection to 1.1.1.1 failed with `ENETUNREACH`, files it wrote belonged to the runner's user, a commit did not run a hook the container wrote, and a command stopped at its limit left no container behind.
