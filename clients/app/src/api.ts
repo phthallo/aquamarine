@@ -145,6 +145,17 @@ export interface SignInResult {
   accounts?: Me["accounts"];
 }
 
+// Minutes from ended focus sessions, and from done tasks' durations where a
+// task had none; each task counts once, under its project and each tag.
+export interface TimeReport {
+  from: string;
+  to: string;
+  minutes: number;
+  by_day: { date: string; minutes: number }[];
+  by_project: { project_id: string | null; name: string; keyword: string | null; archived: boolean; minutes: number; tasks: number }[];
+  by_tag: { tag: string; minutes: number }[];
+}
+
 // An encrypted page's text for publishing: `link_targets` maps each
 // lowercased [[link]] to the note it goes to.
 export interface PublishedText { title: string; body: string; link_targets: Record<string, string> }
@@ -594,6 +605,10 @@ export class Api {
   // workspace's focus length applies.
   focusSessions() { return this.get<FocusSession[]>("/focus_sessions"); }
   focusSession(id: string) { return this.get<FocusSession>(`/focus_sessions/${id}`); }
+  timeReport(from?: string, to?: string) {
+    const query = new URLSearchParams(Object.entries({ from, to }).filter((e): e is [string, string] => !!e[1]));
+    return this.get<TimeReport>(`/reports/time${query.size ? `?${query}` : ""}`);
+  }
   // `started_at` is for a session that ran before the client could reach
   // the server; the server never takes a time in the future.
   startFocus(attrs: { task_id?: string | null; planned_minutes?: number; started_at?: string }) { return this.post<FocusSession>("/focus_sessions", attrs); }

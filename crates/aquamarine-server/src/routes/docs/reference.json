@@ -1331,6 +1331,17 @@
             "read:routines"
           ],
           "description": "The week's figures for the week holding `date` (default today): focus minutes, tasks done, routine runs, by day and by project."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/reports/time",
+          "scope": [
+            "read:tasks",
+            "read:focus"
+          ],
+          "description": "Where time went from `from` to `to` (YYYY-MM-DD, both included; the last 7 days by default, at most 366): total `minutes`, `by_day`, `by_project` (`project_id`, `name`, `keyword`, `archived`, `minutes`, `tasks`; one row per project, and two projects may share a name) and `by_tag` (`tag`, `minutes`). A task's time is its ended focus sessions in the range, or its length when it was done in the range with no session. A task with several tags counts under each."
         }
       ]
     },

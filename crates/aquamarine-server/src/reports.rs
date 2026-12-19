@@ -220,6 +220,216 @@ async fn project_names(
         .collect()
 }
 
+/// `GET /reports/time`: where time went from `from` to `to`, both local
+/// dates and included. A task's time is its ended focus sessions in the
+/// range; a task done in the range with no session there counts its length
+/// instead, so no time is counted twice. A session with no task counts
+/// under no project and no tag.
+pub(crate) struct TimeReport {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub total: i64,
+    /// Each date of the range and its minutes.
+    pub by_day: Vec<(NaiveDate, i64)>,
+    /// Most minutes first.
+    pub by_project: Vec<ProjectTime>,
+    /// Tag name and minutes, most first. A task with several tags counts
+    /// under each, so these may add up to more than `total`.
+    pub by_tag: Vec<(String, i64)>,
+}
+
+/// Project names need not be unique, so rows are kept apart by id and carry
+/// the keyword (unique in a workspace) and archived state to tell them apart.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ProjectTime {
+    /// None for time with no project.
+    pub id: Option<Uuid>,
+    pub project: ProjectLabel,
+    pub minutes: i64,
+    pub tasks: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProjectLabel {
+    pub name: String,
+    pub keyword: Option<String>,
+    pub archived: bool,
+}
+
+async fn project_labels(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, ProjectLabel>, sqlx::Error> {
+    sqlx::query("SELECT id, name, keyword, archived_at IS NOT NULL AS archived FROM projects WHERE id = ANY($1)")
+        .bind(ids)
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok((
+                row.try_get("id")?,
+                ProjectLabel {
+                    name: row.try_get("name")?,
+                    keyword: row.try_get("keyword")?,
+                    archived: row.try_get("archived")?,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// A stretch of time counted for a task (or none), on a local date.
+struct Spent {
+    task: Option<Uuid>,
+    date: NaiveDate,
+    seconds: f64,
+}
+
+pub(crate) async fn time(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    from_date: NaiveDate,
+    to_date: NaiveDate,
+) -> Result<TimeReport, sqlx::Error> {
+    let from = time::local(ws.zone, from_date.and_time(NaiveTime::MIN));
+    let to = time::local(ws.zone, (to_date + Days::new(1)).and_time(NaiveTime::MIN));
+    let mut spent: Vec<Spent> = sqlx::query(
+        "SELECT task_id, started_at, ended_at FROM focus_sessions WHERE account_id = $1 \
+         AND ended_at IS NOT NULL AND started_at >= $2 AND started_at < $3",
+    )
+    .bind(ws.account_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|row| {
+        let started: NaiveDateTime = row.try_get("started_at")?;
+        let ended: NaiveDateTime = row.try_get("ended_at")?;
+        Ok(Spent {
+            task: row.try_get("task_id")?,
+            date: time::date_in(started, ws.zone),
+            seconds: elapsed(started, ended).max(0.0),
+        })
+    })
+    .collect::<Result<_, sqlx::Error>>()?;
+    let focused: Vec<Uuid> = spent.iter().filter_map(|s| s.task).collect();
+    let done = tasks::rows(
+        &sqlx::query(&format!(
+            "SELECT {} FROM tasks WHERE account_id = $1 AND status = 'done' \
+             AND completed_at >= $2 AND completed_at < $3 AND NOT (id = ANY($4))",
+            tasks::COLUMNS
+        ))
+        .bind(ws.account_id)
+        .bind(from)
+        .bind(to)
+        .bind(&focused)
+        .fetch_all(&mut *conn)
+        .await?,
+    )?;
+    for task in &done {
+        if let Some(at) = task.f.completed_at {
+            spent.push(Spent {
+                task: Some(task.id),
+                date: time::date_in(at, ws.zone),
+                seconds: task.effective_duration(ws) as f64 * 60.0,
+            });
+        }
+    }
+    let mut ids: Vec<Uuid> = spent.iter().filter_map(|s| s.task).collect();
+    ids.sort();
+    ids.dedup();
+    let projects: HashMap<Uuid, Uuid> = sqlx::query(
+        "SELECT id, project_id FROM tasks WHERE account_id = $1 AND id = ANY($2) \
+         AND project_id IS NOT NULL",
+    )
+    .bind(ws.account_id)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|row| Ok((row.try_get("id")?, row.try_get("project_id")?)))
+    .collect::<Result<_, sqlx::Error>>()?;
+    let project_ids: Vec<Uuid> = projects.values().copied().collect();
+    let names = project_labels(conn, &project_ids).await?;
+    let tags = crate::tags::names(conn, "Task", &ids).await?;
+    Ok(tally(from_date, to_date, &spent, &projects, &names, &tags))
+}
+
+fn tally(
+    from: NaiveDate,
+    to: NaiveDate,
+    spent: &[Spent],
+    projects: &HashMap<Uuid, Uuid>,
+    names: &HashMap<Uuid, ProjectLabel>,
+    tags: &HashMap<Uuid, Vec<String>>,
+) -> TimeReport {
+    let mut by_day: Vec<(NaiveDate, f64)> = from
+        .iter_days()
+        .take_while(|d| *d <= to)
+        .map(|d| (d, 0.0))
+        .collect();
+    let mut by_project: Vec<(Option<Uuid>, f64, Vec<Uuid>)> = Vec::new();
+    let mut by_tag: Vec<(String, f64)> = Vec::new();
+    for s in spent {
+        if let Some(day) = by_day.iter_mut().find(|d| d.0 == s.date) {
+            day.1 += s.seconds;
+        }
+        let project = s.task.and_then(|t| projects.get(&t).copied());
+        let group = match by_project.iter_mut().position(|p| p.0 == project) {
+            Some(i) => &mut by_project[i],
+            None => {
+                by_project.push((project, 0.0, Vec::new()));
+                by_project.last_mut().expect("just pushed")
+            }
+        };
+        group.1 += s.seconds;
+        if let Some(task) = s.task.filter(|t| !group.2.contains(t)) {
+            group.2.push(task);
+        }
+        for tag in s.task.and_then(|t| tags.get(&t)).into_iter().flatten() {
+            match by_tag.iter_mut().find(|g| g.0 == *tag) {
+                Some(g) => g.1 += s.seconds,
+                None => by_tag.push((tag.clone(), s.seconds)),
+            }
+        }
+    }
+    let mut by_project: Vec<ProjectTime> = by_project
+        .into_iter()
+        .map(|(id, seconds, tasks)| ProjectTime {
+            id,
+            project: id
+                .and_then(|id| names.get(&id).cloned())
+                .unwrap_or_else(|| ProjectLabel {
+                    name: "No project".to_string(),
+                    keyword: None,
+                    archived: false,
+                }),
+            minutes: minutes(seconds),
+            tasks: tasks.len(),
+        })
+        .collect();
+    by_project.sort_by(|a, b| {
+        b.minutes
+            .cmp(&a.minutes)
+            .then_with(|| a.project.name.cmp(&b.project.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut by_tag: Vec<(String, i64)> = by_tag
+        .into_iter()
+        .map(|(tag, seconds)| (tag, minutes(seconds)))
+        .collect();
+    by_tag.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    TimeReport {
+        from,
+        to,
+        total: minutes(spent.iter().map(|s| s.seconds).sum()),
+        by_day: by_day.into_iter().map(|(d, s)| (d, minutes(s))).collect(),
+        by_project,
+        by_tag,
+    }
+}
+
 /// What `ReportMailer#daily` reads from `Day`.
 pub(crate) struct Day {
     /// Each root task done that day: title and project name.
@@ -558,6 +768,94 @@ fn ending_week_day(prefs: &Value, sunday: NaiveDate) -> NaiveDate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_counts_each_task_once_under_its_project_and_each_of_its_tags() {
+        let day = |d: u32| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let (essay, lab, loose, site, draft, old) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let spent = [
+            Spent {
+                task: Some(essay),
+                date: day(14),
+                seconds: 50.0 * 60.0,
+            },
+            Spent {
+                task: Some(essay),
+                date: day(15),
+                seconds: 25.0 * 60.0,
+            },
+            Spent {
+                task: Some(lab),
+                date: day(15),
+                seconds: 30.0 * 60.0,
+            },
+            Spent {
+                task: Some(loose),
+                date: day(16),
+                seconds: 20.0 * 60.0,
+            },
+            Spent {
+                task: None,
+                date: day(16),
+                seconds: 15.0 * 60.0,
+            },
+            Spent {
+                task: Some(draft),
+                date: day(17),
+                seconds: 10.0 * 60.0,
+            },
+        ];
+        let projects = HashMap::from([(essay, site), (lab, site), (draft, old)]);
+        let label = |keyword: Option<&str>, archived| ProjectLabel {
+            name: "Thesis".to_string(),
+            keyword: keyword.map(str::to_string),
+            archived,
+        };
+        let names = HashMap::from([
+            (site, label(Some("thesis"), false)),
+            (old, label(None, true)),
+        ]);
+        let tags = HashMap::from([
+            (essay, vec!["writing".to_string(), "uni".to_string()]),
+            (lab, vec!["uni".to_string()]),
+        ]);
+        let report = tally(day(14), day(17), &spent, &projects, &names, &tags);
+        assert_eq!(report.total, 150);
+        assert_eq!(
+            report.by_day,
+            [(day(14), 50), (day(15), 55), (day(16), 35), (day(17), 10)]
+        );
+        let row = |id, project, minutes, tasks| ProjectTime {
+            id,
+            project,
+            minutes,
+            tasks,
+        };
+        let none = ProjectLabel {
+            name: "No project".to_string(),
+            keyword: None,
+            archived: false,
+        };
+        assert_eq!(
+            report.by_project,
+            [
+                row(Some(site), label(Some("thesis"), false), 105, 2),
+                row(None, none, 35, 1),
+                row(Some(old), label(None, true), 10, 1),
+            ]
+        );
+        assert_eq!(
+            report.by_tag,
+            [("uni".to_string(), 105), ("writing".to_string(), 75)]
+        );
+    }
 
     #[test]
     fn the_weekly_report_covers_the_week_ending_on_its_sunday() {

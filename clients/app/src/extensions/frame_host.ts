@@ -8,6 +8,7 @@
 // so the app's policy allows both by the one hash.
 import frameSource from "./frame.js?raw";
 import fieldProblemSource from "./field_problem.js?raw";
+import chartScaleSource from "./chart_scale.js?raw";
 import { runFrame } from "./frame.js";
 import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
@@ -58,6 +59,7 @@ function tileOf(el: HTMLElement) {
 
 const SCRIPT = [
   fieldProblemSource.replace(/^export /gm, ""),
+  chartScaleSource.replace(/^export /gm, ""),
   frameSource.replace(/^import .*$/gm, "").replace(/^export /gm, ""),
   "(function () {",
   "  var p = window.framePort;",

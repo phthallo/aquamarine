@@ -1678,6 +1678,10 @@ pub(super) async fn summary(
             "Take {} off the web",
             page(conn, account, &arg("id")).await?
         ),
+        "meetings_tasks" => format!(
+            "Make tasks from the action items in {}",
+            page(conn, account, &arg("page_id")).await?
+        ),
         "tasks_create" => format!(
             "Create task {}{}",
             quoted(&arg("title")),

@@ -146,6 +146,9 @@ export function fakeServer(options = {}) {
     routines: options.routines || [],
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
+    // GET /reports/time answers timeReport({ from, to }) and keeps each asked range.
+    timeReport: /** @type {((range: { from: string | null, to: string | null }) => any) | null} */ (null),
+    timeReportAsks: /** @type {{ from: string | null, to: string | null }[]} */ ([]),
     notifications: options.notifications || [],
     activity: options.activity || [],
     needs: options.needs || [],
@@ -827,6 +830,7 @@ export function fakeServer(options = {}) {
     }
     if (pageMatch && method === "PATCH") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
+      if (!page) return json({ error: "not found" }, 404);
       const { base_updated_at: base, ...attrs } = body;
       if (base && base !== page.updated_at) return json({ error: "This page changed since base_updated_at.", page: page.ciphertext ? { ...page, body: null } : page }, 409);
       // An encrypted body replaces the plain one, as Sealed does.
@@ -890,6 +894,12 @@ export function fakeServer(options = {}) {
         run.status = "abandoned";
       }
       return json(run);
+    }
+    // The tallying is the server's, tested there.
+    if (path === "/reports/time" && method === "GET") {
+      const range = { from: u.searchParams.get("from"), to: u.searchParams.get("to") };
+      state.timeReportAsks.push(range);
+      return json(state.timeReport ? state.timeReport(range) : { from: range.from, to: range.to, minutes: 0, by_day: [], by_project: [], by_tag: [] });
     }
     if (path === "/focus_sessions" && method === "GET") return json(state.focusSessions);
     if (path === "/focus_sessions" && method === "POST") {

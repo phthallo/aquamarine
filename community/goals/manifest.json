@@ -1,0 +1,60 @@
+{
+  "id": "goals",
+  "name": "Goals",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.9",
+  "description": "A Goals tab: goals tied to a project or tag, with progress from their tasks, hours this week against a target, where your time went by project and tag, and a weekly review note.",
+  "capture": "A goal the user sets, such as finishing a thesis by June or running 5 hours a week: add it with goals_add (title, and project, tag, hours per week or due date when given).",
+  "author": "Aquamarine",
+  "scopes": ["read:tasks", "read:focus", "write:notes"],
+  "main": "main.js",
+  "collections": {
+    "goals": {
+      "description": "Goals. `project` is a project ref \"aquamarine/project-<id>\"; progress counts the tasks in that project, or with no project the tasks with `tag`. `hours` is the weekly time target. `status` is absent while the goal is active.",
+      "schema": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200, "title": "Goal" },
+          "project": { "type": "string", "maxLength": 80, "pattern": "^aquamarine/project-[0-9a-f-]{36}$", "title": "Project" },
+          "tag": { "type": "string", "maxLength": 60, "title": "Tag" },
+          "hours": { "type": "number", "exclusiveMinimum": 0, "maximum": 168, "title": "Hours a week" },
+          "due_on": { "type": "string", "format": "date", "title": "Due" },
+          "why": { "type": "string", "maxLength": 2000, "title": "Why it matters" },
+          "status": { "type": "string", "enum": ["done", "dropped"], "title": "Status" },
+          "position": { "type": "integer", "minimum": 0, "maximum": 10000 }
+        }
+      }
+    },
+    "reviews": {
+      "description": "One weekly review note per week: `week` is the Monday the week starts on and `page_id` the note's id.",
+      "schema": {
+        "type": "object",
+        "required": ["week", "page_id"],
+        "properties": {
+          "week": { "type": "string", "format": "date" },
+          "page_id": { "type": "string", "maxLength": 64 }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "list", "collection": "goals", "action": "list", "description": "List goals; `filter` {\"status\": \"done\"} lists finished ones, and active goals have no status." },
+    { "name": "get", "collection": "goals", "action": "get", "description": "One goal." },
+    { "name": "add", "collection": "goals", "action": "create", "description": "Add a goal: `title`, and optionally `project` (\"aquamarine/project-<id>\" from projects_list), `tag`, `hours` a week, `due_on` (YYYY-MM-DD) and `why`." },
+    { "name": "update", "collection": "goals", "action": "update", "description": "Change a goal; `status` done or dropped finishes it, and null makes it active again." },
+    { "name": "reviews", "collection": "reviews", "action": "list", "description": "The weekly review notes, one per week, by the week's Monday." },
+    { "name": "new_review", "collection": "reviews", "action": "create", "description": "Record the note written as a week's review: `week` (that week's Monday) and `page_id`." }
+  ],
+  "workflows": [
+    {
+      "id": "weekly_review",
+      "name": "Weekly goals review",
+      "purpose": "add a few lines on what moved and what to change to your weekly review note",
+      "instructions": "Call goals_list, goals_reviews and reports_time for the last 7 days. For each active goal, call tasks_list to see its tasks done this week and still open: the tasks in its project, or with no project the tasks tagged with its tag. If goals_reviews has a note for this week's Monday, add a section \"Next week\" to that note with notes_replace_section; otherwise create a note titled \"Weekly review, week of <Monday as 8 March 2027>\" with notes_create, holding one short section per goal (tasks done, hours against its target), and record it with goals_new_review. In \"Next week\", write at most three plain lines: a goal that got no time, a goal that is behind for its due date, and the one open task that would move a goal most. Never invent numbers; use only what the tools returned.",
+      "trigger": "schedule",
+      "days": "SU",
+      "run_at": "18:00"
+    }
+  ]
+}

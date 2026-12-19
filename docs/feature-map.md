@@ -161,6 +161,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [study](behaviour/extensions/study.md), [flashcards](behaviour/extensions/flashcards.md), [references](behaviour/extensions/citations.md); options drawn in `docs/design/study-pack/`.
 - **Proof:** `extensions/study.test.ts`, `extensions/flashcards.test.ts`, `extensions/citations.test.ts`; contract case `extensions/study-pack`.
 
+### Trackers, Organisations and places, Goals, Meetings
+- **Reach:** sidebar items "Trackers", "Orgs and places", "Goals" and "Time" once installed from Settings, Extensions; `&`/`entity:` in a note; the "Trackers", "Goals" and "Time this week" widgets; the Today check-in for a tracker set to ask; the command "Meetings: Make tasks from meeting notes" and the "Meeting notes" blueprint.
+- **Route:** `go ext/trackers/trackers`, `go ext/entities/entities`, `go ext/goals/goals`, `go ext/goals/time`; Meetings has none, it is a workflow.
+- **Behaviour:** [trackers](behaviour/extensions/trackers.md), [organisations and places](behaviour/extensions/entities.md), [goals and time](behaviour/extensions/goals.md), [meetings](behaviour/extensions/meetings.md); the report behind Time: [time report](behaviour/focus/time-report.md); options drawn in `docs/design/trackers-goals/`.
+- **Proof:** `extensions/trackers.test.ts`, `extensions/entities.test.ts`, `extensions/goals.test.ts`; contract cases `extensions/trackers-entities-goals`, `reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`, `meetings/tasks-from-action-items`, `meetings/tasks-sealed-refused`; the unit tests in `aquamarine-core` `meetings`.
+
 ### Demo
 - **Reach:** `/demo` on the server, signed in or not; the whole app on sample data kept in the browser. Its bar's questions replay scripted AI answers.
 - **Route:** `demo` (a driver step, then `go <route>` opens routes inside it; needs no seed or drive-server)

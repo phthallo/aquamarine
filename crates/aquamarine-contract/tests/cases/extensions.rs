@@ -28,6 +28,10 @@ pub const CASES: &[Case] = &[
     case("extensions/community-index", community_index),
     case("extensions/study-pack", study_pack),
     case("extensions/studio", studio),
+    case(
+        "extensions/trackers-entities-goals",
+        trackers_entities_goals,
+    ),
 ];
 
 /// Free-form record data and per-collection maps.
@@ -1014,5 +1018,70 @@ fn studio(env: &Env) -> Outcome {
     if tags != vec![json!(["moodboard"])] {
         return Err(format!("the board's tags are {tags:?}"));
     }
+    Ok(())
+}
+
+/// Trackers, Organisations and places, and Goals register; their schemas
+/// keep what the extensions store and refuse what they must not, and their
+/// manifest tools answer over MCP.
+fn trackers_entities_goals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for id in ["trackers", "entities", "goals"] {
+        install(&ws, id)?;
+    }
+    let water = ws.create(
+        "/extensions/trackers/records/trackers",
+        json!({ "data": { "name": "Water", "kind": "count", "unit": "glasses", "goal": 8, "ask": true } }),
+    )?;
+    let months = "/extensions/trackers/records/months";
+    ws.post(
+        months,
+        json!({ "data": { "tracker_id": water, "month": "2027-03", "values": { "01": 6, "31": 8 } } }),
+    )?
+    .status(201)?;
+    ws.post(
+        months,
+        json!({ "data": { "tracker_id": water, "month": "2027-13", "values": {} } }),
+    )?
+    .status(422)?;
+    ws.post(
+        months,
+        json!({ "data": { "tracker_id": water, "month": "2027-03", "values": { "32": 1 } } }),
+    )?
+    .status(422)?;
+    ws.post(
+        "/extensions/entities/records/entities",
+        json!({ "data": { "name": "Riverside High", "kind": "school" } }),
+    )?
+    .status(422)?;
+    ws.post(
+        "/extensions/goals/records/goals",
+        json!({ "data": { "title": "Run more", "hours": 0 } }),
+    )?
+    .status(422)?;
+
+    let call = |name: &str, arguments: Value| {
+        super::mcp::rpc(
+            &ws,
+            &ws.token,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    call(
+        "trackers_add",
+        json!({ "name": "Mood", "kind": "scale", "ask": true }),
+    )?
+    .same("/result/isError", json!(false))?;
+    call(
+        "entities_add",
+        json!({ "name": "Bean There", "kind": "place", "category": "café", "people": [] }),
+    )?
+    .same("/result/isError", json!(false))?;
+    call(
+        "goals_add",
+        json!({ "title": "Finish the thesis", "tag": "thesis", "hours": 5, "due_on": "2027-06-30" }),
+    )?
+    .same("/result/isError", json!(false))?;
     Ok(())
 }

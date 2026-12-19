@@ -11,6 +11,7 @@
 import guestSource from "./guest.js?raw";
 import uiSource from "./ui.js?raw";
 import viewModelSource from "../views/generic/model.js?raw";
+import chartScaleSource from "./chart_scale.js?raw";
 import relaySource from "./relay.js?raw";
 import { createGuest, runExtension } from "./guest.js";
 
@@ -46,7 +47,7 @@ export const DENIED_GLOBALS = [
 
 // The UI builders and the guest runtime as one classic script: the worker
 // has no module loader, so their imports and exports are removed.
-const RUNTIME = [viewModelSource, uiSource, guestSource].map((s) => s.replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
+const RUNTIME = [viewModelSource, chartScaleSource, uiSource, guestSource].map((s) => s.replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
 
 // The whole worker script: the guest runtime, the lockdown, then the
 // extension's code as a separate classic script. Loading it with a

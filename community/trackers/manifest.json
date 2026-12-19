@@ -1,0 +1,58 @@
+{
+  "id": "trackers",
+  "name": "Trackers",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.9",
+  "description": "A Trackers tab for anything you count or rate each day, such as water, sleep, reading or mood: log it in one tap, see it on a chart against your goal, and answer a daily check-in in Today.",
+  "capture": "A number the user logs for something they track, such as glasses of water, hours slept or pages read: find the tracker with trackers_list, then read its month with trackers_months (filter tracker_id and month) and set that day with trackers_log_month or trackers_new_month.",
+  "author": "Aquamarine",
+  "scopes": [],
+  "main": "main.js",
+  "collections": {
+    "trackers": {
+      "description": "Things the person tracks. `kind` is count (a number that goes up, such as glasses of water), number (any amount, such as hours slept), check (done or not) or scale (1 to 5). `goal` is per `period` (day or week), reached at least or at most as `goal_is` says.",
+      "schema": {
+        "type": "object",
+        "required": ["name", "kind"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80, "title": "Name" },
+          "kind": { "type": "string", "enum": ["count", "number", "check", "scale"], "title": "Kind" },
+          "unit": { "type": "string", "maxLength": 20, "title": "Unit", "description": "Such as glasses, hours or pages" },
+          "goal": { "type": "number", "minimum": 0, "maximum": 1000000, "title": "Goal" },
+          "goal_is": { "type": "string", "enum": ["at_least", "at_most"], "title": "Goal is" },
+          "period": { "type": "string", "enum": ["day", "week"], "title": "Goal per" },
+          "ask": { "type": "boolean", "title": "Ask in Today", "description": "Asks for today's value in Today's tray until it is logged" },
+          "question": { "type": "string", "maxLength": 160, "title": "Question" },
+          "archived": { "type": "boolean", "title": "Archived" },
+          "position": { "type": "integer", "minimum": 0, "maximum": 10000 }
+        }
+      }
+    },
+    "months": {
+      "description": "One record per tracker per month: `values` maps the day of the month (\"01\" to \"31\") to that day's value. A check is 1 for done. Keeping a month in one record lets years of daily values fit.",
+      "schema": {
+        "type": "object",
+        "required": ["tracker_id", "month", "values"],
+        "properties": {
+          "tracker_id": { "type": "string", "maxLength": 64 },
+          "month": { "type": "string", "pattern": "^\\d{4}-(0[1-9]|1[0-2])$", "description": "YYYY-MM" },
+          "values": {
+            "type": "object",
+            "maxProperties": 31,
+            "patternProperties": { "^(0[1-9]|[12][0-9]|3[01])$": { "type": "number", "minimum": -1000000, "maximum": 1000000 } },
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "list", "collection": "trackers", "action": "list", "description": "List trackers; `query` matches a name. Ones with `archived: true` are no longer logged." },
+    { "name": "get", "collection": "trackers", "action": "get", "description": "One tracker." },
+    { "name": "add", "collection": "trackers", "action": "create", "description": "Add a tracker: a name and a kind (count, number, check or scale), and optionally a unit, a goal per day or week, and `ask: true` to ask for it in Today." },
+    { "name": "update", "collection": "trackers", "action": "update", "description": "Change a tracker, or set `archived: true` to stop logging it." },
+    { "name": "months", "collection": "months", "action": "list", "description": "List the logged months; filter by `tracker_id` and `month` (YYYY-MM) to read one. `values` maps the day (\"01\" to \"31\") to that day's value." },
+    { "name": "new_month", "collection": "months", "action": "create", "description": "Start a tracker's month with its first values: `tracker_id`, `month` (YYYY-MM) and `values` such as {\"07\": 8}. Use only when trackers_months found no record for that tracker and month." },
+    { "name": "log_month", "collection": "months", "action": "update", "description": "Set days of a month already started: send the whole `values` map, the days it had plus the new or changed ones." }
+  ]
+}

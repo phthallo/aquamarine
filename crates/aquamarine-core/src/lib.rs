@@ -12,6 +12,8 @@ pub mod ink;
 pub mod keys;
 pub mod labels;
 pub mod markdown;
+#[cfg(feature = "dates")]
+pub mod meetings;
 pub mod messages;
 pub mod note_write;
 pub mod plan;

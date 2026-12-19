@@ -487,6 +487,8 @@ message reaches the tool (`src/routes/ai/endpoint.rs`, `create`, `sign_in`,
 | `events_list` | `read:calendar` |
 | `events_create`, `events_update`, `events_delete` | `write:calendar` |
 | `today` | `read:tasks`, `read:calendar` and `read:routines` |
+| `reports_time` | `read:tasks` and `read:focus` |
+| `meetings_tasks` | `write:tasks` and `read:notes` |
 | `projects_list` | `read:projects` |
 | `projects_create`, `projects_update` | `write:projects` |
 | `tags_list` | `read:tags` |

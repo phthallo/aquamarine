@@ -293,6 +293,7 @@ variant of the change feed is in unit 20.
 - [x] GET /api/v1/today
 - [x] GET /api/v1/search
 - [x] GET /api/v1/report
+- [x] GET /api/v1/reports/time (`reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`)
 - [x] POST /api/v1/captures
 - [x] POST /api/v1/parse
 

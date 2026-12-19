@@ -5,6 +5,7 @@
 // Plain JavaScript, concatenated into the worker before guest.js, after
 // the views' model.js, whose import line the sandbox drops.
 import { fieldsOf, groupItems, valueText } from "../views/generic/model.js";
+import { axisEnds } from "./chart_scale.js";
 
 // HTML an extension can nest without it being escaped again. Builders
 // return it, and `ui.html` passes it through; anything else is escaped.
@@ -596,7 +597,8 @@ export function chart({ type = "bar", data, label = "", format }) {
   // The table is what screen readers read and what shows if the app cannot draw.
   const caption = label && type !== "spark" ? html`<figcaption>${label}</figcaption>` : "";
   const rows = points.map(([l, v]) => html`<tr><th>${l}</th><td>${show(v)}</td></tr>`);
-  return html`<figure class="ext-chart" data-chart="${type}" data-points="${JSON.stringify(points.map(([l, v]) => [l, v, show(v)]))}"${raw(attr("aria-label", label || null))}>${caption}<table class="ext-sr"><tbody>${rows}</tbody></table></figure>`;
+  const axis = typeof format === "function" && type !== "spark" && points.length ? JSON.stringify(axisEnds(points.map(([, v]) => v)).map(show)) : null;
+  return html`<figure class="ext-chart" data-chart="${type}" data-points="${JSON.stringify(points.map(([l, v]) => [l, v, show(v)]))}"${raw(attr("data-axis", axis) + attr("aria-label", label || null))}>${caption}<table class="ext-sr"><tbody>${rows}</tbody></table></figure>`;
 }
 
 // Lists ------------------------------------------------------------------------

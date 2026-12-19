@@ -797,7 +797,7 @@ aquamarine.ui.chart({ type: "spark", data: [3, 5, 2, 6, 4] });
 
 - `type`: `bar`, `line` or `spark` (a small line with no axes, to sit in a row or a widget).
 - `data`: numbers, or `{ label, value }`. Up to 120 points.
-- `format(value)`: the text the tooltip and table show for a value.
+- `format(value)`: the text the tooltip, the table and the axis show for a value.
 
 The app draws the chart in the theme's accent color, with a tooltip on
 hover or a tap and a table for screen readers. Charts work in widgets as well as

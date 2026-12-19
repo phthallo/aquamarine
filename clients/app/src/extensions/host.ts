@@ -2595,6 +2595,16 @@ const HANDLERS: Record<string, Handler> = {
     this.store.changed();
     return run;
   },
+  "reports.time"(ext, [range]) {
+    if (!ext.manifest.scopes.includes("read:tasks")) throw new ScopeError(ext.manifest.name, "read:tasks");
+    const a = range == null ? {} : pick(range, ["from", "to"], "range");
+    const day = (v: unknown, name: string) => {
+      if (v == null) return undefined;
+      if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${name} must be a date such as 2027-03-01`);
+      return v;
+    };
+    return ext.api.timeReport(day(a.from, "from"), day(a.to, "to"));
+  },
   async "tags.list"() {
     const uses: TagUse[] = await this.store.api.tagUses();
     return uses.filter((t) => t.uses > 0).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).map((t) => ({ name: t.name, count: t.uses }));

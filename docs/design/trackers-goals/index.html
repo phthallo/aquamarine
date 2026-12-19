@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trackers and Goals options</title>
+<style>
+:root { --bg:#faf7f2; --surface:#f3efe8; --line:#ddd5c9; --ink:#0a1633; --ink-2:#45536b; --ink-3:#5a6578; --accent:#c4520f; --accent-ink:#fff; --radius:6px; --radius-lg:10px; }
+body { margin:0; padding:24px; background:#e9e4dc; font:14px/1.45 system-ui, sans-serif; color:var(--ink); }
+h1.page { font-size:18px; margin:0 0 4px; }
+h2.screen { font-size:15px; margin:28px 0 10px; }
+.row { display:flex; gap:16px; align-items:flex-start; }
+.opt { width:400px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius-lg); padding:20px; box-sizing:border-box; min-height:300px; }
+.opt > .tag { font-size:12px; color:var(--ink-3); margin-bottom:10px; }
+.opt.pick { outline:2px solid var(--ink); }
+h3 { font-size:17px; margin:0 0 12px; }
+.muted { color:var(--ink-3); }
+.why { font-size:12px; color:var(--ink-2); margin-top:12px; border-top:1px solid var(--line); padding-top:8px; }
+.btn { display:inline-block; border:1px solid var(--line); background:var(--bg); border-radius:var(--radius); padding:4px 10px; font-size:13px; }
+.btn-primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+.rows { list-style:none; padding:0; margin:0; }
+.rows li { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
+.rows li .t { flex:1; } .rows li .t small { display:block; color:var(--ink-3); font-size:12px; }
+.spark { display:flex; align-items:flex-end; gap:2px; height:22px; width:90px; }
+.spark i { flex:1; background:var(--ink-3); opacity:.55; border-radius:1px; }
+.bars { display:flex; align-items:flex-end; gap:6px; height:90px; margin:10px 0; border-bottom:1px solid var(--line); }
+.bars i { flex:1; background:var(--ink-2); border-radius:2px 2px 0 0; }
+.stats { display:flex; gap:16px; margin:8px 0; } .stats div { font-size:12px; color:var(--ink-3); } .stats b { display:block; font-size:18px; color:var(--ink); }
+.tiles { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; } .tiles div { border:1px solid var(--line); border-radius:var(--radius); padding:10px; } .tiles b { font-size:20px; display:block; }
+.heat { display:grid; grid-template-columns:repeat(14,1fr); gap:2px; margin:6px 0 10px; } .heat i { aspect-ratio:1; border-radius:2px; background:var(--ink-3); }
+progress { width:100%; height:8px; accent-color:var(--ink-2); }
+.ring { width:96px; height:96px; border-radius:50%; background:conic-gradient(var(--ink-2) 0 45%, var(--line) 45% 100%); display:grid; place-items:center; margin:8px auto; } .ring span { background:var(--bg); width:70px; height:70px; border-radius:50%; display:grid; place-items:center; font-weight:600; }
+.tabs { display:flex; gap:14px; border-bottom:1px solid var(--line); margin-bottom:10px; font-size:13px; } .tabs span { padding:4px 0; } .tabs .on { border-bottom:2px solid var(--ink); font-weight:600; }
+.stack { display:flex; height:14px; border-radius:3px; overflow:hidden; margin:6px 0; } .stack i { display:block; }
+</style>
+</head>
+<body>
+<h1 class="page">Trackers, Goals and Time: options for screens with no reference</h1>
+<p class="muted">The outlined option is the pick. Each option is drawn at a 1/3 tile width (400 px).</p>
+
+<h2 class="screen">1. Trackers list</h2>
+<div class="row">
+  <div class="opt pick"><div class="tag">A · rows with a spark line and a quick control</div>
+    <h3>Trackers</h3>
+    <ul class="rows">
+      <li><span class="t">Water<small>4 of 8 glasses a day</small></span><span class="spark"><i style="height:40%"></i><i style="height:80%"></i><i style="height:60%"></i><i style="height:100%"></i><i style="height:50%"></i><i style="height:70%"></i><i style="height:45%"></i></span><span class="btn">+1</span></li>
+      <li><span class="t">Walk<small>Done today</small></span><span class="spark"><i style="height:100%"></i><i style="height:0"></i><i style="height:100%"></i><i style="height:100%"></i><i style="height:0"></i><i style="height:100%"></i><i style="height:100%"></i></span><input type="checkbox" checked></li>
+      <li><span class="t">Sleep<small>7.5 hours</small></span><span class="spark"><i style="height:70%"></i><i style="height:60%"></i><i style="height:90%"></i><i style="height:75%"></i><i style="height:80%"></i><i style="height:65%"></i><i style="height:75%"></i></span><span class="btn">Change</span></li>
+    </ul>
+    <p class="why">Picked: today's value and one tap to log sit on the same row as the trend, the rows share the toolkit's list, and the row stays usable at 390 px once the spark hides.</p>
+  </div>
+  <div class="opt"><div class="tag">B · tiles with today's number</div>
+    <h3>Trackers</h3>
+    <div class="tiles"><div><span class="muted">Water</span><b>4</b><span class="muted">of 8 glasses</span></div><div><span class="muted">Walk</span><b>Done</b></div><div><span class="muted">Sleep</span><b>7.5</b><span class="muted">hours</span></div><div><span class="muted">Mood</span><b>4</b><span class="muted">of 5</span></div></div>
+    <p class="why">Large numbers compete with each other, there is no trend, and logging needs a second screen.</p>
+  </div>
+  <div class="opt"><div class="tag">C · a two-week grid per tracker</div>
+    <h3>Trackers</h3>
+    <div class="muted">Water</div><div class="heat">%HEAT%</div>
+    <div class="muted">Walk</div><div class="heat">%HEAT%</div>
+    <p class="why">Shows streaks well, but it can't show amounts against a goal and is unreadable on a phone.</p>
+  </div>
+</div>
+
+<h2 class="screen">2. Goal page</h2>
+<div class="row">
+  <div class="opt pick"><div class="tag">A · numbers, task progress, weekly time</div>
+    <h3>Finish the thesis</h3>
+    <div class="stats"><div><b>4 of 9</b>Tasks done</div><div><b>2h of 5h</b>This week</div><div><b>30 Jun</b>Due</div></div>
+    <progress value="4" max="9"></progress>
+    <div class="bars"><i style="height:30%"></i><i style="height:60%"></i><i style="height:45%"></i><i style="height:80%"></i><i style="height:20%"></i><i style="height:55%"></i><i style="height:70%"></i><i style="height:40%"></i></div>
+    <div class="muted">Open tasks · 5</div>
+    <p class="why">Picked: it answers "am I on track" in three numbers, then shows why (time per week, open tasks), with no new components.</p>
+  </div>
+  <div class="opt"><div class="tag">B · the task list first</div>
+    <h3>Finish the thesis</h3>
+    <ul class="rows"><li><input type="checkbox" checked><span class="t">Outline</span></li><li><input type="checkbox"><span class="t">Draft chapter 1</span></li><li><input type="checkbox"><span class="t">Draft chapter 2</span></li></ul>
+    <p class="why">Repeats the project's own task list and hides time and the due date below it.</p>
+  </div>
+  <div class="opt"><div class="tag">C · one progress ring</div>
+    <h3>Finish the thesis</h3>
+    <div class="ring"><span>44%</span></div>
+    <p class="why">A single percentage mixes tasks and time, needs a custom chart, and a ring reads as decoration.</p>
+  </div>
+</div>
+
+<h2 class="screen">3. Time view</h2>
+<div class="row">
+  <div class="opt pick"><div class="tag">A · range tabs, bar chart, rows by project and tag</div>
+    <h3>Time</h3>
+    <div class="tabs"><span class="on">This week</span><span>Last week</span><span>30 days</span><span>12 months</span></div>
+    <div class="stats"><div><b>12h 40m</b>Total</div><div><b>1h 49m</b>A day on average</div><div><b>14</b>Tasks</div></div>
+    <div class="bars"><i style="height:50%"></i><i style="height:80%"></i><i style="height:65%"></i><i style="height:30%"></i><i style="height:90%"></i><i style="height:10%"></i><i style="height:0"></i></div>
+    <ul class="rows"><li><span class="t">Thesis<small>6 tasks</small></span>7h 10m</li><li><span class="t">No project<small>8 tasks</small></span>5h 30m</li></ul>
+    <p class="why">Picked: the ranges are tabs the toolkit already has, the rows can be read by a screen reader, and the same rows fit a widget.</p>
+  </div>
+  <div class="opt"><div class="tag">B · one stacked bar per day</div>
+    <h3>Time</h3>
+    <div class="stack"><i style="width:55%;background:#45536b"></i><i style="width:30%;background:#8a96a8"></i><i style="width:15%;background:#c9cfd8"></i></div>
+    <div class="stack"><i style="width:40%;background:#45536b"></i><i style="width:45%;background:#8a96a8"></i><i style="width:15%;background:#c9cfd8"></i></div>
+    <p class="why">Needs a colour per project, and a task with several tags can't be stacked without counting it twice.</p>
+  </div>
+</div>
+<script>
+document.querySelectorAll(".heat").forEach((h) => { h.innerHTML = Array.from({ length: 14 }, (_, i) => `<i style="opacity:${[0.15, 0.4, 0.7, 1][(i * 7 + h.textContent.length) % 4]}"></i>`).join(""); });
+</script>
+</body>
+</html>

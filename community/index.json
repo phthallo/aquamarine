@@ -69,7 +69,7 @@
     "author": "Aquamarine",
     "version": "0.1.0",
     "url": "flashcards/",
-    "sha256": "56a60d17f14fab3196a0ca79e16f355f3f8a1cf5bb2b82f12e4204776bee4ce3"
+    "sha256": "81ad781211628428027fb762345e6c4a382acbb4a9711701b9691f8870892a9a"
   },
   {
     "id": "citations",
@@ -88,5 +88,41 @@
     "version": "1.0.0",
     "url": "studio/",
     "sha256": "77287a5a22654953116612b4d46045f6e0e34440e7f169b2939b8dc8aa88241a"
+  },
+  {
+    "id": "trackers",
+    "name": "Trackers",
+    "description": "A Trackers tab for anything you count or rate each day, such as water, sleep, reading or mood: log it in one tap, see it on a chart against your goal, and answer a daily check-in in Today.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "trackers/",
+    "sha256": "e159179c3a2a0ccd368e03a50f7d7e0f8083dc06d051077747edfa668018d8ff"
+  },
+  {
+    "id": "entities",
+    "name": "Organisations and places",
+    "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "entities/",
+    "sha256": "72dbc2b8b6202de3c5cbddc98b6af4919d7c4730cc0816ea8c450ef4257e44a1"
+  },
+  {
+    "id": "goals",
+    "name": "Goals",
+    "description": "A Goals tab: goals tied to a project or tag, with progress from their tasks, hours this week against a target, where your time went by project and tag, and a weekly review note.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "goals/",
+    "sha256": "ad1e146b32e99ff3e143d0c77528c39d63eb605d1e81c4721ec75aa1317415fa"
+  },
+  {
+    "id": "meetings",
+    "name": "Meetings",
+    "description": "Meeting notes from a template, and a task for each action item written as \"- [ ] Name: what, by when\", assigned to that member and linked to the note.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "meetings/",
+    "sha256": "422e2c6ea2153bb48b2f4d4a75456a14be3cd7eb71945b0766efbbdb1f07f4d6"
   }
 ]

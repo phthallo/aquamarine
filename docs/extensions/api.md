@@ -113,6 +113,18 @@ server refuses the same writes to a plain collection.
 | `routines.get(id)` | `read:routines` | Routine | One routine with its steps. |
 | `routines.start(id)` | `write:routines` | RoutineRun | Starts a run of the routine. |
 
+### `aquamarine.reports`
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `reports.time({ from, to })` | `read:focus` | { from, to, minutes, by_day, by_project, by_tag } | Time spent from `from` to `to` (dates, at most 366 days apart; the last 7 days by default): ended focus sessions, and done tasks' durations where a task had no session. Each task counts once, under its project and under each of its tags. Also needs `read:tasks`. Needs the server. |
+
+`by_day` is `{ date, minutes }[]` with every day in the range, `by_project`
+is `{ project_id, name, keyword, archived, minutes, tasks }[]` (`project_id`
+is null for tasks in no project; two projects may share a name, so tell them
+apart by `keyword`, which is unique, or `archived`) and `by_tag` is `{ tag, minutes }[]`, both with the most
+minutes first.
+
 ### `aquamarine.tags`
 
 | Method | Scope | Returns | Description |
@@ -237,7 +249,7 @@ A handle from `attach` reads `attachment:<id>`. Anyone holding it can open the f
 | `aquamarine.ui.recordLink` | `ref` | A link to the record `"<extension>/<record id>"` names, which the app labels with the record's current title and opens in its extension's tab. It reads "Unavailable" when that extension is off or the record is gone. |
 | `aquamarine.ui.choicesPicker` | `name, [{ value, label }], selected, { label }` | A form field for choosing several of the given options as chips, found by typing; it sends `name[]`, the chosen values. |
 | `aquamarine.ui.sortable` | `items, { action, label(item), value(item) }` | A list the person reorders by dragging or with Alt+Up and Alt+Down; `action` gets `{ order }`, the items' values in their new order. |
-| `aquamarine.ui.chart` | `{ type, data, label, format }` | A bar, line or `spark` chart the app draws, with a table for screen readers. `data` is numbers or `{ label, value }`. Works in widgets too. |
+| `aquamarine.ui.chart` | `{ type, data, label, format }` | A bar, line or `spark` chart the app draws, with a table for screen readers. `data` is numbers or `{ label, value }`. `format` turns a value into its text, for the table, the tooltip and the axis. Works in widgets too. |
 | `aquamarine.ui.overflowMenu` | `[{ label, icon, action, value, go, command, ask, key, confirm, body, title, collapse, danger, primary }], { label }` | A row of buttons that fits its pane, laid out like the app's headers: outlined secondary buttons, the "More" menu, then the `primary` action last. At `collapse` (`compact` by default, `medium`, `always` or `never`) and smaller an action moves into the menu, and an action with an icon whose `collapse` is `compact` or `never` shows only its icon at `medium` and smaller. The primary action never moves into the menu. Works in widgets too, with `command`. `ask: true` asks the app's AI about the record marked by the closest `data-record="<collection>/<id>"` around the menu. |
 | `aquamarine.ui.adaptiveButton` | `{ label, icon, action, value, go, command, key, confirm, title, iconOnly, danger, primary }` | A button with an icon and a label that shows only the icon in a pane of `iconOnly` size or smaller (`compact` by default, `medium`, or `never`). The label stays its accessible name and tooltip. |
 | `aquamarine.ui.rowMenu` | `[{ label, icon, action, value, go, ask, confirm, body, danger }], { label }` | The ⋯ menu at the end of a list row marked `data-record`. Right-clicking the row opens the same items in the app's menu, after Open and before Extension settings. Give row actions the record's id as `value`. See [ui.rowMenu](components.md#uirowmenu). |

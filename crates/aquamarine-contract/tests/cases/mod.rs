@@ -15,11 +15,13 @@ mod integrations;
 mod keys;
 mod live;
 mod mcp;
+mod meetings;
 mod notifications;
 mod pages;
 mod presence;
 mod projects;
 mod published;
+mod reports;
 mod routines;
 mod runner;
 mod sealed;
@@ -55,6 +57,8 @@ pub fn all() -> Vec<Case> {
         view_feeds::CASES,
         pages::CASES,
         presence::CASES,
+        reports::CASES,
+        meetings::CASES,
         ink::CASES,
         attachments::CASES,
         calendar::CASES,

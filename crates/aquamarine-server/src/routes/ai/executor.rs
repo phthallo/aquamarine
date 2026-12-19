@@ -720,6 +720,9 @@ async fn run_workspace(
         let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
         fields.insert("stamp".into(), json!(digest));
     }
+    if name == "meetings_tasks" {
+        undo = meeting_links(conn, ws.account_id, writes, args, reply.structured.as_ref()).await?;
+    }
     if let (Some(words), Some(Value::Object(fields))) = (source.as_deref(), undo.as_mut()) {
         let page_id = args.get("page_id").map(params::to_s).unwrap_or_default();
         let title = args.get("title").map(params::to_s).unwrap_or_default();
@@ -739,6 +742,44 @@ async fn run_workspace(
         }
     }
     Ok(Some((reply, undo)))
+}
+
+/// Links each task a `meetings_tasks` run made in its note, where the
+/// task's title occurs once, and answers the undo that removes the tasks and
+/// the links; `None` when the run made none.
+async fn meeting_links(
+    conn: &mut PgConnection,
+    account: Uuid,
+    writes: &mut Writes,
+    args: &Map<String, Value>,
+    result: Option<&Value>,
+) -> Result<Option<Value>, ApiError> {
+    let page_id = args.get("page_id").map(params::to_s).unwrap_or_default();
+    let made = result
+        .and_then(|r| r.get("created"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut ids = Vec::new();
+    let mut lines = Vec::new();
+    for task in &made {
+        let (id, title) = (field(task, "id"), field(task, "title"));
+        if let Some(line) = link_line(
+            conn,
+            account,
+            &mut writes.changes,
+            &page_id,
+            &title,
+            &id,
+            &title,
+        )
+        .await?
+        {
+            lines.push(line);
+        }
+        ids.push(id);
+    }
+    Ok((!ids.is_empty()).then(|| json!({ "kind": "destroy_tasks", "ids": ids, "lines": lines })))
 }
 
 /// Ends a change as applied, or as failed with `error`.
@@ -1546,6 +1587,25 @@ async fn revert(
             let task = tasks::find(conn, ws, &id).await?;
             tasks::destroy_task(conn, changes, task.id).await?;
             if let Some(line) = undo.get("line") {
+                unlink_line(conn, account, changes, line).await?;
+            }
+        }
+        Some("destroy_tasks") => {
+            let kept: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)")
+                    .bind(account)
+                    .bind(uuids(undo.get("ids")))
+                    .fetch_all(&mut *conn)
+                    .await?;
+            for task in kept {
+                tasks::destroy_task(conn, changes, task).await?;
+            }
+            for line in undo
+                .get("lines")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 unlink_line(conn, account, changes, line).await?;
             }
         }

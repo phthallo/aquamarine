@@ -10,6 +10,7 @@
 // into the frame, the way sandbox.ts sends guest.js into the worker.
 
 import { problemOf } from "./field_problem.js";
+import { axisEnds } from "./chart_scale.js";
 
 var SVG = "http://www.w3.org/2000/svg";
 var SUGGESTIONS = 8;
@@ -23,6 +24,15 @@ function readPoints(el) {
     return raw.filter((p) => Array.isArray(p) && Number.isFinite(Number(p[1]))).map((p) => [String(p[0]), Number(p[1]), String(p[2] ?? p[1])]);
   } catch {
     return [];
+  }
+}
+
+function readAxis(el, count) {
+  try {
+    var raw = JSON.parse(el.dataset.axis || "null");
+    return Array.isArray(raw) && raw.length === count ? raw.map((s) => String(s).slice(0, 12)) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -46,12 +56,6 @@ function barPath(x, w, y0, y1) {
     : `M${x},${top}V${bottom - r}Q${x},${bottom} ${x + r},${bottom}H${x + w - r}Q${x + w},${bottom} ${x + w},${bottom - r}V${top}Z`;
 }
 
-function niceMax(v) {
-  if (v <= 0) return 0;
-  var step = 10 ** Math.floor(Math.log10(v));
-  return [1, 2, 2.5, 5, 10].map((m) => m * step).find((n) => n >= v);
-}
-
 function drawChart(fig) {
   var doc = fig.ownerDocument;
   var type = fig.dataset.chart;
@@ -61,10 +65,14 @@ function drawChart(fig) {
   var spark = type === "spark";
   var width = Math.max(fig.clientWidth || 0, spark ? 80 : 240);
   var height = spark ? 32 : 160;
-  var pad = spark ? { l: 2, r: 4, t: 4, b: 4 } : { l: 40, r: 8, t: 8, b: 22 };
   var values = points.map((p) => p[1]);
-  var lo = Math.min(0, ...values);
-  var hi = spark ? Math.max(...values) : niceMax(Math.max(0, ...values));
+  var ends = axisEnds(values);
+  // The axis's values in the extension's `format` when ui.chart sent them.
+  var ticks = readAxis(fig, ends.length) || ends.map((v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)));
+  // About 7 px a character at the tick size, so a label such as "3h 20m" fits.
+  var pad = spark ? { l: 2, r: 4, t: 4, b: 4 } : { l: Math.max(40, 10 + 7 * Math.max(...ticks.map((t) => t.length))), r: 8, t: 8, b: 22 };
+  var lo = ends[0];
+  var hi = spark ? Math.max(...values) : ends[ends.length - 1];
   var min = spark ? Math.min(...values) : lo;
   var span = hi - min || 1;
   var plotW = width - pad.l - pad.r;
@@ -78,11 +86,11 @@ function drawChart(fig) {
 
   if (!spark) {
     // Baseline and top gridline only, with their values.
-    for (var v of [lo, hi].filter((v, i, a) => a.indexOf(v) === i)) {
+    ends.forEach((v, i) => {
       svg(doc, "line", { x1: pad.l, x2: width - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "axis" : "grid" }, root);
       var label = svg(doc, "text", { x: pad.l - 6, y: y(v), "text-anchor": "end", "dominant-baseline": "middle", class: "tick" }, root);
-      label.textContent = Number.isInteger(v) ? String(v) : v.toFixed(1);
-    }
+      label.textContent = ticks[i];
+    });
   }
 
   var step = plotW / points.length;

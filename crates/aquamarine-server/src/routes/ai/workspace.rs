@@ -465,6 +465,23 @@ pub(super) fn tools() -> Vec<Tool> {
             &[],
         ),
         tool(
+            "reports_time",
+            "read:tasks read:focus",
+            "Where time went from `from` to `to` (both YYYY-MM-DD and included; the last 7 days by default, at most 366): total `minutes`, `by_day`, `by_project` (one row per `project_id` with `name`, `keyword`, `archived` and `tasks` counted; two projects may share a name) and `by_tag`. A task's time is its ended focus sessions in the range, or its length when it was done in the range with no session. A task with several tags counts under each, so `by_tag` may add up to more than `minutes`.",
+            json!({
+                "from": { "type": "string", "description": "YYYY-MM-DD" },
+                "to": { "type": "string", "description": "YYYY-MM-DD" },
+            }),
+            &[],
+        ),
+        tool(
+            "meetings_tasks",
+            "write:tasks read:notes",
+            "Make one task for each open action item in a meeting note: an unchecked checklist line such as `- [ ] Ana: send the slides, by Friday`. A name before the colon that is a member's assigns the task to them; any other name stays in the title. \"by …\" sets the due date. Each task is linked to the note. An item whose task the note already has, by title, is skipped, so running it again adds only new items. Answers `created` and `skipped`. Refused for an end-to-end encrypted note unless the run holds its key.",
+            json!({ "page_id": id }),
+            &["page_id"],
+        ),
+        tool(
             "search",
             ANY_READ,
             "Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field); only the families the token can read are searched. Notes, tasks and events come best title match first: the title equal to the query, then starting with it, then holding it, then a match in the body only.",
@@ -713,7 +730,7 @@ pub(super) async fn run(
     name: &str,
     args: &Map<String, Value>,
 ) -> Result<Reply, ApiError> {
-    let collection = if name.starts_with("notes_") {
+    let collection = if name.starts_with("notes_") || name == "meetings_tasks" {
         Some("pages")
     } else if reads_events(name) {
         Some("calendar_events")
@@ -2324,6 +2341,21 @@ async fn result(
             };
             one(conn, ws, "RoutineRun", run).await?
         }
+        "reports_time" => {
+            let day = |key: &str| -> Result<Option<NaiveDate>, ApiError> {
+                if !present(args, key) {
+                    return Ok(None);
+                }
+                time::parse_date(&text(args, key))
+                    .map(Some)
+                    .ok_or_else(|| refused(&format!("{key} must be YYYY-MM-DD")))
+            };
+            let (from, to) =
+                crate::routes::reports::range(day("from")?, day("to")?, time::today(ws.zone))?;
+            let report = crate::reports::time(conn, ws, from, to).await?;
+            crate::routes::reports::json(&report)
+        }
+        "meetings_tasks" => meetings_tasks(conn, ws, keys, writes, &text(args, "page_id")).await?,
         "today" => {
             let date = if present(args, "date") {
                 time::parse_date(&text(args, "date")).ok_or_else(|| refused("invalid date"))?
@@ -2376,6 +2408,73 @@ async fn task_values(
     stored: &[tasks::Stored],
 ) -> Result<Value, ApiError> {
     Ok(json!(tasks::serialize(conn, ws, stored).await?))
+}
+
+const MEETING_SEALED: &str = "This note is end-to-end encrypted, so its action items can only be \
+    read with its key: give the workflow a key copy, or call this with a token that holds the key.";
+
+/// `meetings_tasks`: a task for each open action item of the note that the
+/// note has no task of the same title for, open or done.
+async fn meetings_tasks(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    keys: Option<&Keys>,
+    writes: &mut Writes,
+    page_id: &str,
+) -> Result<Value, ApiError> {
+    let page = find_id(conn, "pages", ws.account_id, page_id).await?;
+    let note = opened_page(conn, ws, keys, page).await?;
+    if note.get("ciphertext").is_some_and(|c| !c.is_null()) {
+        return Err(refused(MEETING_SEALED));
+    }
+    let body = note.get("body").and_then(Value::as_str).unwrap_or_default();
+    let items = aquamarine_core::meetings::action_items(body, time::today(ws.zone), ws.date_order);
+    let members = tasks::members(conn, ws.account_id).await?;
+    let mut known: HashSet<String> =
+        sqlx::query_scalar("SELECT lower(title) FROM tasks WHERE account_id = $1 AND page_id = $2")
+            .bind(ws.account_id)
+            .bind(page)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
+    let mut created = Vec::new();
+    let mut skipped = Vec::new();
+    for item in items {
+        let member = item
+            .owner
+            .as_deref()
+            .and_then(|owner| tasks::member_named(&members, owner))
+            .map(|m| m.user_id);
+        let title = match member {
+            Some(_) => item.what.clone(),
+            None => item.title_with_owner(),
+        };
+        if !known.insert(title.to_lowercase()) {
+            skipped.push(title);
+            continue;
+        }
+        let mut attrs = Map::new();
+        attrs.insert("title".into(), json!(title));
+        attrs.insert("page_id".into(), json!(page.to_string()));
+        if let Some(due) = item.due_on {
+            attrs.insert("due_on".into(), json!(due.to_string()));
+        }
+        let mut task = tasks::Stored::new();
+        let tag_names = task.assign(&Params(attrs), conn, ws).await?;
+        task.f.assignee_id = match (member, writes.user) {
+            (Some(member), _) => Some(member),
+            (None, Some(user)) => tasks::default_assignee(conn, ws.account_id, user).await?,
+            (None, None) => None,
+        };
+        task.f.created_by = writes.author.clone();
+        created.push(tasks::insert(conn, &mut writes.changes, ws, task, tag_names).await?);
+    }
+    Ok(json!({
+        "page_id": page.to_string(),
+        "created": task_values(conn, ws, &created).await?,
+        "skipped": skipped,
+    }))
 }
 
 /// The user id of the member `named` names: "me" (the caller), a member's

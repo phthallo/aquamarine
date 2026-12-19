@@ -216,7 +216,7 @@ describe("install, enable, disable, uninstall", () => {
       { id: "00000000-0000-4000-8000-000000000002", title: "Trip", body: "four five", updated_at: "2026-11-01T09:00:00Z" }
     ] });
     const entries = await host.index();
-    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal", "subscriptions", "highlights", "study", "flashcards", "citations", "studio"]);
+    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal", "subscriptions", "highlights", "study", "flashcards", "citations", "studio", "trackers", "entities", "goals", "meetings"]);
     await host.install(entries[0]);
     expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index", official: true }]);
 
@@ -4057,6 +4057,18 @@ describe("extension tabs", () => {
 
     frame.el.querySelector<HTMLElement>(".ext-tag-input")!.click();
     expect(document.activeElement).toBe(frame.el.querySelector(".ext-tag-input > input"));
+    frame.destroy();
+  });
+
+  it("labels a chart's axis with the extension's format", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [] });
+    const hours = (m: number) => `${Math.round(m / 60)}h`;
+    frame.post({ t: "render", html: sanitizeView(`${chart({ type: "bar", data: [{ label: "Mon", value: 60 }, { label: "Tue", value: 150 }], format: hours })}${chart({ type: "bar", data: [3, 5], format: undefined })}`) });
+    await settle(); await settle();
+    const ticks = (i: number) => [...frame.el.querySelectorAll(".ext-chart")[i].querySelectorAll("svg text.tick")].map((t) => t.textContent).slice(0, 2);
+    expect([ticks(0), ticks(1)]).toEqual([["0h", "3h"], ["0", "5"]]);
     frame.destroy();
   });
 
