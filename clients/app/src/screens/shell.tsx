@@ -36,7 +36,6 @@ import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, OPEN_NOTIFICATION, openExternal, reloadApp } from "../platform";
 import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
-import { projectEditor } from "./projects";
 import { TagMenu } from "./tag_menu";
 import { menuAt, menuTarget, type MenuAt } from "../menu_target";
 import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
@@ -862,7 +861,7 @@ export function Shell(props: { store: Store }) {
       { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: () => nav.newPage() },
       { label: "New canvas", kind: "Do", glyph: LayoutDashboard, aliases: ["whiteboard", "board"], run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
       { label: "New note from template", kind: "Do", glyph: LayoutTemplate, aliases: ["template"], run: () => newFromTemplate(s, nav) },
-      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
+      { label: "New project", kind: "Do", glyph: Folder, run: () => import("./projects").then((m) => m.projectEditor(s)).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },

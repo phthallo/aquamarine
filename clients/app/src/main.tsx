@@ -8,7 +8,6 @@ import { Vault } from "./vault";
 import { clientKind, inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
-import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
 import { notice } from "./notify";
 import { startEink } from "./eink_auto";
@@ -62,12 +61,13 @@ async function preloadEditor(store: Store) {
   import("./screens/rich_editor").catch(() => {});
 }
 
-// The shell loads the notifications panel, the AI answer and the anchored
-// AI of wide windows apart from the startup scripts; fetched while idle,
-// they open at once. A failure is left for the open.
+// The shell loads the notifications panel, the project editor, the AI answer
+// and the anchored AI of wide windows apart from the startup scripts;
+// fetched while idle, they open at once. A failure is left for the open.
 function preloadPanels(store: Store) {
   if (!store.signedIn || !store.hasWorkspace) return;
   import("./screens/notifications").catch(() => {});
+  import("./screens/projects").catch(() => {});
   if (store.aiEnabled) {
     import("./screens/ai_answer").catch(() => {});
     import("./screens/ai_anchored").catch(() => {});
@@ -151,7 +151,9 @@ async function bootApp(store: Store) {
   store.addEventListener("refused-locked", (e) =>
     notice({ kind: "failed", text: (e as CustomEvent<string>).detail, action: { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } } }));
   store.addEventListener("outbox-at-risk", () => notice({ kind: "failed", text: "Couldn't save unsent changes on this device. Keep the app open until they sync." }));
-  watchDeviceWorkflows(store);
+  // Device runs start after the first sync, so this loads apart from the
+  // startup scripts.
+  void import("./device_workflows").then((m) => m.watchDeviceWorkflows(store));
   watchReminders(store);
   watchTrayStatus(store);
   void startCrashReports(store);

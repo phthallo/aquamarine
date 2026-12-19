@@ -323,7 +323,7 @@ export function watchDeviceWorkflows(store: Store) {
     }
   }
   reporters.set(store, () => void report());
-  store.subscribe(() => {
+  const changed = () => {
     if (!store.syncedAt) return;
     // Cheap to read on every change; `ready` itself may load the keys.
     const state = `${store.token}|${store.accountId}|${store.aiEnabled}|${store.holdsNotesKey}`;
@@ -337,7 +337,10 @@ export function watchDeviceWorkflows(store: Store) {
     if (checked === store.accountId) return;
     checked = store.accountId;
     void runDueWorkflows(store);
-  });
+  };
+  store.subscribe(changed);
+  // Loaded after startup, so the first sync may already be done.
+  changed();
   setInterval(() => {
     void report();
     void runDueWorkflows(store);

@@ -14,7 +14,7 @@ import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
 import { filterTasks, ownedTasks } from "../views/task_filters";
 import { ArrowUpRight, CalendarCheck, List as ListIcon, SlidersHorizontal } from "lucide-solid";
-import { projectEditor, projectTasks } from "./projects";
+import { projectTasks } from "../project_tasks";
 import { WeekCard } from "./week_card";
 import { openRecord } from "./open_reference";
 import { tagRoute } from "./routes";
@@ -829,7 +829,7 @@ function CountsWidget(props: WidgetProps) {
 // one lays them out in columns.
 function ProjectsWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.open("tasks/list", { filter: { project_id: id } }); });
+  const add = () => import("./projects").then((m) => m.projectEditor(props.store)).then((id) => { if (id) props.nav.open("tasks/list", { filter: { project_id: id } }); });
   return (
     <WidgetBody>
       <Show when={store().projectList.length} fallback={
