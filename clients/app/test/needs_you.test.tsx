@@ -238,6 +238,34 @@ describe("Needs you with agents and the Reviewer", () => {
     await vi.waitFor(() => expect(card()).toBeNull());
     expect(server.state.followUpsSent).toEqual(["f1"]);
   });
+
+  it("shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it", async () => {
+    const pages = { id: "ag5", name: "People pages", tier: "ask" };
+    const talk = (id: string, name: string, topic: string) => ({
+      id, run_id: "rp", workflow_name: "People pages", agent: pages, tool: "people_log_interaction",
+      summary: `${name} · last talked about: ${topic}, 18 Dec`,
+      arguments: { person_ids: [id], date: "2026-12-18", kind: "talked", summary: topic, refs: ["aquamarine/note-n1"] }
+    });
+    const decided: string[] = [];
+    const { el } = await open([talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue")], { needs: [] }, (fetch) => async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path.includes("/ai/actions/") && init?.method === "POST") {
+        const body = init.body ? JSON.parse(String(init.body)) : {};
+        decided.push(body.ids ? `${body.decision} ${body.ids}` : path.replace(/.*\/ai\/actions\//, ""));
+      }
+      return fetch(url, init);
+    });
+    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='People pages']")!;
+    const row = (name: string) => [...group().querySelectorAll<HTMLElement>(".needs-small")].find((r) => r.textContent!.startsWith(name));
+    await vi.waitFor(() => expect(row("Maya Chen")).toBeDefined());
+    expect(group().querySelector(".uc-set")).toBeNull();
+    expect(row("Maya Chen")!.querySelector(".needs-text")!.textContent).toBe("Maya Chen · last talked about: budget, 18 Dec");
+    [...row("Maya Chen")!.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
+    await vi.waitFor(() => expect(row("Maya Chen")).toBeUndefined());
+    row("Sam Ito")!.querySelector<HTMLButtonElement>("button[aria-label^='Dismiss']")!.click();
+    await vi.waitFor(() => expect(group()).toBeNull());
+    expect(decided).toEqual(["accept p1", "skip p2"]);
+  });
 });
 
 describe("countLabel", () => {

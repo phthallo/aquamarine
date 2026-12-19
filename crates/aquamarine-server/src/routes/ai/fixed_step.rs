@@ -300,6 +300,7 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
     tools.extend(super::rule_passes::tools());
     tools.extend(super::workspace::task_agents::tools());
     tools.extend(super::workspace::resurfacing::tools());
+    tools.extend(super::workspace::people_pages::tools());
     tools.extend(remote);
     Ok(tools)
 }
@@ -598,6 +599,10 @@ pub(super) async fn run(
         drop(conn);
         return super::workspace::resurfacing::scan(pool, by, &tool.name, step.saves, &ws).await;
     }
+    if super::workspace::people_pages::SCANS.contains(&tool.name.as_str()) {
+        drop(conn);
+        return super::workspace::people_pages::scan(pool, by, &tool.name, step.saves, &ws).await;
+    }
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
         return Ok(Err(format!("The step could not be run: {message}.")));
@@ -609,16 +614,35 @@ pub(super) async fn run(
 /// when `saves` and nothing holds it. Answers what became of it.
 pub(super) async fn record(
     pool: &PgPool,
-    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
     by: (Uuid, Uuid, Uuid),
     tool: &Tool,
     args: Map<String, Value>,
     saves: bool,
     ws: &Ws,
 ) -> Result<Result<String, String>, ApiError> {
+    record_as(pool, conn, by, tool, args, saves, ws, None).await
+}
+
+/// [`record`], with the change's line given rather than worked out from
+/// the tool, for a pass that knows better words for it.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn record_as(
+    pool: &PgPool,
+    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    by: (Uuid, Uuid, Uuid),
+    tool: &Tool,
+    args: Map<String, Value>,
+    saves: bool,
+    ws: &Ws,
+    summary: Option<String>,
+) -> Result<Result<String, String>, ApiError> {
     let (_, user, account) = by;
     let tool = tool.clone();
-    let summary = toolbox::summary(&mut conn, &tool, &args, account, ws.zone, None).await?;
+    let summary = match summary {
+        Some(summary) => summary,
+        None => toolbox::summary(&mut conn, &tool, &args, account, ws.zone, None).await?,
+    };
     // Only the server can make these writes, and it can't once notes are
     // sealed: nothing is proposed for a device to apply.
     if tool.server.is_none()

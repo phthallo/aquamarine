@@ -23,6 +23,7 @@ mod meetings;
 mod notes_agents;
 mod notifications;
 mod pages;
+mod people_pages;
 mod presence;
 mod projects;
 mod published;
@@ -105,6 +106,7 @@ pub fn all() -> Vec<Case> {
         research::CASES,
         task_agents::CASES,
         resurfacing::CASES,
+        people_pages::CASES,
         search_first::CASES,
     ]
     .into_iter()

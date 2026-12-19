@@ -20,6 +20,8 @@ pub mod messages;
 #[cfg(feature = "dates")]
 pub mod note_agents;
 pub mod note_write;
+#[cfg(feature = "dates")]
+pub mod people;
 pub mod plan;
 #[cfg(feature = "dates")]
 pub mod recurrence;

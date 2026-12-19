@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 pub(crate) mod handoff;
 pub(crate) mod in_place;
+pub(crate) mod people_pages;
 pub(crate) mod research;
 pub(crate) mod resurfacing;
 pub(crate) mod task_agents;

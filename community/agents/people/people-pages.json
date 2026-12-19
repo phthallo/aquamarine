@@ -1,0 +1,26 @@
+{
+  "slug": "people-pages",
+  "name": "People pages",
+  "kind": "people",
+  "description": "Last talked on People, from the notes that mention them",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "people_pages",
+      "name": "People pages",
+      "purpose": "log who your notes say you talked to",
+      "tool": "people_last_talked",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [
+        { "kind": "interval", "every_hours": 1 },
+        { "kind": "relative", "anchor": "event_end", "offset_minutes": 10 }
+      ],
+      "conditions": null
+    }
+  ]
+}

@@ -7,15 +7,9 @@
 use chrono::NaiveDate;
 
 use crate::dates::{DateOrder, phrases};
+pub use crate::people::{Person, lines};
+use crate::people::{Word, named, person_at, words};
 use crate::typo;
-
-/// A person the line may name: their id and the names they go by (full
-/// name, nickname).
-#[derive(Debug, Clone)]
-pub struct Person {
-    pub id: String,
-    pub names: Vec<String>,
-}
 
 /// A promise found in a line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,115 +74,6 @@ const NOT_A_VERB: &[&str] = &[
     "since",
     "all",
 ];
-
-/// The lines of a Markdown body worth reading: not in code, not headings,
-/// quotes, tables or checkbox items (those are tasks already), and not
-/// questions. List markers are taken off.
-pub fn lines(body: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut fence: Option<&str> = None;
-    let mut in_front = false;
-    for (index, raw) in body.lines().enumerate() {
-        let line = raw.trim();
-        if index == 0 && line == "---" {
-            in_front = true;
-            continue;
-        }
-        if in_front {
-            if line == "---" {
-                in_front = false;
-            }
-            continue;
-        }
-        if let Some(open) = fence {
-            if line.starts_with(open) {
-                fence = None;
-            }
-            continue;
-        }
-        if line.starts_with("```") || line.starts_with("~~~") {
-            fence = Some(&line[..3]);
-            continue;
-        }
-        if raw.starts_with("    ") || raw.starts_with('\t') {
-            continue;
-        }
-        if line.is_empty() || line.starts_with(['#', '>', '|']) {
-            continue;
-        }
-        let item = strip_marker(line);
-        if item.starts_with("[ ]") || item.starts_with("[x]") || item.starts_with("[X]") {
-            continue;
-        }
-        if item.trim_end().ends_with('?') {
-            continue;
-        }
-        out.push(item);
-    }
-    out
-}
-
-fn strip_marker(line: &str) -> &str {
-    for marker in ["- ", "* ", "+ "] {
-        if let Some(rest) = line.strip_prefix(marker) {
-            return rest.trim_start();
-        }
-    }
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    if digits > 0 {
-        let rest = &line[digits..];
-        if let Some(rest) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
-            return rest.trim_start();
-        }
-    }
-    line
-}
-
-/// A word of the line and where it is.
-struct Word {
-    /// Lowercased, curly apostrophes made straight, edge punctuation off.
-    text: String,
-    from: usize,
-    to: usize,
-    /// A clause ends after it (".", ";", "!" or a comma).
-    ends_clause: bool,
-}
-
-fn words(line: &str) -> Vec<Word> {
-    let mut out = Vec::new();
-    let mut start = None;
-    let bytes: Vec<(usize, char)> = line.char_indices().collect();
-    let mut push = |from: usize, to: usize| {
-        let raw = &line[from..to];
-        let trimmed_start =
-            raw.len() - raw.trim_start_matches(|c: char| !c.is_alphanumeric()).len();
-        let core = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '\u{2019}');
-        let core = core.trim_end_matches(['\'', '\u{2019}']);
-        if core.is_empty() {
-            return;
-        }
-        let ends_clause = raw.ends_with(['.', ';', '!', ',', ':']);
-        out.push(Word {
-            text: core.replace('\u{2019}', "'").to_lowercase(),
-            from: from + trimmed_start,
-            to: from + trimmed_start + core.len(),
-            ends_clause,
-        });
-    };
-    for &(i, c) in &bytes {
-        if c.is_whitespace() {
-            if let Some(s) = start.take() {
-                push(s, i);
-            }
-        } else if start.is_none() {
-            start = Some(i);
-        }
-    }
-    if let Some(s) = start {
-        push(s, line.len());
-    }
-    out
-}
 
 /// Verbs that name the person before the promise: "told Sam I'd …". After
 /// these, "to" asks the person to do something ("told Sam to call").
@@ -281,80 +166,6 @@ fn promise_to_person(words: &[Word], people: &[Person]) -> Option<(usize, usize)
         }
     }
     None
-}
-
-/// The one person whose name starts at `i`, and the index after the name.
-/// The longest name wins; a name that fits two people names no one.
-fn person_at(words: &[Word], i: usize, people: &[Person]) -> Option<(usize, usize)> {
-    for len in (1..=3).rev() {
-        let Some(window) = words.get(i..i + len) else {
-            continue;
-        };
-        if window[..len - 1].iter().any(|w| w.ends_clause) {
-            continue;
-        }
-        let fits: Vec<usize> = people
-            .iter()
-            .enumerate()
-            .filter(|(_, person)| {
-                person.names.iter().any(|name| {
-                    let parts: Vec<String> =
-                        name.split_whitespace().map(str::to_lowercase).collect();
-                    if len == 1 {
-                        parts.first().is_some_and(|p| same_name(&window[0].text, p))
-                    } else {
-                        parts.len() == len
-                            && window
-                                .iter()
-                                .zip(&parts)
-                                .all(|(w, p)| same_name(&w.text, p))
-                    }
-                })
-            })
-            .map(|(index, _)| index)
-            .collect();
-        match fits.len() {
-            0 => continue,
-            1 => return Some((fits[0], i + len)),
-            _ => return None,
-        }
-    }
-    None
-}
-
-/// The people a word span names, by index into `people`: a whole name, or
-/// one of its words (a first name), matched in any case, possessive "'s"
-/// taken off. A name of 5 or more letters also matches with one typo.
-fn named(words: &[Word], people: &[Person]) -> Vec<usize> {
-    let mut found = Vec::new();
-    for (index, person) in people.iter().enumerate() {
-        let hit = person.names.iter().any(|name| {
-            let parts: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
-            if parts.is_empty() {
-                return false;
-            }
-            let full = words.windows(parts.len()).any(|w| {
-                w.iter()
-                    .zip(&parts)
-                    .all(|(word, part)| same_name(&word.text, part))
-            });
-            full || words.iter().any(|w| same_name(&w.text, &parts[0]))
-        });
-        if hit {
-            found.push(index);
-        }
-    }
-    found
-}
-
-fn same_name(word: &str, name: &str) -> bool {
-    let word = word.strip_suffix("'s").unwrap_or(word);
-    if word == name {
-        return true;
-    }
-    name.chars().count() >= 5
-        && typo::distance(word, name, 1) <= 1
-        && word.chars().next() == name.chars().next()
 }
 
 /// The promise in `line`, if it makes one to exactly one of `people`.

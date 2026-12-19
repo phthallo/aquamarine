@@ -132,6 +132,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [agents working together](behaviour/ai/agents.md#self-tuning).
 - **Proof:** `instructions_diff.test.tsx`; contract case `agents/self-tuning`
 
+### People pages
+- **Reach:** Today, the Needs you tab: a row "<person> · last talked about: <topic>, <day>" with Add and ✕, from the People pages agent (agents gallery, people). Add shows on the person's page under Last talked.
+- **Route:** `go today`
+- **Behaviour:** [people agents](behaviour/agents/people.md).
+- **Proof:** `cargo test -p aquamarine-core --lib people::`; `cargo test -p aquamarine-server --lib people_pages`; contract cases `people-pages/proposes-once`, `people-pages/sealed-skipped`; `needs_you.test.tsx` "shows each talk People pages found as its own row…"
+
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip, search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`

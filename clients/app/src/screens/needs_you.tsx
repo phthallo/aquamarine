@@ -149,7 +149,9 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup }) {
   const [showHeld, setShowHeld] = createSignal(false);
   const more = () => (all() ? 0 : Math.max(0, props.group.sets.length - SHOWN));
   const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets);
-  const card = (set: AiAction[], held = false) => <ProposalCard store={props.store} nav={props.nav} actions={set} held={held} />;
+  const card = (set: AiAction[], held = false) => (held || !set.every(isTalk)
+    ? <ProposalCard store={props.store} nav={props.nav} actions={set} held={held} />
+    : <TalkRows store={props.store} actions={set} />);
   const stuck = () => <>
     <For each={props.group.stuck}>{(item) => <StuckCard store={props.store} item={item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} />}</For>
     <For each={props.group.followUps}>{(item) => <FollowUpCard store={props.store} item={item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} />}</For>
@@ -242,6 +244,26 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; held
           </li>
         )} />
     </section>
+  );
+}
+
+// A talk a workflow found in a note, such as People pages' "Maya Chen ·
+// last talked about: budget, 18 Dec": one row each, not a change set. An
+// added one leaves; Activity keeps its Undo.
+const isTalk = (a: AiAction) => a.tool === "people_log_interaction" && !!a.workflow_name;
+
+function TalkRows(props: { store: Store; actions: AiAction[] }) {
+  const store = useStore(props.store);
+  const shown = () => (store(), props.actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "proposed"));
+  const decide = (a: AiAction, verb: Verb) => attempt(() => props.store.ai.bulk(`needs:${a.id}`, [a], verb));
+  return (
+    <For each={shown()}>{(a) => (
+      <div class="needs-card needs-small" data-need tabindex="-1">
+        <span class="needs-text">{summaryText(a)}</span>
+        <Button variant="outline" size="sm" data-key="a" onClick={() => decide(a, "apply")}>Add</Button>
+        <IconButton label={`Dismiss ${summaryText(a)}`} size="sm" data-key="d" onClick={() => decide(a, "reject")}><X size={14} aria-hidden="true" /></IconButton>
+      </div>
+    )}</For>
   );
 }
 

@@ -1,0 +1,379 @@
+//! People pages' rule pass (WP 7.7, G35): a note that mentions someone in
+//! People proposes a "last talked" entry on their page, as a People
+//! interaction. No model, so it runs with AI off.
+use std::collections::HashSet;
+
+use aquamarine_core::people::{self, Person};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+use super::super::fixed_step;
+use super::super::toolbox::{self, Tool};
+use super::task_agents;
+use crate::routes::tasks::Ws;
+use crate::{ApiError, encryption, time};
+
+pub(crate) const LAST_TALKED: &str = "people_last_talked";
+
+pub(crate) const SCANS: &[&str] = &[LAST_TALKED];
+
+const LOG: &str = "people_log_interaction";
+/// Notes edited this recently are still being written.
+const SETTLE_MINUTES: i64 = 2;
+/// How far back the pass reads, a little over its hourly start.
+const READ_HOURS: i64 = 25;
+/// Interactions logged this recently are checked for one on the same day.
+const LOGGED_DAYS: i64 = 30;
+/// The most entries one run proposes.
+const MAX: usize = 10;
+/// A daily note's line is cut to this many words for the topic.
+const TOPIC_WORDS: usize = 8;
+
+pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
+    vec![Tool {
+        name: LAST_TALKED.to_string(),
+        description: "For each person in People that your notes from the last day mention, propose a last talked entry on their page, with the note's topic. Once a person a day.".to_string(),
+        input_schema: json!({ "type": "object", "properties": {} }),
+        write: true,
+        server: None,
+        remote_name: None,
+        extension: None,
+    }]
+}
+
+pub(crate) async fn scan(
+    pool: &PgPool,
+    by: (Uuid, Uuid, Uuid),
+    name: &str,
+    saves: bool,
+    ws: &Ws,
+) -> Result<Result<String, String>, ApiError> {
+    match name {
+        LAST_TALKED => last_talked(pool, by, saves, ws).await,
+        _ => Ok(Err(format!("{name} is not People pages' pass."))),
+    }
+}
+
+/// A key in `people_mention_lines`.
+fn key(parts: &[&str]) -> String {
+    let digest = Sha256::digest(parts.join("\n").as_bytes());
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// `line` as plain words, cut to [`TOPIC_WORDS`]: link addresses, brackets
+/// and emphasis taken off.
+fn topic_of_line(line: &str) -> String {
+    let mut plain = String::new();
+    let mut address = false;
+    let mut last = ' ';
+    for c in line.chars() {
+        if address {
+            address = c != ')';
+        } else if last == ']' && c == '(' {
+            address = true;
+        } else if !matches!(c, '[' | ']' | '*' | '`' | '_') {
+            plain.push(c);
+        }
+        last = c;
+    }
+    plain
+        .split_whitespace()
+        .take(TOPIC_WORDS)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The Needs you line: "Maya Chen · last talked about: budget, 18 Dec".
+fn line_for(name: &str, topic: &str, day: NaiveDate) -> String {
+    format!(
+        "{name} · last talked about: {topic}, {}",
+        day.format("%-d %b")
+    )
+}
+
+/// What the run skipped, as a sentence, or nothing.
+fn skipped(notes: usize, people: usize) -> String {
+    let plural = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
+    let notes = (notes > 0).then(|| plural(notes, "encrypted note", "encrypted notes"));
+    let people = (people > 0).then(|| plural(people, "encrypted person", "encrypted people"));
+    match (notes, people) {
+        (None, None) => String::new(),
+        (Some(one), None) | (None, Some(one)) => format!(" Skipped {one}."),
+        (Some(notes), Some(people)) => format!(" Skipped {notes} and {people}."),
+    }
+}
+
+/// A note the pass reads.
+struct Note {
+    id: Uuid,
+    title: String,
+    body: String,
+    refs: Vec<String>,
+    note_date: Option<NaiveDate>,
+    updated_at: NaiveDateTime,
+}
+
+/// G35: reads the member's notes edited 2 minutes to 25 hours ago and, for
+/// each person in People one mentions, proposes an interaction: `met` for
+/// a meeting's note, else `talked`, on the note's day, about its event's or
+/// its title, or for a daily note the line. One a person a day, none where
+/// one is logged that day, and never again for the same note and person.
+async fn last_talked(
+    pool: &PgPool,
+    by: (Uuid, Uuid, Uuid),
+    saves: bool,
+    ws: &Ws,
+) -> Result<Result<String, String>, ApiError> {
+    let (_, user, account) = by;
+    let now = time::now();
+    let mut conn = pool.acquire().await?;
+    let sealed_people: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM extension_records WHERE account_id = $1 AND extension_id = 'people' \
+         AND collection = 'people' AND ciphertext IS NOT NULL AND ciphertext <> ''",
+    )
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await?;
+    let people: Vec<Person> = task_agents::people(&mut conn, account).await?;
+    // pages.rs leaves `edited_by` empty in a workspace of one: there, every
+    // note is the member's.
+    let rows = sqlx::query(
+        "SELECT id, title, body, record_refs, note_date, updated_at, ciphertext IS NOT NULL AS sealed \
+         FROM pages WHERE account_id = $1 \
+         AND (edited_by = $2 OR (edited_by IS NULL \
+           AND (SELECT count(*) FROM memberships WHERE account_id = $1) = 1)) AND kind = 'page' \
+         AND NOT template AND archived_at IS NULL \
+         AND updated_at >= $3 AND updated_at <= $4 ORDER BY updated_at DESC LIMIT 200",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(now - TimeDelta::hours(READ_HOURS))
+    .bind(now - TimeDelta::minutes(SETTLE_MINUTES))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut sealed_notes = 0;
+    let mut notes = Vec::new();
+    for row in rows {
+        if row.try_get::<bool, _>("sealed")? {
+            sealed_notes += 1;
+            continue;
+        }
+        notes.push(Note {
+            id: row.try_get("id")?,
+            title: row.try_get("title")?,
+            body: row.try_get("body")?,
+            refs: row.try_get("record_refs")?,
+            note_date: row
+                .try_get::<Option<String>, _>("note_date")?
+                .and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()),
+            updated_at: row.try_get("updated_at")?,
+        });
+    }
+    let skip = skipped(sealed_notes, sealed_people as usize);
+    if people.is_empty() {
+        return Ok(Ok(format!("No one in People to look for.{skip}")));
+    }
+    let Some(log) = toolbox::own_tools(&mut conn, account)
+        .await?
+        .into_iter()
+        .find(|t| t.name == LOG)
+    else {
+        return Ok(Err("People isn't installed.".to_string()));
+    };
+    let mut done: HashSet<(String, NaiveDate)> = logged(&mut conn, account, now).await?;
+    let mut proposed = 0;
+    'notes: for note in &notes {
+        let own = format!("aquamarine/note-{}", note.id);
+        let event = sqlx::query(
+            "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, starts_at, all_day \
+             FROM calendar_events WHERE account_id = $1 \
+             AND ($2 = ANY(string_to_array(replace(record_refs, ' ', ''), ',')) \
+               OR ('aquamarine/event-' || id) = ANY($3)) \
+             ORDER BY starts_at DESC LIMIT 1",
+        )
+        .bind(account)
+        .bind(&own)
+        .bind(&note.refs)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let note_title = Some(note.title.trim().to_string()).filter(|t| !t.is_empty());
+        // The topic: the event's title (the note's when the event's is
+        // encrypted), the note's title, or with neither, or for a daily
+        // note whose title is its date, the line itself.
+        let (kind, day, title) = match &event {
+            Some(e) => {
+                let starts: NaiveDateTime = e.try_get("starts_at")?;
+                let day = if e.try_get("all_day")? {
+                    starts.date()
+                } else {
+                    time::date_in(starts, ws.zone)
+                };
+                let title = e.try_get::<String, _>("title")?.trim().to_string();
+                let title = Some(title).filter(|t| !t.is_empty());
+                ("met", day, title.or_else(|| note_title.clone()))
+            }
+            None => match note.note_date {
+                Some(day) => ("talked", day, None),
+                None => (
+                    "talked",
+                    time::date_in(note.updated_at, ws.zone),
+                    note_title.clone(),
+                ),
+            },
+        };
+        // A meeting still to come: its note is prep, not a talk.
+        if day > time::today(ws.zone) {
+            continue;
+        }
+        for line in people::lines(&note.body) {
+            for id in people::mentions(line, &people) {
+                if done.contains(&(id.clone(), day)) {
+                    continue;
+                }
+                let keys = [
+                    key(&["day", &id, &day.to_string()]),
+                    key(&["note", &note.id.to_string(), &id]),
+                ];
+                let seen: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM people_mention_lines \
+                     WHERE account_id = $1 AND user_id = $2 AND hash = ANY($3))",
+                )
+                .bind(account)
+                .bind(user)
+                .bind(&keys[..])
+                .fetch_one(&mut *conn)
+                .await?;
+                if seen {
+                    continue;
+                }
+                done.insert((id.clone(), day));
+                for hash in &keys {
+                    sqlx::query(
+                        "INSERT INTO people_mention_lines (account_id, user_id, hash, created_at) \
+                         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+                    )
+                    .bind(account)
+                    .bind(user)
+                    .bind(hash)
+                    .bind(now)
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                let topic = title.clone().unwrap_or_else(|| topic_of_line(line));
+                let name = people
+                    .iter()
+                    .find(|p| p.id == id)
+                    .and_then(|p| p.names.first())
+                    .map_or("Someone", String::as_str);
+                let mut args = Map::new();
+                args.insert("person_ids".into(), json!([id]));
+                args.insert("date".into(), json!(day.to_string()));
+                args.insert("kind".into(), json!(kind));
+                args.insert("summary".into(), Value::String(topic.clone()));
+                args.insert("refs".into(), json!([own]));
+                if fixed_step::record_as(
+                    pool,
+                    pool.acquire().await?,
+                    by,
+                    &log,
+                    args,
+                    saves,
+                    ws,
+                    Some(line_for(name, &topic, day)),
+                )
+                .await?
+                .is_ok()
+                {
+                    proposed += 1;
+                }
+                if proposed == MAX {
+                    break 'notes;
+                }
+            }
+        }
+    }
+    Ok(Ok(match proposed {
+        0 => format!("No new talks to log.{skip}"),
+        1 => format!("1 talk to log.{skip}"),
+        n => format!("{n} talks to log.{skip}"),
+    }))
+}
+
+/// The (person, day) pairs People already has an interaction for, from
+/// those logged lately. Encrypted ones can't be read and don't count.
+async fn logged(
+    conn: &mut sqlx::PgConnection,
+    account: Uuid,
+    now: NaiveDateTime,
+) -> Result<HashSet<(String, NaiveDate)>, ApiError> {
+    let rows: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT data FROM extension_records WHERE account_id = $1 AND extension_id = 'people' \
+         AND collection = 'interactions' AND (ciphertext IS NULL OR ciphertext = '') \
+         AND updated_at >= $2",
+    )
+    .bind(account)
+    .bind(now - TimeDelta::days(LOGGED_DAYS))
+    .fetch_all(&mut *conn)
+    .await?;
+    let key = encryption::key()?;
+    let mut out = HashSet::new();
+    for data in rows.into_iter().flatten() {
+        let Some(data) = key
+            .decrypt(&data)
+            .ok()
+            .and_then(|clear| serde_json::from_str::<Value>(&clear).ok())
+        else {
+            continue;
+        };
+        let Some(day) = data["date"]
+            .as_str()
+            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+        else {
+            continue;
+        };
+        for id in data["person_ids"].as_array().into_iter().flatten() {
+            if let Some(id) = id.as_str() {
+                out.insert((id.to_string(), day));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_names_the_person_topic_and_day() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        assert_eq!(
+            line_for("Maya Chen", "budget", day),
+            "Maya Chen · last talked about: budget, 18 Dec"
+        );
+        assert_eq!(
+            topic_of_line(
+                "Coffee with [@Maya](aquamarine:people/x) about the **budget** and venue for March"
+            ),
+            "Coffee with @Maya about the budget and venue"
+        );
+    }
+
+    #[test]
+    fn every_people_pages_pack_runs_this_pass() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../community/agents/people/people-pages.json"
+        );
+        let pack: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for workflow in pack["workflows"].as_array().unwrap() {
+            assert!(SCANS.contains(&workflow["tool"].as_str().unwrap()));
+        }
+    }
+}
