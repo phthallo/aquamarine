@@ -1450,7 +1450,14 @@ fn report_counts(env: &Env) -> Outcome {
     resp.same("/empty", json!(false))?;
     resp.same(
         "/by_project",
-        json!([{ "name": "No project", "minutes": 20, "tasks": 1 }]),
+        json!([{
+            "project_id": null,
+            "name": "No project",
+            "keyword": null,
+            "archived": false,
+            "minutes": 20,
+            "tasks": 1
+        }]),
     )?;
     ws.get("/report?date=last%20week")?
         .refused(400, "date must be YYYY-MM-DD")
