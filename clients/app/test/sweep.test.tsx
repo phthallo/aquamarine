@@ -100,7 +100,9 @@ describe("journal sweep in today's tray", () => {
     await openChat(first);
     const found = () => document.querySelector<HTMLElement>(".needs-group[aria-label=\"Tasks from your journal\"]");
     const chips = () => [...document.querySelectorAll<HTMLElement>(".needs-group .needs-text")];
-    await vi.waitFor(() => expect(chips().map((c) => c.textContent)).toEqual(["Email the plumber"]));
+    const title = (chip: HTMLElement) => chip.firstChild!.textContent;
+    // Words that only repeat the title are not shown again under it.
+    await vi.waitFor(() => expect(chips().map((c) => [title(c), c.querySelector(".needs-detail")?.textContent])).toEqual([["Email the plumber", undefined]]));
     // The linked entry is not sent.
     expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Need to email the plumber about the leak.", "Should renew my passport before March."]]);
     expect(asked[0].anchor_date).toBe("2026-11-03");
@@ -113,7 +115,7 @@ describe("journal sweep in today's tray", () => {
     await store.refresh();
     await openChat(store);
     const chip = await vi.waitFor(() => {
-      expect(chips().map((c) => c.textContent)).toEqual(["Email the plumber"]);
+      expect(chips().map(title)).toEqual(["Email the plumber"]);
       return chips()[0].parentElement!.querySelector<HTMLButtonElement>("button")!;
     });
 
@@ -213,6 +215,8 @@ describe("entries held unfiled while filing is set to Suggest", () => {
   it("files an entry from its chip, and Undo takes it back", async () => {
     const { store, section, made } = await held();
     expect(within(section).getByText("Dragon heist in Novel")).toBeTruthy();
+    // The entry shows under its chip, not only in a tooltip, so touch can read it.
+    expect(within(section).getByText("the dragon steals the crown").className).toBe("needs-detail");
     fireEvent.click(within(section).getByRole("button", { name: "Add" }));
     await within(section).findByText("Filed “Dragon heist” in Novel");
     await store.flush();

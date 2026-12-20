@@ -689,7 +689,10 @@ function GroupRow(props: { label: string; detail: string; action: string; add: (
   const [ref, primary] = usePrimary();
   return (
     <div class="needs-card needs-small" data-need tabindex="-1" ref={ref}>
-      <span class="needs-text" title={props.detail}>{props.label}</span>
+      <span class="needs-text">
+        {props.label}
+        <Show when={props.detail && props.detail.trim().toLowerCase() !== props.label.toLowerCase()}><span class="needs-detail">{props.detail}</span></Show>
+      </span>
       <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={props.add}>{props.action}</Button>
       <Dismiss label={props.label} onClick={props.dismiss} />
     </div>

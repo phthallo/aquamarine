@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js"
 import { Sparkles, X } from "lucide-solid"
 
+import { summaryText } from "~/ai_session"
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
 import { useStore } from "~/solid"
@@ -114,7 +115,7 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
               <Show when={p().actions.length}>
                 <ul class="demo-changes">
                   <For each={p().actions}>{(action) => (
-                    <ProposalRow as="li" class="demo-change" store={props.store} action={latest(action)} name={<span class="name">{action.summary}</span>} />
+                    <ProposalRow as="li" class="demo-change" store={props.store} action={latest(action)} name={<span class="name">{summaryText(action)}</span>} />
                   )}</For>
                 </ul>
               </Show>
