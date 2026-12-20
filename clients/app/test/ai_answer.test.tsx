@@ -260,6 +260,8 @@ describe("the answer card", () => {
   it("asks about at most 20 of the rows a list selected", async () => {
     const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `t${i + 1}`, title: `Task ${i + 1}`, status: "inbox", position: i, tags: [] }));
     const { store, runs } = await open("inbox", { tasks });
+    fireEvent.click([...content().querySelectorAll("button")].find((b) => /^Show \d+ more$/.test(b.textContent ?? ""))!);
+    await wait();
     const rows = [...content().querySelectorAll<HTMLElement>('[data-ref^="task:"]')].filter((el) => !el.parentElement?.closest("[data-ref]"));
     expect(rows).toHaveLength(21);
     fireEvent.click(rows[0]!, { button: 0, ctrlKey: true });
