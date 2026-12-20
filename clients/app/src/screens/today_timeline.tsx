@@ -369,6 +369,17 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   });
   const bandHead = createMemo(() => { const b = band(); return b ? [{ kind: "band" as const, at: b.start }] : []; });
   const rest = () => [...bandHead(), ...fold(), ...split().rest, ...pending()].sort((a, b) => a.at - b.at);
+  // The hours left after the last row, which spread over the spare height
+  // when the note sits under the timeline.
+  const restHours = createMemo(() => {
+    const rows = rest();
+    if (!rows.length) return [];
+    const last = Math.max(now(), ...rows.map((r) => r.kind === "event" ? rowEnd(r) : "minutes" in r ? r.at + r.minutes * 60_000 : r.at));
+    const hour = 3_600_000, start = instant(today(), 0, 0, tz()).getTime();
+    const hours: number[] = [];
+    for (let at = start + (Math.floor((last - start) / hour) + 1) * hour; at < dayEnd(); at += hour) hours.push(at);
+    return hours;
+  });
   const bandOf = createMemo(() => {
     const b = band();
     const marks = new Map<object, "only" | "first" | "mid" | "last">();
@@ -470,6 +481,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             )}</Match>
           </Switch>
         )}</For>
+        <For each={restHours()}>{(at) => <li class="tl-row tl-tick" aria-hidden="true"><time>{clock(at, tf(), tz())}</time><i /></li>}</For>
       </ol>
       <GapMenu at={gapMenu()} close={() => setGapMenu(null)} doNow={setPicked} />
       <Show when={left().length || day().routines?.length}>
