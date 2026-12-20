@@ -42,8 +42,9 @@ export function NeedsWidget(props: WidgetProps) {
   const lines = () => {
     store();
     return [
-      // As the tab names them: by agent, then the set's title.
-      ...proposalSets(props.store).map((set) => `${set[0].agent?.name ?? set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"}: ${setTitle(props.store, set)}`),
+      // As the tab names them: by agent, then the set's title, which may
+      // have a colon of its own ("Spring hackathon: 2 changes").
+      ...proposalSets(props.store).map((set) => `${set[0].agent?.name ?? set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"} · ${setTitle(props.store, set)}`),
       ...openQuestions(props.store).map((run) => run.question!.text),
       ...remoteQuestions(props.store).map((q) => q.question.text)
     ];

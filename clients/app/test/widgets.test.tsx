@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "@solidjs/testing-library";
 import { Dynamic } from "solid-js/web";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { widgetByKind } from "../src/screens/widgets";
 import { SCREEN_WIDGET } from "../src/screens/screen_widget";
 import type { Nav } from "../src/screens/shell";
@@ -368,5 +368,27 @@ describe("recent notes widget", () => {
     rows[0].click();
     expect(nav.page).toHaveBeenCalledWith("c1");
     done();
+  });
+});
+
+describe("needs widget", () => {
+  it("names each change set by its agent, then the set's title, with no second colon", async () => {
+    const server = fakeServer({ needs: [], pages: [{ id: "p1", title: "Spring hackathon", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    server.me.user.ai_enabled = true;
+    const agent = { id: "ag1", name: "Link gardener", tier: "ask" };
+    const line = (id: string, text: string) => ({ id, run_id: "r1", agent, tool: "notes_replace_line", summary: `Edit “Spring hackathon”: “${text}”`, arguments: { id: "p1", text } });
+    const ai = fakeAi(server, [line("a1", "Venue"), line("a2", "Catering")], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    await store.ai.loadProposals();
+    const nav = { open: vi.fn() } as unknown as Nav;
+    const head = document.body.appendChild(document.createElement("header"));
+    const { container, unmount } = render(() => (
+      <Dynamic component={widgetByKind("needs")!.component} store={store} nav={nav} config={{ kind: "needs" }}
+        view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => head} />
+    ));
+    await vi.waitFor(() => expect([...container.querySelectorAll(".needs-widget-list li")].map((li) => li.textContent)).toEqual(["Link gardener · Spring hackathon: 2 changes"]));
+    unmount();
+    store.stop();
   });
 });

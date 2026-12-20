@@ -164,7 +164,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 - **The sidebar.** A quiet number after "Today". Read aloud as ", N need you".
 - **The phone's bottom navigation bar.** The number after "Today" ("Today 4"), read out "Today, 4 need you".
 - **The tray.** The tray under the timeline carries no count, since the tab above it does. It no longer lists extension questions, people proposals or found tasks.
-- **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first 4 lines (a change set as "<agent name, else the source>: <set title>", the same title as the tab, then the questions' text), each opening Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
+- **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first 4 lines (a change set as "<agent name, else the source> · <set title>", the same title as the tab, then the questions' text), each opening Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
 
 ## Edge cases
 
