@@ -1439,8 +1439,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-ask-text > span { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 @media (hover: hover) and (pointer: fine) { .tray-ask-text:hover > span { color: var(--ink); text-decoration-color: currentColor; } }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
-/* An entry shows its words in full. Narrow, only the newest shows, as the
-   tray under the timeline. */
+/* An entry shows its words in full. Under the timeline, every entry of the
+   day shows in a scroll box that opens on the newest. */
 .tray-entry { display: grid; grid-template-columns: calc(var(--text-xs) * 4.6 + 4px) minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; row-gap: 2px; padding: 3px 0; font-size: var(--text-base); }
 .tray-entry time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 /* The first column fits "12:59 pm" on one line. An earlier day's date and
@@ -1449,8 +1449,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry.earlier > time { grid-column: 1 / -1; }
 .tray-entry > .tray-said { grid-column: 2; }
 @container not (min-width: 760px) {
-  .tray-log > .tray-entry:not(:last-child, .failed) { display: none; }
-  /* An opened reply under the note scrolls in its own box, so the Now card stays in view. */
+  /* The entries and an opened reply scroll in their own box, so the Now card stays in view. */
   .today-timeline > .today-tray > .tray-log { max-height: 40cqh; overflow-x: hidden; overflow-y: auto; }
 }
 [data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed) { display: none; }
