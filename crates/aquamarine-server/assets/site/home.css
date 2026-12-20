@@ -185,9 +185,9 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 
 /* The hero's app window: the desktop header row and sidebar of
    clients/app/src/screens/shell.tsx (the column of screen icons and the
-   Notes panel) beside the content. Sizes and colours follow app.css and
-   app_head.css; the sidebar is its default 284px. */
-.home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); font-size: var(--text-md); }
+   Notes panel) beside the content, then the status bar. Sizes and colours
+   follow app.css and app_head.css; the sidebar is its default 284px. */
+.home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; font-size: var(--text-md); }
 .home-win svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .home-win .home-app-side { flex-direction: row; padding: 0; gap: 0; overflow: hidden; background: var(--surface-2); }
 /* The header row: the field's centre is the content column's, as in app_head.css. */
@@ -204,10 +204,10 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-head-field svg { width: 14px; height: 14px; }
 .home-head-field > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .home-head-field kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: 12px / 16px var(--app-font); }
-.home-head-end { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; margin-left: 12px; font-size: 12px; white-space: nowrap; }
-.home-head-end > span { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; }
-.home-head-sync { min-width: 0; overflow: hidden; }
-.home-head-end svg { width: 14px; height: 14px; }
+/* The status bar (app.css .status): sync at the left, Settings at the right. */
+.home-status { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: 24px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--ink-3); }
+.home-status > span { display: inline-flex; align-items: center; gap: 5px; }
+.home-status svg { width: 12px; height: 12px; }
 /* The icon column is one strip (app.css .side-rail): its right border runs
    from under the header row, and the first screen button sits at its top. */
 .home-col { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; }
@@ -396,7 +396,7 @@ body.site:has(> .home) {
 
 @media (max-width: 1100px) {
   /* Narrow, the screens are a row of labelled tabs over the content. */
-  .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 600px; }
+  .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 600px; }
   .home-win .home-app-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   .home-col { width: auto; }
   .home-col::after { display: none; }

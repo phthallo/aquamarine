@@ -397,7 +397,7 @@ describe("today's tray on another page", () => {
     fireEvent.click(document.querySelector<HTMLElement>('[aria-label="Previous day"]')!);
     await wait();
     expect(document.querySelector(".content .today-tray h2")?.textContent).toContain("Yesterday's note");
-    const button = document.querySelector<HTMLElement>('.app-head [aria-label="Settings"]')!;
+    const button = document.querySelector<HTMLElement>('footer.status [aria-label="Settings"]')!;
     button.focus();
     fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
     await wait();

@@ -117,10 +117,6 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             <div class="head-search">
               <label class="head-field"><Search size={14} /><input type="search" placeholder="Search or run a command" tabIndex={-1} /></label>
             </div>
-            <div class="app-head-end">
-              <button type="button" class="sync"><RefreshCw size={13} /><span class="label">Synced just now</span></button>
-              <a class="settings" aria-label="Settings"><Settings size={15} /></a>
-            </div>
           </header>
           <aside class="side rail">
             <div class="side-rail">
@@ -162,8 +158,8 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             </div>
           </div>
         </main>
-        <Show when={narrow()}>
-          <BottomNav route="today" trayOpen={false} onCapture={() => {}} />
+        <Show when={!narrow()} fallback={<BottomNav route="today" trayOpen={false} onCapture={() => {}} />}>
+          <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /><a aria-label="Settings"><Settings size={13} /></a></footer>
         </Show>
       </div>
     </div>

@@ -1,7 +1,6 @@
 /* The desktop's header row (shell.tsx): the logo and path on the left, the
-   search field centred over the content column, sync and Settings at the
-   right end. With rounded panels it sits on the window's frame, where only
-   --ink and --ink-2 keep AA contrast. */
+   search field centred over the content column. With rounded panels it sits
+   on the window's frame, where only --ink and --ink-2 keep AA contrast. */
 .app > .app-head {
   --field: clamp(240px, 30vw, 380px);
   grid-row: 1;
@@ -45,7 +44,7 @@
 .app-head .workspace .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-head .workspace .caret { flex: none; color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) {
-  .app-head :is(.crumb, .workspace, .app-head-end > button, .app-head-end > a):hover { background: var(--state-hover); color: var(--ink); }
+  .app-head :is(.crumb, .workspace):hover { background: var(--state-hover); color: var(--ink); }
 }
 
 /* The field, and its results dropping under it. */
@@ -58,29 +57,6 @@
 .head-field kbd { flex: none; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font: var(--text-xs) / 16px var(--font-sans); }
 .head-results { position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-popover); box-sizing: border-box; width: max(100%, 440px); margin: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); }
 .head-results > ul { max-height: min(60vh, 520px); }
-
-/* Sync, the AI at work, a running focus session and Settings. */
-.app-head-end { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; margin-left: 12px; container-type: inline-size; }
-.app-head-end > :is(button, a) {
-  display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px;
-  border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-2); font: inherit; font-size: var(--text-xs);
-  white-space: nowrap; text-decoration: none; cursor: pointer;
-}
-.app-head-end > .sync { flex: 0 1 auto; overflow: hidden; }
-.app-head-end :is(.label, .reason) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.app-head-end .reason { max-width: 36ch; }
-.app-head-end > .sync.error { color: var(--danger); }
-.app-head-end > .sync.offline { color: var(--warn); }
-.app-head-end > :is(.running, .ai-working) { color: var(--accent-text); }
-.app-head-end > .running { flex: 0 1 auto; max-width: 20ch; }
-.app-head-end > a[aria-current="page"] { color: var(--ink); }
-.app-head-end > .settings { width: 28px; padding: 0; justify-content: center; }
-.app-head-end .update .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.app-head .spin { animation: spin 1s linear infinite; }
-/* Short of room, the sync line and the focus task give way to their icons. */
-@container (width < 240px) {
-  .app-head-end :is(.sync .label, .sync .reason, .running .label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-}
 
 /* Phones: the top bar turns into the field with Cancel; the results fill
    the screen under it. */

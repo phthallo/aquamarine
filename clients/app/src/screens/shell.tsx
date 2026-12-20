@@ -436,7 +436,7 @@ export function Shell(props: { store: Store }) {
   let editButton: HTMLButtonElement | undefined;
   const doneEditing = () => { setEditing(false); editButton?.focus(); };
   createEffect(() => { if (!drawer() || !narrow()) setEditing(false); });
-  // The phone's sheet for what the desktop header's end holds.
+  // The phone's sheet for what the desktop status bar holds.
   const [moreOpen, setMoreOpen] = createSignal(false);
   // The sheet's widget list, folded each time the sheet opens.
   const [widgetsOpen, setWidgetsOpen] = createSignal(false);
@@ -1050,7 +1050,7 @@ export function Shell(props: { store: Store }) {
     const text = String(st.error).trim();
     return /[.!?]$/.test(text) ? text : `${text}.`;
   };
-  // The AI at work, as the desktop header's pill and a dot on the phone's
+  // The AI at work, as the desktop status bar's pill and a dot on the phone's
   // More. Waiting changes are counted once, on Today's Needs you.
   const aiActivity = () => {
     const ai = store().ai;
@@ -1149,23 +1149,6 @@ export function Shell(props: { store: Store }) {
           <PathCrumbs store={s} route={route} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
           <HeadSearch store={s} nav={nav} commands={commands} ask={askWords} register={(h) => (headSearch = h)}
             onFocus={() => setSearchUsed(true)} onClose={(picked) => { fromPalette = !!picked; }} />
-          <div class="app-head-end">
-            <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
-              <Show when={store().offline} fallback={<RefreshCw size={13} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={13} aria-hidden="true" /></Show>
-              <span class="label">{syncLabel()}</span>
-              <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
-            </button>
-            <Show when={updateAvailable()}>
-              <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>
-            </Show>
-            <Show when={aiActivity()}>{(text) => (
-              <button type="button" class="ai-working" title={`Show the conversation (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
-            )}</Show>
-            <Show when={store().runningFocus}>{(f) => (
-              <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={13} aria-hidden="true" /><span class="label">{f().task_title || "Focus"}</span></a>
-            )}</Show>
-            <a href="#/settings" class="settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={15} aria-hidden="true" /></a>
-          </div>
         </header>
       </Show>
       {/* The narrow banner below says it there; each row's notice is not a live region. */}
@@ -1237,6 +1220,26 @@ export function Shell(props: { store: Store }) {
       </Show>
       <Show when={anchored()}>
         <AnchoredAi store={s} nav={nav} route={route} register={registerAnchored} onExpand={expand} chatOpen={aiOpen()} />
+      </Show>
+      <Show when={!narrow()}>
+        <footer class="status">
+          <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
+            <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={12} aria-hidden="true" /></Show>
+            {syncLabel()}
+            <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
+          </button>
+          <Show when={updateAvailable()}>
+            <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>
+          </Show>
+          <span class="spacer" />
+          <Show when={aiActivity()}>{(text) => (
+            <button type="button" class="ai-working" title={`Show the conversation (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
+          )}</Show>
+          <Show when={store().runningFocus}>{(f) => (
+            <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} aria-hidden="true" />{f().task_title || "Focus"}</a>
+          )}</Show>
+          <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} aria-hidden="true" /></a>
+        </footer>
       </Show>
       <Show when={narrow()}>
         <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} needs={(store(), needsWords(s))} />

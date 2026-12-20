@@ -62,6 +62,7 @@ ${WEEK} .witem:is(.wevent, .wtask) > button { border-radius: 0; background: none
 export const SPOTIFY_CSS = `
 .app .side { background: #000000; border-right: 0; ${regionTokens("#000000", "#ffffff", "#b3b3b3")} }
 .app > .app-head { background: #000000; border-bottom: 0; ${regionTokens("#000000", "#ffffff", "#b3b3b3")} }
+.app > .status { background: #000000; border-top: 0; ${regionTokens("#000000", "#ffffff", "#b3b3b3")} }
 .side nav a[aria-current="page"] { background: #2a2a2a; color: var(--ink); font-weight: 700; }
 .workspace .tabs { background: #000000; border-bottom: 0; }
 .tab { border: 0; border-radius: 8px 8px 0 0; }
@@ -106,10 +107,11 @@ ${WEEK} .witem, ${WEEK} .witem > button, ${WEEK} .witem .time { font-size: 12px;
 ${WEEK} .witem .time { opacity: 1; }`;
 
 // Channel-style headers with a dark hairline, quiet square-ish chips and
-// a darker well for the header row.
+// a darker well for the header row and the status bar.
 export const DISCORD_CSS = `
 .app .side { border-right: 0; }
 .app > .app-head { border-bottom: 0; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); }
+.app > .status { border-top: 0; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); }
 .side nav a, .side nav button.nav { font-weight: 500; }
 @media (hover: hover) and (pointer: fine) { .side nav a:hover, .side nav button.nav:hover { background: color-mix(in srgb, var(--ink-2) 12%, transparent); } }
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink-2) 20%, transparent); color: var(--ink); font-weight: 600; }
@@ -159,6 +161,7 @@ export const slackCss = (side: string) => `
 :root { --font-sans: Lato, "Helvetica Neue", Arial, sans-serif; }
 .app .side { background: ${side}; border-right: 0; ${regionTokens(side, "#ffffff", "#cfc3cf")} --accent: #ffffff; --focus: #ffffff; }
 .app > .app-head { background: ${side}; border-bottom: 0; ${regionTokens(side, "#ffffff", "#cfc3cf")} }
+.app > .status { background: ${side}; border-top: 0; ${regionTokens(side, "#ffffff", "#cfc3cf")} }
 .side .workspace .name { font-size: 18px; font-weight: 900; }
 .side .tree-head { font-size: 15px; font-weight: 400; }
 .side nav a, .side nav button.nav { border-radius: 6px; font-size: 15px; }
@@ -247,8 +250,9 @@ ${WEEK} .witem, ${WEEK} .witem > button { font-size: 14px; color: var(--ink-2); 
 export const TUI_CSS = `
 :root[data-font] { --font: var(--font-mono); --shadow: none; }
 * { border-radius: 0 !important; }
-.app > .app-head { background: var(--accent); color: var(--accent-ink); border-bottom: 0; }
-.app > .app-head :is(.path-crumbs, .app-head-end) :is(button, a, .running) { color: inherit; }
+.app > .status { background: var(--accent); color: var(--accent-ink); border-top: 0; }
+.app > .status :is(button, a, .running, .ai-working) { color: inherit !important; }
+.app > .status .update .dot { background: currentColor; }
 .side .tree-head::before { content: "── "; }
 .side nav a[aria-current="page"] { background: var(--accent); color: var(--accent-ink); font-weight: 400; }
 .side nav a[aria-current="page"] .glyph { color: inherit; }
@@ -376,6 +380,7 @@ export const RETRO_CSS = `
 .side nav a[aria-current="page"] { background: #000080; color: #ffffff; }
 .side nav a[aria-current="page"] .glyph { color: #ffffff; }
 .app > .app-head { box-shadow: ${RAISED}; border-bottom: 0; }
+.app > .status { box-shadow: ${SUNKEN}; border-top: 0; }
 .doc .title-heading { font-size: 22px; font-weight: 700; letter-spacing: 0; }
 .doc .doc-status { border-top: 0; background: #c0c0c0; }
 .doc .toolbar .mode, .doc .toolbar .page-actions button { border: 0; background: #c0c0c0; box-shadow: ${RAISED}; }
@@ -429,6 +434,7 @@ export const CLAUDE_CSS = `
 .side nav a, .side nav button.nav { border-radius: 8px; }
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .app > .app-head { border-bottom: 0; background: var(--bg); }
+.app > .status { border-top: 0; background: var(--bg); }
 .workspace .tabs { background: var(--bg); border-bottom: 0; }
 .tab { border: 0; border-radius: 8px 8px 0 0; }
 .tab[aria-selected="true"] { background: var(--surface-2); }

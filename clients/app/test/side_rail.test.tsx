@@ -33,14 +33,17 @@ async function mount(sidebar: object = {}, { collapsed = false, layout }: { coll
 const labels = (el: Element | null) => [...(el?.querySelectorAll("button, a") ?? [])].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent);
 
 describe("the desktop sidebar", () => {
-  it("shows the screens as a column of icons with tooltips and Notes in the panel beside it, the column first in Tab order, under a header row with the workspace, search and Settings", async () => {
+  it("shows the screens as a column of icons with tooltips and Notes in the panel beside it, the column first in Tab order, under a header row with the workspace and search, over a status bar with sync and Settings", async () => {
     const { root, side, dispose } = await mount();
     const head = root.querySelector(".app > .app-head")!;
     expect(head.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(labels(head.querySelector("nav[aria-label=Path]"))).toEqual(["Switch workspace: Personal"]);
+    expect(head.querySelector('.sync, [aria-label="Settings"]')).toBeNull();
     expect(head.querySelector(".head-search input")!.getAttribute("aria-label")).toBe("Search or run a command");
-    expect(labels(head.querySelector(".app-head-end")).at(-1)).toBe("Settings");
-    expect(root.querySelector("footer")).toBeNull();
+    const status = root.querySelector(".app > footer.status")!;
+    expect(side.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(status.querySelector(".sync")!.textContent).toMatch(/^Sync/);
+    expect(labels(status).at(-1)).toBe("Settings");
     const ends = side.querySelectorAll(".side-rail > .rail-end");
     expect(ends).toHaveLength(1);
     const bottom = ends[0]!;
