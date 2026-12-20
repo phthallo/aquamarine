@@ -182,6 +182,28 @@ describe("the answer card", () => {
     store.stop();
   });
 
+  it("asks about the note a link in a note's text names, from under the pointer", async () => {
+    const at = "2026-11-01T10:00:00Z";
+    const { store, runs } = await open("page/n1", { pages: [
+      { id: "n1", title: "Call with Theo", body: "Back to [[Driftwood Hack brief]]. #meeting", tags: [], links: [], updated_at: at },
+      { id: "n2", title: "Driftwood Hack brief", body: "", tags: [], links: [], updated_at: at }
+    ] });
+    const original = document.elementsFromPoint;
+    try {
+      const link = await vi.waitFor(() => content().querySelector<HTMLElement>(".prose [data-wiki]") ?? Promise.reject(new Error("no link yet")));
+      document.elementsFromPoint = vi.fn(() => [link]) as unknown as typeof document.elementsFromPoint;
+      fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
+      fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+      await vi.waitFor(() => expect(head()).toBe("Ask AI · Note · Driftwood Hack brief"));
+      type(box(), "what's left?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(1));
+      expect(runs()[0].body.context).toMatchObject({ page_id: "n1", page_ids: ["n2"] });
+    } finally {
+      document.elementsFromPoint = original;
+      store.stop();
+    }
+  });
+
   it("picks calendar blocks on Shift+click without opening them, asks about all of them in one card, and Escape, a plain click or Shift+Space change the set", async () => {
     const day = new Date(2026, 10, 3);
     const at = (h: number) => { const d = new Date(day); d.setHours(h, 0, 0, 0); return d.toISOString(); };

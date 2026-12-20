@@ -14,7 +14,7 @@ import { describe } from "./ai_bar";
 import { Sealed, ThreadBody } from "./ai_answer";
 import { REF_KEYS } from "../ai_refs";
 import { screenContext } from "../screen_context";
-import { attrIs, contextAt, type Pointed } from "../point_context";
+import { attrIs, contextAt, findWords, type Pointed, type Words } from "../point_context";
 import "../styles/ai_anchored.css";
 
 // The AI on wide windows (restored by the owner on 2026-12-19): a small ask
@@ -81,6 +81,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   const cards = new Map<string, HTMLElement>();
   const moved = new Map<string, { x: number; y: number }>();
   const anchors = new Map<string, Element>();
+  const wordsOf = new Map<string, Words>();
   // Where each card was last put, and what it was last pointed at.
   const placed = new Map<string, { x: number; y: number }>();
   const found = new Map<string, { key: string; els: Element[] }>();
@@ -147,7 +148,11 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   let version = 0;
   createEffect(on(store, () => version++));
   const targetsOf = (t: Thread): Element[] => {
-    const held = anchors.get(t.id);
+    let held = anchors.get(t.id);
+    // A note's block the editor drew anew is found again by its words.
+    const words = held && !held.isConnected ? wordsOf.get(t.id) : undefined;
+    const again = words && findWords(words)?.block;
+    if (again) anchors.set(t.id, (held = again));
     const key = `${version}|${t.anchor || ""}|${t.runs.map((r) => r.id).join(",")}`;
     const cached = found.get(t.id);
     if (cached && cached.key === key && (!held || held.isConnected) && cached.els.every((e) => e.isConnected)) return held?.isConnected ? [held, ...cached.els.filter((e) => e !== held)] : cached.els;
@@ -291,7 +296,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // what was kept about it.
   const forget = (id: string) => {
     if (ai().find(id)) return;
-    for (const m of [cards, moved, anchors, placed, found]) m.delete(id);
+    for (const m of [cards, moved, anchors, placed, found, wordsOf]) m.delete(id);
   };
 
   // The thing under the pointer, skipping AI surfaces and lines.
@@ -380,6 +385,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const others = rest.length ? rest.map((p) => p.label) : undefined;
     const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent, spot: pointed.spot, noteText: [pointed, ...rest].some((p) => p.noteText) });
     if (pointed.el) anchors.set(thread.id, pointed.el);
+    if (pointed.words) wordsOf.set(thread.id, pointed.words);
     if (at) moved.set(thread.id, at);
     queueMicrotask(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
   }

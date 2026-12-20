@@ -12,7 +12,7 @@ export interface Pointed {
   kind?: string;
   // Missing for a record asked about from a menu when it isn't on screen.
   el?: Element;
-  anchor?: string;
+  anchor?: string | undefined;
   route: string;
   // An empty spot of a canvas, in canvas units, where "Place on canvas"
   // puts the answer.
@@ -20,6 +20,9 @@ export interface Pointed {
   // The selection was read from a note, such as a canvas's cards. Where
   // notes are encrypted, that text goes only under the capture opt-in.
   noteText?: boolean;
+  // The words in a note it was read from (point_text.ts), highlighted
+  // while it is asked about; `el` is their block, found again with them.
+  words?: Words | undefined;
 }
 
 export interface CanvasSpot { page: string; x: number; y: number }
@@ -45,14 +48,14 @@ function fromSource(el: Element | null): Pointed[] | null {
 }
 
 const TEXT_LIMIT = 2000;
-const LABEL_LIMIT = 48;
-const BLOCKS = "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, .cm-line";
+export const LABEL_LIMIT = 48;
+export const BLOCKS = "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, .cm-line";
 // Containers that stand for one thing on a screen, when nothing closer does.
 const PARTS = "[role=row], [role=listitem], [role=group][aria-label], article, .tile, .card, section[aria-label], tr, li";
 const ANCHORS = ".content, .sidebar, aside, footer, body";
 
-const squash = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim();
-const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+export const squash = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim();
+export const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 // A selector matching an attribute's exact value, whatever it contains.
 export const attrIs = (name: string, value: string) => `[${name}="${value.replace(/["\\]/g, "\\$&")}"]`;
 
@@ -70,7 +73,7 @@ function labelOf(el: Element) {
   return squash(el.getAttribute("data-ref-label")) || squash(el.getAttribute("aria-label")) || squash(title?.textContent) || wordsOf(el);
 }
 
-function dayLabel(date: string) {
+export function dayLabel(date: string) {
   const at = new Date(`${date}T12:00:00`);
   return Number.isNaN(at.getTime()) ? date : at.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 }
@@ -87,7 +90,7 @@ function routeOf(el: Element, fallback: string) {
 
 // The card-head name of each `data-ref` kind. An extension record's element
 // names its extension in `data-ref-kind`.
-const KIND_NAMES: Record<string, string> = { task: "Task", event: "Calendar", page: "Note", project: "Project", day: "Day", record: "Record" };
+export const KIND_NAMES: Record<string, string> = { task: "Task", event: "Calendar", page: "Note", project: "Project", day: "Day", record: "Record" };
 
 // The closest element around `el` that stands for a record or a day.
 export function recordAt(el: Element | null | undefined): HTMLElement | null {
@@ -102,7 +105,7 @@ export function recordAt(el: Element | null | undefined): HTMLElement | null {
 // ref, with the label shown for it: its collection may be end-to-end
 // encrypted, and the label then is all the server learns of it. Whether the
 // label may go is decided when a message is sent.
-function refContext(context: AiContext, ref: NonNullable<ReturnType<typeof parseRef>>, label = "") {
+export function refContext(context: AiContext, ref: NonNullable<ReturnType<typeof parseRef>>, label = "") {
   context[ref.key] = [ref.id];
   if (ref.kind === "record" && label) context.labels = { [ref.id]: label };
   // Until the server reads `days`, the day also goes as text, as a dropped thread's does.
@@ -181,11 +184,96 @@ export function trackPointer(doc: Document = document) {
       if (!at) return null;
       return doc.elementsFromPoint(at.x, at.y).find((e) => e && !e.closest("[data-ai-ui], .ai-wires")) || null;
     },
+    // Where the pointer is in the window, or null once it left.
+    point() { return frame ? null : at; },
     stop() {
       doc.removeEventListener("pointermove", move);
       doc.removeEventListener("mouseout", out);
     }
   };
+}
+
+// The text of `block` with each text node's start in it, so an offset in a
+// node becomes one in the block and back.
+export function blockText(block: Element) {
+  const nodes: { node: Text; start: number }[] = [];
+  let text = "";
+  const walk = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+    nodes.push({ node: n, start: text.length });
+    text += n.nodeValue || "";
+  }
+  return { text, nodes };
+}
+
+export function blockRange(block: Element, nodes: { node: Text; start: number }[], from: number, to: number) {
+  const range = block.ownerDocument.createRange();
+  if (!nodes.length) {
+    range.selectNodeContents(block);
+    return range;
+  }
+  const place = (at: number, end: boolean) => {
+    let i = nodes.length - 1;
+    while (i > 0 && (end ? nodes[i]!.start >= at : nodes[i]!.start > at)) i--;
+    const n = nodes[i]!;
+    return { node: n.node, offset: Math.max(0, Math.min(at - n.start, n.node.length)) };
+  };
+  const a = place(from, false), b = place(to, true);
+  range.setStart(a.node, a.offset);
+  range.setEnd(b.node, b.offset);
+  return range;
+}
+
+// Words in a note's text, kept so they can be found again: an editor draws
+// its blocks anew as focus leaves it, and the elements and text nodes found
+// before are then gone. `block` is the block's place among the note's
+// blocks, `at` where `text` starts in it.
+export interface Words { root: Element; block: number; text: string; at: number }
+
+export function wordsAt(root: Element, block: Element, at: number, text: string): Words {
+  return { root, block: [...root.querySelectorAll(BLOCKS)].indexOf(block), text, at };
+}
+
+// Where `words` are drawn now: the block, and the range of the place
+// nearest where they were. Null once the note is closed or they were
+// changed.
+export function findWords(words: Words): { block: Element; range: Range } | null {
+  if (!words.root.isConnected) return null;
+  const block = words.block < 0 ? words.root : words.root.querySelectorAll(BLOCKS)[words.block];
+  if (!block) return null;
+  const { text, nodes } = blockText(block);
+  let best = -1;
+  for (let i = text.indexOf(words.text); i >= 0; i = text.indexOf(words.text, i + 1)) {
+    if (best < 0 || Math.abs(i - words.at) < Math.abs(best - words.at)) best = i;
+  }
+  return best < 0 ? null : { block, range: blockRange(block, nodes, best, best + words.text.length) };
+}
+
+// The words in a note a question is about, tinted with the CSS Custom
+// Highlight API (`::highlight(ai-point)` in notes.css), which leaves the
+// text and its layout alone, and tinted again each time the editor draws
+// them anew. Null clears it.
+let watching: MutationObserver | null = null;
+export function markWords(words: Words | null | undefined) {
+  const highlights = (globalThis as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights;
+  const Made = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
+  watching?.disconnect();
+  watching = null;
+  if (!highlights || !Made) return;
+  const paint = () => {
+    const found = words && findWords(words);
+    if (found) highlights.set("ai-point", new Made(found.range));
+    else highlights.delete("ai-point");
+  };
+  paint();
+  if (!words || typeof MutationObserver === "undefined") return;
+  let queued = false;
+  watching = new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; paint(); });
+  });
+  watching.observe(words.root, { subtree: true, childList: true, characterData: true });
 }
 
 export const MAX_PICKED = 20;
@@ -230,21 +318,50 @@ export function createPicks(doc: Document = document) {
   };
 }
 
+// Where a note's text is drawn: the rich editor and the reader (.prose),
+// and the Markdown source editor. point_text.ts reads the words in it.
+export const NOTE_TEXT = ".prose, .cm-content";
+
+// What the words of a note at `el` stand for (point_text.ts, loaded when
+// first needed): from the pointer's place over them, or from the caret.
+// `sentence` falls back to the sentence when nothing else is recognised.
+export type TextPoint = (el: Element, from: "pointer" | "caret", sentence: boolean) => Pointed | null | Promise<Pointed | null>;
+
+function recordTargets(el: Element | null, route: string): Pointed[] | null {
+  if (!el || el.closest("[data-ai-ui]")) return null;
+  const own = fromSource(el);
+  if (own) return own;
+  const record = recordAt(el);
+  const pointed = record && contextAt(record, route);
+  return pointed ? [pointed] : null;
+}
+
 // What Ctrl+J asks about, in order: the picked records, else what a point
 // source around the pointer says, else the record or day under it, else
-// the same for the focused element. Empty when none of them is
-// one, and the AI bar opens as before. While typing, the pointer is left
-// out: it often rests on something unrelated to the text being written.
-export function pointTargets(o: { picked: Pointed[]; under: Element | null; focused: Element | null; route: string }): Pointed[] {
+// the words of a note under it, else the same for the focused element and
+// the caret. Empty when none of them is one, and the AI bar opens as
+// before. While typing, the pointer counts only over the words of the note
+// being typed in: elsewhere it often rests on something unrelated.
+// Asynchronous only once a note's words are read.
+interface PointFrom { picked: Pointed[]; under: Element | null; focused: Element | null; route: string }
+export function pointTargets(o: PointFrom): Pointed[];
+export function pointTargets(o: PointFrom & { text: TextPoint }): Pointed[] | Promise<Pointed[]>;
+export function pointTargets(o: PointFrom & { text?: TextPoint }): Pointed[] | Promise<Pointed[]> {
   if (o.picked.length) return o.picked;
   const typing = !!o.focused?.closest("input, textarea, select, [contenteditable=true], .cm-editor");
-  for (const el of typing ? [o.focused] : [o.under, o.focused]) {
-    if (!el || el.closest("[data-ai-ui]")) continue;
-    const own = fromSource(el);
-    if (own) return own;
-    const record = recordAt(el);
-    const pointed = record && contextAt(record, o.route);
-    if (pointed) return [pointed];
-  }
-  return [];
+  const { under, focused, text } = o;
+  const steps: (() => Pointed[] | Pointed | null | Promise<Pointed | null>)[] = [];
+  if (!typing) steps.push(() => recordTargets(under, o.route));
+  if (text && under && (!typing || focused?.contains(under))) steps.push(() => text(under, "pointer", !typing));
+  steps.push(() => recordTargets(focused, o.route));
+  if (text && typing && focused) steps.push(() => text(focused, "caret", false));
+  const from = (i: number): Pointed[] | Promise<Pointed[]> => {
+    for (; i < steps.length; i++) {
+      const found = steps[i]();
+      if (found instanceof Promise) return found.then((p) => (p ? [p] : from(i + 1)));
+      if (found) return Array.isArray(found) ? found : [found];
+    }
+    return [];
+  };
+  return from(0);
 }

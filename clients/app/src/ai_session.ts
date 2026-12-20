@@ -198,7 +198,11 @@ export class AiSession {
     delete context.labels;
     const allowed = labels && (await allowedLabels(this.store, labels));
     if (allowed) context.labels = allowed;
-    if (thread.noteText && context.selection && !(await noteTextAllowed(this.store))) delete context.selection;
+    // A day read from a note's words is note text too (point_text.ts).
+    if (thread.noteText && (context.selection || thread.context?.days) && !(await noteTextAllowed(this.store))) {
+      delete context.selection;
+      if (thread.context?.days) delete context.days;
+    }
     return this.send(thread, prompt, context);
   }
 

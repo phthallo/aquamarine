@@ -7,7 +7,8 @@ import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { DayTray } from "./today_tray";
-import { MAX_PICKED, createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
+import { MAX_PICKED, NOTE_TEXT, createPicks, markWords, pointedRef, pointTargets, recordAt, trackPointer, type Pointed, type TextPoint, type Words } from "../point_context";
+import type { TextLookups } from "../point_text";
 import { selectedRefs } from "../views/selection";
 import { mergeContext } from "../ai_session";
 import { askMode, setAnchoredAsk, setAskMode } from "../ask_mode";
@@ -292,6 +293,57 @@ export function Shell(props: { store: Store }) {
   }));
   const pointer = trackPointer();
   onCleanup(pointer.stop);
+  // Ctrl+J over a note's words: a date, a person, another note, a tag or
+  // a link, else the sentence (point_text.ts). A selection there is asked
+  // about as it is, from the composer.
+  const noteWords: TextPoint = (el, from, sentence) => {
+    const text = el.closest(NOTE_TEXT);
+    const selection = document.getSelection();
+    if (!text || (selection && !selection.isCollapsed && text.contains(selection.anchorNode))) return null;
+    // Read now: the caret and the pointer move on while the module loads.
+    const caret = selection?.rangeCount && selection.anchorNode ? { node: selection.anchorNode, offset: selection.anchorOffset } : null;
+    const at = pointer.point();
+    return import("../point_text").then((m) => {
+      const where = from === "pointer"
+        ? { el, spot: at ? m.caretAt(document, at.x, at.y) : null, sentence }
+        : { ...m.caretSpot(caret), caret: true, sentence };
+      return m.noteTarget(where, route(), noteLookups());
+    });
+  };
+  const noteLookups = (): TextLookups => {
+    const host = hostFor(s);
+    const { today, order } = s.logContext("");
+    const [head, id] = route().split("/");
+    return {
+      today,
+      order,
+      pages: () => s.pageList,
+      page: head === "page" ? id : undefined,
+      record: (extension, recordId, label) => {
+        const entry = host?.referenceFor(extension, label);
+        if (!entry) return null;
+        const name = entry.prefix && label.startsWith(entry.prefix) ? label.slice(entry.prefix.length) : label;
+        return { ref: `record:${extension}/${entry.collection}/${recordId}`, label: name, kind: entry.extensionName };
+      },
+      people: async (word) => {
+        if (!host) return [];
+        const found = await Promise.all(host.references().map(async (entry) => (await host.findReferences(entry, word).catch(() => []))
+          .map((m) => ({ ref: `record:${entry.extensionId}/${entry.collection}/${m.id}`, label: m.title, kind: entry.extensionName }))));
+        return found.flat();
+      }
+    };
+  };
+  // The words asked about stay tinted while their thread is the one shown.
+  let markedThread: string | undefined;
+  const markAsked = (words: Words | undefined) => {
+    markWords(words);
+    markedThread = words ? s.ai.thread.id : undefined;
+  };
+  createEffect(on(store, () => {
+    if (markedThread !== undefined && (s.ai.thread.id !== markedThread || !s.ai.find(markedThread))) markAsked(undefined);
+  }, { defer: true }));
+  createEffect(on(route, () => markAsked(undefined), { defer: true }));
+  onCleanup(() => markWords(null));
 
   // Shift+click picks records for Ctrl+J; a plain click or Escape drops
   // them. The press is stopped too, so it neither starts a drag nor, on the
@@ -620,11 +672,17 @@ export function Shell(props: { store: Store }) {
       const drafting = active instanceof HTMLTextAreaElement && !!active.value.trim();
       const marked = picks.pointed(route());
       const picked = marked.length ? marked : selectedRefs().slice(0, MAX_PICKED).flatMap((ref) => pointedRef(ref, "", route()) ?? []);
-      const targets = picked.length || !drafting ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
+      const found = picked.length || !drafting ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route(), text: noteWords }) : [];
       picks.clear();
-      if (targets.length) askAbout(targets, true);
-      else if (aiOpen() && fromAi) setAiOpen(false);
-      else openAi();
+      const ask = (targets: Pointed[]) => {
+        if (targets.length) {
+          askAbout(targets, true);
+          markAsked(targets.length === 1 ? targets[0]!.words : undefined);
+        } else if (aiOpen() && fromAi) setAiOpen(false);
+        else openAi();
+      };
+      if (found instanceof Promise) void found.then(ask);
+      else ask(found);
       return;
     }
     // Typing to the AI is not a screen shortcut.

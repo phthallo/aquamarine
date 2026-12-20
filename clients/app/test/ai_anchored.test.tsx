@@ -554,3 +554,79 @@ describe("AI on a canvas, on a wide window", () => {
     }
   });
 });
+
+describe("Ctrl+J over a note's words, on a wide window", () => {
+  beforeAll(() => chunk.load());
+  const elementsFromPoint = document.elementsFromPoint;
+  afterEach(() => { document.elementsFromPoint = elementsFromPoint; });
+
+  it("asks about the note a link under the pointer names, and with the caret in a date, about that day", async () => {
+    const at = "2026-11-01T10:00:00Z";
+    const { store, runs } = await open("page/n1", { pages: [
+      { id: "n1", title: "Call with Theo", body: "Back to [[Driftwood Hack brief]] by 15 dec.", tags: [], links: [], updated_at: at },
+      { id: "n2", title: "Driftwood Hack brief", body: "", tags: [], links: [], updated_at: at }
+    ] });
+    try {
+      const link = await vi.waitFor(() => content().querySelector<HTMLElement>(".prose [data-wiki]") ?? Promise.reject(new Error("no link yet")));
+      document.elementsFromPoint = vi.fn(() => [link]) as unknown as typeof document.elementsFromPoint;
+      fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
+      fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+      const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+      expect(card.querySelector(".ctx")!.textContent).toBe("Note · Driftwood Hack brief");
+      type(card.querySelector("textarea")!, "what's left to do?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(1));
+      expect(runs()[0].body.context).toMatchObject({ page_id: "n1", page_ids: ["n2"] });
+
+      // The caret in "15 dec" in the editor, the pointer over nothing.
+      document.elementsFromPoint = vi.fn(() => []) as unknown as typeof document.elementsFromPoint;
+      const editor = content().querySelector<HTMLElement>(".prose[contenteditable=true]")!;
+      const walk = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let text = walk.nextNode();
+      while (text && !text.nodeValue!.includes("dec")) text = walk.nextNode();
+      // jsdom does not count contenteditable as focusable.
+      editor.tabIndex = -1;
+      editor.focus();
+      document.getSelection()!.collapse(text!, text!.nodeValue!.indexOf("dec"));
+      fireEvent.keyDown(editor, { key: "j", ctrlKey: true });
+      await vi.waitFor(() => expect(document.querySelectorAll(".ai-card")).toHaveLength(2));
+      const day = [...document.querySelectorAll<HTMLElement>(".ai-card")].find((c) => c.querySelector(".ctx")!.textContent!.startsWith("Day · "))!;
+      expect(day.querySelector(".ctx")!.textContent).toMatch(/^Day · .*\b15\b/);
+      type(day.querySelector("textarea")!, "what else is that day?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(2));
+      expect(runs()[1].body.context.days[0]).toMatch(/^\d{4}-12-15$/);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("sends a day read from an encrypted note only once the workspace's AI opt-in is given from the card", async () => {
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const at = "2026-11-01T10:00:00Z";
+    const { store, runs } = await open("page/n1", { pages: [{ id: "n1", title: "Call", body: "Posters by [[2026-12-15]].", tags: [], links: [], updated_at: at }] }, [provider]);
+    try {
+      const keys = keysFor(store);
+      keys.ready = async () => {};
+      keys.encrypted = () => true;
+      const link = await vi.waitFor(() => content().querySelector<HTMLElement>(".prose [data-wiki]") ?? Promise.reject(new Error("no link yet")));
+      document.elementsFromPoint = vi.fn(() => [link]) as unknown as typeof document.elementsFromPoint;
+      fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
+      fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+      const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+      await vi.waitFor(() => expect(card.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.Send text too"));
+      type(card.querySelector("textarea")!, "what else is that day?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(1));
+      expect(runs()[0].body.context).not.toHaveProperty("days");
+      expect(runs()[0].body.context).not.toHaveProperty("selection");
+
+      fireEvent.click(button(card, "Send text too"));
+      await wait();
+      fireEvent.click(button(card, "Allow"));
+      await wait();
+      type(card.querySelector("textarea")!, "and the week?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(2));
+      expect(runs()[1].body.context.days).toEqual(["2026-12-15"]);
+    } finally {
+      store.stop();
+    }
+  });
+});
