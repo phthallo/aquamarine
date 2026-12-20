@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { CalendarDays, Ellipsis, FileText, ListChecks, Plus, Sun } from "lucide-solid";
 import { IconButton } from "../ui/icon-button";
+import { tip } from "../ui/tip";
 import type { Icon } from "./palette";
 
 // Fixed, whatever order the sidebar is in. The last item lists the routes
@@ -44,16 +45,17 @@ export function BottomNav(props: {
   route: string;
   trayOpen: boolean;
   onCapture(): void;
-  // Needs you's count, on Today, as countLabel gives it; "" for none.
+  // What waits in Needs you, in words (needsWords); "" for none. Today's
+  // link shows a dot for it.
   needs?: string;
 }) {
   const keyboard = keyboardUp();
   const head = () => props.route.split("/")[0];
   const link = ([route, label, Glyph, current]: (typeof LINKS)[number]) => {
-    const count = () => (route === "today" ? props.needs : "");
+    const waiting = () => (route === "today" ? props.needs ?? "" : "");
     return (
-      <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined} aria-label={count() ? `${label}, ${count()} need you` : undefined}>
-        <Glyph size={20} aria-hidden="true" /><span>{label}<Show when={count()}>{" "}<b class="count">{count()}</b></Show></span>
+      <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined} aria-label={waiting() ? `${label}, ${waiting()}` : undefined} ref={(el) => { if (route === "today") tip(el, waiting, "top"); }}>
+        <span class="glyph"><Glyph size={20} aria-hidden="true" /><Show when={waiting()}><span class="presence-dot" aria-hidden="true" /></Show></span><span>{label}</span>
       </a>
     );
   };

@@ -512,9 +512,6 @@ export function PageTree(props: TreeProps) {
           <ChevronRight size={12} class="chevron" />
           <span class="glyph">{p.page.icon || (isOpen(p.page) ? <FolderOpen size={14} /> : <Folder size={14} />)}</span>
           <Title page={p.page} />
-          <Show when={!isOpen(p.page) && children(p.page.id).length}>
-            <span class="count">{children(p.page.id).length}</span>
-          </Show>
           <MenuButton page={p.page} />
         </div>
         <Show when={isOpen(p.page)}>

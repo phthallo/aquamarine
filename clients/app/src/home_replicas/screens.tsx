@@ -158,10 +158,9 @@ function Tree() {
   const row = (title: string, depth: number, current = false) => (
     <a class="tree-row note" style={{ "--depth": depth }} href="#" aria-current={current ? "page" : undefined}><span class="glyph"><FileText size={14} /></span><span class="title">{title}</span></a>
   );
-  const folder = (title: string, depth: number, open: boolean, count = 0) => (
+  const folder = (title: string, depth: number, open: boolean) => (
     <div class="tree-row folder" style={{ "--depth": depth }} aria-expanded={open}>
       <ChevronRight size={12} class="chevron" /><span class="glyph">{open ? <FolderOpen size={14} /> : <Folder size={14} />}</span><span class="title">{title}</span>
-      <Show when={!open && count}><span class="count">{count}</span></Show>
     </div>
   );
   return (
@@ -176,11 +175,11 @@ function Tree() {
             {row("Packing list", 1)}
             {row("Restaurants to try", 1)}
           </div>
-          <div class="tree-folder">{folder("Porto", 0, false, 4)}</div>
+          <div class="tree-folder">{folder("Porto", 0, false)}</div>
         </section>
         <section class="tree-section">
           <div class="tree-section-head" aria-expanded="true"><ChevronRight size={12} class="chevron" /><span class="title">Study</span></div>
-          <div class="tree-folder">{folder("Thermodynamics", 0, false, 12)}</div>
+          <div class="tree-folder">{folder("Thermodynamics", 0, false)}</div>
           {row("Reading list", 0)}
         </section>
       </div>

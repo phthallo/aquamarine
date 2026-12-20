@@ -14,6 +14,7 @@ import {
 } from "~/ui/context-menu";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { IconButton } from "~/ui/icon-button";
+import { tip } from "~/ui/tip";
 
 export interface NavItem {
   route: string;
@@ -23,9 +24,10 @@ export interface NavItem {
   extensionId?: string;
   // Left out of the sidebar until the person shows it.
   optional?: boolean;
-  // A quiet number after the label, such as what needs the person on Today;
-  // empty shows nothing.
-  count?: () => string;
+  // What waits there in words, such as what needs the person on Today: a dot
+  // shows, and the words are in the tooltip and the link's name. Empty shows
+  // nothing.
+  waiting?: () => string;
 }
 
 // Widths are of the whole sidebar: the rail plus the Notes panel beside it.
@@ -162,18 +164,24 @@ export function SidebarNav(props: {
 
   const row = (item: NavItem) => {
     const section = () => beside(item);
+    const waiting = () => item.waiting?.() ?? "";
+    const named = () => (waiting() ? `${item.label}, ${waiting()}` : undefined);
     return (
       <ContextMenu>
         <ContextMenuTrigger
           as="a"
           href={`#/${item.route}`}
           aria-current={active(item.route)}
-          title={props.collapsed ? item.label : undefined}
-          ref={(el: HTMLElement) => target(el, item)}
+          aria-label={named()}
+          title={props.collapsed && !waiting() ? item.label : undefined}
+          ref={(el: HTMLElement) => {
+            target(el, item);
+            if (item.waiting) tip(el, () => (props.collapsed ? named() ?? "" : waiting()), "right");
+          }}
           {...draggable({ type: "route", route: item.route }, item.label)}
         >
           <Glyph of={item.icon} /><span class="label">{item.label}</span>
-          <Show when={item.count?.()}>{(n) => <span class="nav-count" aria-label={`, ${n()} need you`}>{n()}</span>}</Show>
+          <Show when={waiting()}><span class="presence-dot" aria-hidden="true" /></Show>
         </ContextMenuTrigger>
         <ContextMenuContent sheet={item.label}>
           <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>

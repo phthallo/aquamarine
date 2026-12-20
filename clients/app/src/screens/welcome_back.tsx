@@ -98,7 +98,7 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
   const held = () => loaded()?.away.held ?? [];
   const waiting = () => loaded()?.away.waiting_for_device ?? 0;
   const brief = () => loaded()?.away.brief ?? null;
-  // Needs you alone doesn't keep the card: its tab already shows the count.
+  // Needs you alone doesn't keep the card: its tab already shows that something waits.
   const empty = () => !brief() && !groups().length && !held().length && !waiting();
   const replace = (before: Receipt, after: Receipt) => {
     const d = loaded();

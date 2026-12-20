@@ -243,6 +243,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     <>
       <div class="pop-head">
         <Dynamic component={props.Title ?? "span"}>Notifications</Dynamic>
+        <Show when={store().attentionCount}>{(n) => <span class="pop-new">{n()} new</span>}</Show>
         <Show when={store().unreadCount}>
           <Button variant="link" tone="quiet" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>

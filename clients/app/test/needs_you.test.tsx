@@ -6,6 +6,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
 import { changeLine, countLabel, needsCount } from "../src/needs";
+import { needsWords } from "../src/needs_words";
 import { setDateFormat } from "../src/format";
 import type { Nav } from "../src/screens/shell";
 import type { AiAction } from "../src/types";
@@ -68,9 +69,10 @@ describe("Needs you", () => {
   });
 
   it("shows one card per run's changes and per question, as many as the count says", async () => {
-    const { store, cards } = await open();
+    const { store, el, cards } = await open();
     await vi.waitFor(() => expect(cards()).toHaveLength(3));
     expect(needsCount(store)).toBe(3);
+    expect(el.querySelector(".needs-lede")!.textContent).toBe("3 waiting");
     expect(cards().map((c) => c.querySelector(".uc-decide .accept, .needs-question")!.textContent)).toEqual(["Add all", "Add", "Which project?"]);
   });
 
@@ -320,9 +322,10 @@ describe("Needs you with agents and the Reviewer", () => {
     await vi.waitFor(() => expect(head("Link checker")).not.toBeNull());
     expect(head("Stuck detector").getAttribute("aria-expanded")).toBe("true");
     expect(cardsOf("Stuck detector")).toHaveLength(1);
-    // Folded: the first thing waiting and how many, with no cards.
+    // Folded: the first thing waiting, with how many for screen readers
+    // only, and no cards.
     expect(head("Link checker").getAttribute("aria-expanded")).toBe("false");
-    expect(text(head("Link checker"))).toBe("Link checker Add task “Fix the venue link”, 2 waiting 2");
+    expect(text(head("Link checker"))).toBe("Link checker Add task “Fix the venue link”, 2 waiting");
     expect(cardsOf("Link checker")).toHaveLength(0);
 
     // Up and down move between the headings; a heading is a button, so
@@ -509,6 +512,25 @@ describe("changeLine", () => {
   ])("in %s reads %#", (format, action, line) => {
     setDateFormat(format);
     expect(changeLine(action)).toBe(line);
+  });
+});
+
+describe("needsWords", () => {
+  const agent = (id: string, name: string) => ({ id, name, tier: "ask" });
+  const from = (id: string, run: string, who: object) => ({ ...task(id, `Task ${id}`, run), agent: who });
+  const linker = agent("ag1", "Link checker");
+  const tidier = agent("ag2", "Tidier");
+  it.each([
+    ["one agent's set", [from("a1", "r1", linker)], "1 waiting from 1 agent"],
+    ["two agents' sets", [from("a1", "r1", linker), from("a2", "r2", linker), from("a3", "r3", tidier)], "3 waiting from 2 agents"],
+    ["a set no agent sent", [from("a1", "r1", linker), task("a2", "Pay rent", "r2")], "2 waiting"]
+  ])("says %s", async (_, proposals, words) => {
+    const server = fakeServer({ needs: [] });
+    const ai = fakeAi(server, proposals, { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    await vi.waitFor(() => expect(needsWords(store)).toBe(words));
   });
 });
 

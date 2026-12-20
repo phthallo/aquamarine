@@ -21,6 +21,8 @@ import { noteTitle } from "../format";
 import { askLater, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
 import { agentGroups, cappedWorkflows, changeLine, decides, dropPaused, dropRemoteQuestion, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTitle, setTrayAnswering, todayOf, type AgentGroup, type AgentRef, type PausedWorkflow } from "../needs";
+import { needsWords } from "../needs_words";
+import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
 import { followUps, refreshFollowUps, refreshStuck, stuckTasks } from "../task_agents";
@@ -237,6 +239,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     <NeedsContext.Provider value={needs}>
       <div class="needs" ref={list}>
         <Show when={decisions()} fallback={<EmptyState title="Nothing needs you" />}>
+          <Show when={(store(), needsWords(props.store))}>{(words) => <p class="needs-lede">{words()}</p>}</Show>
           <For each={deciding()}>{(group) => (
             <AgentSets store={props.store} nav={props.nav} group={group} open={isOpen(group)} toggle={() => toggle(group)} />
           )}</For>
@@ -328,13 +331,13 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
     <Show when={agent()} fallback={body()}>{(named) => (
       <section class="needs-group" aria-label={named().name} data-open={props.open ? "" : undefined}>
         <div class="needs-agent-head">
-          <button type="button" class="needs-agent" data-group aria-expanded={props.open} aria-label={named().name} aria-describedby={props.open ? undefined : about} onClick={props.toggle}>
+          <button type="button" class="needs-agent" data-group aria-expanded={props.open} aria-label={named().name} aria-describedby={props.open ? undefined : about} onClick={props.toggle}
+            ref={(el) => tip(el, () => (!props.open && count() > 1 ? `${count()} waiting` : ""), "bottom-start")}>
             <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
             <span class="needs-dot" data-workflow={named().workflow ? "" : undefined} aria-hidden="true" />
             <span class="needs-agent-name">{named().name}</span>
             <Show when={!props.open && count()}>
               <span class="needs-agent-summary" id={about}>{summary()}<Show when={count() > 1}><span class="sr-only">, {count()} waiting</span></Show></span>
-              <Show when={count() > 1}><span class="needs-agent-count" aria-hidden="true">{count()}</span></Show>
             </Show>
           </button>
           <GroupStatus store={props.store} nav={props.nav} group={props.group} showHeld={showHeld()}

@@ -95,12 +95,12 @@ describe("today timeline", () => {
 
     expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Send invoice");
     expect([...screen.el.querySelectorAll(".tl-pick span")].map((s) => s.textContent)).toEqual(["Tidy desk"]);
-    screen.el.querySelector<HTMLButtonElement>(".q-chip")!.click();
+    button(screen.el, "To decide, 1 task").click();
     await vi.waitFor(() => expect(document.querySelector(".q-pop")?.textContent).toContain("Learn Spanish"));
 
     button(document.body, "Someday").click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t3").paused_at).toBeTruthy());
-    await vi.waitFor(() => expect(screen.el.querySelector(".q-chip")).toBeNull());
+    await vi.waitFor(() => expect(button(screen.el, "To decide, 1 task")).toBeUndefined());
 
     button(screen.el, "Done").click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done"));

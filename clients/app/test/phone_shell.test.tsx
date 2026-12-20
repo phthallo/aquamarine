@@ -108,7 +108,13 @@ describe("the phone shell", () => {
     const root = document.createElement("div");
     document.body.append(root);
     const dispose = render(() => <Shell store={store} />, root);
-    await vi.waitFor(() => expect(root.querySelector("#today-tab-needs")?.textContent).toBe("Needs you 2"));
+    const tab = await vi.waitFor(() => {
+      const el = root.querySelector<HTMLElement>("#today-tab-needs[aria-label='Needs you, 2 waiting']");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(tab.textContent).toBe("Needs you");
+    expect(tab.querySelector(".presence-dot")).not.toBeNull();
     expect(root.querySelector(".ai-review-bar")).toBeNull();
     expect(root.querySelector(".mobile-bar .more .badge")).toBeNull();
     dispose();
@@ -235,8 +241,9 @@ describe("the phone shell", () => {
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(bell.querySelector(".badge")!.textContent).toBe("1");
+    expect(bell.textContent).toBe("");
     bell.click();
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog].notif-sheet .pop-new")?.textContent).toBe("1 new"));
     // The panel loads on first open.
     const row = await vi.waitFor(() => {
       const el = document.querySelector<HTMLElement>("[role=dialog].notif-sheet button.notif");

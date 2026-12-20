@@ -1,7 +1,7 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
-import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
+import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, whenHost } from "../extensions/hosts";
-import { countLabel, needsCount } from "../needs";
+import { needsWords } from "../needs_words";
 import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { setComposeEntry } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
+import { tip } from "~/ui/tip";
 import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
@@ -857,7 +858,7 @@ export function Shell(props: { store: Store }) {
     nav.openTab(merged.route, merged.filter && { filter: merged.filter });
   };
   const builtinItems: NavItem[] = [
-    ...NAV.map(([route, label, icon]) => (route === "today" ? { route, label, icon, count: () => countLabel((store(), needsCount(s))) } : { route, label, icon })),
+    ...NAV.map(([route, label, icon]) => (route === "today" ? { route, label, icon, waiting: () => (store(), needsWords(s)) } : { route, label, icon })),
     ...([["routines", "Routines", Repeat], ["inbox", "Unscheduled", Inbox], ...MORE, ["search", "Search", Search]] as typeof NAV).map(([route, label, icon]) => ({ route, label, icon, optional: true }))
   ];
   // The same objects come back while nothing changed, so the list keeps its rows.
@@ -871,11 +872,14 @@ export function Shell(props: { store: Store }) {
   // Focus has its own row there, with the running timer.
   // Extension views are left out: the sidebar drawer lists them.
   const moreItems = createMemo(() => navItems().filter((item) => !BOTTOM_ROUTES.includes(item.route) && item.route !== "search" && item.route !== "focus" && !("extensionId" in item && item.extensionId)));
-  const unreadBadge = () => {
-    const n = store().attentionCount;
-    return n > 9 ? "9+" : String(n);
-  };
   const bellLabel = () => (store().attentionCount ? `Notifications, ${store().attentionCount} new` : "Notifications");
+  // Both bells: the glyph's own dot says something is new; the number is in
+  // the tooltip, the name and the panel. The tooltip stands in for the title.
+  const bellTitle = () => (store().attentionCount ? "" : undefined);
+  const bellTip = (placement: "right" | "bottom") => (el: HTMLElement) => tip(el, () => (store().attentionCount ? bellLabel() : ""), placement);
+  const bellGlyph = (size: number) => (
+    <Show when={store().attentionCount} fallback={<Bell size={size} aria-hidden="true" />}><BellDot size={size} class="bell-dot" aria-hidden="true" /></Show>
+  );
   // Following a notification closes the popup it came from.
   const popNav: Nav = {
     ...nav,
@@ -1081,9 +1085,8 @@ export function Shell(props: { store: Store }) {
         {historyControls("touch", barTight())}
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
-        <IconButton size="touch" class="bell" label={bellLabel()} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
-          <Bell size={18} aria-hidden="true" />
-          <Show when={store().attentionCount}><span class="badge" aria-hidden="true">{unreadBadge()}</span></Show>
+        <IconButton size="touch" class="bell" label={bellLabel()} title={bellTitle()} ref={bellTip("bottom")} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
+          {bellGlyph(18)}
         </IconButton>
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
         <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} ref={(el) => (moreButton = el)} />
@@ -1133,9 +1136,8 @@ export function Shell(props: { store: Store }) {
               <div class="rail-end">
                 <Show when={!toggleInStrip()}>{historyControls()}{sidebarToggle()}</Show>
                 <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
-                  <PopoverTrigger as={IconButton} label="Notifications" aria-description={store().attentionCount ? `${store().attentionCount} new` : undefined} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
-                    <Bell size={16} />
-                    <Show when={store().attentionCount}><span class="dot" aria-hidden="true">{unreadBadge()}</span></Show>
+                  <PopoverTrigger as={IconButton} label={bellLabel()} title={bellTitle()} ref={bellTip("right")} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
+                    {bellGlyph(16)}
                   </PopoverTrigger>
                   {/* Focus starts on the panel, not on Mark all read, which would outrank the heading. */}
                   <PopoverContent class="notif-pop w-[360px]" trapFocus onOpenAutoFocus={(e: Event) => { e.preventDefault(); document.querySelector<HTMLElement>(".notif-pop")?.focus({ preventScroll: true }); }}>
@@ -1185,7 +1187,7 @@ export function Shell(props: { store: Store }) {
       </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} needs={countLabel((store(), needsCount(s)))} />
+        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} needs={(store(), needsWords(s))} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         {/* A menu opened from the sheet opens once the sheet has given focus back. */}

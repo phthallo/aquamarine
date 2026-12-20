@@ -18,9 +18,10 @@ import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
 import { TodayTray } from "./tray_questions";
-import { countLabel, needsCount, refreshNeeds, setTodayTab, todayTab } from "../needs";
+import { refreshNeeds, setTodayTab, todayTab } from "../needs";
+import { needsWords } from "../needs_words";
+import { tip } from "../ui/tip";
 import { Button } from "../ui/button";
-import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
 import { RoutineIcon } from "./routine_icon";
 import { DraftNotice } from "./tasks";
@@ -102,18 +103,18 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const date = () => (today() ? addDays(today()!, offset()) : isoDate(new Date()));
   const isToday = () => offset() === 0;
   const title = () => offset() === 0 ? "Today" : offset() === -1 ? "Yesterday" : offset() === 1 ? "Tomorrow" : WEEKDAYS[noon(date()).getDay()];
-  // Session only: questions answered or put off, shared by the header chip
+  // Session only: questions answered or put off, shared by the header link
   // and the timeline, which keeps the asked task out of the free time.
   const [dismissed, setDismissed] = createSignal<ReadonlySet<string>>(new Set());
   const later = laterToday(props.store, today);
-  const needs = () => (store(), countLabel(needsCount(props.store)));
+  const needs = () => (store(), needsWords(props.store));
   onMount(() => void refreshNeeds(props.store));
   return (
     <>
       <header class="tl-head">
         <h1 classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
         <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
-        <Show when={isToday() && store().today}>{(d) => <QuestionChip store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
+        <Show when={isToday() && store().today}>{(d) => <QuestionLink store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />
           {/* Last: the actions differ between today and other days. */}
@@ -130,8 +131,9 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           document.getElementById(`today-tab-${next}`)?.focus();
         }}>
           <button type="button" role="tab" id="today-tab-timeline" aria-controls="today-panel" aria-selected={todayTab() === "timeline"} tabindex={todayTab() === "timeline" ? 0 : -1} onClick={() => setTodayTab("timeline")}>Timeline</button>
-          <button type="button" role="tab" id="today-tab-needs" aria-controls="today-panel" aria-selected={todayTab() === "needs"} tabindex={todayTab() === "needs" ? 0 : -1} onClick={() => setTodayTab("needs")}>
-            Needs you<Show when={needs()}>{" "}<span class="count">{needs()}</span></Show>
+          <button type="button" role="tab" id="today-tab-needs" aria-controls="today-panel" aria-selected={todayTab() === "needs"} tabindex={todayTab() === "needs" ? 0 : -1} onClick={() => setTodayTab("needs")}
+            aria-label={needs() ? `Needs you, ${needs()}` : undefined} ref={(el) => tip(el, needs, "top")}>
+            Needs you<Show when={needs()}><span class="presence-dot" aria-hidden="true" /></Show>
           </button>
         </div>
       </Show>
@@ -161,9 +163,9 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   );
 }
 
-// The questions as a chip beside the date: overdue tasks, then one task
+// The questions as a link beside the date: overdue tasks, then one task
 // with no date that has waited too long, paged one at a time.
-function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: ReadonlySet<string>; dismiss: (id: string) => void }) {
+function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: ReadonlySet<string>; dismiss: (id: string) => void }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   const [index, setIndex] = createSignal(0);
@@ -182,7 +184,7 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
     if (await attempt(() => props.store.pauseTask(task.id))) undoNote("Moved to Someday", () => props.store.resumeTask(task.id), () => props.store.pauseTask(task.id));
   }
   // The answered question leaves the list, so the next one takes its place;
-  // the last answer closes the chip.
+  // the last answer closes the popover.
   function answer(act: (t: Task) => Promise<void>) {
     const task = current()!.task;
     props.dismiss(task.id);
@@ -196,15 +198,20 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
     deleteNote(`Deleted ${task.title || "task"}`, props.store.holdDelete("task", task.id));
   }
   const asked = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today())}` : `has had no date for ${q.weeks} weeks`;
-  const label = () => {
-    const late = list().filter((q) => q.kind === "overdue").length;
-    return late ? `${late} overdue${list().length > late ? " +1" : ""}` : "1 to decide";
+  const late = () => list().filter((q) => q.kind === "overdue").length;
+  // The number shows in the tooltip, the name and the popover's pager.
+  const words = () => {
+    const n = late();
+    if (!n) return "To decide, 1 task";
+    return `Overdue, ${n} ${n === 1 ? "task" : "tasks"}${list().length > n ? " and 1 to decide" : ""}`;
   };
 
   return (
     <Show when={list().length}>
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
-        <PopoverTrigger as={Chip} tone="warn" class="q-chip">{label()}</PopoverTrigger>
+        <PopoverTrigger as={Button} variant="link" size="sm" tone="warn" class="q-link" aria-label={words()} ref={(el: HTMLElement) => tip(el, words, "bottom-start")}>
+          <span class="presence-dot" aria-hidden="true" />{late() ? "Overdue" : "To decide"}
+        </PopoverTrigger>
         <PopoverContent class="q-pop w-[340px]" trapFocus>
           <Show when={current()}>{(q) => (
             <>
@@ -466,7 +473,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         <div class="tl-extras">
           <Show when={left().length}>
             <div class="tl-left">
-              <h3>Without a time<span class="sr-only">:</span><span class="count">{left().length}</span></h3>
+              <h3>Without a time</h3>
               <For each={allLeft() ? left() : left().slice(0, SHOWN_LEFT)}>{(t) => (
                 <LeftTask store={props.store} nav={props.nav} task={t} date={today()} gaps={gaps()} />
               )}</For>
@@ -710,7 +717,7 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
       <Show when={plan().left.length}>
         <div class="tl-extras">
           <div class="tl-left">
-            <h3>Without a time<span class="sr-only">:</span><span class="count">{plan().left.length}</span></h3>
+            <h3>Without a time</h3>
             <For each={plan().left}>{(t) => <LeftTask store={props.store} nav={props.nav} task={t} date={props.date} gaps={gaps()} />}</For>
           </div>
         </div>
