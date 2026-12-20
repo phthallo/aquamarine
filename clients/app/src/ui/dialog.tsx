@@ -115,8 +115,9 @@ const DialogContent = <T extends ValidComponent = "div">(
           // Centering uses the translate property, so the enter and exit keyframes only fade and scale.
           "fixed left-1/2 top-1/2 z-(--z-modal) grid max-h-dvh w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto border bg-background p-6 shadow-lg duration-200 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.98] data-[expanded]:zoom-in-[0.96] sm:rounded-lg",
           launcher() && LAUNCHER,
-          // A confirm on a phone stays a card, clear of the screen's edges.
-          !launcher() && !sheet() && "w-[calc(100%-2rem)] rounded-lg",
+          // A confirm on a phone stays a card, clear of the screen's edges,
+          // and no card covers the whole height of the window.
+          !launcher() && !sheet() && "w-[calc(100%-2rem)] max-h-[85dvh] rounded-lg",
           props.class
         )}
         data-fullscreen={sheet() ? "" : undefined}

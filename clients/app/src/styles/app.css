@@ -3058,7 +3058,7 @@ span.ai-due { cursor: default; line-height: 22px; }
   #note { top: 0; bottom: auto; left: 0; right: 0; width: auto; max-width: none; transform: none; padding: calc(8px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); border-radius: 0; box-shadow: none; @starting-style { opacity: 0; transform: none; } }
   #note[hidden] { transform: none; }
   #app { box-sizing: border-box; padding-top: var(--note-h, 0px); }
-  :root [data-dialog]:not([data-fullscreen]) { max-height: calc(100dvh - 2 * var(--note-h, 0px)); }
+  :root [data-dialog]:not([data-fullscreen]) { max-height: min(85dvh, calc(100dvh - 2 * var(--note-h, 0px))); }
   :root [data-fullscreen] { top: var(--note-h, 0px); height: calc(100dvh - var(--note-h, 0px)); max-height: calc(100dvh - var(--note-h, 0px)); }
 }
 

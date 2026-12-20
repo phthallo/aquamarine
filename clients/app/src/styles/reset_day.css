@@ -2,9 +2,15 @@
    (views/reset_day.tsx): rows with a time, a title and a muted note, listed
    in the dialog however many there are. */
 .autoplan-sheet .uc-items { padding-left: 0; max-height: min(420px, 60vh); overflow-y: auto; }
-/* As a full screen sheet the rows scroll in the height the sheet has left. */
-.autoplan-sheet[data-fullscreen] > .uc-set { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.autoplan-sheet[data-fullscreen] > .uc-set > .uc-items { flex: 0 1 auto; min-height: 0; max-height: none; }
+/* The title and buttons stay in view: the planned rows and the tasks left
+   for later scroll in the height the dialog has left. :root outranks the
+   kit's grid and overflow utilities. */
+:root .autoplan-sheet { display: flex; flex-direction: column; overflow: hidden; }
+.autoplan-sheet > * { flex: none; }
+.autoplan-sheet > :is(.uc-set, .left-for-later) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.autoplan-sheet > .uc-set > .uc-items, .autoplan-sheet > .left-for-later > ul { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.autoplan-sheet > .left-for-later > :not(ul) { flex: none; align-self: flex-start; }
+.autoplan-sheet[data-fullscreen] > .uc-set > .uc-items { max-height: none; }
 .uc-items > li > label.plan-row { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .plan-row .t { flex: none; min-width: 7.5em; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .plan-row .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
