@@ -27,6 +27,8 @@ export const NARROW = "(max-width: 767.98px), (pointer: coarse) and (max-height:
 export const COARSE = "(pointer: coarse)";
 // A phone: taps open in place, and settings for double clicks and panes hide.
 export const TOUCH_PHONE = "(max-width: 720px) and (pointer: coarse)";
+// Below this width the phone bar has no room for Forward beside the title.
+export const PHONE_BAR_TIGHT = "(max-width: 599.98px)";
 
 // Whether `query` matches, kept current until the calling owner is disposed.
 export function useMedia(query: string): Accessor<boolean> {

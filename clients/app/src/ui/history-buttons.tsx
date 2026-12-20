@@ -1,3 +1,4 @@
+import { Show } from "solid-js"
 import { ArrowLeft, ArrowRight } from "lucide-solid"
 import { IconButton, type IconButtonSize } from "./icon-button"
 import { canGoBack, canGoForward, pushRoute, restartHistory, watchHistory } from "../history_nav"
@@ -66,13 +67,16 @@ const backKeys = () => (mac ? "⌘[" : "Alt+Left")
 const forwardKeys = () => (mac ? "⌘]" : "Alt+Right")
 
 // For the apps and e-ink mode, where there is no browser toolbar.
-export function HistoryButtons(props: { size: IconButtonSize }) {
+// `backOnly` leaves Forward to its keys, where the bar has no room for it.
+export function HistoryButtons(props: { size: IconButtonSize; backOnly?: boolean }) {
   addStyle()
   const icon = () => (props.size === "touch" ? 18 : 16)
   return (
     <div class="history-buttons" role="group" aria-label="History">
       <IconButton size={props.size} label="Back" title={`Back (${backKeys()})`} disabled={!canGoBack()} onClick={historyBack}><ArrowLeft size={icon()} aria-hidden="true" /></IconButton>
-      <IconButton size={props.size} label="Forward" title={`Forward (${forwardKeys()})`} disabled={!canGoForward()} onClick={historyForward}><ArrowRight size={icon()} aria-hidden="true" /></IconButton>
+      <Show when={!props.backOnly}>
+        <IconButton size={props.size} label="Forward" title={`Forward (${forwardKeys()})`} disabled={!canGoForward()} onClick={historyForward}><ArrowRight size={icon()} aria-hidden="true" /></IconButton>
+      </Show>
     </div>
   )
 }

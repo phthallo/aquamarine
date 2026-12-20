@@ -35,7 +35,7 @@ describe("the phone shell", () => {
     }
   });
 
-  it("leaves Back and Forward out of an installed phone's bar, still numbering the history for the system Back, and keeps them on e-ink", async () => {
+  it("leaves Back and Forward out of an installed phone's bar, still numbering the history for the system Back, and keeps Back on e-ink", async () => {
     screen(360, 780, "coarse");
     const phoneMedia = window.matchMedia;
     vi.stubGlobal("matchMedia", (query: string) => (query.includes("display-mode: standalone") ? { ...phoneMedia("(pointer: coarse)"), media: query } : phoneMedia(query)));
@@ -52,10 +52,23 @@ describe("the phone shell", () => {
     expect(bar().querySelector("[aria-label='Back']")).toBeNull();
     dispose();
 
+    // An e-ink phone has no Back gesture; Forward goes, for the title's room,
+    // and stays on the Nomad, which has room for both.
     saveEink(true);
     const eink = await mount();
     await vi.waitFor(() => expect(eink.root.querySelector(".mobile-bar [aria-label='Back']")).not.toBeNull());
+    expect(eink.root.querySelector(".mobile-bar [aria-label='Forward']")).toBeNull();
     eink.dispose();
+
+    screen(749, 998, "coarse");
+    const nomad = await mount();
+    await vi.waitFor(() => expect(nomad.root.querySelector(".mobile-bar [aria-label='Forward']")).not.toBeNull());
+    nomad.dispose();
+
+    screen(1280, 800, "fine");
+    const wide = await mount();
+    await vi.waitFor(() => expect(wide.root.querySelector(".history-buttons [aria-label='Forward']")).not.toBeNull());
+    wide.dispose();
     saveEink(false);
   });
 

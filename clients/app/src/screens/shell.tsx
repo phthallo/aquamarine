@@ -20,7 +20,7 @@ import { setComposeEntry } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
-import { NARROW, TOUCH_PHONE } from "~/ui/responsive";
+import { NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
 import { attempt, notice, redoLast, undoLast } from "../notify";
 import { PageTree } from "./page_tree";
@@ -410,7 +410,9 @@ export function Shell(props: { store: Store }) {
   // Back and Forward where no browser toolbar offers them: the apps, e-ink
   // mode and the installed web app. Their code loads only there. A phone
   // has its own Back, so its bar leaves them out for the title's room, but
-  // the history still starts: Android's Back steps through it.
+  // the history still starts: Android's Back steps through it. An e-ink
+  // phone has no Back gesture, so its bar keeps Back, and below
+  // PHONE_BAR_TIGHT drops Forward so the title fits. The Nomad keeps both.
   const installed = !!window.matchMedia?.("(display-mode: standalone)").matches;
   const historyUsed = () => inTauri() || installed || eink();
   const historyShown = () => eink() || (historyUsed() && !narrow());
@@ -422,7 +424,8 @@ export function Shell(props: { store: Store }) {
   }));
   createEffect(() => { if (historyUsed()) void loadHistory(); });
   const HistoryButtons = lazy(() => loadHistory().then((m) => ({ default: m.HistoryButtons })));
-  const historyControls = (size: "md" | "touch" = "md") => <Show when={historyShown()}><HistoryButtons size={size} /></Show>;
+  const barTight = useMedia(PHONE_BAR_TIGHT);
+  const historyControls = (size: "md" | "touch" = "md", backOnly = false) => <Show when={historyShown()}><HistoryButtons size={size} backOnly={backOnly} /></Show>;
   // On an e-ink display the Notes screen is the notes list, so the Notes
   // panel beside it closes and the Notes link shows in the icon column.
   const notesScreenOnly = () => eink() && route().split("/")[0] === "pages" && !narrow();
@@ -1017,7 +1020,7 @@ export function Shell(props: { store: Store }) {
     <div class="app" ref={app} classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
       <a class="skip-link" href="#main" onClick={skipToMain}>Skip to main content</a>
       <header class="mobile-bar">
-        {historyControls("touch")}
+        {historyControls("touch", barTight())}
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
         <IconButton size="touch" class="bell" label={bellLabel()} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
