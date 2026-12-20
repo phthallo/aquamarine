@@ -52,6 +52,7 @@
 //                           drive-server. Later go steps open its routes
 //   go <route>              open #/<route>, e.g. go today, go settings/account
 //   click <name>            click the button, link, tab, menu item, checkbox or text field with this accessible name
+//   hover <name>            rest the mouse on what click <name> would click
 //   extclick <name>         click the first button, link, tab or menu item whose name contains <name>,
 //                           or the menu named <name>, inside an extension view's frame
 //   fill <label> <text>     type into the field with this label or placeholder
@@ -775,6 +776,7 @@ async function drive(args, loop = null) {
       await einkFrame();
     },
     click: async (name) => target(name).click({ timeout: 5000 }),
+    hover: async (name) => target(name).hover({ timeout: 5000 }),
     extclick: async (name) => {
       const view = ui().frameLocator("iframe").first();
       await view.getByRole("button", { name }).or(view.getByRole("link", { name })).or(view.getByRole("tab", { name })).or(view.getByRole("menuitem", { name })).or(view.locator(`summary[aria-label="${name}"]`)).first().click({ timeout: 5000 });

@@ -52,7 +52,9 @@ const COPY = (group) => [...document.querySelectorAll(`[data-sync="${group}"] [d
   .map((el) => el.dataset.label.split(":")[0].trim());
 
 function appLabels(selector, skip) {
-  const name = (el) => (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim().split(":")[0];
+  // A control with a dot names what waits after a comma ("Today, 6 waiting"),
+  // which depends on the seeded workspace.
+  const name = (el) => (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim().split(":")[0].replace(/, \d.*$/, "");
   const scope = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility?.() !== false);
   if (!scope) return null;
   return [...scope.querySelectorAll('button, a[href], summary, [role="radio"], [role="tab"]')]
