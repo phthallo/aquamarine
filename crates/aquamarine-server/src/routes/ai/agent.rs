@@ -2628,21 +2628,7 @@ async fn handle(
             },
         }
         if tool.action_tool() == "tasks_create"
-            && let Some(id) = linked_twin(conn, run.account_id, &args).await?
-        {
-            return Ok(result(
-                &call.id,
-                format!(
-                    "Task {id} with this title is already open for that note. Nothing changed; don't make it again."
-                ),
-                false,
-            ));
-        }
-        // A workflow started again by the same record, or by the task it
-        // made, would make the same task each time.
-        if tool.action_tool() == "tasks_create"
-            && run.workflow_id.is_some()
-            && let Some(id) = open_twin(conn, run.account_id, &args).await?
+            && let Some(id) = crate::routes::tasks::open_twin(conn, run.account_id, &args).await?
         {
             return Ok(result(
                 &call.id,
@@ -3289,51 +3275,6 @@ async fn same_in_run(
     .bind(DRAFT)
     .bind(key)
     .bind(named)
-    .fetch_optional(conn)
-    .await
-}
-
-/// An open task linked to the note `page_id` names, with the same title
-/// up to case and outer spaces.
-async fn linked_twin(
-    conn: &mut PgConnection,
-    account: Uuid,
-    args: &Map<String, Value>,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    let page = args
-        .get("page_id")
-        .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok());
-    let title = args.get("title").map(params::to_s).unwrap_or_default();
-    let (Some(page), false) = (page, title.trim().is_empty()) else {
-        return Ok(None);
-    };
-    sqlx::query_scalar(
-        "SELECT id FROM tasks WHERE account_id = $1 AND page_id = $2 AND status <> 'done' \
-         AND lower(btrim(title)) = lower(btrim($3)) LIMIT 1",
-    )
-    .bind(account)
-    .bind(page)
-    .bind(title)
-    .fetch_optional(conn)
-    .await
-}
-
-/// An open task with the same title up to case and outer spaces.
-async fn open_twin(
-    conn: &mut PgConnection,
-    account: Uuid,
-    args: &Map<String, Value>,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    let title = args.get("title").map(params::to_s).unwrap_or_default();
-    if title.trim().is_empty() {
-        return Ok(None);
-    }
-    sqlx::query_scalar(
-        "SELECT id FROM tasks WHERE account_id = $1 AND status <> 'done' \
-         AND lower(btrim(title)) = lower(btrim($2)) LIMIT 1",
-    )
-    .bind(account)
-    .bind(title)
     .fetch_optional(conn)
     .await
 }

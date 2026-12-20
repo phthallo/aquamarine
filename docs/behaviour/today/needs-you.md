@@ -42,7 +42,7 @@ The page has three parts, top to bottom.
 2. **A question a workflow or agent run asked** that no conversation on this device holds: "<workflow's name> asks" (or "AI asks"), the question and its suggested answers. It has no "Reply".
 3. **A question an extension offers**: a small card "<Extension name> asks <question>" with "Answer", a button "Not now" and a menu "<Extension name> questions" with "Stop asking".
 4. **People to add**: one card of the People extension's proposals from an answer ([community extensions](../extensions/community-extensions.md)). Once shown, it stays mounted so its "Added" line and Undo outlive the proposal.
-5. **"Tasks from your journal"**: tasks the journal sweep found that were never made into tasks. Each row shows the title (the quoted sentence is its tooltip), "Add" and a dismiss button labelled "Dismiss <title>".
+5. **"Tasks from your journal"**: tasks the journal sweep found that were never made into tasks. A task whose title matches an open task, up to case and outer spaces, is not listed, and "Add" on one made since the sweep drops the row instead. Each row shows the title (the quoted sentence is its tooltip), "Add" and a dismiss button labelled "Dismiss <title>".
 6. **"Entries to file"**: entries held unfiled while filing is set to Suggest. Each row reads "<block title> in <place>", with "Add" and a dismiss button.
 7. **"Suggestions to answer"**: note suggestions kept to answer later. Each row reads "<label> in <note title>", with "Open", which opens the note, and a dismiss button.
 

@@ -100,6 +100,7 @@ In any kind of note, each section is read on its own:
 - Questions, "maybe" and "someday" lines, cancelled or postponed plans, and "@name can you…" requests to others are not suggested.
 - Other people being away ("Gary out thu + fri", "she's going on leave dec 14") is not suggested.
 - A day already past gets no task or event suggestion.
+- A task whose title matches an open top-level task, up to case and outer spaces, is neither proposed nor added on Auto, by the AI or by the app's own to-do reading. A proposal that links the words to an existing record still shows, and "Create task…" from a menu still makes one.
 - Auto adds a record only where the note reads as the writer's own plans.
 
 The note's … menu has a Suggestions submenu with Automatic (the default), Always and Off, and the current choice shows after the item in quiet text. Where Automatic is holding tasks and events back, that text reads "Paused" and Automatic carries the reason under it, such as "Looks like study notes". A pasted email still gets suggestions, never added on their own, so it is not paused. Always suggests tasks and events in such a note as usual, never added without asking; auto still needs the writer's own voice. A note set to "Suggest anyway" before this submenu reads as Always.

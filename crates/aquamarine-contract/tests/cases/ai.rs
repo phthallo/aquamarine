@@ -252,7 +252,8 @@ pub const CASES: &[Case] = &[
 /// with other words in place of the first when only its title matches, and
 /// a task a note already has open is not proposed again; reading the note
 /// lists those tasks. A later run of the same workflow replaces the waiting
-/// task of that title and makes none that is already open.
+/// task of that title. No run makes a task whose title is already open,
+/// and accepting a waiting one is refused once its title is open.
 fn tasks_proposed_once(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     ws.create(
@@ -322,15 +323,15 @@ fn tasks_proposed_once(env: &Env) -> Outcome {
     )?;
     answered.status(200)?;
     for (at, wanted) in [
-        (1, "already"),
-        (2, "already open for that note"),
-        (4, "replaces the waiting change"),
+        (1, "already".to_string()),
+        (2, format!("Task {open} with this title is already open")),
+        (4, "replaces the waiting change".to_string()),
     ] {
         let said = answered
             .at(&format!("/results/{at}/content"))
             .as_str()
             .unwrap_or_default();
-        if !said.contains(wanted) {
+        if !said.contains(&wanted) {
             return Err(format!("call {at} answered {said:?}"));
         }
     }
@@ -392,6 +393,52 @@ fn tasks_proposed_once(env: &Env) -> Outcome {
     )?;
     if waiting != 1 {
         return Err(format!("{waiting} follow-ups wait, not 1"));
+    }
+    // Outside workflows too: a run asked in the app makes no task already
+    // open anywhere, and a waiting one is refused once its title is open.
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1", "local": true, "selected": true }),
+    )?;
+    let invoice = ws.create("/tasks", json!({ "title": "Invoice Harbour Print" }))?;
+    let asked = ws.post("/ai/runs", json!({ "prompt": "Make tasks from my notes" }))?;
+    asked.status(202)?;
+    let asked = asked
+        .at("/device_loop/run_id")
+        .as_str()
+        .ok_or("the ask has no run_id")?
+        .to_string();
+    let answered = ws.post(
+        &format!("/ai/runs/{asked}/tool_calls"),
+        json!({ "calls": [
+            { "id": "h", "name": "tasks_create", "arguments": { "title": " invoice harbour print" } },
+        ] }),
+    )?;
+    let said = answered
+        .at("/results/0/content")
+        .as_str()
+        .unwrap_or_default();
+    if !said.contains(&format!("Task {invoice} with this title is already open")) {
+        return Err(format!("the ask's create answered {said:?}"));
+    }
+    let waiting = proposal(&ws, Some(uuid(&asked)?), "Send Theo the sponsor pack PDF")?;
+    let theo = ws.create(
+        "/tasks",
+        json!({ "title": "send theo the sponsor pack PDF " }),
+    )?;
+    ws.post(&format!("/ai/actions/{waiting}/apply"), json!({}))?
+        .refused(
+            409,
+            &format!("Task {theo} with this title is already open."),
+        )?;
+    let sent: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM tasks WHERE account_id = $1 AND lower(title) LIKE 'send theo%'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if sent != 1 {
+        return Err(format!("{sent} tasks to send Theo the pack, not 1"));
     }
     Ok(())
 }
@@ -2482,16 +2529,17 @@ fn task_from_note_line(env: &Env) -> Outcome {
         return Err(format!("undo left the link: {}", body(&plan)?));
     }
 
-    for (note, words) in [
-        ("call mum\ncall mum", "call mum"),
-        ("phone mum", "call mum"),
+    // Titles differ: a task whose title is already open is not made.
+    for (note, words, title) in [
+        ("call mum\ncall mum", "call mum", "Call mum"),
+        ("phone mum", "call mum", "Phone mum"),
     ] {
         let page = ws.create("/pages", json!({ "title": "Calls", "body": note }))?;
         let call = proposed(
             &ws,
             run,
             "tasks_create",
-            json!({ "title": "Call mum", "page_id": page, "source_text": words }),
+            json!({ "title": title, "page_id": page, "source_text": words }),
         )?;
         ws.post(&format!("/ai/actions/{call}/apply"), json!({}))?
             .same("/status", json!("applied"))?;

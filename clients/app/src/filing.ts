@@ -8,6 +8,7 @@ import { withoutJournalEntry } from "./journal";
 import { calibrate } from "./suggest_policy";
 import { suggestionCounts } from "./suggest_setting";
 import { hostFor } from "./extensions/hosts";
+import { openTwin } from "./task_twin";
 
 export type FilingBlock = Extract<AiBlock, { type: "filing" }>;
 
@@ -98,7 +99,8 @@ export async function fileEntry(store: Store, block: FilingBlock, entry: FiledEn
     case "project": {
       const project = block.destination_id;
       if (!project || !store.projects.has(project)) return null;
-      const known = entry.tasks.map((id) => store.tasks.get(id)).find((t) => t);
+      // An open task of the same title is the one the entry means.
+      const known = entry.tasks.map((id) => store.tasks.get(id)).find((t) => t) ?? openTwin(store, block.title);
       if (known) {
         if (known.project_id === project) return null;
         const before = known.project_id ?? null;

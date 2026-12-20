@@ -10,6 +10,7 @@ import type { Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
+import { openTwin } from "./task_twin";
 import { recordDecision } from "./suggest_decisions";
 import { captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
 import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
@@ -595,6 +596,13 @@ export class CaptureChat {
   async addFound(key: string) {
     const item = this.found.find((f) => f.key === key);
     if (!item || item.added || this.adding.has(key)) return;
+    // Made since the sweep, by hand or by another suggestion.
+    if (openTwin(this.store, item.title)) {
+      this.found = this.found.filter((f) => f.key !== key);
+      this.store.changed();
+      await this.settleFound();
+      return;
+    }
     this.adding.add(key);
     try {
       const task = await this.store.createTask((await sweeper()).sweepTask(item));

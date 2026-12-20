@@ -159,6 +159,18 @@ describe("journal sweep in today's tray", () => {
     store.stop();
   });
 
+  it("lists no task whose title is already open, and saves the day as swept", async () => {
+    const { server, asked, fetch } = sweepServer();
+    server.state.tasks.push({ id: "t2", title: " email the PLUMBER", status: "inbox", position: 2, tags: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await openChat(store);
+    await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
+    expect(asked).toHaveLength(1);
+    expect(document.querySelector(".needs-group")).toBeNull();
+    store.stop();
+  });
+
   it("sends a long day in batches the server accepts", async () => {
     const { server, asked, fetch } = sweepServer();
     const page = server.state.pages.find((p: any) => p.id === "p1");

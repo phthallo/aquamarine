@@ -274,7 +274,7 @@ fn close_out(env: &Env) -> Outcome {
 /// Commitment catcher, with AI off: a promise to one person in People
 /// becomes a task waiting on its line of the note, linked to the person.
 /// Questions, promises to two people and lines with no promise are left,
-/// and a line is read once.
+/// a line is read once, and a promise whose task is already open is left.
 fn commitments(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     super::extensions::install(&ws, "people")?;
@@ -356,6 +356,26 @@ fn commitments(env: &Env) -> Outcome {
     again.ok()?;
     if again.body["marks"].as_array().map(Vec::len) != Some(2) {
         return Err(format!("a second run drafted again: {}", again.body));
+    }
+
+    // A new line whose task is already open drafts nothing.
+    ws.create("/tasks", json!({ "title": "Send Sam the slides" }))?;
+    ws.patch(
+        &format!("/pages/{note}"),
+        json!({ "body": "- ill send maya the budget by friday\n\
+            i promised to review sam's draft\n\
+            i'll send sam the slides\n" }),
+    )?
+    .ok()?;
+    env.exec(
+        sqlx::query("UPDATE pages SET updated_at = now() - interval '10 minutes' WHERE id = $1")
+            .bind(uuid(&note)?),
+    )?;
+    run(&ws, &workflow)?;
+    let third = ws.get(&marks)?;
+    third.ok()?;
+    if third.body["marks"].as_array().map(Vec::len) != Some(2) {
+        return Err(format!("an open task was drafted again: {}", third.body));
     }
     Ok(())
 }

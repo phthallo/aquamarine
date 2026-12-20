@@ -1442,15 +1442,18 @@ describe("page", () => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
   };
 
-  async function autoTask() {
-    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+  // Writes `line`, with tasks on Auto. The AI reads a line starting "Call
+  // Sam" as a task titled with its words, and "Ring Sam re the lease." as
+  // "Call Sam about the lease".
+  async function autoWrite(tasks: object[] = [], line = "Call Sam about the lease.") {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks });
     server.me.user.ai_enabled = true;
     const asked: string[] = [];
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
       if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
       const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
       asked.push(...body.paragraphs.map((p) => p.text));
-      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("Call Sam")).map((p) => ({ paragraph_id: p.id, span: [0, p.text.length - 1], kind: "task", fields: { title: p.text.slice(0, -1) }, blanks: [], confidence: 0.97, label: "Task" }));
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("Call Sam") || p.text.startsWith("Ring Sam")).map((p) => ({ paragraph_id: p.id, span: [0, p.text.length - 1], kind: "task", fields: { title: p.text.startsWith("Ring Sam") ? "Call Sam about the lease" : p.text.slice(0, -1) }, blanks: [], confidence: 0.97, label: "Task" }));
       return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
@@ -1460,7 +1463,12 @@ describe("page", () => {
     document.body.append(screen.el);
     await wait(20);
     await showMode(screen, "Source");
-    write(screen.el, "Call Sam about the lease.\n");
+    write(screen.el, `${line}\n`);
+    return { server, screen, asked, store };
+  }
+
+  async function autoTask() {
+    const { server, screen, asked, store } = await autoWrite();
     const line = await vi.waitFor(() => {
       const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
       expect(l?.textContent).toContain("Added automatically");
@@ -1469,6 +1477,17 @@ describe("page", () => {
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Call Sam about the lease"]);
     return { server, screen, line, asked, store };
   }
+
+  // Words that name the task without its title's words: nothing to link.
+  it("neither adds nor offers a task whose title is already open", async () => {
+    const { server, screen, asked } = await autoWrite([{ id: "t1", title: "call sam about the lease ", status: "inbox", position: 1, tags: [] }], "Ring Sam re the lease.");
+    await vi.waitFor(() => expect(asked).toContain("Ring Sam re the lease."), { timeout: 6000 });
+    await wait(50);
+    expect(screen.el.querySelector(".source-host .suggest-ai, .source-host .suggest-line")).toBeNull();
+    expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual(["t1"]);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
 
   it("adds a task on Auto once, and an edited sentence offers to update it instead of adding a second", async () => {
     const { server, screen, asked } = await autoTask();

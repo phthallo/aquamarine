@@ -37,6 +37,7 @@ import { Calculator, CalendarDays, FileText, Hash, Link2, ListChecks, MessageCir
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import type { Component } from "solid-js";
 import { noteLinkParts, proseDates } from "../note_links";
+import { openTwin } from "../task_twin";
 
 // The margin key of a kept answer.
 const ANSWER = "answer|";
@@ -94,6 +95,8 @@ export interface SuggestSource {
   // `refs` are linked records besides the note.
   more: (kind: CardKind, fields: Fields, refs: string[], onCreated: (made: Made) => void) => void;
   make: (kind: AiSuggestion["kind"], fields: Fields, refs?: string[]) => Promise<Made | null>;
+  // Whether a task of this title is open: the AI then proposes no new one.
+  openTask: (title: string) => boolean;
   // Open tasks and events on this device, as candidates for "same as".
   records: () => AiCandidate[];
   // Links entries ("people/<id>") from an existing task or event; returns
@@ -404,6 +407,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       void eventEditor(store, { title: f.title ?? "", parseTitle: false, start, end, recordRefs: [...(pageId ? [coreRef("note", pageId)] : []), ...refs], onCreated: made(onCreated) });
     },
     make: (kind, fields, refs) => makeRecord(store, kind, fields, page.pageId(), refs),
+    openTask: (title) => !!openTwin(store, title),
     records() {
       const events = store.cachedEvents().filter((e) => !e.locked).map((e) => ({ id: e.id, kind: "event" as const, title: e.title, start: localStamp(e.starts_at), end: localStamp(e.ends_at) }));
       const tasks = [...store.tasks.values()].filter((t) => t.status !== "done" && !t.completed_at).map((t) => ({ id: t.id, kind: "task" as const, title: t.title, ...(t.due_on ? { due: t.due_on } : t.scheduled_at ? { due: localStamp(t.scheduled_at).slice(0, 10) } : {}) }));
@@ -1103,6 +1107,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // Linking without asking only on the server's word, not the device's guess.
       if (linked === "auto" && !sug.same_as) linked = "show";
       const viaLink = linked !== "hide";
+      if (kind === "task" && !viaLink && s.openTask(sug.fields.title ?? "")) continue;
       const d = viaLink ? linked : own;
       if (d === "hide") continue;
       taken.push(...under);
@@ -1523,7 +1528,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!when.date || when.weekdayDiffers) return null;
     const title = sentenceTitle(block.text, v.from - block.from, v.to - block.from);
     const id = `local|${title.toLowerCase()}|${when.date}`;
-    if (!title || applied.has(id)) return null;
+    if (!title || applied.has(id) || s.openTask(title)) return null;
     const same = sameFor(s, block, v.from, v.to, when.date, null);
     if (same && linkWins("task", p, same.p)) return null;
     const [start, end] = titleBounds(block.text, v.from - block.from, v.to - block.from);

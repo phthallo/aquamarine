@@ -16,7 +16,7 @@ use chrono::{
 };
 use chrono_tz::Tz;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -808,6 +808,42 @@ pub(crate) async fn open_blockers(
         .iter()
         .filter_map(|id| open.iter().find(|(o, _)| o == id).map(|(_, t)| t.clone()))
         .collect())
+}
+
+/// The open task that a new task with `args` would repeat: same title up to
+/// case and outer spaces, under the same parent. The AI makes no task that
+/// has one; a person still can.
+pub(crate) async fn open_twin(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    args: &Map<String, Value>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let title = args.get("title").map(params::to_s).unwrap_or_default();
+    if title.trim().is_empty() {
+        return Ok(None);
+    }
+    // Subtasks such as "Draft" repeat across parents. A parent the run has
+    // not made yet has no id to compare.
+    let parent = match args
+        .get("parent_id")
+        .filter(|id| !params::to_s(id).trim().is_empty())
+    {
+        None => None,
+        Some(id) => match Uuid::parse_str(params::to_s(id).trim()) {
+            Ok(id) => Some(id),
+            Err(_) => return Ok(None),
+        },
+    };
+    sqlx::query_scalar(
+        "SELECT id FROM tasks WHERE account_id = $1 AND status <> 'done' \
+         AND parent_id IS NOT DISTINCT FROM $3 \
+         AND lower(btrim(title)) = lower(btrim($2)) ORDER BY created_at LIMIT 1",
+    )
+    .bind(account_id)
+    .bind(title)
+    .bind(parent)
+    .fetch_optional(conn)
+    .await
 }
 
 /// A member or an agent a task can be assigned to.

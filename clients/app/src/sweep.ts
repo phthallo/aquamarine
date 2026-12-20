@@ -10,6 +10,7 @@ import { dismissedKeys } from "./suggest_decisions";
 import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
 import { wallClock } from "./zone";
+import { openTwin } from "./task_twin";
 
 export interface SweepItem {
   // The note editor's key for the same suggestion, so a dismissal in
@@ -83,7 +84,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
     });
     for (const s of answer.suggestions) {
       const entry = batch[Number(s.paragraph_id)];
-      if (!entry || !wanted(s)) continue;
+      if (!entry || !wanted(s) || openTwin(store, s.fields.title!)) continue;
       const quote = entry.sent.slice(s.span[0], s.span[1]);
       const key = `ai|task|${quote.toLowerCase()}`;
       if (dismissed.has(key) || seen.has(key)) continue;

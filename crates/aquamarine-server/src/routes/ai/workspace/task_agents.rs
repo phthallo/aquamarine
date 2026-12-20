@@ -576,6 +576,10 @@ async fn find_commitments(
             if let Some(due) = found.due {
                 args.insert("due_on".into(), json!(due.to_string()));
             }
+            // A line edited after it was read hashes anew.
+            if tasks::open_twin(&mut conn, account, &args).await?.is_some() {
+                continue;
+            }
             if fixed_step::record(pool, pool.acquire().await?, by, &create, args, saves, ws)
                 .await?
                 .is_ok()

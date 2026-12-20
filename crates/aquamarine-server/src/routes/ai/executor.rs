@@ -74,7 +74,25 @@ pub(super) async fn apply(
     if matches!(action.tool.as_str(), "notes_publish" | "notes_unpublish") {
         return apply_publication(conn, action, by).await;
     }
+    refuse_twin(conn, action, ws).await?;
     Ok(apply_workspace(conn, action, ws, sealed, None).await?.0)
+}
+
+/// A task made after this change was proposed, by hand, by a note
+/// suggestion or by another waiting change, may have its title now.
+async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Result<(), Failure> {
+    if action.tool != "tasks_create" || action.remote() {
+        return Ok(());
+    }
+    let Some(args) = action.arguments.as_object() else {
+        return Ok(());
+    };
+    match crate::routes::tasks::open_twin(conn, ws.account_id, args).await? {
+        Some(id) => Err(Failure::Refused(format!(
+            "Task {id} with this title is already open."
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// A capture run's change, saved as the agent makes it, with its undo
@@ -84,6 +102,7 @@ pub(super) async fn apply_now(
     action: &Action,
     ws: &Ws,
 ) -> Result<(Events, Option<String>), Failure> {
+    refuse_twin(conn, action, ws).await?;
     let (events, reply) = apply_workspace(conn, action, ws, None, None).await?;
     // The change of a keyed run keeps no error once it failed, so the
     // model is told it from the reply.

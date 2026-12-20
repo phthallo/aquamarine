@@ -692,6 +692,9 @@ async fn exam_practice(
         if let Some(id) = record.filter(|id| tasks::valid_ref(&format!("study/{id}"))) {
             args.insert("record_refs".into(), json!([format!("study/{id}")]));
         }
+        if tasks::open_twin(&mut conn, account, &args).await?.is_some() {
+            continue;
+        }
         if fixed_step::record(pool, pool.acquire().await?, by, &create, args, saves, ws)
             .await?
             .is_ok()

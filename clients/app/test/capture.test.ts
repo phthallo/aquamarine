@@ -287,20 +287,22 @@ describe("capture chat filing", () => {
   });
 
   it.each([
-    ["files nothing for a task already in the project, so it stays there", "w1", null, "w1"],
-    ["puts a task back in its own project on Undo", "w2", true, "w2"]
-  ])("%s", async (_, own, filedTo, after) => {
+    ["files nothing for a task already in the project, so it stays there", "w1", ["t1"], null, "w1"],
+    ["puts a task back in its own project on Undo", "w2", ["t1"], true, "w2"],
+    ["moves an open task of the same title the entry did not make, making no second one", "w2", [], true, "w2"]
+  ])("%s", async (_, own, linked, filedTo, after) => {
     localStorage.clear();
     const projects = [{ id: "w1", name: "Wedding", position: 1 }, { id: "w2", name: "Garden", position: 2 }];
-    const server = fakeServer({ today: "2026-11-03", projects, tasks: [{ id: "t1", title: "Ask the florist", status: "todo", project_id: own }] });
+    const server = fakeServer({ today: "2026-11-03", projects, tasks: [{ id: "t1", title: "ask the Florist ", status: "todo", project_id: own }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    const entry = { dailyId: "p1", dailyTitle: "2026-11-03", anchor: "09:00", text: "ask the florist", tasks: ["t1"] };
+    const entry = { dailyId: "p1", dailyTitle: "2026-11-03", anchor: "09:00", text: "ask the florist", tasks: linked };
     const filed = await fileEntry(store, { type: "filing", anchor: null, kind: "project", destination_id: "w1", title: "Ask the florist", confidence: 0.9, reason: "" }, entry);
     expect(!!filed || null).toBe(filedTo);
+    expect(filed?.task?.made ?? false).toBe(false);
     if (filed) await unfile(store, filed);
     await store.flush();
-    expect(server.state.tasks.find((t: any) => t.id === "t1").project_id).toBe(after);
+    expect(server.state.tasks.map((t: any) => [t.id, t.project_id])).toEqual([["t1", after]]);
     store.stop();
   });
 

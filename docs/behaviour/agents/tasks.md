@@ -66,7 +66,7 @@ On the Auto tier both changes are saved, each with its receipt and Undo; on Ask 
 
 The promise can be written "I'll", "ill", "I will", "I'm going to", "gonna", "I promised to", "I need to", "I should", "let me", "imma" and close spellings. The person may come first: "promised Sam to …", "told Sam I'd …" or "told Sam that I would …"; then the rest of the line names no one else. Names match in any case, by full name, first name or nickname, and a name of 5 or more letters with one letter wrong still matches. These lines are left: questions, headings, quotes, code, tables and checklist items; lines naming no one or two people; negations ("I won't"); and lines where someone else promises ("Will Maya send it", "she'll call").
 
-The task names its line, so on the Suggest tier it waits as a suggestion on that line of the note, with Add; on Ask it waits in Needs you. Each line is read once, so a dismissed task does not come back. Notes and People records that are end-to-end encrypted are not read.
+The task names its line, so on the Suggest tier it waits as a suggestion on that line of the note, with Add; on Ask it waits in Needs you. Each line is read once, so a dismissed task does not come back. A line whose task title matches an open task, up to case and outer spaces, makes none, so editing a line after its task was added does not add it again. Notes and People records that are end-to-end encrypted are not read.
 
 ## Waiting-on
 
