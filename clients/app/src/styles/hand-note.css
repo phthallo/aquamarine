@@ -1,8 +1,8 @@
 /* ui/hand-note.ts, loaded when the first note shows. The server's site.css has the public
    pages' copy of these rules and serves the same font file. */
-@font-face { font-family: "Kalam"; src: url("../assets/kalam-bold-latin.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "My Handwriting"; src: url("../assets/my-handwriting.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 .hand-note { position: relative; pointer-events: none; }
-.hand-note p { width: max-content; max-width: 15ch; margin: 0; font: 700 17px/1.2 "Kalam", var(--font-sans); color: var(--accent-text); text-wrap: balance; transform: rotate(-3deg); }
+.hand-note p { width: max-content; max-width: 15ch; margin: 0; font: 400 20px/1.2 "My Handwriting", var(--font-sans); color: var(--accent-text); text-wrap: balance; transform: rotate(-3deg); }
 .hand-note svg { position: absolute; overflow: visible; fill: none; stroke: var(--accent-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hand-note path { vector-effect: non-scaling-stroke; }
 /* Under the sidebar's empty tree, pointing up at New note in the row of

@@ -85,7 +85,7 @@ a.site-foot-version:hover { color: var(--ink); border-color: var(--line-strong);
 /* Accents from the dusk on the public pages: a marker tint behind one
    phrase, and hand-drawn notes. A note is real text beside an aria-hidden
    arrow, placed by its page's rules, and only beside a copy of the app,
-   never inside it. Kalam is fetched only by a page that shows a note.
+   never inside it. The handwriting font is fetched only by a page that shows a note.
    The marker sits behind --ink text at 12:1, and 9.5:1 in the dark themes.
    The app's tokens stop at the dusk, so these stay out of its startup. */
 :root {
@@ -104,10 +104,10 @@ a.site-foot-version:hover { color: var(--ink); border-color: var(--line-strong);
   [data-theme="dark"] { --mark: #583322; }
   @media (prefers-color-scheme: dark) { [data-theme="system"] { --mark: #583322; } }
 }
-@font-face { font-family: "Kalam"; src: url("kalam-bold-latin.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "My Handwriting"; src: url("my-handwriting.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 .mark { padding: 0 0.12em; margin: 0 -0.06em; border-radius: 0.35em 0.15em 0.4em 0.2em; background: linear-gradient(176deg, transparent 0 34%, var(--mark) 36% 92%, transparent 94%); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .note { position: absolute; z-index: 1; pointer-events: none; }
-.note p { width: max-content; max-width: 15ch; margin: 0; font: 700 17px/1.2 "Kalam", var(--font-sans); color: var(--note-ink); text-align: left; text-wrap: balance; transform: rotate(-3deg); }
+.note p { width: max-content; max-width: 15ch; margin: 0; font: 400 20px/1.2 "My Handwriting", var(--font-sans); color: var(--note-ink); text-align: left; text-wrap: balance; transform: rotate(-3deg); }
 .note svg { position: absolute; overflow: visible; fill: none; stroke: var(--note-stroke); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .note path { vector-effect: non-scaling-stroke; }
 

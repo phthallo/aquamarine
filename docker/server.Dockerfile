@@ -76,7 +76,7 @@ COPY clients/app/src/extensions/relay.js clients/app/src/extensions/relay.js
 COPY clients/app/src/demo/starter clients/app/src/demo/starter
 COPY clients/app/src/styles/application.css clients/app/src/styles/application.css
 COPY clients/app/src/styles/brand-buttons.css clients/app/src/styles/brand-buttons.css
-COPY clients/app/src/assets/kalam-bold-latin.woff2 clients/app/src/assets/kalam-bold-latin.woff2
+COPY clients/app/src/assets/my-handwriting.woff2 clients/app/src/assets/my-handwriting.woff2
 ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
 RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server && \
     install -D target/release/aquamarine-server /out/aquamarine-server && \

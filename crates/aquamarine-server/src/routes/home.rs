@@ -89,7 +89,7 @@ pub fn notice(kind: NoticeKind, html: &str) -> String {
 pub(super) const FONT_PRELOAD: &str = r#"<link rel="preload" href="/assets/geist-latin.woff2" as="font" type="font/woff2" crossorigin>"#;
 
 /// The hand-drawn notes' font, for a page that shows a note at every width.
-pub(super) const NOTE_FONT_PRELOAD: &str = r#"<link rel="preload" href="/assets/kalam-bold-latin.woff2" as="font" type="font/woff2" crossorigin>"#;
+pub(super) const NOTE_FONT_PRELOAD: &str = r#"<link rel="preload" href="/assets/my-handwriting.woff2" as="font" type="font/woff2" crossorigin>"#;
 
 /// A fresh script nonce (`SecureRandom.base64(16)`).
 pub(super) fn nonce() -> String {

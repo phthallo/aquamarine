@@ -96,9 +96,9 @@ const FILES: &[(&str, &str, Body)] = &[
         WOFF2,
         site_file!("geist-mono-latin.woff2"),
     ),
-    // The app's copy, for the hand-drawn notes (OFL, kalam-OFL.txt beside it).
-    ("/assets/kalam-bold-latin.woff2", WOFF2, || {
-        embedded_bytes!("../../clients/app/src/assets/kalam-bold-latin.woff2")
+    // The app's copy, for the hand-drawn notes.
+    ("/assets/my-handwriting.woff2", WOFF2, || {
+        embedded_bytes!("../../clients/app/src/assets/my-handwriting.woff2")
     }),
     // Noise tiles for the public pages' grounds: grain-12 on paper, grain-26
     // on the dusk bands, at dusk.js's grain strengths. Images, so no page
