@@ -7,7 +7,7 @@ import { undo } from "prosemirror-history";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
 import { command, createState, createView, type Format } from "../src/editor/rich";
 import { moveBlock, setColumnWidths, type Drop } from "../src/editor/blocks";
-import { render } from "../src/markdown";
+import { render } from "../src/markdown_render";
 import { createSource } from "../src/editor/source";
 
 const n = schema.nodes;

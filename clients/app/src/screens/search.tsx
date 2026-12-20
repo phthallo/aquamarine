@@ -17,7 +17,7 @@ import { createListSelection, SelectionSlot } from "../views/selection";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
 import { editedAt, fmtDate, fmtRelative, noteTitle } from "../format";
-import { render } from "../markdown";
+import { render } from "../markdown_render";
 import { noteSearched, recentRecords, searchedRecently } from "../recent";
 import { openEvent, openFoundRecord } from "./open_reference";
 

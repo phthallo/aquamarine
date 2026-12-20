@@ -8,9 +8,9 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { dayLabel, editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate, noteTitle } from "../format";
+import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate, noteTitle } from "../format";
 import { dayOf, wallClock } from "../zone";
-import { render, outline } from "../markdown";
+import { outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
 import { filterTasks, ownedTasks } from "../views/task_filters";
 import { ArrowUpRight, CalendarCheck, List as ListIcon, SlidersHorizontal } from "lucide-solid";
@@ -35,6 +35,9 @@ const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) =>
 const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.ActivityWidget })));
 const NeedsWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.NeedsWidget })));
 const WorkingWidget = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingWidget })));
+// Markdown rendering (DOMPurify) stays out of the startup scripts.
+const NoteWidget = lazy(() => import("./record_widgets").then((m) => ({ default: m.NoteWidget })));
+const TaskWidget = lazy(() => import("./record_widgets").then((m) => ({ default: m.TaskWidget })));
 
 // What the active tab shows, for widgets that follow the open note.
 export interface View {
@@ -179,7 +182,7 @@ export function OpenButton(props: { head: () => HTMLElement | undefined; label: 
 
 // Loads the page body once so the outline and links can read it. The
 // store's change event re-runs whatever reads the page.
-function ensureBody(store: Store, page: Page | null) {
+export function ensureBody(store: Store, page: Page | null) {
   if (!page || page.body != null || page.loading) return;
   page.loading = true;
   attempt(() => store.loadPage(page.id));
@@ -650,93 +653,6 @@ function DetailedTasks(props: WidgetProps) {
         />
       </div>
     </>
-  );
-}
-
-function NoteWidget(props: WidgetProps) {
-  const store = useStore(props.store);
-  const page = () => (store().pages.get(props.config.page_id!) as Page | undefined) || null;
-  const linkTarget = createMemo(() => store().linkResolver());
-  createEffect(() => ensureBody(props.store, page()));
-  function click(e: MouseEvent) {
-    const link = (e.target as HTMLElement).closest("a");
-    if (link?.dataset.attachment != null) {
-      e.preventDefault();
-      void props.store.attachments.download(link.dataset.attachment);
-      return;
-    }
-    if (!link || link.dataset.wiki == null) return;
-    e.preventDefault();
-    const target = store().linkTarget(link.dataset.wiki) as Page | null;
-    target ? props.nav.page(target.id) : props.nav.newPage(link.dataset.wiki);
-  }
-  return (
-    <WidgetBody>
-      <Show when={page()} fallback={<WidgetEmpty text="Note deleted" />}>{(p) => (
-        <>
-          <Show when={p().body != null} fallback={<WidgetEmpty text="Loading" />}>
-            <Show when={p().body!.trim()} fallback={<WidgetEmpty text="Empty note" />}>
-              <div class="prose" innerHTML={render(p().body!, { exists: (t) => linkTarget()(t) != null, attachment: store().attachments.lookup })} onClick={click} />
-            </Show>
-          </Show>
-          <OpenButton head={props.head} label="Open note" onOpen={() => props.nav.page(p().id)} />
-        </>
-      )}</Show>
-    </WidgetBody>
-  );
-}
-
-// The task's title as the widget's heading, with its date and tags under it;
-// a medium or full tile adds its notes and subtasks. The tab says "Task",
-// so the title is not shown twice.
-function TaskWidget(props: WidgetProps) {
-  const store = useStore(props.store);
-  const task = () => (store().tasks.get(props.config.task_id!) as Task | undefined) || null;
-  const today = () => store().today?.date || isoDate(new Date());
-  const roomy = () => atLeast(props.size(), "medium");
-  const subtasks = createMemo(() => {
-    const id = props.config.task_id;
-    return ([...store().tasks.values()] as Task[]).filter((t) => t.parent_id === id).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  });
-  const check = (e: MouseEvent, t: Task) => {
-    e.stopPropagation();
-    if (t.status === "done") attempt(() => props.store.reopenTask(t.id));
-    else finishTask(props.store, t.id);
-  };
-  return (
-    <WidgetBody class="task-widget">
-      <Show when={task()} fallback={<WidgetEmpty text="Task deleted" />}>{(t) => {
-        const day = () => taskDay(t(), store().pref("timezone"));
-        return (
-          <>
-            <OpenButton head={props.head} label="Open task" onOpen={() => props.nav.task(t().id)} />
-            <div class="task-head">
-              <CheckButton done={t().status === "done"} label={t().title} onCheck={(e) => check(e, t())} />
-              <button type="button" class="task-title" onClick={() => props.nav.task(t().id)} {...draggable({ type: "task", task_id: t().id }, t().title)}>{t().title}</button>
-            </div>
-            <Show when={day() || (t().tags || []).length}>
-              <div class="task-meta">
-                <Show when={day()}>{(d) => <span classList={{ overdue: d() < today() }}>{dayLabel(d(), today())}</span>}</Show>
-                <For each={t().tags || []}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}><span class="name">{tag}</span></span>}</For>
-              </div>
-            </Show>
-            <Show when={roomy() && t().notes?.trim()}>
-              <div class="prose task-notes" innerHTML={render(t().notes!)} />
-            </Show>
-            <Show when={roomy() && subtasks().length}>
-              <ul class="task-subtasks">
-                <For each={subtasks()}>{(s) => (
-                  <li classList={{ done: s.status === "done" }}>
-                    <CheckButton done={s.status === "done"} label={s.title} onCheck={(e) => check(e, s)} />
-                    <button type="button" class="title" onClick={() => props.nav.task(s.id)}>{s.title}</button>
-                  </li>
-                )}</For>
-              </ul>
-            </Show>
-          </>
-        );
-      }}</Show>
-    </WidgetBody>
   );
 }
 

@@ -1,6 +1,6 @@
 import { For, Show, type JSX } from "solid-js";
 import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Menu, Search, Square, Star, User } from "lucide-solid";
-import { render } from "../markdown";
+import { render } from "../markdown_render";
 import { LABEL_SIZE, layoutLocal, polyPoints, type GraphNode, type LocalGraph } from "../link_graph_layout";
 import { TodayPreview, type PreviewDay } from "../ui/today_preview";
 import { BottomNav } from "../screens/bottom_nav";

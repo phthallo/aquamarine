@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount, plainText } from "../src/markdown";
+import { properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount, plainText } from "../src/markdown";
+import { render } from "../src/markdown_render";
 import { wasmReady } from "../src/wasm";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 

@@ -8,7 +8,7 @@ import type { LucideProps } from "lucide-solid";
 import type { Store } from "../../store";
 import type { Nav } from "../../screens/shell";
 import type { Page } from "../../types";
-import { render } from "../../markdown";
+import { render } from "../../markdown_render";
 import { noteTitle } from "../../format";
 import { attempt, finishTask } from "../../notify";
 import { CheckButton } from "../../ui/check-button";

@@ -3,7 +3,7 @@ import canvasCss from "../styles/canvas.css?inline";
 import cardsCss from "../styles/canvas_cards.css?inline";
 import Surface, { textTitle, type CardSlot } from "../canvas/surface";
 import type { CanvasNode } from "../canvas/model";
-import { render } from "../markdown";
+import { render } from "../markdown_render";
 import { HOME_CSS, type Mount } from "./frame";
 
 // A canvas used as a mood board, drawn read-only by the app's own canvas

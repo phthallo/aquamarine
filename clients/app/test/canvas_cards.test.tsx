@@ -15,8 +15,8 @@ import CanvasPage from "../src/canvas/canvas_page";
 
 // Counts Markdown renders, the costly part of drawing a card.
 const renders = vi.hoisted(() => ({ count: 0 }));
-vi.mock("../src/markdown", async (load) => {
-  const real = await load<typeof import("../src/markdown")>();
+vi.mock("../src/markdown_render", async (load) => {
+  const real = await load<typeof import("../src/markdown_render")>();
   return { ...real, render: (...args: Parameters<typeof real.render>) => { renders.count++; return real.render(...args); } };
 });
 

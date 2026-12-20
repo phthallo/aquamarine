@@ -270,6 +270,8 @@ describe("routine widget", () => {
 });
 
 describe("task widget", () => {
+  beforeAll(() => preload("screens/record_widgets"));
+
   it("shows the task with its subtasks, opens it from its title and ticks a subtask", async () => {
     const { store, nav, container, done } = await mountWidget("task", {
       tasks: [
