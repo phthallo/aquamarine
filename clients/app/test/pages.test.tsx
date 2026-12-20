@@ -67,6 +67,12 @@ const typeSource = (el: Element, text: string) => {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
 };
 
+// The Links section's list under `heading`, each row as "title|kind|snippet".
+const linksIn = (el: Element, heading: string) => {
+  const list = [...el.querySelectorAll(".note-links h3")].find((h) => h.textContent === heading)?.nextElementSibling;
+  return [...(list?.querySelectorAll("li") ?? [])].map((li) => [li.querySelector("a"), li.querySelector(".kind"), li.querySelector(".snippet")].map((n) => n?.textContent ?? "").join("|"));
+};
+
 async function open(pages: Record<string, unknown>[], id: string | null, title?: string) {
   const server = fakeServer({ pages });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -93,6 +99,27 @@ describe("tasks under a note", () => {
     };
     expect(await section([])).toEqual({ heading: null, buttons: ["Add task"] });
     expect(await section([{ id: "t1", title: "Book ferry", status: "inbox", position: 1, tags: [], page_id: "p1" }])).toEqual({ heading: "Tasks1", buttons: ["Add task"] });
+  });
+});
+
+describe("links at the end of a note", () => {
+  it("lists the notes and records the note mentions, and shows no section for a note without links", async () => {
+    const pages = [
+      { id: "n1", title: "Sponsor call", body: "Call [[Theo]] and [Send the pack](aquamarine:aquamarine/task-t1)\n", links: ["Theo"], updated_at: "2026-11-01T10:00:00Z" },
+      { id: "n2", title: "Theo", body: "Prints shirts\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "n3", title: "Alone", body: "Nothing here\n", updated_at: "2026-11-01T10:00:00Z" }
+    ];
+    const server = fakeServer({ pages, tasks: [{ id: "t1", title: "Send the pack", status: "inbox", position: 1, tags: [] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "n1");
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); });
+    await vi.waitFor(() => expect(linksIn(screen.el, "In this note")).toEqual(["Theo|note|", "Send the pack|task|"]));
+    expect(linksIn(screen.el, "Links here")).toEqual([]);
+    const { screen: alone } = await open(pages, "n3");
+    onTestFinished(() => { alone.dispose!(); alone.el.remove(); });
+    expect(alone.el.querySelector(".note-links")).toBeNull();
   });
 });
 
@@ -434,9 +461,13 @@ describe("page", () => {
       { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], updated_at: "2026-11-01T00:00:00Z" }
     ];
     const { el, screen } = await open(pages, "p1");
+    // One Links section in edit and read mode; the footer no longer counts backlinks.
+    await vi.waitFor(() => expect(linksIn(el, "Links here")).toEqual(["Packing|note|Back to Trip"]));
+    expect(q(el, ".doc-status").textContent).not.toMatch(/backlink/);
     await showMode(screen, "Read");
     expect([...el.querySelectorAll(".page-outline a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
-    expect([...el.querySelectorAll(".backlinks a")].map((a) => a.textContent)).toEqual(["Packing"]);
+    expect(linksIn(el, "In this note")).toEqual(["Packing|note|", "Node.js|not created yet|", "Nowhere|not created yet|"]);
+    expect(linksIn(el, "Links here")).toEqual(["Packing|note|Back to Trip"]);
     q<HTMLAnchorElement>(el, 'a.wikilink[data-wiki="Packing"]').click();
     expect(nav.page).toHaveBeenCalledWith("p2");
     // Obsidian's form with wikilinks turned off.
@@ -468,7 +499,7 @@ describe("page", () => {
     expect(button.getAttribute("aria-label")).toBe("Linked, 2");
     button.click();
     const list = await vi.waitFor(() => q<HTMLElement>(document.body, ".canvas-linked") ?? Promise.reject(new Error("not open")));
-    expect([...list.querySelectorAll(".backlinks a")].map((a) => a.textContent)).toEqual(["Week"]);
+    await vi.waitFor(() => expect(linksIn(list, "Links here")).toEqual(["Week|note|See Board"]));
     q<HTMLButtonElement>(list, ".check-btn[aria-label='Mark ‘Book the venue’ done']").click();
     await vi.waitFor(() => expect(button.getAttribute("aria-label")).toBe("Linked, 1"));
   });

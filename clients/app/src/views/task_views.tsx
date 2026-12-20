@@ -2,6 +2,7 @@ import { Index, Show, batch, createEffect, createMemo, createRenderEffect, creat
 import type { Task, Project } from "../types";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
+import { TaskMetaLine, type MetaItem } from "./task_meta_line";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Stepper } from "~/ui/stepper";
@@ -58,6 +59,8 @@ export interface ViewOptions {
   // Filters are narrowing the tasks, so an empty List says so instead of
   // offering a place to add one.
   filtered?: boolean;
+  // The project the view is filtered to, which its rows leave out.
+  project?: string | undefined;
   // The view's element, such as for a selection (views/selection.tsx).
   ref?: (el: HTMLElement) => void;
 }
@@ -87,6 +90,7 @@ interface Ctx {
   pageTitle?: ((id: string) => string | undefined) | undefined;
   onSource?: ((task: Task) => void) | undefined;
   filtered: boolean;
+  project: string | undefined;
   // One of the view's tasks, by id.
   task: (id: string) => Task | undefined;
   // The board's Done column, folded until opened. Held by the view, since
@@ -99,6 +103,9 @@ interface Ctx {
   // How many rows a list group or board column renders; the rest come a page at a time.
   rowsShown: (group: string, page?: number) => number;
   showMoreRows: (group: string, page?: number) => void;
+  // The list groups after Today show GROUP_CAP rows until opened.
+  groupOpen: (group: string) => boolean;
+  openGroup: (group: string) => void;
   // Tasks just ticked, drawn done where they were.
   settling?: Map<string, Task>;
   rows?: RowCache;
@@ -117,6 +124,7 @@ export const SETTLE_MS = 1500;
 
 const DONE_PAGE = 20;
 const ROW_PAGE = 200;
+const GROUP_CAP = 5;
 // Board columns scroll on their own, so they render less at a time.
 const COLUMN_PAGE = 50;
 
@@ -129,6 +137,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
   const [doneOpen, setDoneOpen] = createSignal(false);
   const [doneShown, setDoneShown] = createSignal(DONE_PAGE);
   const [rowsShown, setRowsShown] = createSignal<Record<string, number>>({});
+  const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
   const ctx = (): Ctx => {
     const tz = validTimezone(props.timezone);
     const today = props.today || dayOf(new Date(), tz);
@@ -152,13 +161,16 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       pageTitle: props.pageTitle,
       onSource: props.onSource,
       filtered: !!props.filtered,
+      project: props.project || undefined,
       task: (task) => props.tasks.find((t) => t.id === task),
       doneOpen: doneOpen(),
       setDoneOpen,
       doneShown: doneShown(),
       showOlderDone: () => setDoneShown((n) => n + DONE_PAGE),
       rowsShown: (name, page = ROW_PAGE) => rowsShown()[name] ?? page,
-      showMoreRows: (name, page = ROW_PAGE) => setRowsShown((all) => ({ ...all, [name]: (all[name] ?? page) + page }))
+      showMoreRows: (name, page = ROW_PAGE) => setRowsShown((all) => ({ ...all, [name]: (all[name] ?? page) + page })),
+      groupOpen: (name) => opened().has(name),
+      openGroup: (name) => setOpened((all) => new Set(all).add(name))
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -220,27 +232,35 @@ const RENDER: Record<ViewId, (tasks: Task[], ctx: Ctx) => JSX.Element> = { list,
 
 function list(tasks: Task[], ctx: Ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
-  const weekEnd = endOfWeek(ctx.today, ctx.weekStart);
   const tomorrow = addDays(ctx.today, 1);
-  const groups: [string, (d: string | null) => boolean, (() => Patch) | null][] = [
-    ["Overdue", (d) => d != null && d < ctx.today, null],
-    ["Today", (d) => d === ctx.today, () => ({ due_on: ctx.today })],
-    ["This week", (d) => d != null && d <= weekEnd, () => ({ due_on: tomorrow <= weekEnd ? tomorrow : ctx.today })],
-    ["Later", (d) => d != null, () => ({ due_on: addDays(weekEnd, 1) })],
-    ["No date", () => true, () => ({})]
+  const after = addDays(ctx.today, 2);
+  // On the week's last two days nothing is left of it after tomorrow, so
+  // the group after Tomorrow is next week.
+  const weekEnd = endOfWeek(ctx.today, ctx.weekStart);
+  const nextWeek = after > weekEnd;
+  const restEnd = nextWeek ? addDays(weekEnd, 7) : weekEnd;
+  // [name, holds the day, a new task's fields, shows GROUP_CAP rows until opened]
+  const groups: [string, (d: string | null) => boolean, (() => Patch) | null, boolean][] = [
+    ["Overdue", (d) => d != null && d < ctx.today, null, false],
+    ["Today", (d) => d === ctx.today, () => ({ due_on: ctx.today }), false],
+    ["Tomorrow", (d) => d === tomorrow, () => ({ due_on: tomorrow }), true],
+    [nextWeek ? "Next week" : "Rest of this week", (d) => d != null && d <= restEnd, () => ({ due_on: after }), true],
+    ["Later", (d) => d != null, () => ({ due_on: addDays(restEnd, 1) }), true],
+    ["No date", () => true, () => ({}), true]
   ];
   const sections: JSX.Element[] = [];
   let rest = open;
-  for (const [name, test, add] of groups) {
+  for (const [name, test, add, cap] of groups) {
     const hit: Task[] = [];
     const left: Task[] = [];
     for (const t of rest) (test(taskDay(t, ctx.tz)) ? hit : left).push(t);
     rest = left;
-    // Under "Today" the cards leave the day out and keep the time.
-    if (hit.length) sections.push(group(name, hit, ctx, add, (ts) => sortByDay(ts, ctx.tz), name === "Today" ? { groupDay: ctx.today } : undefined));
+    // Under "Today" and "Tomorrow" the cards leave the day out and keep the time.
+    const groupDay = name === "Today" ? ctx.today : name === "Tomorrow" ? tomorrow : undefined;
+    if (hit.length) sections.push(group(name, hit, ctx, add, (ts) => sortByDay(ts, ctx.tz), groupDay ? { groupDay } : undefined, "", cap));
   }
   // With nothing open there is still one place to add a task.
-  if (!sections.length && !ctx.filtered) sections.push(group("No date", [], ctx, groups[4][2], undefined, undefined, "Nothing open"));
+  if (!sections.length && !ctx.filtered) sections.push(group("No date", [], ctx, groups[5][2], undefined, undefined, "Nothing open"));
   const done = recentlyDone(tasks, Infinity);
   if (done.length) sections.push(group("Done", done.slice(0, ctx.doneShown), ctx, null));
   if (done.length > ctx.doneShown) {
@@ -482,18 +502,31 @@ export function MoreRows(props: { count: number; shown: number; onMore: () => vo
 }
 
 // A group with an `order` takes drops of its own cards, to reorder them.
-function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, order?: Order, cardOptions?: CardOptions, empty = "") {
-  const shown = ctx.rowsShown(name);
+// With `cap` it shows GROUP_CAP rows until "Show N more" opens it; that
+// button has no observer, unlike MoreRows, so the group never opens itself.
+function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, order?: Order, cardOptions?: CardOptions, empty = "", cap = false) {
+  const capped = cap && !ctx.groupOpen(name) && cards.length > GROUP_CAP;
+  const shown = capped ? GROUP_CAP : ctx.rowsShown(name);
   const nodes = cards.slice(0, shown).map((t) => card(t, ctx, cardOptions));
-  return keep(ctx, `group:${name}`, { cards, nodes, shown, ctx, add, order, empty, patch: null }, (g) => {
+  return keep(ctx, `group:${name}`, { cards, nodes, shown, capped, ctx, add, order, empty, patch: null }, (g) => {
+    let el!: HTMLElement;
     const addable = () => Boolean(g().ctx.onAdd && g().add);
+    // Focus goes to the first row the button showed, which takes its place.
+    const open = () => {
+      g().ctx.openGroup(name);
+      queueMicrotask(() => el.querySelectorAll<HTMLElement>(".vcard")[GROUP_CAP]?.focus());
+    };
     return (
-      <section class={addable() ? "vgroup addable" : "vgroup"} onClick={(e) => { if (addable()) addOnEmptySpace(g().ctx, g().add!)(e); }} ref={dropZone(() => g().order && g())}>
+      <section ref={(s) => { el = s; dropZone(() => g().order && g())(s); }} class={addable() ? "vgroup addable" : "vgroup"} onClick={(e) => { if (addable()) addOnEmptySpace(g().ctx, g().add!)(e); }}>
         <h2>{name}<span class="count">{g().cards.length}</span>{addButton(g)}</h2>
         <Rows nodes={g().nodes} />
         <Show when={!g().nodes.length}><div class="vnone">{g().empty || undefined}</div></Show>
-        <Show when={g().cards.length > g().shown}>
-          <MoreRows count={Math.min(ROW_PAGE, g().cards.length - g().shown)} shown={g().shown} onMore={() => g().ctx.showMoreRows(name)} />
+        <Show when={g().capped} fallback={
+          <Show when={g().cards.length > g().shown}>
+            <MoreRows count={Math.min(ROW_PAGE, g().cards.length - g().shown)} shown={g().shown} onMore={() => g().ctx.showMoreRows(name)} />
+          </Show>
+        }>
+          <Button variant="link" size="sm" class="vmore h-auto p-0" aria-expanded="false" onClick={open}>Show {g().cards.length - GROUP_CAP} more</Button>
         </Show>
       </section>
     );
@@ -560,7 +593,7 @@ function card(task: Task, ctx: Ctx, options: CardOptions = {}): JSX.Element {
   const compact = options.compact ?? false;
   if (!cache) return drawCard(() => ({ task, ctx, options }), compact);
   const project = ctx.projects.find((p) => p.id === task.project_id);
-  const deps = [task, !!ctx.settling?.has(task.id), options.showDay ?? true, options.groupDay, ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
+  const deps = [task, !!ctx.settling?.has(task.id), options.showDay ?? true, options.groupDay, ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.project, ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
   const key = `${task.id} ${compact}`;
   const kept = cache.rows.get(key);
   // A task shown twice in one view gets a second row of its own.
@@ -589,7 +622,10 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
   const settling = () => !!ctx().settling?.has(task().id);
   const done = () => isDone(task()) || settling();
   const priority = () => task().priority || 0;
-  const meta = createMemo(() => metaOf(task(), ctx(), { showDay: row().options.showDay ?? true, compact, groupDay: row().options.groupDay }));
+  const where = () => ({ showDay: row().options.showDay ?? true, compact, groupDay: row().options.groupDay });
+  // List rows put their details on a quiet second line; other views keep chips.
+  const line = createMemo(() => (ctx().view === "list" && !compact ? lineOf(task(), ctx(), where()) : null));
+  const meta = createMemo(() => (line() ? [] : metaOf(task(), ctx(), where())));
   const id = task().id;
 
   return (
@@ -610,7 +646,9 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
           {task().title}
           <Show when={priority() >= 2}><span class={priority() === 3 ? "prio p3" : "prio"}>{"!".repeat(priority() - 1)}</span></Show>
         </button>
-        <Show when={meta().length}><div class="vmeta">{meta()}</div></Show>
+        <Show when={line()} fallback={<Show when={meta().length}><div class="vmeta">{meta()}</div></Show>}>
+          {(parts) => <TaskMetaLine class="vmeta" parts={parts()} maxTags={1} />}
+        </Show>
         <Show when={!compact && ctx().cardExtra}><div class="vextra" onClick={(e) => e.stopPropagation()}>{ctx().cardExtra!(task())}</div></Show>
         {ctx().cardNotice?.(task())}
       </div>
@@ -618,12 +656,28 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
   );
 }
 
-// The line under a card's title: its days, minutes, subtasks, project, tags,
-// the journal entry it came from and who made it.
-function metaOf(task: Task, ctx: Ctx, { showDay, compact, groupDay }: { showDay: boolean; compact: boolean; groupDay: string | undefined }) {
-  const project = ctx.projects.find((p) => p.id === task.project_id);
+// The line under a card's title: its days, minutes, subtasks, project, tags
+// and the journal entry it came from. The project is left out when the view
+// is filtered to it. Who made the task shows in the task, not here.
+function partsOf(task: Task, ctx: Ctx, { showDay, compact, groupDay }: MetaWhere) {
+  const project = ctx.project === task.project_id ? undefined : ctx.projects.find((p) => p.id === task.project_id);
   const blockers = openBlockers(task, ctx.task).map((b) => b.title);
-  const parts = taskMeta(task, { today: ctx.today, tz: ctx.tz, timeFormat: ctx.timeFormat, project: compact ? undefined : project, planned: showDay, due: showDay, groupDay, blockers });
+  return taskMeta(task, { today: ctx.today, tz: ctx.tz, timeFormat: ctx.timeFormat, project: compact ? undefined : project, planned: showDay, due: showDay, groupDay, blockers });
+}
+
+interface MetaWhere { showDay: boolean; compact: boolean; groupDay: string | undefined }
+
+// A List row's second line: plain text, the project as a dot and name, its
+// first tag and the journal entry it came from.
+function lineOf(task: Task, ctx: Ctx, where: MetaWhere): MetaItem[] {
+  const source = ctx.onSource ? journalLabel(task, ctx) : null;
+  const parts: MetaItem[] = partsOf(task, ctx, where);
+  return source ? [...parts, { kind: "source", text: source, onOpen: () => ctx.onSource!(task) }] : parts;
+}
+
+function metaOf(task: Task, ctx: Ctx, where: MetaWhere) {
+  const { compact } = where;
+  const parts = partsOf(task, ctx, where);
   const meta: JSX.Element[] = [];
   for (const part of compact ? parts.filter((p) => p.kind !== "tag") : parts) {
     switch (part.kind) {
@@ -638,11 +692,6 @@ function metaOf(task: Task, ctx: Ctx, { showDay, compact, groupDay }: { showDay:
   }
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
   if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);
-  // Only the server's kind marks a workflow: any token may be named "Workflow: …".
-  if (task.created_by && !compact) {
-    const workflow = task.created_by_kind === "workflow";
-    meta.push(<span class={workflow ? "chip agent workflow" : "chip agent"} title={`Made by ${workflow ? "a workflow, " : ""}${task.created_by}`}>{task.created_by}</span>);
-  }
   return meta;
 }
 
@@ -809,11 +858,11 @@ export function endOfWeek(today: string, weekStart: string) {
   return addDays(today, (last - dow + 7) % 7);
 }
 
-// "Journal · 27 Nov" for a task made from an entry in a daily note.
+// "From journal Thu 17" for a task made from an entry in a daily note.
 function journalLabel(task: Task, ctx: Ctx) {
   if (!task.page_id || !task.source_anchor) return null;
   const title = ctx.pageTitle?.(task.page_id);
-  return /^\d{4}-\d{2}-\d{2}$/.test(title ?? "") ? `Journal · ${dayLabel(title!, ctx.today)}` : "Journal";
+  return /^\d{4}-\d{2}-\d{2}$/.test(title ?? "") ? `From journal ${dayLabel(title!, ctx.today)}` : "From journal";
 }
 
 

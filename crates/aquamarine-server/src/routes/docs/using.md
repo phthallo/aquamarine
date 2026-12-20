@@ -16,7 +16,7 @@ A note is a page with a Markdown body. Notes live in a page tree in the sidebar 
 
 Typed triggers add references while you write:
 
-- `[[` opens a list of note titles. Choosing one writes a link such as `[[Weekly review]]`. The linked note lists your note under "Linked from".
+- `[[` opens a list of note titles. Choosing one writes a link such as `[[Weekly review]]`. The linked note lists your note under "Links here" in its Links section.
 - `@` lists people from the People extension, notes and open tasks in one list. Choosing a person inserts a pill that shows their current name and opens their record. A note is inserted as a link, and a task as a task reference.
 - `+` lists projects and inserts a reference to the one you choose.
 - `%` lists recipes from the Recipes extension and inserts a pill like a person's.

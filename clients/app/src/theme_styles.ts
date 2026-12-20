@@ -97,7 +97,7 @@ ${CARDS} { border: 0; background: var(--surface); box-shadow: none; }
 @media (hover: hover) and (pointer: fine) { ${CARDS}:hover { background: #282828; } }
 ${ROWS} { border-bottom: 0; border-radius: 4px; }
 @media (hover: hover) and (pointer: fine) { ${ROWS}:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); } }
-.task .meta { font-variant-numeric: tabular-nums; }
+.task .meta, .meta-line { font-variant-numeric: tabular-nums; }
 ${WEEK_TEXT_HEAD}
 ${WEEK_PLAIN_ITEMS}
 ${WEEK} .wday.today .wday-head { color: var(--accent); }
@@ -201,7 +201,7 @@ ${WEEK} .witem .time { font-size: 12px; }`;
 // the underline colour, `link` the topic-label colour.
 export const githubCss = (tab: string, link: string) => `
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 8%, transparent); font-weight: 600; }
-.side nav .count, .task .meta, .doc .doc-status { font-family: var(--font-mono); font-size: 12px; }
+.side nav .count, .task .meta, .meta-line, .doc .doc-status { font-family: var(--font-mono); font-size: 12px; }
 .workspace .tabs { background: var(--surface); }
 .tab { border: 0; border-radius: var(--radius) var(--radius) 0 0; }
 .tab[aria-selected="true"] { background: none; color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 ${tab}; }

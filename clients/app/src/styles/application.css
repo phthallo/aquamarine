@@ -501,7 +501,6 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 /* A name too long for the chip ends in an ellipsis. */
 .chip > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
-.chip.agent.workflow { border: 1px dashed var(--line-strong); }
 .chip.tag::before { content: "#"; opacity: 0.6; }
 /* Chip in src/ui/chip.tsx sets data-tone and data-size; the class names are
    for markup outside Solid. */
@@ -567,21 +566,38 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* A long project name is cut to the card; the chip's title has it whole. */
 .vcard .vmeta .chip.proj { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .vcard .late, .vcol > h2 .late { color: var(--ink); font-weight: 600; }
+/* views/task_meta_line.tsx: the quiet line under a task's title in note task
+   rows and Lists rows. Each part after the first draws its own "·", so a
+   part a narrow pane hides takes its separator with it. */
+.meta-line { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.meta-line > * { white-space: nowrap; }
+/* Every part starts with its dot, and the line is moved left by one dot's
+   width and cut there, so no wrapped line starts with a dot. */
+.meta-line { margin-left: -18px; clip-path: inset(-4px -4px -4px 18px); }
+.meta-line > *::before { content: "·"; display: inline-block; flex: none; width: 18px; text-align: center; color: var(--ink-3); font-weight: 400; }
+.meta-line .due.late, .meta-line .vday.late { color: var(--ink); font-weight: 600; }
+/* A long project name ends in an ellipsis; the title has it whole. */
+.meta-line .project-link { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.meta-line .project-link > .dot { flex: none; width: 7px; height: 7px; margin-right: 5px; }
+.meta-line .project-link > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.meta-line .meta-source { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .meta-line .meta-source:hover { color: var(--ink); text-decoration: underline; } }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
 .vcard.compact .check-btn { width: 14px; height: 14px; font-size: calc(var(--text-2xs) - 2px); margin-top: 3px; }
 .vcard.compact .vtitle { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .vlist .vgroup { margin-bottom: 20px; display: flex; flex-direction: column; gap: calc(var(--space) - 2px); }
-/* The list reads as rows: a line between tasks, the title on the left and
-   its date and tags in a column on the right, wrapping under it when narrow. */
+/* The list reads as rows: a line between tasks, the title with its details
+   on a quiet line under it. */
 .view-list .vlist .vgroup { gap: 0; }
-/* Off-screen rows skip layout and paint; 38px is one row's usual height. */
-.view-list .vlist .vcard { content-visibility: auto; contain-intrinsic-size: auto 38px; }
-.view-list .vlist .vcard { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 7px 2px; align-items: baseline; }
-.view-list .vlist .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
-.view-list .vlist .vcard .vtitle { flex: 1 1 16em; min-width: 0; }
-.view-list .vlist .vcard .vmeta { margin: 0 0 0 auto; justify-content: flex-end; min-width: 0; }
+/* Off-screen rows skip layout and paint; 52px is a two-line row's usual height. */
+.view-list .vlist .vcard { content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.view-list .vlist .vcard { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 8px 2px; align-items: baseline; }
+/* The dots between parts space them, so no flex gap is added. */
+.view-list .vlist .vcard .vmeta.meta-line { margin-top: 2px; gap: 2px 0; }
 @media (hover: hover) and (pointer: fine) { .view-list .vlist .vcard:hover { border-color: var(--line); background: var(--state-hover); } }
 .view-list .vlist .vmore { align-self: flex-start; margin: -12px 0 20px; }
+/* "Show N more" under a group's rows, in line with the titles. */
+.view-list .vlist .vgroup > .vmore { margin: 6px 0 0 calc(var(--check-size) + var(--space) + 4px); }
 .vlist .vgroup > h2, .vcol > h2 { font-size: var(--text-sm); color: var(--ink-2); font-weight: 500; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
 .vcol > h2 b { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 3px; border-radius: 999px; font-variant-numeric: tabular-nums; }
 .vcol > h2 small { color: var(--ink-3); font-weight: 400; margin-left: 6px; }

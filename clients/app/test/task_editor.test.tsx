@@ -249,6 +249,23 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ reminder_minutes: 15 });
   });
 
+  it("says which workflow or agent made the task, with a link to the workflow", async () => {
+    const tasks = [
+      { id: "t1", title: "Follow up", status: "inbox", position: 1, tags: [], created_by: "Workflow: Chase replies", created_by_kind: "workflow" },
+      // Any token may take a workflow's name; only the kind marks a workflow.
+      { id: "t2", title: "Draft", status: "inbox", position: 2, tags: [], created_by: "Workflow: Chase replies", created_by_kind: "client" }
+    ];
+    const { dialog } = await open({ id: "t1" }, { tasks, workflows: [{ id: "w9", name: "Chase replies" }] });
+    await vi.waitFor(() => expect(q<HTMLAnchorElement>(dialog, ".te-made-by a").getAttribute("href")).toBe("#/workflows?workflow=w9"));
+    expect(q(dialog, ".te-made-by").textContent).toBe("Made by the workflow Chase replies");
+    submit(dialog);
+    await wait(10);
+    const other = await open({ id: "t2" }, { tasks });
+    expect(q(other.dialog, ".te-made-by").textContent).toBe("Made by Workflow: Chase replies");
+    submit(other.dialog);
+    await wait(10);
+  });
+
   it("shows and saves Scheduled on the workspace's clock, not the device's", async () => {
     // +05:45 all year, unlike any zone a test machine is likely set to.
     const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], scheduled_at: "2026-11-20T04:15:00.000Z" }];

@@ -4527,7 +4527,7 @@ describe("note references", () => {
     const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn(), go: vi.fn() } as unknown as Nav;
     const { screen, view, cycle, options, enter, typeAtEnd } = await sourceEditor(store, nav, "n1");
     // The note lists the task that links it.
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".linked-from li")].map((li) => li.textContent)).toEqual(["Call AnnaTask"]));
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".note-links li")].map((li) => li.textContent)).toEqual(["Call Annatask"]));
 
     typeAtEnd("Note:");
     // The note being edited is not offered.

@@ -1,4 +1,4 @@
-import { Show, For } from "solid-js";
+import { Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Task } from "../types";
@@ -6,6 +6,7 @@ import { CheckButton } from "~/ui/check-button";
 import { Button } from "~/ui/button";
 import { isoDate } from "../format";
 import { openBlockers, taskMeta } from "../views/task_meta";
+import { TaskMetaLine, type MetaItem } from "../views/task_meta_line";
 import { attempt, deleteNote, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { TaskChanges } from "./ai_inline";
@@ -40,12 +41,12 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   const done = () => live().status === "done";
   const project = () => store().project(live().project_id);
   const overdue = () => !!props.showDue && !done() && !!live().due_on && live().due_on! < todayDate(store());
-  const meta = () => {
+  const meta = (): MetaItem[] => {
     const t = live();
     const parent = props.showParent && t.parent_id ? store().tasks.get(t.parent_id) : undefined;
     const blockers = openBlockers(t, (id) => store().tasks.get(id)).map((b) => b.title);
     const parts = taskMeta(t, { today: todayDate(store()), project: project() ?? undefined, due: props.showDue, blockers });
-    return parent ? [`in ${parent.title}`, ...parts] : parts;
+    return parent ? [{ kind: "text", text: `in ${parent.title}` }, ...parts] : parts;
   };
   const toggle = (e: MouseEvent) => {
     e.stopPropagation();
@@ -58,20 +59,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
       <CheckButton done={done()} label={live().title} onCheck={toggle} />
       <div class="body">
         <button type="button" class="title open-task">{live().title}</button>
-        <Show when={meta().length}>
-          <div class="meta">
-            <For each={meta()}>{(m, i) => (
-              <>
-                {i() ? " · " : ""}
-                {typeof m === "string" ? m
-                  : m.kind === "tag" ? <span class="tag-link" data-tag={m.tag}>#{m.tag}</span>
-                  : m.kind === "due" ? <span class="due">{m.text}</span>
-                  : m.kind === "project" ? <span class="project-link" data-project={m.project.id}><span class={m.project.color ? `dot c-${m.project.color}` : "dot"} /> {m.project.name}</span>
-                  : m.kind === "planned" ? null : m.text}
-              </>
-            )}</For>
-          </div>
-        </Show>
+        <TaskMetaLine parts={meta()} />
         <DraftNotice store={props.store} id={live().id} />
         <TaskChanges store={props.store} task={live()} />
       </div>

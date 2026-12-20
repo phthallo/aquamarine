@@ -29,7 +29,8 @@ function Screen(props: { children: JSX.Element; class?: string }) {
 const NOTES = new Set(["Priya", "Alex", "Payments runbook", "Thermodynamics", "Lecture 6: The second law", "Carnot cycle", "Lisbon trip", "Lisbon", "Restaurants to try", "Packing list", "Launch deck", "Alfama", "Harbour picture book", "Palette"]);
 
 // A note in the reading view (screens/pages.tsx Reader): its status line,
-// title, body and the notes that link to it. `marks` wraps words of the body
+// title, body and its Links section with the notes that link to it
+// (screens/note_links.tsx). `marks` wraps words of the body
 // in the editor's suggestion underline.
 function Note(props: { title: string; edited: string; body: string; backlinks?: string[]; marks?: string[]; children?: JSX.Element }) {
   const html = () => {
@@ -43,9 +44,17 @@ function Note(props: { title: string; edited: string; body: string; backlinks?: 
       <h1 class="title-heading"><div class="title-input">{props.title}</div></h1>
       <div class="prose" innerHTML={html()} />
       <Show when={props.backlinks?.length}>
-        <section class="backlinks">
-          <h2>Linked from</h2>
-          <For each={props.backlinks}>{(t) => <a href="#">{t}</a>}</For>
+        <section class="note-links">
+          <header>
+            <h2>Links</h2>
+            <Segmented label="Show links as" options={[["list", "List"], ["graph", "Graph"]]} value="list" onChange={() => {}} />
+          </header>
+          <div class="note-links-lists">
+            <div>
+              <h3>Links here</h3>
+              <ul><For each={props.backlinks}>{(t) => <li><a href="#">{t}</a><span class="kind">note</span></li>}</For></ul>
+            </div>
+          </div>
         </section>
       </Show>
       {props.children}
@@ -93,7 +102,7 @@ const EVERYONE: PreviewDay = {
   work_end: "17:00"
 };
 
-// A study day: coursework with due dates, fitted into free time with Do now.
+// A study day: coursework with due dates, fitted into free time.
 const STUDY: PreviewDay = {
   workspace: "Study",
   notes: ["Thermodynamics", "Lecture 7: Entropy", "Reading list"],

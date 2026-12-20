@@ -156,10 +156,10 @@ describe("autoplan preview", () => {
       rows: ["Write the report 10 h"]
     },
     {
-      name: "reasons differ: each row keeps its own",
-      tasks: [{ id: "a", title: "Call the bank", priority: 3 }, { id: "d", title: "Sort the shed", duration_minutes: 470 }, { id: "c", title: "Write the report", duration_minutes: 600 }],
+      name: "reasons differ: each run of rows with one reason says it once",
+      tasks: [{ id: "a", title: "Call the bank", priority: 3 }, { id: "d", title: "Sort the shed", duration_minutes: 470 }, { id: "c", title: "Write the report", duration_minutes: 600 }, { id: "e", title: "Paint the fence", duration_minutes: 540 }],
       headline: null,
-      rows: ["Sort the shed 7 h 50 min, no free gap that long", "Write the report 10 h, longer than work hours"]
+      rows: ["Sort the shed 7 h 50 min, no free gap that long", "Write the report 10 h, longer than work hours", "Paint the fence 9 h"]
     }
   ])("$name", async ({ tasks, headline, note, rows }) => {
     const server = fakeServer({ tasks: tasks.map((t, i) => ({ status: "inbox", position: i, tags: [], ...t })) });
@@ -172,6 +172,42 @@ describe("autoplan preview", () => {
     expect(later.querySelector("p.why")?.textContent ?? null).toBe(note ?? null);
     expect([...later.querySelectorAll("li")].map((li) => li.textContent)).toEqual(rows);
     button(sheet, headline ? "Close" : "Dismiss")!.click();
+    await done;
+  });
+
+  it("folds more than 3 tasks left for later behind a toggle that opens them", async () => {
+    const long = Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, title: `Long ${i}`, status: "inbox", position: i, tags: [], duration_minutes: 600 }));
+    const server = fakeServer({ tasks: long });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const done = autoplanSheet(store, "2026-11-03");
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".autoplan-sheet") ?? Promise.reject(new Error("no sheet")));
+    const toggle = button(sheet, "5 tasks left for later")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(sheet.querySelectorAll(".left-for-later li")).toHaveLength(0);
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(sheet.querySelectorAll(".left-for-later li")).toHaveLength(5);
+    button(sheet, "Close")!.click();
+    await done;
+  });
+
+  it("with nothing placed, offers the next work day by name and lists late tasks without a second note", async () => {
+    const weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday"];
+    const server = fakeServer({ preferences: { work_days: weekdays }, tasks: [{ id: "c", title: "Write the report", status: "inbox", position: 0, tags: [], duration_minutes: 600 }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const real = store.autoplanPreview.bind(store);
+    vi.spyOn(store, "autoplanPreview").mockImplementation(async (...args) => {
+      const plan = await real(...args);
+      return { ...plan, unplaced: plan.unplaced.map((u) => ({ ...u, reason: "due_date" as const })) };
+    });
+    const done = autoplanSheet(store, "2026-11-06");
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".autoplan-sheet") ?? Promise.reject(new Error("no sheet")));
+    expect([...sheet.querySelectorAll("button[data-variant=default]")].map((b) => b.textContent?.trim())).toEqual(["Plan Monday"]);
+    expect(sheet.querySelector(".left-for-later li")!.textContent).toBe("Write the report 10 h");
+    expect(document.getElementById("note")?.textContent ?? "").not.toMatch(/didn't fit/);
+    button(sheet, "Close")!.click();
     await done;
   });
 

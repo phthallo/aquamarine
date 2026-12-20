@@ -1,4 +1,5 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
+import { ChevronRight } from "lucide-solid";
 import type { Store } from "../store";
 import type { AiAction, Autoplan, AutoplanPlacement, AutoplanUnplaced } from "../types";
 import type { Verb } from "../ai_session";
@@ -44,6 +45,17 @@ const nextDay = (date: string) => {
   return d.toISOString().slice(0, 10);
 };
 
+const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+// "Plan tomorrow", or "Plan Monday" when the days between are off, for the
+// button that plans the next work day after `date`.
+function planNextLabel(store: Store, date: string) {
+  const days = store.preferences.work_days;
+  let next = nextDay(date);
+  for (let i = 0; i < 6 && Array.isArray(days) && days.length && !days.includes(DAY_NAMES[new Date(`${next}T12:00:00Z`).getUTCDay()]!); i++) next = nextDay(next);
+  return next === nextDay(date) ? "Plan tomorrow" : `Plan ${weekday(next)}`;
+}
+
 const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
 
 // Why a plan asked for `asked` covers a later day: "Sunday isn't a work
@@ -70,8 +82,9 @@ export function placementEnd(p: AutoplanPlacement) {
 // Asks the server what Autoplan would place in the days from `from` to
 // `to`, of only `taskIds` when given. With `nextWorkDay`, days off are
 // planned as the next work day. Resolves null, after a note, when it
-// failed or there is nothing to show.
-export async function previewPlan(store: Store, from?: string, to?: string, taskIds?: string[], { nextWorkDay = false } = {}): Promise<Autoplan | null> {
+// failed or there is nothing to show. `warnLate: false` leaves out the note
+// about tasks with no room before their due date, for a caller that lists them.
+export async function previewPlan(store: Store, from?: string, to?: string, taskIds?: string[], { nextWorkDay = false, warnLate = true } = {}): Promise<Autoplan | null> {
   let plan: Autoplan;
   try {
     plan = await store.autoplanPreview(from, to, taskIds, { nextWorkDay });
@@ -84,7 +97,7 @@ export async function previewPlan(store: Store, from?: string, to?: string, task
     return null;
   }
   const late = plan.unplaced.filter((u) => u.reason === "due_date").length;
-  if (late) notice({ kind: "warning", text: late === 1 ? "1 task didn't fit before its due date" : `${late} tasks didn't fit before their due date` });
+  if (late && warnLate) notice({ kind: "warning", text: late === 1 ? "1 task didn't fit before its due date" : `${late} tasks didn't fit before their due date` });
   return plan;
 }
 
@@ -103,35 +116,36 @@ export function applyPlan(store: Store, from: string, to: string, kept: Autoplan
   });
 }
 
-// The tasks a plan could not place, each with why unless they all share
-// one reason, which is then said once above them.
+// The tasks a plan could not place. Unless they all share one reason, which
+// is then said once above them, the first row of each run of tasks with the
+// same reason says it.
 export function UnplacedList(props: { unplaced: AutoplanUnplaced[]; id?: string; shared?: boolean }) {
+  const says = (i: number) => !props.shared && props.unplaced[i - 1]?.reason !== props.unplaced[i]!.reason;
   return (
     <ul id={props.id}>
-      <For each={props.unplaced}>{(u) => (
-        <li><span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}{props.shared ? "" : `, ${REASONS[u.reason] || u.reason}`}</span></li>
+      <For each={props.unplaced}>{(u, i) => (
+        <li><span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}{says(i()) ? `, ${REASONS[u.reason] || u.reason}` : ""}</span></li>
       )}</For>
     </ul>
   );
 }
 
-// `said`: the shared reason is already the sheet's headline.
+// The tasks left for later behind a toggle, closed when there are more than
+// SHORT. `said`: the shared reason is already the sheet's headline.
 export function LeftForLater(props: { unplaced: AutoplanUnplaced[]; said?: boolean }) {
   const SHORT = 3;
-  const [all, setAll] = createSignal(false);
-  const shown = () => (all() ? props.unplaced : props.unplaced.slice(0, SHORT));
+  const list = createUniqueId();
+  const [open, setOpen] = createSignal(props.unplaced.length <= SHORT);
   const shared = () => sharedReason(props.unplaced);
+  const n = () => props.unplaced.length;
   return (
-    <Show when={props.unplaced.length}>
+    <Show when={n()}>
       <section class="left-for-later" aria-label="Left for later">
-        <h3>Left for later</h3>
+        <button type="button" class="lfl-toggle" aria-expanded={open()} aria-controls={list} onClick={() => setOpen(!open())}>
+          <ChevronRight size={14} aria-hidden="true" class="chev" />{n()} {n() === 1 ? "task" : "tasks"} left for later
+        </button>
         <Show when={!props.said && shared()}>{(why) => <p class="why">{why()}</p>}</Show>
-        <UnplacedList unplaced={shown()} shared={!!shared()} />
-        <Show when={props.unplaced.length > SHORT}>
-          <button type="button" class="link" aria-expanded={all()} onClick={() => setAll(!all())}>
-            {all() ? "Show fewer" : `${props.unplaced.length - SHORT} more`}
-          </button>
-        </Show>
+        <Show when={open()}><UnplacedList id={list} unplaced={props.unplaced} shared={!!shared()} /></Show>
       </section>
     </Show>
   );
@@ -158,7 +172,7 @@ function placementRow(p: AutoplanPlacement, summary: string): AiAction {
 // `taskIds`, only those tasks. Days off are planned as the next work day.
 export async function autoplanSheet(store: Store, from?: string, to?: string, taskIds?: string[]) {
   const asked = from ?? store.today?.date;
-  const plan = await previewPlan(store, from, to, taskIds, { nextWorkDay: true });
+  const plan = await previewPlan(store, from, to, taskIds, { nextWorkDay: true, warnLate: false });
   if (!plan) return;
   const moved = asked ? movedLine(asked, plan.from) : null;
   const shared = sharedReason(plan.unplaced);
@@ -207,13 +221,14 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
           <Show when={n} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : shared ?? "No task fits the free time."}</p>}>
             <ChangeSet label={`Plan ${n} ${n === 1 ? "task" : "tasks"}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
           </Show>
-          <Show when={!over}><LeftForLater unplaced={plan.unplaced} said={!n} /></Show>
+          <Show when={n}><LeftForLater unplaced={plan.unplaced} /></Show>
           <Show when={!n}>
+            {/* Nothing placed: planning the next work day is the one filled button. */}
             <div class="form-actions">
-              <Show when={plan.past}><Button disabled>{addLabel(0)}</Button></Show>
-              <Show when={over}><Button onClick={planNext}>Plan tomorrow</Button></Show>
+              <Show when={plan.past} fallback={<Button onClick={planNext}>{planNextLabel(store, plan.to)}</Button>}><Button disabled>{addLabel(0)}</Button></Show>
               <Button variant="outline" onClick={() => close()}>{plan.past ? "Cancel" : "Close"}</Button>
             </div>
+            <Show when={!over}><LeftForLater unplaced={plan.unplaced} said /></Show>
           </Show>
         </DialogContent>
       </Dialog>

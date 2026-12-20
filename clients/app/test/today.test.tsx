@@ -258,13 +258,16 @@ describe("today timeline", () => {
 
   // jsdom has no layout, so app.css's compact rules (which rows show) are
   // checked in screenshots; this checks what they rest on.
-  it("in a pane 340px wide or narrower, keeps an unscheduled task with Do now", async () => {
+  // Do now shows only under the pointer (app.css); without one, a finger
+  // held on the row sends the contextmenu that opens its menu (ui/press.ts).
+  it("in a pane 340px wide or narrower, keeps an unscheduled task whose held row offers Do now", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     // After work hours, so the task waits in the free time rather than as Now.
     vi.setSystemTime(new Date(2026, 10, 3, 18, 0));
+    // Called with no entries, as the menu's positioning reads them.
     vi.stubGlobal("ResizeObserver", class {
-      constructor(private cb: () => void) {}
-      observe() { queueMicrotask(() => this.cb()); }
+      constructor(private cb: (entries: unknown[]) => void) {}
+      observe() { queueMicrotask(() => this.cb([])); }
       unobserve() {}
       disconnect() {}
     });
@@ -281,8 +284,11 @@ describe("today timeline", () => {
       await wait();
 
       expect(screen.el.querySelector(".tl-gap-task")?.textContent).toContain("Buy milk");
-      expect(button(screen.el, "Do now")).toBeDefined();
       expect(screen.el.querySelector(".today-tray")).not.toBeNull();
+      screen.el.querySelector(".tl-gap-task .tl-pick")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>(".tl-slots .tl-slot")].find((b) => b.textContent === "Do now") ?? Promise.reject(new Error("no menu")));
+      item.click();
+      await vi.waitFor(() => expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Buy milk"));
       screen.dispose!();
     } finally {
       vi.unstubAllGlobals();

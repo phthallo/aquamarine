@@ -38,8 +38,8 @@ export const HOME_CSS = `
 .is-compact .title-heading { font-size: 22px; }
 .is-compact .doc .prose { font-size: var(--text-base); }
 .is-compact .doc .prose { margin-bottom: 0; }
-.is-compact .doc .backlinks { margin-top: 4px; }
-.is-compact .doc .backlinks a { padding: 1px 0; }
+.is-compact .doc .note-links { margin-top: 12px; }
+.is-compact .doc .note-links ul { gap: 2px; }
 .is-compact .search-copy { padding: 14px 16px; gap: 8px; }
 .is-compact .search-copy header h1 { font-size: 18px; }
 .side-tree-copy { padding: 12px 8px; }

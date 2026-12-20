@@ -87,8 +87,8 @@ import type { Target } from "../ink/cache";
 import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
 import { AGENT_CLAIM, agentMatches, agentTask, askableAgents, askInPlace, assignToAgent, selectedBlocks } from "../agent_tasks";
-import { CORE, CORE_CLAIMS, coreMatches, coreRef, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
-import { LinkedFrom, refParts } from "./record_links_field";
+import { CORE, CORE_CLAIMS, coreMatches, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
+import { NoteLinks } from "./note_links";
 import { fillPill } from "~/ui/record_card";
 import { glideTo } from "~/lib/glide";
 import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
@@ -1032,7 +1032,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={!proposed() && !merging()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
-          <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} openFile={openFile} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
+          <Reader store={props.store} body={body()} onEdit={edit} openLink={openLink} openFile={openFile} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
         }
       >
         <Editor
@@ -1059,11 +1059,15 @@ function PageEditor(props: PageViewProps) {
         </Suspense>
       </Show>
       {uploads()}
-      <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
+      <Show when={page()}>{(p) => (
+        <>
+          <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />
+          <NoteLinks store={props.store} nav={props.nav} pageId={p().id} />
+        </>
+      )}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
         <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
-        <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
       </>
     );
@@ -1399,7 +1403,7 @@ function propDate(value: string) {
   return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
 }
 
-function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
+function Reader(props: { store: Store; body: string; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
   const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
@@ -1459,12 +1463,6 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
           <For each={heads()}>{(h, i) => <a href="#" class={`l${h.level}`} onClick={(e) => { e.preventDefault(); jump(i()); }}>{h.text}</a>}</For>
         </nav>
       </Show>
-      <Show when={props.backlinks.length}>
-        <section class="backlinks">
-          <h2>Linked from</h2>
-          <For each={props.backlinks}>{(p) => <a href={`#/page/${p.id}`}>{noteTitle(p)}</a>}</For>
-        </section>
-      </Show>
     </>
   );
 }
@@ -1499,10 +1497,6 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
           )}</For>
         </div>
       </Show>
-      <LinkedFrom store={props.store} self={coreRef("note", props.pageId)} onOpen={(ref) => {
-        const parts = refParts(ref);
-        if (parts) openRecord(props.store, props.nav, parts[0], parts[1]);
-      }} />
     </section>
   );
 }
@@ -1524,12 +1518,7 @@ function CanvasLinked(props: { store: Store; nav: PageNav; pageId: string; backl
   const body = () => (
     <div class="canvas-linked">
       <LinkedRecords store={props.store} nav={props.nav} pageId={props.pageId} />
-      <Show when={props.backlinks.length}>
-        <section class="backlinks">
-          <h2>Linked from</h2>
-          <For each={props.backlinks}>{(p) => <a href={`#/page/${p.id}`} onClick={() => setOpen(false)}>{noteTitle(p)}</a>}</For>
-        </section>
-      </Show>
+      <NoteLinks store={props.store} nav={props.nav} pageId={props.pageId} onOpen={() => setOpen(false)} />
     </div>
   );
   const badge = () => (

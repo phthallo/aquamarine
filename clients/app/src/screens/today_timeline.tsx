@@ -266,6 +266,8 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // Session only: a task picked from the free time, and whether the rows
   // before Now are open.
   const [picked, setPicked] = createSignal<string | null>(null);
+  // The free-time row whose menu is open: a right click, or a finger held on it.
+  const [gapMenu, setGapMenu] = createSignal<GapMenuAt | null>(null);
   const [earlierOpen, setEarlierOpen] = createSignal(false);
   // After Done the next task takes the Now card under the pointer; its Done
   // waits until the pointer leaves the timeline or SETTLE_MS pass.
@@ -456,7 +458,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                 <div class="tl-gap">
                   <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
-                    <div class="tl-gap-task" data-task-id={t.id}>
+                    <div class="tl-gap-task" data-task-id={t.id} onContextMenu={(e) => { e.preventDefault(); setGapMenu({ id: t.id, row: e.currentTarget }); }}>
                       <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
                         <span>{t.title}</span><small>{lengthAndBlockers(store(), t, minutesOf(t, store()))}</small>
                       </button>
@@ -469,6 +471,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           </Switch>
         )}</For>
       </ol>
+      <GapMenu at={gapMenu()} close={() => setGapMenu(null)} doNow={setPicked} />
       <Show when={left().length || day().routines?.length}>
         <div class="tl-extras">
           <Show when={left().length}>
@@ -577,6 +580,26 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
 function eventLength(e: CalendarEvent) {
   const minutes = e.starts_at && e.ends_at ? Math.round((Date.parse(e.ends_at) - Date.parse(e.starts_at)) / 60_000) : 0;
   return minutes > 0 ? fmtMinutes(minutes) : null;
+}
+
+// A free-time row's Do now shows only under the pointer or focus
+// (app.css), so a finger held on the row, or a right click, opens a menu
+// with it, under the row.
+interface GapMenuAt { id: string; row: HTMLElement }
+
+function GapMenu(props: { at: GapMenuAt | null; close: () => void; doNow: (id: string) => void }) {
+  // The timeline redraws its rows when the day changes, so the row is found
+  // again by its task id; the one pressed may have left the page.
+  const row = (at: GapMenuAt) => (at.row.isConnected ? at.row : at.row.ownerDocument.querySelector<HTMLElement>(`.tl-gap-task[data-task-id="${CSS.escape(at.id)}"]`) ?? at.row);
+  return (
+    <Show when={props.at}>{(at) => (
+      <Popover open onOpenChange={(open) => { if (!open) props.close(); }} anchorRef={() => row(at())} placement="bottom-start">
+        <PopoverContent class="tl-slots w-60 p-1.5" arrowKeys>
+          <button type="button" class="tl-slot" onClick={() => { const id = at().id; props.close(); props.doNow(id); }}>Do now</button>
+        </PopoverContent>
+      </Popover>
+    )}</Show>
+  );
 }
 
 // A task with no time, with a menu that puts it on the timeline: a free

@@ -764,6 +764,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           <Show when={id}>
             <LinkedFrom store={props.store} self={coreRef("task", id!)} onOpen={openRef} />
           </Show>
+          <Show when={existing?.created_by}>{(by) => <MadeBy store={props.store} by={by()} workflow={existing!.created_by_kind === "workflow"} />}</Show>
         </div>
       </div>
       <div class="te-actions">
@@ -787,6 +788,25 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         <Button type="submit">Save</Button>
       </div>
     </form>
+  );
+}
+
+// Who made the task, when an agent or a workflow did. A workflow's task is
+// named "Workflow: <name>" by the server, and only its kind marks it as one,
+// since any token may take that name. The name links to the workflow once
+// the list says which one it is.
+function MadeBy(props: { store: Store; by: string; workflow: boolean }) {
+  const name = () => (props.workflow ? props.by.replace(/^Workflow: /, "") : props.by);
+  const [id, setId] = createSignal<string | null>(null);
+  if (props.workflow) {
+    props.store.api.workflows().then((all) => setId(all.find((w) => w.name === name())?.id ?? null), () => {});
+  }
+  return (
+    <p class="muted te-made-by">
+      <Show when={props.workflow} fallback={<>Made by {name()}</>}>
+        Made by the workflow <a href={id() ? `#/workflows?workflow=${encodeURIComponent(id()!)}` : "#/workflows"}>{name()}</a>
+      </Show>
+    </p>
   );
 }
 

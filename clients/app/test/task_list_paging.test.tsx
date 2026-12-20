@@ -12,6 +12,9 @@ const done = (n: number): Task => ({
   completed_at: `2026-10-${String(31 - n).padStart(2, "0")}T10:00:00Z`
 });
 
+// Overdue never folds to its first rows, so its paging shows alone.
+const OVERDUE = "2026-11-01";
+
 describe("list view paging", () => {
   it("shows the newest twenty finished tasks and pages back through older ones", async () => {
     const tasks = Array.from({ length: 25 }, (_, i) => done(i));
@@ -28,7 +31,7 @@ describe("list view paging", () => {
   });
 
   it("renders a long group 200 rows at a time and keeps its full count", () => {
-    const open = Array.from({ length: 450 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [] }));
+    const open = Array.from({ length: 450 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [], due_on: OVERDUE }));
     const el = render(() => <TaskView view="list" tasks={open} today="2026-11-03" />).container;
     const rows = () => el.querySelectorAll(".vcard").length;
     const more = () => [...el.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Show ") && b.textContent.endsWith(" more"));
@@ -55,7 +58,7 @@ describe("list view paging", () => {
       disconnect() {}
     });
     try {
-      const [open, setOpen] = createSignal(Array.from({ length: 450 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [] })));
+      const [open, setOpen] = createSignal(Array.from({ length: 450 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [], due_on: OVERDUE })));
       const tick = (t: Task) => setOpen((all) => all.map((x) => (x.id === t.id ? { ...x, status: "done", completed_at: "2026-11-03T10:00:00Z" } : x)));
       const el = render(() => <TaskView view="list" tasks={open()} today="2026-11-03" onToggle={tick} />).container;
       const rows = () => el.querySelectorAll(".vcard:not(.done)").length;
@@ -80,7 +83,7 @@ describe("list view paging", () => {
       disconnect() {}
     });
     try {
-      const open = Array.from({ length: 250 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [] }));
+      const open = Array.from({ length: 250 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [], due_on: OVERDUE }));
       const el = render(() => <TaskView view="list" tasks={open} today="2026-11-03" />).container;
       expect(el.querySelectorAll(".vcard").length).toBe(200);
       fire();

@@ -46,9 +46,9 @@ function describe(node: GraphNode) {
 // Opens what a node stands for, as the Links list did: a note, a new note
 // for a missing one, or the task, event or record.
 // A note screen's nav has no tabs; a new-tab click opens the note there.
-type GraphNav = Pick<Nav, "page" | "newPage" | "go"> & Partial<Pick<Nav, "openTab">>;
+export type GraphNav = Pick<Nav, "page" | "newPage" | "go"> & Partial<Pick<Nav, "openTab">>;
 
-function openNode(store: Store, nav: GraphNav, node: GraphNode, newTab: boolean) {
+export function openNode(store: Store, nav: GraphNav, node: GraphNode, newTab: boolean) {
   if (node.kind === "note") return newTab && nav.openTab ? nav.openTab(`page/${node.id}`) : nav.page(node.id);
   if (node.kind === "missing") return nav.newPage(node.label);
   const slash = node.id.indexOf("/");

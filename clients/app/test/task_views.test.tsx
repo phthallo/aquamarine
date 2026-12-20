@@ -87,8 +87,10 @@ describe("moves", () => {
     expect(taskDay(t, "Asia/Tokyo")).toBe("2026-11-04");
     const moved = moveToDay(t, "2026-11-10", "Asia/Tokyo");
     expect(moved.scheduled_at).toBe("2026-11-09T23:30:00.000Z");
+    // Under the Tomorrow heading a card keeps only its time.
     const node = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Asia/Tokyo" });
-    expect(q(node, ".vmeta span").textContent).toBe("Tomorrow 08:30");
+    expect(q(node, ".vgroup h2").firstChild!.textContent).toBe("Tomorrow");
+    expect(q(node, ".vmeta span").textContent).toBe("08:30");
     // Under the Today heading a card keeps only its time.
     const today = renderTaskView("list", [t], { today: "2026-11-04", timezone: "Asia/Tokyo" });
     expect(q(today, ".vmeta span").textContent).toBe("08:30");
@@ -251,6 +253,48 @@ describe("ticking a card on the board", () => {
   });
 });
 
+describe("list groups", () => {
+  // One task due on each of the nine days after `from`.
+  const nineDays = (from: string) => Array.from({ length: 9 }, (_, i) => {
+    const d = new Date(`${from}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + i + 1);
+    return task({ id: `d${i}`, title: `Day ${i + 1}`, due_on: d.toISOString().slice(0, 10) });
+  });
+  const groups = (node: HTMLElement) => [...node.querySelectorAll(".vgroup > h2")].map((h) => `${h.firstChild!.textContent} ${h.querySelector(".count")!.textContent}`);
+
+  // On the week's last two days nothing is left of it after tomorrow, so
+  // next week takes the place of the rest of this week.
+  it.each([
+    ["Tuesday", "2026-11-03", "monday", ["Tomorrow 1", "Rest of this week 4", "Later 4"]],
+    ["Saturday", "2026-11-07", "monday", ["Tomorrow 1", "Next week 7", "Later 1"]],
+    ["Sunday", "2026-11-08", "monday", ["Tomorrow 1", "Next week 6", "Later 2"]],
+    ["Friday", "2026-11-06", "sunday", ["Tomorrow 1", "Next week 7", "Later 1"]],
+    ["Saturday", "2026-11-07", "sunday", ["Tomorrow 1", "Next week 6", "Later 2"]]
+  ])("groups the days after a %s (%s, weeks from %s)", (_, day, weekStart, expected) => {
+    expect(groups(renderTaskView("list", nineDays(day), { today: day, weekStart }))).toEqual(expected);
+  });
+
+  it("starts a task added in a group on that group's first day", () => {
+    const added: Partial<Task>[] = [];
+    const node = renderTaskView("list", nineDays("2026-11-08"), { today: "2026-11-08", onAdd: (p) => added.push(p) });
+    node.querySelectorAll<HTMLElement>(".vadd").forEach((b) => b.click());
+    expect(added).toEqual([{ due_on: "2026-11-09" }, { due_on: "2026-11-10" }, { due_on: "2026-11-16" }]);
+  });
+
+  it("shows five rows of a group after Today until Show more opens it, then focuses the first row it showed", async () => {
+    const many = (day: string, n: number, name: string) => Array.from({ length: n }, (_, i) => task({ id: `${name}${i}`, title: `${name} ${i}`, due_on: day, position: i }));
+    const node = renderTaskView("list", [...many("2026-11-01", 7, "late"), ...many("2026-11-04", 8, "soon")], { today });
+    const rows = (n: number) => node.querySelectorAll(".vgroup")[n].querySelectorAll(".vcard").length;
+    expect([rows(0), rows(1)]).toEqual([7, 5]);
+    const more = q(node.querySelectorAll(".vgroup")[1], ".vmore");
+    expect(more.textContent).toBe("Show 3 more");
+    more.click();
+    expect(rows(1)).toBe(8);
+    await Promise.resolve();
+    expect(document.activeElement?.textContent).toContain("soon 5");
+  });
+});
+
 describe("rendering", () => {
   it("renders every view with every root task and no subtasks", () => {
     for (const view of VIEW_IDS) {
@@ -309,18 +353,34 @@ describe("rendering", () => {
       task({ id: "n", title: "Page only", page_id: "day" })
     ];
     const node = renderTaskView("list", linked, { today, pageTitle: (id) => titles[id], onOpen: (t) => opened.push(t.id), onSource: (t) => sourced.push(t.id) });
-    const chips = [...node.querySelectorAll<HTMLElement>(".vcard")].map((card) => card.querySelector(".chip.src")?.textContent ?? null);
-    expect(chips).toEqual(["Journal · Yesterday", "Journal", null]);
-    q(node, ".chip.src").click();
+    const chips = [...node.querySelectorAll<HTMLElement>(".vcard")].map((card) => card.querySelector(".meta-source")?.textContent ?? null);
+    expect(chips).toEqual(["From journal Yesterday", "From journal", null]);
+    q(node, ".meta-source").click();
     expect(sourced).toEqual(["j"]);
     expect(opened).toEqual([]);
-    expect(renderTaskView("list", linked, { today }).querySelector(".chip.src")).toBeNull();
+    expect(renderTaskView("list", linked, { today }).querySelector(".meta-source")).toBeNull();
   });
 
-  it("names the agent that made a task", () => {
-    const made = [task({ id: "a", title: "From an agent", created_by: "Claude Code" }), task({ id: "b", title: "Mine" })];
-    const node = renderTaskView("kanban", made, { today });
-    expect([...node.querySelectorAll(".vcard")].map((card) => card.querySelector(".chip.agent")?.textContent ?? null)).toEqual(["Claude Code", null]);
+  it("puts a List row's details on one line under its title, with the first tag only, and keeps chips on cards", () => {
+    const busy = task({ id: "a", title: "Book the hall", due_on: "2026-11-05", duration_minutes: 30, project_id: "p1", tags: ["venue", "money"] });
+    const row = q(renderTaskView("list", [busy], { today, projects }), ".vcard");
+    expect([...row.querySelectorAll(".vbody > .meta-line > *")].map((part) => part.textContent)).toEqual(["due Thu 5", "30 min", "Work", "#venue"]);
+    const card = q(renderTaskView("kanban", [busy], { today, projects }), ".vcard");
+    expect([...card.querySelectorAll(".vmeta .chip")].map((chip) => chip.textContent)).toEqual(["Work", "venue", "money"]);
+  });
+
+  // Who made a task shows in the task (task_editor.test.tsx), not on its row.
+  it("leaves out who made a task", () => {
+    const made = [task({ id: "a", title: "Follow up", created_by: "Workflow: Chase replies", created_by_kind: "workflow" })];
+    for (const view of ["list", "kanban"]) expect(renderTaskView(view, made, { today }).textContent, view).not.toContain("Chase replies");
+  });
+
+  it("leaves the project out of rows when the view is filtered to it", () => {
+    const two = [...projects, { id: "p2", name: "Home", color: "green" }];
+    const rows = [task({ id: "a", title: "Work task", project_id: "p1" }), task({ id: "b", title: "Home task", project_id: "p2" })];
+    const names = (node: HTMLElement) => [...node.querySelectorAll(".vcard")].map((card) => card.querySelector("[data-project]")?.textContent ?? null);
+    expect(names(renderTaskView("list", rows, { today, projects: two }))).toEqual(["Work", "Home"]);
+    expect(names(renderTaskView("list", rows, { today, projects: two, project: "p1" }))).toEqual([null, "Home"]);
   });
 
   it("shows how many subtasks are done on a task that has them", () => {
