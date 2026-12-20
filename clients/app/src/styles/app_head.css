@@ -1,14 +1,14 @@
 /* The desktop's header row (shell.tsx): the logo and path on the left, the
-   search field centred over the content column. With rounded panels it sits
-   on the window's frame, where only --ink and --ink-2 keep AA contrast. */
+   search field centred in the window. With rounded panels it sits on the
+   window's frame, where only --ink and --ink-2 keep AA contrast. */
 .app > .app-head {
   --field: clamp(240px, 30vw, 380px);
   grid-row: 1;
   grid-column: 1 / -1;
   display: grid;
-  /* The field's centre is the content column's: the sidebar plus half of
-     what is left of the window, the header's 26px of padding counted back in. */
-  grid-template-columns: auto minmax(0, calc(var(--sidebar) + (100% + 26px - var(--sidebar)) / 2 - var(--field) / 2 - 16px - 26px)) var(--field) minmax(0, 1fr);
+  /* Half the window less half the field, minus the 16px left padding and the
+     26px logo column; 100% is the window less the header's 26px of padding. */
+  grid-template-columns: auto minmax(0, calc((100% + 26px) / 2 - var(--field) / 2 - 16px - 26px)) var(--field) minmax(0, 1fr);
   align-items: center;
   box-sizing: border-box;
   height: var(--head);
