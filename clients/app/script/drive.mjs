@@ -58,7 +58,13 @@
 //   press <key>             press a key, e.g. Enter, Control+k
 //   select <text>           select the paragraph that shows this text, as a
 //                           triple click does
-//   type <text>             type at the focus, key by key; \n is Enter
+//   hover <text>            move the pointer to the middle of the first
+//                           place this exact text shows; with a part in
+//                           [brackets], to the middle of that part; with a
+//                           leading =, a text node holding only the rest
+//   eval <js>               run this expression in the page and print what it
+//                           gives, awaited, as JSON
+//   type <text>            type at the focus, key by key; \n is Enter
 //   wait <ms>
 //   resize <w>x<h>          change the window size, as when a tablet is turned
 //   framefit                fail if an extension view or card frame on the page
@@ -776,6 +782,28 @@ async function drive(args, loop = null) {
     fill: async (label, text) => ui().getByLabel(label, { exact: true }).or(ui().getByPlaceholder(label, { exact: true })).first().fill(text, { timeout: 5000 }),
     press: async (key) => page.keyboard.press(key),
     select: async (text) => ui().getByText(text).first().click({ clickCount: 3, timeout: 5000 }),
+    eval: async (js) => console.log(`eval: ${JSON.stringify(await ui().locator("body").evaluate((_, code) => (0, eval)(code), js))}`),
+    hover: async (text) => {
+      const whole = text.startsWith("=");
+      const part = /^(.*)\[(.+)\](.*)$/.exec(text);
+      const at = await ui().locator("body").evaluate((body, [wanted, skip, length, exact]) => {
+        // The page's own text before the sidebar's, which often repeats it.
+        const main = body.querySelector(".content");
+        const nodes = (root) => { const out = []; const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) out.push(n); return out; };
+        for (const n of [...(main ? nodes(main) : []), ...nodes(body)]) {
+          const i = exact ? (n.nodeValue === wanted ? 0 : -1) : (n.nodeValue || "").indexOf(wanted);
+          if (i < 0 || n.parentElement?.closest("[data-ai-ui], script, style")) continue;
+          const range = document.createRange();
+          range.setStart(n, i + skip);
+          range.setEnd(n, i + skip + length);
+          const r = range.getClientRects()[0];
+          if (r && r.width) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        return null;
+      }, whole ? [text.slice(1), 0, text.length - 1, true] : part ? [part[1] + part[2] + part[3], part[1].length, part[2].length, false] : [text, 0, text.length, false]);
+      if (at) await page.mouse.move(at.x, at.y);
+      else await ui().getByText(text).first().hover({ timeout: 5000 });
+    },
     type: async (text) => page.keyboard.type(text.replaceAll("\\n", "\n"), { delay: 5 }),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
     resize: async (size) => {
