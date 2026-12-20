@@ -133,11 +133,19 @@ describe("Needs you", () => {
     const { server, store, el, nav } = await open([], { needs: [paused], workflows: [workflow] });
     const line = () => [...el.querySelectorAll<HTMLElement>(".needs-status .needs-status-line")].find((l) => l.textContent!.includes("Morning summary"));
     await vi.waitFor(() => expect(line()).toBeDefined());
-    expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs");
-    expect(line()!.querySelector("[title]")!.getAttribute("title")).toBe("The model could not be reached.");
+    expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs Why?");
+    // The error is text "Why?" opens, not a tooltip touch and keys can't reach.
+    expect(line()!.querySelector("[title]")).toBeNull();
+    const why = buttonIn(line()!, "Why?");
+    expect(why.getAttribute("aria-expanded")).toBe("false");
+    why.click();
+    await vi.waitFor(() => expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs Why? The model could not be reached."));
+    expect(document.getElementById(why.getAttribute("aria-controls")!)!.textContent).toBe("The model could not be reached.");
+    why.click();
+    await vi.waitFor(() => expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs Why?"));
     // Status is no decision: no card, and no filled or outline button.
     expect(line()!.closest("[data-need]")).toBeNull();
-    expect([...line()!.querySelectorAll("button")].map((b) => b.dataset.variant)).toEqual(["link", "link"]);
+    expect([...line()!.querySelectorAll("button")].map((b) => b.dataset.variant)).toEqual(["link", "link", "link"]);
     const count = needsCount(store);
 
     buttonIn(line()!, "Runs").click();
@@ -158,12 +166,14 @@ describe("Needs you", () => {
     const { store, el, nav } = await open([{ ...task("f1", "Merge the venue notes", "rf"), agent: finder }], { needs });
     const head = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Merge finder'] .needs-agent-head");
     await vi.waitFor(() => expect(head()).not.toBeNull());
-    expect(text(head()!.querySelector(".needs-agent-status"))).toBe("Stopped at the AI limit Limits");
+    expect(text(head()!.querySelector(".needs-agent-status"))).toBe("Stopped at the AI limit Limits Why?");
+    buttonIn(head()!, "Why?").click();
+    await vi.waitFor(() => expect(text(head()!.querySelector(".needs-agent-status"))).toBe(`Stopped at the AI limit Limits Why? ${error}`));
     buttonIn(head()!, "Limits").click();
     expect(nav.go).toHaveBeenCalledWith("settings/ai");
     // Deadline watcher has nothing to decide: one line after the decisions.
     const status = el.querySelector<HTMLElement>(".needs-status")!;
-    expect(text(status.querySelector(".needs-status-line"))).toBe("Deadline watcher Paused after 3 failed runs Resume Runs");
+    expect(text(status.querySelector(".needs-status-line"))).toBe("Deadline watcher Paused after 3 failed runs Resume Runs Why?");
     expect(buttonIn(status, "Resume").getAttribute("aria-label")).toBe("Resume Deadline watcher");
     expect(el.querySelector("section.needs-group[aria-label='Deadline watcher']")).toBeNull();
     // The two sets `open` makes, the agent's set, the capped and the paused workflow.

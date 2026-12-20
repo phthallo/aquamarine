@@ -389,9 +389,12 @@ function GroupStatus(props: { store: Store; nav: Nav; group: AgentGroup; showHel
 
 // A workflow paused after 3 failed runs (Resume turns it back on), or one
 // the member's monthly token or daily run limit stopped, which goes once
-// one of its runs goes ahead. Its error is the link's title.
+// one of its runs goes ahead. "Why?" shows its last error on a line of
+// its own, which touch and keyboard reach where a tooltip doesn't.
 function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflow; capped: boolean; agent?: string }) {
   const [busy, setBusy] = createSignal(false);
+  const [why, setWhy] = createSignal(false);
+  const errorId = createUniqueId();
   const whose = () => props.agent || props.workflow.workflow_name;
   const resume = async () => {
     setBusy(true);
@@ -400,18 +403,26 @@ function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflo
     } finally { setBusy(false); }
   };
   const runs = () => props.nav.go(`workflows?workflow=${props.workflow.id}`);
-  return (
-    <Show when={props.capped} fallback={
-      <span title={props.workflow.error ?? undefined}>Paused after 3 failed runs{" "}
-        <Button variant="link" size="sm" tone="quiet" disabled={busy()} aria-label={`Resume ${whose()}`} onClick={resume}>Resume</Button>{" "}
-        <Button variant="link" size="sm" tone="quiet" aria-label={`Runs of ${whose()}`} onClick={runs}>Runs</Button>
-      </span>
-    }>
-      <span title={props.workflow.error ?? undefined}>Stopped at the AI limit{" "}
-        <Button variant="link" size="sm" tone="quiet" aria-label={`Limits for ${whose()}`} onClick={() => props.nav.go("settings/ai")}>Limits</Button>
-      </span>
+  const whyLink = () => (
+    <Show when={props.workflow.error}>{" "}
+      <Button variant="link" size="sm" tone="quiet" aria-expanded={why()} aria-controls={why() ? errorId : undefined} aria-label={`Why ${whose()} stopped`} onClick={() => setWhy(!why())}>Why?</Button>
     </Show>
   );
+  return <>
+    <Show when={props.capped} fallback={
+      <span>Paused after 3 failed runs{" "}
+        <Button variant="link" size="sm" tone="quiet" disabled={busy()} aria-label={`Resume ${whose()}`} onClick={resume}>Resume</Button>{" "}
+        <Button variant="link" size="sm" tone="quiet" aria-label={`Runs of ${whose()}`} onClick={runs}>Runs</Button>
+        {whyLink()}
+      </span>
+    }>
+      <span>Stopped at the AI limit{" "}
+        <Button variant="link" size="sm" tone="quiet" aria-label={`Limits for ${whose()}`} onClick={() => props.nav.go("settings/ai")}>Limits</Button>
+        {whyLink()}
+      </span>
+    </Show>
+    <Show when={why() && props.workflow.error}>{(error) => <span class="needs-status-error" id={errorId}>{error()}</span>}</Show>
+  </>;
 }
 
 function Stuck(props: { store: Store; nav: Nav; item: Parameters<typeof StuckCard>[0]["item"] }) {

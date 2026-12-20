@@ -45,7 +45,9 @@
 .needs-agent-summary { flex: 1; min-width: 0; font-size: var(--text-base); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .needs-agent-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .needs-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--hue-violet); }
-.needs-agent-status { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; font-size: var(--text-xs); color: var(--ink-3); }
+/* Its parts wrap in the line it sits in, so an opened error takes a line
+   of its own under the name and the rest stays in place. */
+.needs-agent-status { display: contents; font-size: var(--text-xs); color: var(--ink-3); }
 /* A set the Reviewer held back, opened from the status line. */
 .needs-held { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); }
 .needs-held-title { margin: 0; font-size: var(--text-base); color: var(--ink-2); overflow-wrap: anywhere; }
@@ -54,6 +56,8 @@
 .needs-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; margin: 0; min-height: var(--btn-h-sm); }
 .needs-status-name { flex: 1 1 12rem; display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; color: var(--ink); }
 .needs-status-line > span:not(.needs-status-name) { font-size: var(--text-xs); color: var(--ink-3); }
+/* A paused or capped workflow's last error, opened by its "Why?". */
+.needs-status-error { order: 1; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 .needs-status .needs-done { padding-inline: 0; }
 .needs-status-agent { display: flex; flex-direction: column; gap: 8px; }
 /* Quiet links get a 44px hit area on touch without moving the text. */
