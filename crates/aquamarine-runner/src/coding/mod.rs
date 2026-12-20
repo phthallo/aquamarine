@@ -707,7 +707,7 @@ mod tests {
     /// and answer its error instead.
     #[tokio::test]
     async fn the_status_tool_refuses_other_repositories_before_asking_github() {
-        let client = Client::new();
+        let client = crate::api::client();
         let hub = GitHub {
             client: &client,
             token: "t",
