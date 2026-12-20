@@ -1850,7 +1850,7 @@ describe("settings sections", () => {
     await vi.waitFor(() => expect(document.querySelector(".imp-sheet")).toBeNull());
     const sent = server.state.requests.find((r) => r.path === "/pages/batch")!.body as { pages: { id: string; title: string; body: string }[] };
     expect(sent.pages.map((p) => [p.title, p.body])).toEqual([["Ideas", "new"]]);
-    expect(document.getElementById("note")?.textContent).toContain("Added 1 note");
+    expect(document.getElementById("note")?.textContent).toContain("Added a note");
 
     [...document.getElementById("note")!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click();
     await vi.waitFor(() => expect(server.state.requests.some((r) => r.path === `/pages/${sent.pages[0].id}/archive`)).toBe(true));
