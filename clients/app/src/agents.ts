@@ -47,6 +47,9 @@ export const LOW_KEPT = 50;
 const LOW_KEPT_MIN_DECIDED = 4;
 // More agents than this are grouped by kind.
 export const GROUP_OVER = 8;
+// `MAX_AGENTS` in members.rs. The server counts the whole workspace, and
+// `GET /agents` lists only the member's own, so this can be reached late.
+export const AGENT_LIMIT = 10;
 
 export async function fetchAgents(api: Api): Promise<Agent[]> {
   const all: Agent[] = [];

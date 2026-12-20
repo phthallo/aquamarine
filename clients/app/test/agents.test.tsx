@@ -68,11 +68,24 @@ describe("Agents", () => {
     expect(server.state.requests.filter((r: { path: string; body?: { tier?: string } }) => r.path === "/agents/agent-2/tiers").map((r: { body?: { tier?: string } }) => r.body?.tier)).toEqual(["ask"]);
   });
 
+  it("at the agent limit, keeps the packs listed but disables Add and says why", async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => agent({ id: `g${i}`, name: `Agent ${i}` }));
+    const { rows, el, server } = await open(ten);
+    await vi.waitFor(() => expect(rows()).toHaveLength(10));
+    const adds = [...el.querySelectorAll<HTMLButtonElement>(".agents-pack button")];
+    expect(adds).toHaveLength(index.length);
+    expect(adds.every((b) => b.disabled && b.getAttribute("aria-describedby") === "agents-full")).toBe(true);
+    expect(el.querySelector("#agents-full")!.textContent).toBe("10 agents is the most a workspace can have. Remove one to add another.");
+    adds[0].click();
+    expect(server.state.requests.some((r: { path: string }) => r.path === "/settings/agents")).toBe(false);
+  });
+
   it("with no agents, lists the packs to add and no empty state pointing elsewhere", async () => {
     const { el } = await open([]);
     await vi.waitFor(() => expect(el.querySelectorAll(".agents-pack")).toHaveLength(index.length));
     expect(el.textContent).not.toContain("No agents yet");
     expect(el.textContent).not.toContain("Workspace settings");
+    expect(el.querySelector("#agents-full")).toBeNull();
   });
 
   it("opens an agent in a sheet that stays open while the budget changes", async () => {

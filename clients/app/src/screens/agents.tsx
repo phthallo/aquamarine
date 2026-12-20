@@ -8,7 +8,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { attempt, notice, undoNote } from "../notify";
 import { installPack, PACKS, type AgentPack } from "../agent_packs";
-import { costText, fetchAgents, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
+import { AGENT_LIMIT, costText, fetchAgents, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { Segmented } from "~/ui/segmented";
@@ -62,6 +62,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
 
   // Standing agents not added yet, each added on its pack's tier.
   const uninstalled = () => PACKS.filter((p) => !agents()?.some((a) => a.slug === p.slug));
+  const full = () => (agents()?.length ?? 0) >= AGENT_LIMIT;
   const install = async (pack: AgentPack) => {
     setBusy(pack.slug);
     try {
@@ -125,6 +126,9 @@ export function Agents(props: { store: Store; nav: Nav }) {
       <Show when={agents() && uninstalled().length}>
         <section class="agents-group agents-packs" aria-labelledby="agents-packs-title">
           <h2 id="agents-packs-title">Add an agent</h2>
+          <Show when={full()}>
+            <p id="agents-full" class="hint agents-full">{AGENT_LIMIT} agents is the most a workspace can have. Remove one to add another.</p>
+          </Show>
           <ul class="agents-list">
             <For each={uninstalled()}>{(pack) => (
               <li class="agents-pack">
@@ -132,8 +136,8 @@ export function Agents(props: { store: Store; nav: Nav }) {
                   <span class="agents-pack-name">{pack.name}</span>
                   <span class="agents-watch" title={pack.description}>{pack.description}</span>
                 </div>
-                <Button variant="outline" size="sm" disabled={busy() !== null} onClick={() => void install(pack)}
-                  aria-label={`Add ${pack.name}`}>Add</Button>
+                <Button variant="outline" size="sm" disabled={busy() !== null || full()} onClick={() => void install(pack)}
+                  aria-label={`Add ${pack.name}`} aria-describedby={full() ? "agents-full" : undefined}>Add</Button>
               </li>
             )}</For>
           </ul>
