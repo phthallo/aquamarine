@@ -1758,6 +1758,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .page.lists-page .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .page.lists-page .vcard .vmeta { flex: none; margin-top: 0; }
   .page.lists-page .vcard .vbody > .vmeta > :not(.vday), .page.lists-page .vcard .vbody > .vextra { display: none; }
+  /* The Undo in .vextra is hidden, so the row needs no room for it. */
+  .page.lists-page .view-list .vlist .vcard:has(.ai-change.applied) { padding-right: 2px; }
   .page.lists-page .vcard .vbody > .draft-error { flex-basis: 100%; }
   .page.lists-page .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
   /* One line: the header's New task is the action. */
@@ -2643,8 +2645,10 @@ span.ai-due { cursor: default; line-height: 22px; }
 @media (prefers-reduced-motion: reduce) { .ai-flash { animation: none; outline: 2px solid var(--accent); } }
 [data-motion="off"] .ai-flash { animation: none; outline: 2px solid var(--accent); }
 .ai-change { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; padding: 2px 0; font-size: var(--text-xs); color: var(--ink-2); min-width: 0; }
-/* Undo sits over the row's right end, so an accepted row keeps its height. */
+/* Undo sits over the row's right end, so an accepted row keeps its height.
+   A list row keeps that end free, so Undo never covers its chips. */
 :is(.task:has(> .body > .ai-change.applied), .vcard:has(.ai-change.applied)) { position: relative; }
+:is(.task:has(> .body > .ai-change.applied), .view-list .vlist .vcard:has(.ai-change.applied)) { padding-right: 72px; }
 .ai-change.applied { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0; margin: 0; visibility: hidden; }
 :is(.task, .vcard):is(:hover, :focus-within) .ai-change.applied { visibility: visible; }
 .ai-field { min-width: 0; overflow-wrap: anywhere; }
