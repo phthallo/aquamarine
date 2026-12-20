@@ -522,7 +522,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       <div class="ai-card-body">
         <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} narrow />
       </div>
-      <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
+      <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
         onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Crosshair size={14} /></button>
     </section>
