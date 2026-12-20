@@ -55,7 +55,7 @@ const buttonVariants = cva(
   }
 )
 
-type LinkTone = "accent" | "quiet" | "danger"
+type LinkTone = "accent" | "quiet" | "danger" | "warn"
 
 type ButtonProps<T extends ValidComponent = "button"> = ButtonPrimitive.ButtonRootProps<T> &
   VariantProps<typeof buttonVariants> & {

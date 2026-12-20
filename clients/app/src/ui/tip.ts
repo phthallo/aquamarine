@@ -1,0 +1,94 @@
+import { createEffect, onCleanup } from "solid-js"
+import type { Placement } from "@floating-ui/dom"
+
+import { anchor } from "./anchored"
+
+// How long a mouse rests on the control before the tooltip shows.
+const DELAY = 300
+// How long the tooltip stays after the mouse leaves, so it can cross the gap
+// onto the tooltip (WCAG 1.4.13).
+const LINGER = 150
+
+let shown: { el: HTMLElement; node: HTMLElement; stop: () => void } | null = null
+
+function hide(el?: HTMLElement) {
+  if (!shown || (el && shown.el !== el)) return
+  shown.stop()
+  shown.node.remove()
+  shown = null
+}
+
+function focusVisible(el: HTMLElement) {
+  try {
+    return el.matches(":focus-visible")
+  } catch {
+    return true
+  }
+}
+
+// A tooltip for a control that shows less than it means, such as a dot in
+// place of a count. It shows on hover with a mouse or pen and on keyboard
+// focus, never from a touch, and Escape hides it. It is drawn on the body,
+// so a parent that clips doesn't cut it. Screen readers skip it: put the same
+// words in the control's accessible name. Empty `text` shows nothing.
+// Call it from the control's ref.
+export function tip(el: HTMLElement, text: () => string, placement: Placement = "bottom") {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const cancel = () => clearTimeout(timer)
+  const show = () => {
+    cancel()
+    const words = text()
+    // A popover the control opened covers the same place.
+    if (!words || el.getAttribute("aria-expanded") === "true") return
+    hide()
+    const node = document.createElement("div")
+    node.className = "tip"
+    node.setAttribute("role", "tooltip")
+    node.setAttribute("aria-hidden", "true")
+    node.textContent = words
+    node.addEventListener("pointerenter", cancel)
+    node.addEventListener("pointerleave", leave)
+    document.body.append(node)
+    shown = { el, node, stop: anchor(el, node, placement) }
+  }
+  const off = () => {
+    cancel()
+    hide(el)
+  }
+  const enter = (e: PointerEvent) => {
+    if (e.pointerType === "touch") return
+    cancel()
+    if (shown?.el !== el) timer = setTimeout(show, DELAY)
+  }
+  function leave() {
+    cancel()
+    if (shown?.el === el) timer = setTimeout(() => hide(el), LINGER)
+  }
+  const focus = () => {
+    if (focusVisible(el)) show()
+  }
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && shown?.el === el) off()
+  }
+  el.addEventListener("pointerenter", enter)
+  el.addEventListener("pointerleave", leave)
+  el.addEventListener("pointerdown", off)
+  el.addEventListener("focus", focus)
+  el.addEventListener("blur", off)
+  document.addEventListener("keydown", key)
+  createEffect(() => {
+    const words = text()
+    if (shown?.el !== el) return
+    if (words) shown.node.textContent = words
+    else hide(el)
+  })
+  onCleanup(() => {
+    off()
+    el.removeEventListener("pointerenter", enter)
+    el.removeEventListener("pointerleave", leave)
+    el.removeEventListener("pointerdown", off)
+    el.removeEventListener("focus", focus)
+    el.removeEventListener("blur", off)
+    document.removeEventListener("keydown", key)
+  })
+}

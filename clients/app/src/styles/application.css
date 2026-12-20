@@ -425,6 +425,7 @@ details[open] > summary::before { content: "▾ "; }
 .link[data-tone="quiet"] { color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) { .link[data-tone="quiet"]:hover { color: var(--ink); } }
 :is(.link[data-tone="danger"], .ext-link.danger) { color: var(--danger); }
+.link[data-tone="warn"] { color: var(--warn); }
 .icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color var(--t-state) var(--ease-out), transform var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--state-hover); color: var(--ink); } }
 .icon-btn:disabled { opacity: 0.5; cursor: default; }
@@ -837,7 +838,7 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .tab { min-height: 43px; padding-right: 48px; }
   :root .wtab { padding-right: 46px; }
   :root :is(.side nav a, .side nav button.nav) { min-height: var(--row); }
-  :root .tl-head .q-chip { min-width: 44px; min-height: 44px; }
+  :root .tl-head .q-link { min-width: 44px; min-height: 44px; }
   :root :is(.task-editor, .event-editor) :is(input:not([type="checkbox"], [type="radio"]), select, .tz-trigger) { min-height: 44px; }
   :root :is(.tz-trigger, .preset) { min-height: 44px; }
   :root button.more { min-width: 44px; }
@@ -942,6 +943,13 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
 }
 
 .badge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); padding: 0 5px; }
+/* Marks that something waits, in place of a count. The host sets its place
+   and may change --dot (the colour) and --dot-ring (a ring in the host's
+   background colour, or transparent). */
+.presence-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dot, var(--accent)); box-shadow: 0 0 0 2px var(--dot-ring, var(--surface-2)); }
+:root[data-eink="on"] .presence-dot { --dot: var(--ink); }
+/* ui/tip.ts */
+.tip { position: fixed; z-index: var(--z-toast); max-width: 240px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); color: var(--ink); font-size: var(--text-xs); line-height: 1.4; }
 
 
 /* Near-zero rather than none, so animationend still fires for components
