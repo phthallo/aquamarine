@@ -1,0 +1,101 @@
+/* The desktop's header row (shell.tsx): the logo and path on the left, the
+   search field centred over the content column, sync and Settings at the
+   right end. With rounded panels it sits on the window's frame, where only
+   --ink and --ink-2 keep AA contrast. */
+.app > .app-head {
+  --field: clamp(240px, 30vw, 380px);
+  grid-row: 1;
+  grid-column: 1 / -1;
+  display: grid;
+  /* The field's centre is the content column's: the sidebar plus half of
+     what is left of the window, the header's 26px of padding counted back in. */
+  grid-template-columns: auto minmax(0, calc(var(--sidebar) + (100% + 26px - var(--sidebar)) / 2 - var(--field) / 2 - 16px - 26px)) var(--field) minmax(0, 1fr);
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--head);
+  min-width: 0;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+[data-panels="rounded"] .app > .app-head { border-bottom: 0; background: none; }
+.app-head-logo { display: flex; margin-right: 8px; }
+.app-head :is(button, a):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* The path: workspace / folders / file name. */
+.path-crumbs { position: relative; display: flex; align-items: center; min-width: 0; margin-right: 16px; overflow: hidden; white-space: nowrap; }
+.path-crumbs > span { display: flex; flex: none; align-items: center; min-width: 0; }
+.path-crumbs > .crumb-file { flex: 0 1 auto; }
+.path-crumbs > .crumb-file-full { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
+.crumb-sep { padding: 0 2px; color: var(--ink-2); }
+.path-crumbs .crumb {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 24ch; height: 28px; padding: 0 6px;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-2); font: inherit; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.path-crumbs .crumb.current { max-width: 100%; color: var(--ink); }
+.path-crumbs .crumb.current > svg { flex: none; color: var(--ink-2); }
+.crumb-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-head .workspace {
+  position: relative; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 24ch; height: 28px; padding: 0 6px;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+}
+.app-head .workspace .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-head .workspace .caret { flex: none; color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) {
+  .app-head :is(.crumb, .workspace, .app-head-end > button, .app-head-end > a):hover { background: var(--state-hover); color: var(--ink); }
+}
+
+/* The field, and its results dropping under it. */
+.head-search { position: relative; min-width: 0; }
+.head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink-3); cursor: text; }
+.head-field:focus-within { border-color: var(--focus); }
+.head-search .head-field input { flex: 1; width: auto; min-width: 0; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; color: var(--ink); font: inherit; font-size: var(--text-sm); }
+.head-search .head-field input::placeholder { color: var(--ink-3); opacity: 1; }
+.head-search .head-field input::-webkit-search-cancel-button { display: none; }
+.head-field kbd { flex: none; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font: var(--text-xs) / 16px var(--font-sans); }
+.head-results { position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-popover); box-sizing: border-box; width: max(100%, 440px); margin: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); }
+.head-results > ul { max-height: min(60vh, 520px); }
+
+/* Sync, the AI at work, a running focus session and Settings. */
+.app-head-end { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; margin-left: 12px; container-type: inline-size; }
+.app-head-end > :is(button, a) {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-2); font: inherit; font-size: var(--text-xs);
+  white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+.app-head-end > .sync { flex: 0 1 auto; overflow: hidden; }
+.app-head-end :is(.label, .reason) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-head-end .reason { max-width: 36ch; }
+.app-head-end > .sync.error { color: var(--danger); }
+.app-head-end > .sync.offline { color: var(--warn); }
+.app-head-end > :is(.running, .ai-working) { color: var(--accent-text); }
+.app-head-end > .running { flex: 0 1 auto; max-width: 20ch; }
+.app-head-end > a[aria-current="page"] { color: var(--ink); }
+.app-head-end > .settings { width: 28px; padding: 0; justify-content: center; }
+.app-head-end .update .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.app-head .spin { animation: spin 1s linear infinite; }
+/* Short of room, the sync line and the focus task give way to their icons. */
+@container (width < 240px) {
+  .app-head-end :is(.sync .label, .sync .reason, .running .label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* Phones: the top bar turns into the field with Cancel; the results fill
+   the screen under it. */
+.mobile-bar.searching { gap: 4px; padding-left: max(8px, env(safe-area-inset-left)); }
+.head-search.phone { display: flex; flex: 1; align-items: center; gap: 4px; position: static; }
+.head-search.phone .head-field { flex: 1; height: 40px; padding: 0 12px; background: var(--surface); border-color: var(--focus); }
+.head-search.phone .head-field input { font-size: var(--text-base); }
+.head-search.phone .head-cancel { flex: none; min-height: 44px; color: var(--ink-2); }
+.head-search.phone .head-results { position: fixed; top: calc(48px + env(safe-area-inset-top)); right: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: auto; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-y: auto; overscroll-behavior: contain; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+.head-search.phone .head-results > ul { max-height: none; }
+.head-search.phone .head-results li[role="option"] { min-height: 44px; box-sizing: border-box; }
+
+/* The phone's path line over a note's title, cut from the left. */
+.path-line { position: relative; display: flex; margin: 0 0 2px; overflow: hidden; color: var(--ink-3); font-size: var(--text-xs); }
+.path-line-inner { display: flex; flex: none; align-items: center; gap: 4px; white-space: nowrap; }
+.path-line button { min-height: 24px; padding: 0 2px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.path-line[data-cut] { justify-content: flex-end; }
+.path-line[data-cut]::before { content: "…"; position: absolute; top: 0; bottom: 0; left: 0; z-index: 1; display: flex; align-items: center; padding-right: 6px; background: var(--pane-bg, var(--bg)); }

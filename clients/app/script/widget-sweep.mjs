@@ -176,17 +176,13 @@ function screenFaults() {
     const w = b.getBoundingClientRect().width;
     if (w && w < 47) out.add(`week block ${Math.round(w)}px wide: "${b.textContent.trim().slice(0, 24)}"`);
   }
-  // The line under the sidebar's header row meets the tab strip's bottom line.
+  // The line under the Notes panel's action row meets the tab strip's bottom line.
   const strip = document.querySelector("main .workspace .tabs");
-  const cell = document.querySelector(".side-rail .rail-end:first-child");
-  if (strip?.offsetHeight && cell) {
-    const head = document.querySelector(".side-panel .panel-head");
-    const box = cell.getBoundingClientRect();
-    const top = parseFloat(getComputedStyle(cell, "::after").top);
-    const lines = [Number.isNaN(top) ? box.bottom : box.top + top + 1];
-    if (head) lines.push(head.getBoundingClientRect().bottom);
+  const actions = document.querySelector(".side-panel .note-actions");
+  if (strip?.offsetHeight && actions) {
+    const y = actions.getBoundingClientRect().bottom;
     const bottom = strip.getBoundingClientRect().bottom;
-    for (const y of lines) if (Math.abs(y - bottom) > 0.5) out.add(`sidebar header line at ${y.toFixed(1)}px, tab strip line at ${bottom.toFixed(1)}px`);
+    if (Math.abs(y - bottom) > 0.5) out.add(`Notes panel action line at ${y.toFixed(1)}px, tab strip line at ${bottom.toFixed(1)}px`);
   }
   for (const p of document.querySelectorAll(".ProseMirror > p")) {
     if (!RTL.test(p.textContent)) continue;

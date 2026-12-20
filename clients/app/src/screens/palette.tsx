@@ -1,13 +1,12 @@
 import { createMemo, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes } from "lucide-solid";
+import { CalendarDays, Circle, CircleCheck, FileText, Folder, MessageSquare, Repeat, Search, Shapes } from "lucide-solid";
 import type { Action, Icon } from "../actions/action";
 import type { Store } from "../store";
 import { dayLabel, isoDate, noteTitle, parseTime, titleDay } from "../format";
 import type { CalendarEvent, Task } from "../types";
 import { dayOf } from "../zone";
 import type { Nav } from "./shell";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { openEvent, openFoundRecord } from "./open_reference";
 import { recentOpened } from "../recent";
 import { useStore } from "../solid";
@@ -130,21 +129,21 @@ const itemKey = (i: PaletteItem) => `${i.kind}:${i.label}`;
 
 export type PaletteNav = Pick<Nav, "go" | "page" | "task" | "routine" | "open">;
 
-// Keyboard-first search over the app's actions and the records it can open.
-// The last row hands the query to the full search screen.
-export function Palette(props: { store: Store; nav: Nav; commands: () => PaletteItem[]; onClose: (picked?: boolean) => void }) {
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent variant="launcher" class="palette">
-        <DialogTitle class="sr-only">Search and commands</DialogTitle>
-        <PaletteSearch {...props} />
-      </DialogContent>
-    </Dialog>
-  );
+export interface SearchProps {
+  store: Store;
+  nav: PaletteNav;
+  commands: () => PaletteItem[];
+  onClose: (picked?: boolean) => void;
+  // Offers "Ask AI about …" for the words typed, when the AI is on.
+  ask?: ((text: string) => void) | undefined;
 }
 
-// The palette's field and results, which the launcher window shows without the dialog.
-export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: () => PaletteItem[]; onClose: (picked?: boolean) => void }) {
+export type PaletteState = ReturnType<typeof paletteSearch>;
+
+// Keyboard-first search over the app's actions and the records it can open.
+// The last row hands the query to the full search screen. The header's
+// field (head_search.tsx) and the launcher window both draw it.
+export function paletteSearch(props: SearchProps) {
   const s = props.store;
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
@@ -215,7 +214,9 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
       // actions already on screen.
       const known = [...local(), ...loose()].some(isRecord);
       const actions = [...local(), ...loose()].filter((i) => !isRecord(i)).slice(0, known ? TYPED_ACTIONS : SHOWN);
-      groups.push(["Results", records.slice(0, SHOWN)], ["Actions", [...actions, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
+      const ask = props.ask;
+      const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", glyph: MessageSquare, keys: "Mod+J", run: () => ask(q) }] : [];
+      groups.push(["Results", records.slice(0, SHOWN)], ["Actions", [...actions, ...asking, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
     }
     let start = 0;
     return groups.filter(([, list]) => list.length).map(([title, list]) => {
@@ -254,6 +255,54 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
     else if (e.key === "ArrowUp") { move(Math.max(0, selected() - 1)); e.preventDefault(); }
     else if (e.key === "Enter") { e.preventDefault(); pick(selected()); }
   }
+  function type(text: string) {
+    pinned = null;
+    setSelected(0);
+    setQuery(text);
+  }
+  return { query, type, sections, items, selected, select, pick, keydown };
+}
+
+// The field's attributes as a combobox over PaletteList.
+export function comboboxProps(search: PaletteState, expanded: () => boolean) {
+  return {
+    role: "combobox",
+    "aria-expanded": expanded() ? "true" : "false",
+    "aria-controls": "palette-list",
+    "aria-autocomplete": "list",
+    get "aria-activedescendant"() { return expanded() && search.items().length ? `palette-opt-${search.selected()}` : undefined; }
+  } as const;
+}
+
+export function PaletteList(props: { search: PaletteState; class?: string }) {
+  const search = props.search;
+  return (
+    <ul id="palette-list" class={props.class} role="listbox" aria-label="Search and commands">
+      <For each={search.sections()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(section, g) => (
+        <li class="palette-group" role="group" aria-labelledby={`palette-group-${g()}`}>
+          <div class="palette-head" id={`palette-group-${g()}`}>{section.title}</div>
+          <ul role="none">
+            <For each={section.items}>{(item, i) => {
+              const idx = () => section.start + i();
+              const detail = () => item.detail?.();
+              return (
+                <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onClick={() => search.pick(idx())} onMouseMove={() => search.select(idx())}>
+                  <Glyph of={item.glyph} />{item.label}
+                  <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
+                  <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
+                </li>
+              );
+            }}</For>
+          </ul>
+        </li>
+      )}</For>
+    </ul>
+  );
+}
+
+// The field and results together, as the launcher window shows them.
+export function PaletteSearch(props: SearchProps) {
+  const search = paletteSearch(props);
   return (
     <>
       <input
@@ -261,36 +310,13 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
         enterkeyhint="search"
         placeholder="Search or run a command"
         aria-label="Search or run a command"
-        role="combobox"
-        aria-expanded="true"
-        aria-controls="palette-list"
-        aria-autocomplete="list"
-        aria-activedescendant={items().length ? `palette-opt-${selected()}` : undefined}
-        value={query()}
-        onInput={(e) => { pinned = null; setSelected(0); setQuery(e.currentTarget.value); }}
-        onKeyDown={keydown}
+        {...comboboxProps(search, () => true)}
+        value={search.query()}
+        onInput={(e) => search.type(e.currentTarget.value)}
+        onKeyDown={search.keydown}
         ref={(el) => queueMicrotask(() => el.focus())}
       />
-      <ul id="palette-list" role="listbox" aria-label="Search and commands">
-        <For each={sections()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(section, g) => (
-          <li class="palette-group" role="group" aria-labelledby={`palette-group-${g()}`}>
-            <div class="palette-head" id={`palette-group-${g()}`}>{section.title}</div>
-            <ul role="none">
-              <For each={section.items}>{(item, i) => {
-                const idx = () => section.start + i();
-                const detail = () => item.detail?.();
-                return (
-                  <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => select(idx())}>
-                    <Glyph of={item.glyph} />{item.label}
-                    <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
-                    <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
-                  </li>
-                );
-              }}</For>
-            </ul>
-          </li>
-        )}</For>
-      </ul>
+      <PaletteList search={search} />
     </>
   );
 }

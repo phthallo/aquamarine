@@ -28,6 +28,11 @@ const OPEN_KEY = "aquamarine.page-tree.open";
 
 type TreeNav = Pick<Nav, "page" | "newPage"> & Partial<Pick<Nav, "openTab">>;
 
+export interface TreeHandle {
+  create(kind: "folder" | "section"): void;
+  reveal(folderId: string): void;
+}
+
 interface TreeProps {
   store: Store;
   nav: TreeNav;
@@ -37,7 +42,7 @@ interface TreeProps {
   detail?: boolean;
   // Hands the header a way to make a top-level folder or section, which
   // opens for renaming in this tree.
-  register?: (handle: { create(kind: "folder" | "section"): void }) => void;
+  register?: (handle: TreeHandle) => void;
   // Starred notes listed above the tree, as the sidebar shows them.
   favorites?: boolean;
   // A labelled New note sits above the tree, so an empty tree points at it.
@@ -142,7 +147,19 @@ export function PageTree(props: TreeProps) {
     setRenamingStarred(false);
     setRenaming(made);
   }
-  props.register?.({ create: (kind) => create(kind, null) });
+  // Opens the folders down to `id` and moves focus to its row.
+  function reveal(id: string) {
+    const opened: Record<string, boolean> = {};
+    for (let p = props.store.pages.get(id); p && Object.keys(opened).length < 50; p = p.parent_id ? props.store.pages.get(p.parent_id) : undefined) opened[p.id] = true;
+    setOpen({ ...open(), ...opened });
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify({ ...loadOpen(), ...opened })); } catch { /* storage unavailable */ }
+    requestAnimationFrame(() => {
+      const row = treeEl?.querySelector<HTMLElement>(`.tree-row.folder[data-page-id="${CSS.escape(id)}"]`);
+      row?.scrollIntoView?.({ block: "nearest" });
+      row?.focus({ preventScroll: true });
+    });
+  }
+  props.register?.({ create: (kind) => create(kind, null), reveal });
 
   function newPage(parent: Page) {
     toggle(parent, true);

@@ -31,6 +31,7 @@ import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
+import { PathLine } from "./path_crumbs";
 import { notesView, saveNotesView, type NotesView } from "../notes_view";
 import { einkOn, onDisplayChange } from "../eink";
 import { properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
@@ -884,6 +885,14 @@ function PageEditor(props: PageViewProps) {
     );
   }
 
+  // On a phone the header's path shows as a line of folders over the title.
+  function titleBlock() {
+    return <>
+      <Show when={phone() && serverId()}>{(id) => <PathLine store={props.store} pageId={id()} />}</Show>
+      {titleInput()}
+    </>;
+  }
+
   function pageActions() {
     return (
         <Show when={serverId() ? page() : undefined}>
@@ -1025,7 +1034,7 @@ function PageEditor(props: PageViewProps) {
         </Show>
         {pageActions()}
       </div>
-      {titleInput()}
+      {titleBlock()}
       </div>
       {notices()}
       <Show when={merging()}>{(m) => <MergePreview before={m().before} tidied={m().tidied} bottom={phone()} render={mode() === "source" ? undefined : rendered} onCancel={() => { focusPending = mode() !== "read"; setMerging(null); }} onMerge={() => { focusPending = mode() !== "read"; merge(); }} />}</Show>

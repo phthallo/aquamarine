@@ -59,8 +59,8 @@ describe("AI changes in place", () => {
     fireEvent.keyDown(document.querySelector(".today-tray textarea")!, { key: "Escape" });
     await wait();
     expect(document.querySelector(".ai-answer")).toBeNull();
-    // The waiting change is counted on Today's Needs you, not on the status bar.
-    expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
+    // The waiting change is counted on Today's Needs you, not in the header row.
+    expect(document.querySelector(".app-head .ai-proposal-bar")).toBeNull();
     const pending = content().querySelector<HTMLElement>(".task.ai-pending")!;
     expect(pending.textContent).toContain("Call the dentist");
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk"]);

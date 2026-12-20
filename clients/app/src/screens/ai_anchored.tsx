@@ -27,7 +27,9 @@ import "../styles/ai_anchored.css";
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 // `point` opens a thread beside the records given.
 // `again` is true for Ctrl+J, which closes an empty card about the same record.
-export type Register = (focus: () => void, point: (targets: Pointed[], again?: boolean) => void) => void;
+// `ask` sends a question typed in the header's search field, its card hung
+// under the field.
+export type Register = (focus: () => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element) => void) => void;
 
 // Every AI surface carries `data-ai-ui`: the shell keeps its shortcuts out
 // of them, and dropping a new thread never lands on one.
@@ -82,6 +84,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   const moved = new Map<string, { x: number; y: number }>();
   const anchors = new Map<string, Element>();
   const wordsOf = new Map<string, Words>();
+  // Threads asked from the header's field, whose cards hang under it.
+  const hung = new Set<string>();
   // Where each card was last put, and what it was last pointed at.
   const placed = new Map<string, { x: number; y: number }>();
   const found = new Map<string, { key: string; els: Element[] }>();
@@ -241,7 +245,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       const pin = moved.get(t.id);
       // A card whose targets scrolled away waits by the pill, where its link
       // leads back to them; one whose targets went stays where it was.
-      let pos = pin || (rects.length ? place(rects, w, vw, minX) : m.targets.length ? undefined : placed.get(t.id));
+      const hangs = hung.has(t.id) && rects.length > 0;
+      let pos = pin || (hangs ? { x: rects[0]!.left, y: rects[0]!.bottom + 6 } : rects.length ? place(rects, w, vw, minX) : m.targets.length ? undefined : placed.get(t.id));
       if (!pos && bar) {
         // The pill sits in the corner, so the card is kept on screen.
         pos = { x: Math.max(16, Math.min(bar.left + bar.width / 2 - w / 2, vw - w - 16)), y: stackTop - h };
@@ -264,7 +269,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       if (m.el.style.transform !== transform) m.el.style.transform = transform;
       const away = !m.targets.length && !!t.route && !sameRoute(props.store, t.route, props.route()) && !!(t.anchor || anchors.has(t.id));
       if (m.el.hasAttribute("data-away") !== away) m.el.toggleAttribute("data-away", away);
-      for (const r of rects) {
+      if (!hangs) for (const r of rects) {
         const right = r.left + r.width / 2 > x + w / 2;
         const x1 = right ? x + w : x, y1 = y + 18;
         const mark = right ? undefined : markDots.find((m) => m.left >= r.right && m.left - r.right < 48 && m.top + m.height / 2 >= r.top && m.top + m.height / 2 <= r.bottom);
@@ -296,7 +301,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // what was kept about it.
   const forget = (id: string) => {
     if (ai().find(id)) return;
-    for (const m of [cards, moved, anchors, placed, found, wordsOf]) m.delete(id);
+    for (const m of [cards, moved, anchors, placed, found, wordsOf, hung]) m.delete(id);
   };
 
   // The thing under the pointer, skipping AI surfaces and lines.
@@ -411,7 +416,15 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     pill?.focus();
   }
 
-  props.register(() => pill?.focus(), point);
+  function askFrom(text: string, field: Element) {
+    const thread = props.store.ai.branch({ route: props.route() });
+    anchors.set(thread.id, field);
+    hung.add(thread.id);
+    void props.store.ai.ask(text, context(), thread.id);
+    requestAnimationFrame(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
+  }
+
+  props.register(() => pill?.focus(), point, askFrom);
 
   return (
     <>

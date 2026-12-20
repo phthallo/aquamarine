@@ -107,6 +107,22 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
+  it("asks the words in the header's search field on Ctrl+J, in a card hung under the field, and empties the field", async () => {
+    const { store, runs } = await open("today");
+    const field = document.querySelector<HTMLInputElement>(".app-head .head-search input")!;
+    const rect = (x: number, y: number, w: number, h: number) => () => new DOMRect(x, y, w, h);
+    field.closest<HTMLElement>(".head-search")!.getBoundingClientRect = rect(500, 7, 380, 30);
+    field.focus();
+    fireEvent.input(field, { target: { value: "who is judging" } });
+    fireEvent.keyDown(field, { key: "j", ctrlKey: true });
+    const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+    await vi.waitFor(() => expect(card.querySelector(".ai-prompt")?.textContent).toBe("who is judging"));
+    expect(runs()[0].body.prompt).toBe("who is judging");
+    expect(field.value).toBe("");
+    await vi.waitFor(() => expect(card.style.transform).toBe("translate(500px, 43px)"));
+    store.stop();
+  });
+
   it("+ on a focused task starts a thread about it, earlier messages stack behind the card and open in the chat on that thread, Escape leaves a draft before closing, and the change stays pending on the screen", async () => {
     const { store, runs } = await open();
     expect(document.querySelector(".ai-bar")).toBeNull();
@@ -123,7 +139,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     await wait(400);
     expect(runs()[0].body.context.task_ids).toEqual(["t1"]);
     expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
-    // The list shows the change, so the card links to it; the status bar lists no changes.
+    // The list shows the change, so the card links to it; the header lists no changes.
     expect(card.querySelector(".ai-to-rows")!.textContent).toBe("1 task below ↓");
     expect(card.querySelector(".ai-items")).toBeNull();
     expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
@@ -155,9 +171,9 @@ describe("the AI beside what it is about, on a wide window", () => {
     await wait();
     expect(document.querySelector(".ai-card[aria-label='AI: Buy milk']")).toBeNull();
     expect(document.querySelector(".ai-bar")).toBeNull();
-    // The change waits on its row and in Today's Needs you, not in the status bar.
+    // The change waits on its row and in Today's Needs you, not in the header row.
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
-    expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
+    expect(document.querySelector(".app-head .ai-proposal-bar")).toBeNull();
     store.stop();
   });
 

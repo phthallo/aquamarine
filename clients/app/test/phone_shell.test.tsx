@@ -120,6 +120,22 @@ describe("the phone shell", () => {
     dispose();
   });
 
+  it("turns the top bar into the search field with Cancel, lists the results under it, and puts the bar back on Cancel", async () => {
+    screen(360, 780, "coarse");
+    const { root, dispose } = await mount();
+    const bar = () => root.querySelector(".mobile-bar")!;
+    bar().querySelector<HTMLElement>("[aria-label='Search and commands']")!.click();
+    const field = await vi.waitFor(() => bar().querySelector<HTMLInputElement>(".head-search input") ?? Promise.reject(new Error("no field")));
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    expect(bar().querySelector("[aria-label='Open sidebar']")).toBeNull();
+    expect(bar().querySelector(".head-results [role=listbox]")).not.toBeNull();
+    expect(root.querySelector("[role=dialog]")).toBeNull();
+    [...bar().querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click();
+    expect(bar().querySelector(".head-search")).toBeNull();
+    expect(document.activeElement).toBe(bar().querySelector("[aria-label='Search and commands']"));
+    dispose();
+  });
+
   it("names the screen in the bar with one pane, and an open note as Notes", async () => {
     screen(360, 780, "coarse");
     const { root, dispose } = await mount({ pages: [{ id: "p1", kind: "page", title: "Meeting notes: Q1 planning", updated_at: "2026-11-01T10:00:00Z" }] });

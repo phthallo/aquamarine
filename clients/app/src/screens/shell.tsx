@@ -13,7 +13,7 @@ import { selectedRefs } from "../views/selection";
 import { mergeContext } from "../ai_session";
 import { askMode, setAnchoredAsk, setAskMode } from "../ask_mode";
 import type { Register } from "./ai_anchored";
-import { keepScreenContext, trackScreenContext } from "../screen_context";
+import { keepScreenContext, screenContext, trackScreenContext } from "../screen_context";
 import { reportRouteFrom } from "../screen_report";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -28,7 +28,11 @@ import { attempt, notice, redoLast, undoLast } from "../notify";
 import { PageTree } from "./page_tree";
 import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
-import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, taskDetail, type Command, type Icon, type PaletteItem } from "./palette";
+import { dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, taskDetail, type Command, type Icon, type PaletteItem } from "./palette";
+import { HeadSearch, type HeadSearchHandle } from "./head_search";
+import { PathCrumbs, onReveal } from "./path_crumbs";
+import type { TreeHandle } from "./page_tree";
+import "../styles/app_head.css";
 import { extensionCommands } from "../actions/extension";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/version";
@@ -206,12 +210,26 @@ export function Shell(props: { store: Store }) {
   const [route, setRoute] = createSignal("");
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
-  const [paletteOpen, setPaletteOpen] = createSignal(false);
-  // Saved views' commands load with the palette, so their code stays out of startup.
+  // The header's search field on the desktop; on a phone the top bar turns
+  // into the field while `phoneSearch` is on.
+  let headSearch: HeadSearchHandle | undefined;
+  const [phoneSearch, setPhoneSearch] = createSignal(false);
+  const [searchUsed, setSearchUsed] = createSignal(false);
+  // Saved views' commands load once search is first used, so their code stays out of startup.
   const [viewCommands, setViewCommands] = createSignal<PaletteItem[]>([]);
-  createEffect(on(paletteOpen, (open) => {
-    if (open) void import("../views/generic/screen").then((m) => setViewCommands(m.savedViewCommands(s, nav)));
+  createEffect(on(searchUsed, (used) => {
+    if (used) void import("../views/generic/screen").then((m) => setViewCommands(m.savedViewCommands(s, nav)));
   }));
+  const openSearch = () => {
+    setSearchUsed(true);
+    if (narrow()) setPhoneSearch(true);
+    else headSearch?.focus();
+  };
+  // The field's words, when it has focus: Ctrl+J asks them.
+  const searchWords = () => {
+    const field = narrow() ? document.querySelector<HTMLInputElement>(".head-search.phone input") : headSearch?.input();
+    return field && document.activeElement === field ? field.value.trim() : "";
+  };
   const [keysOpen, setKeysOpen] = createSignal(false);
   // The whole of one conversation, opened from an answer's "Open in AI".
   const [aiOpen, setAiOpen] = createSignal(false);
@@ -242,11 +260,13 @@ export function Shell(props: { store: Store }) {
   // loads, and a Ctrl+J before then waits for them.
   const anchored = () => s.aiEnabled && !narrow();
   let pill: Parameters<Register> | undefined;
-  let waiting: Pointed[] | "focus" | undefined;
-  const toAnchored = (what: Pointed[] | "focus", again = false) => {
+  type Asked = Pointed[] | "focus" | { text: string; field: Element };
+  let waiting: Asked | undefined;
+  const toAnchored = (what: Asked, again = false) => {
     if (!pill) waiting = what;
     else if (what === "focus") pill[0]();
-    else pill[1](what, again);
+    else if (Array.isArray(what)) pill[1](what, again);
+    else pill[2](what.text, what.field);
   };
   const registerAnchored: Register = (...given) => {
     pill = given;
@@ -278,6 +298,17 @@ export function Shell(props: { store: Store }) {
     if (!first) return;
     const others = rest.length ? rest.map((p) => p.label) : undefined;
     asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, others, route: first.route, spot: first.spot, noteText: targets.some((p) => p.noteText) }).id;
+    askIn();
+  };
+  // Words typed in the search field, asked in a thread of their own: on a
+  // wide window its card hangs under the field.
+  const askWords = (text: string) => {
+    const field = narrow() ? null : headSearch?.input()?.closest(".head-search");
+    headSearch?.clear();
+    setPhoneSearch(false);
+    if (anchored() && field) return toAnchored({ text, field });
+    const thread = s.ai.branch({ route: route() });
+    void s.ai.ask(text, screenContext(route()), thread.id);
     askIn();
   };
   // Closed without a message, that thread goes, so the next one isn't about the record.
@@ -405,7 +436,7 @@ export function Shell(props: { store: Store }) {
   let editButton: HTMLButtonElement | undefined;
   const doneEditing = () => { setEditing(false); editButton?.focus(); };
   createEffect(() => { if (!drawer() || !narrow()) setEditing(false); });
-  // The phone's sheet for what the desktop status bar holds.
+  // The phone's sheet for what the desktop header's end holds.
   const [moreOpen, setMoreOpen] = createSignal(false);
   // The sheet's widget list, folded each time the sheet opens.
   const [widgetsOpen, setWidgetsOpen] = createSignal(false);
@@ -656,13 +687,15 @@ export function Shell(props: { store: Store }) {
       return;
     }
     if (mod && e.key.toLowerCase() === "j" && !e.altKey && !e.shiftKey && !s.aiEnabled) {
-      // With AI off the AI key opens search, as the palette key does.
+      // With AI off the AI key goes to search, as the search key does.
       e.preventDefault();
-      setPaletteOpen(true);
+      openSearch();
       return;
     }
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
+      const words = searchWords();
+      if (words) return askWords(words);
       // From the whole conversation it folds away; elsewhere it asks about
       // the records picked, selected or under the pointer, if any: beside
       // them on a wide window, from the composer on a narrow one.
@@ -708,7 +741,7 @@ export function Shell(props: { store: Store }) {
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
     if (isPaletteKey(e)) {
       e.preventDefault();
-      setPaletteOpen(true);
+      openSearch();
     } else if (e.key === "?" && !mod && !e.altKey && screenKey(e)) {
       e.preventDefault();
       setKeysOpen(true);
@@ -850,7 +883,23 @@ export function Shell(props: { store: Store }) {
 
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
-  let tree: { create(kind: "folder" | "section"): void } | undefined;
+  let tree: TreeHandle | undefined;
+  // A folder to show once the Notes panel, closed when it was asked for, has its tree again.
+  let revealing: string | undefined;
+  const registerTree = (handle: TreeHandle) => {
+    tree = handle;
+    const id = revealing;
+    revealing = undefined;
+    if (id) handle.reveal(id);
+  };
+  const revealFolder = (id: string) => {
+    revealing = id;
+    if (narrow()) setDrawer(true);
+    else if (sidebar.collapsed()) sidebar.toggle();
+    // Unless opening the panel mounted a tree, which took it.
+    queueMicrotask(() => { if (revealing && tree) registerTree(tree); });
+  };
+  onCleanup(onReveal(revealFolder));
   // Dragged narrow, the desktop sidebar is the rail alone; the drawer keeps everything.
   const panelClosed = () => (sidebar.collapsed() || notesScreenOnly()) && !narrow();
   const openLink = (path: string) => {
@@ -887,7 +936,7 @@ export function Shell(props: { store: Store }) {
     task: (id) => { closePopups(); nav.task(id); },
     openTab: (p, extra) => { closePopups(); nav.openTab(p, extra); }
   };
-  function closePopups() { setNotifOpen(false); setDrawer(false); setMoreOpen(false); }
+  function closePopups() { setNotifOpen(false); setDrawer(false); setMoreOpen(false); setPhoneSearch(false); }
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
   // A system notification the member clicked (reminder_alerts.ts).
@@ -1001,7 +1050,7 @@ export function Shell(props: { store: Store }) {
     const text = String(st.error).trim();
     return /[.!?]$/.test(text) ? text : `${text}.`;
   };
-  // The AI at work, as the desktop status bar's pill and a dot on the phone's
+  // The AI at work, as the desktop header's pill and a dot on the phone's
   // More. Waiting changes are counted once, on Today's Needs you.
   const aiActivity = () => {
     const ai = store().ai;
@@ -1016,8 +1065,7 @@ export function Shell(props: { store: Store }) {
   let workspaceButton: HTMLButtonElement | undefined;
   // Escape returns focus to the workspace name; a click elsewhere keeps it there.
   let escapedMenu = false;
-  // On the desktop the logo in the icon column and the name at the top of the
-  // Notes panel both open the switcher; the menu opens under the one pressed.
+  // The path's first segment on the desktop, the drawer's head on a phone.
   const workspaceSwitcher = (o: { logo?: boolean } = {}) => (
     <button class="workspace" ref={(el) => { if (!workspaceButton?.isConnected) workspaceButton = el; }} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={(e) => { workspaceButton = e.currentTarget; setMenuOpen(!menuOpen()); }} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
       <Show when={o.logo !== false}><Logo size={18} /></Show>
@@ -1026,7 +1074,6 @@ export function Shell(props: { store: Store }) {
       <ChevronDown size={12} class="caret" aria-hidden="true" />
     </button>
   );
-  const searchButton = () => <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>;
   const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} alsoShown={eink() && !narrow() ? ["pages"] : undefined} />;
   // The desktop panel labels New note; the drawer's Notes heading keeps icons.
   const noteActions = (o: { labelled?: boolean } = {}) => <>
@@ -1038,7 +1085,7 @@ export function Shell(props: { store: Store }) {
     ]}><Plus size={o.labelled || narrow() ? 14 : 16} aria-hidden="true" /></SplitIconButton>
     <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={narrow() ? 14 : 16} /></IconButton>
   </>;
-  const notesTree = (o: { labelled?: boolean } = {}) => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites pointAtNewNote={!!o.labelled} register={(h) => (tree = h)} /></div>;
+  const notesTree = (o: { labelled?: boolean } = {}) => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites pointAtNewNote={!!o.labelled} register={registerTree} /></div>;
   // The phone's drawer, under the screens' labelled links.
   const notesSection = () => (
     <>
@@ -1046,11 +1093,10 @@ export function Shell(props: { store: Store }) {
       {notesTree()}
     </>
   );
-  // The desktop panel: the workspace name and search in the header shared
-  // with the logo, then a row of note actions over the tree.
+  // The desktop panel: a row of note actions over the tree. The workspace
+  // name and search are in the header row above.
   const notesPanel = () => (
     <>
-      <div class="panel-head">{workspaceSwitcher({ logo: false })}{searchButton()}</div>
       <div class="note-actions" role="toolbar" aria-label="Note actions">{noteActions({ labelled: true })}</div>
       {notesTree({ labelled: true })}
     </>
@@ -1081,16 +1127,47 @@ export function Shell(props: { store: Store }) {
   return (
     <div class="app" ref={app} classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
       <a class="skip-link" href="#main" onClick={skipToMain}>Skip to main content</a>
-      <header class="mobile-bar">
-        {historyControls("touch", barTight())}
-        <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
-        {ws.switcher}
-        <IconButton size="touch" class="bell" label={bellLabel()} title={bellTitle()} ref={bellTip("bottom")} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
-          {bellGlyph(18)}
-        </IconButton>
-        <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
-        <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} ref={(el) => (moreButton = el)} />
+      <header class="mobile-bar" classList={{ searching: narrow() && phoneSearch() }}>
+        <Show when={narrow() && phoneSearch()} fallback={<>
+          {historyControls("touch", barTight())}
+          <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
+          {ws.switcher}
+          <IconButton size="touch" class="bell" label={bellLabel()} title={bellTitle()} ref={bellTip("bottom")} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
+            {bellGlyph(18)}
+          </IconButton>
+          <IconButton size="touch" class="search-open" label="Search and commands" onClick={openSearch}><Search size={18} /></IconButton>
+          <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} ref={(el) => (moreButton = el)} />
+        </>}>
+          <HeadSearch phone store={s} nav={nav} commands={commands} ask={askWords}
+            onCancel={() => { setPhoneSearch(false); document.querySelector<HTMLElement>(".mobile-bar .search-open")?.focus(); }}
+            onClose={(picked) => { fromPalette = !!picked; setPhoneSearch(false); }} />
+        </Show>
       </header>
+      <Show when={!narrow()}>
+        <header class="app-head">
+          <span class="app-head-logo" aria-hidden="true"><Logo size={18} /></span>
+          <PathCrumbs store={s} route={route} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
+          <HeadSearch store={s} nav={nav} commands={commands} ask={askWords} register={(h) => (headSearch = h)}
+            onFocus={() => setSearchUsed(true)} onClose={(picked) => { fromPalette = !!picked; }} />
+          <div class="app-head-end">
+            <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
+              <Show when={store().offline} fallback={<RefreshCw size={13} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={13} aria-hidden="true" /></Show>
+              <span class="label">{syncLabel()}</span>
+              <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
+            </button>
+            <Show when={updateAvailable()}>
+              <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>
+            </Show>
+            <Show when={aiActivity()}>{(text) => (
+              <button type="button" class="ai-working" title={`Show the conversation (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
+            )}</Show>
+            <Show when={store().runningFocus}>{(f) => (
+              <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={13} aria-hidden="true" /><span class="label">{f().task_title || "Focus"}</span></a>
+            )}</Show>
+            <a href="#/settings" class="settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={15} aria-hidden="true" /></a>
+          </div>
+        </header>
+      </Show>
       {/* The narrow banner below says it there; each row's notice is not a live region. */}
       <Show when={!narrow()}>
         <div class="sr-only" role="status">{store().notSaved.length ? `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved` : ""}</div>
@@ -1125,13 +1202,8 @@ export function Shell(props: { store: Store }) {
               {notesSection()}
             </>
           }>
-            {/* Desktop: the screens as a column of icons, Notes in the panel beside it.
-                Search sits in the panel, and in the column only while the panel is closed. */}
+            {/* Desktop: the screens as a column of icons, Notes in the panel beside it. */}
             <div class="side-rail">
-              <div class="rail-end">
-                {workspaceSwitcher()}
-                <Show when={panelClosed()}>{searchButton()}</Show>
-              </div>
               <div class="rail-nav">{sideNav()}</div>
               <div class="rail-end">
                 <Show when={!toggleInStrip()}>{historyControls()}{sidebarToggle()}</Show>
@@ -1165,26 +1237,6 @@ export function Shell(props: { store: Store }) {
       </Show>
       <Show when={anchored()}>
         <AnchoredAi store={s} nav={nav} route={route} register={registerAnchored} onExpand={expand} chatOpen={aiOpen()} />
-      </Show>
-      <Show when={!narrow()}>
-      <footer class="status">
-        <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
-          <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} />}><CloudOff size={12} /></Show>
-          {syncLabel()}
-          <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
-        </button>
-        <Show when={updateAvailable()}>
-          <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>
-        </Show>
-        <span class="spacer" />
-        <Show when={aiActivity()}>{(text) => (
-          <button type="button" class="ai-working" title={`Show the conversation (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
-        )}</Show>
-        <Show when={store().runningFocus}>{(f) => (
-          <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>
-        )}</Show>
-        <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} /></a>
-      </footer>
       </Show>
       <Show when={narrow()}>
         <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} needs={(store(), needsWords(s))} />
@@ -1290,9 +1342,6 @@ export function Shell(props: { store: Store }) {
           </Show>
         </DialogContent>
       </Dialog>
-      <Show when={paletteOpen()}>
-        <Palette store={s} nav={nav} commands={commands} onClose={(picked) => { fromPalette = !!picked; setPaletteOpen(false); }} />
-      </Show>
       <Show when={tagMenu()} keyed>{(m) => (
         <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); openTag(m.name); }} />
       )}</Show>

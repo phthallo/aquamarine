@@ -12,7 +12,10 @@ import { eventEditor } from "../src/screens/calendar";
 beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/settings", "screens/task_editor"));
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
-const palette = () => document.querySelector<HTMLElement>(".palette");
+// The search field, in the header or a phone's top bar, and its results while they are open.
+const palette = () => document.querySelector<HTMLElement>(".head-search .head-results");
+const field = () => document.querySelector<HTMLInputElement>(".head-search input");
+const openField = () => waitFor(() => (palette() && field()) || Promise.reject(new Error("search closed")), { timeout: SLOW });
 
 function setPlatform(value: string) {
   Object.defineProperty(navigator, "platform", { value, configurable: true });
@@ -29,7 +32,7 @@ async function boot(options: Record<string, unknown> = {}) {
 
 async function run(query: string) {
   fireEvent.keyDown(document, { key: "k", altKey: true });
-  const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+  const input = await openField();
   fireEvent.input(input, { target: { value: query } });
   fireEvent.keyDown(input, { key: "Enter" });
   await wait();
@@ -145,7 +148,7 @@ describe("command palette", () => {
       tasks: [{ id: "t1", title: "Set up printer", status: "inbox", position: 1, tags: [] }]
     });
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     fireEvent.input(input, { target: { value: query } });
     await wait(400);
     const [results, actions] = groups();
@@ -160,7 +163,7 @@ describe("command palette", () => {
   it("keeps the highlighted action when the server's results arrive above it", async () => {
     await boot({ tasks: [{ id: "t1", title: "Switch to dark mode", status: "done", position: 1, tags: [] }] });
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     const active = () => document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent;
     fireEvent.input(input, { target: { value: "dark mode" } });
     await wait();
@@ -170,10 +173,22 @@ describe("command palette", () => {
     expect(active()).toBe(before);
   });
 
+  it("puts focus in the header's field on Ctrl+J while the AI is off, and Escape closes the results", async () => {
+    await boot();
+    expect(palette()).toBeNull();
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    const input = await openField();
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(palette()).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("lists every matching action when no record matches", async () => {
     await boot();
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     fireEvent.input(input, { target: { value: "settings" } });
     await wait(400);
     expect(groups().map((g) => g.title)).toEqual(["Actions"]);
@@ -183,7 +198,7 @@ describe("command palette", () => {
   it("lists the app's actions that match, best match first and in the app's order within a rank", async () => {
     await boot();
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     fireEvent.input(input, { target: { value: "new" } });
     await wait(400);
     expect(groups()).toEqual([{ title: "Actions", rows: [
@@ -221,7 +236,7 @@ describe("command palette", () => {
     await boot({ pages: [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
     await openPage("p1");
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     const active = () => document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent;
     await waitFor(() => expect(active()).toBe("HomeNote"), { timeout: SLOW });
     fireEvent.keyDown(input, { key: "ArrowDown" });
@@ -249,7 +264,7 @@ describe("command palette", () => {
       tasks: [{ id: "t1", title: "Merge widgets branch", status: "inbox", due_on: "2026-12-16", position: 1, tags: [] }]
     });
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     fireEvent.input(input, { target: { value: query } });
     // The server's search answers after the palette's debounce.
     await wait(400);
@@ -281,7 +296,7 @@ describe("command palette", () => {
       tasks: [{ id: "t1", title: "Ship list", status: "inbox", position: 1, tags: ["release"] }]
     });
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     fireEvent.input(input, { target: { value: query } });
     await wait(400);
     const labels = [...palette()!.querySelectorAll('[role="option"]')].map((li) => li.textContent!);
@@ -332,7 +347,7 @@ describe("command palette", () => {
     screen(390, 844, "coarse");
     await boot();
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const input = await openField();
     const labels = async (query: string) => {
       fireEvent.input(input, { target: { value: query } });
       await wait(50);
@@ -382,7 +397,7 @@ describe("today's tray on another page", () => {
     fireEvent.click(document.querySelector<HTMLElement>('[aria-label="Previous day"]')!);
     await wait();
     expect(document.querySelector(".content .today-tray h2")?.textContent).toContain("Yesterday's note");
-    const button = document.querySelector<HTMLElement>('.side [aria-label="Search and commands"]')!;
+    const button = document.querySelector<HTMLElement>('.app-head [aria-label="Settings"]')!;
     button.focus();
     fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
     await wait();

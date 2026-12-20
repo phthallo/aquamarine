@@ -129,7 +129,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Sign in"));
     await wait(50);
     expect(store.accountId).toBe("a1");
-    expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Personal");
+    expect(container.querySelector(".app-head .workspace .name")?.textContent).toBe("Personal");
     expect(container.querySelector(".side nav a[aria-current=page]")?.textContent).toContain("Today");
     store.stop();
   });
@@ -178,7 +178,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Create workspace"));
     await wait(50);
     expect(server.state.requests.find((r) => r.path === "/profile")?.body).toMatchObject({ name: "Sam", workspace: "Work" });
-    expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Work");
+    expect(container.querySelector(".app-head .workspace .name")?.textContent).toBe("Work");
     store.stop();
   }, 10000);
 
@@ -318,7 +318,7 @@ describe("app", () => {
     const finish = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
     const none = { working_on: null, days: null, dropping: null, people: null };
     expect(finish).toEqual({ step: "first", projects: ["Work"], starter: true, member: { at: 3, answers: none, follow_ups: none, facts: [] }, answers: { uses: [], hours: null } });
-    expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Personal");
+    expect(container.querySelector(".app-head .workspace .name")?.textContent).toBe("Personal");
     expect(store.projects.get("pr1")?.name).toBe("Work");
     store.stop();
   });
@@ -1020,9 +1020,9 @@ describe("app", () => {
 
     fireEvent.keyDown(document, { key: "k", altKey: true });
     await wait();
-    const palette = document.querySelector(".palette");
+    const palette = document.querySelector(".app-head .head-results");
     expect(palette).not.toBeNull();
-    fireEvent.input(palette!.querySelector("input")!, { target: { value: "hom" } });
+    fireEvent.input(document.querySelector(".app-head .head-search input")!, { target: { value: "hom" } });
     // The last row hands the query to the full search.
     const rows = () => [...palette!.querySelectorAll('[role="option"]')].map((li) => li.textContent).slice(0, -1);
     expect(rows()).toEqual(["HomeNote"]);

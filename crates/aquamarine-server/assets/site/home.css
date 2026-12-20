@@ -183,26 +183,41 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-app .is-warn { color: var(--warn); font-style: normal; }
 .home-app i { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--line-strong); border-radius: 3px; }
 
-/* The hero's app window: the desktop sidebar of clients/app/src/screens/shell.tsx
-   (the column of screen icons and the Notes panel) beside the content and
-   status bar. Sizes and colours follow
-   app.css; the sidebar is its default 284px. */
-.home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; font-size: var(--text-md); }
+/* The hero's app window: the desktop header row and sidebar of
+   clients/app/src/screens/shell.tsx (the column of screen icons and the
+   Notes panel) beside the content. Sizes and colours follow app.css and
+   app_head.css; the sidebar is its default 284px. */
+.home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); font-size: var(--text-md); }
 .home-win svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .home-win .home-app-side { flex-direction: row; padding: 0; gap: 0; overflow: hidden; background: var(--surface-2); }
-/* The icon column is one strip (app.css .side-rail): the logo row is as
-   tall as the tab strip (--bar) with no line under it, the column's right
-   border runs from the top, and the first screen button sits right under
-   the logo row. */
+/* The header row: the field's centre is the content column's, as in app_head.css. */
+.home-head {
+  --field: 300px;
+  grid-column: 1 / -1; display: grid; align-items: center; box-sizing: border-box; height: 44px; padding: 0 10px 0 16px;
+  grid-template-columns: auto minmax(0, calc(284px + (100% + 26px - 284px) / 2 - var(--field) / 2 - 16px - 26px)) var(--field) minmax(0, 1fr);
+  border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); font-size: 13px;
+}
+.home-head-logo { display: flex; margin-right: 8px; }
+.home-head-path { display: flex; min-width: 0; margin-right: 16px; }
+.home-head .home-ws { height: 28px; padding: 0 6px; font-size: 13px; }
+.home-head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+.home-head-field svg { width: 14px; height: 14px; }
+.home-head-field > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.home-head-field kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: 12px / 16px var(--app-font); }
+.home-head-end { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; margin-left: 12px; font-size: 12px; white-space: nowrap; }
+.home-head-end > span { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; }
+.home-head-sync { min-width: 0; overflow: hidden; }
+.home-head-end svg { width: 14px; height: 14px; }
+/* The icon column is one strip (app.css .side-rail): its right border runs
+   from under the header row, and the first screen button sits at its top. */
 .home-col { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; }
 .home-col::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--line); }
 .home-col-end { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
-.home-col-end:first-child { box-sizing: border-box; justify-content: center; height: var(--bar); padding: 0; }
 .home-col-end:last-child { margin-top: auto; }
 .home-col-btn { display: grid; place-items: center; width: 40px; height: 36px; color: var(--ink-3); }
 .home-col-btn.is-nav { height: 32px; }
 .home-col-btn svg, .home-side-nav svg { width: 16px; height: 16px; }
-.home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 8px 4px; }
+.home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 8px 4px; }
 .home-win .home-side-nav button { display: grid; place-items: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); }
 .home-win .home-side-nav [aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text, var(--link)); }
 @media (hover: hover) { .home-win .home-side-nav button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
@@ -213,16 +228,12 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .home-icons { display: inline-flex; align-items: center; gap: 12px; color: var(--ink-2); }
 .home-icons svg { width: 14px; height: 14px; }
-/* The panel's head (app.css .panel-head and .note-actions): the workspace
-   name hugging its caret, search at the right, then New note with its menu
-   and New folder between two lines. */
-.home-panel-head { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 2px; height: var(--bar); padding: 0 8px; }
-.home-panel-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--line); }
-.home-ws { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 var(--space) 0 calc(var(--space) + 3px); font-size: 14px; font-weight: 600; color: var(--ink); }
+.home-ws { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; font-weight: 600; color: var(--ink); }
 .home-ws span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-ws svg { width: 12px; height: 12px; color: var(--ink-3); }
-.home-panel-head .home-col-btn { width: 34px; height: 34px; margin-left: auto; }
-.home-note-actions { display: flex; align-items: center; gap: 2px; margin: 0 0 4px; padding: 6px var(--space); border-bottom: 1px solid var(--line); color: var(--ink-3); }
+.home-ws svg { width: 12px; height: 12px; color: var(--ink-2); }
+/* The panel's action row (app.css .note-actions): New note with its menu and
+   New folder, its line level with the tab strip's. */
+.home-note-actions { display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: var(--bar); margin: 0 0 4px; padding: 0 var(--space); border-bottom: 1px solid var(--line); color: var(--ink-3); }
 .home-note-actions span[data-label] { display: grid; place-items: center; width: 28px; height: 28px; }
 .home-note-actions svg { width: 15px; height: 15px; }
 .home-note-actions .home-split { display: flex; flex: 1; min-width: 0; }
@@ -265,8 +276,6 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-index small { margin-left: auto; display: inline-flex; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
 .home-index em { font-style: normal; padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
 @media (hover: hover) { .home-index button:hover { background: var(--surface-2); } }
-.home-status { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 5px 12px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--ink-3); }
-.home-status svg { width: 13px; height: 13px; }
 .home-view { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .home-view[hidden] { display: none; }
 .home-pane { flex: 1.15; min-width: 0; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; scrollbar-width: thin; }
@@ -387,11 +396,11 @@ body.site:has(> .home) {
 
 @media (max-width: 1100px) {
   /* Narrow, the screens are a row of labelled tabs over the content. */
-  .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 600px; }
+  .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 600px; }
   .home-win .home-app-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   .home-col { width: auto; }
   .home-col::after { display: none; }
-  .home-col-end, .home-col-sep, .home-col-btn.is-nav, .home-panel, .home-tabs { display: none; }
+  .home-head, .home-col-end, .home-col-sep, .home-col-btn.is-nav, .home-panel, .home-tabs { display: none; }
   .home-side-nav { flex-direction: row; padding: 0; overflow-x: auto; scrollbar-width: none; }
   .home-win .home-side-nav button { display: flex; align-items: center; gap: 8px; width: auto; flex: none; padding: 0 10px; color: var(--ink-2); font-size: 14px; }
   .home-win .home-side-nav .home-narrow { display: flex; }

@@ -334,7 +334,7 @@ async function walk(context, url, seeded, doubleClick) {
   if (await shown(NOTE)) await clickLink("tree note \"Walk note\"", NOTE);
   else fail(`${mode}: the page tree does not show "Walk note"`);
 
-  await clickLink("footer Settings", "footer.status a[aria-label='Settings']");
+  await clickLink("header Settings", ".app-head a[aria-label='Settings']");
 
   // Controls that are not links: a task's tag chip on Lists, and Today's
   // "Open calendar" button.

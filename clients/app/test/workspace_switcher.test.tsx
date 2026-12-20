@@ -27,7 +27,7 @@ async function mount(names: string[], before?: (store: Store) => void, phone = f
   document.body.append(root);
   const dispose = render(() => <Shell store={store} />, root);
   if (phone) root.querySelector<HTMLElement>("[aria-label='Open sidebar']")!.click();
-  root.querySelector<HTMLElement>(".side button.workspace")!.click();
+  root.querySelector<HTMLElement>(phone ? ".side button.workspace" : ".app-head button.workspace")!.click();
   await vi.waitFor(() => expect(document.querySelector(phone ? ".workspace-sheet" : ".workspace-menu")).not.toBeNull());
   return { store, dispose, root };
 }

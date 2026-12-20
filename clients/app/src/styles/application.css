@@ -101,6 +101,8 @@
   /* The tab strip, every pane header and the sidebar's header row, so the
      lines under them meet. */
   --bar: 36px;
+  /* The desktop's header row: the path, search and sync. */
+  --head: 44px;
   /* The only sizes a style preset may change (theme_styles.ts); a preset
      sets none of the layout properties themselves. */
   --check-size: 20px;

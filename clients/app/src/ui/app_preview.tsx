@@ -11,6 +11,7 @@ import { TimelineScreen } from "../screens/today_timeline";
 import { NOOP_NAV, previewRecords, timelineActions, type PreviewDay } from "./today_preview";
 import { IconButton } from "./icon-button";
 import { Logo } from "./logo";
+import "../styles/app_head.css";
 
 // The app as it looks for a workspace set up with these answers: the real
 // sidebar, page tree and Today timeline, drawn from an in-memory store with
@@ -90,11 +91,10 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
   createEffect(() => { size(); if (box) setScale(Math.min(1, box.clientWidth / size().width)); });
 
   const items = NAV.map(([route, label, icon]) => ({ route, label, icon }));
-  // The workspace switcher: the logo in the icon column, the name at the top
-  // of the Notes panel, both as in screens/shell.tsx.
-  const workspace = (o: { logo?: boolean } = {}) => (
-    <button type="button" class="workspace" classList={{ hl: props.highlight === "workspace" && o.logo === false }} aria-label={`Switch workspace: ${props.day.workspace || "Workspace"}`}>
-      <Show when={o.logo !== false}><Logo size={18} /></Show><span class="name">{props.day.workspace || "Workspace"}</span><ChevronDown size={12} class="caret" aria-hidden="true" />
+  // The workspace switcher at the start of the header's path, as in screens/shell.tsx.
+  const workspace = () => (
+    <button type="button" class="workspace" classList={{ hl: props.highlight === "workspace" }} aria-label={`Switch workspace: ${props.day.workspace || "Workspace"}`}>
+      <span class="name">{props.day.workspace || "Workspace"}</span><ChevronDown size={12} class="caret" aria-hidden="true" />
     </button>
   );
   return (
@@ -111,16 +111,25 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
           <IconButton size="touch" label="More"><Ellipsis size={18} /></IconButton>
         </header>
         <Show when={!narrow()}>
+          <header class="app-head">
+            <span class="app-head-logo"><Logo size={18} /></span>
+            <nav class="path-crumbs"><span class="crumb-head">{workspace()}</span></nav>
+            <div class="head-search">
+              <label class="head-field"><Search size={14} /><input type="search" placeholder="Search or run a command" tabIndex={-1} /></label>
+            </div>
+            <div class="app-head-end">
+              <button type="button" class="sync"><RefreshCw size={13} /><span class="label">Synced just now</span></button>
+              <a class="settings" aria-label="Settings"><Settings size={15} /></a>
+            </div>
+          </header>
           <aside class="side rail">
             <div class="side-rail">
-              <div class="rail-end">{workspace()}</div>
               <div class="rail-nav"><SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} collapsed /></div>
               <div class="rail-end">
                 <IconButton label="Notifications"><Bell size={16} /></IconButton>
               </div>
             </div>
             <div class="side-panel">
-              <div class="panel-head">{workspace({ logo: false })}<IconButton label="Search and commands"><Search size={16} /></IconButton></div>
               <div class="note-actions" classList={{ hl: props.highlight === "notes" }}>
                 <div class="split-icon-btn labelled">
                   <button type="button" class="icon-btn split-icon-text"><Plus size={14} aria-hidden="true" /><span>New note</span></button>
@@ -153,8 +162,8 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             </div>
           </div>
         </main>
-        <Show when={!narrow()} fallback={<BottomNav route="today" trayOpen={false} onCapture={() => {}} />}>
-          <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /><a aria-label="Settings"><Settings size={13} /></a></footer>
+        <Show when={narrow()}>
+          <BottomNav route="today" trayOpen={false} onCapture={() => {}} />
         </Show>
       </div>
     </div>
