@@ -198,7 +198,7 @@ describe("AI changes in place", () => {
     const rename = { id: "b1", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", title: "Buy oat milk" } };
     const { store } = await ask("today", [...adds, rename]);
     const card = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
-    expect(card.querySelector(".uc-label")!.textContent).toBe("Add 11 tasks · change 1 task");
+    expect(card.querySelector(".uc-label")!.textContent).toBe("Add 11 tasks and change a task");
     expect(card.querySelector(".ai-item")).toBeNull();
 
     fireEvent.click(button(card, "Review"));

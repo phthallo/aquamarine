@@ -983,9 +983,10 @@ export function extensionOf(action: AiAction, extensionId: string) {
   return !action.remote && !CORE[action.tool] && action.tool.startsWith(`${extensionId.replace(/-/g, "_")}_`);
 }
 
-// A long change set by kind, largest first: "Add 24 tasks · change 6
-// notes", or once done "Added 24 tasks · changed 6 notes".
-export function kindSummary(actions: AiAction[], done = false, join = " · ") {
+// A long change set by kind, largest first, as a phrase: "Add 24 tasks,
+// change 6 notes and delete an event", or once done "Added 24 tasks…".
+// With `join`, a list with counts: "Added 24 tasks · changed 1 note".
+export function kindSummary(actions: AiAction[], done = false, join?: " · " | ", ") {
   const kinds = new Map<string, { verb: string; noun: string; plural: boolean; n: number }>();
   for (const action of actions) {
     const [verb, noun, extension] = verbOf(action) ?? ["Accept", "change", false];
@@ -994,9 +995,13 @@ export function kindSummary(actions: AiAction[], done = false, join = " · ") {
     kind.n++;
     kinds.set(key, kind);
   }
-  return [...kinds.values()].sort((a, b) => b.n - a.n).map((kind, i) => {
+  const parts = [...kinds.values()].sort((a, b) => b.n - a.n).map((kind, i) => {
     const verb = done ? PAST[kind.verb] ?? "saved" : kind.verb.toLowerCase();
-    const text = `${verb} ${kind.n} ${kind.n === 1 || !kind.plural ? kind.noun : `${kind.noun}s`}`;
+    // An extension's noun is its name, "people", which takes no article.
+    const one = !join && kind.plural ? (/^[aeiou]/.test(kind.noun) ? "an" : "a") : "1";
+    const text = `${verb} ${kind.n === 1 ? one : kind.n} ${kind.n === 1 || !kind.plural ? kind.noun : `${kind.noun}s`}`;
     return i ? text : text.charAt(0).toUpperCase() + text.slice(1);
-  }).join(join);
+  });
+  if (join) return parts.join(join);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts.join("");
 }
