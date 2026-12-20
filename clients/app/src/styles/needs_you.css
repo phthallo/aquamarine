@@ -45,6 +45,8 @@
 .needs-agent-summary { flex: 1; min-width: 0; font-size: var(--text-base); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .needs-agent-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .needs-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--hue-violet); }
+/* A plain workflow's group: no agent's dot, its name still lined up. */
+.needs-dot[data-workflow] { background: none; }
 /* Its parts wrap in the line it sits in, so an opened error takes a line
    of its own under the name and the rest stays in place. */
 .needs-agent-status { display: contents; font-size: var(--text-xs); color: var(--ink-3); }

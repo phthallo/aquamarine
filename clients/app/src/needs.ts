@@ -46,14 +46,19 @@ export function heldSets(store: Store): AiAction[][] {
   return [...sets.values()];
 }
 
-// Sets grouped by the agent that proposed them, in the order each agent
-// first shows; sets of no agent (the AI, MCP clients, plain workflows)
-// come first, under no heading. Each group carries the sets the Reviewer
+// Sets grouped by the agent that proposed them, or for a workflow of no
+// agent by the workflow, in the order each first shows; the rest (the AI,
+// MCP clients, booking requests) come first, under no heading, so nothing
+// time-sensitive folds away. Each group carries the sets the Reviewer
 // held back from it, and its workflows paused or stopped at the AI limit.
 // The Stuck detector's tasks and Waiting-on's follow-ups (`task_agents.ts`)
-// join their agent's group. `kept`: agents whose group stays though it
-// has nothing left, such as one showing a Dismissed line with Undo.
-export type AgentRef = { id: string; name: string };
+// join their agent's group. `kept`: groups that stay though they have
+// nothing left, such as one showing a Dismissed line with Undo.
+// `workflow`: the group is a plain workflow's, keyed by its name.
+export type AgentRef = { id: string; name: string; workflow?: boolean };
+const workflowRef = (name: string): AgentRef => ({ id: `workflow:${name}`, name, workflow: true });
+const ownerOf = (action: AiAction | undefined): AgentRef | null =>
+  action?.agent ?? (action?.workflow_name && !action.booking ? workflowRef(action.workflow_name) : null);
 export interface AgentGroup { agent: AgentRef | null; sets: AiAction[][]; held: AiAction[][]; stuck: StuckTask[]; followUps: FollowUp[]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }
 export interface GroupSources { sets: AiAction[][]; held?: AiAction[][]; stuck?: StuckTask[]; followUps?: FollowUp[]; paused?: PausedWorkflow[]; capped?: PausedWorkflow[]; kept?: AgentRef[] }
 export function agentGroups(from: GroupSources): AgentGroup[] {
@@ -63,15 +68,15 @@ export function agentGroups(from: GroupSources): AgentGroup[] {
   const of = (agent: AgentRef | null | undefined) => {
     if (!agent) return none;
     let group = groups.get(agent.id);
-    if (!group) groups.set(agent.id, (group = empty({ id: agent.id, name: agent.name })));
+    if (!group) groups.set(agent.id, (group = empty({ id: agent.id, name: agent.name, ...(agent.workflow && { workflow: true }) })));
     return group;
   };
   for (const item of from.stuck ?? []) of(item.agent).stuck.push(item);
   for (const item of from.followUps ?? []) of(item.agent).followUps.push(item);
-  for (const set of from.sets) of(set[0]?.agent).sets.push(set);
-  for (const set of from.held ?? []) of(set[0]?.agent).held.push(set);
-  for (const w of from.paused ?? []) if (w.agent) of(w.agent).paused.push(w);
-  for (const w of from.capped ?? []) if (w.agent) of(w.agent).capped.push(w);
+  for (const set of from.sets) of(ownerOf(set[0])).sets.push(set);
+  for (const set of from.held ?? []) of(ownerOf(set[0])).held.push(set);
+  for (const w of from.paused ?? []) of(w.agent ?? workflowRef(w.workflow_name)).paused.push(w);
+  for (const w of from.capped ?? []) of(w.agent ?? workflowRef(w.workflow_name)).capped.push(w);
   for (const agent of from.kept ?? []) of(agent);
   return [...(decides(none) ? [none] : []), ...groups.values()];
 }

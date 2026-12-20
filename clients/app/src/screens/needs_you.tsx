@@ -88,7 +88,6 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const lined = (g: AgentGroup) => lines().some((l) => !l.inline && (l.agent?.id ?? null) === (g.agent?.id ?? null));
   const deciding = createMemo(() => groups().filter((g) => decides(g) || lined(g)));
   const statusOnly = createMemo(() => groups().filter((g) => g.agent && !decides(g) && !lined(g)));
-  const plainStatus = () => [...paused().filter((w) => !w.agent).map((w) => ({ w, capped: false })), ...capped().filter((w) => !w.agent).map((w) => ({ w, capped: true }))];
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
   const offers = () => host()?.trayRows(today()) ?? [];
@@ -107,11 +106,11 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     return page ? noteTitle(page) : "a note";
   };
   const watches = () => (store(), failingWatches(props.store));
-  const status = () => statusOnly().length || plainStatus().length || watches().length;
+  const status = () => statusOnly().length || watches().length;
   const decisions = () => deciding().length || asked().length || remote().length || offers().length || proposing() || found().length || toFile().length || asks().length;
 
-  // The first agent with something to decide starts open, unless this
-  // device folded it; an agent's group stays as this device left it.
+  // The first agent or workflow with something to decide starts open,
+  // unless this device folded it; a group stays as this device left it.
   const [open, setOpen] = createSignal(loadOpen());
   const firstAgent = () => deciding().find((g) => g.agent)?.agent?.id ?? null;
   const isOpen = (g: AgentGroup) => !g.agent || (open()[g.agent.id] ?? g.agent.id === firstAgent());
@@ -283,12 +282,6 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
         <Show when={status()}>
           <section class="needs-status" aria-label="Agents and workflows">
             <For each={statusOnly()}>{(group) => <StatusOnly store={props.store} nav={props.nav} group={group} />}</For>
-            <For each={plainStatus()}>{(item) => (
-              <p class="needs-status-line">
-                <span class="needs-status-name">{item.w.workflow_name}</span>
-                <WorkflowStatus store={props.store} nav={props.nav} workflow={item.w} capped={item.capped} />
-              </p>
-            )}</For>
             <FailingWatches store={props.store} />
           </section>
         </Show>
@@ -305,8 +298,8 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
   const needs = useNeeds();
   const [all, setAll] = createSignal(false);
   const [showHeld, setShowHeld] = createSignal(false);
-  // Only an agent's group folds past three; sets of no agent, such as a
-  // booking request, all show.
+  // Only an agent's or workflow's group folds past three; ungrouped sets,
+  // such as a booking request, all show.
   const more = () => (all() || !props.group.agent ? 0 : Math.max(0, props.group.sets.length - SHOWN));
   const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets);
   const agent = () => props.group.agent;
@@ -337,7 +330,7 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
         <div class="needs-agent-head">
           <button type="button" class="needs-agent" data-group aria-expanded={props.open} aria-label={named().name} aria-describedby={props.open ? undefined : about} onClick={props.toggle}>
             <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
-            <span class="needs-dot" aria-hidden="true" />
+            <span class="needs-dot" data-workflow={named().workflow ? "" : undefined} aria-hidden="true" />
             <span class="needs-agent-name">{named().name}</span>
             <Show when={!props.open && count()}>
               <span class="needs-agent-summary" id={about}>{summary()}<Show when={count() > 1}><span class="sr-only">, {count()} waiting</span></Show></span>
@@ -362,7 +355,7 @@ function StatusOnly(props: { store: Store; nav: Nav; group: AgentGroup }) {
   return (
     <div class="needs-status-agent">
       <p class="needs-status-line">
-        <span class="needs-status-name"><span class="needs-dot" aria-hidden="true" />{props.group.agent!.name}</span>
+        <span class="needs-status-name"><span class="needs-dot" data-workflow={props.group.agent!.workflow ? "" : undefined} aria-hidden="true" />{props.group.agent!.name}</span>
         <GroupStatus store={props.store} nav={props.nav} group={props.group} showHeld={showHeld()} toggleHeld={() => setShowHeld(!showHeld())} />
       </p>
       <Show when={showHeld()}><For each={props.group.held}>{(set) => <HeldSet store={props.store} actions={set} />}</For></Show>

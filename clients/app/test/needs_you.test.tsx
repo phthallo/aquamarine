@@ -103,7 +103,10 @@ describe("Needs you", () => {
       { id: "l1", run_id: "rl", workflow_name: "Contradiction check", tool: "notes_replace_line", summary: "Edit “Spring hackathon”: “Venue: Northside Hall.”", arguments: { id: "p1", line: "Venue TBD.", text: "Venue: Northside Hall." } },
       { id: "l2", run_id: "rl", workflow_name: "Contradiction check", tool: "notes_insert_after", summary: "Add to “Spring hackathon”: “Both halls have lifts.”", arguments: { id: "p1", after: "Venue TBD.", text: "Both halls have lifts." } }
     ];
-    const { cards } = await open(merges);
+    const { cards, el } = await open(merges);
+    // Each workflow's group; only the first starts open.
+    await vi.waitFor(() => expect(el.querySelectorAll("[data-group]")).toHaveLength(3));
+    for (const head of el.querySelectorAll<HTMLButtonElement>("[data-group][aria-expanded='false']")) head.click();
     await vi.waitFor(() => expect(cards()).toHaveLength(6));
     const card = (text: string) => cards().find((c) => c.textContent!.includes(text))!;
     expect(card("Hall booking").querySelector(".uc-decide .accept")!.textContent).toBe("Merge all");
@@ -111,6 +114,41 @@ describe("Needs you", () => {
     // Both changes are to one note, so the title names it.
     expect(card("Northside Hall").querySelector(".uc-label")!.textContent).toBe("Home: 2 changes");
     expect(card("#meeting").querySelector(".uc-decide .accept")!.textContent).toBe("Merge");
+  });
+
+  it("groups a plain workflow's sets under its name, folds all but the first, and keeps booking requests and the AI's own sets ungrouped", async () => {
+    const from = (id: string, title: string, run: string, workflow_name: string) => ({ ...task(id, title, run), workflow_name });
+    const booking = { id: "b1", run_id: "rb", booking: "Booking request from Sam Okafor", tool: "events_create", summary: "Create event “Intro call” at Mon 21 Dec 11:00", arguments: { title: "Intro call" } };
+    const paused = { kind: "paused", id: "w9", at: "2026-11-03T07:00:00Z", workflow_name: "Weekly review", error: "Timed out." };
+    const { el, cards, remount } = await open([
+      from("f1", "Follow up: Read chapter 5", "rf1", "Follow up on #waiting tasks"),
+      from("f2", "Follow up: Call Maya", "rf2", "Follow up on #waiting tasks"),
+      from("w1", "Plan next week", "rw", "Weekly review"),
+      from("s1", "Agenda for Monday", "rs", "Stand-up agenda"),
+      booking
+    ], { needs: [paused] });
+    const head = (name: string) => el.querySelector<HTMLButtonElement>(`section.needs-group[aria-label='${name}'] [data-group]`);
+    await vi.waitFor(() => expect(head("Stand-up agenda")).not.toBeNull());
+    expect([...el.querySelectorAll("[data-group]")].map((h) => h.getAttribute("aria-label"))).toEqual(["Follow up on #waiting tasks", "Weekly review", "Stand-up agenda"]);
+    expect(head("Follow up on #waiting tasks")!.getAttribute("aria-expanded")).toBe("true");
+    expect(head("Weekly review")!.getAttribute("aria-expanded")).toBe("false");
+    expect(head("Weekly review")!.querySelector(".needs-agent-summary")!.textContent).toBe("Add task “Plan next week”");
+    // The workflow's pause sits beside its name, not in a line of its own.
+    expect(text(head("Weekly review")!.parentElement!.querySelector(".needs-agent-status"))).toBe("Paused after 3 failed runs Resume Runs Why?");
+    expect(el.querySelector(".needs-status")).toBeNull();
+    // No agent's dot on a workflow's heading, and no source line in its cards.
+    expect(head("Follow up on #waiting tasks")!.querySelector(".needs-dot")!.hasAttribute("data-workflow")).toBe(true);
+    const grouped = el.querySelector("section.needs-group[aria-label='Follow up on #waiting tasks']")!;
+    expect(grouped.querySelectorAll("[data-need]")).toHaveLength(2);
+    expect(grouped.querySelector(".needs-from")).toBeNull();
+    // The two sets `open` makes (the AI's and an MCP client's) and the booking stay as cards, named by their source.
+    expect(cards().filter((c) => !c.closest(".needs-group")).map((c) => c.querySelector(".needs-from")!.textContent)).toEqual(["AI", "AI", "Booking request from Sam Okafor"]);
+    // Folding is kept on this device.
+    head("Follow up on #waiting tasks")!.click();
+    head("Weekly review")!.click();
+    remount();
+    await vi.waitFor(() => expect(head("Weekly review")?.getAttribute("aria-expanded")).toBe("true"));
+    expect(head("Follow up on #waiting tasks")!.getAttribute("aria-expanded")).toBe("false");
   });
 
   // Two merged changes to one task read "…: due on" twice, with no values.

@@ -12,7 +12,7 @@ Nothing here decides by itself. A card with no answer stays, and the count stays
 
 ## The simple case
 
-A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees the tab "Needs you" with the count "1". They open the tab. One card reads "Morning triage" (the workflow's name) as its first line, then "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add all", "Dismiss" and "Why?". They press "Add all". The tasks are added, the card goes, the count goes, and the tab shows "Nothing needs you".
+A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees the tab "Needs you" with the count "1". They open the tab. Under the open heading "Morning triage" (the workflow's name), one card reads "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add all", "Dismiss" and "Why?". They press "Add all". The tasks are added, the card goes, the count goes, and the tab shows "Nothing needs you".
 
 ## The interaction, event by event
 
@@ -34,7 +34,7 @@ The tab chosen is remembered for the session on this device, for every Today scr
 
 The page has three parts, top to bottom.
 
-**1. Decisions.** First come the change sets that no agent made: the AI bar's, MCP clients', plain workflows' and booking requests'. Each is a card whose first line names its source (the workflow's name, the MCP client's name, "AI", or "Booking request from <name>"). All of them show; none fold. A booking request has no "Why?", since its run is no conversation ([booking pages](../external/booking-pages.md)). Then comes one group for each agent, in the order of each agent's first item.
+**1. Decisions.** First come the change sets that neither an agent nor a workflow made: the AI bar's, MCP clients' and booking requests'. Each is a card whose first line names its source (the MCP client's name, "AI", or "Booking request from <name>"). These stay ungrouped and all of them show; none fold, so a booking request, which has a time to answer by, is never hidden. A booking request has no "Why?", since its run is no conversation ([booking pages](../external/booking-pages.md)). Then comes one group for each agent and one for each plain workflow (one with no agent), in the order of each one's first item. The questions in part 2, People's included, are never grouped.
 
 **2. Questions and small suggestions**, in this order:
 
@@ -46,7 +46,7 @@ The page has three parts, top to bottom.
 6. **"Entries to file"**: entries held unfiled while filing is set to Suggest. Each row reads "<block title> in <place>", with "Add" and a dismiss button.
 7. **"Suggestions to answer"**: note suggestions kept to answer later. Each row reads "<label> in <note title>", with "Open", which opens the note, and a dismiss button.
 
-**3. Status.** After a line comes the status section: one line for each agent with nothing to decide (its name and its status), one line for each plain workflow (no agent) that is paused or stopped at the AI limit, and the web watches that fail.
+**3. Status.** After a line comes the status section: one line for each agent, and for each plain workflow, with nothing to decide but a status (its name and its status), and the web watches that fail.
 
 **A change-set card**, top to bottom: the title, the rows, one row of actions, then the Reviewer's line ([proposed actions](../ai/proposed-actions.md)).
 
@@ -57,11 +57,11 @@ The page has three parts, top to bottom.
 - **"Undo all"** shows beside the actions when two or more changes are applied.
 - **People pages' talks** show as one row each (summary, "Add", ✕) instead of a card.
 
-**Agent groups.** Each agent group has a heading: a chevron, a dot, and the agent's name in bold. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent. A Suggest-tier agent's sets show only as change marks.
+**Agent and workflow groups.** Each group has a heading: a chevron, a dot for an agent (a blank of the same width for a workflow, so the names line up), and the agent's or workflow's name in bold. A plain workflow's sets of every run share its group. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent or workflow. A Suggest-tier agent's sets show only as change marks.
 
-- **Open or folded.** The first agent group with something to decide starts open. Every other agent group starts folded. A folded heading also shows the title of the first item waiting and, when two or more wait, how many (a plain number; screen readers hear ", N waiting").
-- **Remembered.** Which groups are open or folded is kept on this device (local storage), for each agent, and stays as the member left it on the next visit. It is not synced.
-- **Inside an open group.** The Stuck detector's stuck tasks and Waiting-on's follow-ups come first. Then come the change sets, three of them, and a quiet link "Show N more" that shows the rest. Then come the group's Dismissed lines.
+- **Open or folded.** The first group with something to decide starts open. Every other group starts folded. A folded heading also shows the title of the first item waiting and, when two or more wait, how many (a plain number; screen readers hear ", N waiting").
+- **Remembered.** Which groups are open or folded is kept on this device (local storage), for each agent and each workflow (by its name), and stays as the member left it on the next visit. It is not synced.
+- **Inside an open group.** The Stuck detector's stuck tasks and Waiting-on's follow-ups come first. Then come the change sets, three of them, and a quiet link "Show N more" that shows the rest. Only a group hides sets this way; ungrouped sets never do. Then come the group's Dismissed lines.
 - **Status beside the name.** Small and grey, with quiet links. "Stopped at the AI limit" has "Limits", which opens Settings, AI. "Paused after 3 failed runs" has "Resume" and "Runs". "N held back" has "Show" and "Hide", which open the Reviewer's held sets inside the group; each shows its title, "Held back: <reason>" and "Restore". Held sets are left out of the count and the notification. A paused or stopped workflow has a quiet "Why?" too, which opens its last run's error on a line of its own and closes it again.
 
 **One filled button.** The page has one filled (primary) button: the accept of the card in focus, or of the first card when none has focus. Every other accept is outlined. The filled button moves as focus moves (`J`, `K`, Tab, a click).
@@ -183,6 +183,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows one card per run's changes and per question, as many as the count says"
   - "moves between cards with J and K from the tab just clicked, and accepts the card in focus with A"
   - "names merges and line edits by their verb, not by the words their summaries quote"
+  - "groups a plain workflow's sets under its name, folds all but the first, and keeps booking requests and the AI's own sets ungrouped"
   - "shows the new values on a set's change lines, in the member's date format"
   - "shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens"
   - "puts an agent's AI limit and pause beside its name, and an agent with nothing to decide in the status section"
