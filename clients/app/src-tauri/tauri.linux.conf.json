@@ -6,11 +6,17 @@
     "linux": {
       "rpm": {
         "desktopTemplate": "linux/aquamarine.desktop",
-        "depends": ["libayatana-appindicator-gtk3"]
+        "depends": ["libayatana-appindicator-gtk3"],
+        "files": {
+          "/usr/share/applications/aquamarine.desktop": "linux/aquamarine-app-id.desktop"
+        }
       },
       "deb": {
         "desktopTemplate": "linux/aquamarine.desktop",
-        "depends": ["libayatana-appindicator3-1"]
+        "depends": ["libayatana-appindicator3-1"],
+        "files": {
+          "/usr/share/applications/aquamarine.desktop": "linux/aquamarine-app-id.desktop"
+        }
       }
     }
   }

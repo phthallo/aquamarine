@@ -1,0 +1,10 @@
+# The window's Wayland app_id is the binary name, but the bundler names the
+# visible entry after productName, so taskbars look up this hidden one.
+[Desktop Entry]
+Type=Application
+Name=Aquamarine
+Exec=aquamarine
+Icon=aquamarine
+StartupWMClass=aquamarine
+Terminal=false
+NoDisplay=true
