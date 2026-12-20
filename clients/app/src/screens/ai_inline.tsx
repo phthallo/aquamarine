@@ -8,7 +8,7 @@ import { Decide, ProposalRow } from "~/ui/proposal-row";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
-import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type BulkVerb } from "../ai_session";
+import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, summaryText, targetOf, type BulkVerb } from "../ai_session";
 import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
 import { todayDate } from "./tasks";
@@ -126,7 +126,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
     return name && props.actions.every((a) => a.workflow_name === name) ? name : null;
   };
   const named = (name: string | null | undefined, text: string) => (name ? `${name}: ${text}` : text);
-  const summary = (a: AiAction) => (workflow() ? a.summary : named(a.workflow_name, a.summary));
+  const summary = (a: AiAction) => (workflow() ? summaryText(a) : named(a.workflow_name, summaryText(a)));
   const text = () => props.label || named(workflow(), groupLabel(props.actions));
   let next = 0;
   const showNext = () => {
@@ -388,7 +388,7 @@ export function ExtensionProposals(props: { store: Store; extensionId: string })
       <div class="ai-ext-proposals">
         <ProposalBar store={props.store} bulkKey={key()} actions={actions()} />
         <For each={actions()}>{(a) => (
-          <ProposalRow class="ai-item ai-pending" store={props.store} action={a} icons {...marks(a)} name={<span class="name" title={a.summary}>{itemLabel(a)}</span>} />
+          <ProposalRow class="ai-item ai-pending" store={props.store} action={a} icons {...marks(a)} name={<span class="name" title={summaryText(a)}>{itemLabel(a)}</span>} />
         )}</For>
       </div>
     </Show>

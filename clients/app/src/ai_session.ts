@@ -897,7 +897,7 @@ export function groupLabel(actions: AiAction[]) {
   const first = actions[0];
   const n = actions.length;
   if (!first) return "";
-  if (n === 1) return first.summary;
+  if (n === 1) return summaryText(first);
   if (first.remote) return `${n} changes in ${first.server || "another service"}`;
   const verb = verbOf(first);
   if (!verb || actions.some((a) => a.tool !== first.tool)) return `${n} changes`;
@@ -953,9 +953,14 @@ export function allVerb(actions: AiAction[]) {
   return `${verbs.size === 1 ? [...verbs][0] : "Accept"} all`;
 }
 
-// The summary with a quoted YYYY-MM-DD as the app shows dates.
+// The summary with a quoted YYYY-MM-DD as the app shows dates. Where the
+// change names no record the server holds (an agent left out or garbled the
+// id), the server quotes "unknown task"; that reads as "a task" here.
+const UNKNOWN: Record<string, string> = { task: "task", event: "event", project: "project", page: "note" };
+const namedSummary = (summary: string) =>
+  summary.replace(/(?:(?:task|event|project) )?“unknown (task|event|project|page)”/g, (_all, kind: string) => `a ${UNKNOWN[kind]}`);
 export function summaryText(action: AiAction) {
-  return action.summary.replace(/“(\d{4}-\d{2}-\d{2})”/g, (all, ymd: string) => (titleDay(ymd) ? `“${noteTitle({ title: ymd })}”` : all));
+  return namedSummary(action.summary).replace(/“(\d{4}-\d{2}-\d{2})”/g, (all, ymd: string) => (titleDay(ymd) ? `“${noteTitle({ title: ymd })}”` : all));
 }
 
 // The name an action's summary quotes, or the whole summary. A quoted
@@ -963,8 +968,9 @@ export function summaryText(action: AiAction) {
 // name, its date: "Interaction on 18 Dec" for "People: log interaction
 // “2026-12-18”".
 export function itemLabel(action: AiAction) {
-  const quoted = action.summary.match(/“([^”]*)”/)?.[1];
-  if (!quoted) return action.summary;
+  const text = namedSummary(action.summary);
+  const quoted = text.match(/“([^”]*)”/)?.[1];
+  if (!quoted) return text;
   if (!titleDay(quoted)) return quoted;
   const day = noteTitle({ title: quoted });
   const noun = action.tool in CORE ? undefined : action.summary.match(/^[^:]+:\s*\S+\s+([^“]+?)\s*“/)?.[1];

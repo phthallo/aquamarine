@@ -120,7 +120,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
             const action = () => session?.().ai.latest(given) ?? given;
             return (
               <li data-status={action().status}>
-                <span class="summary">{action().summary}</span>
+                <span class="summary">{summaryText(action())}</span>
                 <Show when={Object.keys(action().arguments || {}).length}>
                   <details class="ai-args">
                     <summary>{action().remote ? `Sent to ${action().server}` : "Details"}</summary>

@@ -208,6 +208,19 @@ describe("Needs you with agents and the Reviewer", () => {
     agentTask("g1", "Link Budget", "g", { id: "ag2", name: "Link gardener", tier: "suggest" })
   ];
 
+  // The server quotes "unknown task" when the change's id names no task it
+  // holds, as when an agent leaves the id out.
+  it("says a task, not “unknown task”, on a folded heading and its change line when the change names no task", async () => {
+    const watcher = { id: "ag4", name: "Deadline watcher", tier: "ask" };
+    const nameless = { id: "d1", run_id: "rd", agent: watcher, tool: "tasks_update", summary: "Change task “unknown task”: priority", arguments: { priority: 3 } };
+    const { el } = await open([...["s1", "s2"].map((run, i) => agentTask(`x${i}`, `Follow up ${i + 1}`, run, stuck)), nameless], { needs: [] });
+    const head = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Deadline watcher'] .needs-agent");
+    await vi.waitFor(() => expect(head()?.getAttribute("aria-expanded")).toBe("false"));
+    expect(head()!.querySelector(".needs-agent-summary")!.textContent).toBe("Change a task: priority");
+    expect(changeLine({ ...nameless, summary: "Merge task “Book venue” into “unknown task”" } as unknown as AiAction)).toBe("Merge task “Book venue” into a task");
+    expect(el.textContent).not.toContain("unknown");
+  });
+
   it("groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out", async () => {
     const undone: string[] = [];
     const { el, store } = await open(night, { needs: [question] }, (fetch) => async (url, init) => {
