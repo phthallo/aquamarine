@@ -80,6 +80,14 @@ fn waiting(ws: &Workspace, tool: &str) -> Result<Vec<Value>, String> {
         .collect())
 }
 
+/// The change line Needs you shows for `action`.
+fn says(action: &Value, want: &str) -> Outcome {
+    if action["summary"].as_str() != Some(want) {
+        return Err(format!("not the line {want:?}: {action}"));
+    }
+    Ok(())
+}
+
 fn dismiss(ws: &Workspace, action: &Value) -> Outcome {
     ws.post(
         "/ai/actions/batch",
@@ -153,6 +161,7 @@ fn lecture_cards(env: &Env) -> Outcome {
     if offer["arguments"] != want {
         return Err(format!("not the lecture's cards: {offer}"));
     }
+    says(offer, "Add entries to “Week 4”: “Flashcards”")?;
     stays_dismissed(env, &ws, &workflow, offer)
 }
 
@@ -363,6 +372,7 @@ fn image_palettes(env: &Env) -> Outcome {
     if palette["arguments"] != want {
         return Err(format!("not the image's colours: {palette} for {dusk}"));
     }
+    says(palette, "Add a palette from “Dusk street”")?;
     let tags = waiting(&ws, "studio_references_update")?;
     let [tag] = tags.as_slice() else {
         return Err(format!("not one tag offer: {tags:?}"));
@@ -370,6 +380,7 @@ fn image_palettes(env: &Env) -> Outcome {
     if tag["arguments"] != json!({ "id": harbour, "tags": ["photos", "Harbour"] }) {
         return Err(format!("not the palette's tag: {tag}"));
     }
+    says(tag, "Tag “Harbour wall” with the “Harbour” palette")?;
     ws.post(
         "/ai/actions/batch",
         json!({ "ids": [tag["id"]], "decision": "accept" }),
@@ -458,6 +469,7 @@ fn moodboard_offers(env: &Env) -> Outcome {
             "not the tagged images on the coast boards: {got:?}"
         ));
     }
+    says(&offers[2], "Add “Harbour wall” to the “Coast” moodboard")?;
     ws.post(
         "/ai/actions/batch",
         json!({ "ids": [offers[2]["id"]], "decision": "accept" }),
@@ -544,6 +556,7 @@ fn dev_log(env: &Env) -> Outcome {
             "not a Journal line for each pull request: {lines:?}"
         ));
     }
+    says(&offers[0], "Add “Fix login” to the dev log")?;
     let day = offers[0]["arguments"]["date"]
         .as_str()
         .unwrap_or_default()

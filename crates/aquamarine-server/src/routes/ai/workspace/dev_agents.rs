@@ -15,7 +15,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::super::fixed_step;
-use super::super::toolbox::Tool;
+use super::super::toolbox::{self, Tool};
 use super::study_agents::{earlier, own_tool};
 use crate::routes::tasks::Ws;
 use crate::{ApiError, time};
@@ -177,7 +177,7 @@ async fn dev_log(
         let mut args = Map::new();
         args.insert("date".into(), json!(day.to_string()));
         args.insert("text".into(), json!(append_text(&entry)));
-        let line = format!("Add {} to the dev log", title.trim());
+        let line = format!("Add {} to the dev log", toolbox::quoted(&title));
         if fixed_step::record_as(
             pool,
             pool.acquire().await?,

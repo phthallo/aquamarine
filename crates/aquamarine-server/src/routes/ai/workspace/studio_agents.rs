@@ -14,7 +14,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::super::fixed_step;
-use super::super::toolbox::Tool;
+use super::super::toolbox::{self, Tool};
 use super::study_agents::{earlier, own_tool, with_skipped};
 use crate::files::Files;
 use crate::routes::extension_records::TAG_NAMES;
@@ -492,7 +492,11 @@ async fn image_palettes(
             let mut args = Map::new();
             args.insert("id".into(), json!(reference.id.to_string()));
             args.insert("tags".into(), json!(all));
-            let line = format!("Tag {name} with the {palette} palette");
+            let line = format!(
+                "Tag {} with the {} palette",
+                toolbox::quoted(&name),
+                toolbox::quoted(palette)
+            );
             if fixed_step::record_as(
                 pool,
                 pool.acquire().await?,
@@ -513,7 +517,7 @@ async fn image_palettes(
             let mut args = Map::new();
             args.insert("name".into(), json!(palette));
             args.insert("colors".into(), json!(lines));
-            let line = format!("Add a palette from {name}");
+            let line = format!("Add a palette from {}", toolbox::quoted(&name));
             if fixed_step::record_as(
                 pool,
                 pool.acquire().await?,
@@ -667,8 +671,8 @@ async fn moodboard_offers(
             args.insert("file".into(), json!(file));
             let line = format!(
                 "Add {} to the {} moodboard",
-                title(reference, "title"),
-                title(board, "title")
+                toolbox::quoted(&title(reference, "title")),
+                toolbox::quoted(&title(board, "title"))
             );
             if fixed_step::record_as(
                 pool,
