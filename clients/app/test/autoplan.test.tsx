@@ -116,6 +116,32 @@ describe("autoplan preview", () => {
   });
 
   it.each([
+    { asked: ["2026-11-08"], line: "Sunday isn't a work day, so this plans Monday 9 Nov." },
+    { asked: ["2026-11-07", "2026-11-08"], line: "Saturday to Sunday aren't work days, so this plans Monday 9 Nov." }
+  ])("on days off ($asked), plans the next work day and says so", async ({ asked, line }) => {
+    const { store, server } = await storeWith();
+    const done = autoplanSheet(store, ...(asked as [string, string?]));
+    await vi.waitFor(() => expect(document.querySelector(".autoplan-sheet .uc-set")).not.toBeNull());
+    const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
+    expect(sheet.querySelector("p.muted")!.textContent).toBe(line);
+    expect(sheet.querySelector(".uc-label")!.textContent).toBe("Plan 2 tasks");
+    button(sheet, "Plan all")!.click();
+    await done;
+    expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-09", to: "2026-11-09" }));
+    expect(store.tasks.get("a")!.scheduled_at).toBe(new Date(2026, 10, 9, 9).toISOString());
+  });
+
+  it("on a work day, says nothing about other days", async () => {
+    const { store } = await storeWith();
+    const done = autoplanSheet(store);
+    await vi.waitFor(() => expect(document.querySelector(".autoplan-sheet .uc-set")).not.toBeNull());
+    const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
+    expect(sheet.textContent).not.toContain("work day");
+    button(sheet, "Dismiss all")!.click();
+    await done;
+  });
+
+  it.each([
     {
       name: "nothing fits for one reason: the reason is the headline, not on each row",
       tasks: [{ id: "c", title: "Write the report", duration_minutes: 600 }, { id: "d", title: "Paint the fence", duration_minutes: 540 }],

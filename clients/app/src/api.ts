@@ -599,7 +599,7 @@ export class Api {
   // `from` to `to` (default: today only). With `preview` nothing is saved;
   // with `placements` only those tasks are, at those times while free.
   // With `replan`, `task_ids` may name open tasks whose time has passed.
-  autoplan(from?: string, to?: string, options: { preview?: boolean; task_ids?: string[]; replan?: boolean; placements?: { id: string; scheduled_at: string }[] } = {}) {
+  autoplan(from?: string, to?: string, options: { preview?: boolean; task_ids?: string[]; replan?: boolean; next_work_day?: boolean; placements?: { id: string; scheduled_at: string }[] } = {}) {
     return this.post<Autoplan>("/tasks/autoplan", { ...(from && { from }), ...(to && { to }), ...options });
   }
 

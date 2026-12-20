@@ -4,7 +4,7 @@ import type { AiAction, Autoplan, AutoplanPlacement, AutoplanUnplaced } from "..
 import type { Verb } from "../ai_session";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { fmtDay, fmtMinutes, fmtTime } from "../format";
+import { fmtDay, fmtDayMonth, fmtMinutes, fmtTime } from "../format";
 import { dayOf } from "../zone";
 import { attempt, notice } from "../notify";
 
@@ -44,6 +44,21 @@ const nextDay = (date: string) => {
   return d.toISOString().slice(0, 10);
 };
 
+const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
+
+// Why a plan asked for `asked` covers a later day: "Sunday isn't a work
+// day, so this plans Monday 21 Dec."
+function movedLine(asked: string, planned: string) {
+  if (planned <= asked) return null;
+  const last = new Date(`${planned}T12:00:00Z`);
+  last.setUTCDate(last.getUTCDate() - 1);
+  const lastOff = last.toISOString().slice(0, 10);
+  const [y, m, d] = planned.split("-").map(Number);
+  const day = `${weekday(planned)} ${fmtDayMonth(new Date(y, m - 1, d))}`;
+  return lastOff === asked
+    ? `${weekday(asked)} isn't a work day, so this plans ${day}.`
+    : `${weekday(asked)} to ${weekday(lastOff)} aren't work days, so this plans ${day}.`;
+}
 
 export const addLabel = (n: number) => (n ? `Add ${n} ${n === 1 ? "block" : "blocks"}` : "Add blocks");
 export const PAST = "These days are over. Nothing to plan.";
@@ -53,12 +68,13 @@ export function placementEnd(p: AutoplanPlacement) {
 }
 
 // Asks the server what Autoplan would place in the days from `from` to
-// `to`, of only `taskIds` when given. Resolves null, after a note, when it
+// `to`, of only `taskIds` when given. With `nextWorkDay`, days off are
+// planned as the next work day. Resolves null, after a note, when it
 // failed or there is nothing to show.
-export async function previewPlan(store: Store, from?: string, to?: string, taskIds?: string[]): Promise<Autoplan | null> {
+export async function previewPlan(store: Store, from?: string, to?: string, taskIds?: string[], { nextWorkDay = false } = {}): Promise<Autoplan | null> {
   let plan: Autoplan;
   try {
-    plan = await store.autoplanPreview(from, to, taskIds);
+    plan = await store.autoplanPreview(from, to, taskIds, { nextWorkDay });
   } catch (e) {
     notice({ kind: "failed", text: (e as Error)?.message || "Couldn't plan the day. Try again." });
     return null;
@@ -139,10 +155,12 @@ function placementRow(p: AutoplanPlacement, summary: string): AiAction {
 // Autoplan from a screen without a calendar grid: previews the plan for
 // `from`..`to` (today when unset) as one change set, so all, the ticked
 // blocks or none are added, and the note's Undo takes them all back. With
-// `taskIds`, only those tasks.
+// `taskIds`, only those tasks. Days off are planned as the next work day.
 export async function autoplanSheet(store: Store, from?: string, to?: string, taskIds?: string[]) {
-  const plan = await previewPlan(store, from, to, taskIds);
+  const asked = from ?? store.today?.date;
+  const plan = await previewPlan(store, from, to, taskIds, { nextWorkDay: true });
   if (!plan) return;
+  const moved = asked ? movedLine(asked, plan.from) : null;
   const shared = sharedReason(plan.unplaced);
   // Loaded when first asked for, to keep them out of the startup bundle.
   const [{ ChangeSet }] = await Promise.all([import("~/ui/change-set"), import("../styles/reset_day.css")]);
@@ -185,6 +203,7 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="autoplan-sheet">
           <DialogTitle>Autoplan</DialogTitle>
+          <Show when={moved}><p class="muted">{moved}</p></Show>
           <Show when={n} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : shared ?? "No task fits the free time."}</p>}>
             <ChangeSet label={`Plan ${n} ${n === 1 ? "task" : "tasks"}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
           </Show>

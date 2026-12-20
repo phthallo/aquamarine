@@ -1435,14 +1435,26 @@ export function fakeServer(options = {}) {
     // A stand-in planner: open inbox tasks by priority, one after another
     // from 09:00 on `from` with a 5 minute gap, up to 17:00. Only `task_ids`
     // when given; with `replan` those with a time are planned again too.
+    // Weekends are days off: a range of only those plans nothing, or with
+    // `next_work_day` moves to the next weekday.
     if (path === "/tasks/autoplan") {
-      const from = body.from || "2026-11-03";
+      const shift = (ymd, n) => { const t = new Date(`${ymd}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+      const weekend = (ymd) => [0, 6].includes(new Date(`${ymd}T12:00:00Z`).getUTCDay());
+      let from = body.from || "2026-11-03";
+      let to = body.to || from;
+      let off = true;
+      for (let day = from; day <= to; day = shift(day, 1)) if (!weekend(day)) off = false;
+      if (off && body.next_work_day) {
+        while (weekend(to = shift(to, 1)));
+        from = to;
+        off = false;
+      }
       const [y, m, d] = from.split("-").map(Number);
       let cursor = new Date(y, m - 1, d, 9).getTime();
       const end = new Date(y, m - 1, d, 17).getTime();
       const placements = [];
       const unplaced = [];
-      const past = (body.to || from) < "2026-11-03";
+      const past = to < "2026-11-03";
       const candidates = past ? [] : state.tasks
         .filter((t) => !t.parent_id && ((t.status === "inbox" && !t.scheduled_at) || (body.replan && body.task_ids && t.status !== "done")))
         .filter((t) => !body.task_ids || body.task_ids.includes(t.id))
@@ -1450,7 +1462,8 @@ export function fakeServer(options = {}) {
       for (const t of candidates) {
         const minutes = t.duration_minutes || 30;
         const row = { id: t.id, title: t.title, duration_minutes: minutes };
-        if (minutes > 480) unplaced.push({ ...row, reason: "too_long" });
+        if (off) unplaced.push({ ...row, reason: "no_work_days" });
+        else if (minutes > 480) unplaced.push({ ...row, reason: "too_long" });
         else if (cursor + minutes * 60000 > end) unplaced.push({ ...row, reason: "no_room" });
         else {
           placements.push({ ...row, scheduled_at: new Date(cursor).toISOString() });
@@ -1462,7 +1475,7 @@ export function fakeServer(options = {}) {
       if (!body.preview) {
         for (const p of kept) Object.assign(state.tasks.find((t) => t.id === p.id), { status: "planned", scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes });
       }
-      return json({ date: from, from, to: body.to || from, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced });
+      return json({ date: from, from, to, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced });
     }
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
     if (taskAction) {

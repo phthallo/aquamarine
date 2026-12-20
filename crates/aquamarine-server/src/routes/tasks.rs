@@ -1903,6 +1903,8 @@ async fn reorder(
 /// preview of the same state showed them. With `placements` (id and
 /// `scheduled_at` pairs from a preview) those tasks are kept at those
 /// times while the times are still free, and planned again otherwise.
+/// With `next_work_day`, a range without a work day is moved to the next
+/// work day, and the answer's `from` and `to` say which day that is.
 async fn autoplan(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
@@ -1952,6 +1954,17 @@ async fn autoplan(
     };
     let last = from + Days::new(MAX_DAYS - 1);
     let to = to.clamp(from, last);
+    let skip_off_days = params
+        .get("next_work_day")
+        .and_then(params::boolean)
+        .unwrap_or(false);
+    let (from, to) = match skip_off_days
+        .then(|| next_work_day(&ctx.account.preferences, from, to))
+        .flatten()
+    {
+        Some(day) => (day, day),
+        None => (from, to),
+    };
     let mut tx = state.pool.begin().await?;
     let only: Option<Vec<Uuid>> = params.has("task_ids").then(|| {
         id_list(params.get("task_ids"))
@@ -2028,6 +2041,23 @@ async fn autoplan(
         "placements": placements,
         "unplaced": unplaced,
     })))
+}
+
+/// With `next_work_day`, a range that holds no work day is planned on the
+/// first work day of the week after it instead. `None` when the range has
+/// a work day, or when no day of the week is one.
+fn next_work_day(preferences: &Value, from: NaiveDate, to: NaiveDate) -> Option<NaiveDate> {
+    if from
+        .iter_days()
+        .take_while(|d| *d <= to)
+        .any(|d| preferences::work_day(preferences, d))
+    {
+        return None;
+    }
+    to.iter_days()
+        .skip(1)
+        .take(7)
+        .find(|d| preferences::work_day(preferences, *d))
 }
 
 /// `Planner::GAP`.
@@ -2464,6 +2494,43 @@ mod tests {
         let (root, a, b, a1) = (chain[0], chain[1], chain[2], chain[3]);
         let siblings = [(a, root), (b, root), (a1, a)];
         assert_eq!(subtasks_first(root, &siblings), [a1, a, b, root]);
+    }
+
+    #[test]
+    fn a_range_without_a_work_day_moves_to_the_next_work_day() {
+        let day = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
+        let weekdays =
+            json!({ "work_days": ["monday", "tuesday", "wednesday", "thursday", "friday"] });
+        // 2026-12-19 is a Saturday.
+        assert_eq!(
+            next_work_day(&weekdays, day("2026-12-20"), day("2026-12-20")),
+            Some(day("2026-12-21"))
+        );
+        assert_eq!(
+            next_work_day(&weekdays, day("2026-12-19"), day("2026-12-20")),
+            Some(day("2026-12-21"))
+        );
+        assert_eq!(
+            next_work_day(&weekdays, day("2026-12-18"), day("2026-12-20")),
+            None
+        );
+        assert_eq!(
+            next_work_day(&weekdays, day("2026-12-21"), day("2026-12-21")),
+            None
+        );
+        let sundays = json!({ "work_days": ["sunday"] });
+        assert_eq!(
+            next_work_day(&sundays, day("2026-12-21"), day("2026-12-21")),
+            Some(day("2026-12-27"))
+        );
+        assert_eq!(
+            next_work_day(
+                &json!({ "work_days": [] }),
+                day("2026-12-20"),
+                day("2026-12-20")
+            ),
+            None
+        );
     }
 
     fn at(text: &str) -> NaiveDateTime {

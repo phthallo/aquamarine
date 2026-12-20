@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("tasks/autoplan-replan", autoplan_replan),
     case("tasks/autoplan-apply-times", autoplan_apply_times),
     case("tasks/autoplan-limits", autoplan_limits),
+    case("tasks/autoplan-next-work-day", autoplan_next_work_day),
     case("tasks/snooze-and-blocked-by", snooze_blocked),
     case("tasks/complete-blocked", complete_blocked),
     case("tasks/autoplan-skips-snoozed-and-blocked", autoplan_skips),
@@ -665,6 +666,35 @@ fn autoplan_preview(env: &Env) -> Outcome {
     over.same("/placements", json!([]))?;
     over.same("/unplaced", json!([]))?;
     preview.same("/past", json!(false))
+}
+
+/// With `next_work_day`, a day off is planned as the next work day; without
+/// it, the day off stays and nothing fits.
+fn autoplan_next_work_day(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let off = today() + chrono::Days::new(2);
+    work_days(&ws, Some(off))?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30 }),
+    )?;
+    let day = off.to_string();
+    let ask = |next: bool| {
+        ws.post(
+            "/tasks/autoplan",
+            json!({ "from": day, "preview": true, "next_work_day": next }),
+        )
+    };
+    let stays = ask(false)?;
+    env.expect(&stays, "tasks_autoplan_preview")?;
+    stays.same("/from", json!(day))?;
+    stays.same("/unplaced/0/reason", json!("no_work_days"))?;
+    let moved = ask(true)?;
+    env.expect(&moved, "tasks_autoplan_preview")?;
+    let next = (off + chrono::Days::new(1)).to_string();
+    moved.same("/from", json!(next))?;
+    moved.same("/to", json!(next))?;
+    moved.same("/placements/0/id", json!(task))
 }
 
 /// A task whose time has passed is left out of a plan, unless it is named
