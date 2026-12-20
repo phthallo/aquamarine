@@ -1322,7 +1322,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl-progress { display: flex; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
-  .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band { display: none; }
+  .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band, .tl-main > .tl > .tl-hour { display: none; }
   .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
   .tl-main > .tl:has(> .now) > .gap, .tl-main > .tl > .gap:not(:has(.tl-gap-task)), .tl-main > .tl > .gap:has(.tl-gap-task) ~ .gap { display: none; }
   .tl-main > .tl > .gap :is(.tl-meta, .tl-gap-task ~ .tl-gap-task) { display: none; }
@@ -1356,6 +1356,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tl-row > i { justify-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
+/* A past day with nothing on it: its hours down the time column, no rows. */
+.tl-row.tl-hour { padding-block: 14px; }
 .tl-title { background: none; border: 0; padding: 0 0 0 8px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .tl-title:hover { text-decoration: underline; } }
 .tl-row.done > i { background: var(--ok); border-color: var(--ok); }

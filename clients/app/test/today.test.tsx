@@ -322,6 +322,17 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  it.each([
+    ["its work hours", { work_start: "09:00", work_end: "12:00" }, ["09:00", "10:00", "11:00", "12:00"]],
+    ["9 to 5 on a day off", { work_start: "09:00", work_end: "12:00", work_days: ["tuesday"] }, ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"]]
+  ])("draws a past day with nothing on it as %s, empty", async (_, hours, marks) => {
+    const { screen } = await mount({ preferences: { timezone: "UTC", time_format: "24h", ...hours } });
+    button(screen.el, "Previous day").click();
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".tl-hour time")].map((t) => t.textContent)).toEqual(marks));
+    expect(screen.el.querySelector(".tl-empty, .tl-row:not(.tl-hour)")).toBeNull();
+    screen.dispose!();
+  });
+
   it("makes the note for a later day when something is first written to it", async () => {
     const { server, screen } = await mount({ preferences: { timezone: "UTC" } });
     button(screen.el, "Next day").click();
