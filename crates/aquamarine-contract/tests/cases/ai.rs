@@ -248,9 +248,11 @@ pub const CASES: &[Case] = &[
     case("ai/tasks-proposed-once", tasks_proposed_once),
 ];
 
-/// A run that makes the same task twice proposes it once, and a task a
-/// note already has open is not proposed again; reading the note lists
-/// those tasks.
+/// A run that makes the same task twice proposes it once, the second time
+/// with other words in place of the first when only its title matches, and
+/// a task a note already has open is not proposed again; reading the note
+/// lists those tasks. A later run of the same workflow replaces the waiting
+/// task of that title and makes none that is already open.
 fn tasks_proposed_once(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     ws.create(
@@ -304,16 +306,26 @@ fn tasks_proposed_once(env: &Env) -> Outcome {
         return Err(format!("the note's open tasks are not listed: {text}"));
     }
     let caterer = json!({ "title": "Call the caterer", "page_id": note });
+    // No note to match it by: a task the run matched twice, the second
+    // time with a note of its own.
+    let follow_up = json!({ "title": "Follow up: Read chapter 5", "due_on": "2026-12-22" });
+    let again = json!({ "title": "follow up: read chapter 5 ", "due_on": "2026-12-22", "notes": "Asked on 15 Dec." });
     let answered = ws.post(
         &calls,
         json!({ "calls": [
             { "id": "a", "name": "tasks_create", "arguments": caterer },
             { "id": "b", "name": "tasks_create", "arguments": caterer },
             { "id": "c", "name": "tasks_create", "arguments": { "title": " book the VENUE ", "page_id": note } },
+            { "id": "d", "name": "tasks_create", "arguments": follow_up },
+            { "id": "e", "name": "tasks_create", "arguments": again },
         ] }),
     )?;
     answered.status(200)?;
-    for (at, wanted) in [(1, "already"), (2, "already open for that note")] {
+    for (at, wanted) in [
+        (1, "already"),
+        (2, "already open for that note"),
+        (4, "replaces the waiting change"),
+    ] {
         let said = answered
             .at(&format!("/results/{at}/content"))
             .as_str()
@@ -323,11 +335,63 @@ fn tasks_proposed_once(env: &Env) -> Outcome {
         }
     }
     let made: i64 = env.scalar(
-        sqlx::query_scalar("SELECT count(*) FROM ai_actions WHERE ai_run_id = $1")
-            .bind(uuid(&run)?),
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ai_actions WHERE ai_run_id = $1 AND status <> 'replaced'",
+        )
+        .bind(uuid(&run)?),
     )?;
-    if made != 1 {
-        return Err(format!("{made} changes were made, not 1"));
+    if made != 2 {
+        return Err(format!("{made} changes were made, not 2"));
+    }
+    // The workflow started again, as a second change to the same task
+    // starts it: its follow-up replaces the first run's, and a task already
+    // open by that title is not made again.
+    let ferns = ws.create("/tasks", json!({ "title": "Water the ferns" }))?;
+    ws.post(
+        &format!("/ai/runs/{run}/finish"),
+        json!({ "reply": "Done." }),
+    )?
+    .same("/status", json!("done"))?;
+    let second = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "loop": "device" }),
+    )?;
+    second.status(201)?;
+    let second = second
+        .at("/run_id")
+        .as_str()
+        .ok_or("the second answer has no run_id")?
+        .to_string();
+    let answered = ws.post(
+        &format!("/ai/runs/{second}/tool_calls"),
+        json!({ "calls": [
+            { "id": "f", "name": "tasks_create", "arguments": follow_up },
+            { "id": "g", "name": "tasks_create", "arguments": { "title": "water the ferns " } },
+        ] }),
+    )?;
+    answered.status(200)?;
+    for (at, wanted) in [
+        (0, "replaces the waiting change".to_string()),
+        (1, format!("Task {ferns} with this title is already open")),
+    ] {
+        let said = answered
+            .at(&format!("/results/{at}/content"))
+            .as_str()
+            .unwrap_or_default();
+        if !said.contains(&wanted) {
+            return Err(format!("the second run's call {at} answered {said:?}"));
+        }
+    }
+    let waiting: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ai_actions WHERE ai_run_id IN ($1, $2) AND status = 'proposed' \
+             AND lower(arguments->>'title') LIKE 'follow up%'",
+        )
+        .bind(uuid(&run)?)
+        .bind(uuid(&second)?),
+    )?;
+    if waiting != 1 {
+        return Err(format!("{waiting} follow-ups wait, not 1"));
     }
     Ok(())
 }

@@ -2638,6 +2638,20 @@ async fn handle(
                 false,
             ));
         }
+        // A workflow started again by the same record, or by the task it
+        // made, would make the same task each time.
+        if tool.action_tool() == "tasks_create"
+            && run.workflow_id.is_some()
+            && let Some(id) = open_twin(conn, run.account_id, &args).await?
+        {
+            return Ok(result(
+                &call.id,
+                format!(
+                    "Task {id} with this title is already open. Nothing changed; don't make it again."
+                ),
+                false,
+            ));
+        }
     }
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
         return Ok(result(&call.id, message, true));
@@ -2714,7 +2728,10 @@ async fn handle(
         tool.server.is_none() && toolbox::seals_note(conn, run.account_id, &tool.name).await?;
     let now = time::now();
     // A change to the same record, or a new page or task of the same title,
-    // still waiting from earlier in the conversation is replaced by this one.
+    // still waiting from earlier in the conversation, or from an earlier run
+    // of the same workflow, is replaced by this one; a new one of the same
+    // title is replaced in this run too, so the set never lists one record
+    // twice.
     let same = match tool.action_tool().as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
         "projects_create" => Some(("name", args.get("name"))),
@@ -2733,8 +2750,11 @@ async fn handle(
         };
         let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
             "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
-             WHERE status = 'proposed' AND user_id = $1 AND tool = $2 AND arguments -> $3 = $4 \
-             AND ai_run_id IN (SELECT id FROM ai_runs WHERE conversation_id = $6) AND ai_run_id <> $7 \
+             WHERE status = 'proposed' AND user_id = $1 AND tool = $2 \
+             AND (arguments -> $3 = $4 \
+               OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}')))) \
+             AND ai_run_id IN (SELECT id FROM ai_runs WHERE conversation_id = $6 OR workflow_id = $9) \
+             AND (ai_run_id <> $7 OR $8) \
              RETURNING id, summary"
         ))
         .bind(run.user_id)
@@ -2744,6 +2764,8 @@ async fn handle(
         .bind(now)
         .bind(run.conversation_id)
         .bind(run.id)
+        .bind(key != "id")
+        .bind(run.workflow_id)
         .fetch_all(&mut *conn)
         .await?;
         let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
@@ -3240,23 +3262,33 @@ async fn markdown_link_folders(
 }
 
 /// A change of the same run that makes the same thing with the same
-/// arguments, waiting or saved: a model that calls a tool twice proposes it
-/// once.
+/// arguments, waiting or saved, or one already saved with the same title
+/// or name: a model that calls a tool twice proposes it once. A waiting
+/// one of the same title is replaced instead (see `same` in the caller).
 async fn same_in_run(
     conn: &mut PgConnection,
     run: Uuid,
     tool: &toolbox::Tool,
     args: &Map<String, Value>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
+    let (key, named) = match (args.get("title"), args.get("name")) {
+        (Some(title), _) => ("title", params::to_s(title)),
+        (None, Some(name)) => ("name", params::to_s(name)),
+        (None, None) => ("title", String::new()),
+    };
     sqlx::query_scalar(
         "SELECT id FROM ai_actions WHERE ai_run_id = $1 AND tool = $2 \
-         AND status IN ('proposed', 'applied') AND arguments - $4 = $3 \
+         AND ((status IN ('proposed', 'applied') AND arguments - $4 = $3) \
+           OR (status = 'applied' AND btrim($6) <> '' \
+             AND lower(btrim(arguments ->> $5)) = lower(btrim($6)))) \
          ORDER BY created_at LIMIT 1",
     )
     .bind(run)
     .bind(tool.action_tool())
     .bind(Value::Object(args.clone()))
     .bind(DRAFT)
+    .bind(key)
+    .bind(named)
     .fetch_optional(conn)
     .await
 }
@@ -3281,6 +3313,26 @@ async fn linked_twin(
     )
     .bind(account)
     .bind(page)
+    .bind(title)
+    .fetch_optional(conn)
+    .await
+}
+
+/// An open task with the same title up to case and outer spaces.
+async fn open_twin(
+    conn: &mut PgConnection,
+    account: Uuid,
+    args: &Map<String, Value>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let title = args.get("title").map(params::to_s).unwrap_or_default();
+    if title.trim().is_empty() {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        "SELECT id FROM tasks WHERE account_id = $1 AND status <> 'done' \
+         AND lower(btrim(title)) = lower(btrim($2)) LIMIT 1",
+    )
+    .bind(account)
     .bind(title)
     .fetch_optional(conn)
     .await

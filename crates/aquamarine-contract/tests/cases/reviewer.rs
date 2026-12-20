@@ -168,7 +168,9 @@ fn holds(env: &Env) -> Outcome {
     )?
     .ok()?;
     let noted = run(&ws, &planner, create("Call Maya"), || Ok(()))?;
-    ws.get("/needs")?.same("/count", json!(3))?;
+    // Planner's own earlier " call maya " is replaced by this run's, so
+    // Sorter's and this one wait.
+    ws.get("/needs")?.same("/count", json!(2))?;
     let note = review_of(&ws, &noted)?;
     if note["held"] != json!(false) || note["receipt_id"] != Value::Null {
         return Err(format!("on Ask the Reviewer still held the set: {note}"));
