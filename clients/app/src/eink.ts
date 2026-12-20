@@ -57,6 +57,8 @@ export function einkLook(): { dataset: Record<string, string>; css: string } {
 const E = `:root[data-eink="on"]`;
 // Where an e-ink display has no tab strip.
 export const EINK_NO_TABS = "(orientation: landscape) and (max-width: 1279.98px)";
+// Where the phone bar drops Forward (ui/responsive.ts re-exports it).
+export const PHONE_BAR_TIGHT = "(max-width: 599.98px)";
 
 // Every colour is one of the panel's 16 grey levels (#000, #111 … #fff), so
 // nothing dithers. Hierarchy comes from size and weight; fills become 1 px
@@ -126,6 +128,8 @@ ${E} .tab { padding-right: 64px; }
 ${E} .leaf.many .wtab { padding-right: 60px; }
 /* On its side a 7.8 inch panel has room for one pane: no tab strip. */
 @media ${EINK_NO_TABS} { ${E} .workspace .tabs { display: none; } }
+/* At 390 five 56 px buttons leave the title about 76 px: "Calendar" needs 79. */
+@media ${PHONE_BAR_TIGHT} { ${E} .app > .mobile-bar { gap: 0; } ${E} .mobile-bar .pane-title { padding-inline: 4px; } }
 /* More e-ink rules load with the Notes screen and the page bars (styles/notes.css). */
 ${E} .week > .head:has(.day-note) { min-height: 56px; padding-right: 52px; }
 ${E} .week .head .day-note { width: 48px; height: 48px; top: 4px; right: 4px; color: #000; }
