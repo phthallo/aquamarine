@@ -4,6 +4,8 @@ This sweep checks the Done list of the proactive agents plan (G9–G38, API and 
 
 G39 (Study, Dev and Studio packs) was swept in the third pass, on `main` at `06de49a41` (rows 8a–8e). The third pass ran its contract cases against a server on port 3990 (`aquamarine_contract_710`) and drove the app against drive-server on port 3991 (`aquamarine_drive_710`), seeded with `seed --agents-night`. Its shots are in `~/.cache/aq-7.10-shots/pass3/`.
 
+The fourth pass started from `main` at `f112114e8` on branch `wp/7.10-sweep-4`. It drove the app against drive-server on port 3996 (`aquamarine_drive_sw4`, stand-in model on 3997), and its shots are in `~/.cache/aq-7.10-shots/pass4/`. Its results are in "Fourth pass" below.
+
 ## Done list
 
 | # | Item | Result | Evidence | Fix commit |
@@ -45,6 +47,14 @@ G39 (Study, Dev and Studio packs) was swept in the third pass, on `main` at `06d
 | `live/run-text-for-its-member-with-ai-on` fails when run alone | Fixed (real) | It failed on every freshly started server, with `missed: {}`. The first stream waited for the listener, which then sent `missed` to a stream that had not yet said `ready`. The listener now sends `missed` before it marks itself up, and a stream resubscribes before `ready`. The case alone on a fresh server failed before and passes after (twice). The `live/` group passes. | 437f024a3 |
 | Needs you counts sets, not rows | Kept as sets, doc fixed | The count is of decisions. A change set is one decision (Accept all, Dismiss all), so two people from one People pages run read "Needs you 1", the same as the doc's "Add 2 tasks" example. Counting rows would turn one 10-link set into "10". `needs-you.md` contradicted itself ("not of cards") and now says this. | 08747cd0a |
 
+## Fourth pass
+
+| Item | Result | Evidence | Fix commit |
+| --- | --- | --- | --- |
+| `marginfit` ran only by hand ("Left for the next pass" 4) | Fixed | The suggestions' lane (rows from 180px of margin, dots below it) moved from `note_suggestions.tsx` to `editor/marks.ts` as `suggestionLane(free)`, beside `MARGIN` and `MARK_X`. `change_marks.test.ts` "keeps suggestion dots and rows off the change marks' lane at every margin that has marks" checks every margin from 48px to 400px against the 7px mark dot, and checks that the lane stays inside the margin. With the old 6px dot offset put back it fails with "dots at 6px with 48px of margin". No CI job runs `drive.mjs` (`loops.yml` only records demos), so the check is in vitest. `marginfit` stays as the in-browser check. | 505ffeae2 |
+| The e-ink phone bar cut the title to "N." (owner note 13) | Fixed | ScarletCove asked to keep Back, to drop Forward only where the title has no room, and to keep Forward on the Nomad. Below 600px (`PHONE_BAR_TIGHT`, `ui/responsive.ts`) the e-ink phone bar shows Back only. Alt+Right still goes forward. The Nomad (749) and wide e-ink keep both buttons. `phone_shell.test.tsx` checks three things: no Forward in the e-ink phone bar, Forward in the bar at 749×998, and Forward in the wide e-ink layout. It fails with Forward put back at 390, and fails with Forward hidden at every width. Shots: `pass4/eink-390-before.png` (Today read "T.."), `pass4/eink-390-after.png`, `pass4/eink-749-before.png` and `pass4/eink-749-after.png` (Settings, with both buttons and about 400px left for the title). Calendar's title at 390 is still cut ("Calend…"): the bar still holds Back, the sidebar button, the bell, Search and More (owner note 17). | 1d05b9c8f |
+| The stand-in Reviewer gave one reason for every set (owner note 16) | Fixed | `drive.mjs`'s stand-in now reads the "Older set" and "Newer set" lines in the Reviewer's prompt. It takes each line's record (its first quote) and merges only when both sets change the same record. The reason names that record: "Both move the due date of Venue walkthrough." when both lines change a due date, and "Both change Spring hackathon." otherwise. `seed --agents-night` now fails if the Reviewer merged no set, or merged one with a reason that names no record both sets change. With the old fixed reason put back, the seed fails with: the Reviewer merged a set saying "Both move the due date of Venue walkthrough.", which names none of ["Spring hackathon"]. On screen: `pass4/needs-1280-reasons.png`. | 42809297f |
+
 ## For the owner
 
 1. **Sealed: agents waiting on a device are not in the brief.** A run that skipped or waited on sealed notes records that only in its reply text. Showing "Waiting for a device: Page watchers, Reading digest" in the welcome-back card needs a run to record that it waited (a run status or a context flag), rather than the brief matching reply text. That is a design choice, so it was not built.
@@ -59,16 +69,18 @@ G39 (Study, Dev and Studio packs) was swept in the third pass, on `main` at `06d
 10. **A suggestion's sheet row repeats itself.** "Question queue Add to “Spring hackathon”: “Both Northside Hall…”" is followed by "Both Northside Hall…" as its where-line. Fixed in the third pass (row 5j).
 11. **Ask suggestions use the writer's hue.** `g-note-marks` draws Ask agents' rings orange. The app draws every agent violet, filled for a change and hollow for a suggestion.
 12. **Seeded agents are not pack agents.** The night seed makes agents by name, so Agents lists them under "Other" with their workflows as the description, not under Notes, Tasks and Research as `g-agents` does. Follow-up 4 (all packs on) covers this.
-13. **E-ink phone bar cuts the screen title to "N."** On e-ink the phone bar keeps Back and Forward (d1413a593, since a Supernote has no back gesture), so with the larger e-ink buttons the title gets about 40px at 390 (`pass3/note-390-eink.png`). Dropping Forward on e-ink phones, or hiding the title there (the bottom bar names the screen), each change the bar's design, so neither was built.
+13. **E-ink phone bar cuts the screen title to "N."** On e-ink the phone bar keeps Back and Forward (d1413a593, since a Supernote has no back gesture), so with the larger e-ink buttons the title gets about 40px at 390 (`pass3/note-390-eink.png`). Dropping Forward on e-ink phones, or hiding the title there (the bottom bar names the screen), each change the bar's design, so neither was built. Fourth pass: Forward is dropped below 600px (see "Fourth pass").
 14. **`g-phone` draws a draft inline at rest.** The plan says nothing inline in a note at rest, and the app follows the plan: the draft is in the changes sheet.
 15. **Today's "1 overdue" chip** next to the date is a tinted rounded label, close to the "no pills" rule. It predates phase 7 and sits in Today's header, so it was left.
-16. **A Reviewer reason that does not fit its set.** In `matrix/needs-768-light.png`, Contradiction check's set ("Edit 1 line · add 1 line") says "With Question queue's changes: Both move the due date of Venue walkthrough." Neither set moves a due date. This is the seed, not the Reviewer: `drive.mjs`'s stand-in model answers every Reviewer check with that one reason. A seed that gives each pair a reason of its own would make the shots fair.
+16. **A Reviewer reason that does not fit its set.** In `matrix/needs-768-light.png`, Contradiction check's set ("Edit 1 line · add 1 line") says "With Question queue's changes: Both move the due date of Venue walkthrough." Neither set moves a due date. This is the seed, not the Reviewer: `drive.mjs`'s stand-in model answers every Reviewer check with that one reason. A seed that gives each pair a reason of its own would make the shots fair. Fixed in the fourth pass.
+17. **E-ink Calendar title at 390.** With Forward gone, Today and Notes fit in the e-ink phone bar, but "Calendar" still reads "Calend…" (`pass4/eink-390-after.png`). Giving it more room means taking another button out of the bar, such as Search, which the bottom bar does not offer.
+18. **A workspace holds at most 10 agents** (`MAX_AGENTS`, `members.rs`). `index.json` lists 33 packs, so "a night with all agents on" (row 1a) cannot happen in one workspace. The fourth pass seeds packs by group, each group in its own workspace.
 
 ## Left for the next pass
 
 The second pass's list was done in the third pass: the e-ink overlap (row 5i), G39 for Study, Dev and Studio (rows 8a–8e), the narrow sheet shots (row 5k), the unchecked matrix shots (row 5l) and the one-action wording (row 5h).
 
 1. **All packs on.** Make the seed install every `index.json` pack through `POST /settings/agents` with its slug, to check the brief and the budget with all agents, and to shoot the G39 sets and the Agents screen grouped by kind.
-2. **The seed's Reviewer reason (owner note 16).** Have the stand-in model word a reason from the pair it is shown, so Needs you shots don't show a wrong one.
+2. **The seed's Reviewer reason (owner note 16).** Done in the fourth pass.
 3. **G39 on screen.** Row 8e: nothing of Study, Dev or Studio was shot.
-4. **`marginfit` runs by hand only.** No suite runs it, so a later change can bring the overlap back unseen; it could join the post-deploy click walk.
+4. **`marginfit` runs by hand only.** Done in the fourth pass, as a vitest check.
