@@ -216,6 +216,24 @@ export const MARGIN = 48;
 // From the text's right edge to the middle of a mark, whose button is 24px.
 export const MARK_X = 18;
 
+// Suggestions in the same margin (note_suggestions.tsx): rows with labels
+// from ROWS_AT, only dots below it. A narrow pane leaves less margin than
+// the dots need: they move left into the text column's padding rather than
+// past the pane's edge, which would give the pane a horizontal scrollbar. A
+// margin wide enough for change marks puts the dots past the marks' lane.
+export const ROWS_AT = 180;
+export const ROW_GAP = 24;
+const ROW_WIDTH = 220;
+const DOT_WIDTH = 16;
+const DOT_EDGE = 4;
+
+// Where the suggestions' lane starts past the text's right edge, and how
+// wide it is, given `free` px from that edge to the pane's.
+export function suggestionLane(free: number): { mode: "rows" | "dots"; left: number; width: number } {
+  if (free >= ROWS_AT) return { mode: "rows", left: ROW_GAP, width: Math.min(ROW_WIDTH, free - ROW_GAP - 16) };
+  return { mode: "dots", left: Math.min(free >= MARGIN ? MARK_X + 12 : 6, free - DOT_WIDTH - DOT_EDGE), width: DOT_WIDTH };
+}
+
 // Sent to the rich editor's element with the blocks that have a mark and
 // each mark's element id, for the editor to point the block at its mark
 // with aria-describedby (rich.ts describedBlocks). Its own DOM is redrawn

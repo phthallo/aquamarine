@@ -1,7 +1,7 @@
 // Which blocks of a note an agent's changes marked, and which words each
 // change added (G9 change marks).
 import { describe, it, expect } from "vitest";
-import { addedRuns, markBlocks, plain, type Mark } from "../src/editor/marks";
+import { addedRuns, MARGIN, MARK_X, markBlocks, plain, suggestionLane, type Mark } from "../src/editor/marks";
 
 const mark = (id: string, before: string | null, extra: Partial<Mark> = {}): Mark => ({
   id, run_id: null, kind: "change", status: "applied", tool: "notes_update", summary: `Change ${id}`,
@@ -56,5 +56,16 @@ describe("change marks", () => {
       mark("c", null)
     ]);
     expect(blocks.map((b) => [b.text, b.marks.map((m) => m.id)])).toEqual([["Groceries", ["c"]], ["Milk 2", ["s"]]]);
+  });
+
+  // The geometry drive.mjs's `marginfit` step measures in a real browser.
+  it("keeps suggestion dots and rows off the change marks' lane at every margin that has marks", () => {
+    // A mark is a 7px dot centred MARK_X past the text (marks.css).
+    const dot = { from: MARK_X - 3.5, to: MARK_X + 3.5 };
+    for (let free = MARGIN; free <= 400; free++) {
+      const lane = suggestionLane(free);
+      expect(lane.left + lane.width <= dot.from || lane.left >= dot.to, `${lane.mode} at ${lane.left}px with ${free}px of margin`).toBe(true);
+      expect(lane.left + lane.width).toBeLessThanOrEqual(free);
+    }
   });
 });

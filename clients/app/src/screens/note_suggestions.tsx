@@ -28,7 +28,7 @@ import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
 import type { AiLines, AiLineValue } from "../editor/line_values";
-import { MARGIN, MARK_X } from "../editor/marks";
+import { ROW_GAP, ROWS_AT, suggestionLane } from "../editor/marks";
 import { deviceLocale, editableNumber, typedValue, type Rates } from "../line_values/calc";
 import { forgetRemembered, lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type RememberScope, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
 import { currencyRates, wantRates } from "../line_values/rates";
@@ -502,22 +502,11 @@ interface Open { key: string; below: number; above: number; left: number; dock: 
 // A margin row: the suggestion `key` beside its line, `top` from the top
 // of the page column.
 interface Row { key: string; from: number; to: number; label: string; kind: string; question: boolean; quiet: boolean; top: number }
-// Room right of the text column: rows with labels and the card docked
-// beside its line from ROWS_AT, only dots below it. A docked card fills
-// the margin up to DOCK_WIDTH, keeping DOCK_EDGE clear.
-const ROWS_AT = 180;
-const ROW_GAP = 24;
+// From ROWS_AT the card docks beside its line, filling the margin up to
+// DOCK_WIDTH and keeping DOCK_EDGE clear (suggestionLane places the rows).
 const DOCK_EDGE = 16;
 const DOCK_WIDTH = 256;
 const ROW_HEIGHT = 28;
-const ROW_WIDTH = 220;
-// A narrow pane leaves less margin than the dots need: they move left into
-// the text column's padding rather than past the pane's edge, which would
-// give the pane a horizontal scrollbar.
-const DOT_WIDTH = 16;
-const DOT_EDGE = 4;
-// A margin wide enough for change marks puts the dots past the marks' lane.
-const dotLeft = (free: number) => Math.min(free >= MARGIN ? MARK_X + 12 : 6, free - DOT_WIDTH - DOT_EDGE);
 const SHEET_BELOW = 640;
 
 // An AI proposal on screen, or an accepted one whose words changed since.
@@ -876,7 +865,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
   const [geom, setGeom] = createSignal({ left: 0, free: 0 }, { equals: (a, b) => a.left === b.left && a.free === b.free });
   const [rows, setRows] = createSignal<Row[]>([]);
-  const mode = () => (geom().free >= ROWS_AT ? "rows" : "dots");
+  const lane = () => suggestionLane(geom().free);
+  const mode = () => lane().mode;
   const resized = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureSoon()) : null;
   onCleanup(() => resized?.disconnect());
   let frameId = 0;
@@ -2293,7 +2283,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     <>
       <Show when={hostEl()}>{(host) => (
         <Portal mount={host()}>
-          <div class="sg-rows" data-mode={mode()} style={{ left: `${mode() === "rows" ? geom().left + ROW_GAP : geom().left + dotLeft(geom().free)}px`, width: `${mode() === "rows" ? Math.min(ROW_WIDTH, geom().free - ROW_GAP - 16) : DOT_WIDTH}px` }}>
+          <div class="sg-rows" data-mode={mode()} style={{ left: `${geom().left + lane().left}px`, width: `${lane().width}px` }}>
             <For each={rows()}>{(r) => (
               <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} question={r.question} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
                 onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
