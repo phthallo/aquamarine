@@ -1,7 +1,7 @@
 // Drives the web app in headless Chromium against script/drive-server, so an
 // agent can check a change by using it and keep a screenshot as proof.
 //
-//   node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--set hackathon|coursework] [--agents-night]
+//   node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--set hackathon|coursework] [--agents-night] [--packs <folder or slug,…>]
 //   node script/drive.mjs perf    timings for docs/performance-history.md
 //   node script/drive.mjs [--size 1280x800] [--dpr 1] [--touch] [--video <dir>] <step>...
 //   node script/drive.mjs loop <file> [--out <dir>]
@@ -32,7 +32,10 @@
 // starter set (onboarding.rs STARTER_SETS). --agents-night (implies --ai)
 // adds four task agents, four notes agents and the Reviewer and runs a night
 // of their changes against the stand-in model (seedAgentsNight); the notes
-// agents leave marks on the note "Spring hackathon". --video records the run as a
+// agents leave marks on the note "Spring hackathon". --packs (implies --ai)
+// installs the agent packs in those community/agents folders or with those
+// slugs, gives each something to do and runs it once (seedPacks), e.g.
+// --packs study,studio,dev,reviewer. --video records the run as a
 // WebM in <dir>. --dpr sets the device pixel ratio, and --touch makes the
 // page a touch screen (hover: none, pointer: coarse), as on a phone or a
 // Supernote.
@@ -181,7 +184,9 @@ async function seed(options) {
     SELECT id FROM workspace;`).split("\n").pop();
   const real = realModel();
   const agentsNight = options.includes("--agents-night");
-  const session = { server, token, account, email, ai: options.includes("--ai") || sealed || agentsNight, sealed, real: !!real };
+  const packList = options.includes("--packs") ? (options[options.indexOf("--packs") + 1] ?? "").split(",").filter(Boolean) : null;
+  if (packList && !packList.length) fail("--packs needs folders or slugs, e.g. study,studio,dev,reviewer");
+  const session = { server, token, account, email, ai: options.includes("--ai") || sealed || agentsNight || !!packList, sealed, real: !!real };
   // Finishing onboarding with a starter set (onboarding.rs STARTER_SETS)
   // makes its records, as the demo shows them.
   if (set) await api(session, "PATCH", "/onboarding", { step: "first", starter: set });
@@ -215,9 +220,15 @@ async function seed(options) {
     if (real) fail("--agents-night needs the stand-in model: unset AQUAMARINE_DRIVE_MODEL_KIND");
     await seedAgentsNight(session);
   }
+  let packCount = 0;
+  if (packList) {
+    // The Reviewer's overlap check asks the stand-in model.
+    const model = real ? null : await standInModel().catch((e) => fail(`the stand-in model could not listen on ${AI_PORT}: ${e.message}`));
+    try { packCount = await seedPacks(session, packList); } finally { model?.close(); }
+  }
   mkdirSync(state, { recursive: true });
   writeFileSync(sessionFile, JSON.stringify(session, null, 2), { mode: 0o600 });
-  console.log(`seeded ${email}, workspace ${account}${session.ai ? `, AI on${real ? ` (${real.model})` : ""}` : ""}${sealed ? ", device workflow" : ""}${mcp ? `, MCP client ${mcp}` : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}${agentsNight ? ", eight agents, the Reviewer and a night of their changes" : ""}`);
+  console.log(`seeded ${email}, workspace ${account}${session.ai ? `, AI on${real ? ` (${real.model})` : ""}` : ""}${sealed ? ", device workflow" : ""}${mcp ? `, MCP client ${mcp}` : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}${agentsNight ? ", eight agents, the Reviewer and a night of their changes" : ""}${packCount ? `, ${packCount} agent packs run once` : ""}`);
 }
 
 // `seed --agents-night`: four task agents on Ask and the Reviewer on Auto, then
@@ -277,6 +288,121 @@ async function seedAgentsNight(session) {
     model.close();
   }
 }
+
+// `seed --packs <group or slug,…>`: installs the agent packs in those
+// folders of community/agents (study, studio, dev, …) or with those slugs,
+// as the app does (agent_packs.ts installPack): the agent, its workflows,
+// then its tier. Then it adds what each pack's pass needs to propose
+// something (from the contract cases named in PACK_DATA), runs each
+// workflow once and fails naming any pack that changed nothing. A
+// workspace holds at most 10 agents (members.rs MAX_AGENTS), so the 33
+// packs need several seeds.
+async function seedPacks(session, wanted) {
+  const index = JSON.parse(readFileSync(join(app, "../../community/agents/index.json"), "utf8"));
+  const packs = index.filter((line) => wanted.includes(line.slug) || wanted.includes(line.path.split("/")[0]));
+  const unknown = wanted.filter((w) => !index.some((line) => line.slug === w || line.path.startsWith(`${w}/`)));
+  if (unknown.length) fail(`--packs: no pack or folder ${unknown.join(", ")} in community/agents/index.json`);
+  if (packs.length > 10) fail(`--packs: ${packs.length} packs, but a workspace holds at most 10 agents`);
+  const missing = packs.filter((p) => !PACK_DATA[p.slug] && !PACK_SKIPPED[p.slug]).map((p) => p.slug);
+  if (missing.length) fail(`--packs: no seed data yet for ${missing.join(", ")}`);
+  const workflows = [];
+  for (const line of packs) {
+    const pack = JSON.parse(readFileSync(join(app, "../../community/agents", line.path), "utf8"));
+    await api(session, "POST", "/settings/agents", { name: pack.name, slug: pack.slug });
+    const agent = (await api(session, "GET", "/agents")).agents.find((a) => a.slug === pack.slug).id;
+    for (const w of pack.workflows) {
+      const tool = w.tool || null;
+      const made = await api(session, "POST", "/workflows", {
+        name: w.name, instructions: tool ? null : w.instructions, tool, tool_arguments: tool ? (w.tool_arguments ?? {}) : null,
+        saves: false, fetches: false, remote_server_ids: [], starts: w.starts ?? [], conditions: w.conditions ?? null,
+        ...(w.runs_on && { runs_on: w.runs_on }), enabled: false, agent_id: agent
+      });
+      workflows.push({ slug: pack.slug, id: made.id });
+    }
+    await api(session, "PUT", `/agents/${agent}/tiers`, { tier: pack.tier });
+  }
+  for (const line of packs) await PACK_DATA[line.slug]?.(session);
+  // Past the 5 minutes edit etiquette waits after a person's edit (ai/etiquette.rs).
+  psql(`UPDATE changes SET created_at = created_at - interval '10 minutes' WHERE account_id = '${session.account}';`);
+  for (const { slug, id } of workflows) {
+    if (PACK_SKIPPED[slug]) continue;
+    const { run_id } = await api(session, "POST", `/workflows/${id}/run`);
+    for (let i = 0; i < 60 && (await api(session, "GET", `/ai/runs/${run_id}`)).status === "running"; i++) await new Promise((r) => setTimeout(r, 500));
+  }
+  // A tier turns the pack's starts on, so a pass may have run before the
+  // one above: count every run of the workflow.
+  const idle = workflows.filter(({ slug, id }) => !PACK_SKIPPED[slug] && psql(`SELECT count(*) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id WHERE r.workflow_id = '${id}';`) === "0");
+  if (idle.length) fail(`--packs: ${idle.map((w) => w.slug).join(", ")} changed nothing`);
+  return packs.length;
+}
+
+// Packs the seed installs but doesn't run, and why.
+const PACK_SKIPPED = {
+  "pull-requests": "runs on a device, with a runner set up for code changes",
+  reviewer: "looks at the other agents' sets as their runs end"
+};
+
+const dayFromNow = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+// A 4×4 PNG, three columns #1d3557 and one #e63946 (audience_agents.rs DUSK_PNG).
+const DUSK_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAE0lEQVR42mOQNQ2HoGeWbgzEcQBR0w2B+Y/h8gAAAABJRU5ErkJggg==";
+
+async function studioReference(session, title, tags) {
+  const res = await fetch(`${session.server}/api/v1/attachments?id=${crypto.randomUUID()}&name=${encodeURIComponent(`${title}.png`)}`, {
+    method: "POST", headers: { Authorization: `Bearer ${session.token}`, "X-Aquamarine-Account": session.account, "Content-Type": "image/png" }, body: Buffer.from(DUSK_PNG, "base64")
+  });
+  if (!res.ok) fail(`upload ${title}.png: ${res.status} ${await res.text()}`);
+  const { name } = await res.json();
+  await api(session, "POST", "/extensions/studio/records/references", { data: { title, file: name, kind: "photo" }, tags });
+}
+
+let studioInstalled = false;
+async function installStudio(session) {
+  if (studioInstalled) return;
+  const m = JSON.parse(readFileSync(join(app, "../../community/studio/manifest.json"), "utf8"));
+  await api(session, "PUT", "/extensions/studio", { name: m.name, version: m.version, collections: m.collections, tools: m.tools });
+  studioInstalled = true;
+}
+
+// What each pack's pass needs to propose a change, from its contract case.
+const PACK_DATA = {
+  // audience_agents.rs lecture_flashcards: a note in Lectures with a term
+  // defined, last changed more than 2 minutes ago.
+  "lecture-flashcards": async (session) => {
+    const folder = (await api(session, "POST", "/pages", { title: "Lectures", kind: "folder" })).id;
+    const note = (await api(session, "POST", "/pages", { title: "Week 4", parent_id: folder, body: "Osmosis: water moving across a membrane\n\nDiffusion: particles spreading from high to low concentration" })).id;
+    psql(`UPDATE pages SET updated_at = now() - interval '5 minutes' WHERE id = '${note}';`);
+  },
+  // exam_practice_quiz: an exam 1 to 3 days away.
+  "exam-practice": (session) => api(session, "POST", "/calendar_events", { title: "Biology midterm", starts_at: `${dayFromNow(2)}T12:00:00Z`, ends_at: `${dayFromNow(2)}T13:00:00Z` }),
+  // book_study_sessions: an open practice task with no time.
+  "study-sessions": (session) => api(session, "POST", "/tasks", { title: "Practice quiz: Chemistry final", due_on: dayFromNow(5), duration_minutes: 45 }),
+  // image_palettes: a new library image no saved palette matches.
+  "image-palettes": async (session) => {
+    await installStudio(session);
+    await studioReference(session, "Dusk street", []);
+  },
+  // moodboard_offers: a tagged image and a board on a canvas with that tag.
+  "moodboard-offers": async (session) => {
+    await installStudio(session);
+    await studioReference(session, "Harbour at dusk", ["coast"]);
+    const canvas = (await api(session, "POST", "/pages", { title: "Coast", kind: "canvas", body: JSON.stringify({ nodes: [], edges: [] }) })).id;
+    await api(session, "POST", "/extensions/studio/records/boards", { data: { title: "Coast", tag: "coast", note_id: canvas } });
+  },
+  // notes_agents.rs: two notes whose titles differ only in case.
+  "merge-finder": async (session) => {
+    await api(session, "POST", "/pages", { title: "Venue options", body: "Town hall" });
+    await api(session, "POST", "/pages", { title: "venue options", body: "Library" });
+  },
+  // notes_agents.rs: three notes with the same headings.
+  "template-spotting": async (session) => {
+    for (const day of ["12 Dec", "19 Dec", "26 Dec"]) await api(session, "POST", "/pages", { title: `Standup ${day}`, body: `# Standup ${day}\n## Done\n- x\n## Next\n## Blockers` });
+  },
+  // dev_log: a task with a pull request, finished within 48 hours.
+  "dev-log": async (session) => {
+    const task = (await api(session, "POST", "/tasks", { title: "Fix the login redirect", notes: "Draft PR: https://github.com/owner/repo/pull/7" })).id;
+    await api(session, "POST", `/tasks/${task}/complete`, {});
+  }
+};
 
 // A real provider to record fixtures from, from the environment.
 function realModel() {
@@ -1106,4 +1232,4 @@ if (args[0] === "seed") await seed(args.slice(1));
 else if (args[0] === "perf") await perf();
 else if (args[0] === "loop") process.exit(await playLoop(args.slice(1)));
 else if (args.length) process.exit((await drive(args)).code);
-else fail("usage: node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--agents-night] |node script/drive.mjs [--size WxH] [--video <dir>] <step>... | node script/drive.mjs loop <file> [--out <dir>]");
+else fail("usage: node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--agents-night] [--packs <folder or slug,…>] | node script/drive.mjs [--size WxH] [--video <dir>] <step>... | node script/drive.mjs loop <file> [--out <dir>]");
