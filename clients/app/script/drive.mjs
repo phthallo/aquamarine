@@ -270,6 +270,7 @@ async function seedAgentsNight(session) {
     }
     // The Reviewer's overlap check is a queued job: give it a moment.
     await new Promise((r) => setTimeout(r, 3000));
+    checkMergeReasons(session);
     const marks = await api(session, "GET", `/records/page/${night.records.note}/marks`);
     if (marks.marks.length < 4) fail(`"Spring hackathon" has ${marks.marks.length} marks, not 4: ${JSON.stringify(marks.marks.map((m) => [m.writer.name, m.status]))}`);
   } finally {
@@ -321,7 +322,8 @@ function standInCalls(request) {
   if (!request.tools) return null;
   // The Reviewer's overlap check (ai/reviewer.rs) asks for one "review" call.
   if (request.tools.some((t) => t.function?.name === "review")) {
-    return [call("review", { merge: true, reason: "Both move the due date of Venue walkthrough." })];
+    const prompt = messages.filter((m) => m.role === "user").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
+    return [call("review", reviewAnswer(prompt))];
   }
   const nightAgent = /DRIVE-NIGHT-([A-Z])/.exec(JSON.stringify(messages.filter((m) => m.role !== "tool")))?.[1];
   if (nightAgent && results.length === 0) return nightCalls(nightAgent).map(([name, args], i) => call(name, args, i));
@@ -334,6 +336,35 @@ function standInCalls(request) {
     return Array.from({ length: 12 }, (_, i) => call("tasks_create", { title: `Pack item ${i + 1}` }, i));
   }
   return null;
+}
+
+// The record each line of a change set names: its summary's first quote
+// (toolbox.rs `summary`), as in `Change task “Venue walkthrough”: due on`.
+const recordsOf = (lines) => lines.split("\n").map((line) => /“([^”]+)”/.exec(line)?.[1]).filter(Boolean);
+
+// The stand-in Reviewer's answer for the two sets in its prompt ("Older set,
+// from …" then "Newer set, from …"): merge when both change one record, with
+// a reason that names it.
+function reviewAnswer(prompt) {
+  const [, older = "", newer = ""] = /Older set, from [^\n]*:\n([\s\S]*?)\n\nNewer set, from [^\n]*:\n([\s\S]*)/.exec(prompt) ?? [];
+  const shared = recordsOf(older).find((name) => recordsOf(newer).includes(name));
+  if (!shared) return { merge: false, reason: "They change different records." };
+  const due = (lines) => lines.split("\n").some((line) => line.includes(`“${shared}”`) && /\bdue\b/.test(line));
+  return { merge: true, reason: due(older) && due(newer) ? `Both move the due date of ${shared}.` : `Both change ${shared}.` };
+}
+
+// Fails when the Reviewer merged no set, or merged one with a reason that
+// names no record both sets change, so a later shot can't show a reason
+// that doesn't fit.
+function checkMergeReasons(session) {
+  const rows = psql(`SELECT h.reason || E'\\x1f' || (SELECT string_agg(summary, E'\\x1e') FROM ai_actions WHERE ai_run_id = h.ai_run_id) || E'\\x1f' || (SELECT string_agg(summary, E'\\x1e') FROM ai_actions WHERE ai_run_id = h.merged_into)
+    FROM review_holds h WHERE h.account_id = '${session.account}' AND h.kind = 'merged';`);
+  if (!rows) fail("the Reviewer merged no set: its overlap check did not run or answered merge false");
+  for (const row of rows.split("\n").filter(Boolean)) {
+    const [reason, newer, older] = row.replaceAll("\x1e", "\n").split("\x1f");
+    const shared = recordsOf(older).filter((name) => recordsOf(newer).includes(name));
+    if (!shared.some((name) => reason.includes(name))) fail(`the Reviewer merged a set saying "${reason}", which names none of ${JSON.stringify(shared)}`);
+  }
 }
 
 // `seed --agents-night`: the records the agents' runs change, by name, and
