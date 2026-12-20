@@ -115,6 +115,40 @@ describe("autoplan preview", () => {
     await done;
   });
 
+  it.each([
+    {
+      name: "nothing fits for one reason: the reason is the headline, not on each row",
+      tasks: [{ id: "c", title: "Write the report", duration_minutes: 600 }, { id: "d", title: "Paint the fence", duration_minutes: 540 }],
+      headline: "Each task is longer than the work hours.",
+      rows: ["Write the report 10 h", "Paint the fence 9 h"]
+    },
+    {
+      name: "some fit and the rest share a reason: it is said once under Left for later",
+      tasks: [{ id: "a", title: "Call the bank" }, { id: "c", title: "Write the report", duration_minutes: 600 }],
+      headline: null,
+      note: "This task is longer than the work hours.",
+      rows: ["Write the report 10 h"]
+    },
+    {
+      name: "reasons differ: each row keeps its own",
+      tasks: [{ id: "a", title: "Call the bank", priority: 3 }, { id: "d", title: "Sort the shed", duration_minutes: 470 }, { id: "c", title: "Write the report", duration_minutes: 600 }],
+      headline: null,
+      rows: ["Sort the shed 7 h 50 min, no free gap that long", "Write the report 10 h, longer than work hours"]
+    }
+  ])("$name", async ({ tasks, headline, note, rows }) => {
+    const server = fakeServer({ tasks: tasks.map((t, i) => ({ status: "inbox", position: i, tags: [], ...t })) });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const done = autoplanSheet(store, "2026-11-03");
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".autoplan-sheet") ?? Promise.reject(new Error("no sheet")));
+    const later = sheet.querySelector(".left-for-later")!;
+    if (headline) expect(sheet.querySelector(":scope > p.muted")!.textContent).toBe(headline);
+    expect(later.querySelector("p.why")?.textContent ?? null).toBe(note ?? null);
+    expect([...later.querySelectorAll("li")].map((li) => li.textContent)).toEqual(rows);
+    button(sheet, headline ? "Close" : "Dismiss")!.click();
+    await done;
+  });
+
   it("for days that are over, says so and offers nothing to add", async () => {
     const { store } = await storeWith();
     const done = autoplanSheet(store, "2026-10-30");

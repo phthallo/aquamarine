@@ -18,11 +18,32 @@ const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   blocked: "waits for a task that didn't fit"
 };
 
+// The reason as a sentence when every unplaced task has it, for one task
+// and for several.
+const SHARED: Record<AutoplanUnplaced["reason"], [string, string]> = {
+  too_long: ["This task is longer than the work hours.", "Each task is longer than the work hours."],
+  no_room: ["No free gap is long enough.", "No free gap is long enough."],
+  hours_over: ["Today's work hours are over.", "Today's work hours are over."],
+  no_work_days: ["None of these days is a work day.", "None of these days is a work day."],
+  due_date: ["No room before its due date.", "No room before their due dates."],
+  blocks: ["No room before the task it blocks.", "No room before the tasks they block."],
+  blocked: ["It waits for a task that didn't fit.", "Each waits for a task that didn't fit."]
+};
+
+// The sentence for the reason every unplaced task shares, or null when
+// they have different reasons or there are none.
+export function sharedReason(unplaced: AutoplanUnplaced[]) {
+  const reason = unplaced[0]?.reason;
+  const said = reason && unplaced.every((u) => u.reason === reason) ? SHARED[reason] : undefined;
+  return said ? said[unplaced.length === 1 ? 0 : 1] : null;
+}
+
 const nextDay = (date: string) => {
   const d = new Date(`${date}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
 };
+
 
 export const addLabel = (n: number) => (n ? `Add ${n} ${n === 1 ? "block" : "blocks"}` : "Add blocks");
 export const PAST = "These days are over. Nothing to plan.";
@@ -66,26 +87,30 @@ export function applyPlan(store: Store, from: string, to: string, kept: Autoplan
   });
 }
 
-// The tasks a plan could not place, each with why.
-export function UnplacedList(props: { unplaced: AutoplanUnplaced[]; id?: string }) {
+// The tasks a plan could not place, each with why unless they all share
+// one reason, which is then said once above them.
+export function UnplacedList(props: { unplaced: AutoplanUnplaced[]; id?: string; shared?: boolean }) {
   return (
     <ul id={props.id}>
       <For each={props.unplaced}>{(u) => (
-        <li><span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}, {REASONS[u.reason] || u.reason}</span></li>
+        <li><span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}{props.shared ? "" : `, ${REASONS[u.reason] || u.reason}`}</span></li>
       )}</For>
     </ul>
   );
 }
 
-export function LeftForLater(props: { unplaced: AutoplanUnplaced[] }) {
+// `said`: the shared reason is already the sheet's headline.
+export function LeftForLater(props: { unplaced: AutoplanUnplaced[]; said?: boolean }) {
   const SHORT = 3;
   const [all, setAll] = createSignal(false);
   const shown = () => (all() ? props.unplaced : props.unplaced.slice(0, SHORT));
+  const shared = () => sharedReason(props.unplaced);
   return (
     <Show when={props.unplaced.length}>
       <section class="left-for-later" aria-label="Left for later">
         <h3>Left for later</h3>
-        <UnplacedList unplaced={shown()} />
+        <Show when={!props.said && shared()}>{(why) => <p class="why">{why()}</p>}</Show>
+        <UnplacedList unplaced={shown()} shared={!!shared()} />
         <Show when={props.unplaced.length > SHORT}>
           <button type="button" class="link" aria-expanded={all()} onClick={() => setAll(!all())}>
             {all() ? "Show fewer" : `${props.unplaced.length - SHORT} more`}
@@ -118,6 +143,7 @@ function placementRow(p: AutoplanPlacement, summary: string): AiAction {
 export async function autoplanSheet(store: Store, from?: string, to?: string, taskIds?: string[]) {
   const plan = await previewPlan(store, from, to, taskIds);
   if (!plan) return;
+  const shared = sharedReason(plan.unplaced);
   // Loaded when first asked for, to keep them out of the startup bundle.
   const [{ ChangeSet }] = await Promise.all([import("~/ui/change-set"), import("../styles/reset_day.css")]);
   await openDialog((close) => {
@@ -159,10 +185,10 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="autoplan-sheet">
           <DialogTitle>Autoplan</DialogTitle>
-          <Show when={n} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : "No task fits the free time."}</p>}>
+          <Show when={n} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : shared ?? "No task fits the free time."}</p>}>
             <ChangeSet label={`Plan ${n} ${n === 1 ? "task" : "tasks"}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
           </Show>
-          <Show when={!over}><LeftForLater unplaced={plan.unplaced} /></Show>
+          <Show when={!over}><LeftForLater unplaced={plan.unplaced} said={!n} /></Show>
           <Show when={!n}>
             <div class="form-actions">
               <Show when={plan.past}><Button disabled>{addLabel(0)}</Button></Show>

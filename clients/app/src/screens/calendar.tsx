@@ -26,7 +26,7 @@ import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_
 import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
-import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
+import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan, sharedReason } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
 import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Eraser, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
@@ -263,8 +263,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const [dropped, setDropped] = createSignal<ReadonlySet<string>>(new Set());
   const [planning, setPlanning] = createSignal(false);
   const [showUnplaced, setShowUnplaced] = createSignal(false);
+  // With nothing placed, the reason every unplaced task shares heads the
+  // strip and is left off their rows.
+  const nothingShared = () => {
+    const p = plan();
+    return p && !p.placements.length ? sharedReason(p.unplaced) : null;
+  };
   const planCount = (kept: number, all: number) =>
-    !all ? "No task fits the free time" : kept === all ? `${all} ${all === 1 ? "block" : "blocks"}` : `${kept} of ${all} blocks`;
+    !all ? nothingShared()?.replace(/\.$/, "") ?? "No task fits the free time" : kept === all ? `${all} ${all === 1 ? "block" : "blocks"}` : `${kept} of ${all} blocks`;
   const kept = () => (plan()?.placements || []).filter((p) => !dropped().has(p.id));
   const toggleDrop = (id: string) => {
     const next = new Set(dropped());
@@ -812,7 +818,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             <Button size="sm" disabled={planning() || !kept().length} onClick={addPlan}>{addLabel(kept().length)}</Button>
           </div>
           <Show when={showUnplaced() && p().unplaced.length}>
-            <div class="left-for-later"><UnplacedList id="plan-unplaced" unplaced={p().unplaced} /></div>
+            <div class="left-for-later"><UnplacedList id="plan-unplaced" unplaced={p().unplaced} shared={!!nothingShared()} /></div>
           </Show>
         </section>
       )}</Show>
