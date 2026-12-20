@@ -6,10 +6,144 @@ use serde_json::{Value, json};
 
 use super::{Case, case};
 
-pub const CASES: &[Case] = &[case(
-    "agents-done/ai-off-rule-passes-run-and-call-no-model",
-    ai_off,
-)];
+pub const CASES: &[Case] = &[
+    case(
+        "agents-done/ai-off-rule-passes-run-and-call-no-model",
+        ai_off,
+    ),
+    case("agents-done/a-capped-agent-says-so-in-needs-you", capped),
+    case("agents-done/a-paused-agent-is-named-in-needs-you", paused),
+];
+
+/// An agent's workflow paused after 3 failed runs names its agent in Needs
+/// you; a plain workflow's paused item has no agent.
+fn paused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    ws.post("/settings/agents", json!({ "name": "Deadline watcher" }))?
+        .ok()?;
+    let agents = ws.get("/agents")?;
+    let agent = agents.body["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["name"] == json!("Deadline watcher"))
+        .and_then(|a| a["id"].as_str())
+        .ok_or_else(|| format!("no agent: {}", agents.body))?
+        .to_string();
+    let theirs = ws.create(
+        "/workflows",
+        json!({ "name": "Deadline watcher: tonight", "instructions": "Watch due dates.", "agent_id": agent }),
+    )?;
+    let plain = ws.create(
+        "/workflows",
+        json!({ "name": "News", "instructions": "Read the news." }),
+    )?;
+    for workflow in [&theirs, &plain] {
+        env.exec(
+            sqlx::query("UPDATE workflows SET enabled = false, failures = 3 WHERE id = $1")
+                .bind(uuid::Uuid::parse_str(workflow).map_err(|e| e.to_string())?),
+        )?;
+    }
+    let needs = ws.get("/needs")?;
+    needs.same("/count", json!(2))?;
+    let items = needs.body["items"].as_array().cloned().unwrap_or_default();
+    let item = |id: &str| {
+        items
+            .iter()
+            .find(|i| i["id"] == json!(id))
+            .cloned()
+            .ok_or_else(|| format!("{id} is not in Needs you: {}", needs.body))
+    };
+    let named = item(&theirs)?;
+    if named["kind"] != json!("paused")
+        || named["agent"] != json!({ "id": agent, "name": "Deadline watcher" })
+    {
+        return Err(format!("the agent's paused item: {named}"));
+    }
+    let bare = item(&plain)?;
+    if bare.get("agent").is_some() {
+        return Err(format!(
+            "a plain workflow's paused item names an agent: {bare}"
+        ));
+    }
+    Ok(())
+}
+
+/// An agent's workflow that the monthly token limit stopped waits in Needs
+/// you with the limit's message, and counts there, until one of its runs
+/// goes ahead.
+fn capped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    ws.post("/settings/agents", json!({ "name": "Merge finder" }))?
+        .ok()?;
+    let agents = ws.get("/agents")?;
+    let agent = agents.body["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["name"] == json!("Merge finder"))
+        .and_then(|a| a["id"].as_str())
+        .ok_or_else(|| format!("no agent: {}", agents.body))?
+        .to_string();
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Merge finder: tonight", "instructions": "Find notes written twice.", "agent_id": agent }),
+    )?;
+    let workflow_id = uuid::Uuid::parse_str(&workflow).map_err(|e| e.to_string())?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "workflow_token_cap": 1000 } }),
+    )?
+    .ok()?;
+    let insert_run = |usage: Value| {
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
+                 workflow_id, status, transcript, created_at, updated_at, usage) VALUES ($1, $2, $3, \
+                 'Go', '{\"unattended\": true}', $1, $4, 'done', '[]', now() AT TIME ZONE 'UTC', \
+                 now() AT TIME ZONE 'UTC', $5)",
+            )
+            .bind(uuid::Uuid::new_v4())
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(workflow_id)
+            .bind(usage),
+        )
+    };
+    insert_run(json!({ "input_tokens": 1000, "output_tokens": 200 }))?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    let limit = "This month's AI token limit for workflows is used up. Raise it in Settings > Models and tools, or wait for next month.";
+    ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+        .refused(422, limit)?;
+
+    let needs = ws.get("/needs")?;
+    needs.same("/count", json!(1))?;
+    needs.same("/items/0/kind", json!("capped"))?;
+    needs.same("/items/0/id", json!(workflow))?;
+    needs.same("/items/0/workflow_name", json!("Merge finder: tonight"))?;
+    needs.same("/items/0/error", json!(limit))?;
+    needs.same(
+        "/items/0/agent",
+        json!({ "id": agent, "name": "Merge finder" }),
+    )?;
+
+    // A run that went ahead, once the member raised the limit.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    insert_run(json!({ "input_tokens": 10, "output_tokens": 2 }))?;
+    let after = ws.get("/needs")?;
+    after.same("/count", json!(0))?;
+    after.same("/items", json!([]))
+}
 
 /// Runs the workflow and answers its newest run once it ended.
 fn run(ws: &Workspace, workflow: &str) -> Result<Value, String> {

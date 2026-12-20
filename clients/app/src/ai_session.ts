@@ -15,8 +15,10 @@ import { noteTitle, titleDay } from "./format";
 export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_upsert", "notes_replace_section", "notes_update"]);
 
 export type Verb = "apply" | "reject" | "undo";
+// "reopen": Undo on a dismiss, which puts the changes back to waiting.
+export type BulkVerb = Verb | "reopen";
 export interface Bulk {
-  verb: Verb;
+  verb: BulkVerb;
   // What the done ones read as: "5 added".
   past: string;
   total: number;
@@ -586,11 +588,11 @@ export class AiSession {
   // runs undo newest first; a change encrypted here is built on the ids
   // the ones before it made. A call to another service can't be taken back
   // with a transaction, so a group with one is decided change by change.
-  async bulk(key: string, actions: AiAction[], verb: Verb, retry = false) {
+  async bulk(key: string, actions: AiAction[], verb: BulkVerb, retry = false) {
     const together = !actions.some((a) => a.remote);
     const prior = this.bulks.get(key);
     if (prior?.running) return;
-    const past = verb === "apply" && actions[0] ? pastOfAll(actions) : verb === "reject" ? "dismissed" : "undone";
+    const past = verb === "apply" && actions[0] ? pastOfAll(actions) : verb === "reject" ? "dismissed" : verb === "reopen" ? "put back" : "undone";
     const done = retry && prior ? prior.done : 0;
     // Replaced, not changed in place, so what shows it sees each step.
     let state: Bulk = { verb, past, total: done + actions.length, done, failed: [], running: true };
@@ -600,7 +602,7 @@ export class AiSession {
       this.store.changed();
     };
     update({});
-    const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : "undo";
+    const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : verb;
     const proposed: ProposedRecord[] = [];
     let chunk: AiAction[] = [];
     let records: Record<string, SealedRecord> = {};
@@ -655,7 +657,7 @@ export class AiSession {
     }
     await send();
     update({ running: false });
-    if (verb !== "reject" && state.done) await this.reload(actions.filter((a) => !a.remote));
+    if ((verb === "apply" || verb === "undo") && state.done) await this.reload(actions.filter((a) => !a.remote));
   }
 
   bulks = new Map<string, Bulk>();
@@ -977,7 +979,7 @@ export function extensionOf(action: AiAction, extensionId: string) {
 
 // A long change set by kind, largest first: "Add 24 tasks · change 6
 // notes", or once done "Added 24 tasks · changed 6 notes".
-export function kindSummary(actions: AiAction[], done = false) {
+export function kindSummary(actions: AiAction[], done = false, join = " · ") {
   const kinds = new Map<string, { verb: string; noun: string; plural: boolean; n: number }>();
   for (const action of actions) {
     const [verb, noun, extension] = verbOf(action) ?? ["Accept", "change", false];
@@ -990,5 +992,5 @@ export function kindSummary(actions: AiAction[], done = false) {
     const verb = done ? PAST[kind.verb] ?? "saved" : kind.verb.toLowerCase();
     const text = `${verb} ${kind.n} ${kind.n === 1 || !kind.plural ? kind.noun : `${kind.noun}s`}`;
     return i ? text : text.charAt(0).toUpperCase() + text.slice(1);
-  }).join(" · ");
+  }).join(join);
 }

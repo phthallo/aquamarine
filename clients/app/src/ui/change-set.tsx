@@ -49,6 +49,18 @@ export type ChangeSetProps = {
   // The set is a dialog's whole content and the dialog scrolls: every row
   // is listed, however many, and accepting is the dialog's filled button.
   inDialog?: boolean
+  // "foot": the label as the set's title, the rows, then the buttons in a
+  // row of their own after them, Dismiss without "all", and `trailing` at
+  // the row's end. "head" (the default): label and buttons in one line.
+  layout?: "head" | "foot"
+  // "quiet": neutral ticks, ink on the strong line, for a page where the
+  // buttons must outrank them.
+  ticks?: "accent" | "quiet"
+  // Accepting is the filled button: the page's focal action.
+  primary?: boolean
+  // False: no rows, as when the one change is the title itself.
+  list?: boolean
+  trailing?: JSX.Element
   class?: string
   ref?: (el: HTMLElement) => void
 }
@@ -61,6 +73,7 @@ export function ChangeSet(props: ChangeSetProps) {
   const undoable = () => applied().filter((a) => a.undoable)
   const ticked = () => proposed().filter((a) => !unticked().has(a.id))
   const long = () => !props.inDialog && props.actions.length > LONG_SET
+  const foot = () => props.layout === "foot"
   const settled = () => !proposed().length && applied().length === props.actions.length
   const title = createMemo(() => {
     if (long()) return kindSummary(settled() ? applied() : proposed().length ? proposed() : props.actions, settled())
@@ -99,8 +112,8 @@ export function ChangeSet(props: ChangeSetProps) {
       </Show>
       <Show when={!props.busy && proposed().length}>
         <span class="uc-decide">
-          <Button variant={props.inDialog ? "default" : "outline"} size="sm" class="accept" disabled={!ticked().length} onClick={() => props.decide(ticked(), "apply")}>{acceptLabel()}</Button>
-          <Button variant="ghost" size="sm" onClick={() => props.decide(proposed(), "reject")}>Dismiss all</Button>
+          <Button variant={props.inDialog || props.primary ? "default" : "outline"} size="sm" class="accept" disabled={!ticked().length} onClick={() => props.decide(ticked(), "apply")}>{acceptLabel()}</Button>
+          <Button variant="ghost" size="sm" onClick={() => props.decide(proposed(), "reject")}>{foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all"}</Button>
         </span>
       </Show>
     </>
@@ -110,18 +123,35 @@ export function ChangeSet(props: ChangeSetProps) {
       <For each={props.actions}>{(action) => props.item(action, tick(action))}</For>
     </ul>
   )
+  const review = () => (
+    <Show when={long()}>
+      <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setSheet(true)}>Review</Button>
+    </Show>
+  )
+  const rows = () => (
+    <Show when={!long()} fallback={<SetSheet open={sheet()} close={() => setSheet(false)} title={title()} buttons={buttons()}>{list()}</SetSheet>}>
+      {list()}
+    </Show>
+  )
   return (
-    <section class={cn("uc-set", props.class)} ref={props.ref} aria-label={title()} data-settled={proposed().length ? undefined : ""}>
-      <div class="uc-head">
-        <span class="uc-label" title={title()}>{title()}</span>
-        {buttons()}
-        <Show when={long()}>
-          <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setSheet(true)}>Review</Button>
-        </Show>
-      </div>
-      {props.status}
-      <Show when={!long()} fallback={<SetSheet open={sheet()} close={() => setSheet(false)} title={title()} buttons={buttons()}>{list()}</SetSheet>}>
-        {list()}
+    <section class={cn("uc-set", props.class)} ref={props.ref} aria-label={title()} data-settled={proposed().length ? undefined : ""} data-layout={foot() ? "foot" : undefined} data-ticks={props.ticks === "quiet" ? "quiet" : undefined}>
+      <Show when={foot()} fallback={<>
+        <div class="uc-head">
+          <span class="uc-label" title={title()}>{title()}</span>
+          {buttons()}
+          {review()}
+        </div>
+        {props.status}
+        {rows()}
+      </>}>
+        <p class="uc-label">{title()}</p>
+        <Show when={props.list !== false}>{rows()}</Show>
+        <div class="uc-foot">
+          {buttons()}
+          {review()}
+          <Show when={props.trailing}><span class="uc-trailing">{props.trailing}</span></Show>
+        </div>
+        {props.status}
       </Show>
     </section>
   )

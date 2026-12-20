@@ -225,10 +225,13 @@ describe("entries held unfiled while filing is set to Suggest", () => {
     store.stop();
   });
 
-  it("records a file decision when dismissed, and stops offering it", async () => {
+  it("records a file decision once the Dismissed line goes, and stops offering it", async () => {
     const { store, server, section, made } = await held();
     fireEvent.click(within(section).getByRole("button", { name: "Dismiss Dragon heist in Novel" }));
-    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Entries to file" })).toBeNull());
+    // The dismiss waits behind its Undo until the tab is left.
+    await within(section).findByText("Dismissed “Dragon heist in Novel”");
+    expect(server.state.decisions).toEqual([]);
+    cleanup();
     await vi.waitFor(() => expect(server.state.decisions).toContainEqual(expect.objectContaining({ page_id: "p1", kind: "file", decision: "dismissed" })));
     expect(made()).toBeUndefined();
     store.stop();

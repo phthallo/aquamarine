@@ -1,9 +1,12 @@
-// Today's Needs you tab: what waits for the person, one card each. Changes
-// the AI or a workflow proposed (one set per run), questions it asked,
+// Today's Needs you tab: what waits for the person. Changes the AI or a
+// workflow proposed (one set per run) under the agent that made them, one
+// group each, folded to a line until opened; questions it asked,
 // extensions' questions, people an answer named, tasks the journal sweep
-// found and entries waiting to be filed. A D E J K act on the card in focus.
-import { createMemo, createResource, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
-import { X } from "lucide-solid";
+// found and entries waiting to be filed; then what only needs knowing:
+// agents held back, paused or stopped at the AI limit. A D E J K act on the
+// card in focus, and the arrow keys move between agent groups.
+import { createContext, createMemo, createResource, createSignal, createUniqueId, For, lazy, onCleanup, onMount, Show, Suspense, useContext, type JSX } from "solid-js";
+import { ChevronRight, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -11,12 +14,13 @@ import type { AiAction, AiContext } from "../types";
 import type { FileFound } from "../capture";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
-import { attempt } from "../notify";
-import { kindSummary, summaryText, type Verb } from "../ai_session";
+import { keysFor } from "../collection_keys";
+import { attempt, notice } from "../notify";
+import { summaryText, type BulkVerb } from "../ai_session";
 import { noteTitle } from "../format";
 import { askLater, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
-import { agentGroups, dropPaused, dropRemoteQuestion, heldSets, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf, type AgentGroup, type PausedWorkflow } from "../needs";
+import { agentGroups, cappedWorkflows, changeLine, decides, dropPaused, dropRemoteQuestion, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTitle, setTrayAnswering, todayOf, type AgentGroup, type AgentRef, type PausedWorkflow } from "../needs";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
 import { followUps, refreshFollowUps, refreshStuck, stuckTasks } from "../task_agents";
@@ -33,26 +37,60 @@ import "../styles/needs_you.css";
 // A group of small suggestions shows this many until asked for the rest.
 const SHOWN = 3;
 
+// Which agent groups this device keeps open or folded, by agent id.
+const OPEN_KEY = "aquamarine.needs-open";
+function loadOpen(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(OPEN_KEY) || "{}"); } catch { return {}; }
+}
+function saveOpen(id: string, open: boolean) {
+  try { localStorage.setItem(OPEN_KEY, JSON.stringify({ ...loadOpen(), [id]: open })); } catch { /* storage unavailable */ }
+}
+
+// A dismissed item's line, in its group until the tab is left. `undo` puts
+// it back; `send`, when set, is the dismiss itself, sent as the line goes.
+// `inline`: shown in the item's own place, not at its group's end.
+interface Dismissed { key: string; agent: AgentRef | null; text: string; undo: () => Promise<unknown>; send?: () => Promise<unknown>; inline?: boolean }
+
+// What the cards share: the card whose accept is the page's one filled
+// button, and the dismiss that leaves a line with Undo.
+interface Needs {
+  primary: () => HTMLElement | null;
+  dismissSet: (actions: AiAction[], agent: AgentRef | null, title: string) => Promise<void>;
+  dismissLater: (key: string, text: string, send: () => Promise<unknown>) => void;
+  lines: () => Dismissed[];
+  undo: (line: Dismissed) => Promise<void>;
+}
+const NeedsContext = createContext<Needs>();
+const useNeeds = () => useContext(NeedsContext)!;
+
+// A card's element and whether its accept is the filled one.
+function usePrimary() {
+  const needs = useNeeds();
+  const [el, setEl] = createSignal<HTMLElement>();
+  return [setEl, () => !!el() && needs.primary() === el()] as const;
+}
+
 export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
-  onMount(() => {
-    void refreshNeeds(props.store);
-    void refreshWatches(props.store);
-    void refreshStuck(props.store);
-    void refreshFollowUps(props.store);
-    document.addEventListener("keydown", onKey);
-    onCleanup(() => document.removeEventListener("keydown", onKey));
-  });
   const host = () => (store(), hostFor(props.store));
   const today = () => (store(), todayOf(props.store));
-  const sets = createMemo(() => (store(), proposalSets(props.store)));
+  const sets = createMemo(() => (store(), laterDismissed(), proposalSets(props.store)));
   const held = createMemo(() => (store(), heldSets(props.store)));
   const stuck = () => (store(), stuckTasks(props.store));
   const drafts = () => (store(), followUps(props.store));
-  const groups = createMemo(() => agentGroups(sets(), held(), stuck(), drafts()));
+  const paused = () => (store(), pausedWorkflows(props.store));
+  const capped = () => (store(), cappedWorkflows(props.store));
+  const [lines, setLines] = createSignal<Dismissed[]>([]);
+  const groups = createMemo(() => agentGroups({
+    sets: sets(), held: held(), stuck: stuck(), followUps: drafts(), paused: paused(), capped: capped(),
+    kept: lines().flatMap((l) => (l.agent ? [l.agent] : []))
+  }));
+  const lined = (g: AgentGroup) => lines().some((l) => !l.inline && (l.agent?.id ?? null) === (g.agent?.id ?? null));
+  const deciding = createMemo(() => groups().filter((g) => decides(g) || lined(g)));
+  const statusOnly = createMemo(() => groups().filter((g) => g.agent && !decides(g) && !lined(g)));
+  const plainStatus = () => [...paused().filter((w) => !w.agent).map((w) => ({ w, capped: false })), ...capped().filter((w) => !w.agent).map((w) => ({ w, capped: true }))];
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
-  const paused = () => (store(), pausedWorkflows(props.store));
   const offers = () => host()?.trayRows(today()) ?? [];
   const people = () => host()?.peopleProposals(today()) ?? [];
   // Mounted from the first proposal on, so the Added line and its Undo
@@ -68,11 +106,77 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     const page = props.store.pages.get(id) ?? [...props.store.pages.values()].find((p) => props.store.serverId(p.id) === id);
     return page ? noteTitle(page) : "a note";
   };
-  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length && !(store(), failingWatches(props.store)).length && !asks().length && !stuck().length && !drafts().length;
+  const watches = () => (store(), failingWatches(props.store));
+  const status = () => statusOnly().length || plainStatus().length || watches().length;
+  const decisions = () => deciding().length || asked().length || remote().length || offers().length || proposing() || found().length || toFile().length || asks().length;
+
+  // The first agent with something to decide starts open, unless this
+  // device folded it; an agent's group stays as this device left it.
+  const [open, setOpen] = createSignal(loadOpen());
+  const firstAgent = () => deciding().find((g) => g.agent)?.agent?.id ?? null;
+  const isOpen = (g: AgentGroup) => !g.agent || (open()[g.agent.id] ?? g.agent.id === firstAgent());
+  const toggle = (g: AgentGroup) => {
+    if (!g.agent) return;
+    const next = !isOpen(g);
+    setOpen({ ...open(), [g.agent.id]: next });
+    saveOpen(g.agent.id, next);
+  };
+
+  // Dismiss leaves a line with Undo. Where the server strips a dismissed
+  // change, the dismiss is sent when the line goes; elsewhere it is sent
+  // now and Undo puts the changes back.
+  const bulk = async (key: string, actions: AiAction[], verb: BulkVerb) => {
+    await props.store.ai.bulk(key, actions, verb);
+    const failed = props.store.ai.bulks.get(key)?.failed ?? [];
+    if (failed.length) notice({ kind: "failed", text: failed[0].error });
+    return failed.length === 0;
+  };
+  const addLine = (line: Dismissed) => setLines([...lines().filter((l) => l.key !== line.key), line]);
+  const dismissSet = async (actions: AiAction[], agent: AgentRef | null, title: string) => {
+    // By the changes, not the run: People pages' rows of one run are
+    // dismissed one by one, each with its own line.
+    const ids = actions.map((a) => a.id);
+    const key = `needs:${ids.join(",")}`;
+    const text = `Dismissed “${title}”`;
+    // The server can't put back what a dismiss strips: changes of runs
+    // that read encrypted records (`read_updated_at` marks a device's) or
+    // that write an encrypted note.
+    const strips = keysFor(props.store).encryptedCollections().length > 0
+      || actions.some((a) => a.read_updated_at)
+      || (await Promise.all(actions.map((a) => props.store.sealsNoteOf(a)))).some(Boolean);
+    if (strips) {
+      hideUntilSent(ids, true);
+      addLine({ key, agent, text, undo: async () => hideUntilSent(ids, false), send: async () => {
+        await props.store.ai.bulk(key, actions, "reject");
+        hideUntilSent(ids, false);
+      } });
+      return;
+    }
+    if (await bulk(key, actions, "reject")) addLine({ key, agent, text, undo: () => bulk(`${key}:back`, actions, "reopen") });
+  };
+  const dismissLater = (key: string, text: string, send: () => Promise<unknown>) => {
+    hideUntilSent([key], true);
+    addLine({ key, agent: null, text, inline: true, undo: async () => hideUntilSent([key], false), send: async () => {
+      await send();
+      hideUntilSent([key], false);
+    } });
+  };
+  const undo = async (line: Dismissed) => {
+    setLines(lines().filter((l) => l !== line));
+    await attempt(line.undo);
+  };
+  const sendAll = () => {
+    const waiting = lines().filter((l) => l.send);
+    setLines([]);
+    for (const line of waiting) void attempt(line.send!);
+  };
 
   let list!: HTMLDivElement;
   const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
   const current = () => cards().find((c) => c.contains(document.activeElement)) ?? null;
+  // The card in focus, else the first: its accept is the filled button.
+  const [primary, setPrimary] = createSignal<HTMLElement | null>(null);
+  const pick = () => setPrimary(current() ?? cards()[0] ?? null);
   const press = (selector: string) => {
     const card = current() ?? cards()[0];
     card?.querySelector<HTMLButtonElement>(selector)?.click();
@@ -83,6 +187,14 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
     const scope = list.closest(".page") ?? list;
     if (!(e.target === document.body || (e.target instanceof Node && scope.contains(e.target)))) return;
+    // Up and down move between the agents' headings while one has focus.
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target instanceof HTMLElement && e.target.matches("[data-group]")) {
+      const heads = [...list.querySelectorAll<HTMLElement>("[data-group]")];
+      const i = heads.indexOf(e.target);
+      heads[Math.max(0, Math.min(heads.length - 1, e.key === "ArrowDown" ? i + 1 : i - 1))]?.focus();
+      e.preventDefault();
+      return;
+    }
     const key = e.key.toLowerCase();
     if (key === "j" || key === "k") {
       const all = cards();
@@ -96,109 +208,260 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     e.preventDefault();
   };
 
+  onMount(() => {
+    void refreshNeeds(props.store);
+    void refreshWatches(props.store);
+    void refreshStuck(props.store);
+    void refreshFollowUps(props.store);
+    document.addEventListener("keydown", onKey);
+    const later = () => queueMicrotask(pick);
+    list.addEventListener("focusin", pick);
+    list.addEventListener("focusout", later);
+    const watch = new MutationObserver(later);
+    watch.observe(list, { childList: true, subtree: true });
+    pick();
+    // A dismiss still waiting is sent as the tab or the window goes.
+    window.addEventListener("pagehide", sendAll);
+    onCleanup(() => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("pagehide", sendAll);
+      watch.disconnect();
+      sendAll();
+    });
+  });
+
+  const needs: Needs = { primary, dismissSet, dismissLater, lines, undo };
+  const hidden = (key: string) => laterDismissed().has(key);
+  const lineOf = (key: string) => lines().find((l) => l.key === key);
+
   return (
-    <div class="needs" ref={list}>
-      <Show when={!empty()} fallback={<EmptyState title="Nothing needs you" />}>
-        <For each={groups()}>{(group) => <AgentSets store={props.store} nav={props.nav} group={group} />}</For>
-        <For each={asked()}>{(run) => (
-          <Asked title={run.question!.text} from="AI" options={run.question!.options}
-            answer={(text) => props.store.ai.ask(text, {} as AiContext, props.store.ai.threads.find((t) => t.runs.includes(run))?.id)}
-            open={() => props.nav.ai?.()} />
-        )}</For>
-        <For each={remote()}>{(q) => (
-          <Asked title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options}
-            answer={async (text) => {
-              const run = await props.store.api.aiRun(text, {} as AiContext, q.conversation_id);
-              dropRemoteQuestion(q.id);
-              props.store.ai.track(run);
-              return true;
-            }} />
-        )}</For>
-        <For each={paused()}>{(w) => <Paused store={props.store} nav={props.nav} workflow={w} />}</For>
-        <FailingWatches store={props.store} />
-        <For each={offers()}>{(offer) => <Offer store={props.store} offer={offer} today={today()} />}</For>
-        <Show when={proposing() ? host() : null}>{(h) => (
-          <section class="needs-card" data-need tabindex="-1" aria-label="People to add">
-            <Suspense><PeopleProposals store={props.store} host={h()} proposals={people()} go={(route) => props.nav.go(route)} /></Suspense>
+    <NeedsContext.Provider value={needs}>
+      <div class="needs" ref={list}>
+        <Show when={decisions()} fallback={<EmptyState title="Nothing needs you" />}>
+          <For each={deciding()}>{(group) => (
+            <AgentSets store={props.store} nav={props.nav} group={group} open={isOpen(group)} toggle={() => toggle(group)} />
+          )}</For>
+          <For each={asked()}>{(run) => (
+            <Asked title={run.question!.text} from="AI" options={run.question!.options}
+              answer={(text) => props.store.ai.ask(text, {} as AiContext, props.store.ai.threads.find((t) => t.runs.includes(run))?.id)}
+              open={() => props.nav.ai?.()} />
+          )}</For>
+          <For each={remote()}>{(q) => (
+            <Asked title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options}
+              answer={async (text) => {
+                const run = await props.store.api.aiRun(text, {} as AiContext, q.conversation_id);
+                dropRemoteQuestion(q.id);
+                props.store.ai.track(run);
+                return true;
+              }} />
+          )}</For>
+          <For each={offers()}>{(offer) => (
+            <Show when={!hidden(laterKey.offer(offer))} fallback={<DismissedLine line={lineOf(laterKey.offer(offer))} />}>
+              <Offer store={props.store} offer={offer} today={today()} />
+            </Show>
+          )}</For>
+          <Show when={proposing() ? host() : null}>{(h) => (
+            <section class="needs-card" data-need tabindex="-1" aria-label="People to add">
+              <Suspense><PeopleProposals store={props.store} host={h()} proposals={people()} go={(route) => props.nav.go(route)} /></Suspense>
+            </section>
+          )}</Show>
+          <Group title="Tasks from your journal" items={found()} keyOf={laterKey.found}
+            label={(f) => f.title} detail={(f) => f.quote}
+            done={(f) => (f.added ? `Added “${f.title}”` : null)}
+            add={(f) => props.store.captureChat.addFound(f.key)} dismiss={(f) => props.store.captureChat.dismissFound(f.key)}
+            undo={(f) => props.store.captureChat.dismissFound(f.key)} />
+          <Group title="Entries to file" items={toFile()} keyOf={laterKey.file}
+            label={(f) => `${f.block.title} in ${filingPlace(props.store, f)}`} detail={(f) => f.entry.text}
+            done={(f) => (f.filed ? `Filed “${f.block.title}” in ${filingPlace(props.store, f)}` : null)}
+            add={(f) => props.store.captureChat.addFiling(f.key)} dismiss={(f) => props.store.captureChat.dismissFiling(f.key)}
+            undo={(f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id))} />
+          <Group title="Suggestions to answer" items={asks()} action="Open" keyOf={laterKey.ask}
+            label={(a) => `${a.label} in ${noteTitleOf(a.pageId)}`} detail={(a) => a.text} done={() => null}
+            add={async (a) => props.nav.page(a.pageId)} dismiss={async (a) => dismissAskLater(props.store, a)}
+            undo={async () => {}} />
+        </Show>
+        <Show when={status()}>
+          <section class="needs-status" aria-label="Agents and workflows">
+            <For each={statusOnly()}>{(group) => <StatusOnly store={props.store} nav={props.nav} group={group} />}</For>
+            <For each={plainStatus()}>{(item) => (
+              <p class="needs-status-line">
+                <span class="needs-status-name">{item.w.workflow_name}</span>
+                <WorkflowStatus store={props.store} nav={props.nav} workflow={item.w} capped={item.capped} />
+              </p>
+            )}</For>
+            <FailingWatches store={props.store} />
           </section>
-        )}</Show>
-        <Group title="Tasks from your journal" items={found()}
-          label={(f) => f.title} detail={(f) => f.quote}
-          done={(f) => (f.added ? `Added “${f.title}”` : null)}
-          add={(f) => props.store.captureChat.addFound(f.key)} dismiss={(f) => props.store.captureChat.dismissFound(f.key)}
-          undo={(f) => props.store.captureChat.dismissFound(f.key)} />
-        <Group title="Entries to file" items={toFile()}
-          label={(f) => `${f.block.title} in ${filingPlace(props.store, f)}`} detail={(f) => f.entry.text}
-          done={(f) => (f.filed ? `Filed “${f.block.title}” in ${filingPlace(props.store, f)}` : null)}
-          add={(f) => props.store.captureChat.addFiling(f.key)} dismiss={(f) => props.store.captureChat.dismissFiling(f.key)}
-          undo={(f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id))} />
-        <Group title="Suggestions to answer" items={asks()} action="Open"
-          label={(a) => `${a.label} in ${noteTitleOf(a.pageId)}`} detail={(a) => a.text} done={() => null}
-          add={async (a) => props.nav.page(a.pageId)} dismiss={async (a) => dismissAskLater(props.store, a)}
-          undo={async () => {}} />
-      </Show>
-    </div>
+        </Show>
+      </div>
+    </NeedsContext.Provider>
   );
 }
 
-// One agent's sets under its name, three until asked for the rest, then
-// the sets the Reviewer held back, behind Show. Sets of no agent stand
-// alone, as before.
-function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup }) {
+// One agent's group: its name, a quiet status line, and while open its
+// cards, three sets until asked for the rest, then the Dismissed lines.
+// Folded, the heading says what waits first and how many. Sets of no agent
+// stand alone, as cards under no heading.
+function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boolean; toggle: () => void }) {
+  const needs = useNeeds();
   const [all, setAll] = createSignal(false);
   const [showHeld, setShowHeld] = createSignal(false);
-  const more = () => (all() ? 0 : Math.max(0, props.group.sets.length - SHOWN));
+  // Only an agent's group folds past three; sets of no agent, such as a
+  // booking request, all show.
+  const more = () => (all() || !props.group.agent ? 0 : Math.max(0, props.group.sets.length - SHOWN));
   const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets);
-  const card = (set: AiAction[], held = false) => (held || !set.every(isTalk)
-    ? <ProposalCard store={props.store} nav={props.nav} actions={set} held={held} />
-    : <TalkRows store={props.store} actions={set} />);
-  const stuck = () => <>
-    <For each={props.group.stuck}>{(item) => <StuckCard store={props.store} item={item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} />}</For>
-    <For each={props.group.followUps}>{(item) => <FollowUpCard store={props.store} item={item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} />}</For>
+  const agent = () => props.group.agent;
+  const about = createUniqueId();
+  const card = (set: AiAction[]) => (set.every(isTalk)
+    ? <TalkRows store={props.store} actions={set} agent={agent()} />
+    : <ProposalCard store={props.store} nav={props.nav} actions={set} agent={agent()} />);
+  const lines = () => needs.lines().filter((l) => !l.inline && (l.agent?.id ?? null) === (agent()?.id ?? null));
+  const count = () => props.group.sets.length + props.group.stuck.length + props.group.followUps.length;
+  const summary = () => {
+    const g = props.group;
+    const first = g.stuck[0]?.title ?? g.followUps[0]?.title ?? (g.sets[0] ? setTitle(props.store, g.sets[0]) : "");
+    return first || "Untitled";
+  };
+  const body = () => <>
+    <For each={props.group.stuck}>{(item) => <Stuck store={props.store} nav={props.nav} item={item} />}</For>
+    <For each={props.group.followUps}>{(item) => <FollowUp store={props.store} nav={props.nav} item={item} />}</For>
+    <For each={shown()}>{(set) => card(set)}</For>
+    <Show when={more()}>
+      <Button variant="link" size="sm" tone="quiet" class="needs-more" onClick={() => setAll(true)}>Show {more()} more</Button>
+    </Show>
+    <For each={lines()}>{(line) => <DismissedLine line={line} />}</For>
+    <Show when={showHeld()}><For each={props.group.held}>{(set) => <HeldSet store={props.store} actions={set} />}</For></Show>
   </>;
   return (
-    <Show when={props.group.agent} fallback={<>{stuck()}<For each={props.group.sets}>{(set) => card(set)}</For></>}>{(agent) => (
-      <section class="needs-group" aria-label={agent().name}>
-        <h2 class="needs-agent"><span class="needs-dot" aria-hidden="true" />{agent().name}</h2>
-        {stuck()}
-        <For each={shown()}>{(set) => card(set)}</For>
-        <Show when={more() || props.group.held.length}>
-          <p class="needs-foot">
-            <Show when={more()}>
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setAll(true)}>+{more()} more</Button>
+    <Show when={agent()} fallback={body()}>{(named) => (
+      <section class="needs-group" aria-label={named().name} data-open={props.open ? "" : undefined}>
+        <div class="needs-agent-head">
+          <button type="button" class="needs-agent" data-group aria-expanded={props.open} aria-label={named().name} aria-describedby={props.open ? undefined : about} onClick={props.toggle}>
+            <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
+            <span class="needs-dot" aria-hidden="true" />
+            <span class="needs-agent-name">{named().name}</span>
+            <Show when={!props.open && count()}>
+              <span class="needs-agent-summary" id={about}>{summary()}<Show when={count() > 1}><span class="sr-only">, {count()} waiting</span></Show></span>
+              <Show when={count() > 1}><span class="needs-agent-count" aria-hidden="true">{count()}</span></Show>
             </Show>
-            <Show when={props.group.held.length}>
-              <span class="needs-held">
-                Reviewer held back {props.group.held.length}
-                <Button variant="link" size="sm" class="h-auto p-0" aria-expanded={showHeld()} onClick={() => setShowHeld(!showHeld())}>{showHeld() ? "Hide" : "Show"}</Button>
-              </span>
-            </Show>
-          </p>
-        </Show>
-        <Show when={showHeld()}><For each={props.group.held}>{(set) => card(set, true)}</For></Show>
+          </button>
+          <GroupStatus store={props.store} nav={props.nav} group={props.group} showHeld={showHeld()}
+            toggleHeld={() => {
+              if (!props.open) props.toggle();
+              setShowHeld(!showHeld());
+            }} />
+        </div>
+        <Show when={props.open}>{body()}</Show>
       </section>
     )}</Show>
   );
 }
 
-// The Reviewer's line on a card: why it held the set back, why it put
-// another agent's changes in it, or, when it may not hold, what it found.
-function reviewLine(actions: AiAction[], held: boolean): string | null {
-  const own = actions[0]?.review;
-  if (held) return own?.reason ?? null;
+// An agent with nothing to decide: one line with its status.
+function StatusOnly(props: { store: Store; nav: Nav; group: AgentGroup }) {
+  const [showHeld, setShowHeld] = createSignal(false);
+  return (
+    <div class="needs-status-agent">
+      <p class="needs-status-line">
+        <span class="needs-status-name"><span class="needs-dot" aria-hidden="true" />{props.group.agent!.name}</span>
+        <GroupStatus store={props.store} nav={props.nav} group={props.group} showHeld={showHeld()} toggleHeld={() => setShowHeld(!showHeld())} />
+      </p>
+      <Show when={showHeld()}><For each={props.group.held}>{(set) => <HeldSet store={props.store} actions={set} />}</For></Show>
+    </div>
+  );
+}
+
+// Held back, stopped at the AI limit, paused: text in the periphery, a
+// quiet link each.
+function GroupStatus(props: { store: Store; nav: Nav; group: AgentGroup; showHeld: boolean; toggleHeld: () => void }) {
+  const name = () => props.group.agent?.name ?? "";
+  return (
+    <span class="needs-agent-status">
+      <For each={props.group.capped}>{(w) => <WorkflowStatus store={props.store} nav={props.nav} workflow={w} capped agent={name()} />}</For>
+      <For each={props.group.paused}>{(w) => <WorkflowStatus store={props.store} nav={props.nav} workflow={w} capped={false} agent={name()} />}</For>
+      <Show when={props.group.held.length}>
+        <span>{props.group.held.length} held back{" "}
+          <Button variant="link" size="sm" tone="quiet" aria-expanded={props.showHeld} aria-label={`${props.showHeld ? "Hide" : "Show"} the sets held back from ${name()}`} onClick={props.toggleHeld}>{props.showHeld ? "Hide" : "Show"}</Button>
+        </span>
+      </Show>
+    </span>
+  );
+}
+
+// A workflow paused after 3 failed runs (Resume turns it back on), or one
+// the member's monthly token or daily run limit stopped, which goes once
+// one of its runs goes ahead. Its error is the link's title.
+function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflow; capped: boolean; agent?: string }) {
+  const [busy, setBusy] = createSignal(false);
+  const whose = () => props.agent || props.workflow.workflow_name;
+  const resume = async () => {
+    setBusy(true);
+    try {
+      if (await attempt(() => props.store.api.updateWorkflow(props.workflow.id, { enabled: true }))) dropPaused(props.workflow.id);
+    } finally { setBusy(false); }
+  };
+  const runs = () => props.nav.go(`workflows?workflow=${props.workflow.id}`);
+  return (
+    <Show when={props.capped} fallback={
+      <span title={props.workflow.error ?? undefined}>Paused after 3 failed runs{" "}
+        <Button variant="link" size="sm" tone="quiet" disabled={busy()} aria-label={`Resume ${whose()}`} onClick={resume}>Resume</Button>{" "}
+        <Button variant="link" size="sm" tone="quiet" aria-label={`Runs of ${whose()}`} onClick={runs}>Runs</Button>
+      </span>
+    }>
+      <span title={props.workflow.error ?? undefined}>Stopped at the AI limit{" "}
+        <Button variant="link" size="sm" tone="quiet" aria-label={`Limits for ${whose()}`} onClick={() => props.nav.go("settings/ai")}>Limits</Button>
+      </span>
+    </Show>
+  );
+}
+
+function Stuck(props: { store: Store; nav: Nav; item: Parameters<typeof StuckCard>[0]["item"] }) {
+  const [ref, primary] = usePrimary();
+  return <StuckCard store={props.store} item={props.item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} ref={ref} primary={primary()} />;
+}
+
+function FollowUp(props: { store: Store; nav: Nav; item: Parameters<typeof FollowUpCard>[0]["item"] }) {
+  const [ref, primary] = usePrimary();
+  return <FollowUpCard store={props.store} item={props.item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} ref={ref} primary={primary()} />;
+}
+
+// "Dismissed “…”" with Undo, in the dismissed item's place. The dismissed
+// card took the focus with it, so Undo gets it.
+function DismissedLine(props: { line: Dismissed | undefined }) {
+  const needs = useNeeds();
+  const take = (el: HTMLElement) => queueMicrotask(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) el.focus();
+  });
+  return (
+    <Show when={props.line}>{(line) => (
+      <p class="needs-done" aria-live="polite">
+        <span>{line().text}</span>
+        <Button ref={take} variant="link" size="sm" tone="quiet" onClick={() => void needs.undo(line())}>Undo</Button>
+      </p>
+    )}</Show>
+  );
+}
+
+// The Reviewer's line under a card: whose change it put in this set, or,
+// when it may not hold, what it found.
+function reviewLine(actions: AiAction[]): string | null {
   const merged = actions.find((a) => a.review?.held && a.review.kind === "merged");
-  if (merged?.review) return `With ${merged.agent?.name ?? "another agent"}'s changes: ${merged.review.reason}`;
+  if (merged?.review) return `Includes ${merged.agent?.name ?? "another agent"}'s change.`;
+  const own = actions[0]?.review;
   return own && !own.held ? `Reviewer: ${own.reason}` : null;
 }
 
-// One run's proposed changes, decided together. `held`: the Reviewer held
-// it back, so it says why and can be put back in Needs you.
-function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; held?: boolean }) {
+// One run's proposed changes, decided together: what changes, the rows,
+// one row of actions, then the Reviewer's line. In an agent's group the
+// heading names the agent, so the card has no source line.
+function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agent: AgentRef | null }) {
   const store = useStore(props.store);
+  const needs = useNeeds();
+  const [ref, primary] = usePrimary();
   const [why, setWhy] = createSignal(false);
-  const review = () => reviewLine(props.actions, !!props.held);
+  const review = () => reviewLine(props.actions);
   const [returning, setReturning] = createSignal(false);
-  // The held set, or the set merged into this card, which Restore separates.
+  // The set merged into this card, which Restore separates.
   const held = () => props.actions.filter((a) => a.review?.held && a.review.receipt_id);
   const back = async () => {
     setReturning(true);
@@ -206,36 +469,33 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; held
   };
   const actions = () => (store(), props.actions.map((a) => props.store.ai.latest(a)));
   const first = () => props.actions[0];
-  const from = () => first().workflow_name ?? first().client ?? "AI";
+  const title = () => setTitle(props.store, actions());
+  const from = () => first().booking ?? first().workflow_name ?? first().client ?? "AI";
   const [reply] = createResource(() => (why() ? first().run_id : null), (id) => props.store.api.aiRunStatus(id).then((r) => r.reply).catch(() => null));
   const [busy, setBusy] = createSignal(false);
-  const decide = async (list: AiAction[], verb: Verb) => {
+  const decide = async (list: AiAction[], verb: BulkVerb) => {
     setBusy(true);
-    try { await props.store.ai.bulk(`needs:${first().run_id ?? first().id}`, list, verb); } finally { setBusy(false); }
+    try {
+      if (verb === "reject") await needs.dismissSet(list, props.agent, title());
+      else await props.store.ai.bulk(`needs:${first().run_id ?? first().id}`, list, verb);
+    } finally { setBusy(false); }
   };
+  // One plain change is its own title; a booking's message or a tuning's
+  // instructions still show under it.
+  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune";
+  const whyLink = () => (
+    <Show when={!first().booking}>
+      <Button variant="link" size="sm" tone="quiet" aria-expanded={why()} onClick={() => setWhy(!why())}>Why?</Button>
+      <button type="button" hidden data-key="e" onClick={() => props.nav.ai?.()} />
+    </Show>
+  );
   return (
-    <section class="needs-card needs-set" data-need tabindex="-1">
-      <Show when={first().booking} fallback={
-        <p class="needs-from">{from()}
-          <Button variant="link" size="sm" tone="quiet" class="h-auto p-0" aria-expanded={why()} onClick={() => setWhy(!why())}>Why?</Button>
-          <button type="button" hidden data-key="e" onClick={() => props.nav.ai?.()} />
-        </p>
-      }>{(title) => <p class="needs-from">{title()}</p>}</Show>
-      <Show when={why()}>
-        <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
-      </Show>
-      <Show when={review()}>{(line) => (
-        <p class="needs-review">
-          <span>{line()}</span>
-          <Show when={held().length}>
-            <Button variant="link" size="sm" class="h-auto p-0" disabled={returning()} onClick={back}>Restore</Button>
-          </Show>
-        </p>
-      )}</Show>
-      <ChangeSet label={kindSummary(actions())} actions={actions()} busy={busy()} decide={decide}
+    <section class="needs-card needs-set" data-need tabindex="-1" ref={ref}>
+      <Show when={!props.agent}><p class="needs-from">{from()}</p></Show>
+      <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" primary={primary()} list={rows()} trailing={whyLink()}
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}
-            <span class="needs-change-text">{summaryText(a)}
+            <span class="needs-change-text">{props.actions.length > 1 ? changeLine(a) : null}
               <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
               <Show when={a.tool === "workflows_tune"}>
                 <InstructionsDiff before={String(a.arguments.before ?? "")} after={String(a.arguments.instructions ?? "")} />
@@ -243,7 +503,37 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; held
             </span>
           </li>
         )} />
+      <Show when={why()}>
+        <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
+      </Show>
+      <Show when={review()}>{(line) => (
+        <p class="needs-review">
+          {line()}{" "}
+          <Show when={held().length}>
+            <Button variant="link" size="sm" tone="quiet" disabled={returning()} onClick={back}>Restore</Button>
+          </Show>
+        </p>
+      )}</Show>
     </section>
+  );
+}
+
+// A set the Reviewer held back, opened from its agent's status line: what
+// it would change, why it was held, and Restore, which puts it back.
+function HeldSet(props: { store: Store; actions: AiAction[] }) {
+  const [returning, setReturning] = createSignal(false);
+  const back = async () => {
+    setReturning(true);
+    try { await attempt(() => putBack(props.store, props.actions)); } finally { setReturning(false); }
+  };
+  return (
+    <div class="needs-held">
+      <p class="needs-held-title">{setTitle(props.store, props.actions)}</p>
+      <p class="needs-review">
+        Held back{props.actions[0]?.review?.reason ? `: ${props.actions[0].review.reason}` : ""}{" "}
+        <Button variant="link" size="sm" tone="quiet" disabled={returning()} onClick={back}>Restore</Button>
+      </p>
+    </div>
   );
 }
 
@@ -252,19 +542,27 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; held
 // added one leaves; Activity keeps its Undo.
 const isTalk = (a: AiAction) => a.tool === "people_log_interaction" && !!a.workflow_name;
 
-function TalkRows(props: { store: Store; actions: AiAction[] }) {
+function TalkRows(props: { store: Store; actions: AiAction[]; agent: AgentRef | null }) {
   const store = useStore(props.store);
   const shown = () => (store(), props.actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "proposed"));
-  const decide = (a: AiAction, verb: Verb) => attempt(() => props.store.ai.bulk(`needs:${a.id}`, [a], verb));
+  return <For each={shown()}>{(a) => <TalkRow store={props.store} action={a} agent={props.agent} />}</For>;
+}
+
+function TalkRow(props: { store: Store; action: AiAction; agent: AgentRef | null }) {
+  const needs = useNeeds();
+  const [ref, primary] = usePrimary();
   return (
-    <For each={shown()}>{(a) => (
-      <div class="needs-card needs-small" data-need tabindex="-1">
-        <span class="needs-text">{summaryText(a)}</span>
-        <Button variant="outline" size="sm" data-key="a" onClick={() => decide(a, "apply")}>Add</Button>
-        <IconButton label={`Dismiss ${summaryText(a)}`} size="sm" data-key="d" onClick={() => decide(a, "reject")}><X size={14} aria-hidden="true" /></IconButton>
-      </div>
-    )}</For>
+    <div class="needs-card needs-small" data-need tabindex="-1" ref={ref}>
+      <span class="needs-text">{summaryText(props.action)}</span>
+      <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={() => attempt(() => props.store.ai.bulk(`needs:${props.action.id}`, [props.action], "apply"))}>Add</Button>
+      <Dismiss label={summaryText(props.action)} onClick={() => void needs.dismissSet([props.action], props.agent, summaryText(props.action))} />
+    </div>
   );
+}
+
+// The plain ✕ that dismisses one row.
+function Dismiss(props: { label: string; onClick: () => void; children?: JSX.Element }) {
+  return <IconButton label={`Dismiss ${props.label}`} size="sm" class="needs-x" data-key="d" onClick={props.onClick}><X size={14} aria-hidden="true" /></IconButton>;
 }
 
 // The message a booking page's visitor wrote, which the request keeps as
@@ -297,18 +595,19 @@ function VisitorMessage(props: { text: string }) {
 
 // A question the AI asked, with its suggested answers as buttons.
 function Asked(props: { title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void }) {
+  const [ref, primary] = usePrimary();
   const [busy, setBusy] = createSignal(false);
   const send = async (text: string) => {
     setBusy(true);
     try { await attempt(() => props.answer(text)); } finally { setBusy(false); }
   };
   return (
-    <section class="needs-card" data-need tabindex="-1">
+    <section class="needs-card" data-need tabindex="-1" ref={ref}>
       <p class="needs-from">{props.from} asks</p>
       <p class="needs-question">{props.title}</p>
       <div class="needs-actions">
         <For each={props.options}>{(option, i) => (
-          <Button variant="outline" size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+          <Button variant={i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
         )}</For>
         <Show when={props.open}><Button variant="ghost" size="sm" data-key="e" onClick={() => props.open?.()}>Reply</Button></Show>
       </div>
@@ -316,45 +615,29 @@ function Asked(props: { title: string; from: string; options: string[]; answer: 
   );
 }
 
-// A workflow paused after 3 failed runs in a row: Resume turns it back on.
-function Paused(props: { store: Store; nav: Nav; workflow: PausedWorkflow }) {
-  const [busy, setBusy] = createSignal(false);
-  const resume = async () => {
-    setBusy(true);
-    try {
-      if (await attempt(() => props.store.api.updateWorkflow(props.workflow.id, { enabled: true }))) dropPaused(props.workflow.id);
-    } finally { setBusy(false); }
-  };
-  return (
-    <section class="needs-card" data-need tabindex="-1">
-      <p class="needs-from">{props.workflow.workflow_name} paused after 3 failed runs</p>
-      <Show when={props.workflow.error}><p class="needs-why">{props.workflow.error}</p></Show>
-      <div class="needs-actions">
-        <Button variant="outline" size="sm" disabled={busy()} data-key="a" onClick={resume}>Resume</Button>
-        <Button variant="ghost" size="sm" data-key="e" onClick={() => props.nav.go(`workflows?workflow=${props.workflow.id}`)}>Runs</Button>
-      </div>
-    </section>
-  );
-}
-
 // An extension's question: Answer turns Today's box to it.
 function Offer(props: { store: Store; offer: TrayOffer; today: string }) {
+  const needs = useNeeds();
+  const [ref, primary] = usePrimary();
   const host = () => hostFor(props.store) as ExtensionHost;
+  const notNow = () => needs.dismissLater(laterKey.offer(props.offer), `Dismissed “${props.offer.text}”`, async () => host().trayNotNow(props.offer.extensionId, props.offer.id, props.today));
   return (
-    <section class="needs-card needs-small" data-need tabindex="-1" data-extension={props.offer.extensionId}>
+    <section class="needs-card needs-small" data-need tabindex="-1" data-extension={props.offer.extensionId} ref={ref}>
       <span class="needs-text"><span class="needs-from">{props.offer.extensionName} asks</span> {props.offer.text}</span>
-      <Button variant="outline" size="sm" data-key="a" onClick={() => setTrayAnswering({ extensionId: props.offer.extensionId, id: props.offer.id })}>Answer</Button>
-      <IconButton label="Not now" size="sm" data-key="d" onClick={() => host().trayNotNow(props.offer.extensionId, props.offer.id, props.today)}><X size={14} aria-hidden="true" /></IconButton>
+      <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={() => setTrayAnswering({ extensionId: props.offer.extensionId, id: props.offer.id })}>Answer</Button>
+      <IconButton label="Not now" size="sm" class="needs-x" data-key="d" onClick={notNow}><X size={14} aria-hidden="true" /></IconButton>
       <MoreMenu label={`${props.offer.extensionName} questions`} actions={[{ label: "Stop asking", run: () => host().trayStop(props.offer.extensionId) }]} />
     </section>
   );
 }
 
 // Small suggestions of one kind, three at a time, with Add all and Dismiss
-// all. One added or filed shows `done` and Undo in its place.
+// all. One added or filed shows `done` and Undo in its place; one
+// dismissed shows a Dismissed line with Undo until the tab is left.
 function Group<T>(props: {
   title: string;
   items: T[];
+  keyOf: (item: T) => string;
   label: (item: T) => string;
   detail: (item: T) => string;
   done: (item: T) => string | null;
@@ -364,39 +647,48 @@ function Group<T>(props: {
   // The item's action when it is not Add; such a group has no "all" actions.
   action?: string;
 }) {
+  const needs = useNeeds();
   const [all, setAll] = createSignal(false);
   const shown = () => (all() ? props.items : props.items.slice(0, SHOWN));
-  const pending = () => props.items.filter((item) => !props.done(item));
-  const every = (run: (item: T) => Promise<unknown>) => attempt(async () => { for (const item of pending()) await run(item); });
+  const waiting = (item: T) => !props.done(item) && !laterDismissed().has(props.keyOf(item));
+  const pending = () => props.items.filter(waiting);
+  const dismiss = (item: T) => needs.dismissLater(props.keyOf(item), `Dismissed “${props.label(item)}”`, () => props.dismiss(item));
   return (
     <Show when={props.items.length}>
       <section class="needs-group" aria-label={props.title}>
         <div class="needs-group-head">
           <h2>{props.title}</h2>
           <Show when={!props.action && pending().length > 1}>
-            <Button variant="ghost" size="sm" onClick={() => every(props.add)}>Add all</Button>
-            <Button variant="ghost" size="sm" onClick={() => every(props.dismiss)}>Dismiss all</Button>
+            <Button variant="ghost" size="sm" onClick={() => attempt(async () => { for (const item of pending()) await props.add(item); })}>Add all</Button>
+            <Button variant="ghost" size="sm" onClick={() => { for (const item of pending()) dismiss(item); }}>Dismiss all</Button>
           </Show>
         </div>
         <For each={shown()}>{(item) => (
-          <Show when={props.done(item)} fallback={
-            <div class="needs-card needs-small" data-need tabindex="-1">
-              <span class="needs-text" title={props.detail(item)}>{props.label(item)}</span>
-              <Button variant="outline" size="sm" data-key="a" onClick={() => attempt(() => props.add(item))}>{props.action ?? "Add"}</Button>
-              <IconButton label={`Dismiss ${props.label(item)}`} size="sm" data-key="d" onClick={() => attempt(() => props.dismiss(item))}><X size={14} aria-hidden="true" /></IconButton>
-            </div>
-          }>{(text) => (
-            <p class="needs-done" aria-live="polite">
-              <span>{text()}</span>
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.undo(item))}>Undo</Button>
-            </p>
-          )}</Show>
+          <Show when={!laterDismissed().has(props.keyOf(item))} fallback={<DismissedLine line={needs.lines().find((l) => l.key === props.keyOf(item))} />}>
+            <Show when={props.done(item)} fallback={<GroupRow label={props.label(item)} detail={props.detail(item)} action={props.action ?? "Add"} add={() => attempt(() => props.add(item))} dismiss={() => dismiss(item)} />}>{(text) => (
+              <p class="needs-done" aria-live="polite">
+                <span>{text()}</span>
+                <Button variant="link" size="sm" tone="quiet" onClick={() => attempt(() => props.undo(item))}>Undo</Button>
+              </p>
+            )}</Show>
+          </Show>
         )}</For>
         <Show when={!all() && props.items.length > SHOWN}>
-          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setAll(true)}>{props.items.length - SHOWN} more</Button>
+          <Button variant="link" size="sm" tone="quiet" class="needs-more" onClick={() => setAll(true)}>Show {props.items.length - SHOWN} more</Button>
         </Show>
       </section>
     </Show>
+  );
+}
+
+function GroupRow(props: { label: string; detail: string; action: string; add: () => void; dismiss: () => void }) {
+  const [ref, primary] = usePrimary();
+  return (
+    <div class="needs-card needs-small" data-need tabindex="-1" ref={ref}>
+      <span class="needs-text" title={props.detail}>{props.label}</span>
+      <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={props.add}>{props.action}</Button>
+      <Dismiss label={props.label} onClick={props.dismiss} />
+    </div>
   );
 }
 
@@ -408,4 +700,3 @@ function filingPlace(store: Store, item: FileFound) {
   const page = id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined;
   return page ? noteTitle(page) : "the top level";
 }
-

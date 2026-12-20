@@ -2,8 +2,7 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import { useStore } from "../solid";
 import { fetchActivity, type Receipt } from "../activity";
-import { kindSummary } from "../ai_session";
-import { countLabel, needsCount, openQuestions, proposalSets, remoteQuestions, setTodayTab } from "../needs";
+import { countLabel, needsCount, openQuestions, proposalSets, remoteQuestions, setTitle, setTodayTab } from "../needs";
 import { rowsThatFit, useBox } from "~/ui/responsive";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { ReceiptLine } from "./receipts";
@@ -43,7 +42,8 @@ export function NeedsWidget(props: WidgetProps) {
   const lines = () => {
     store();
     return [
-      ...proposalSets(props.store).map((set) => `${set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"}: ${kindSummary(set)}`),
+      // As the tab names them: by agent, then the set's title.
+      ...proposalSets(props.store).map((set) => `${set[0].agent?.name ?? set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"}: ${setTitle(props.store, set)}`),
       ...openQuestions(props.store).map((run) => run.question!.text),
       ...remoteQuestions(props.store).map((q) => q.question.text)
     ];

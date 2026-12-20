@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { describe, it, expect, vi, onTestFinished, beforeEach, afterEach } from "vitest";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
-import { countLabel, needsCount } from "../src/needs";
+import { changeLine, countLabel, needsCount } from "../src/needs";
+import { setDateFormat } from "../src/format";
 import type { Nav } from "../src/screens/shell";
+import type { AiAction } from "../src/types";
 
 const task = (id: string, title: string, run_id?: string) => ({ id, run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
 const question = { kind: "question", id: "r9", at: "2026-11-03T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home", "Work"] }, conversation_id: "c9" };
@@ -28,11 +30,30 @@ async function open(more: object[] = [], options: Record<string, unknown> = { ne
   document.body.append(el);
   const slot = el.appendChild(document.createElement("div"));
   const nav = { go: vi.fn(), task: vi.fn(), ai: vi.fn() };
-  const dispose = render(() => <NeedsYou store={store} nav={nav as unknown as Nav} />, slot);
+  // Which groups are open is this device's, kept in localStorage.
+  localStorage.clear();
+  let dispose = render(() => <NeedsYou store={store} nav={nav as unknown as Nav} />, slot);
+  // Leaves the tab and comes back, as switching tabs does.
+  const remount = () => {
+    dispose();
+    dispose = render(() => <NeedsYou store={store} nav={nav as unknown as Nav} />, slot);
+  };
   onTestFinished(() => { dispose(); el.remove(); store.stop(); });
   const cards = () => [...el.querySelectorAll<HTMLElement>("[data-need]")];
-  return { server, store, el, tab, cards, nav };
+  return { server, store, el, tab, cards, nav, remount };
 }
+
+// The words a node shows, a space between each element's.
+const text = (node: Element | null | undefined) => {
+  if (!node) return undefined;
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const parts: string[] = [];
+  while (walk.nextNode()) parts.push(walk.currentNode.textContent ?? "");
+  return parts.join(" ").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
+};
+const buttonIn = (node: Element, label: string) => [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+// The page's filled buttons.
+const filled = (el: Element) => [...el.querySelectorAll<HTMLButtonElement>("button[data-variant='default']")];
 
 describe("Needs you", () => {
   // A task agent's pass needs no model, so its Ask changes wait with AI off.
@@ -86,9 +107,67 @@ describe("Needs you", () => {
     await vi.waitFor(() => expect(cards()).toHaveLength(6));
     const card = (text: string) => cards().find((c) => c.textContent!.includes(text))!;
     expect(card("Hall booking").querySelector(".uc-decide .accept")!.textContent).toBe("Merge all");
-    expect(card("Hall booking").textContent).toContain("Merge 1 note · merge 1 task");
-    expect(card("Northside Hall").textContent).toContain("Edit 1 line · add 1 line");
+    expect(card("Hall booking").querySelector(".uc-label")!.textContent).toBe("Merge 1 note, merge 1 task");
+    // Both changes are to one note, so the title names it.
+    expect(card("Northside Hall").querySelector(".uc-label")!.textContent).toBe("Home: 2 changes");
     expect(card("#meeting").querySelector(".uc-decide .accept")!.textContent).toBe("Merge");
+  });
+
+  // Two merged changes to one task read "…: due on" twice, with no values.
+  it("shows the new values on a set's change lines, in the member's date format", async () => {
+    const due = (id: string, day: string, more: object = {}) => ({ id, run_id: "rv", workflow_name: "Contradiction check", tool: "tasks_update", summary: `Change task “Venue walkthrough”: ${["due on", ...Object.keys(more).map((k) => k.replace(/_/g, " "))].sort().join(", ")}`, arguments: { id: "t1", due_on: day, ...more } });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { cards } = await open([due("v1", "2026-12-21"), due("v2", "2026-12-23", { priority: "high" })], { needs: [], preferences: { date_format: "month_day" } });
+    const set = () => cards().find((c) => c.textContent!.includes("Venue walkthrough"));
+    await vi.waitFor(() => expect(set()).toBeDefined());
+    expect([...set()!.querySelectorAll(".needs-change-text")].map(text)).toEqual([
+      "Change task “Venue walkthrough”: due Mon Dec 21",
+      "Change task “Venue walkthrough”: due Wed Dec 23, priority"
+    ]);
+  });
+
+  it("shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens", async () => {
+    const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "The model could not be reached." };
+    const workflow = { id: "w1", name: "Morning summary", instructions: "Sum up my day.", enabled: false, failures: 3, starts: [], conditions: null, last_run: null, next_run_at: null };
+    const { server, store, el, nav } = await open([], { needs: [paused], workflows: [workflow] });
+    const line = () => [...el.querySelectorAll<HTMLElement>(".needs-status .needs-status-line")].find((l) => l.textContent!.includes("Morning summary"));
+    await vi.waitFor(() => expect(line()).toBeDefined());
+    expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs");
+    expect(line()!.querySelector("[title]")!.getAttribute("title")).toBe("The model could not be reached.");
+    // Status is no decision: no card, and no filled or outline button.
+    expect(line()!.closest("[data-need]")).toBeNull();
+    expect([...line()!.querySelectorAll("button")].map((b) => b.dataset.variant)).toEqual(["link", "link"]);
+    const count = needsCount(store);
+
+    buttonIn(line()!, "Runs").click();
+    expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w1");
+    buttonIn(line()!, "Resume").click();
+    await vi.waitFor(() => expect(line()).toBeUndefined());
+    expect(server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/w1").map((r: { body: unknown }) => r.body)).toEqual([{ enabled: true }]);
+    expect(needsCount(store)).toBe(count - 1);
+  });
+
+  it("puts an agent's AI limit and pause beside its name, and an agent with nothing to decide in the status section", async () => {
+    const error = "This month's AI token limit for workflows is used up.";
+    const finder = { id: "ag3", name: "Merge finder", tier: "ask" };
+    const needs = [
+      { kind: "capped", id: "w2", at: "2026-11-03T07:00:00Z", workflow_name: "Merge finder: tonight", error, agent: { id: finder.id, name: finder.name } },
+      { kind: "paused", id: "w3", at: "2026-11-03T07:00:00Z", workflow_name: "Deadline watcher: daily", error: "Timed out.", agent: { id: "ag4", name: "Deadline watcher" } }
+    ];
+    const { store, el, nav } = await open([{ ...task("f1", "Merge the venue notes", "rf"), agent: finder }], { needs });
+    const head = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Merge finder'] .needs-agent-head");
+    await vi.waitFor(() => expect(head()).not.toBeNull());
+    expect(text(head()!.querySelector(".needs-agent-status"))).toBe("Stopped at the AI limit Limits");
+    buttonIn(head()!, "Limits").click();
+    expect(nav.go).toHaveBeenCalledWith("settings/ai");
+    // Deadline watcher has nothing to decide: one line after the decisions.
+    const status = el.querySelector<HTMLElement>(".needs-status")!;
+    expect(text(status.querySelector(".needs-status-line"))).toBe("Deadline watcher Paused after 3 failed runs Resume Runs");
+    expect(buttonIn(status, "Resume").getAttribute("aria-label")).toBe("Resume Deadline watcher");
+    expect(el.querySelector("section.needs-group[aria-label='Deadline watcher']")).toBeNull();
+    // The two sets `open` makes, the agent's set, the capped and the paused workflow.
+    expect(needsCount(store)).toBe(5);
   });
 
   it("names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open", async () => {
@@ -105,26 +184,6 @@ describe("Needs you", () => {
     card.focus();
     fireEvent.keyDown(card, { key: "e" });
     expect(nav.ai).not.toHaveBeenCalled();
-  });
-
-  it("shows a workflow paused after 3 failed runs, which Resume turns back on and Runs opens", async () => {
-    const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "The model could not be reached." };
-    const workflow = { id: "w1", name: "Morning summary", instructions: "Sum up my day.", enabled: false, failures: 3, starts: [], conditions: null, last_run: null, next_run_at: null };
-    const { server, store, cards, nav } = await open([], { needs: [paused], workflows: [workflow] });
-    const card = () => cards().find((c) => c.textContent!.includes("Morning summary"));
-    await vi.waitFor(() => expect(card()).toBeDefined());
-    expect(card()!.querySelector(".needs-from")!.textContent).toBe("Morning summary paused after 3 failed runs");
-    expect(card()!.querySelector(".needs-why")!.textContent).toBe("The model could not be reached.");
-    const count = needsCount(store);
-    const button = (text: string) => [...card()!.querySelectorAll("button")].find((b) => b.textContent === text)!;
-
-    button("Runs").click();
-    expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w1");
-
-    button("Resume").click();
-    await vi.waitFor(() => expect(card()).toBeUndefined());
-    expect(server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/w1").map((r: { body: unknown }) => r.body)).toEqual([{ enabled: true }]);
-    expect(needsCount(store)).toBe(count - 1);
   });
 
   it("shows a quiet line for each watched page that can't be read, whose Stop watching stops it", async () => {
@@ -149,7 +208,7 @@ describe("Needs you with agents and the Reviewer", () => {
     agentTask("g1", "Link Budget", "g", { id: "ag2", name: "Link gardener", tier: "suggest" })
   ];
 
-  it("groups agents' sets under their name, three and +N more, holds back what the Reviewer held, and leaves a Suggest agent's out", async () => {
+  it("groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out", async () => {
     const undone: string[] = [];
     const { el, store } = await open(night, { needs: [question] }, (fetch) => async (url, init) => {
       const put = /\/ai\/actions\/([^/]+)\/undo$/.exec(String(url));
@@ -160,40 +219,132 @@ describe("Needs you with agents and the Reviewer", () => {
       return fetch(url, init);
     });
     const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
-    const text = (node: Element | null) => node?.textContent?.replace(/\s+/g, " ").trim();
-    // Each button and line of the group's foot, in order.
-    const foot = () => [...group().querySelector(".needs-foot")!.querySelectorAll(".needs-foot > button, .needs-held")]
-      .flatMap((n) => {
-        if (n.matches("button")) return [n.textContent];
-        const show = n.querySelector("button")!.textContent!;
-        return [n.textContent!.slice(0, -show.length).trim(), show];
-      });
+    const button = (label: string) => buttonIn(group(), label);
     await vi.waitFor(() => expect(group()).not.toBeNull());
     // The run's set, the MCP change, the question and Stuck detector's 4 sets.
     expect(needsCount(store)).toBe(7);
     expect(el.textContent).not.toContain("Link Budget");
     expect(group().querySelectorAll("[data-need]")).toHaveLength(3);
-    expect(foot()).toEqual(["+1 more", "Reviewer held back 1", "Show"]);
-    // The merged set shows inside the older one, with why.
+    expect(button("Show 1 more").dataset.tone).toBe("quiet");
+    expect(text(group().querySelector(".needs-agent-status"))).toBe("1 held back Show");
+    // The merged set shows inside the older one, which names whose it was;
+    // in a group the card has no source line, as the heading names the agent.
     const first = group().querySelector("[data-need]")!;
     expect(first.textContent).toContain("Book the caterer");
-    expect(first.querySelector(".needs-review > span")!.textContent).toBe("With Inbox sorter's changes: Both move the venue's due date.");
+    expect(first.querySelector(".needs-from")).toBeNull();
+    expect(text(first.querySelector(".needs-review"))).toBe("Includes Inbox sorter's change. Restore");
 
-    const button = (label: string) => [...group().querySelectorAll("button")].find((b) => b.textContent === label)!;
     button("Show").click();
-    await vi.waitFor(() => expect(group().textContent).toContain("Walk the venue"));
-    const held = [...group().querySelectorAll<HTMLElement>("[data-need]")].find((c) => c.textContent!.includes("Walk the venue"))!;
-    expect(held.querySelector(".needs-review > span")!.textContent).toBe("Already waiting from Merge finder.");
-
-    [...held.querySelectorAll("button")].find((b) => b.textContent === "Restore")!.click();
+    await vi.waitFor(() => expect(group().querySelector(".needs-held")).not.toBeNull());
+    const held = group().querySelector<HTMLElement>(".needs-held")!;
+    expect(held.querySelector(".needs-held-title")!.textContent).toBe("Add task “Walk the venue”");
+    expect(held.querySelector(".needs-review")!.textContent).toBe("Held back: Already waiting from Merge finder. Restore");
+    buttonIn(held, "Restore").click();
     await vi.waitFor(() => expect(needsCount(store)).toBe(8));
     expect(undone).toEqual(["rc1"]);
-    expect(foot()).toEqual(["+2 more"]);
+    expect(group().querySelector(".needs-agent-status")!.textContent).toBe("");
+    expect(button("Show 2 more")).toBeDefined();
 
     // Restore on the merged card shows the merged set on its own again.
-    [...group().querySelector("[data-need]")!.querySelectorAll("button")].find((b) => b.textContent === "Restore")!.click();
+    buttonIn(group().querySelector("[data-need]")!, "Restore").click();
     await vi.waitFor(() => expect(needsCount(store)).toBe(9));
     expect(undone).toEqual(["rc1", "rc2"]);
+  });
+
+  it("starts the first agent with something to decide open and the rest folded to one line, and keeps each as this device left it", async () => {
+    const linker = { id: "ag6", name: "Link checker", tier: "ask" };
+    const { el, remount } = await open([agentTask("x1", "Follow up", "s1", stuck), agentTask("k1", "Fix the venue link", "k1", linker), agentTask("k2", "Fix the map link", "k2", linker)], { needs: [] });
+    const head = (name: string) => el.querySelector<HTMLButtonElement>(`section.needs-group[aria-label='${name}'] [data-group]`)!;
+    const cardsOf = (name: string) => el.querySelectorAll(`section.needs-group[aria-label='${name}'] [data-need]`);
+    await vi.waitFor(() => expect(head("Link checker")).not.toBeNull());
+    expect(head("Stuck detector").getAttribute("aria-expanded")).toBe("true");
+    expect(cardsOf("Stuck detector")).toHaveLength(1);
+    // Folded: the first thing waiting and how many, with no cards.
+    expect(head("Link checker").getAttribute("aria-expanded")).toBe("false");
+    expect(text(head("Link checker"))).toBe("Link checker Add task “Fix the venue link”, 2 waiting 2");
+    expect(cardsOf("Link checker")).toHaveLength(0);
+
+    // Up and down move between the headings; a heading is a button, so
+    // Enter and Space open it.
+    head("Stuck detector").focus();
+    fireEvent.keyDown(head("Stuck detector"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(head("Link checker"));
+    fireEvent.keyDown(head("Link checker"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(head("Stuck detector"));
+    head("Link checker").click();
+    head("Stuck detector").click();
+    expect(cardsOf("Link checker")).toHaveLength(2);
+    expect(cardsOf("Stuck detector")).toHaveLength(0);
+
+    remount();
+    await vi.waitFor(() => expect(head("Link checker")).not.toBeNull());
+    expect(head("Link checker").getAttribute("aria-expanded")).toBe("true");
+    expect(head("Stuck detector").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("gives the page one filled button, on the first card until another has focus", async () => {
+    const flagged = { task_id: "t1", title: "Venue walkthrough", reason: "moved", moves: 4, due_on: "2026-12-12", flagged_at: "2026-12-19T06:00:00Z", agent: { id: stuck.id, name: stuck.name } };
+    const { el, cards } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [question], stuck: [flagged] });
+    await vi.waitFor(() => expect(cards()).toHaveLength(5));
+    // Sets of no agent come first, so the first card is the run's set.
+    await vi.waitFor(() => expect(filled(el).map((b) => b.textContent)).toEqual(["Add all"]));
+    expect(cards()[0].contains(filled(el)[0])).toBe(true);
+    cards().find((c) => c.dataset.stuck === "t1")!.focus();
+    await vi.waitFor(() => expect(filled(el).map((b) => b.textContent)).toEqual(["Split"]));
+    cards().find((c) => c.textContent!.includes("Which project?"))!.focus();
+    await vi.waitFor(() => expect(filled(el).map((b) => b.textContent)).toEqual(["Home"]));
+  });
+
+  it("leaves a Dismissed line with Undo for a dismissed set, which puts its changes back", async () => {
+    const decided: string[] = [];
+    const { el, store } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [] }, (fetch) => async (url, init) => {
+      if (String(url).includes("/ai/actions/batch")) {
+        const body = JSON.parse(String(init!.body));
+        decided.push(`${body.decision} ${body.ids}`);
+      }
+      return fetch(url, init);
+    });
+    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
+    await vi.waitFor(() => expect(group()?.querySelector("[data-need]")).toBeTruthy());
+    const count = needsCount(store);
+    group().querySelector<HTMLElement>("[data-need]")!.focus();
+    fireEvent.keyDown(document.activeElement!, { key: "d" });
+    await vi.waitFor(() => expect(text(group().querySelector(".needs-done"))).toBe("Dismissed “Add task “Follow up”” Undo"));
+    expect(group().querySelector("[data-need]")).toBeNull();
+    expect(needsCount(store)).toBe(count - 1);
+    // Focus left with the card, so Undo has it.
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
+    (document.activeElement as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(group().querySelector("[data-need]")).not.toBeNull());
+    expect(group().querySelector(".needs-done")).toBeNull();
+    expect(needsCount(store)).toBe(count);
+    expect(decided).toEqual(["skip x1", "reopen x1"]);
+  });
+
+  // The server strips a device run's dismissed change and can't reopen it.
+  it("holds the dismiss of a device run's change until its line goes, so Undo needs no server", async () => {
+    const decided: string[] = [];
+    const read = { ...agentTask("x1", "Follow up", "s1", stuck), read_updated_at: "2026-12-19T06:00:00Z" };
+    const { el, store, remount } = await open([read], { needs: [] }, (fetch) => async (url, init) => {
+      if (String(url).includes("/ai/actions/batch")) decided.push(JSON.parse(String(init!.body)).decision);
+      return fetch(url, init);
+    });
+    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']");
+    await vi.waitFor(() => expect(group()?.querySelector("[data-need]")).toBeTruthy());
+    const count = needsCount(store);
+    buttonIn(group()!, "Dismiss").click();
+    await vi.waitFor(() => expect(group()?.querySelector(".needs-done")).toBeTruthy());
+    expect(needsCount(store)).toBe(count - 1);
+    buttonIn(group()!.querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(group()?.querySelector("[data-need]")).toBeTruthy());
+    expect(needsCount(store)).toBe(count);
+
+    buttonIn(group()!, "Dismiss").click();
+    await vi.waitFor(() => expect(group()?.querySelector(".needs-done")).toBeTruthy());
+    expect(decided).toEqual([]);
+    // Leaving the tab sends it.
+    remount();
+    await vi.waitFor(() => expect(decided).toEqual(["skip"]));
   });
 
   it("puts the tasks Stuck detector flagged first in its group, where Split asks the model, Keep clears one, and Split goes with AI off", async () => {
@@ -242,7 +393,7 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(server.state.followUpsSent).toEqual(["f1"]);
   });
 
-  it("shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it", async () => {
+  it("shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo", async () => {
     const pages = { id: "ag5", name: "People pages", tier: "ask" };
     const talk = (id: string, name: string, topic: string) => ({
       id, run_id: "rp", workflow_name: "People pages", agent: pages, tool: "people_log_interaction",
@@ -250,7 +401,7 @@ describe("Needs you with agents and the Reviewer", () => {
       arguments: { person_ids: [id], date: "2026-12-18", kind: "talked", summary: topic, refs: ["aquamarine/note-n1"] }
     });
     const decided: string[] = [];
-    const { el } = await open([talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue")], { needs: [] }, (fetch) => async (url, init) => {
+    const { el } = await open([talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue"), talk("p3", "Jo Park", "catering")], { needs: [] }, (fetch) => async (url, init) => {
       const path = new URL(String(url)).pathname;
       if (path.includes("/ai/actions/") && init?.method === "POST") {
         const body = init.body ? JSON.parse(String(init.body)) : {};
@@ -265,9 +416,38 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(row("Maya Chen")!.querySelector(".needs-text")!.textContent).toBe("Maya Chen · last talked about: budget, 18 Dec");
     [...row("Maya Chen")!.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
     await vi.waitFor(() => expect(row("Maya Chen")).toBeUndefined());
+    // Two rows of one run, dismissed one after the other, keep a line each.
     row("Sam Ito")!.querySelector<HTMLButtonElement>("button[aria-label^='Dismiss']")!.click();
-    await vi.waitFor(() => expect(group()).toBeNull());
-    expect(decided).toEqual(["accept p1", "skip p2"]);
+    await vi.waitFor(() => expect(row("Sam Ito")).toBeUndefined());
+    row("Jo Park")!.querySelector<HTMLButtonElement>("button[aria-label^='Dismiss']")!.click();
+    const lines = () => [...group().querySelectorAll(".needs-done")].map(text);
+    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Sam Ito · last talked about: venue, 18 Dec” Undo", "Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]));
+    buttonIn(group().querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(row("Sam Ito")).toBeDefined());
+    expect(lines()).toEqual(["Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]);
+    expect(decided).toEqual(["accept p1", "skip p2", "skip p3", "reopen p2"]);
+  });
+});
+
+describe("changeLine", () => {
+  const update = (summary: string, args: Record<string, unknown>, tool = "tasks_update") => ({ id: "c1", tool, summary, arguments: { id: "t1", ...args }, status: "proposed" }) as unknown as AiAction;
+  // A day of this year shows without its year.
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) }));
+  afterEach(() => {
+    vi.useRealTimers();
+    setDateFormat("day_month");
+  });
+  it.each([
+    ["day_month", update("Change task “Plan: venue”: due on", { due_on: "2026-12-21" }), "Change task “Plan: venue”: due Mon 21 Dec"],
+    ["iso", update("Change task “Plan”: due on", { due_on: "2026-12-21" }), "Change task “Plan”: due Mon 2026-12-21"],
+    ["day_month", update("Change task “Plan”: due on, title to “Plan: v2”", { title: "Plan: v2", due_on: null }), "Change task “Plan”: no due date, title to “Plan: v2”"],
+    ["day_month", update("Change event “Standup”: location, notes", { location: "Room 4", notes: "Bring the slides, and the budget sheet." }, "events_update"), "Change event “Standup”: location, notes"],
+    // A sealed change keeps its id only, so the server's words stay.
+    ["day_month", update("Change task “Plan”: due on", {}), "Change task “Plan”: due on"],
+    ["day_month", { ...update("Add task “Plan”", { title: "Plan" }), tool: "tasks_create" } as AiAction, "Add task “Plan”"]
+  ])("in %s reads %#", (format, action, line) => {
+    setDateFormat(format);
+    expect(changeLine(action)).toBe(line);
   });
 });
 

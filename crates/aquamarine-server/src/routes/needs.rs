@@ -1,6 +1,7 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
 //! workflow's proposed changes as one set, the questions the AI asked
-//! that nobody has answered, and the workflows paused after 3 failures. Suggestions an extension or this device makes
+//! that nobody has answered, the workflows paused after 3 failures, and
+//! the workflows the member's AI limits stopped. Suggestions an extension or this device makes
 //! (Today's tray, People proposals, the journal sweep) live on the device
 //! and are counted there.
 use axum::extract::State;
@@ -15,6 +16,7 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::{actions, agent, reviewer};
+use super::workflows;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, time};
@@ -78,8 +80,31 @@ fn question_sql() -> String {
 const PAUSED_SQL: &str = "w.account_id = $1 AND w.user_id = $2 AND NOT w.enabled \
      AND w.proposed_by IS NULL AND w.failures >= 3";
 
-/// How many sets, questions and paused workflows wait for member `user`:
-/// the count `/needs` answers.
+/// The newest run of workflow `w`, joined as `last`, that is not a replay.
+const LAST_RUN: &str = "LEFT JOIN LATERAL (SELECT created_at, status, error FROM ai_runs \
+     WHERE workflow_id = w.id AND NOT context ? 'replay' \
+     ORDER BY created_at DESC, id DESC LIMIT 1) last ON true";
+
+/// The agent that owns workflow `w`, as `{id, name}`; NULL for a plain
+/// workflow, whose item then has no `agent`.
+const AGENT: &str = "(SELECT jsonb_build_object('id', ag.id, 'name', ag.name) FROM users ag \
+     WHERE ag.id = w.agent_id AND ag.is_agent)";
+
+/// A workflow on whose newest run the member's monthly token limit or
+/// daily run limit stopped, by `workflows` row `w` and its [`LAST_RUN`].
+/// Those limits pause nothing, so it says so here until a run goes ahead.
+fn capped_sql() -> String {
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    format!(
+        "w.account_id = $1 AND w.user_id = $2 AND w.enabled AND w.proposed_by IS NULL \
+         AND last.status = 'failed' AND last.error IN ({}, {})",
+        quoted(workflows::TOKEN_CAP),
+        quoted(workflows::RUN_CAP)
+    )
+}
+
+/// How many sets, questions, paused and capped workflows wait for member
+/// `user`: the count `/needs` answers.
 pub(crate) async fn count(
     conn: &mut sqlx::PgConnection,
     account: Uuid,
@@ -88,9 +113,11 @@ pub(crate) async fn count(
     sqlx::query_scalar(&format!(
         "SELECT (SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a WHERE {}) \
          + (SELECT count(*) FROM ai_runs r WHERE {}) \
-         + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL})",
+         + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL}) \
+         + (SELECT count(*) FROM workflows w {LAST_RUN} WHERE {})",
         waiting_sql(),
-        question_sql()
+        question_sql(),
+        capped_sql()
     ))
     .bind(account)
     .bind(user)
@@ -123,26 +150,33 @@ async fn index(
     let waiting = waiting_sql();
     let question = question_sql();
     let paused = PAUSED_SQL;
+    let capped = capped_sql();
     let mut conn = state.pool.acquire().await?;
     let count = count(&mut conn, ctx.account.id, ctx.user.id).await?;
     let rows = sqlx::query(&format!(
         "SELECT * FROM ( \
            SELECT 'changes' AS kind, a.ai_run_id AS id, max(a.created_at) AS at, count(*) AS n, \
              (array_agg(a.id ORDER BY a.created_at, a.id))[1:{ITEMS}] AS action_ids, \
-             max(w.name) AS workflow, NULL::jsonb AS question, NULL::uuid AS conversation_id \
+             max(w.name) AS workflow, NULL::jsonb AS question, NULL::uuid AS conversation_id, \
+             NULL::jsonb AS agent \
            FROM ai_actions a \
            LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
            LEFT JOIN workflows w ON w.id = r.workflow_id \
            WHERE {waiting} GROUP BY a.ai_run_id \
            UNION ALL \
-           SELECT 'question', r.id, r.created_at, 1, NULL, w.name, r.question, r.conversation_id \
+           SELECT 'question', r.id, r.created_at, 1, NULL, w.name, r.question, r.conversation_id, \
+             NULL \
            FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} \
            UNION ALL \
            SELECT 'paused', w.id, COALESCE(last.created_at, w.updated_at), 1, NULL, w.name, \
-             jsonb_build_object('error', last.error), NULL \
+             jsonb_build_object('error', last.error), NULL, {AGENT} \
            FROM workflows w LEFT JOIN LATERAL (SELECT created_at, error FROM ai_runs \
              WHERE workflow_id = w.id AND status = 'failed' AND NOT context ? 'replay' \
              ORDER BY created_at DESC, id DESC LIMIT 1) last ON true WHERE {paused} \
+           UNION ALL \
+           SELECT 'capped', w.id, last.created_at, 1, NULL, w.name, \
+             jsonb_build_object('error', last.error), NULL, {AGENT} \
+           FROM workflows w {LAST_RUN} WHERE {capped} \
          ) g WHERE ($3::timestamp IS NULL OR (g.at, g.id) < ($3, $4)) \
          ORDER BY g.at DESC, g.id DESC LIMIT $5"
     ))
@@ -175,12 +209,15 @@ async fn index(
             item["count"] = json!(row.try_get::<i64, _>("n")?);
             item["actions"] =
                 Value::Array(actions::json_of(&mut conn, ctx.user.id, &ids, ctx.zone).await?);
-        } else if kind == "paused" {
+        } else if kind == "paused" || kind == "capped" {
             // `id` is the workflow's.
             let last: Value = row
                 .try_get::<Option<Value>, _>("question")?
                 .unwrap_or_default();
             item["error"] = last.get("error").cloned().unwrap_or(Value::Null);
+            if let Some(agent) = row.try_get::<Option<Value>, _>("agent")? {
+                item["agent"] = agent;
+            }
         } else {
             let asked: Value = row
                 .try_get::<Option<Value>, _>("question")?

@@ -55,6 +55,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai/actions/{id}/apply", post(apply))
         .route("/ai/actions/{id}/reject", post(reject))
         .route("/ai/actions/{id}/undo", post(undo))
+        .route("/ai/actions/{id}/reopen", post(reopen))
 }
 
 fn columns() -> String {
@@ -628,6 +629,8 @@ enum Step {
     Apply(Result<Option<SealedEvent>, ApiError>),
     Reject,
     Undo,
+    /// Puts a dismissed change back to waiting.
+    Reopen,
 }
 
 /// Accepting, skipping or editing a change needs AI turned on, unless every
@@ -735,6 +738,14 @@ async fn undo(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     decide(ctx, state, id, Step::Undo).await
+}
+
+async fn reopen(
+    ctx: Ctx<ActionsController>,
+    state: State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    decide(ctx, state, id, Step::Reopen).await
 }
 
 async fn decide<C: Controller>(
@@ -864,6 +875,9 @@ async fn decide_in<C: Controller>(
             None => executor::undo(conn, action, &ws).await,
         },
         Step::Reject => reject_action(conn, action, ctx.account.id)
+            .await
+            .map(|()| crate::webhooks::Events::new(ctx.account.id)),
+        Step::Reopen => reopen_action(conn, action, ctx.account.id)
             .await
             .map(|()| crate::webhooks::Events::new(ctx.account.id)),
     };
@@ -1103,12 +1117,14 @@ async fn batch(
         Some(Value::Array(ids)) => Some(ids.iter().map(params::to_s).collect()),
         _ => None,
     };
-    if decision != "undo" {
+    if decision != "undo" && decision != "reopen" {
         require_ai(&ctx, &state, ids.as_deref().unwrap_or_default()).await?;
     }
     let unprocessable = |message: &str| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
-    if !["accept", "skip", "undo"].contains(&decision) {
-        return Err(unprocessable("Decision must be accept, skip or undo."));
+    if !["accept", "skip", "undo", "reopen"].contains(&decision) {
+        return Err(unprocessable(
+            "Decision must be accept, skip, undo or reopen.",
+        ));
     }
     let Some(ids) = ids else {
         return Err(unprocessable("Name the changes to decide."));
@@ -1121,6 +1137,7 @@ async fn batch(
     let step = |id: &str| match decision {
         "accept" => Step::Apply(sealed_event(sent.sealed.as_ref().and_then(|s| s.get(id)))),
         "skip" => Step::Reject,
+        "reopen" => Step::Reopen,
         _ => Step::Undo,
     };
     if sent.together {
@@ -1361,23 +1378,79 @@ async fn forget_sealed(
     action: &Action,
     account: Uuid,
 ) -> Result<(), ApiError> {
+    match sealed_write(conn, action, account).await? {
+        Some(SealedWrite::Record(summary)) => forget_sealed_record(conn, action, &summary).await,
+        Some(SealedWrite::Event) => forget_sealed_text(conn, action).await,
+        Some(SealedWrite::Note) => forget_sealed_note(conn, action.id, None).await,
+        None => Ok(()),
+    }
+}
+
+/// What a change writes to an end-to-end encrypted collection, which
+/// `forget_sealed` strips once it is decided.
+enum SealedWrite {
+    /// An extension's record, with the summary it keeps.
+    Record(String),
+    Event,
+    Note,
+}
+
+async fn sealed_write(
+    conn: &mut PgConnection,
+    action: &Action,
+    account: Uuid,
+) -> Result<Option<SealedWrite>, ApiError> {
     if !action.remote()
         && let Some(tool) =
             toolbox::workspace_tool(conn, account, &action.tool, false, true).await?
         && let Some(declared) = tool.extension.as_ref().filter(|d| d.sealed_write())
     {
-        return forget_sealed_record(conn, action, &declared.sealed_summary()).await;
+        return Ok(Some(SealedWrite::Record(declared.sealed_summary())));
     }
     if action.tool == "events_create"
         && sealed::current_version(conn, account, "calendar_events")
             .await?
             .is_some()
     {
-        forget_sealed_text(conn, action).await?;
+        return Ok(Some(SealedWrite::Event));
     }
     if !action.remote() && toolbox::seals_note(conn, account, &action.tool).await? {
-        forget_sealed_note(conn, action.id, None).await?;
+        return Ok(Some(SealedWrite::Note));
     }
+    Ok(None)
+}
+
+/// Why a dismissed change cannot be put back.
+pub(crate) const NOT_REOPENED: &str = "This change can no longer be put back.";
+
+/// Puts a dismissed change back to waiting: Undo on a dismiss. Refused
+/// once the dismiss stripped what the change said (`forget_keyed`,
+/// `forget_sealed`), and after `UNDO_KEPT`. The changes a dismiss took
+/// with it (`waiting_dependents`) are put back by naming them too; a
+/// self-tuning the dismiss queued stays queued.
+async fn reopen_action(
+    conn: &mut PgConnection,
+    action: &Action,
+    account: Uuid,
+) -> Result<(), Failure> {
+    if action.status != ActionStatus::Rejected {
+        return Err(Failure::Refused(format!(
+            "This change was {}, not dismissed.",
+            action.status.as_str()
+        )));
+    }
+    let kept: bool = sqlx::query_scalar(&format!(
+        "SELECT a.updated_at > $2 AND NOT EXISTS (SELECT 1 FROM ai_runs r \
+         WHERE r.id = a.ai_run_id AND {READ_SEALED}) FROM ai_actions a WHERE a.id = $1"
+    ))
+    .bind(action.id)
+    .bind(time::now() - UNDO_KEPT)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !kept || sealed_write(conn, action, account).await?.is_some() {
+        return Err(Failure::Refused(NOT_REOPENED.into()));
+    }
+    set_status(conn, action.id, ActionStatus::Proposed).await?;
     Ok(())
 }
 

@@ -785,11 +785,12 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)
-- [x] POST /api/v1/ai/actions/batch (Rust only)
+- [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen)
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
 - [x] POST /api/v1/ai/actions/:id/apply
 - [x] POST /api/v1/ai/actions/:id/reject
 - [x] POST /api/v1/ai/actions/:id/undo
+- [x] POST /api/v1/ai/actions/:id/reopen (Rust only: puts a dismissed change back to waiting within 24 hours; refused with 409 for a keyed or device run's change and a write to an end-to-end encrypted collection, whose dismiss stripped it; case `ai/reopen-dismissed-change`)
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
 - [x] POST /api/v1/ai/suggestions (Rust only, no Rails counterpart)
 
@@ -2575,7 +2576,7 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, and run questions from the last 7 days that no later run in the conversation answered)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered, workflows failures paused (`paused`), and workflows whose newest run a token or run limit stopped (`capped`); a paused or capped agent's workflow carries `agent: {id, name}`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)
 

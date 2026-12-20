@@ -16,9 +16,10 @@ export function stuckWhy(item: StuckTask, today: string): string {
   return `Overdue since ${due ?? "a while"}`;
 }
 
-// G22 in Needs you, in its agent's group: Split (filled; it needs AI), Give
-// to agent, Drop with Undo, and Keep.
-export function StuckCard(props: { store: Store; item: StuckTask; today: string; open: (id: string) => void }) {
+// G22 in Needs you, in its agent's group: Split (it needs AI), Give to
+// agent, Drop with Undo, and Keep. Split is filled when the card is
+// `primary`, the one Needs you gives its filled button.
+export function StuckCard(props: { store: Store; item: StuckTask; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void }) {
   const store = useStore(props.store);
   const [busy, setBusy] = createSignal(false);
   const [menu, setMenu] = createSignal(false);
@@ -29,12 +30,12 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
     setBusy(false);
   };
   return (
-    <section class="needs-card stuck-card" data-need data-stuck={props.item.task_id} tabindex="-1" aria-label={props.item.title}>
+    <section class="needs-card stuck-card" data-need data-stuck={props.item.task_id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
       <p class="needs-why">{stuckWhy(props.item, props.today)}</p>
       <div class="needs-actions">
         <Show when={(store(), props.store.aiEnabled)}>
-          <Button size="sm" data-key="a" disabled={busy()} onClick={() => void split()}>{busy() ? "Splitting…" : "Split"}</Button>
+          <Button size="sm" variant={props.primary ? "default" : "outline"} data-key="a" disabled={busy()} onClick={() => void split()}>{busy() ? "Splitting…" : "Split"}</Button>
         </Show>
         <DropdownMenu open={menu()} onOpenChange={setMenu}>
           <DropdownMenuTrigger as={Button} size="sm" variant="outline">Give to agent</DropdownMenuTrigger>
@@ -54,18 +55,19 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
 }
 
 // G24 in Needs you, in Waiting-on's group: the drafted follow-up, which is
-// never sent from here. Copy (filled), then Mark sent once it went.
-export function FollowUpCard(props: { store: Store; item: FollowUp; today: string; open: (id: string) => void }) {
+// never sent from here. Copy (filled when `primary`), then Mark sent once
+// it went.
+export function FollowUpCard(props: { store: Store; item: FollowUp; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void }) {
   const copy = async () => {
     if (await attempt(() => navigator.clipboard.writeText(props.item.text))) notice({ text: "Copied" });
   };
   return (
-    <section class="needs-card stuck-card" data-need data-follow-up={props.item.id} tabindex="-1" aria-label={props.item.title}>
+    <section class="needs-card stuck-card" data-need data-follow-up={props.item.id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
       <p class="needs-why">{props.item.person ? `Waiting on ${props.item.person}` : "Waiting on a reply"}</p>
       <p class="follow-up-text">{props.item.text}</p>
       <div class="needs-actions">
-        <Button size="sm" data-key="a" onClick={() => void copy()}>Copy</Button>
+        <Button size="sm" variant={props.primary ? "default" : "outline"} data-key="a" onClick={() => void copy()}>Copy</Button>
         <Button size="sm" variant="ghost" data-key="d" onClick={() => void markSent(props.store, props.item, props.today)}>Mark sent</Button>
       </div>
     </section>

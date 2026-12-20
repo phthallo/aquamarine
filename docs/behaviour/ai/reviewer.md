@@ -12,7 +12,7 @@ The checks in the first pass use no AI and run with AI off. Only the overlap che
 
 Sorter proposes "Add task Call Maya". Its run ends, and Needs you shows one card, so the sidebar count is 1. Later Planner proposes "Add task call maya " in a run of its own. The Reviewer sees that every change in Planner's set already waits from Sorter and holds the set back. The count stays at 1 and no notification is sent for Planner's run.
 
-Under Planner's name in Needs you the member sees "Reviewer held back 1" and a "Show" button. Pressing "Show" opens the held card. It reads "Already waiting from Sorter." with "Restore", and below it the usual "Add" and "Dismiss all". The member leaves it alone. The Reviewer's hold shows in Activity as "Held back Planner's changes: Already waiting from Sorter." with Undo.
+Beside Planner's name in Needs you the member sees "1 held back" and a "Show" link. Pressing "Show" opens the held set in Planner's group: its title, then "Held back: Already waiting from Sorter." with "Restore". The member leaves it alone. The Reviewer's hold shows in Activity as "Held back Planner's changes: Already waiting from Sorter." with Undo.
 
 ## The interaction, event by event
 
@@ -94,7 +94,7 @@ On Auto each hold is the Reviewer's own applied change (`needs_hold`), filed und
 
 "Restore" on a held card and "Undo" in Activity do the same: they delete the hold. The set waits in Needs you again and counts again. Putting a set back does not lower the Reviewer's tier, unlike undoing a change an Auto agent saved without asking ([agents screen](agents-screen.md#what-moves-a-tier)).
 
-The Reviewer never accepts or dismisses a change. A held set is decided by the member, with the card's usual buttons ("Add" or "Accept all", and "Dismiss all") on the held card or after "Restore". On a card that shows a merged set, "Accept all" and "Dismiss all" decide the changes of both sets, and "Restore" separates the merged set into its own card again.
+The Reviewer never accepts or dismisses a change. A held set is decided by the member after "Restore", with the card's usual buttons ("Add" or "Accept all", and "Dismiss"). On a card that shows a merged set, the accept button and "Dismiss" decide the changes of both sets, and "Restore" on the card's "Includes <agent>'s change." line separates the merged set into its own card again.
 
 ## What Needs you shows
 

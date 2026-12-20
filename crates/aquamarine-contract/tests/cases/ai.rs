@@ -43,6 +43,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/proposed-actions-listed", proposed_listed),
     case("ai/action-batch", action_batch),
+    case("ai/reopen-dismissed-change", reopen_dismissed),
     case(
         "ai/change-set-project-and-task",
         change_set_project_and_task,
@@ -2460,6 +2461,86 @@ fn proposed_listed(env: &Env) -> Outcome {
     ws.get("/ai/actions")?.same("", json!([]))
 }
 
+/// Undo on a dismiss puts the changes back to waiting, in a batch or one
+/// at a time. Refused for a change that waits, one dismissed over a day
+/// ago, a keyed run's, and a note write where notes are end-to-end
+/// encrypted: those dismisses stripped what the change said.
+fn reopen_dismissed(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    let ids = [water, weed].map(|id| id.to_string());
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": ids, "decision": "skip", "together": true }),
+    )?
+    .ok()?;
+    ws.get("/ai/actions?status=proposed")?.same("", json!([]))?;
+    let reopened = ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": ids, "decision": "reopen", "together": true }),
+    )?;
+    if reopened.pluck("/results", "status") != vec![json!(200), json!(200)] {
+        return Err(format!("reopen batch: {}", reopened.at("/results")));
+    }
+    reopened.same("/results/0/action/status", json!("proposed"))?;
+    reopened.same(
+        "/results/0/action/arguments",
+        json!({ "title": "Water beds" }),
+    )?;
+    let mut listed = ws.get("/ai/actions?status=proposed")?.pluck("", "id");
+    listed.sort_by_key(Value::to_string);
+    let mut want = ids.map(|id| json!(id)).to_vec();
+    want.sort_by_key(Value::to_string);
+    if listed != want {
+        return Err(format!("waiting after reopen: {listed:?}"));
+    }
+    ws.post(&format!("/ai/actions/{water}/reopen"), json!({}))?
+        .refused(409, "This change was proposed, not dismissed.")?;
+
+    // Dismissed over a day ago.
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .ok()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET updated_at = updated_at - interval '25 hours' WHERE id = $1",
+        )
+        .bind(weed),
+    )?;
+    ws.post(&format!("/ai/actions/{weed}/reopen"), json!({}))?
+        .refused(409, "This change can no longer be put back.")?;
+
+    // A keyed run's change.
+    let keyed = Uuid::new_v4();
+    env.exec(
+        sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, status, context, created_at, updated_at) VALUES ($1, $2, $3, $1, 'Go', 'done', '{\"keyed\": true}', now(), now())")
+            .bind(keyed)
+            .bind(ws.user_id)
+            .bind(ws.account_id),
+    )?;
+    let secret = proposal(&ws, Some(keyed), "Secret")?;
+    ws.post(&format!("/ai/actions/{secret}/reject"), json!({}))?
+        .ok()?;
+    let kept = ws.post(&format!("/ai/actions/{secret}/reopen"), json!({}))?;
+    kept.refused(409, "This change can no longer be put back.")?;
+    kept.same("/action/status", json!("rejected"))?;
+
+    // A note write where notes are end-to-end encrypted, on a plain run.
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    let note = proposed(
+        &ws,
+        second,
+        "notes_create",
+        json!({ "title": "Diary", "body": "Dear" }),
+    )?;
+    ws.post(&format!("/ai/actions/{note}/reject"), json!({}))?
+        .ok()?;
+    let sealed = ws.post(&format!("/ai/actions/{note}/reopen"), json!({}))?;
+    sealed.refused(409, "This change can no longer be put back.")?;
+    sealed.same("/action/status", json!("rejected"))
+}
+
 /// A batch decides each change on its own: a refused or unknown id is
 /// answered beside the others, which stay decided.
 fn action_batch(env: &Env) -> Outcome {
@@ -2505,7 +2586,7 @@ fn action_batch(env: &Env) -> Outcome {
         "/ai/actions/batch",
         json!({ "ids": [water.to_string()], "decision": "maybe" }),
     )?
-    .refused(422, "Decision must be accept, skip or undo.")?;
+    .refused(422, "Decision must be accept, skip, undo or reopen.")?;
     ws.post(
         "/ai/actions/batch",
         json!({ "ids": [], "decision": "skip" }),

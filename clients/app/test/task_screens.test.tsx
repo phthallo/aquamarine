@@ -75,7 +75,7 @@ describe("the unscheduled and project addresses", () => {
     const sent = server.state.requests.find((r: { path: string }) => r.path === "/tasks/autoplan")!;
     expect(sent.body).toMatchObject({ preview: true, task_ids: ["c"] });
     const sheet = await vi.waitFor(() => document.querySelector(".autoplan-sheet") ?? Promise.reject(new Error("no sheet")));
-    button(sheet, "Dismiss all").click();
+    button(sheet, "Dismiss").click();
   });
 
   it("offers Undo after a task is checked off, which reopens it", async () => {

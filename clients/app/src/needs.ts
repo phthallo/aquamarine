@@ -8,6 +8,8 @@ import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { dayOf } from "./zone";
 import { askLater } from "./ask_later";
+import { kindSummary, summaryText } from "./ai_session";
+import { fmtDate, fmtFullDate, noteTitle } from "./format";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
 // A Suggest agent's show only where they apply, as change marks. Sets the
@@ -15,7 +17,9 @@ import { askLater } from "./ask_later";
 // joins the set it was merged into.
 export function proposalSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
+  const hidden = laterDismissed();
   for (const action of store.ai.proposals) {
+    if (hidden.has(action.id)) continue;
     // A tuning proposal has no note to show in, so it always asks.
     if (action.agent?.tier === "suggest" && action.tool !== "workflows_tune") continue;
     const into = mergedInto(action);
@@ -45,25 +49,102 @@ export function heldSets(store: Store): AiAction[][] {
 // Sets grouped by the agent that proposed them, in the order each agent
 // first shows; sets of no agent (the AI, MCP clients, plain workflows)
 // come first, under no heading. Each group carries the sets the Reviewer
-// held back from it.
+// held back from it, and its workflows paused or stopped at the AI limit.
 // The Stuck detector's tasks and Waiting-on's follow-ups (`task_agents.ts`)
-// join their agent's group.
-export interface AgentGroup { agent: { id: string; name: string } | null; sets: AiAction[][]; held: AiAction[][]; stuck: StuckTask[]; followUps: FollowUp[] }
-export function agentGroups(sets: AiAction[][], held: AiAction[][], stuck: StuckTask[] = [], followUps: FollowUp[] = []): AgentGroup[] {
+// join their agent's group. `kept`: agents whose group stays though it
+// has nothing left, such as one showing a Dismissed line with Undo.
+export type AgentRef = { id: string; name: string };
+export interface AgentGroup { agent: AgentRef | null; sets: AiAction[][]; held: AiAction[][]; stuck: StuckTask[]; followUps: FollowUp[]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }
+export interface GroupSources { sets: AiAction[][]; held?: AiAction[][]; stuck?: StuckTask[]; followUps?: FollowUp[]; paused?: PausedWorkflow[]; capped?: PausedWorkflow[]; kept?: AgentRef[] }
+export function agentGroups(from: GroupSources): AgentGroup[] {
   const groups = new Map<string, AgentGroup>();
-  const empty = (agent: AgentGroup["agent"]): AgentGroup => ({ agent, sets: [], held: [], stuck: [], followUps: [] });
+  const empty = (agent: AgentGroup["agent"]): AgentGroup => ({ agent, sets: [], held: [], stuck: [], followUps: [], paused: [], capped: [] });
   const none = empty(null);
-  const of = (agent: { id: string; name: string } | null | undefined) => {
+  const of = (agent: AgentRef | null | undefined) => {
     if (!agent) return none;
     let group = groups.get(agent.id);
     if (!group) groups.set(agent.id, (group = empty({ id: agent.id, name: agent.name })));
     return group;
   };
-  for (const item of stuck) of(item.agent).stuck.push(item);
-  for (const item of followUps) of(item.agent).followUps.push(item);
-  for (const set of sets) of(set[0]?.agent).sets.push(set);
-  for (const set of held) of(set[0]?.agent).held.push(set);
-  return [...(none.sets.length || none.stuck.length || none.followUps.length ? [none] : []), ...groups.values()];
+  for (const item of from.stuck ?? []) of(item.agent).stuck.push(item);
+  for (const item of from.followUps ?? []) of(item.agent).followUps.push(item);
+  for (const set of from.sets) of(set[0]?.agent).sets.push(set);
+  for (const set of from.held ?? []) of(set[0]?.agent).held.push(set);
+  for (const w of from.paused ?? []) if (w.agent) of(w.agent).paused.push(w);
+  for (const w of from.capped ?? []) if (w.agent) of(w.agent).capped.push(w);
+  for (const agent of from.kept ?? []) of(agent);
+  return [...(decides(none) ? [none] : []), ...groups.values()];
+}
+
+// A group with something to decide; one without has only status.
+export const decides = (g: AgentGroup) => g.sets.length + g.stuck.length + g.followUps.length > 0;
+
+// Changes dismissed on this device whose dismiss is not sent yet: in a
+// workspace with an encrypted collection the server strips a dismissed
+// change, so the dismiss waits until its Undo line goes. Hidden from the
+// list and the count meanwhile.
+const [laterDismissed, setLaterDismissed] = createSignal<ReadonlySet<string>>(new Set());
+export { laterDismissed };
+// The keys of this device's own suggestions in that set, which wait the
+// same way so that each dismiss has its Undo.
+export const laterKey = {
+  found: (f: { key: string }) => `found:${f.key}`,
+  file: (f: { key: string }) => `file:${f.key}`,
+  ask: (a: { pageId: string; key: string }) => `ask:${a.pageId}:${a.key}`,
+  offer: (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`
+};
+export function hideUntilSent(ids: string[], hidden: boolean) {
+  const next = new Set(laterDismissed());
+  for (const id of ids) hidden ? next.add(id) : next.delete(id);
+  setLaterDismissed(next);
+}
+
+// A set's title in Needs you: the change itself for one; "<note>: N
+// changes" when every change is to one note; else the changes by kind.
+export function setTitle(store: Store, actions: AiAction[]): string {
+  if (actions.length === 1) return changeLine(actions[0]);
+  const notes = new Set(actions.map(noteOf));
+  const [only] = notes;
+  const page = notes.size === 1 && only ? store.pages.get(only) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === only) : undefined;
+  return page ? `${noteTitle(page)}: ${actions.length} changes` : kindSummary(actions, false, ", ");
+}
+
+// A change's line in Needs you. The server's summary of an update names
+// the fields only ("Change task “Venue walkthrough”: due on"), so two
+// merged changes read alike; this adds the new values from the arguments:
+// "…: due Mon 21 Dec". Any other summary, or one whose field list isn't
+// the server's (such as a sealed change's), stays as it is.
+const UPDATES = new Set(["tasks_update", "events_update", "projects_update"]);
+const DAYS: Record<string, string> = { due_on: "due", scheduled_on: "scheduled" };
+export function changeLine(action: AiAction): string {
+  const text = summaryText(action);
+  const args = action.arguments ?? {};
+  // The server lists the fields in key order (a serde_json map).
+  const keys = Object.keys(args).filter((k) => k !== "id").sort();
+  if (!UPDATES.has(action.tool) || !keys.length) return text;
+  const named = keys.map((k) => (k === "title" ? `title to “${args.title}”` : k.replace(/_/g, " "))).join(", ");
+  if (!text.endsWith(`: ${named}`)) return text;
+  return text.slice(0, text.length - named.length) + keys.map((k) => fieldValue(k, args[k])).join(", ");
+}
+
+function fieldValue(key: string, value: unknown): string {
+  const name = key.replace(/_/g, " ");
+  if (key === "title") return `title to “${value}”`;
+  const day = DAYS[key];
+  if (day && value === null) return `no ${day} date`;
+  const ymd = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
+  if (day && ymd) {
+    const date = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    return `${day} ${date.getFullYear() === new Date().getFullYear() ? fmtDate(date) : fmtFullDate(date)}`;
+  }
+  // Other values are codes, ids or text that read badly on one line.
+  return name;
+}
+
+// The note a change writes to or hangs off, by the id it names.
+function noteOf(action: AiAction): string | null {
+  const id = action.tool.startsWith("notes_") ? action.arguments?.id : action.arguments?.page_id;
+  return typeof id === "string" ? id : null;
 }
 
 // Undoes the Reviewer's hold on a set, which then waits in Needs you again.
@@ -88,16 +169,22 @@ export function openQuestions(store: Store): AiRun[] {
 export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; question: { text: string; options: string[] }; conversation_id: string }
 
 // A workflow the server paused after 3 failed runs in a row, with its last
-// run's error; `id` is the workflow's.
-export interface PausedWorkflow { id: string; at: string; workflow_name: string; error: string | null }
+// run's error; `id` is the workflow's, `agent` the agent's that owns it.
+export interface PausedWorkflow { id: string; at: string; workflow_name: string; error: string | null; agent?: AgentRef }
 
 // With the store generation they were fetched in, so another workspace's
-// questions never show.
-const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[] }>({ generation: -1, items: [], paused: [] });
+// questions never show. `capped`: workflows the member's monthly token or
+// daily run limit stopped, shaped as paused ones, with the limit's message.
+const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }>({ generation: -1, items: [], paused: [], capped: [] });
 
 export function pausedWorkflows(store: Store): PausedWorkflow[] {
   const { generation, paused } = remote();
   return store.stale(generation) ? [] : paused;
+}
+
+export function cappedWorkflows(store: Store): PausedWorkflow[] {
+  const { generation, capped } = remote();
+  return store.stale(generation) ? [] : capped;
 }
 
 export function dropPaused(id: string) {
@@ -115,12 +202,13 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
 export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   try {
-    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" } & PausedWorkflow | { kind: "changes" })[] }>("/needs", { limit: "50" });
+    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "changes" })[] }>("/needs", { limit: "50" });
     if (store.stale(generation)) return;
     setRemote({
       generation,
       items: page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind === "question"),
-      paused: page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused")
+      paused: page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused"),
+      capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
     });
   } catch {
     // Offline or a scoped session: the count leaves these out.
@@ -140,15 +228,17 @@ export function needsCount(store: Store): number {
   const host = hostFor(store);
   const today = todayOf(store);
   const chat = store.captureChat;
+  const hidden = laterDismissed();
   return proposalSets(store).length
     + openQuestions(store).length
     + remoteQuestions(store).length
     + pausedWorkflows(store).length
-    + (host?.trayRows(today).length ?? 0)
+    + cappedWorkflows(store).length
+    + (host?.trayRows(today).filter((o) => !hidden.has(laterKey.offer(o))).length ?? 0)
     + (host?.peopleProposals(today).length ? 1 : 0)
-    + chat.found.filter((f) => !f.added).length
-    + chat.toFile.filter((f) => !f.filed).length
-    + askLater(store).length
+    + chat.found.filter((f) => !f.added && !hidden.has(laterKey.found(f))).length
+    + chat.toFile.filter((f) => !f.filed && !hidden.has(laterKey.file(f))).length
+    + askLater(store).filter((a) => !hidden.has(laterKey.ask(a))).length
     + stuckTasks(store).length
     + followUps(store).length;
 }

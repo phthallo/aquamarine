@@ -8,7 +8,7 @@ import { Decide, ProposalRow } from "~/ui/proposal-row";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
-import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type Verb } from "../ai_session";
+import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type BulkVerb } from "../ai_session";
 import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
 import { todayDate } from "./tasks";
@@ -84,7 +84,7 @@ export function showChange(store: Store, nav: Pick<Nav, "go" | "task" | "page">,
 
 export { Decide };
 
-const DOING: Record<Verb, string> = { apply: "Accepting", reject: "Dismissing", undo: "Undoing" };
+const DOING: Record<BulkVerb, string> = { apply: "Accepting", reject: "Dismissing", undo: "Undoing", reopen: "Putting back" };
 
 // Progress of Accept all and the like, then what failed and why.
 export function BulkStatus(props: { store: Store; bulkKey: string }) {
@@ -153,7 +153,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
         <Show when={props.actions.length && !running() && !failed()}>
           <span class="ai-decide">
             <Button variant="outline" size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>{allVerb(props.actions)}</Button>
-            <Button variant="ghost" size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>Dismiss all</Button>
+            <Button variant="ghost" size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : "Dismiss all"}</Button>
           </span>
         </Show>
       </div>

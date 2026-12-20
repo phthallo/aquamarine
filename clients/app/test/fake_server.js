@@ -1787,7 +1787,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     }
     if (path === "/ai/actions/batch") {
       const { ids, decision } = JSON.parse(init.body);
-      const verb = { accept: "apply", skip: "reject", undo: "undo" }[decision];
+      const verb = { accept: "apply", skip: "reject", undo: "undo", reopen: "reopen" }[decision];
       return json({ results: ids.map((id) => {
         const [status, body] = decide(id, verb);
         return status === 200 ? { id, status, action: body } : { id, status, error: body.error };
@@ -1801,7 +1801,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       stored.set(a.id, { ...a, arguments: JSON.parse(init.body).arguments });
       return json(stored.get(a.id));
     }
-    const m = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
+    const m = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo|reopen)$/);
     const [status, body] = m ? decide(m[1], m[2], init.body ? JSON.parse(init.body).sealed : undefined) : [404, { error: "not found" }];
     return json(body, status);
   };
@@ -1828,6 +1828,9 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       }
     } else if (verb === "reject") {
       stored.set(a.id, { ...a, status: "rejected" });
+    } else if (verb === "reopen") {
+      if (a.status !== "rejected") return [409, { error: `This change was already ${a.status}.`, action: a }];
+      stored.set(a.id, { ...a, status: "proposed" });
     } else {
       undo.get(a.id)();
       stored.set(a.id, { ...a, status: "undone" });

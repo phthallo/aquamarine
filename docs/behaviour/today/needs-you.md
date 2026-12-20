@@ -2,7 +2,7 @@
 
 ## Summary
 
-"Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, and entries waiting to be filed. Today has two tabs, "Timeline" and "Needs you", shown on today only. "Needs you" carries the count of what waits.
+"Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, entries waiting to be filed, and workflows that failures paused or that the member's AI limits stopped ([workflows](../workflows.md)). Today has two tabs, "Timeline" and "Needs you", shown on today only. "Needs you" carries the count of what waits.
 
 The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for questions that a workflow or agent run asked, which come from the server's `GET /needs`.
 
@@ -12,7 +12,7 @@ Nothing here decides by itself. A card with no answer stays, and the count stays
 
 ## The simple case
 
-A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees the tab "Needs you" with the count "1". They open the tab. One card reads "Morning triage" (the workflow's name) with "Why?", the heading "Add 2 tasks", a tick on each task, "Add all" and "Dismiss all". They press "Add all". The tasks are added, the card goes, the count goes, and the tab shows "Nothing needs you".
+A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees the tab "Needs you" with the count "1". They open the tab. One card reads "Morning triage" (the workflow's name) as its first line, then "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add all", "Dismiss" and "Why?". They press "Add all". The tasks are added, the card goes, the count goes, and the tab shows "Nothing needs you".
 
 ## The interaction, event by event
 
@@ -32,19 +32,41 @@ The tab bar (a tab list labelled "Today") shows under the header on today only. 
 
 The tab chosen is remembered for the session on this device, for every Today screen, not saved to the workspace. If the user leaves Today on "Needs you", it opens on "Needs you" next time. On another day the tabs are hidden and that day shows; the choice is kept.
 
-Cards come in this order, then the groups:
+The page has three parts, top to bottom.
 
-1. **Proposed changes**, one card for each AI run, workflow or MCP client. The card names where they came from (the workflow's name, the MCP client's name, or "AI") with a "Why?" link, then the set: a heading by what the changes do ("Add 2 tasks"), a tick on each waiting change when there are two or more, and "Accept"/"Add all" (the shared verb), "Dismiss all", and "Undo all" when two or more are applied ([proposed actions](../ai/proposed-actions.md)). A booking page's request is named "Booking request from <name>" instead, with no "Why?", since its run is no conversation ([booking pages](../external/booking-pages.md)).
-2. **A question the AI asked** in a conversation on this device: "AI asks", the question, one button for each suggested answer, and "Reply", which opens the AI bar.
-3. **A question a workflow or agent run asked** that no conversation on this device holds: "<workflow's name> asks" (or "AI asks"), the question and its suggested answers. It has no "Reply".
-4. **A question an extension offers**: a small card "<Extension name> asks <question>" with "Answer", a button "Not now" and a menu "<Extension name> questions" with "Stop asking".
-5. **People to add**: one card of the People extension's proposals from an answer ([community extensions](../extensions/community-extensions.md)). Once shown, it stays mounted so its "Added" line and Undo outlive the proposal.
-6. **"Tasks from your journal"**: tasks the journal sweep found that were never made into tasks. Each row shows the title (the quoted sentence is its tooltip), "Add" and a dismiss button labelled "Dismiss <title>".
-7. **"Entries to file"**: entries held unfiled while filing is set to Suggest. Each row reads "<block title> in <place>", with "Add" and a dismiss button.
+**1. Decisions.** First come the change sets that no agent made: the AI bar's, MCP clients', plain workflows' and booking requests'. Each is a card whose first line names its source (the workflow's name, the MCP client's name, "AI", or "Booking request from <name>"). All of them show; none fold. A booking request has no "Why?", since its run is no conversation ([booking pages](../external/booking-pages.md)). Then comes one group for each agent, in the order of each agent's first item.
 
-Among the proposed changes (1), sets from the member's agents are grouped by agent under the agent's name, three sets and then "+N more". When the [Reviewer](../ai/reviewer.md) held sets back from an agent, the group ends with "Reviewer held back N" and "Show" or "Hide". Held sets are left out of the count and the notification. A held card says why and has "Restore". A card that shows another agent's merged set has "Restore" too, which separates the two. A Suggest-tier agent's sets show only as change marks.
+**2. Questions and small suggestions**, in this order:
 
-A group shows 3 rows, then a link "<n> more" that shows the rest. With two or more rows waiting, its heading has "Add all" and "Dismiss all", which act on every waiting row, one after the other. A row once added or filed stays in its place as a quiet line, "Added “<title>”" or "Filed “<title>” in <place>", with "Undo", which deletes the task or takes the entry back out of the place it was filed.
+1. **A question the AI asked** in a conversation on this device: "AI asks", the question, one button for each suggested answer, and "Reply", which opens the AI bar.
+2. **A question a workflow or agent run asked** that no conversation on this device holds: "<workflow's name> asks" (or "AI asks"), the question and its suggested answers. It has no "Reply".
+3. **A question an extension offers**: a small card "<Extension name> asks <question>" with "Answer", a button "Not now" and a menu "<Extension name> questions" with "Stop asking".
+4. **People to add**: one card of the People extension's proposals from an answer ([community extensions](../extensions/community-extensions.md)). Once shown, it stays mounted so its "Added" line and Undo outlive the proposal.
+5. **"Tasks from your journal"**: tasks the journal sweep found that were never made into tasks. Each row shows the title (the quoted sentence is its tooltip), "Add" and a dismiss button labelled "Dismiss <title>".
+6. **"Entries to file"**: entries held unfiled while filing is set to Suggest. Each row reads "<block title> in <place>", with "Add" and a dismiss button.
+7. **"Suggestions to answer"**: note suggestions kept to answer later. Each row reads "<label> in <note title>", with "Open", which opens the note, and a dismiss button.
+
+**3. Status.** After a line comes the status section: one line for each agent with nothing to decide (its name and its status), one line for each plain workflow (no agent) that is paused or stopped at the AI limit, and the web watches that fail.
+
+**A change-set card**, top to bottom: the title, the rows, one row of actions, then the Reviewer's line ([proposed actions](../ai/proposed-actions.md)).
+
+- **Title.** For one change, the change itself. When every change is to one note, "<note title>: N changes". Otherwise the changes by kind joined with a comma ("Add 2 tasks, change 1 note").
+- **Rows.** One for each change, with a tick on each when two or more wait. The ticks are neutral (ink), not accent coloured. An update's row shows its new dates and title, which the server's summary only names: "Change task “Venue walkthrough”: due Mon 21 Dec" instead of "…: due on", with the date in the member's date format, and "no due date" when cleared. Other fields keep their names only ("priority"). A change whose arguments the server no longer holds keeps the server's words.
+- **Actions.** The accept button (the shared verb: "Add all", "Accept 2" after unticking, or a one-change set's own verb such as "Add"), "Dismiss" (no "all"), and "Why?" at the far end of the row.
+- **Reviewer's line.** Small and grey, after the actions. "Includes <agent>'s change." with "Restore" when the [Reviewer](../ai/reviewer.md) merged another agent's set into this one; "Reviewer: <reason>" when it only noted something. "Restore" separates the two sets.
+- **"Undo all"** shows beside the actions when two or more changes are applied.
+- **People pages' talks** show as one row each (summary, "Add", ✕) instead of a card.
+
+**Agent groups.** Each agent group has a heading: a chevron, a dot, and the agent's name in bold. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent. A Suggest-tier agent's sets show only as change marks.
+
+- **Open or folded.** The first agent group with something to decide starts open. Every other agent group starts folded. A folded heading also shows the title of the first item waiting and, when two or more wait, how many (a plain number; screen readers hear ", N waiting").
+- **Remembered.** Which groups are open or folded is kept on this device (local storage), for each agent, and stays as the member left it on the next visit. It is not synced.
+- **Inside an open group.** The Stuck detector's stuck tasks and Waiting-on's follow-ups come first. Then come the change sets, three of them, and a quiet link "Show N more" that shows the rest. Then come the group's Dismissed lines.
+- **Status beside the name.** Small and grey, with quiet links. "Stopped at the AI limit" has "Limits", which opens Settings, AI. "Paused after 3 failed runs" has "Resume" and "Runs". "N held back" has "Show" and "Hide", which open the Reviewer's held sets inside the group; each shows its title, "Held back: <reason>" and "Restore". Held sets are left out of the count and the notification. A paused workflow's last error is the status text's tooltip.
+
+**One filled button.** The page has one filled (primary) button: the accept of the card in focus, or of the first card when none has focus. Every other accept is outlined. The filled button moves as focus moves (`J`, `K`, Tab, a click).
+
+The small suggestions ("Tasks from your journal", "Entries to file", "Suggestions to answer") show 3 rows, then a quiet link "Show N more" that shows the rest. With two or more rows waiting, the heading has "Add all" and "Dismiss all", which act on every waiting row, one after the other. A row once added or filed stays in its place as a quiet line, "Added “<title>”" or "Filed “<title>” in <place>", with "Undo", which deletes the task or takes the entry back out of the place it was filed.
 
 With nothing waiting the tab shows "Nothing needs you".
 
@@ -54,22 +76,23 @@ Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes 
 
 ### Becoming extended
 
-- **"Why?".** Opens a line under the source: the run's own reply, fetched when it is opened, or "The workflow <name> proposed these." when the run left no reply and a workflow made it, or "The AI didn't say why.". While the reply loads the line is empty. Pressing it again closes it.
+- **"Why?".** Opens a line under the actions: the run's own reply, fetched when it is opened, or "The workflow <name> proposed these." when the run left no reply and a workflow made it, or "The AI didn't say why.". While the reply loads the line is empty. Pressing it again closes it.
 - **Ticks.** Unticking a change also unticks the changes that use what it makes; "Add all" then reads "Accept <n>" ([proposed actions](../ai/proposed-actions.md)).
 - **"Answer" on an extension question.** The tray's write box turns to that question: its label reads "Answer: <question>", with the extension's placeholder or "Answer", and a Cancel.
 
 ### While extended
 
-**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused); `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss all" on a change set, "Not now" on an extension question or a row's dismiss button, and does nothing on an AI question; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. Keys with Ctrl, Cmd or Alt, and keys typed in a field, are not taken. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
+**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused); `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss" on a change set, the ✕ on a row or "Not now" on an extension question, and does nothing on an AI question; focus then moves to the Undo of the Dismissed line; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. While an agent heading has focus, the Up and Down arrows move focus between agent headings; Enter or Space opens or folds the focused group. Keys with Ctrl, Cmd or Alt, and keys typed in a field, are not taken. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
 
 The count and the cards follow the store: a proposal decided in the AI bar, a question answered there or a task added from the journal elsewhere changes them at once.
 
 ### Finishing
 
-- **Accept or Dismiss on a change set.** Goes straight to the server as the AI bar's buttons do, with progress and failures on the card. Accepted changes become records; the card leaves with its last waiting change.
+- **Accept on a change set.** Goes straight to the server as the AI bar's buttons do, with progress and failures on the card. Accepted changes become records; the card leaves with its last waiting change.
+- **Dismiss.** Every dismiss leaves a quiet line "Dismissed “<title>”" with "Undo" in the item's place, until the member leaves the tab. For change sets the line sits at the end of the agent's group. After a dismiss, Undo gets focus. Undo puts the item back. See "History and undo" for when the dismiss is sent.
 - **A suggested answer.** Sends the answer as the next message of the conversation (for a question from a workflow or agent run, as a new run in its conversation) and the question leaves. An error shows as a status note and the question stays.
 - **"Not now" and "Stop asking".** "Not now" hides that question for today and counts the refusal for that extension; "Stop asking" marks the extension stopped, so it asks no more.
-- **"Add" on a row.** Makes the task or files the entry; a failed write shows its error and the row stays. "Dismiss" removes the row.
+- **"Add" on a row.** Makes the task or files the entry; a failed write shows its error and the row stays. The dismiss removes the row and leaves a Dismissed line.
 
 ## Modifiers
 
@@ -79,7 +102,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 | Count over 99 | The tab, the sidebar and the widget read "99+". | The number follows the cards. |
 | One waiting | "1 needs you" in the widget. | No effect. |
 | Narrow window | The same tab, in the Today screen. The phone's bottom bar shows the count beside "Today". | No effect. |
-| Encrypted workspace | The same cards. | No effect. |
+| Encrypted workspace | The same cards. A dismiss that the server would strip waits until its Dismissed line goes (see History and undo). | No effect. |
 | Scoped token | `GET /needs` is refused, so questions from workflows and agents are left out. | No effect. |
 
 ## Cancel and interrupt
@@ -88,9 +111,9 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 |---|---|---|
 | Escape | No effect on the tab. | Not confirmed whether Escape cancels an answer to an extension question in the box; its Cancel does. |
 | Click outside | No effect. | No effect. |
-| Navigate away | The tab choice is kept; nothing is decided. | A decision already sent completes. |
+| Navigate away | The tab choice is kept; nothing is decided. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
 | Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. | A decision in flight completes on the server. |
-| Window hidden or closed | Nothing is lost; the cards come from the store and the server. | Same. |
+| Window hidden or closed | Nothing is lost; the cards come from the store and the server. | A dismiss still waiting is sent. If the window closes before that request completes, the dismiss is lost and the item shows again on the next load. |
 | Server unreachable | The count stays, from what the device holds. Deciding a change set fails with an error. | Same. |
 | Signed out | The tab closes with the shell. | Same. |
 | Key unavailable | No interaction. | No interaction. |
@@ -108,7 +131,16 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 **Other devices and members.** The proposals and questions are the member's across devices. Questions from `GET /needs` are fetched when Today shows. With the live stream open and AI on, a run that no thread on this device follows (a workflow run, an agent run or a booking request) asks for the waiting proposals and `GET /needs` again when it ends, as does a stream that may have missed notices, so the count and the cards change without a reload. Without the stream, questions change when Today shows and proposals on the next workspace load.
 
-**History and undo.** A change set's "Undo all" shows for two or more applied changes. A single applied change has no Undo on the card. The People card shows its own Undo. A found task added or an entry filed keeps a line with "Undo" in its group. "Dismiss" on a question or a row has no Undo.
+**History and undo.** A change set's "Undo all" shows for two or more applied changes. A single applied change has no Undo on the card. A found task added or an entry filed keeps a line with "Undo" in its group.
+
+Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the member leaves the tab.
+
+- **Change sets.** The dismiss is sent at once, and Undo asks the server to put the changes back to waiting (`POST /ai/actions/:id/reopen`, or the batch's "reopen"). The server refuses this after the dismiss stripped the change, so for those the dismiss waits instead: when the workspace has an encrypted extension collection, for a device run's change (`read_updated_at`), and for a change that writes a note this device encrypts.
+- **Journal rows, entries to file, extension questions** ("Not now", the ✕) **and suggestions to answer** wait the same way.
+- **A waiting dismiss** is hidden at once, left out of the count on this device, and sent when the line goes: the tab is left, or the window is hidden or closed (`pagehide`).
+- **Costs of waiting.** Until it is sent, other devices, the AI bar on other devices and their counts still show the item. If the window closes before the request completes, the dismiss is lost and the item shows again on the next load.
+- **Self-tuning.** A dismiss that was sent may queue a self-tuning job for the agent. Undo puts the changes back, but the job stays queued.
+- **No Undo.** People proposals (People to add) and AI questions have no Undo.
 
 **Containers.** Needs you belongs to one workspace; a switch rebuilds it.
 
@@ -132,7 +164,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 - **The sidebar.** A quiet number after "Today". Read aloud as ", N need you".
 - **The phone's bottom navigation bar.** The number after "Today" ("Today 4"), read out "Today, 4 need you".
 - **The tray.** The tray under the timeline carries no count, since the tab above it does. It no longer lists extension questions, people proposals or found tasks.
-- **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first 4 lines (a change set's source and summary, or a question's text), each opening Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
+- **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first 4 lines (a change set as "<agent name, else the source>: <set title>", the same title as the tab, then the questions' text), each opening Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
 
 ## Edge cases
 
@@ -146,6 +178,26 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 - **Looks like a bug (low):** on the card the changes' own rows carry no Undo, and the set's Undo shows only for two or more applied changes, so one change accepted from a set of two has no Undo here (`clients/app/src/screens/needs_you.tsx`, `ui/change-set.tsx`).
 - **Not confirmed:** whether a card stays after its last change is accepted. The set is rebuilt from the proposals the store holds, so it should leave.
 - **Not confirmed:** the keys on a phone.
-- Kept tests: `clients/app/test/needs_you.test.tsx` "shows one card per run's changes and per question, as many as the count says"; "moves between cards with J and K from the tab just clicked, and accepts the card in focus with A"; "shows %i as %j" (`countLabel`). `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract case (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions".
+- Kept tests: `clients/app/test/needs_you.test.tsx`:
+  - "loads the waiting changes with AI off"
+  - "shows one card per run's changes and per question, as many as the count says"
+  - "moves between cards with J and K from the tab just clicked, and accepts the card in focus with A"
+  - "names merges and line edits by their verb, not by the words their summaries quote"
+  - "shows the new values on a set's change lines, in the member's date format"
+  - "shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens"
+  - "puts an agent's AI limit and pause beside its name, and an agent with nothing to decide in the status section"
+  - "names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open"
+  - "shows a quiet line for each watched page that can't be read, whose Stop watching stops it"
+  - "groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out"
+  - "starts the first agent with something to decide open and the rest folded to one line, and keeps each as this device left it"
+  - "gives the page one filled button, on the first card until another has focus"
+  - "leaves a Dismissed line with Undo for a dismissed set, which puts its changes back"
+  - "holds the dismiss of a device run's change until its line goes, so Undo needs no server"
+  - "puts the tasks Stuck detector flagged first in its group, where Split asks the model, Keep clears one, and Split goes with AI off"
+  - "shows Waiting-on's drafted follow-up in its group, where Copy copies the words and Mark sent clears it"
+  - "shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo"
+  - the `changeLine` and `countLabel` ("shows %i as %j") suites.
+
+  `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change".
 
 Verified against Aquamarine commit: Not yet verified against a running build.

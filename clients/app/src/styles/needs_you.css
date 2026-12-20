@@ -1,38 +1,68 @@
-/* Today's Needs you tab (screens/needs_you.tsx). Cards are quiet: a
-   hairline and the surface, no accent fill. */
-.needs { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.needs-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+/* Today's Needs you tab (screens/needs_you.tsx). Decisions first, by agent;
+   status last, in the periphery. Cards are quiet: a hairline and the
+   surface, no accent fill. The page's one filled button is the focused
+   card's accept. */
+.needs { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.needs-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 .needs-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.needs-card.needs-small { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding-block: 4px; }
-.needs-text { flex: 1; min-width: 0; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; }
-/* An added or filed one, in its place: quiet, with Undo. */
-.needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 12px; font-size: var(--text-sm); color: var(--ink-2); }
+.needs-card.needs-small { flex-direction: row; align-items: center; gap: 6px; min-height: 44px; padding: 4px 4px 4px 14px; }
+.needs-text { flex: 1; min-width: 0; font-size: var(--text-base); overflow: hidden; text-overflow: ellipsis; }
+.needs-x { color: var(--ink-3); }
+/* An added, filed or dismissed one, in its place: quiet, with Undo. */
+.needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 14px; font-size: var(--text-sm); color: var(--ink-2); }
 .needs-done > span { min-width: 0; overflow-wrap: anywhere; }
 .needs-from { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
 .needs-small .needs-from { display: inline; }
-.needs-question { margin: 0; font-size: var(--text-base); }
+.needs-question { margin: 0; font-size: var(--text-md); font-weight: 600; }
 .needs-why { margin: 0; font-size: var(--text-sm); color: var(--ink-2); white-space: pre-wrap; }
 .needs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.needs-change { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-sm); }
+.needs-change { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-base); }
 .needs-change[data-status="rejected"] { color: var(--ink-3); text-decoration: line-through; }
-.needs-change-text { min-width: 0; }
+.needs-change-text { min-width: 0; overflow-wrap: anywhere; }
 /* A booking visitor's message: outside text, quiet, two lines until More. */
 .needs-message { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; color: var(--ink-2); }
 .needs-message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .needs-message-text[data-open] { display: block; }
+/* A change set reads as what changes, the rows, one row of actions. */
 .needs-set .uc-set { border: 0; padding: 0; background: none; }
-.needs-group { display: flex; flex-direction: column; gap: 6px; }
+.needs-set .uc-label { font-size: var(--text-md); font-weight: 600; }
+.needs-review { margin: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
+.needs-more { align-self: flex-start; font-size: var(--text-sm); }
+
+.needs-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .needs-group-head { display: flex; align-items: center; gap: 4px; }
-.needs-group-head h2 { flex: 1; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
-/* An agent's sets under its name and writer dot (the agent hue). */
-.needs-agent { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: var(--text-xs); font-weight: 600; color: var(--ink-2); }
+.needs-group-head h2 { flex: 1; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
+/* An agent's heading: a button that folds its group to this one line,
+   which then says what waits first and how many. Its status sits beside
+   it, wrapping under it when narrow. */
+.needs-agent-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; min-width: 0; }
+.needs-agent { flex: 1 1 12rem; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--btn-h-sm); padding: 0; border: 0; border-radius: var(--radius-sm, 4px); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink); text-align: left; cursor: pointer; }
+.needs-agent:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.needs-chevron { flex: none; color: var(--ink-3); transition: transform 150ms ease-out; }
+.needs-agent[aria-expanded="true"] .needs-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .needs-chevron { transition: none; } }
+.needs-agent-name { flex: none; font-weight: 600; white-space: nowrap; }
+.needs-agent-summary { flex: 1; min-width: 0; font-size: var(--text-base); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.needs-agent-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .needs-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--hue-violet); }
-/* "+N more" and "Reviewer held back N · Show": quiet, in the periphery. */
-.needs-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
-.needs-held { display: inline-flex; align-items: baseline; gap: 6px; }
-.needs-review { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
+.needs-agent-status { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; font-size: var(--text-xs); color: var(--ink-3); }
+/* A set the Reviewer held back, opened from the status line. */
+.needs-held { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); }
+.needs-held-title { margin: 0; font-size: var(--text-base); color: var(--ink-2); overflow-wrap: anywhere; }
+/* Agents and workflows with nothing to decide, after the decisions. */
+.needs-status { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); font-size: var(--text-sm); color: var(--ink-2); }
+.needs-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; margin: 0; min-height: var(--btn-h-sm); }
+.needs-status-name { flex: 1 1 12rem; display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; color: var(--ink); }
+.needs-status-line > span:not(.needs-status-name) { font-size: var(--text-xs); color: var(--ink-3); }
+.needs-status .needs-done { padding-inline: 0; }
+.needs-status-agent { display: flex; flex-direction: column; gap: 8px; }
+/* Quiet links get a 44px hit area on touch without moving the text. */
+@media (pointer: coarse) {
+  .needs-agent-status [data-variant="link"], .needs-status [data-variant="link"], .needs-review [data-variant="link"] { position: relative; }
+  .needs-agent-status [data-variant="link"]::after, .needs-status [data-variant="link"]::after, .needs-review [data-variant="link"]::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+}
 /* A stuck task (screens/stuck_tasks.tsx): its title opens it. */
-.stuck-title { align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--ink); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.stuck-title { align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: 600; color: var(--ink); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .stuck-title:hover { text-decoration: underline; } }
 @media (pointer: coarse) { .stuck-title { min-height: 44px; } }
 /* A drafted follow-up: the words to send, kept as written. */
