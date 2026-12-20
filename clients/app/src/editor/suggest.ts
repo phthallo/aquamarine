@@ -150,16 +150,108 @@ export function pillsOf(result: Result): Pills[] {
   return [...out.values()];
 }
 
+// The pills never take room in the text: they stand in the left margin when
+// it has room for them, else in a small popup by their paragraph. Both
+// are absolute (app.css), so the caret entering or leaving a paragraph
+// never moves its text.
+export const PILLS_GAP = 28;
+// The widest a margin label grows before it wraps, and the least room it
+// wraps into.
+export const PILLS_WIDTH = 200;
+const PILLS_MIN = 120;
+const PILLS_EDGE = 8;
+
+// Where the pills go, given their unwrapped width and the room between the
+// pane's left edge and the text column's, less the gap beside the text.
+export function pillsPlace(natural: number, room: number): { place: "margin" | "popup"; width: number } {
+  const width = Math.min(natural, PILLS_WIDTH, room);
+  return width > 0 && width >= Math.min(natural, PILLS_MIN) ? { place: "margin", width } : { place: "popup", width: 0 };
+}
+
+const pillsIds = new WeakMap<Element, { hooks: SuggestHooks; id: string }>();
+// The popup the person closed with Escape, per editor, until its contents change.
+const escaped = new WeakMap<SuggestHooks, string>();
+
 export function pillsElement(pills: Pills, hooks: SuggestHooks) {
   const el = document.createElement("span");
   el.className = "suggest-pills";
   el.contentEditable = "false";
+  // Set here, not only in app.css, so the pills are out of the text's flow
+  // before any stylesheet has loaded.
+  el.style.position = "absolute";
+  el.addEventListener("mousedown", (e) => e.preventDefault());
   if (pills.plan) el.append(planElement(pills.plan, hooks));
   for (const line of pills.lines) el.append(lineElement(line, hooks));
+  const id = pillsId(pills);
+  pillsIds.set(el, { hooks, id });
+  if (escaped.get(hooks) === id) el.dataset.escaped = "";
+  // The editor puts the element in its paragraph after this returns.
+  queueMicrotask(() => placePills(el));
   return el;
 }
 
 export const pillsId = (pills: Pills) => [pills.plan ? planId(pills.plan) : "", ...pills.lines.map(lineId)].join("\n");
+
+const paneOf = (el: Element) => el.closest(".main, .widget-body") ?? el.closest(".doc");
+const columnOf = (el: Element) => el.closest(".ProseMirror, .cm-content");
+
+export function placePills(el: HTMLElement) {
+  const block = el.parentElement;
+  const column = columnOf(el);
+  if (!el.isConnected || !block || !column) return;
+  watch(column);
+  const pane = paneOf(el)?.getBoundingClientRect();
+  const col = column.getBoundingClientRect();
+  const textLeft = col.left + (parseFloat(getComputedStyle(column).paddingLeft) || 0);
+  el.dataset.place = "measure";
+  el.style.removeProperty("left");
+  el.style.removeProperty("width");
+  const natural = Math.ceil(el.getBoundingClientRect().width);
+  const room = pane ? Math.floor(textLeft - PILLS_GAP - PILLS_EDGE - pane.left) : 0;
+  const { place, width } = pillsPlace(natural, room);
+  el.dataset.place = place;
+  if (place === "margin") {
+    el.style.width = `${width}px`;
+    el.style.left = `${textLeft - PILLS_GAP - width - block.getBoundingClientRect().left}px`;
+    return;
+  }
+  // Over the line above the paragraph, where the person is not typing,
+  // unless the pane's top edge leaves no room there.
+  const top = block.getBoundingClientRect().top - (pane?.top ?? 0);
+  el.dataset.side = top >= el.getBoundingClientRect().height + PILLS_EDGE ? "above" : "below";
+}
+
+// Places every pills element again when the text column or its pane resizes.
+let observer: ResizeObserver | null = null;
+const watched = new WeakSet<Element>();
+function watch(column: Element) {
+  if (watched.has(column) || typeof ResizeObserver !== "function") return;
+  observer ??= new ResizeObserver((entries) => {
+    for (const e of entries) {
+      if (!e.target.isConnected) { observer!.unobserve(e.target); watched.delete(e.target); continue; }
+      e.target.querySelectorAll<HTMLElement>(".suggest-pills").forEach(placePills);
+    }
+  });
+  watched.add(column);
+  observer.observe(column);
+  const pane = paneOf(column);
+  if (pane && !watched.has(pane)) { watched.add(pane); observer.observe(pane); }
+}
+
+export const plainEscape = (e: KeyboardEvent) => e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+
+// Escape closes the plan label's popup. True when it did.
+export function escapePills(root: Element) {
+  let closed = false;
+  for (const el of root.querySelectorAll<HTMLElement>('.suggest-pills[data-place="popup"]:not([data-escaped])')) {
+    const known = pillsIds.get(el);
+    if (!known || !el.querySelector(".suggest-plan")) continue;
+    escaped.set(known.hooks, known.id);
+    el.dataset.escaped = "";
+    closed = true;
+  }
+  return closed;
+}
 
 export function picked(event: Event, hooks: SuggestHooks) {
   const e = event as MouseEvent;

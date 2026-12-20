@@ -1963,23 +1963,30 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 [data-motion="off"] .doc .suggest-line-fades { animation-duration: 0s !important; }
 .doc .suggest-line-action { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .doc .suggest-line-action:hover { text-decoration: underline; } }
-/* With 180px free beside the text column (from a 1000px pane; measured, as
-   the page's padding and scrollbar take some), a paragraph's plan label and
-   lines stand in the margin to its left, top-aligned with it. Each starts a
-   new line box in the paragraph's own font, so its baseline matches the
-   text's. */
-@container (min-width: 1000px) {
-  .doc :has(> .suggest-pills) { position: relative; }
-  .doc .suggest-pills { position: absolute; top: 0; right: calc(100% + 28px); width: 152px; text-align: right; }
-  /* A list item's text is indented 22px per level. */
-  .doc .rich li .suggest-pills { right: calc(100% + 50px); }
-  .doc .rich li li .suggest-pills { right: calc(100% + 72px); }
-  .doc .rich li li li .suggest-pills { right: calc(100% + 94px); }
-  .doc .suggest-pills > * { margin-left: 0; }
-  .doc .suggest-pills > * + *::before { content: "\A"; white-space: pre; }
-  .doc .suggest-pills .suggest-plan > span { white-space: normal; }
-  .doc .source-host .cm-scroller { overflow: visible; }
-}
+/* A paragraph's plan label and lines never take room in its text, so the
+   caret entering it moves nothing (suggest.ts placePills). With room in the
+   margin to the left of the text they stand there, right-aligned against it
+   and top-aligned with the paragraph; each starts a new line box in the
+   paragraph's own font, so its baseline matches the text's. Without room
+   they open in a small popup over the line above the paragraph, or under
+   it at the pane's top edge. */
+.doc :has(> .suggest-pills) { position: relative; }
+.doc .suggest-pills { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
+.doc .suggest-pills > * { margin-left: 0; }
+.doc .suggest-pills[data-place="measure"] { width: max-content; }
+.doc .suggest-pills[data-place="margin"] > * + *::before { content: "\A"; white-space: pre; }
+.doc .suggest-pills[data-place="measure"] > * { display: block; }
+.doc .suggest-pills[data-place="margin"] { visibility: visible; text-align: right; }
+.doc .suggest-pills[data-place="margin"] .suggest-plan > span { white-space: normal; }
+.doc .suggest-pills[data-place="popup"][data-side="above"] { top: auto; bottom: calc(100% + 4px); }
+.doc .suggest-pills[data-place="popup"][data-side="below"] { top: calc(100% + 4px); }
+.doc .suggest-pills[data-place="popup"] { z-index: var(--z-popover); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; max-width: min(320px, 100%); visibility: visible; line-height: 1.4; }
+.doc .suggest-pills[data-place="popup"] > * { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); color: var(--ink-2); opacity: 1; }
+.doc .suggest-pills[data-place="popup"] .suggest-plan > span { white-space: normal; }
+.doc .suggest-pills[data-place="popup"] > .suggest-line:not(.suggest-line-fades) { pointer-events: auto; }
+.doc .suggest-pills[data-place="popup"][data-escaped] > .suggest-plan { display: none; }
+.doc .suggest-pills .suggest-line-action { pointer-events: auto; }
+.doc .source-host:has(.suggest-pills[data-place="margin"]) .cm-scroller { overflow: visible; }
 /* Answers of calculation lines: quiet, after the line's text. On a wide
    pane they stand at the right edge of the text column, level with the
    line, clear of the plan label in the left margin and the underline rows

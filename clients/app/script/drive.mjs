@@ -65,6 +65,9 @@
 //                           is shorter than its content
 //   marginfit               fail if a suggestion's margin row or dot in a note
 //                           sits on a change mark
+//   steady <text>           click the paragraph that shows this text, press
+//                           End, and fail if any text block in the note moved
+//                           or changed height; prints where the plan label went
 //   snapshot               print the accessibility tree of the page
 //   screenshot <path>       save a PNG
 //   eink                    turn on the e-ink look and motion off (eink.ts) and
@@ -808,6 +811,20 @@ async function drive(args, loop = null) {
       if (!found.marks) throw new Error("marginfit: no change marks on the page");
       if (found.hit != null) throw new Error(`marginfit: the suggestion "${found.hit}" sits on a change mark`);
       console.log(`marginfit: ${found.rows} suggestion(s) clear of ${found.marks} mark(s)`);
+    },
+    steady: async (text) => {
+      const blocks = () => ui().locator("body").evaluate((body) => [...body.querySelectorAll(".ProseMirror :is(p, h1, h2, h3, h4, h5, h6, li), .cm-content .cm-line")]
+        .map((el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top), height: Math.round(r.height), text: el.textContent.slice(0, 40) }; }));
+      const before = await blocks();
+      await ui().getByText(text).first().click({ timeout: 5000 });
+      await page.keyboard.press("End");
+      await page.waitForTimeout(600);
+      const after = await blocks();
+      const moved = before.find((b, i) => !after[i] || after[i].top !== b.top || after[i].height !== b.height);
+      if (!before.length) throw new Error("steady: no text blocks on the page");
+      if (moved) throw new Error(`steady: "${moved.text}" moved or changed height when the caret entered "${text}"`);
+      const place = await ui().locator(".suggest-pills:has(.suggest-plan)").first().getAttribute("data-place", { timeout: 2000 }).catch(() => null);
+      console.log(`steady: ${before.length} block(s) kept their place; the plan label is ${place ? `in the ${place}` : "not shown"}`);
     },
     snapshot: async () => console.log(await ui().locator("body").ariaSnapshot()),
     screenshot: async (path) => {

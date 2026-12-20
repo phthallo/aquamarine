@@ -2,7 +2,7 @@ import { Prec, StateEffect, StateField, type Range, type Transaction } from "@co
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { dateSpans, sourceBlocks } from "../suggestions";
 import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type Ghost, type PlacedCount, type PlacedTotal, type PlacedValue, type ValueFrame } from "./line_values";
-import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type Pills, type SuggestHooks, type ValueState } from "./suggest";
+import { EMPTY, escapePills, extraClass, picked, pillsElement, plainEscape, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type Pills, type SuggestHooks, type ValueState } from "./suggest";
 
 // The source editor's (CodeMirror) suggestions.
 
@@ -140,6 +140,7 @@ export function sourceSuggestions(hooks: SuggestHooks) {
   const keys = Prec.highest(EditorView.domEventHandlers({
     keydown: (event, view) => {
       if (view.composing || event.isComposing) return false;
+      if (plainEscape(event) && escapePills(view.contentDOM)) { event.preventDefault(); return true; }
       const action = ghostKey(event);
       // Tab inserts at the ghost's place, which only a new frame has for the typed text.
       if (action === "insert" && typed) frameNow();

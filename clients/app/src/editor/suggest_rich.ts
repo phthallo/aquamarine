@@ -6,7 +6,7 @@ import { schema } from "./markdown_doc";
 import { mergeDateWords } from "../note_links";
 import { MASK, dateSpans, isTodo, type Block } from "../suggestions";
 import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type ValueFrame } from "./line_values";
-import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
+import { EMPTY, escapePills, extraClass, picked, pillsElement, plainEscape, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
 
 // The rich editor's (ProseMirror) suggestions.
 
@@ -153,6 +153,7 @@ export function richSuggestions(hooks: SuggestHooks) {
       decorations: (state) => richSuggestKey.getState(state),
       handleKeyDown(view, event) {
         if (view.composing || event.isComposing) return false;
+        if (plainEscape(event) && escapePills(view.dom)) { event.preventDefault(); return true; }
         const action = ghostKey(event);
         // Tab inserts at the ghost's place, which only a new frame has for the typed text.
         if (action === "insert" && typed) frameNow();
