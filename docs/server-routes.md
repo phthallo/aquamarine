@@ -590,6 +590,10 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 - [x] DELETE /api/v1/settings/invitations/:id
 - [x] GET /api/v1/settings/export (also `.json`, `.zip` and `?format=zip`)
 - [x] POST /api/v1/settings/import
+- [x] GET /api/v1/agents (new in Rust: the member's own agents, paged with
+  `after`. Every page has `workspace_count`, the agents of every member,
+  which `POST /api/v1/settings/agents` limits to 10. Case:
+  `agents/workspace-count`)
 
 Every address that is not a member yet gets a pending invitation and an
 `InvitationMailer.invite` job (unit 25), people with a profile included;

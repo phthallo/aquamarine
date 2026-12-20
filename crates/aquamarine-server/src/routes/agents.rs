@@ -1,6 +1,7 @@
 //! `GET /agents`: the member's agents (agent users, A4) for the Agents
 //! screen, in name order, each with its workflows, where they run and what
-//! it did in the last 7 days. `GET /agents/:id` answers one.
+//! it did in the last 7 days, and `workspace_count`, every member's agents.
+//! `GET /agents/:id` answers one.
 //!
 //! An agent's work is the changes its workflows' runs made or proposed
 //! (`workflows.agent_id`). Counts and token sums only: no record text.
@@ -370,6 +371,20 @@ const AGENTS: &str = "SELECT u.id, u.name, u.memory_page_id, u.agent_tier, u.age
      FROM users u LEFT JOIN ai_providers p ON p.id = u.ai_provider_id \
      WHERE u.is_agent AND u.account_id = $1 AND u.owner_id = $2";
 
+/// Every member's agents in workspace `account`, which `MAX_AGENTS` in
+/// members.rs limits.
+pub(super) async fn workspace_count(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<i64, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE account_id = $1 AND is_agent")
+            .bind(account)
+            .fetch_one(conn)
+            .await?,
+    )
+}
+
 /// What one agent's workflows did since `$2`: changes saved, undone,
 /// waiting for the member, and dismissed, and the tokens their runs used.
 const WEEK: &str = "SELECT \
@@ -673,7 +688,10 @@ async fn index(
         rows.push(row(&mut conn, agent, since).await?);
     }
     let next = more.then(|| rows.last().map(|r| r["id"].clone())).flatten();
-    Ok(Json(json!({ "agents": rows, "next": next })))
+    let workspace_count = workspace_count(&mut conn, ctx.account.id).await?;
+    Ok(Json(
+        json!({ "agents": rows, "next": next, "workspace_count": workspace_count }),
+    ))
 }
 
 async fn show(

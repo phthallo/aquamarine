@@ -9,6 +9,7 @@ use super::{Case, case, run_job};
 pub const CASES: &[Case] = &[
     case("agents/not-members", not_members),
     case("agents/managed-by-their-owner", managed),
+    case("agents/workspace-count", workspace_count),
     case("agents/assignment-starts-their-workflow", assignment_starts),
     case("agents/tiers", tiers),
     case("agents/handoffs", handoffs),
@@ -920,6 +921,45 @@ fn managed(env: &Env) -> Outcome {
     if left != 0 {
         return Err(format!("{left} workflows outlived the agents"));
     }
+    Ok(())
+}
+
+/// `GET /agents` lists the member's own agents, and on every page counts
+/// every member's in `workspace_count`, which `MAX_AGENTS` limits.
+fn workspace_count(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    let (_, lee, _, lee_token) = env.identity("lee", Some("Lee"))?;
+    let lee = lee.ok_or("Lee has no user")?;
+    env.member(ws.account_id, lee, 0)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(lee))?;
+    add_agent(&ws, json!({ "name": "Scout" }))?;
+    add_agent(&ws, json!({ "name": "Rook" }))?;
+    env.call(
+        "POST",
+        "/settings/agents",
+        Some(&lee_token),
+        Some(&ws.account()),
+        Body::Json(&json!({ "name": "Wren" })),
+    )?
+    .status(201)?;
+    let first = ws.get("/agents?limit=1")?;
+    first.same("/agents/0/name", json!("Rook"))?;
+    first.same("/workspace_count", json!(3))?;
+    let after = first.body["next"].as_str().ok_or("no next page")?;
+    let second = ws.get(&format!("/agents?limit=1&after={after}"))?;
+    second.same("/agents/0/name", json!("Scout"))?;
+    second.same("/workspace_count", json!(3))?;
+    let theirs = env.call(
+        "GET",
+        "/agents",
+        Some(&lee_token),
+        Some(&ws.account()),
+        Body::Json(&json!({})),
+    )?;
+    if theirs.pluck("/agents", "name") != [json!("Wren")] {
+        return Err(format!("Lee's list is not only Lee's: {}", theirs.body));
+    }
+    theirs.same("/workspace_count", json!(3))?;
     Ok(())
 }
 

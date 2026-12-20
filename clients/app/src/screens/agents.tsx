@@ -8,7 +8,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { attempt, notice, undoNote } from "../notify";
 import { installPack, PACKS, type AgentPack } from "../agent_packs";
-import { AGENT_LIMIT, costText, fetchAgents, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
+import { AGENT_LIMIT, costText, fetchAgentList, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { Segmented } from "~/ui/segmented";
@@ -25,6 +25,7 @@ const BUDGET_MAX = 20;
 export function Agents(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   const [agents, setAgents] = createSignal<Agent[] | null>(null);
+  const [workspaceCount, setWorkspaceCount] = createSignal(0);
   const [error, setError] = createSignal<string | null>(null);
   const [open, setOpen] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal<string | null>(null);
@@ -32,7 +33,9 @@ export function Agents(props: { store: Store; nav: Nav }) {
   const load = async () => {
     setError(null);
     try {
-      setAgents(await fetchAgents(props.store.api));
+      const listed = await fetchAgentList(props.store.api);
+      setWorkspaceCount(listed.workspaceCount);
+      setAgents(listed.agents);
     } catch (e) {
       setError((e as Error).message || "Agents didn't load.");
     }
@@ -62,7 +65,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
 
   // Standing agents not added yet, each added on its pack's tier.
   const uninstalled = () => PACKS.filter((p) => !agents()?.some((a) => a.slug === p.slug));
-  const full = () => (agents()?.length ?? 0) >= AGENT_LIMIT;
+  const full = () => workspaceCount() >= AGENT_LIMIT;
   const install = async (pack: AgentPack) => {
     setBusy(pack.slug);
     try {
@@ -127,7 +130,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
         <section class="agents-group agents-packs" aria-labelledby="agents-packs-title">
           <h2 id="agents-packs-title">Add an agent</h2>
           <Show when={full()}>
-            <p id="agents-full" class="hint agents-full">{AGENT_LIMIT} agents is the most a workspace can have. Remove one to add another.</p>
+            <p id="agents-full" class="hint agents-full">{AGENT_LIMIT} agents is the most a workspace can have.{agents()?.length ? " Remove one to add another." : ""}</p>
           </Show>
           <ul class="agents-list">
             <For each={uninstalled()}>{(pack) => (

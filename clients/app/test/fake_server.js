@@ -163,6 +163,8 @@ export function fakeServer(options = {}) {
     marks: /** @type {Record<string, any[]>} */ (options.marks || {}),
     marksAsked: /** @type {string[]} */ ([]),
     agents: options.agents || [],
+    // Other members' agents, which GET /agents counts in workspace_count only.
+    othersAgents: options.othersAgents || 0,
     // GET /web/watches, the signed-in member's.
     webWatches: /** @type {any[]} */ (options.webWatches || []),
     // GET /related: the notes answered for each `task:<id>` or `event:<id>`.
@@ -983,7 +985,7 @@ export function fakeServer(options = {}) {
     }
     // routes/agents.rs: the tier sets the workflows; `restore` puts back an
     // answer's `before`.
-    if (path === "/agents" && method === "GET") return json({ agents: state.agents, next: null });
+    if (path === "/agents" && method === "GET") return json({ agents: state.agents, next: null, workspace_count: state.agents.length + state.othersAgents });
     const tiering = path.match(/^\/agents\/([^/]+)\/tiers$/);
     if (tiering && method === "PUT") {
       const agent = state.agents.find((/** @type {any} */ a) => a.id === tiering[1]);

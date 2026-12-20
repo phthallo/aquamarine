@@ -726,12 +726,7 @@ async fn create_agent(
         Some(id) => own_provider(&mut tx, ctx.user.id, &id, &mut errors).await?,
         None => None,
     };
-    let count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE account_id = $1 AND is_agent")
-            .bind(account)
-            .fetch_one(&mut *tx)
-            .await?;
-    if count >= MAX_AGENTS {
+    if super::agents::workspace_count(&mut tx, account).await? >= MAX_AGENTS {
         errors.push(format!(
             "A workspace can have at most {MAX_AGENTS} agents. Remove one first."
         ));

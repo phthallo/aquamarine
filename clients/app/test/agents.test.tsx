@@ -14,8 +14,8 @@ const agent = (over: Partial<Agent>): Agent => ({
   workflows: [{ id: "w1", name: "Link notes", enabled: true }], week, ...over
 });
 
-async function open(agents: Agent[], preferences: Record<string, unknown> = {}) {
-  const server = fakeServer({ agents, preferences });
+async function open(agents: Agent[], preferences: Record<string, unknown> = {}, othersAgents = 0) {
+  const server = fakeServer({ agents, preferences, othersAgents });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav;
@@ -68,16 +68,21 @@ describe("Agents", () => {
     expect(server.state.requests.filter((r: { path: string; body?: { tier?: string } }) => r.path === "/agents/agent-2/tiers").map((r: { body?: { tier?: string } }) => r.body?.tier)).toEqual(["ask"]);
   });
 
-  it("at the agent limit, keeps the packs listed but disables Add and says why", async () => {
-    const ten = Array.from({ length: 10 }, (_, i) => agent({ id: `g${i}`, name: `Agent ${i}` }));
-    const { rows, el, server } = await open(ten);
-    await vi.waitFor(() => expect(rows()).toHaveLength(10));
+  it("at the workspace's agent limit, counting other members' agents, keeps the packs listed but disables Add and says why", async () => {
+    const two = [agent({ id: "g0", name: "Agent 0" }), agent({ id: "g1", name: "Agent 1" })];
+    const { rows, el, server } = await open(two, {}, 8);
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
     const adds = [...el.querySelectorAll<HTMLButtonElement>(".agents-pack button")];
     expect(adds).toHaveLength(index.length);
     expect(adds.every((b) => b.disabled && b.getAttribute("aria-describedby") === "agents-full")).toBe(true);
     expect(el.querySelector("#agents-full")!.textContent).toBe("10 agents is the most a workspace can have. Remove one to add another.");
     adds[0].click();
     expect(server.state.requests.some((r: { path: string }) => r.path === "/settings/agents")).toBe(false);
+  });
+
+  it("with the workspace full of other members' agents, doesn't ask the member to remove one", async () => {
+    const { el } = await open([], {}, 10);
+    await vi.waitFor(() => expect(el.querySelector("#agents-full")!.textContent).toBe("10 agents is the most a workspace can have."));
   });
 
   it("with no agents, lists the packs to add and no empty state pointing elsewhere", async () => {

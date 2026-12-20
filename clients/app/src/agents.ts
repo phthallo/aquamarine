@@ -47,19 +47,25 @@ export const LOW_KEPT = 50;
 const LOW_KEPT_MIN_DECIDED = 4;
 // More agents than this are grouped by kind.
 export const GROUP_OVER = 8;
-// `MAX_AGENTS` in members.rs. The server counts the whole workspace, and
-// `GET /agents` lists only the member's own, so this can be reached late.
+// `MAX_AGENTS` in members.rs, compared with `workspaceCount`: every
+// member's agents, where `agents` is only this member's.
 export const AGENT_LIMIT = 10;
 
-export async function fetchAgents(api: Api): Promise<Agent[]> {
+export async function fetchAgentList(api: Api): Promise<{ agents: Agent[]; workspaceCount: number }> {
   const all: Agent[] = [];
+  let workspaceCount = 0;
   let after: string | null = null;
   do {
-    const page: { agents: Agent[]; next: string | null } = await api.send("GET", "/agents", { query: after ? { after } : {} });
+    const page: { agents: Agent[]; next: string | null; workspace_count: number } = await api.send("GET", "/agents", { query: after ? { after } : {} });
     all.push(...page.agents);
+    workspaceCount = page.workspace_count;
     after = page.next;
   } while (after);
-  return all;
+  return { agents: all, workspaceCount };
+}
+
+export async function fetchAgents(api: Api): Promise<Agent[]> {
+  return (await fetchAgentList(api)).agents;
 }
 
 export function setTier(api: Api, id: string, tier: Tier): Promise<Agent & { before: TierBefore }> {
