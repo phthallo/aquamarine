@@ -31,4 +31,27 @@ describe("today's note tray", () => {
     await vi.waitFor(() => expect(nav.page).toHaveBeenCalledWith("n"));
     screen.dispose!();
   });
+
+  it("marks an entry a task was made from, read from the task after a reload", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 19, 0));
+    const server = fakeServer({
+      preferences: { timezone: "UTC" },
+      pages: [{ id: "n", title: "2026-11-03", body: "## Journal\n\n**18:40** i might go to the station anniversary thing\n\n**18:54** i made pasta instead\n", updated_at: "2026-11-03T18:54:00Z" }],
+      tasks: [{ id: "t9", title: "Go to the station anniversary", status: "inbox", position: 1, tags: [], page_id: "n", source_anchor: "18:40" }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), page: vi.fn() };
+    const screen = todayScreen(store, nav as unknown as Nav);
+    document.body.append(screen.el);
+
+    await vi.waitFor(() => expect(screen.el.querySelectorAll(".tray-entry")).toHaveLength(2));
+    const [planned, pasta] = [...screen.el.querySelectorAll<HTMLElement>(".tray-entry")];
+    expect(pasta.querySelector(".tray-meta")!.textContent).not.toContain("Task added");
+    const mark = [...planned.querySelectorAll<HTMLButtonElement>(".tray-meta button")].find((b) => b.textContent === "Task added")!;
+    mark.click();
+    expect(nav.task).toHaveBeenCalledWith("t9");
+    screen.dispose!();
+  });
 });

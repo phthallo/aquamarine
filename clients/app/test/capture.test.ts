@@ -73,14 +73,14 @@ const task = (id: string, title: string) => ({ id, tool: "tasks_create", summary
 
 describe("capture chat messages that make tasks", () => {
   it.each([
-    ["a one-line message that made one task leaves the note", "call mum tomorrow", [task("a1", "Call mum")], false],
-    ["a second line keeps it", "rough day at work\ncall mum tomorrow", [task("a1", "Call mum")], true],
-    ["a second task keeps it", "call mum and book the dentist", [task("a1", "Call mum"), task("a2", "Book the dentist")], true]
-  ])("%s", async (_, text, actions, kept) => {
+    ["a one-line message that made one task", "call mum tomorrow", [task("a1", "Call mum")]],
+    ["a message with a second line", "rough day at work\ncall mum tomorrow", [task("a1", "Call mum")]],
+    ["a message that made two tasks", "call mum and book the dentist", [task("a1", "Call mum"), task("a2", "Book the dentist")]]
+  ])("keeps %s in today's note", async (_, text, actions) => {
     const { store, body } = await chat([], actions);
     await store.captureChat.send(text);
     await store.flush();
-    expect(body().includes("call mum")).toBe(kept);
+    expect(body()).toContain(text.split("\n").at(-1));
     store.stop();
   });
 });

@@ -5,7 +5,7 @@ import { groupActions } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiBlock, AiRun, Page } from "../types";
+import type { AiBlock, AiRun, Page, Task } from "../types";
 import { waitsForServer, type CaptureMessage } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
@@ -89,6 +89,18 @@ export function DayTray(props: {
   // Messages that never reached the note or left it, such as a failed write
   // or a message that was only tasks.
   const unwritten = () => live().filter((m) => !m.written && !m.chip);
+  // Tasks made from an entry, by its stamp. Read from the tasks, so the
+  // mark holds after a reload and on another device.
+  const tasksByAnchor = createMemo(() => {
+    const id = page()?.id;
+    const out = new Map<string, Task[]>();
+    if (!id) return out;
+    for (const t of store().tasks.values()) {
+      if (!t.source_anchor || !t.page_id || props.store.serverId(t.page_id) !== id) continue;
+      out.set(t.source_anchor, [...(out.get(t.source_anchor) ?? []), t]);
+    }
+    return out;
+  });
   // Note entries and unwritten messages in time order, a message kept from
   // an earlier day first. Stamps are local HH:MM or HH:MM:SS, as
   // journalEntry writes them.
@@ -359,11 +371,11 @@ export function DayTray(props: {
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
-            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} />}>
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} />}>
             {(run) => {
               const f = fold(() => e().message!, run);
               return (
-                <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} fold={f}>
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} fold={f}>
                   <Show when={f.open()}>{replyFor(run, () => e().message === last())}</Show>
                 </Entry>
               );
@@ -500,10 +512,14 @@ interface Fold {
 // One journal entry, its words in full. A message sent this session also
 // shows what became of it, with Undo, and a line under the words that
 // opens its reply.
-function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage | undefined; fold?: Fold; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: string; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const [tip, setTip] = createSignal(false);
   const m = () => props.message;
+  // A task made without the entry's stamp, such as Make it a task, counts
+  // only on the message.
+  const made = () => Math.max(m()?.tasks ?? 0, props.tasks?.length ?? 0);
+  const madeLabel = () => (made() === 1 ? "Task added" : `${made()} tasks added`);
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
   // One sent during a meeting goes to the meeting's note.
@@ -522,7 +538,11 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
       <p class="tray-said">{props.text.replace(LIST_MARKER, "")}</p>
       <span class="tray-meta">
-        <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
+        <Show when={made()}>
+          <Show when={props.tasks?.length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>
+            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.nav.task(props.tasks![0].id)}>{madeLabel()}</Button>
+          </Show>
+        </Show>
         <Show when={m()?.plain && !m()!.chip && !m()!.tasks && !m()!.failed}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>

@@ -127,12 +127,6 @@ function underLock<T>(key: string, work: () => Promise<T>): Promise<T> {
   return locks ? locks.request(`aquamarine:${key}`, work) : work();
 }
 
-// A message that was one task and nothing else, which leaves the journal:
-// a second line, or a second change, may say how the day went.
-function onlyATask(text: string, run: AiRun) {
-  return !text.trim().includes("\n") && run.actions.length === 1 && run.actions[0].tool === "tasks_create";
-}
-
 // A conversation holds at most this many messages before the next starts a
 // new one; the server refuses the 31st.
 const RUNS_PER_CONVERSATION = 25;
@@ -944,8 +938,9 @@ export class CaptureChat {
 
   // After the run, done or failed: saves the events the server left to
   // this device (an encrypted calendar) and fetches what the run changed.
-  // A finished run then adds its note under the entry, and a message that
-  // was only a task leaves the journal.
+  // A finished run then adds its note under the entry. A message that made
+  // a task keeps its words in the journal; a request, or a lone checkbox
+  // line, leaves it.
   private async settle(message: CaptureMessage, generation: number) {
     const store = this.store;
     const run = message.run;
@@ -965,7 +960,7 @@ export class CaptureChat {
     const addition = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
     const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
-    if ((onlyATask(message.text, run) || oneCheckbox || request) && !addition) {
+    if ((oneCheckbox || request) && !addition) {
       const held = !!message.written;
       await this.unjournal(message.id);
       // An entry edited in the note stays there, so there's nothing to keep.
