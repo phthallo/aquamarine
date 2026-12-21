@@ -439,6 +439,22 @@ describe("task list widget", () => {
     done();
   });
 
+  it("marks List in use in a tile too small for the board picked, names the board as needing more room, and keeps List when picked", async () => {
+    const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
+    const { container, head, saved, done } = await mountWidget("tasks", { tasks }, { detailed: true, view: "kanban" }, "medium");
+    await vi.waitFor(() => expect(container.querySelector(".compact-views")?.textContent).toContain("Dig"));
+    expect(container.querySelector(".view-kanban")).toBeNull();
+    const labels = await openSettings(head);
+    expect(labels).toContain("Kanban (needs more room)");
+    const checked = () => [...document.querySelectorAll<HTMLElement>("[role=menuitemradio][aria-checked=true]")].map((el) => el.textContent!.trim());
+    expect(checked()).toEqual(["List"]);
+    await pickSetting("List");
+    expect(saved).toMatchObject({ detailed: true, view: "list" });
+    expect(await openSettings(head)).toContain("Kanban");
+    expect(checked()).toEqual(["List"]);
+    done();
+  });
+
   it("keeps its format, filter and owner in its own config, never in the workspace's Lists settings", async () => {
     const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
     const a = await mountWidget("tasks", { tasks, preferences: { task_view: "list" } });

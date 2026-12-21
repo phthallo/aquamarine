@@ -49,7 +49,7 @@ export function TasksWidget(props: WidgetProps) {
   return (
     <WidgetBody class="tasks">
       <WidgetMenu head={props.head}>
-        <TaskViewsMenuItems view={format()} onView={pickFormat} extra={[["simple", "Simple"]]}
+        <TaskViewsMenuItems view={format()} shown={shownFormat()} onView={pickFormat} extra={[["simple", "Simple"]]}
           filterOpen={filterOpen()} onFilterOpen={setFilterOpen} filterCount={filterCount(filter())}
           shared={store().shared} owner={owner() ?? taskOwner(store())} onOwner={pickOwner} />
       </WidgetMenu>

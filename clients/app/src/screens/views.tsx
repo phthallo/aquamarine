@@ -263,16 +263,27 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
 // pane's own.
 export function TaskViewsMenuItems(props: {
   view: string; onView: (view: string) => void; extra?: readonly (readonly [string, string])[];
+  // The view drawn, when the tile is too small for `view`: it is the one
+  // marked, and `view` is named as needing more room.
+  shown?: string | undefined;
   filterOpen: boolean; onFilterOpen: (open: boolean) => void; filterCount: number;
   shared: boolean; owner: TaskOwner; onOwner: (owner: TaskOwner) => void;
 }) {
+  const shown = () => props.shown ?? props.view;
+  const fallback = () => shown() !== props.view;
+  const cramped = (id: string) => id === props.view && fallback();
   return (
     <>
       <DropdownMenuGroup>
         <DropdownMenuGroupLabel>View</DropdownMenuGroupLabel>
-        <DropdownMenuRadioGroup value={props.view} onChange={props.onView}>
+        <DropdownMenuRadioGroup value={shown()} onChange={props.onView}>
           <For each={props.extra ?? []}>{([id, name]) => <DropdownMenuRadioItem value={id} closeOnSelect><List size={14} aria-hidden="true" />{name}</DropdownMenuRadioItem>}</For>
-          <For each={VIEWS}>{(o) => <DropdownMenuRadioItem value={o.id} closeOnSelect><o.icon size={14} aria-hidden="true" />{o.name}</DropdownMenuRadioItem>}</For>
+          {/* The marked item fires no change, so picking the drawn view to keep it is an onSelect. */}
+          <For each={VIEWS}>{(o) => (
+            <DropdownMenuRadioItem value={o.id} closeOnSelect onSelect={() => { if (o.id === shown() && fallback()) props.onView(o.id); }}>
+              <o.icon size={14} aria-hidden="true" />{cramped(o.id) ? `${o.name} (needs more room)` : o.name}
+            </DropdownMenuRadioItem>
+          )}</For>
         </DropdownMenuRadioGroup>
       </DropdownMenuGroup>
       <DropdownMenuSeparator />

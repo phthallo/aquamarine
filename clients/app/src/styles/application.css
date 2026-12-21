@@ -763,6 +763,23 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   .vboard { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 46cqw; min-height: 0; padding-bottom: 6px; }
   .vboard.days { grid-template-columns: none; grid-auto-columns: 30cqw; }
 }
+/* The Matrix in a Task list tile, sized by the tile: the boxes share its
+   height, and a short tile drops the empty boxes' placeholders and puts the
+   boxes in one row where it is wide enough, so every heading and add button
+   stays in view. */
+.widget-body:has(> .compact-views .vmatrix) { display: flex; flex-direction: column; container-type: size; }
+:is(.widget-body > .compact-views, .compact-views .view-matrix):has(.vmatrix) { flex: 1 0 auto; display: flex; flex-direction: column; }
+.compact-views .vmatrix { flex: 1 0 auto; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(min-content, 1fr); }
+.compact-views .vmatrix > .vcol { min-height: 0; max-height: none; }
+@container (min-width: 360px) { .compact-views .vmatrix { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-height: 240px) {
+  .compact-views .vmatrix > .vcol { padding-bottom: 4px; }
+  .compact-views .vmatrix > .vcol .vcards { min-height: 0; }
+  .compact-views .vmatrix .vnone { display: none; }
+}
+@container (max-height: 240px) and (min-width: 240px) { .compact-views .vmatrix { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-height: 240px) and (min-width: 560px) { .compact-views .vmatrix { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.vcol > h2 > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* After the medium widths, so a compact card inside a medium pane wins. */
 [data-tile="compact"] {
   .vboard { grid-auto-columns: 78cqw; }
