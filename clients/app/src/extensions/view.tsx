@@ -12,7 +12,7 @@ import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
-import { notice } from "../notify";
+import { attempt, notice } from "../notify";
 import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
@@ -35,7 +35,7 @@ import { Eraser, PenTool, Undo2 } from "lucide-solid";
 export const ARRIVING_MS = 15000;
 
 const DATA_ATTR = [
-  "data-command", "data-action", "data-value", "data-go", "data-note", "data-key",
+  "data-command", "data-export", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points", "data-axis",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-history", "data-marks", "data-marks-kind", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
   "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key"
@@ -214,6 +214,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExtensionUrl(url),
         command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
+        export: (collection) => void attempt(async () => (await import("../exports")).exportRecords(props.store, props.extensionId, collection)),
         act: (action, data, ask, form) => {
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
           // A finished action renders the view again; anything else hands

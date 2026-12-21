@@ -8,7 +8,9 @@ import { ExtensionHost } from "../src/extensions/host";
 import { inlineSandbox } from "../src/extensions/sandbox";
 import { sanitizeView } from "../src/extensions/view";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
+const saved: { name: string; type: string; text: string }[] = [];
+vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web",
+  saveFile: async (name: string, bytes: Uint8Array, type: string) => { saved.push({ name, type, text: new TextDecoder().decode(bytes) }); return true; } }));
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const MANIFEST = { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: "0.1.0", main: "main.js", scopes: [],
@@ -33,11 +35,12 @@ async function setUp() {
   await settle();
   const plants = [["p1", "Fern", "grown", 3], ["p2", "Basil", "sprout", 1], ["p3", "Mint", "grown", 2]] as const;
   for (const [id, name, stage, water] of plants) server.state.records.push({ id, extension_id: "probe", collection: "plants", data: { name, stage, water, photo: `img-${id}` } });
-  return async (path: string) => {
+  const page = async (path: string) => {
     const el = document.createElement("div");
     el.innerHTML = sanitizeView(await host.renderView("probe", "plants", path));
     return el;
   };
+  return Object.assign(page, { store });
 }
 
 const texts = (el: Element, sel: string) => [...el.querySelectorAll(sel)].map((n) => n.textContent!.trim().replace(/\s+/g, " "));
@@ -60,5 +63,19 @@ describe("ui.crud views", () => {
     expect(gallery.querySelectorAll(".ext-gallery > li")).toHaveLength(3);
     expect(gallery.querySelector(".ext-gallery [data-image]")!.getAttribute("data-image")).toBe("img-p1");
     expect(gallery.querySelector(".ext-gallery button")!.getAttribute("data-go")).toBe("p1");
+  });
+
+  it("offers the collection as a CSV file from the list's More menu", async () => {
+    const page = await setUp();
+    const item = [...(await page("")).querySelectorAll(".ext-more-items button")].find((b) => b.textContent === "Export as CSV")!;
+    expect(item.getAttribute("data-export")).toBe("plants");
+
+    const { exportRecords } = await import("../src/exports");
+    await exportRecords(page.store, "probe", item.getAttribute("data-export")!);
+
+    expect(saved.map((f) => [f.name, f.type])).toEqual([["Probe plants.csv", "text/csv"]]);
+    const [header, first] = saved[0].text.split("\r\n");
+    expect(header).toBe("id,name,stage,water,photo,workspace_tags,created_at,updated_at");
+    expect(first.startsWith("p1,Fern,grown,3,img-p1,")).toBe(true);
   });
 });

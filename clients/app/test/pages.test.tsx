@@ -964,7 +964,7 @@ describe("page", () => {
       const { screen, el } = await open(checklist, "p1");
       await showMode(screen, "Edit");
       const top = await openNoteMenu(el);
-      expect([...top.querySelectorAll("[role=menuitem]")].map((m) => m.textContent)).toEqual(["Graph", "History", "Use as template", "Convert to", "Copy as", "SuggestionsPaused"]);
+      expect([...top.querySelectorAll("[role=menuitem]")].map((m) => m.textContent)).toEqual(["Graph", "History", "Use as template", "Convert to", "Copy as", "Export", "SuggestionsPaused"]);
       expect(top.querySelectorAll("[role=group] > span, p, [role=menuitemcheckbox], [role=menuitemradio]")).toHaveLength(0);
       screen.dispose!();
     });

@@ -151,7 +151,7 @@ Registers a whole tab over one collection:
 
 | Path | Shows |
 | --- | --- |
-| `""` | The list, with search, sorting, filters and "Show more" |
+| `""` | The list, with search, sorting, filters and "Show more", and "Export as CSV" in its More menu |
 | `as-table`, `as-board`, `as-gallery` | The same records another way, when `views` lists it |
 | `new` | A form for a new record |
 | `<id>` | The record, with Edit and Delete |
@@ -584,8 +584,12 @@ aquamarine.ui.overflowMenu([
 ], { label: "More book actions" });
 ```
 
-Each action has a `label` and exactly one of `action`, `go`, `command` or
-`ask: true`. Views use `action` and `go`; widgets use `command`. In a view,
+Each action has a `label` and exactly one of `action`, `go`, `command`,
+`export` or `ask: true`. Views use `action` and `go`; widgets use `command`.
+In a view, `export: "<collection>"` saves one of the extension's own
+collections as a CSV file, made by the app on this device: `id`, the
+collection's declared fields, any other field, then `workspace_tags`,
+`created_at` and `updated_at`. In a view,
 `ask: true` makes an "Ask about this" action that asks the app's AI about the
 record marked by the closest `data-record` around the menu. The other fields are
 `icon`, `value`, `key`, `confirm`, `body`, `danger` and `primary`, which work as

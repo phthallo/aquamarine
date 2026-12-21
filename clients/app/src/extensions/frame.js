@@ -705,7 +705,7 @@ function recordMenuItems(about) {
   var seen = new Set();
   about.querySelectorAll(".ext-overflow > button, .ext-more-items > button").forEach((b) => {
     var label = (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
-    if (!label || seen.has(label) || b.disabled || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command)) return;
+    if (!label || seen.has(label) || b.disabled || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command || b.dataset.export)) return;
     seen.add(label);
     found.push({ el: b, label, icon: b.querySelector(".ext-icon")?.dataset.icon || "", danger: b.classList.contains("ext-danger") || b.classList.contains("btn-danger") });
   });
@@ -1259,6 +1259,8 @@ export function runFrame(root, port, keys, own) {
     if (url) { e.preventDefault(); port.post({ t: "url", url: url.dataset.url || "" }); return; }
     var command = target.closest("[data-command]");
     if (command) { e.preventDefault(); port.post({ t: "command", name: command.dataset.command }); return; }
+    var exporting = target.closest("[data-export]");
+    if (exporting) { e.preventDefault(); port.post({ t: "export", collection: exporting.dataset.export || "" }); return; }
     var link = target.closest("a");
     if (link) { e.preventDefault(); port.post({ t: "url", url: link.getAttribute("href") || "" }); return; }
     var button = target.closest("button[data-action]");

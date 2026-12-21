@@ -1195,6 +1195,61 @@ mod tests {
         (title.into(), starts.into(), ends.into(), all_day)
     }
 
+    /// What the app's .ics export and a saved view's feed write reads back
+    /// the same here, escaped and folded text included.
+    #[test]
+    fn exported_calendars_read_back() {
+        use aquamarine_core::ics;
+        let event = |uid: &str, summary: &str, when: ics::When| ics::Event {
+            uid: uid.into(),
+            summary: summary.into(),
+            when,
+            description: Some("Bring the forms;\nand a pen, please".into()),
+            location: Some("Room 2".into()),
+            url: Some("https://meet.example/abc".into()),
+            stamp: at("2026-12-01T09:00"),
+        };
+        let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+        // Over 75 octets, so the writer folds it.
+        let long =
+            "Write the opening talk for the hackathon and send the run of show to every volunteer";
+        let doc = ics::write(
+            "Hack week",
+            &[
+                event(
+                    "task-1@host",
+                    long,
+                    ics::When::Utc(at("2026-12-21T22:00"), at("2026-12-21T22:30")),
+                ),
+                event(
+                    "event-2@host",
+                    "Holiday, home",
+                    ics::When::Days(day("2026-12-24"), day("2026-12-25")),
+                ),
+            ],
+        );
+        let calendar = parse(&doc, window(), SYDNEY).unwrap();
+        assert_eq!(calendar.name.as_deref(), Some("Hack week"));
+        assert_eq!(
+            seen(&doc),
+            vec![
+                row(long, "2026-12-21T22:00", "2026-12-21T22:30", false),
+                row(
+                    "Holiday, home",
+                    "2026-12-23T13:00",
+                    "2026-12-25T13:00",
+                    true
+                ),
+            ]
+        );
+        let first = &calendar.occurrences[0];
+        assert_eq!(
+            first.description.as_deref(),
+            Some("Bring the forms;\nand a pen, please")
+        );
+        assert_eq!(first.location.as_deref(), Some("Room 2"));
+    }
+
     #[test]
     fn feeds_from_each_kind_of_calendar_give_their_occurrences_in_utc() {
         let cases: &[(&str, &str, Vec<Row>)] = &[

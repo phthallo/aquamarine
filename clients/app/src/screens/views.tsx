@@ -17,7 +17,7 @@ import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type Vie
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { Segmented } from "~/ui/segmented";
-import { CalendarClock, ChevronDown, LayoutGrid, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
+import { CalendarClock, ChevronDown, Download, LayoutGrid, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { FilterButton } from "~/ui/filter-button";
@@ -182,6 +182,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
               { label: "Save as view", icon: LayoutGrid, collapse: "full", run: () => void import("../views/generic/screen").then((m) => m.newSavedView(props.store, props.nav, { source: { kind: "tasks" }, kind: view() === "kanban" ? "board" : view() === "calendar" ? "calendar" : "table", filter: { ...filter() } })) },
               { label: "Saved views", icon: LayoutGrid, collapse: "full", run: () => props.nav.open("view") },
+              { label: "Export", icon: Download, collapse: "full", disabled: !shown().length, run: () => void attempt(async () => (await import("../export_dialog")).exportTaskList(props.store, shown(), props.title || "Tasks")) },
               ...(ownerInMenu() ? [owner() === "mine"
                 ? { label: "Show everyone's tasks", icon: Users, collapse: "full" as const, run: () => setOwner("everyone") }
                 : { label: "Show only mine", icon: UserRound, collapse: "full" as const, run: () => setOwner("mine") }] : []),

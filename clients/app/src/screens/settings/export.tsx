@@ -22,6 +22,12 @@ export function Export(props: { store: Store }) {
     });
     setBusy(null);
   }
+  // The files exports.ts makes, which tell what they saved themselves.
+  async function run(what: string, make: (m: typeof import("../../exports")) => Promise<unknown>) {
+    setBusy(what);
+    await attempt(async () => make(await import("../../exports")));
+    setBusy(null);
+  }
   return (
     <>
       <Row label="Everything as JSON">
@@ -29,6 +35,12 @@ export function Export(props: { store: Store }) {
       </Row>
       <Row label="Notes as Markdown" hint="A zip that opens in Obsidian.">
         <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => download("zip")}>{busy() === "zip" ? "Preparing" : "Download"}</Button>
+      </Row>
+      <Row label="Tasks as CSV" hint="Opens in a spreadsheet.">
+        <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => run("csv", (m) => m.exportAllTasks(props.store))}>{busy() === "csv" ? "Preparing" : "Download"}</Button>
+      </Row>
+      <Row label="Calendar as .ics" hint="Events from 60 days ago to 400 days ahead.">
+        <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => run("ics", (m) => m.exportCalendar(props.store))}>{busy() === "ics" ? "Preparing" : "Download"}</Button>
       </Row>
     </>
   );

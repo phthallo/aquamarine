@@ -4,6 +4,7 @@ pub mod api;
 #[cfg(feature = "dates")]
 pub mod commitments;
 pub mod crypto;
+pub mod csv;
 #[cfg(feature = "dates")]
 pub mod dates;
 mod error;

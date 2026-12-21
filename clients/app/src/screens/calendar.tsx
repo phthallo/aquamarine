@@ -29,7 +29,7 @@ import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan, sharedReason } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Eraser, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Download, Ellipsis, Eraser, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { handwritingOn } from "../ink/setting";
 import type { MouseTool } from "../ink/surface";
@@ -278,6 +278,11 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     setDropped(next);
   };
   createEffect(on(range, () => setPlan(null), { defer: true }));
+  const exportShown = () => {
+    const { from, to } = range();
+    const events = data()?.days.flatMap((d) => d.events) ?? [];
+    void attempt(async () => (await import("../exports")).exportEvents(props.store, events, from === to ? `Calendar ${from}` : `Calendar ${from} to ${to}`));
+  };
   const planRange = async () => {
     setPlanning(true);
     const { from, to } = range();
@@ -774,6 +779,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             { label: "Focus", icon: Timer, collapse: "full", title: "Focus on the task scheduled now", run: focusNow },
             { label: "Weekly note", icon: CalendarRange, collapse: "full", title: `Open the note for ${weekTitle(shownWeek())}`, run: openWeekly },
             { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
+            { label: "Export as .ics", icon: Download, collapse: "full", title: "The events of the days shown", disabled: !data(), run: exportShown },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
           ]} />
           {/* Last, so the arrows keep their place when the title changes length. */}

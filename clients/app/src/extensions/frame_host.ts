@@ -224,6 +224,8 @@ export interface FrameHandlers {
   note(id: string): void;
   url(url: string): void;
   command(name: string): void;
+  // Save one of the extension's collections as a CSV file.
+  export?(collection: string): void;
   // `form`: sent by a form's submit, so a failure is told by its Save.
   act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null, form: boolean): void;
   suggest(kind: string, text: string, exclude: string[]): unknown[] | Promise<unknown[]>;
@@ -381,6 +383,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "note": { const id = str(m.id, 200); if (id && activated()) handlers.note(id); break; }
       case "url": { const url = str(m.url); if (url && /^(https?:\/\/|mailto:|tel:)/.test(url) && activated()) handlers.url(url); break; }
       case "command": { const name = str(m.name, 200); if (name && activated()) handlers.command(name); break; }
+      case "export": { const collection = str(m.collection, 40); if (collection && activated()) handlers.export?.(collection); break; }
       case "act": {
         const action = str(m.action, 200);
         const data = actData(m.data);

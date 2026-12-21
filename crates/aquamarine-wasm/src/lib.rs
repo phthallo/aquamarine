@@ -7,6 +7,8 @@
 //! clients/app/src/quick_parse.ts. Notes are parsed on the
 //! device, so their text never goes to the server for this. Offsets in and
 //! out are UTF-16 code units, as JavaScript strings count.
+mod export;
+
 use aquamarine_core::api::crash;
 use aquamarine_core::dates::{
     DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases,

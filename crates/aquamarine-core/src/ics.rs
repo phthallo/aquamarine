@@ -1,7 +1,9 @@
-//! An iCalendar (RFC 5545) document for a saved view's calendar feed. The
-//! server places each occurrence itself, so events carry no rules and no
-//! zones: timed ones are in UTC and all-day ones are dates.
-use chrono::{NaiveDate, NaiveDateTime};
+//! An iCalendar (RFC 5545) document for a saved view's calendar feed, and
+//! for the app's .ics exports, so both write the same file. Each occurrence
+//! is placed before it gets here, so events carry no rules and no zones:
+//! timed ones are in UTC and all-day ones are dates.
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeDelta};
+use serde_json::Value;
 
 /// When an event happens.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +78,113 @@ pub fn write(name: &str, events: &[Event]) -> String {
     }
     push(&mut out, "END:VCALENDAR");
     out
+}
+
+/// A UID unique to the record, and to the occurrence of a repeating one,
+/// that stays the same from one export to the next. `host` is the server's.
+fn uid(kind: &str, id: &str, extra: Option<&str>, host: &str) -> String {
+    match extra {
+        Some(extra) => format!("{kind}-{id}-{extra}@{host}"),
+        None => format!("{kind}-{id}@{host}"),
+    }
+}
+
+/// An API time string as UTC.
+fn utc_of(text: &str) -> Option<NaiveDateTime> {
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|t| t.naive_utc())
+}
+
+/// The day an API time string falls on in its own offset.
+fn local_day(text: &str) -> Option<NaiveDate> {
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|t| t.date_naive())
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
+}
+
+/// The day a task, as the API gives it, sits on, as the app's views place
+/// it: the day it is scheduled for in the workspace's zone, else the day it
+/// is due.
+pub fn task_day(task: &Value) -> Option<NaiveDate> {
+    match str_of(task, "scheduled_at") {
+        Some(at) => local_day(at),
+        None => str_of(task, "due_on").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
+    }
+}
+
+/// A task with a day as an event: timed when it is scheduled, else all day
+/// on its due day.
+pub fn task_event(task: &Value, host: &str) -> Option<Event> {
+    let day = task_day(task)?;
+    let when = match str_of(task, "scheduled_at") {
+        Some(start) => {
+            let start = utc_of(start)?;
+            let end = str_of(task, "scheduled_end")
+                .and_then(utc_of)
+                .unwrap_or(start);
+            When::Utc(start, end)
+        }
+        None => When::Days(day, day),
+    };
+    Some(Event {
+        uid: uid("task", str_of(task, "id")?, None, host),
+        summary: str_of(task, "title")?.to_string(),
+        when,
+        description: str_of(task, "notes").map(str::to_string),
+        location: str_of(task, "location").map(str::to_string),
+        url: None,
+        stamp: str_of(task, "updated_at")
+            .and_then(utc_of)
+            .unwrap_or_default(),
+    })
+}
+
+/// One occurrence of a calendar event, as the API gives it, as an event;
+/// none for an encrypted one this side cannot read, or one without `tag`
+/// when `tag` is set.
+pub fn calendar_event(e: &Value, tag: &str, host: &str) -> Option<Event> {
+    let title = str_of(e, "title")?;
+    if !tag.is_empty()
+        && !e
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_some_and(|t| t.iter().any(|t| t.as_str() == Some(tag)))
+    {
+        return None;
+    }
+    let id = str_of(e, "id")?;
+    let starts = str_of(e, "starts_at")?;
+    let ends = str_of(e, "ends_at")?;
+    let when = if e.get("all_day").and_then(Value::as_bool) == Some(true) {
+        let first = local_day(starts)?;
+        // An all-day event ends at the midnight after its last day.
+        let last = DateTime::parse_from_rfc3339(ends)
+            .ok()
+            .map(|t| (t - TimeDelta::seconds(1)).date_naive())?;
+        When::Days(first, last.max(first))
+    } else {
+        When::Utc(utc_of(starts)?, utc_of(ends)?)
+    };
+    let text = |key: &str| str_of(e, key).map(str::to_string);
+    let repeats = e.get("series_starts_at").is_some_and(|s| !s.is_null());
+    let occurrence = repeats.then(|| starts.get(..10).unwrap_or(starts));
+    Some(Event {
+        uid: uid("event", id, occurrence, host),
+        summary: title.to_string(),
+        when,
+        description: text("description"),
+        location: text("location"),
+        url: text("meeting_url"),
+        stamp: text("updated_at")
+            .as_deref()
+            .and_then(utc_of)
+            .unwrap_or_default(),
+    })
 }
 
 fn date(d: NaiveDate) -> String {

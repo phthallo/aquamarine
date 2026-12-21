@@ -269,6 +269,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - settings/webhooks.md: adding, disabling, enabling and removing webhooks. There is no test delivery.
 - settings/connections.md: connecting Slack, Todoist and Google Calendar.
 - settings/search-answers.md: which of the member's own models answers on the Search page.
+- settings/export.md: exporting one note, a selection of notes or tasks, a task list, the calendar's days or an extension's records as files, made on this device.
 
 ### Encryption
 
@@ -424,6 +425,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | settings/webhooks | drafted |
 | settings/connections | drafted |
 | settings/search-answers | drafted |
+| settings/export | drafted |
 | encryption/account-key | drafted |
 | encryption/approve-a-device | drafted |
 | encryption/encrypt-a-collection | drafted |

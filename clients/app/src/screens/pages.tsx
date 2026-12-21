@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import type { AttachmentSource } from "./page_editor_common";
 import { watchItem } from "../web_watches";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -68,7 +68,7 @@ import { forgetDecision, noteDecisions } from "../suggest_decisions";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
-import { openExternal, reloadApp } from "../platform";
+import { inTauriMobile, openExternal, reloadApp } from "../platform";
 import { isMissingChunk, UPDATED } from "../chunks";
 import { confirmArchive } from "./takedown";
 import { confirm } from "./confirm";
@@ -1142,6 +1142,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
   const decisions = noteDecisions(props.store, props.pageId);
   // A line's value shows on the line; only one turned down is listed.
   const history = () => decisions().filter((d) => d.data?.text && (d.kind !== "value" || d.decision === "dismissed")).slice(0, 12);
+  const exportAs = (format: "md" | "html" | "pdf") => void attempt(async () => (await import("../exports")).exportNote(props.store, props.pageId, format));
   return (
     <DropdownMenu
       open={props.open || triggered()}
@@ -1164,12 +1165,25 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
           <LayoutTemplate size={14} />{props.store.pages.get(props.pageId)?.template ? "Stop using as template" : "Use as template"}
         </DropdownMenuItem>
         <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
-        <Show when={props.onExport}>{(onExport) => (
-          <>
-            <DropdownMenuItem onSelect={() => onExport()("svg")}><ImageDown size={14} />Export as SVG</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onExport()("png")}><ImageDown size={14} />Export as PNG</DropdownMenuItem>
-          </>
-        )}</Show>
+        <Show when={!props.store.pages.get(props.pageId)?.locked}>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger><Download size={14} /><span class="flex-1">Export</span></DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <Show when={props.onExport} fallback={
+                <>
+                  <DropdownMenuItem onSelect={() => exportAs("md")}>Markdown</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => exportAs("html")}>HTML</DropdownMenuItem>
+                  <Show when={!inTauriMobile()}><DropdownMenuItem onSelect={() => exportAs("pdf")}>PDF</DropdownMenuItem></Show>
+                </>
+              }>{(onExport) => (
+                <>
+                  <DropdownMenuItem onSelect={() => onExport()("svg")}><ImageDown size={14} />SVG</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onExport()("png")}><ImageDown size={14} />PNG</DropdownMenuItem>
+                </>
+              )}</Show>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </Show>
         <Show when={suggesting()}>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger><Underline size={14} /><span class="flex-1">Suggestions</span><span class="pl-4 text-xs text-muted-foreground">{modeLabel()}</span></DropdownMenuSubTrigger>

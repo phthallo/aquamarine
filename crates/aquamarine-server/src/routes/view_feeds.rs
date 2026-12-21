@@ -6,15 +6,14 @@
 //! the password, shown once when the feed is made and kept only as its
 //! SHA-256. Only tasks and calendar events make feeds, and never encrypted
 //! events: the server cannot read them, and the feed must not make it.
-use aquamarine_core::api::tasks::Task;
-use aquamarine_core::ics::{self, Event, When};
+use aquamarine_core::ics::{self, Event};
 use aquamarine_core::views::TaskFilter;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Days, NaiveDateTime, NaiveTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
@@ -312,39 +311,6 @@ async fn feed(
     Ok(response)
 }
 
-fn uid(kind: &str, id: &str, extra: Option<&str>) -> String {
-    match extra {
-        Some(extra) => format!("{kind}-{id}-{extra}@{}", site::host()),
-        None => format!("{kind}-{id}@{}", site::host()),
-    }
-}
-
-/// An API time string as UTC.
-fn utc(text: &str) -> Option<NaiveDateTime> {
-    DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|t| t.naive_utc())
-}
-
-/// The day an API time string falls on in its own offset.
-fn local_day(text: &str) -> Option<NaiveDate> {
-    DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|t| t.date_naive())
-}
-
-/// The day a task sits on, as the app's views place it: the day it is
-/// scheduled for in the workspace's zone, else the day it is due.
-fn task_day(task: &Task) -> Option<NaiveDate> {
-    match &task.scheduled_at {
-        Some(at) => local_day(at),
-        None => task
-            .due_on
-            .as_deref()
-            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
-    }
-}
-
 /// The member's tasks that pass the view's filter and have a day, as the
 /// app's Lists shows them to that member.
 async fn task_events(
@@ -380,28 +346,13 @@ async fn task_events(
         .iter()
         .filter(|t| !only_mine || t.assignee_id.as_deref().is_none_or(|a| a == me))
         .filter_map(|t| {
-            let day = task_day(t)?;
+            let task = serde_json::to_value(t).ok()?;
+            let day = ics::task_day(&task)?;
             let day_text = day.format("%Y-%m-%d").to_string();
             if !filter.matches(t, Some(&day_text)) {
                 return None;
             }
-            let when = match (&t.scheduled_at, &t.scheduled_end) {
-                (Some(start), end) => {
-                    let start = utc(start)?;
-                    let end = end.as_deref().and_then(utc).unwrap_or(start);
-                    When::Utc(start, end)
-                }
-                (None, _) => When::Days(day, day),
-            };
-            Some(Event {
-                uid: uid("task", &t.id, None),
-                summary: t.title.clone(),
-                when,
-                description: Some(t.notes.clone()),
-                location: t.location.clone(),
-                url: None,
-                stamp: utc(&t.updated_at).unwrap_or_default(),
-            })
+            ics::task_event(&task, &site::host())
         })
         .collect())
 }
@@ -432,48 +383,20 @@ async fn calendar_events(
 /// One occurrence as an iCalendar event; none for an encrypted event or
 /// one without the view's tag.
 fn event_of(e: &Value, tag: &str) -> Option<Event> {
-    let title = e.get("title")?.as_str()?;
-    if !tag.is_empty()
-        && !e
-            .get("tags")
-            .and_then(Value::as_array)
-            .is_some_and(|t| t.iter().any(|t| t.as_str() == Some(tag)))
-    {
-        return None;
-    }
-    let id = e.get("id")?.as_str()?;
-    let starts = e.get("starts_at")?.as_str()?;
-    let ends = e.get("ends_at")?.as_str()?;
-    let when = if e.get("all_day").and_then(Value::as_bool) == Some(true) {
-        let first = local_day(starts)?;
-        // An all-day event ends at the midnight after its last day.
-        let last = DateTime::parse_from_rfc3339(ends)
-            .ok()
-            .map(|t| (t - TimeDelta::seconds(1)).date_naive())?;
-        When::Days(first, last.max(first))
-    } else {
-        When::Utc(utc(starts)?, utc(ends)?)
-    };
-    let text = |key: &str| e.get(key).and_then(Value::as_str).map(str::to_string);
-    let repeats = e.get("series_starts_at").is_some_and(|s| !s.is_null());
-    let occurrence = repeats.then(|| starts.get(..10).unwrap_or(starts));
-    Some(Event {
-        uid: uid("event", id, occurrence),
-        summary: title.to_string(),
-        when,
-        description: text("description"),
-        location: text("location"),
-        url: text("meeting_url"),
-        stamp: text("updated_at")
-            .as_deref()
-            .and_then(utc)
-            .unwrap_or_default(),
-    })
+    ics::calendar_event(e, tag, &site::host())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aquamarine_core::api::tasks::Task;
+    use aquamarine_core::ics::When;
+    use chrono::NaiveDate;
+
+    /// A task as the feed turns it into an event.
+    fn task_event(t: &Task) -> Option<Event> {
+        ics::task_event(&serde_json::to_value(t).ok()?, &site::host())
+    }
 
     #[test]
     fn only_task_and_event_views_feed() {
@@ -493,6 +416,96 @@ mod tests {
         assert!(view_source(&prefs, "c").is_none());
         assert!(view_source(&prefs, "missing").is_none());
         assert_eq!(view_source(&prefs, "d").unwrap().0, "Saved view");
+    }
+
+    fn task(extra: Value) -> Task {
+        let mut t = json!({"id": "t1", "title": "Pay rent", "notes": "", "status": "planned", "priority": 0,
+            "duration_minutes": null, "due_on": null, "scheduled_at": null, "recurrence": null,
+            "board_column": 0, "location": null, "category": null, "record_refs": [], "project_id": null,
+            "parent_id": null, "page_id": null, "completed_at": null, "paused_at": null, "position": 0,
+            "created_at": "2026-12-01T09:00:00.000+11:00", "updated_at": "2026-12-02T09:30:00.000+11:00",
+            "tags": [], "scheduled_end": null});
+        for (k, v) in extra.as_object().unwrap() {
+            t[k] = v.clone();
+        }
+        serde_json::from_value(t).unwrap()
+    }
+
+    /// The feed's whole document, byte for byte, so moving where its
+    /// events are made can't change what subscribers get.
+    #[test]
+    fn feed_document_bytes() {
+        let tasks = [
+            task(
+                json!({"id": "t1", "title": "Pay rent, water", "due_on": "2026-12-24", "notes": "Ask about the deposit;\nthen sign"}),
+            ),
+            task(
+                json!({"id": "t2", "title": "Call the plumber", "scheduled_at": "2026-12-21T09:00:00.000+11:00",
+                "scheduled_end": "2026-12-21T09:30:00.000+11:00", "location": "Home"}),
+            ),
+            task(json!({"id": "t3", "title": "No day"})),
+        ];
+        let occurrences = [
+            json!({"id": "e1", "title": "Holiday", "all_day": true, "starts_at": "2026-12-24T00:00:00.000+11:00",
+                "ends_at": "2026-12-26T00:00:00.000+11:00", "series_starts_at": null,
+                "updated_at": "2026-12-03T10:00:00.000+11:00"}),
+            json!({"id": "e2", "title": "Standup", "all_day": false, "starts_at": "2026-12-21T09:00:00.000+11:00",
+                "ends_at": "2026-12-21T09:15:00.000+11:00", "series_starts_at": "2026-12-01T09:00:00.000+11:00",
+                "description": "Daily", "location": "Room 2", "meeting_url": "https://meet.example/abc",
+                "updated_at": "2026-12-04T10:00:00.000+11:00"}),
+        ];
+        let mut events: Vec<Event> = tasks.iter().filter_map(task_event).collect();
+        events.extend(occurrences.iter().filter_map(|e| event_of(e, "")));
+        let host = site::host();
+        let expected = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Aquamarine//Saved view//EN",
+            "CALSCALE:GREGORIAN",
+            "METHOD:PUBLISH",
+            "X-WR-CALNAME:Bills",
+            "BEGIN:VEVENT",
+            &format!("UID:task-t1@{host}"),
+            "DTSTAMP:20261201T223000Z",
+            "DTSTART;VALUE=DATE:20261224",
+            "DTEND;VALUE=DATE:20261225",
+            "SUMMARY:Pay rent\\, water",
+            "DESCRIPTION:Ask about the deposit\\;\\nthen sign",
+            "TRANSP:TRANSPARENT",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            &format!("UID:task-t2@{host}"),
+            "DTSTAMP:20261201T223000Z",
+            "DTSTART:20261220T220000Z",
+            "DTEND:20261220T223000Z",
+            "SUMMARY:Call the plumber",
+            "LOCATION:Home",
+            "TRANSP:TRANSPARENT",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            &format!("UID:event-e1@{host}"),
+            "DTSTAMP:20261202T230000Z",
+            "DTSTART;VALUE=DATE:20261224",
+            "DTEND;VALUE=DATE:20261226",
+            "SUMMARY:Holiday",
+            "TRANSP:TRANSPARENT",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            &format!("UID:event-e2-2026-12-21@{host}"),
+            "DTSTAMP:20261203T230000Z",
+            "DTSTART:20261220T220000Z",
+            "DTEND:20261220T221500Z",
+            "SUMMARY:Standup",
+            "DESCRIPTION:Daily",
+            "LOCATION:Room 2",
+            "URL:https://meet.example/abc",
+            "TRANSP:TRANSPARENT",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+        .join("\r\n");
+        assert_eq!(ics::write("Bills", &events), expected);
     }
 
     #[test]

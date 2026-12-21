@@ -1,4 +1,4 @@
-import { Archive, CalendarDays, Check, FolderInput, Tag, Trash2 } from "lucide-solid";
+import { Archive, CalendarDays, Check, Download, FolderInput, Tag, Trash2 } from "lucide-solid";
 import type { Store } from "../store";
 import type { Page, Task } from "../types";
 import { isNoteOrCanvas } from "../page_kind";
@@ -146,6 +146,12 @@ function taskActions(c: BulkContext, tasks: Task[], run: (fn: () => unknown) => 
     projects,
     ...(names.length ? [tags] : []),
     { label: "Set date", glyph: CalendarDays, items: dateActions(c, tasks, run) },
+    {
+      label: "Export", glyph: Download,
+      items: ([["CSV", "csv"], ["Markdown", "md"], ["Calendar (.ics)", "ics"]] as const).map(([label, format]) => ({
+        label, run: run(() => attempt(async () => (await import("../exports")).exportTasks(store, tasks, format, "Tasks")))
+      }))
+    },
     SEPARATOR,
     { label: "Delete", glyph: Trash2, danger: true, run: run(() => deleteTasks(store, tasks)) }
   ];
@@ -167,6 +173,7 @@ function pageActions(c: BulkContext, pages: Page[], run: (fn: () => unknown) => 
       label: "Move to", glyph: FolderInput,
       items: places.map((d) => ({ label: d.label, run: run(() => movePages(store, pages, d.id, d.label)) }))
     } satisfies ActionGroup]),
+    ...(notes ? [{ label: "Export as Markdown", glyph: Download, run: run(() => attempt(async () => (await import("../exports")).exportNotes(store, pages.map((p) => p.id)))) }] : []),
     SEPARATOR,
     { label: notes ? "Archive" : "Delete", glyph: notes ? Archive : Trash2, run: run(() => archivePages(store, pages)) }
   ];

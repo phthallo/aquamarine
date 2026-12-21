@@ -399,9 +399,9 @@ const SIZES = ["compact", "medium"];
 // it a keyboard shortcut.
 function doing(a, { key = true } = {}) {
   if (!a || typeof a.label !== "string" || !a.label) throw new Error("a button needs a label");
-  const ways = [a.action, a.go, a.command].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
-  if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command or ask`);
-  return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-ask", a.ask === true)
+  const ways = [a.action, a.go, a.command, a.export].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
+  if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command, export or ask`);
+  return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-export", a.export) + attr("data-ask", a.ask === true)
     + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm)
     + (a.confirm ? attr("data-confirm-body", a.body) + attr("data-confirm-label", a.label) + attr("data-confirm-danger", a.danger === true) : "");
 }
@@ -896,7 +896,8 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     async function renderList(kind = kinds[0]) {
       const records = await allRecords();
       const { items, total, active, toolbar, more } = control.apply(records);
-      const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="${at("new")}" data-key="n">New ${one}</button></div></header>`;
+      const create = html`<button type="button" class="btn-primary" data-go="${at("new")}" data-key="n">New ${one}</button>`;
+      const head = html`<header><h1>${def.name}</h1><div class="actions">${records.length ? overflowMenu([{ label: "Export as CSV", icon: "download", export: collection, collapse: "always" }]) : ""}${create}</div></header>`;
       if (!records.length) {
         return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`, { label: `New ${one}`, go: at("new") })}`;
       }
