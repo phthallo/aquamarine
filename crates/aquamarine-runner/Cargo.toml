@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 aquamarine-core = { path = "../aquamarine-core", features = ["agent", "client"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 # TLS comes from core's `client` feature, which installs ring.
