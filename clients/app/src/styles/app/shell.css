@@ -215,7 +215,8 @@
 @media (hover: hover) and (pointer: fine) {
   .leaf-head .leaf-close:hover { color: var(--ink); }
   .leaf-actions { opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
-  .leaf:is(:hover, :focus-within) .leaf-actions, .leaf-actions.open { opacity: 1; }
+  /* A settings menu open from the bar has the focus outside the pane. */
+  .leaf:is(:hover, :focus-within) .leaf-actions, .leaf-actions.open, .leaf-actions:has([aria-expanded="true"]) { opacity: 1; }
 }
 /* One pane over the whole window, until the toggle or Esc turns it off. */
 .workspace .leaf.full { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }

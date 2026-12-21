@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
-import { render } from "@solidjs/testing-library";
+import { fireEvent, render } from "@solidjs/testing-library";
 import { Dynamic } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -16,19 +16,42 @@ async function mountWidget(kind: string, options: Record<string, unknown>, confi
   before?: (store: Store) => Promise<void>) {
   const server = fakeServer(options);
   // A create the server refuses, for a draft made in `before`.
-  const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => (init.method === "POST" && new URL(String(url)).pathname.endsWith("/tasks")
-    ? new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 }) : server.fetch(url, init));
+  // Every write but the task create, for checks that a widget left the workspace's settings alone.
+  const writes: string[] = [];
+  const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    if (init.method && init.method !== "GET") writes.push(`${init.method} ${new URL(String(url)).pathname}`);
+    return init.method === "POST" && new URL(String(url)).pathname.endsWith("/tasks")
+      ? new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 }) : server.fetch(url, init);
+  };
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
   await store.refresh();
   await before?.(store);
   const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
   const head = document.body.appendChild(document.createElement("header"));
+  const saved = { kind, ...config };
+  const save = vi.fn();
   const { container, unmount } = render(() => (
-    <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={{ kind, ...config }}
-      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => size} head={() => head} />
+    <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={saved}
+      view={() => ({ route: "today", pageId: null })} tools={{ save }} size={() => size} head={() => head} />
   ));
   await wait();
-  return { store, nav, container, head, done: () => { unmount(); store.stop(); } };
+  return { store, nav, container, head, saved, save, writes, done: () => { unmount(); store.stop(); } };
+}
+
+// Opens the widget's ⋯ View settings menu in the pane header and returns its items' labels.
+async function openSettings(head: HTMLElement) {
+  const trigger = head.querySelector<HTMLElement>('[aria-label="View settings"]')!;
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  await vi.waitFor(() => expect(document.querySelector("[role=menu] [role^=menuitem]")).not.toBeNull());
+  return [...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")].map((el) => el.textContent!.trim());
+}
+
+async function pickSetting(name: string) {
+  const item = [...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")].find((el) => el.textContent!.trim() === name)!;
+  item.focus();
+  fireEvent.keyDown(item, { key: "Enter" });
+  await wait();
 }
 
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
@@ -331,12 +354,56 @@ describe("task list widget", () => {
     ] }, {}, "medium");
     const titles = () => [...container.querySelectorAll(".widget-body .task .title")].map((t) => t.textContent);
     expect(titles()).toEqual(["Tax", "Dig"]);
-    head.querySelector<HTMLButtonElement>('[aria-label="Detailed view"]')!.click();
+    await openSettings(head);
+    await pickSetting("List");
     await vi.waitFor(() => expect(container.querySelector(".compact-views")?.textContent).toContain("Dig"));
-    head.querySelector<HTMLButtonElement>('[aria-label="Simple view"]')!.click();
+    await openSettings(head);
+    await pickSetting("Simple");
     await wait();
     expect(titles()).toEqual(["Tax", "Dig"]);
     done();
+  });
+
+  it("offers every view the Lists screen's picker offers, plus Simple, and the filters", async () => {
+    const server = fakeServer({ tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), open: vi.fn(), task: vi.fn(), page: vi.fn(), replace: vi.fn(), newTask: vi.fn() } as unknown as Nav;
+    const screen = render(() => (
+      <Dynamic component={SCREEN_WIDGET.component} store={store} nav={nav} config={{ kind: "screen", route: "tasks" }}
+        view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => undefined} />
+    ));
+    const picker = await vi.waitFor(() => { const el = screen.container.querySelector<HTMLElement>('[aria-label^="View"]'); expect(el).not.toBeNull(); return el!; });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    await wait();
+    const screenViews = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].map((el) => el.textContent!.trim());
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    screen.unmount();
+    store.stop();
+    document.body.innerHTML = "";
+    expect(screenViews.length).toBeGreaterThan(3);
+
+    const { head, done } = await mountWidget("tasks", { tasks: [] });
+    expect(await openSettings(head)).toEqual(["Simple", ...screenViews, "Filters"]);
+    done();
+  });
+
+  it("keeps its format, filter and owner in its own config, never in the workspace's Lists settings", async () => {
+    const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
+    const a = await mountWidget("tasks", { tasks, preferences: { task_view: "list" } });
+    const b = await mountWidget("tasks", { tasks, preferences: { task_view: "list" } });
+    await openSettings(a.head);
+    await pickSetting("Kanban");
+    await vi.waitFor(() => expect(a.container.querySelector(".view-kanban")).not.toBeNull());
+    expect(a.saved).toMatchObject({ detailed: true, view: "kanban" });
+    expect(a.save).toHaveBeenCalled();
+    expect(b.saved).toEqual({ kind: "tasks" });
+    expect(b.container.querySelector(".simple-tasks")).not.toBeNull();
+    expect(a.store.pref("task_view")).toBe("list");
+    expect(a.writes).toEqual([]);
+    a.done();
+    b.done();
   });
 });
 

@@ -458,7 +458,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function LeafActions(props: { children: JSX.Element }) {
     const [open, setOpen] = createSignal(false);
     let box!: HTMLDivElement;
-    const away = (e: Event) => { if (!box.contains(e.target as Node)) setOpen(false); };
+    // A widget's settings menu opens from a button in the fold and mounts
+    // outside it; the fold stays open under the menu so the menu keeps its anchor.
+    const inMenu = (e: Event) => !!(e.target as Element).closest?.("[role=menu]");
+    const away = (e: Event) => { if (!box.contains(e.target as Node) && !inMenu(e)) setOpen(false); };
     createEffect(() => {
       if (!open()) return;
       document.addEventListener("pointerdown", away, true);
@@ -467,7 +470,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     return (
       <div class="leaf-actions" classList={{ open: open() }} ref={box}
         onKeyDown={(e) => { if (e.key === "Escape" && open()) { e.stopPropagation(); setOpen(false); box.querySelector<HTMLElement>(".leaf-more")?.focus(); } }}
-        onClick={(e) => { if (open() && e.target !== box && !(e.target as Element).closest(".leaf-more")) setOpen(false); }}>
+        onClick={(e) => { if (open() && e.target !== box && !(e.target as Element).closest(".leaf-more, [aria-haspopup]")) setOpen(false); }}>
         <IconButton size="sm" class="leaf-more" label="Widget actions" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MoreHorizontal size={14} /></IconButton>
         <div class="leaf-actions-list">{props.children}</div>
       </div>

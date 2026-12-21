@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, For, Show, lazy, on, onCleanup, type Component } from "solid-js";
+import { createSignal, createEffect, createMemo, For, Show, Suspense, lazy, on, onCleanup, type Component, type JSX } from "solid-js";
 import { Portal, render as mount } from "solid-js/web";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
@@ -12,13 +12,14 @@ import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime,
 import { dayOf, wallClock } from "../zone";
 import { outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
-import { filterTasks, ownedTasks } from "../views/task_filters";
-import { ArrowUpRight, CalendarCheck, List as ListIcon, SlidersHorizontal } from "lucide-solid";
+import { FilterBar, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { ArrowUpRight, CalendarCheck, Ellipsis } from "lucide-solid";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { projectTasks } from "../project_tasks";
 import { WeekCard } from "./week_card";
 import { openRecord } from "./open_reference";
 import { tagRoute } from "./routes";
-import { tagChipClass, taskDay, type ViewId } from "../views/task_views";
+import { isViewId, tagChipClass, taskDay } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
@@ -31,6 +32,7 @@ import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 
 // The Lists screen's views, loaded with that screen.
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
+const TaskViewsMenuItems = lazy(() => import("./views").then((m) => ({ default: m.TaskViewsMenuItems })));
 const LinkGraphWidget = lazy(() => import("./link_graph_widget").then((m) => ({ default: m.LinkGraphWidget })));
 const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) => ({ default: m.SavedViewWidget })));
 const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.ActivityWidget })));
@@ -176,6 +178,22 @@ export function OpenButton(props: { head: () => HTMLElement | undefined; label: 
     <Show when={props.head()}>{(el) => (
       <Portal mount={el()}>
         <IconButton label={props.label} title={props.label} onClick={props.onOpen}><ArrowUpRight size={14} /></IconButton>
+      </Portal>
+    )}</Show>
+  );
+}
+
+// A widget's view settings: one ⋯ button in the pane's header, with the
+// settings of the screen the widget comes from. The items draw only while
+// the menu is open, so they can come from the screen's lazy chunk.
+export function WidgetMenu(props: { head: () => HTMLElement | undefined; children: JSX.Element }) {
+  return (
+    <Show when={props.head()}>{(el) => (
+      <Portal mount={el()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={14} aria-hidden="true" /></DropdownMenuTrigger>
+          <DropdownMenuContent class="widget-settings-menu"><Suspense>{props.children}</Suspense></DropdownMenuContent>
+        </DropdownMenu>
       </Portal>
     )}</Show>
   );
@@ -548,28 +566,56 @@ function WeekReportWidget(props: WidgetProps) {
   );
 }
 
-// The simple view: open top-level tasks by day, each a check button, its
-// title and its date. The detailed view is the full task views with filters.
+// The widget's settings: the format, its filter and, in a shared workspace,
+// whose tasks. Kept in the widget's config, so each Task list keeps its own
+// and the Lists screen's stay as they are.
 function TasksWidget(props: WidgetProps) {
-  const [detailed, setDetailed] = createSignal(!!props.config.detailed);
-  const toggle = () => {
-    const next = !detailed();
-    setDetailed(next);
-    if (next) props.config.detailed = true; else delete props.config.detailed;
+  const store = useStore(props.store);
+  const config = props.config;
+  // Simple is the widget's own format: open top-level tasks by day, each a
+  // check button, its title and its date. The rest are the Lists views.
+  const [format, setFormat] = createSignal<string>(config.detailed ? (isViewId(config.view) ? config.view : "list") : "simple");
+  const [filter, setFilter] = createSignal<unknown>(config.filter);
+  const [owner, setOwner] = createSignal<TaskOwner | undefined>(config.owner);
+  const [filterOpen, setFilterOpen] = createSignal(false);
+  const pickFormat = (next: string) => {
+    setFormat(next);
+    if (next === "simple") delete config.detailed;
+    else { config.detailed = true; config.view = next; }
     props.tools.save();
   };
+  const changeFilter = (next: TaskFilter) => { setFilter(next); config.filter = next; props.tools.save(); };
+  const pickOwner = (next: TaskOwner) => { setOwner(next); config.owner = next; props.tools.save(); };
   return (
     <WidgetBody class="tasks">
-      <Show when={props.head()}>{(el) => (
-        <Portal mount={el()}>
-          <IconButton label={detailed() ? "Simple view" : "Detailed view"} onClick={toggle}>
-            {detailed() ? <ListIcon size={14} /> : <SlidersHorizontal size={14} />}
-          </IconButton>
-        </Portal>
-      )}</Show>
-      <OpenButton head={props.head} label="Open list" onOpen={() => props.nav.open("tasks/list", props.config.filter ? { filter: props.config.filter } : {})} />
-      <Show when={detailed()} fallback={<SimpleTasks store={props.store} nav={props.nav} filter={props.config.filter} grouped={props.size() === "full"} />}>
-        <DetailedTasks {...props} />
+      <WidgetMenu head={props.head}>
+        <TaskViewsMenuItems view={format()} onView={pickFormat} extra={[["simple", "Simple"]]}
+          filterOpen={filterOpen()} onFilterOpen={setFilterOpen} filterCount={filterCount(filter())}
+          shared={store().shared} owner={owner() ?? taskOwner(store())} onOwner={pickOwner} />
+      </WidgetMenu>
+      <OpenButton head={props.head} label="Open list" onOpen={() => props.nav.open("tasks/list", filter() ? { filter: filter() } : {})} />
+      <Show when={format() !== "simple"} fallback={
+        <>
+          <Show when={filterOpen()}>
+            <FilterBar filter={filter()} projects={store().projectList} tags={tagNames(store().openTasks as Task[]).filter((name) => !store().heldTags.has(name))} onChange={changeFilter} />
+          </Show>
+          <SimpleTasks store={props.store} nav={props.nav} filter={filter()} owner={owner()} grouped={props.size() === "full"} />
+        </>
+      }>
+        <div class="compact-views">
+          <TaskViews
+            store={props.store}
+            nav={props.nav}
+            view={format()}
+            scope="local"
+            compact
+            filter={filter()}
+            owner={owner() ?? taskOwner(store())}
+            onOwner={pickOwner}
+            showFilter={filterOpen()}
+            onFilter={changeFilter}
+          />
+        </div>
       </Show>
     </WidgetBody>
   );
@@ -577,13 +623,13 @@ function TasksWidget(props: WidgetProps) {
 
 // `grouped`, for a full tile: the rows under a heading per day, without the
 // date on each row.
-function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?: boolean }) {
+function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: TaskOwner | undefined; grouped?: boolean }) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
   const rows = createMemo(() => {
     const tz = store().pref("timezone");
     const open = (store().tasks.values() as unknown as Task[]);
-    return filterTasks(ownedTasks(store(), [...open].filter((t) => !isClosed(t) && !t.parent_id)), props.filter, tz)
+    return filterTasks(ownedTasks(store(), [...open].filter((t) => !isClosed(t) && !t.parent_id), props.owner), props.filter, tz)
       .map((t) => ({ task: t, day: taskDay(t, tz) }))
       .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || byDue(a.task, b.task));
   });
@@ -623,7 +669,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   );
   const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   return (
-    <Show when={rows().length} fallback={<WidgetEmpty text="No open tasks" />}>
+    <Show when={rows().length} fallback={<WidgetEmpty text={filterActive(props.filter) ? "Nothing matches these filters" : "No open tasks"} />}>
       <div class="simple-tasks" classList={{ grouped: props.grouped }}>
         <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={label(r.day)} />}</For>}>
           <For each={groups()}>{(g) => (
@@ -635,25 +681,6 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
         </Show>
       </div>
     </Show>
-  );
-}
-
-function DetailedTasks(props: WidgetProps) {
-  return (
-    <>
-      <div class="compact-views">
-        <TaskViews
-          store={props.store}
-          nav={props.nav}
-          initial={props.config.view || "list"}
-          scope="local"
-          compact
-          filter={props.config.filter}
-          onFilter={(filter) => { props.config.filter = filter; props.tools.save(); }}
-          onView={(view: ViewId) => { props.config.view = view; props.tools.save(); }}
-        />
-      </div>
-    </>
   );
 }
 

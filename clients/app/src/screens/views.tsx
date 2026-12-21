@@ -18,7 +18,8 @@ import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, 
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
-import { CalendarClock, ChevronDown, Download, LayoutGrid, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
+import { CalendarClock, ChevronDown, Download, LayoutGrid, List, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
+import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { FilterButton } from "~/ui/filter-button";
@@ -38,7 +39,15 @@ export interface TaskViewsOptions {
   filter?: unknown;
   onFilter?: (filter: TaskFilter) => void;
   onView?: (view: ViewId) => void;
+  // The view a pane's settings menu picked, in place of the screen's own.
+  view?: string;
   compact?: boolean;
+  // A pane's own Mine / Everyone, in place of the member preference.
+  owner?: TaskOwner;
+  onOwner?: (owner: TaskOwner) => void;
+  // Given by a pane whose settings menu opens the filters: the bar shows
+  // while true, and the compact Filters toggle is left out.
+  showFilter?: boolean;
 }
 
 export interface TaskViewsApi {
@@ -52,12 +61,15 @@ const OWNERS = [["mine", "Mine"], ["everyone", "Everyone"]] as const;
 export function TaskViews(props: { store: Store; nav: Nav; initial?: string | undefined; ref?: (api: TaskViewsApi) => void } & TaskViewsOptions) {
   const store = useStore(props.store);
   const scope = () => props.scope || "global";
-  const [view, setView] = createSignal<ViewId>(isViewId(props.initial) ? props.initial : (isViewId(props.store.pref("task_view")) ? props.store.pref("task_view") as ViewId : "list"));
+  const [picked, setView] = createSignal<ViewId>(isViewId(props.initial) ? props.initial : (isViewId(props.store.pref("task_view")) ? props.store.pref("task_view") as ViewId : "list"));
+  // A pane's settings menu picks the view from outside.
+  const view = () => (isViewId(props.view) ? props.view : picked());
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const [local, setLocal] = createSignal(normalizeFilter(props.filter));
   // The filter bar stays collapsed until asked for, even while a filter is
   // set; the toggle shows when one is.
-  const [showFilter, setShowFilter] = createSignal(false);
+  const [filterToggled, setShowFilter] = createSignal(false);
+  const showFilter = () => props.showFilter ?? filterToggled();
   // The global filter as edited here until the preference catches up.
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
   const filter = createMemo(() => normalizeFilter(scope() === "global" ? unsaved() ?? store().preferences.task_filter : local()));
@@ -125,9 +137,9 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
   const allTasks = createMemo(() => [...store().tasks.values()]);
-  const owner = () => taskOwner(store());
-  const tasks = createMemo(() => ownedTasks(store(), allTasks()));
-  const setOwner = (next: TaskOwner) => attempt(() => props.store.updatePreferences({ task_owner: next }));
+  const owner = () => props.owner ?? taskOwner(store());
+  const tasks = createMemo(() => ownedTasks(store(), allTasks(), owner()));
+  const setOwner = (next: TaskOwner) => (props.onOwner ? props.onOwner(next) : attempt(() => props.store.updatePreferences({ task_owner: next })));
   // The preview takes a moment to arrive; a second click would ask twice.
   const [planning, setPlanning] = createSignal(false);
   async function plan(run = () => autoplanSheet(props.store, undefined, undefined, filterActive(filter()) ? shown().map((t) => t.id) : undefined)) {
@@ -193,7 +205,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         </header>
         <ProjectBar store={props.store} filter={filter()} onFilter={setFilter} openPage={props.nav.page} />
       </Show>
-      <Show when={props.compact}>
+      <Show when={props.compact && props.showFilter === undefined}>
         <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={() => setShowFilter(!showFilter())}>
           <ListFilter size={13} />
           <span>{filterCount(filter()) ? `Filters · ${filterCount(filter())}` : "Filters"}</span>
@@ -240,6 +252,41 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         onSource={(task) => openJournalEntry((route) => props.nav.go(route), task.page_id!, task.source_anchor)}
       />
       <SelectionSlot list={selection} store={props.store} />
+      </Show>
+    </>
+  );
+}
+
+// The Lists screen's view settings as menu items, for a pane's settings
+// menu: the views the screen's picker offers, its filters and, in a shared
+// workspace, Mine / Everyone. `extra` goes first, for a format of the
+// pane's own.
+export function TaskViewsMenuItems(props: {
+  view: string; onView: (view: string) => void; extra?: readonly (readonly [string, string])[];
+  filterOpen: boolean; onFilterOpen: (open: boolean) => void; filterCount: number;
+  shared: boolean; owner: TaskOwner; onOwner: (owner: TaskOwner) => void;
+}) {
+  return (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuGroupLabel>View</DropdownMenuGroupLabel>
+        <DropdownMenuRadioGroup value={props.view} onChange={props.onView}>
+          <For each={props.extra ?? []}>{([id, name]) => <DropdownMenuRadioItem value={id} closeOnSelect><List size={14} aria-hidden="true" />{name}</DropdownMenuRadioItem>}</For>
+          <For each={VIEWS}>{(o) => <DropdownMenuRadioItem value={o.id} closeOnSelect><o.icon size={14} aria-hidden="true" />{o.name}</DropdownMenuRadioItem>}</For>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuCheckboxItem checked={props.filterOpen} onChange={props.onFilterOpen}>
+        {props.filterCount ? `Filters · ${props.filterCount}` : "Filters"}
+      </DropdownMenuCheckboxItem>
+      <Show when={props.shared}>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuGroupLabel>Whose tasks</DropdownMenuGroupLabel>
+          <DropdownMenuRadioGroup value={props.owner} onChange={(v: string) => props.onOwner(v as TaskOwner)}>
+            <For each={OWNERS}>{([id, name]) => <DropdownMenuRadioItem value={id}>{name}</DropdownMenuRadioItem>}</For>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
       </Show>
     </>
   );

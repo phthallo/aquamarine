@@ -72,8 +72,9 @@ export type TaskOwner = "mine" | "everyone";
 export function taskOwner(store: Store): TaskOwner {
   return store.shared && store.pref("task_owner") !== "everyone" ? "mine" : "everyone";
 }
-export function ownedTasks<T extends Task>(store: Store, tasks: T[]): T[] {
-  return taskOwner(store) === "mine" ? tasks.filter((t) => store.mine(t)) : tasks;
+// `owner`: a pane's own choice in place of the member preference.
+export function ownedTasks<T extends Task>(store: Store, tasks: T[], owner?: TaskOwner): T[] {
+  return store.shared && (owner ?? taskOwner(store)) === "mine" ? tasks.filter((t) => store.mine(t)) : tasks;
 }
 
 function haystack(t: Task) {

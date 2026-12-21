@@ -15,8 +15,11 @@ export interface Widget {
   route?: string;
   view?: string;
   filter?: unknown;
-  // The task list widget shows its filters and views.
+  // The task list widget shows one of the Lists views, `view`, in place
+  // of its simple list.
   detailed?: boolean;
+  // The task list widget's Mine / Everyone in a shared workspace.
+  owner?: "mine" | "everyone";
   // The links widget's graph shows two steps out.
   depth?: 2;
   // The saved view the Saved view widget shows.
