@@ -184,14 +184,15 @@ describe("reset my day", () => {
   const OVERDUE: Task[] = [
     { id: "late", title: "Renew the insurance", status: "inbox", position: 1, tags: [], due_on: "2026-11-01" },
     { id: "missed", title: "Call the bank", status: "planned", position: 2, tags: [], scheduled_at: "2026-11-02T09:00:00Z", duration_minutes: 30 },
-    { id: "huge", title: "Write the report", status: "inbox", position: 3, tags: [], due_on: "2026-11-02", duration_minutes: 600 },
+    // A missed 10 h block, due in two weeks: too long for any day.
+    { id: "huge", title: "Write the report", status: "planned", position: 3, tags: [], scheduled_at: "2026-11-02T08:00:00Z", duration_minutes: 600, due_on: "2026-11-17" },
     { id: "snoozed", title: "Fix the gate", status: "inbox", position: 4, tags: [], due_on: "2026-11-01", snoozed_until: "2026-11-10T00:00:00Z" },
     { id: "later", title: "Plan the trip", status: "inbox", position: 5, tags: [], due_on: "2026-11-09" },
     // Overdue, but waiting on "later", which is still open.
     { id: "blocked", title: "Book the flights", status: "inbox", position: 6, tags: [], due_on: "2026-11-01", blocked_by: ["later"] }
   ];
 
-  it("plans the overdue tasks again, skipping snoozed and blocked ones, sends the ones that don't fit to tomorrow, and undoes them together", async () => {
+  it("plans the overdue tasks again, skipping snoozed and blocked ones, clears the time of ones that don't fit, keeps every due date, and undoes them together", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 8));
     const { store, server } = await storeWith(OVERDUE);
@@ -202,11 +203,10 @@ describe("reset my day", () => {
     accept.click();
     await wait();
     const task = (id: string) => store.tasks.get(id)!;
-    // Placed today and due today, so it no longer counts as overdue.
     expect(task("late").scheduled_at).toBeTruthy();
-    expect(task("late").due_on).toBe("2026-11-03");
+    expect(task("late").due_on).toBe("2026-11-01");
     expect(task("missed").scheduled_at).not.toBe("2026-11-02T09:00:00Z");
-    expect(task("huge")).toMatchObject({ due_on: "2026-11-04", scheduled_at: null });
+    expect(task("huge")).toMatchObject({ due_on: "2026-11-17", scheduled_at: null });
     expect(task("snoozed").due_on).toBe("2026-11-01");
     expect(task("blocked")).toMatchObject({ due_on: "2026-11-01" });
     expect(task("blocked").scheduled_at ?? null).toBeNull();
@@ -214,6 +214,6 @@ describe("reset my day", () => {
     expect(task("late").scheduled_at ?? null).toBeNull();
     expect(task("late").due_on).toBe("2026-11-01");
     expect(task("missed").scheduled_at).toBe("2026-11-02T09:00:00Z");
-    expect(task("huge").due_on).toBe("2026-11-02");
+    expect(task("huge")).toMatchObject({ due_on: "2026-11-17", scheduled_at: "2026-11-02T08:00:00Z" });
   });
 });

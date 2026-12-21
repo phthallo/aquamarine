@@ -7,20 +7,20 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { fmtDay, fmtTime } from "../format";
 import { attempt, notice, undoNote } from "../notify";
 import { dayOf, validTimezone } from "../zone";
-import { addDays, taskDay } from "./task_views";
+import { taskDay } from "./task_views";
 import { isSnoozed, openBlockers } from "./task_meta";
 import { placementEnd } from "../screens/autoplan";
 import "../styles/reset_day.css";
 
 // "Reset my day": every overdue task gets a new time today from Autoplan
 // (the server's planner, core `plan::free_slot`), or, when today has no
-// room left, tomorrow as its date. The changes come as one set: accept
-// all, the ticked ones or none, and undo them together.
+// room left, loses its time. The changes come as one set: accept all, the
+// ticked ones or none, and undo them together.
 
 const MINUTE = 60_000;
 
-// The fields a reset may change.
-type Moved = Pick<Task, "scheduled_at" | "duration_minutes" | "due_on">;
+// The fields a reset may change. Never `due_on`.
+type Moved = Pick<Task, "scheduled_at" | "duration_minutes">;
 
 interface Change { task: Task; patch: Partial<Moved>; before: Partial<Moved>; at?: AutoplanPlacement }
 
@@ -44,15 +44,14 @@ function overdueTasks(tasks: Task[], today: string, now: number, tz?: string, de
 }
 
 // What the reset would do with `overdue`: Autoplan's place for each one it
-// fits today, else tomorrow as its date with no time. A due date before
-// today moves to today too, or the task would still count as overdue.
-function resetChanges(overdue: Task[], placements: AutoplanPlacement[], today: string, tomorrow: string): Change[] {
+// fits today, else no time. Due dates are the person's own and never move.
+function resetChanges(overdue: Task[], placements: AutoplanPlacement[]): Change[] {
   const at = new Map(placements.map((p) => [p.id, p]));
   return overdue.map((task) => {
     const p = at.get(task.id);
     const patch: Partial<Moved> = p
-      ? { scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes, ...(task.due_on && task.due_on < today && { due_on: today }) }
-      : { due_on: tomorrow, scheduled_at: null };
+      ? { scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes }
+      : { scheduled_at: null };
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Moved] ?? null])) as Partial<Moved>;
     return { task, patch, before, ...(p && { at: p }) };
   });
@@ -72,7 +71,6 @@ export async function resetDaySheet(store: Store) {
   const tz = validTimezone(store.pref("timezone"));
   const now = Date.now();
   const today = store.today?.date ?? dayOf(new Date(now), tz);
-  const tomorrow = addDays(today, 1);
   const overdue = overdueTasks([...store.tasks.values()], today, now, tz, Number(store.pref("default_task_minutes")) || 30);
   if (!overdue.length) { notice({ text: "Nothing is overdue." }); return; }
   let placements: AutoplanPlacement[];
@@ -82,10 +80,10 @@ export async function resetDaySheet(store: Store) {
     notice({ kind: "failed", text: (e as Error)?.message || "Couldn't plan the day. Try again." });
     return;
   }
-  const changes = resetChanges(overdue, placements, today, tomorrow);
+  const changes = resetChanges(overdue, placements);
   const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
   const was = (t: Task) => { const day = taskDay(t, tz); return day ? `was ${fmtDay(day, today)}` : ""; };
-  const label = (c: Change) => (c.at ? `Plan “${c.task.title}” at ${time(c.at)}` : `Move “${c.task.title}” to tomorrow`);
+  const label = (c: Change) => (c.at ? `Plan “${c.task.title}” at ${time(c.at)}` : `Leave “${c.task.title}” for later`);
 
   await openDialog((close) => {
     const [actions, setActions] = createSignal(changes.map((c) => row(c, label(c))));
@@ -116,7 +114,7 @@ export async function resetDaySheet(store: Store) {
         <li>
           <label class="plan-row" classList={{ dropped: action.status === "undone" }}>
             {tick}
-            <span class="t">{c.at ? time(c.at) : "Tomorrow"}</span>
+            <span class="t">{c.at ? time(c.at) : "No room today"}</span>
             <span class="n">{c.task.title || "Untitled"}</span>
             <span class="due">{was(c.task)}</span>
           </label>
