@@ -74,9 +74,26 @@ const THRESHOLD = 5;
 
 const targets = new Map<Element, DropHandlers>();
 let drag: Drag | null = null;
-// The element a drag just started from: the click the browser fires on it
-// after pointerup must not open or activate it.
-let swallow: Element | null = null;
+// A drag just ended: the click the browser fires after it must not open
+// the dragged element. After a pointer drag that click comes at the
+// pointerup's place, on the nearest element holding both ends of the drag
+// (the list or column a card moved within), where it must not add a task
+// either. A keyboard drop has no place, so only its element counts.
+interface Swallow { el: Element | null; x?: number; y?: number }
+let swallow: Swallow | null = null;
+const SWALLOW_SLOP = 2;
+function swallowClick(at: Swallow) {
+  swallow = at;
+  nextTask(() => { if (swallow === at) swallow = null; });
+}
+function swallows(e: MouseEvent) {
+  if (!swallow) return false;
+  const { el, x, y } = swallow;
+  if (el?.contains(e.target as Node)) return true;
+  return x !== undefined && y !== undefined && Math.abs(e.clientX - x) <= SWALLOW_SLOP && Math.abs(e.clientY - y) <= SWALLOW_SLOP;
+}
+// A new press starts a new gesture, whose click is its own.
+addEventListener("pointerdown", () => { swallow = null; }, true);
 
 // The hold for fingers and pens, edge scrolling, resting and haptics, kept
 // out of the startup bundle. A touch screen loads it at once; elsewhere the
@@ -241,10 +258,7 @@ export function dropAt(spot: Spot | null) {
   const { target, payload, source } = drag;
   const dropped = !!(target && spot);
   if (dropped) target!.handlers.drop(payload, new MouseEvent("pointerup", { clientX: spot!.x, clientY: spot!.y }));
-  if (source) {
-    swallow = source;
-    nextTask(() => { if (swallow === source) swallow = null; });
-  }
+  swallowClick({ el: source });
   end();
   return dropped;
 }
@@ -312,8 +326,19 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
   loadKit();
 }
 
+// The pointer is still down, so the click after its release is swallowed too.
 function escape(e: KeyboardEvent) {
-  if (e.key === "Escape") end();
+  if (e.key !== "Escape" || !drag) return;
+  const { doc, source } = drag;
+  const win = doc.defaultView!;
+  const up = (ev: PointerEvent) => {
+    win.removeEventListener("pointerup", up, true);
+    win.removeEventListener("pointercancel", up, true);
+    if (ev.type === "pointerup") swallowClick({ el: source, x: ev.clientX, y: ev.clientY });
+  };
+  win.addEventListener("pointerup", up, true);
+  win.addEventListener("pointercancel", up, true);
+  end();
 }
 
 // A system gesture on the drag's pointer, or a second finger, puts it back.
@@ -367,10 +392,7 @@ export function track(e: MouseEvent) {
 function finish(e: MouseEvent) {
   if (!drag || foreign(e)) return;
   const { target, payload, source, touch } = drag;
-  if (source) {
-    swallow = source;
-    nextTask(() => { if (swallow === source) swallow = null; });
-  }
+  swallowClick({ el: source, x: e.clientX, y: e.clientY });
   if (target) {
     target.handlers.drop(payload, e);
     if (touch) kit?.bump();
@@ -401,6 +423,6 @@ export function end() {
 }
 
 document.addEventListener("click", (e) => {
-  if (swallow && swallow.contains(e.target as Node)) { e.stopPropagation(); e.preventDefault(); }
+  if (swallows(e)) { e.stopPropagation(); e.preventDefault(); }
   swallow = null;
 }, true);
