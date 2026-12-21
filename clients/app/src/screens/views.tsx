@@ -20,6 +20,7 @@ import { Segmented } from "~/ui/segmented";
 import { CalendarClock, ChevronDown, LayoutGrid, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
+import { FilterButton } from "~/ui/filter-button";
 import { EmptyState } from "~/ui/empty-state";
 import { COMPACT_SCREEN_WIDTH, NARROW, atMost, useBox, useMedia, useTileSize } from "~/ui/responsive";
 
@@ -174,11 +175,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
               <Segmented label="Whose tasks" class="task-owner" options={OWNERS} value={owner()} onChange={setOwner} />
             </Show>
             <Show when={!narrow()}><ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} /></Show>
-            <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
-              <ListFilter size={14} aria-hidden="true" />
-              <span class="label">Filter</span>
-              <Show when={filterCount(filter())}><span class="badge" aria-hidden="true">{filterCount(filter())}</span></Show>
-            </Button>
+            <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={() => setShowFilter(!showFilter())} />
             <OverflowMenu actions={[
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
               { label: "Reset my day", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },

@@ -2,7 +2,7 @@ import { For, Index, Show, createMemo, createResource, createSignal, onCleanup }
 import { Dynamic } from "solid-js/web";
 import "../../styles/saved_views.css";
 import { Portal } from "solid-js/web";
-import { ArrowUpRight, CalendarPlus, LayoutGrid, ListFilter, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
+import { ArrowUpRight, CalendarPlus, LayoutGrid, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
 import type { PaletteItem } from "../../screens/palette";
 import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
@@ -21,7 +21,8 @@ import { confirm } from "../../screens/confirm";
 import { attempt, notice } from "../../notify";
 import { fmtRelative, isoDate } from "../../format";
 import { hostFor } from "../../extensions/hosts";
-import { FilterBar, filterActive, filterCount, normalizeFilter, tagNames } from "../task_filters";
+import { FilterBar, filterCount, normalizeFilter, tagNames } from "../task_filters";
+import { FilterButton } from "~/ui/filter-button";
 import { fieldsOf } from "./model.js";
 import { dated, groupable } from "./view_items";
 import { KIND_OPTIONS, RecordView, fieldOf } from "./record_view";
@@ -104,12 +105,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   const actions = () => (
     <div class="actions gview-actions">
           <Show when={isTasks()}>
-            <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={filterOpen() ? "true" : "false"}
-              aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} title="Filters" onClick={() => setFilterOpen(!filterOpen())}>
-              <ListFilter size={14} aria-hidden="true" />
-              <Show when={!atMost(size(), "compact")}><span class="label">Filter</span></Show>
-              <Show when={filterCount(filter())}><span class="badge" aria-hidden="true">{filterCount(filter())}</span></Show>
-            </Button>
+            <FilterButton count={filterCount(filter())} expanded={filterOpen()} label={!atMost(size(), "compact")} onClick={() => setFilterOpen(!filterOpen())} />
           </Show>
           <Display store={props.store} view={view()} source={source()} compact={atMost(size(), "compact")} />
           <Show when={!props.compact} fallback={
