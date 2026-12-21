@@ -468,6 +468,16 @@ export function rowMenu(actions, { label = "More actions" } = {}) {
   return list.length ? html`<div class="ext-row-menu">${moreMenu(list, label)}</div>` : "";
 }
 
+// Right-click actions for a record marked `data-record` that shows no ⋯
+// button, such as a card or a calendar entry: the app's menu offers them,
+// after Open, and nothing shows on the page. Put it inside the record.
+/** @param {Array<{ label: string, icon?: string, action?: string, go?: string, ask?: boolean, value?: string, danger?: boolean, confirm?: string, body?: string }>} actions */
+export function contextMenu(actions) {
+  const list = (actions || []).filter(Boolean);
+  return list.length ? html`<div class="ext-context-items" hidden>${list.map((a) =>
+    html`<button type="button" tabindex="-1"${raw(attr("class", a.danger ? "ext-danger" : null) + doing(a, { key: false }))}><span class="ext-icon" data-icon="${menuIcon(a)}"></span>${a.label}</button>`)}</div>` : "";
+}
+
 // Record pages and forms -----------------------------------------------------
 
 function initials(name) {
@@ -1031,7 +1041,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
     back: backLink, empty: emptyState,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, history, marks, image, imageInput, tabs,
+    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, contextMenu, adaptiveButton, mentions, history, marks, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,
     // The extension's own CSS for its own classes; the host checks it.
     style(css) {

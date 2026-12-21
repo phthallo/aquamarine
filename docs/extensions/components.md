@@ -675,6 +675,28 @@ path, not the record's, so give each one the record's id as `value` and
 read it in the action. Items take the fields of an
 [overflowMenu](#uioverflowmenu) action except `collapse`, `primary` and `key`.
 
+## ui.contextMenu
+
+Right-click actions for a record that shows no ⋯ button, such as a card,
+a calendar entry or a chart's point:
+
+```js
+`<div class="card" data-record="books/${b.id}"><strong>${title}</strong>` +
+  aquamarine.ui.contextMenu([
+    { label: "Mark read", action: "read", value: b.id },
+    { label: "Delete book", action: "delete", value: b.id, danger: true }
+  ]) + `</div>`
+```
+
+Put it inside the element marked `data-record`. Nothing shows on the page.
+Right-clicking the record, holding it on a touch screen or pressing
+Shift+F10 on it opens the app's menu with these items, after Open when the
+record is an `<li>` whose first child is a `data-go` button, and before
+Extension settings. Danger items go last. Items take the same fields as
+[ui.rowMenu](#uirowmenu) items, and actions run on the view's path, so give
+each one the record's id as `value`. A row that has a `rowMenu` doesn't need
+one: its ⋯ items are offered already.
+
 ## ui.adaptiveButton
 
 A button with an icon and a label that drops the label in a narrow pane:

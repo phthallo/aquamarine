@@ -703,7 +703,7 @@ function recordMenuItems(about) {
   var open = about.matches("li") ? about.querySelector(":scope > [data-go]") : null;
   if (open) found.push({ el: open, label: "Open", icon: "file", danger: false });
   var seen = new Set();
-  about.querySelectorAll(".ext-overflow > button, .ext-more-items > button").forEach((b) => {
+  about.querySelectorAll(".ext-overflow > button, .ext-more-items > button, .ext-context-items > button").forEach((b) => {
     var label = (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
     if (!label || seen.has(label) || b.disabled || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command || b.dataset.export)) return;
     seen.add(label);

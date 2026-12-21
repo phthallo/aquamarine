@@ -5,7 +5,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { runFrame } from "../src/extensions/frame.js";
-import { rowMenu } from "../src/extensions/ui.js";
+import { contextMenu, rowMenu } from "../src/extensions/ui.js";
 import { MoreMenu } from "../src/screens/settings/row";
 import { Notifications } from "../src/screens/notifications";
 import { ChangeSet } from "../src/ui/change-set";
@@ -411,6 +411,25 @@ describe("right-clicking in an extension view", () => {
     expect(sent.filter((m) => m.t === "act")).toEqual([{ t: "act", action: "delete", data: { value: "b1" }, confirm: null }]);
     toFrame({ t: "pick", index: 0 });
     expect(sent.filter((m) => m.t === "go").map((m) => m.path)).toEqual(["b1"]);
+    root.remove();
+  });
+
+  it("offers a card's declared right-click actions, which show nothing on the page", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div data-record="books/b1"><strong>Dune</strong>${contextMenu([{ label: "Mark read", action: "read", value: "b1" }, { label: "Delete book", action: "delete", value: "b1", danger: true }])}</div>`;
+    document.body.append(root);
+    const sent: Record<string, unknown>[] = [];
+    let toFrame: (m: unknown) => void = () => {};
+    runFrame(root, { post: (m: Record<string, unknown>) => sent.push(m), onMessage: (fn: (m: unknown) => void) => { toFrame = fn; } }, document.createElement("div"), true);
+
+    expect(root.querySelector<HTMLElement>(".ext-context-items")!.hidden).toBe(true);
+    rightClick(root.querySelector("strong")!);
+    expect(sent.find((m) => m.t === "menu")!.items).toEqual([
+      { label: "Mark read", icon: "", danger: false },
+      { label: "Delete book", icon: "trash", danger: true }
+    ]);
+    toFrame({ t: "pick", index: 0 });
+    expect(sent.filter((m) => m.t === "act")).toEqual([{ t: "act", action: "read", data: { value: "b1" }, confirm: null }]);
     root.remove();
   });
 });
