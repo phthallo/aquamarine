@@ -243,6 +243,26 @@ describe("the app's menu on objects outside the record lists", () => {
     dispose();
   });
 
+  it("gives a note's links and checkboxes their actions and leaves plain text to the browser", async () => {
+    const body = "Read [the guide](https://example.com/guide) today.\n\n- [ ] Pack the bag\n";
+    const { store, dispose } = await shell("#/page/n1", [], { pages: [{ id: "n1", title: "Plans", body, kind: "page", parent_id: null, tags: [] }] });
+    const editor = () => document.querySelector<HTMLElement>(".ProseMirror");
+    await vi.waitFor(() => expect(editor()?.querySelector('a[href="https://example.com/guide"]')).toBeTruthy(), { timeout: 5000 });
+
+    rightClick(editor()!.querySelector("a")!);
+    await vi.waitFor(() => expect(items()).toEqual(["Open link", "Edit link", "Copy link address"]));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.waitFor(() => expect(items()).toEqual([]));
+
+    expect(rightClick(editor()!.querySelector("p")!.firstChild!.parentElement!).defaultPrevented).toBe(false);
+
+    rightClick(editor()!.querySelector("li.todo > input")!);
+    await vi.waitFor(() => expect(items()).toEqual(["Mark done"]));
+    pick("Mark done");
+    await vi.waitFor(() => expect(store.pages.get("n1")?.body).toContain("- [x] Pack the bag"));
+    dispose();
+  });
+
   it("opens a note's actions on its search result", async () => {
     const { dispose } = await shell("#/today");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", altKey: true, code: "KeyK", bubbles: true }));

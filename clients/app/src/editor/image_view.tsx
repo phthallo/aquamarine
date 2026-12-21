@@ -7,6 +7,7 @@ import type { Node } from "prosemirror-model";
 import { alignsIn, schema, wikiLabel, wikiTarget, type Align } from "./markdown_doc";
 import { embedWithWidth, imageSize } from "../image_size";
 import { IconButton } from "../ui/icon-button";
+import type { Action } from "../actions/action";
 
 // Images in the rich editor. A selected image shows a handle on each side
 // to resize it, keeping its shape, and a menu to align the line it is on
@@ -28,6 +29,13 @@ function embedSize(raw: string) {
   return { width: size?.width ?? null, alt: alt === wikiTarget(raw) ? "" : alt };
 }
 
+const frames = new WeakMap<Element, FramedImage>();
+// The actions of the image `el` is in, or null outside an image.
+export const imageActions = (el: Element) => {
+  const frame = el.closest(".image-frame");
+  return frame ? frames.get(frame)?.actions() ?? null : null;
+};
+
 abstract class FramedImage implements NodeView {
   dom: HTMLSpanElement;
   protected img: HTMLImageElement | null = null;
@@ -39,6 +47,7 @@ abstract class FramedImage implements NodeView {
 
   constructor(protected node: Node, protected view: EditorView, protected getPos: () => number | undefined) {
     this.dom = document.createElement("span");
+    frames.set(this.dom, this);
     this.handles = ([-1, 1] as const).map((side) => {
       const handle = document.createElement("span");
       handle.className = "image-handle";
@@ -73,6 +82,14 @@ abstract class FramedImage implements NodeView {
   protected refresh() {
     this.alignment[1](this.lineAlign());
     this.sized[1](this.width(this.node) != null);
+  }
+
+  // The image menu's buttons, for a right-click on the image.
+  actions(): Action[] {
+    const align = this.lineAlign();
+    const out: Action[] = align == null ? [] : ALIGN_BUTTONS.map((b) => ({ label: b.label, glyph: b.icon, disabled: align === b.align, run: () => this.setAlign(b.align) }));
+    if (this.width(this.node) != null) out.push({ label: "Original size", run: () => this.dispatchAttrs(this.withWidth(this.node, null)) });
+    return out;
   }
 
   private dispatchAttrs(attrs: Node["attrs"]) {

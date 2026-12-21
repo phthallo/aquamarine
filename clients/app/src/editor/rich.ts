@@ -394,6 +394,9 @@ export interface RichOptions {
   // A right click in a table cell: where, and what can be done to its row
   // and column.
   onTableMenu?: (at: { left: number; top: number }, actions: TableAction[]) => void;
+  // A right-click on a link, a note link, a reference, an image or a
+  // checkbox, which has actions of its own; plain text keeps the browser's menu.
+  onObjectMenu?: (event: MouseEvent, el: HTMLElement, view: EditorView) => void;
   // A draft answer was discarded; `hash` is its question's.
   onDraftDiscard?: ((hash: string) => void) | undefined;
   // Files pasted or dropped in; `at` is where a drop landed.
@@ -882,6 +885,9 @@ export function replaceState(before: EditorState, doc: Node, options: Parameters
   }
 }
 
+// What in a note has a right-click menu of its own (`onObjectMenu`).
+const OBJECTS = "[data-wiki], [data-ref], a[href], .image-frame, li.todo > input";
+
 export function createView(parent: HTMLElement, state: EditorState, options: RichOptions) {
   // Shift+Ctrl+V pastes plain text. A paste event doesn't say whether Shift
   // was held, so the last key press decides, as ProseMirror's own paste does.
@@ -963,6 +969,11 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
         return true;
       },
       contextmenu(v, event) {
+        const object = (event.target as HTMLElement).closest?.<HTMLElement>(OBJECTS);
+        if (object && options.onObjectMenu && v.dom.contains(object)) {
+          options.onObjectMenu(event, object, v);
+          return false;
+        }
         if (!options.onTableMenu || !(event.target as HTMLElement).closest?.("td, th")) return false;
         const hit = v.posAtCoords({ left: event.clientX, top: event.clientY });
         if (!hit) return false;

@@ -29,6 +29,10 @@ import { COARSE, NARROW, useMedia } from "~/ui/responsive";
 import { rectAnchor } from "~/ui/anchored";
 import type { ReferenceElement } from "@floating-ui/dom";
 import { noteTitle } from "~/format";
+import { Check, Copy, ExternalLink, FileText, RotateCcw } from "lucide-solid";
+import { candidate, offerMenu } from "../menu_target";
+import type { Action } from "../actions/action";
+import { imageActions } from "../editor/image_view";
 import { signalPer } from "../signal_per";
 import "prosemirror-view/style/prosemirror.css";
 import "../styles/docked_toolbar.css";
@@ -424,6 +428,40 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     if (words && question.trim() && ask) ask(question.trim(), words);
   }
 
+  // The app's menu for what a right-click landed on in the note: a
+  // record's or a note's own menu for a reference or [[link]], the link
+  // and image toolbars' actions, and a checkbox's tick.
+  function objectMenu(e: MouseEvent, el: HTMLElement, v: RichView) {
+    const own = (entries: Action[]) => { if (entries.length) offerMenu(e, { kind: "own", entries: () => entries, el }); };
+    if (el.matches("li.todo > input")) {
+      const box = el as HTMLInputElement;
+      return own([{ label: box.checked ? "Mark not done" : "Mark done", glyph: box.checked ? RotateCcw : Check, run: () => box.click() }]);
+    }
+    if (el.matches(".image-frame")) return own(imageActions(el) ?? []);
+    const wiki = el.dataset.wiki;
+    if (wiki != null) {
+      const open = () => props.onOpen({ wiki, ...(el.dataset.embed != null && { file: true }) });
+      if (el.dataset.embed != null) return own([{ label: "Open", glyph: FileText, run: open }]);
+      return offerMenu(e, { kind: "wiki", name: wiki, missing: () => [{ label: "Open", glyph: FileText, run: open }], el });
+    }
+    const href = el.getAttribute("href");
+    if (el.dataset.ref != null || href?.startsWith("#/")) {
+      const target = candidate(el);
+      if (target) offerMenu(e, target);
+      return;
+    }
+    if (!href) return;
+    const caret = () => {
+      const hit = v.posAtCoords({ left: e.clientX, top: e.clientY });
+      if (hit) v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, hit.pos)));
+    };
+    own([
+      { label: "Open link", glyph: ExternalLink, run: () => props.onOpen({ href, text: el.textContent || "" }) },
+      { label: "Edit link", glyph: Link, keys: "Mod+Shift+K", run: () => { caret(); openLink(v); } },
+      { label: "Copy link address", glyph: Copy, run: () => void navigator.clipboard?.writeText(href) }
+    ]);
+  }
+
   function applyLink(href: string) {
     if (!view) return;
     const { state } = view;
@@ -628,6 +666,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onLinkKey: openLink,
       onOpen: props.onOpen,
       onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e) || toolbarKey(e) || moreKey(e),
+      onObjectMenu: objectMenu,
       onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ anchor: rectAnchor(() => ({ left: at.left, top: at.top, bottom: at.top }), view!.dom), actions, index: 0 }); },
       referenceLabel: (href, saved) => {
         const ref = parseAnyRef(href);
