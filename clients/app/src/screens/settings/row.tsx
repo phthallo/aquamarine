@@ -6,15 +6,21 @@ import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt, notice, undoNote } from "../../notify";
 import { confirm } from "../confirm";
+import { ownMenu } from "../../menu_target";
 
 export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string | undefined };
 
 // The less used actions of a list entry, behind one button.
 export function MoreMenu(props: { label: string; actions: (MenuAction | false | null | undefined)[] }) {
   const actions = () => props.actions.filter((a): a is MenuAction => !!a);
+  // Right-clicking the entry opens the same actions at the pointer.
+  const onRow = (button: HTMLElement) => onMount(() => {
+    const row = button.parentElement?.closest(".row, li");
+    if (row) ownMenu(row, actions);
+  });
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="more" aria-label={props.label} title={props.label}>
+      <DropdownMenuTrigger as={Button} ref={onRow} size="sm" variant="ghost" class="more" aria-label={props.label} title={props.label}>
         <Ellipsis size={16} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent>

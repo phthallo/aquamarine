@@ -66,7 +66,7 @@ export function Tags(props: { store: Store }) {
         <input type="search" enterkeyhint="search" class="tag-search" placeholder="Search tags" aria-label="Search tags" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
       </Show>
       <SettingsList items={shown()} error={error()} retry={load} empty={query() ? "No tag matches" : "No tags yet. Type #name in a task or note to add one."} label="Tags">{(tag) => (
-        <div class="row tag-row">
+        <div class="row tag-row" data-tag-menu={tag.name}>
           <button type="button" class="tag-open" aria-expanded={open() === tag.id} onClick={() => setOpen(open() === tag.id ? null : tag.id)}>
             <span class={`tag-dot c-${tag.color || "gray"}`} aria-hidden="true" />
             <span class="tag-name">#{tag.name}</span>

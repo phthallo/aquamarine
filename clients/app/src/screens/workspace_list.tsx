@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
-import { Check } from "lucide-solid";
+import { ArrowRightLeft, Check } from "lucide-solid";
 import type { Store } from "../store";
+import { ownMenu } from "../menu_target";
 import type { Account } from "../types";
 
 // Up to this many, the menu is a plain list; past it, a filter and groups.
@@ -51,6 +52,8 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
   // Revealed rows start at the "Show all" row's index, so the active row lands
   // on the first of them.
   const pick = (item: Item) => item === MORE ? setShowAll(true) : props.onPick(item);
+  // Right-clicking another workspace offers the switch its click makes.
+  const menu = (a: Account) => (el: HTMLElement) => ownMenu(el, () => a.id === props.current ? [] : [{ label: "Open", glyph: ArrowRightLeft, run: () => props.onPick(a) }]);
   let list: HTMLDivElement | undefined;
   const id = `ws-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -93,7 +96,7 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
       <Show when={!small()} fallback={
         <div class="workspace-list">
           <For each={[...accounts()].sort((a, b) => Number(b.id === props.current) - Number(a.id === props.current))}>{(a) => (
-            <button type="button" aria-current={a.id === props.current ? "true" : undefined} onClick={() => props.onPick(a)}>{row(a)}</button>
+            <button type="button" ref={menu(a)} aria-current={a.id === props.current ? "true" : undefined} onClick={() => props.onPick(a)}>{row(a)}</button>
           )}</For>
         </div>
       }>
@@ -120,7 +123,7 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
               <For each={g.rows}>{(item) => {
                 const at = () => flat().indexOf(item);
                 return (
-                  <div id={`${id}-${at()}`} role="option" aria-selected={at() === active()} class={item === MORE ? "workspace-more" : undefined}
+                  <div ref={item === MORE ? undefined : menu(item)} id={`${id}-${at()}`} role="option" aria-selected={at() === active()} class={item === MORE ? "workspace-more" : undefined}
                     aria-current={item !== MORE && item.id === props.current ? "true" : undefined}
                     onPointerMove={() => setActive(at())} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(item)}>
                     {item === MORE ? `Show all ${others().length}` : row(item)}

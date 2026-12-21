@@ -3,6 +3,9 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
 import { acceptVerb, allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, type Verb } from "~/ai_session"
 import type { AiAction } from "~/types"
 import { cn } from "~/lib/utils"
+import { Check, Undo2, X } from "lucide-solid"
+import type { MenuEntry } from "~/actions/action"
+import { ownMenu } from "~/menu_target"
 import { Button } from "~/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog"
 
@@ -133,8 +136,19 @@ export function ChangeSet(props: ChangeSetProps) {
       {list()}
     </Show>
   )
+  // Right-clicking the set offers the same decisions as its buttons.
+  const menu = (): MenuEntry[] => {
+    if (props.busy) return []
+    const out: MenuEntry[] = []
+    if (proposed().length) {
+      if (ticked().length) out.push({ label: acceptLabel(), glyph: Check, run: () => props.decide(ticked(), "apply") })
+      out.push({ label: foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all", glyph: X, run: () => props.decide(proposed(), "reject") })
+    }
+    if (undoable().length) out.push({ label: undoable().length > 1 ? "Undo all" : "Undo", glyph: Undo2, run: () => props.decide(undoable(), "undo") })
+    return out
+  }
   return (
-    <section class={cn("uc-set", props.class)} ref={props.ref} aria-label={title()} data-settled={proposed().length ? undefined : ""} data-layout={foot() ? "foot" : undefined} data-ticks={props.ticks === "quiet" ? "quiet" : undefined}>
+    <section class={cn("uc-set", props.class)} ref={(el) => { ownMenu(el, menu); props.ref?.(el) }} aria-label={title()} data-settled={proposed().length ? undefined : ""} data-layout={foot() ? "foot" : undefined} data-ticks={props.ticks === "quiet" ? "quiet" : undefined}>
       <Show when={foot()} fallback={<>
         <div class="uc-head">
           <span class="uc-label" title={title()}>{title()}</span>

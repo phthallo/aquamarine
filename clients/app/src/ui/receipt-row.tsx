@@ -24,12 +24,13 @@ export type ReceiptRowProps = {
   selected?: boolean | undefined
   onSelect?: (() => void) | undefined
   class?: string
+  ref?: (el: HTMLElement) => void
 }
 
 export function ReceiptRow(props: ReceiptRowProps) {
   const label = () => `${props.writer}: ${props.verb}${props.record ? ` ${props.record.name}` : ""}, ${props.time}`
   return (
-    <li class="uc-receipt-item" aria-current={props.selected ? "true" : undefined}>
+    <li ref={props.ref} class="uc-receipt-item" aria-current={props.selected ? "true" : undefined}>
       <RecordRow
         class={cn("uc-receipt", props.class)}
         glyph={<span class="uc-dot" style={{ background: props.hue }} aria-hidden="true" />}

@@ -12,6 +12,9 @@ import { openRecord } from "./open_reference";
 import { named, sourceLine, undoPlan, verbLine, writerHue, writerLabel, type Receipt, type ReceiptItem } from "../activity";
 import { Button } from "~/ui/button";
 import { ReceiptRow } from "~/ui/receipt-row";
+import { FileText, History, Undo2 } from "lucide-solid";
+import { ownMenu } from "../menu_target";
+import type { Action } from "../actions/action";
 
 // What a receipt needs to open its record.
 type Go = Pick<Nav, "go" | "task">;
@@ -104,8 +107,18 @@ export function ReceiptLine(props: {
       setBusy(false);
     }
   };
+  // A right-click offers the row's links and its Undo.
+  const menu = (): Action[] => {
+    const out: Action[] = [];
+    const record = open();
+    if (record) out.push({ label: "Open", glyph: FileText, run: record });
+    if (props.onSelect) out.push({ label: "Show details", glyph: History, run: props.onSelect });
+    if (undoPlan(r()) && !busy()) out.push({ label: "Undo", glyph: Undo2, run: () => void undo() });
+    return out;
+  };
   return (
     <ReceiptRow
+      ref={(el) => ownMenu(el, menu)}
       time={time()}
       hue={writerHue(r().writer.kind)}
       writer={writerName(props.store, r())}

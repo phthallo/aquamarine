@@ -6,6 +6,10 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { runFrame } from "../src/extensions/frame.js";
 import { rowMenu } from "../src/extensions/ui.js";
+import { MoreMenu } from "../src/screens/settings/row";
+import { Notifications } from "../src/screens/notifications";
+import { ChangeSet } from "../src/ui/change-set";
+import { createSignal } from "solid-js";
 // Loaded with the file, while the window exists: the Focus route imports it
 // lazily, and a load that finished after teardown would throw.
 import "../src/screens/focus";
@@ -276,6 +280,59 @@ describe("the app's menu on objects outside the record lists", () => {
     dispose();
   });
 
+  it("offers a settings row's ⋯ actions on the row, and runs the one picked", async () => {
+    const { dispose } = await shell("#/today");
+    const run = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const unmount = render(() => <div class="row"><span>Feed</span><MoreMenu label="Feed actions" actions={[{ label: "Refresh", run }, false, { label: "Delete", run: () => {} }]} /></div>, host);
+    rightClick(host.querySelector("span")!);
+    await vi.waitFor(() => expect(items()).toEqual(["Refresh", "Delete"]));
+    pick("Refresh");
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    unmount();
+    host.remove();
+    dispose();
+  });
+
+  it("offers a proposed set's Accept and Dismiss on the set, and Undo once accepted", async () => {
+    const { dispose } = await shell("#/today");
+    const action = (id: string, status: string) => ({ id, tool: "tasks_create", summary: `Add ${id}`, arguments: { title: id }, status, undoable: true });
+    const [actions, setActions] = createSignal([action("t1", "proposed"), action("t2", "proposed")]);
+    const decide = vi.fn((picked: { id: string }[], verb: string) => {
+      if (verb === "apply") setActions(actions().map((a) => (picked.some((p) => p.id === a.id) ? { ...a, status: "applied" } : a)));
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const unmount = render(() => <ChangeSet label="Add 2 tasks" actions={actions() as never} item={(a) => <li>{a.summary}</li>} decide={decide as never} />, host);
+    rightClick(host.querySelector("li")!);
+    await vi.waitFor(() => expect(items()).toHaveLength(2));
+    expect(items()[1]).toBe("Dismiss all");
+    pick(items()[0]!);
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "t1" })]), "apply"));
+    await vi.waitFor(() => expect(items()).toEqual([]));
+    rightClick(host.querySelector("li")!);
+    await vi.waitFor(() => expect(items()).toEqual(["Undo all"]));
+    unmount();
+    host.remove();
+    dispose();
+  });
+
+  it("offers a notification's Mark read on its row", async () => {
+    const notifications = [{ id: "n9", kind: "task_due", title: "Nothing to open", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }];
+    const { store, dispose } = await shell("#/today", [], { notifications });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const unmount = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() }} />, host);
+    const row = await vi.waitFor(() => host.querySelector<HTMLElement>(".notif") ?? Promise.reject(new Error("no row")));
+    rightClick(row);
+    await vi.waitFor(() => expect(items()).toEqual(["Mark read"]));
+    pick("Mark read");
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    unmount();
+    host.remove();
+    dispose();
+  });
 });
 
 const key = (el: Element, k: string) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));

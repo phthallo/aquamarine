@@ -10,7 +10,8 @@ import { Progress } from "~/ui/progress";
 import { Segmented } from "~/ui/segmented";
 import { desktopKeys } from "../platform";
 import { RecordRow } from "~/ui/record-row";
-import { Check, Minus } from "lucide-solid";
+import { Check, FileText, Minus } from "lucide-solid";
+import { ownMenu } from "../menu_target";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
@@ -291,6 +292,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                   <For each={upNext()}>{(t, i) => (
                     <RecordRow
                       data-task-id={t.id}
+                      data-ref={`task:${t.id}`}
                       onClick={() => startOffered(t.id)}
                       disabled={busy()}
                       glyph={<kbd>{i() + 1}</kbd>}
@@ -431,6 +433,7 @@ function History(props: { store: Store; nav: Pick<Nav, "go"> }) {
         <div class="rows">
           <For each={store().focusHistory}>{(s) => (
             <RecordRow
+              ref={(el: HTMLElement) => ownMenu(el, () => [{ label: "Open", glyph: FileText, run: () => props.nav.go(`focus/${s.id}`) }])}
               onClick={() => props.nav.go(`focus/${s.id}`)}
               icon={s.outcome === "finished" ? Check : Minus}
               title={s.task_title || "No task"}

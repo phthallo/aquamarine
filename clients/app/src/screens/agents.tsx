@@ -15,6 +15,9 @@ import { Segmented } from "~/ui/segmented";
 import { Sheet } from "~/ui/sheet";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { LoadState } from "./load_state";
+import { FileText, Gauge, Plus } from "lucide-solid";
+import { ownMenu } from "../menu_target";
+import type { MenuEntry } from "../actions/action";
 
 import "../styles/agents.css";
 
@@ -134,7 +137,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
           </Show>
           <ul class="agents-list">
             <For each={uninstalled()}>{(pack) => (
-              <li class="agents-pack">
+              <li class="agents-pack" ref={(el) => ownMenu(el, () => (busy() !== null || full() ? [] : [{ label: "Add", glyph: Plus, run: () => void install(pack) }]))}>
                 <div class="agents-who">
                   <span class="agents-pack-name">{pack.name}</span>
                   <span class="agents-watch" title={pack.description}>{pack.description}</span>
@@ -167,8 +170,13 @@ function TierControl(props: { agent: Agent; busy: boolean; onTier: (tier: Tier) 
 
 function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: boolean; since: string | null; onOpen: () => void; onTier: (tier: Tier) => void }) {
   const watch = createMemo(() => [watches(props.agent), placeText(props.agent)].filter(Boolean).join(" · "));
+  // A right-click offers Open and the tier control's choices.
+  const menu = (): MenuEntry[] => [
+    { label: "Open", glyph: FileText, run: props.onOpen },
+    { label: "Tier", glyph: Gauge, items: TIERS.map(([tier, label]) => ({ label, disabled: props.busy || props.agent.tier === tier, run: () => props.onTier(tier) })) }
+  ];
   return (
-    <li class="agents-row">
+    <li class="agents-row" ref={(el) => ownMenu(el, menu)}>
       <div class="agents-who">
         <button type="button" class="agents-name" onClick={props.onOpen}>
           <span class="agents-dot" aria-hidden="true" />

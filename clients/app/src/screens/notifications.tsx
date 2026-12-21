@@ -1,6 +1,8 @@
 import { type Component, createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ChevronDown, ChevronRight } from "lucide-solid";
+import { Check, ChevronDown, ChevronRight } from "lucide-solid";
+import { ownMenu } from "../menu_target";
+import type { Action } from "../actions/action";
 import { useStore } from "../solid";
 import { isRoutineNotification, type Store } from "../store";
 import type { Nav } from "./shell";
@@ -199,12 +201,27 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
       <Show when={body}><span class="text">{body}</span></Show>
     </>
   );
+  // A right-click on a notification offers what its row does: open it,
+  // its own answers, and Mark read.
+  const menuOf = (item: Item) => (el: HTMLElement) => ownMenu(el, (): Action[] => {
+    const { n, all } = item;
+    const out: Action[] = [];
+    const answers = actionsOf(n);
+    const l = limited(n);
+    if (answers) out.push(...answers.map((a) => ({ label: a.label, run: () => act(n, a) })));
+    else if (l) {
+      out.push({ label: "Open", glyph: ChevronRight, run: () => open(n) });
+      if (!n.read_at) out.push({ label: "Give full access", run: () => answer(n, l, "full") }, { label: "Keep limited", run: () => answer(n, l, "limited") });
+    } else if (target(n.path)) out.push({ label: "Open", glyph: ChevronRight, run: () => open(n, all) });
+    else if (all.some((x) => !x.read_at)) out.push({ label: "Mark read", glyph: Check, run: () => read(...all) });
+    return out;
+  });
   const row = (item: Item) => {
     const { n, all } = item;
     const unread = all.some((x) => !x.read_at);
     return (
       <Show when={!actionsOf(n)} fallback={
-        <div class={cls(item, unread, " plain")}>
+        <div ref={menuOf(item)} class={cls(item, unread, " plain")}>
           {text(item, unread)}
           <span class="notif-actions">
             <For each={actionsOf(n)}>{(a, i) => (
@@ -217,21 +234,21 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           // A notification with nowhere to go is text with its own "Mark read",
           // not a button that opens nothing.
           <Show when={target(n.path)} fallback={
-            <div class={cls(item, unread, " plain")}>
+            <div ref={menuOf(item)} class={cls(item, unread, " plain")}>
               {text(item, unread)}
               <Show when={unread}>
                 <span class="notif-actions"><Button variant="link" tone="quiet" onClick={() => read(...all)}>Mark read</Button></span>
               </Show>
             </div>
           }>
-            <button type="button" class={cls(item, unread)} onClick={() => open(n, all)}>
+            <button type="button" ref={menuOf(item)} class={cls(item, unread)} onClick={() => open(n, all)}>
               {text(item, unread)}
               <ChevronRight size={16} class="go" aria-hidden="true" />
             </button>
           </Show>
         }>{(l) => (
           // Its answers sit beside the text, so the row is not one button.
-          <div class={cls(item, !n.read_at, " plain limited")}>
+          <div ref={menuOf(item)} class={cls(item, !n.read_at, " plain limited")}>
             {text(item, !n.read_at, <button type="button" class="title" onClick={() => open(n)}>{limitedTitle(n, l())}</button>, limitedBody(n, l(), devices() ?? []))}
             <Show when={!n.read_at}>
               <span class="notif-actions">

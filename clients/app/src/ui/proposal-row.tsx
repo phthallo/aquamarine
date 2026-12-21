@@ -1,6 +1,8 @@
 import { createSignal, Show, splitProps, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
-import { Check, X } from "lucide-solid"
+import { Check, Undo2, X } from "lucide-solid"
+import type { MenuEntry } from "~/actions/action"
+import { ownMenu } from "~/menu_target"
 
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
@@ -77,8 +79,15 @@ type ProposalRowProps = Omit<JSX.HTMLAttributes<HTMLElement>, "children" | "ref"
 // One proposed change: its name, its state, then Decide.
 export function ProposalRow(props: ProposalRowProps) {
   const [local, others] = splitProps(props, ["as", "name", "state", "children", "store", "action", "icons", "before"])
+  // Right-clicking the row offers Decide's own buttons.
+  const decide = (verb: Verb) => async () => { await local.before?.(); await local.store.ai.decide(local.action, verb) }
+  const menu = (): MenuEntry[] => {
+    const a = local.action
+    if (a.status === "proposed") return [{ label: acceptLabel(a), glyph: Check, run: decide("apply") }, { label: "Dismiss", glyph: X, run: decide("reject") }]
+    return a.status === "applied" && a.undoable ? [{ label: "Undo", glyph: Undo2, run: decide("undo") }] : []
+  }
   return (
-    <Dynamic component={local.as ?? "div"} data-status={local.action.status} {...others}>
+    <Dynamic component={local.as ?? "div"} data-status={local.action.status} ref={(el: HTMLElement) => ownMenu(el, menu)} {...others}>
       {local.name}
       {local.state}
       <Decide store={local.store} action={local.action} icons={local.icons} before={local.before} />
