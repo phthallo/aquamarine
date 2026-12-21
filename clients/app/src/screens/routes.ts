@@ -100,8 +100,11 @@ export const viewsScreen = (...args: Parameters<typeof import("./views").viewsSc
   lazyScreen(async () => (await LOAD.views()).viewsScreen(...args));
 export const calendarScreen = (...args: Parameters<typeof import("./calendar").calendarScreen>) =>
   lazyScreen(async () => (await LOAD.calendar()).calendarScreen(...args));
-export const pageScreen = (...args: Parameters<typeof import("./pages").pageScreen>) =>
-  lazyScreen(async () => (await LOAD.pages()).pageScreen(...args));
+// The editor's chunk loads beside the screen's rather than after it.
+export const pageScreen = (...args: Parameters<typeof import("./pages").pageScreen>) => {
+  void import("./rich_editor").catch(() => {});
+  return lazyScreen(async () => (await LOAD.pages()).pageScreen(...args));
+};
 
 // The screen for a plain route: one the shell shows in the main view, or a
 // pane embeds as a widget. Routes that need the tab's own state (a filtered

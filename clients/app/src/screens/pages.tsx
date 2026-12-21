@@ -436,15 +436,30 @@ function PageEditor(props: PageViewProps) {
     setLoadError(null);
     try {
       const loaded = await props.store.loadPage(props.id!);
+      // Already shown from this device's copy; the body effect above takes
+      // the server's text if no edit has started.
+      if (!loading()) return;
       setTitle(loaded.title);
       savedTitle = titleText(loaded.title);
       shown = loaded.body ?? undefined;
       setBody(loaded.body || "");
       setLoading(false);
     } catch (e) {
-      setLoadError((e as Error)?.message || "This note could not be loaded.");
+      if (loading()) setLoadError((e as Error)?.message || "This note could not be loaded.");
     }
   }
+
+  // A copy on this device that opens while the server is still asked (one
+  // the snapshot kept sealed, once the keys load) is shown at once.
+  createEffect(() => {
+    const p = page();
+    if (!loading() || p?.body == null || p.locked) return;
+    setTitle(p.title);
+    savedTitle = titleText(p.title);
+    shown = p.body;
+    setBody(p.body);
+    setLoading(false);
+  });
 
   // An existing note with nothing written in it opens ready to type, as a
   // new one does, when a tap or a key opened it (not a restored tab).
@@ -1370,7 +1385,11 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         </div>
       </Show>
       <ErrorBoundary fallback={(e) => <EditorFailed error={e} body={props.body} />}>
-        <Suspense>
+        {/* Until the editor's chunk arrives (a tab restored on reload), the
+            text is drawn as the editor will show it. */}
+        <Suspense fallback={<Show when={!props.source}>
+          <div class="rich-host"><div class="rich prose" innerHTML={render(props.body, { exists: (t: string) => linkTarget()(t) != null, attachment: store().attachments.lookup })} /></div>
+        </Show>}>
           <Show
             when={props.source}
             fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} onDraftDiscard={discardDraft} />}
