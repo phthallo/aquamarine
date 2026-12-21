@@ -20,6 +20,8 @@ export interface Widget {
   detailed?: boolean;
   // The task list widget's Mine / Everyone in a shared workspace.
   owner?: "mine" | "everyone";
+  // The Notes screen's Gallery / List in a pane.
+  notes_view?: "gallery" | "list";
   // The calendar widget's view and the calendar settings it keeps apart
   // from the calendar screen's.
   calendar?: { mode?: "month" | "day" | "three" | "week"; fit?: boolean; rolling?: boolean; zone?: string };

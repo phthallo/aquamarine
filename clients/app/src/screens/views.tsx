@@ -43,7 +43,7 @@ export interface TaskViewsOptions {
   view?: string;
   compact?: boolean;
   // A pane's own Mine / Everyone, in place of the member preference.
-  owner?: TaskOwner;
+  owner?: TaskOwner | undefined;
   onOwner?: (owner: TaskOwner) => void;
   // Given by a pane whose settings menu opens the filters: the bar shows
   // while true, and the compact Filters toggle is left out.

@@ -1,13 +1,49 @@
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
-import { screenFor } from "./routes";
-import type { WidgetDef, WidgetProps } from "./widgets";
+import { currentRoute } from "../merged_routes";
+import type { NotesView } from "../notes_view";
+import type { TaskOwner } from "../views/task_filters";
+import { lazyScreen, screenFor, viewsScreen } from "./routes";
+import { widgetByKind, type WidgetDef, type WidgetProps } from "./widgets";
 
 // A whole screen (Today, Projects, a routine...) in a pane, so anything the
 // sidebar opens as a tab can also sit beside the main view or stack as a
-// tab in another pane.
+// tab in another pane. The calendar, Lists and Notes keep their view
+// settings in the pane's config, apart from their screens'.
 function ScreenWidget(props: WidgetProps) {
-  return <RouteScreen {...props} route={props.config.route || "today"} />;
+  const route = props.config.route || "today";
+  const [head, id] = route.split("/");
+  if (head === "calendar" && !id) {
+    // The calendar screen's week, where the Calendar widget starts on its month.
+    props.config.calendar ??= { mode: "week" };
+    return <Dynamic component={widgetByKind("calendar")!.component} {...props} />;
+  }
+  if (head === "tasks" && !currentRoute(route).filter) return <ListsScreen {...props} picked={id} />;
+  if (head === "pages") return <NotesScreen {...props} folder={id} />;
+  return <RouteScreen {...props} route={route} />;
+}
+
+function ListsScreen(props: WidgetProps & { picked: string | undefined }) {
+  const config = props.config;
+  const [owner, setOwner] = createSignal<TaskOwner | undefined>(config.owner);
+  const save = () => props.tools.save();
+  const screen = viewsScreen(props.store, props.nav, config.view ?? props.picked, {
+    scope: "local",
+    filter: config.filter,
+    onFilter: (filter) => { config.filter = filter; save(); },
+    onView: (view) => { config.view = view; save(); },
+    get owner() { return owner(); },
+    onOwner: (next) => { setOwner(next); config.owner = next; save(); }
+  });
+  return <Mounted {...props} screen={screen} />;
+}
+
+function NotesScreen(props: WidgetProps & { folder: string | undefined }) {
+  const [view, setView] = createSignal(props.config.notes_view);
+  const pane = { view, head: props.head, setView: (next: NotesView) => { setView(next); props.config.notes_view = next; props.tools.save(); } };
+  const screen = lazyScreen(async () => (await import("./pages")).pagesScreen(props.store, props.nav, props.folder, pane));
+  return <Mounted {...props} screen={screen} />;
 }
 
 // A note or canvas in a pane: the same screen its tab shows, so the page
@@ -17,8 +53,12 @@ export function NoteWidget(props: WidgetProps) {
 }
 
 function RouteScreen(props: WidgetProps & { route: string }) {
+  return <Mounted {...props} screen={screenFor(props.store, props.nav, props.route)} />;
+}
+
+function Mounted(props: WidgetProps & { screen: ReturnType<typeof screenFor> }) {
   const store = useStore(props.store);
-  const screen = screenFor(props.store, props.nav, props.route);
+  const screen = props.screen;
   createEffect(on(store, () => screen.update?.(), { defer: true }));
   onCleanup(() => screen.dispose?.());
   return <div class="widget-body screen">{screen.el}</div>;

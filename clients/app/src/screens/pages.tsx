@@ -33,6 +33,7 @@ import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
 import { PathLine } from "./path_crumbs";
 import { notesView, saveNotesView, type NotesView } from "../notes_view";
+import { WidgetMenu } from "./widgets";
 import { einkOn, onDisplayChange } from "../eink";
 import { properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { render } from "../markdown_render";
@@ -136,12 +137,19 @@ function EditorFailed(props: { error: unknown; body: string }) {
 
 // Pages in their folders and sections, with the archived ones below, closed
 // until asked for.
-export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab">; folderId?: () => string | null }) {
+// `pane`: a pane's own Gallery / List, kept apart from this device's, and
+// the pane's header, whose settings menu then holds the switch.
+export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab">; folderId?: () => string | null; pane?: NotesPane }) {
   const store = useStore(props.store);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const [showArchived, setShowArchived] = createSignal(false);
-  const [view, setView] = createSignal<NotesView>(notesView());
-  const chooseView = (next: NotesView) => { setView(next); saveNotesView(next); };
+  const [deviceView, setView] = createSignal<NotesView>(notesView());
+  const view = () => (props.pane ? props.pane.view() ?? "list" : deviceView());
+  const chooseView = (next: NotesView) => {
+    if (props.pane) return props.pane.setView(next);
+    setView(next);
+    saveNotesView(next);
+  };
   // A folder opened in the gallery; the tree shows every folder at once.
   const folder = () => (view() === "gallery" ? props.folderId?.() ?? null : null);
   const folderPage = () => { const id = folder(); return id ? store().pages.get(id) : undefined; };
@@ -149,7 +157,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
   // shows for it; the device's saved view stays as it was.
   const create = (kind: "folder" | "section") => {
     if (view() === "list") return tree?.create(kind);
-    setView("list");
+    if (props.pane) props.pane.setView("list"); else setView("list");
     queueMicrotask(() => tree?.create(kind));
   };
   // On a phone the view switch is an item in the More menu.
@@ -162,15 +170,23 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
       <header class="notes-head">
         {/* The phone's top bar already says "Notes"; a folder's name adds to it. */}
         <h1 classList={{ "repeats-bar": !folderPage() }}>{folderPage()?.title || "Notes"}</h1>
+        <Show when={props.pane}>{(pane) => (
+          <WidgetMenu head={pane().head}>
+            <DropdownMenuRadioGroup value={view()} onChange={(v: string) => chooseView(v as NotesView)}>
+              <DropdownMenuRadioItem value="gallery" closeOnSelect><LayoutGrid size={14} aria-hidden="true" />Gallery</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="list" closeOnSelect><List size={14} aria-hidden="true" />List</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </WidgetMenu>
+        )}</Show>
         <div class="actions">
-          <Show when={!phone()}>
+          <Show when={!phone() && !props.pane}>
             <Segmented class="icon-segment notes-view" label="Show notes as" value={view()} onChange={chooseView} options={[
               ["gallery", <LayoutGrid size={16} aria-hidden="true" />, "Gallery view"],
               ["list", <List size={16} aria-hidden="true" />, "List view"]
             ]} />
           </Show>
           <OverflowMenu actions={[
-            ...(phone() ? [viewAction()] : []),
+            ...(phone() && !props.pane ? [viewAction()] : []),
             { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
             { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(undefined, folder() ?? undefined), options: [
               { label: "New note", icon: FilePlus, run: () => props.nav.newPage(undefined, folder() ?? undefined) },
@@ -216,10 +232,12 @@ async function deleteForever(store: Store, page: Page) {
 }
 
 // `folderId`: the folder opened in the gallery, from the route pages/<id>.
-export function pagesScreen(store: Store, nav: Nav, folderId?: string): Screen {
+export interface NotesPane { view: () => NotesView | undefined; setView: (view: NotesView) => void; head: () => HTMLElement | undefined }
+
+export function pagesScreen(store: Store, nav: Nav, folderId?: string, pane?: NotesPane): Screen {
   const [folder, setFolder] = createSignal(folderId ?? null);
   return {
-    ...mountScreen(() => <Pages store={store} nav={nav} folderId={folder} />, "page wide"),
+    ...mountScreen(() => <Pages store={store} nav={nav} folderId={folder} {...(pane && { pane })} />, "page wide"),
     show: (route) => {
       const [head, id] = route.split("/");
       if (head !== "pages") return false;

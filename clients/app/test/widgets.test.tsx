@@ -27,12 +27,12 @@ async function mountWidget(kind: string, options: Record<string, unknown>, confi
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
   await store.refresh();
   await before?.(store);
-  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
+  const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn(), replace: vi.fn(), newTask: vi.fn(), newPage: vi.fn(), daily: vi.fn() } as unknown as Nav;
   const head = document.body.appendChild(document.createElement("header"));
   const saved: Widget = { kind, ...config };
   const save = vi.fn();
   const { container, unmount } = render(() => (
-    <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={saved}
+    <Dynamic component={(kind === SCREEN_WIDGET.kind ? SCREEN_WIDGET : widgetByKind(kind))!.component} store={store} nav={nav} config={saved}
       view={() => ({ route: "today", pageId: null })} tools={{ save }} size={() => size} head={() => head} />
   ));
   await wait();
@@ -515,6 +515,47 @@ describe("saved view widget", () => {
     expect(saved.view_patch).toEqual({ kind: "board" });
     expect(savedView(store, id)!.kind).toBe("table");
     done();
+  });
+});
+
+describe("screens in a pane", () => {
+  beforeAll(() => preload("screens/views", "screens/pages", "screens/calendar"));
+
+  it("keeps the Lists screen's view in the pane's config, leaving the workspace's Lists view as it was", async () => {
+    const { container, saved, store, writes, nav, done } = await mountWidget("screen", { tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }], preferences: { task_view: "list" } }, { route: "tasks" });
+    const picker = await vi.waitFor(() => { const el = container.querySelector<HTMLElement>('[aria-label^="View"]'); expect(el).not.toBeNull(); return el!; });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    await wait();
+    await pickSetting("Kanban");
+    await vi.waitFor(() => expect(container.querySelector(".view-kanban")).not.toBeNull());
+    expect(saved.view).toBe("kanban");
+    expect(store.pref("task_view")).toBe("list");
+    expect(nav.replace).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+    done();
+  });
+
+  it("offers the Notes screen's Gallery and List from the pane's View settings and keeps the choice in its config", async () => {
+    localStorage.removeItem("aquamarine.notes-view");
+    const { container, head, saved, done } = await mountWidget("screen", {}, { route: "pages" });
+    await vi.waitFor(() => expect(container.querySelector(".notes-head")).not.toBeNull());
+    expect(container.querySelector(".notes-view")).toBeNull();
+    expect(await openSettings(head)).toEqual(["Gallery", "List"]);
+    await pickSetting("Gallery");
+    expect(saved.notes_view).toBe("gallery");
+    expect(localStorage.getItem("aquamarine.notes-view")).toBeNull();
+    done();
+  });
+
+  it("shows the calendar screen's week with the calendar's View settings in the pane bar", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const { container, head, done } = await mountWidget("screen", {}, { route: "calendar" });
+    await vi.waitFor(() => expect(container.querySelector(".calendar-page header")).not.toBeNull());
+    expect(container.querySelector(".calendar-page .view-picker")).toBeNull();
+    expect(await openSettings(head)).toContain("Week");
+    done();
+    vi.unstubAllGlobals();
   });
 });
 
