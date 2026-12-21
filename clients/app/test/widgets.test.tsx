@@ -318,6 +318,28 @@ describe("projects widget", () => {
 
 // Today's compact tile is CSS only (container queries); Lists also swaps
 // the view in code, which jsdom can check with the page given a width.
+describe("task list widget", () => {
+  beforeAll(() => preload("screens/views"));
+
+  // A workspace with no timezone preference reads it as "", which once threw
+  // in the simple view and left the widget empty after the switch.
+  it("keeps its rows when switched to the detailed view and back, with no timezone set", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { container, head, done } = await mountWidget("tasks", { tasks: [
+      { id: "t1", title: "Tax", status: "planned", scheduled_at: "2026-11-03T09:30:00.000Z", tags: [] },
+      { id: "t2", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }
+    ] }, {}, "medium");
+    const titles = () => [...container.querySelectorAll(".widget-body .task .title")].map((t) => t.textContent);
+    expect(titles()).toEqual(["Tax", "Dig"]);
+    head.querySelector<HTMLButtonElement>('[aria-label="Detailed view"]')!.click();
+    await vi.waitFor(() => expect(container.querySelector(".compact-views")?.textContent).toContain("Dig"));
+    head.querySelector<HTMLButtonElement>('[aria-label="Simple view"]')!.click();
+    await wait();
+    expect(titles()).toEqual(["Tax", "Dig"]);
+    done();
+  });
+});
+
 describe("Lists screen in a pane", () => {
   beforeAll(() => preload("screens/views"));
   afterEach(() => vi.unstubAllGlobals());

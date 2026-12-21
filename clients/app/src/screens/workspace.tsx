@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, lazy, onCleanup, For, Index, Show, type JSX } from "solid-js";
+import { createSignal, createMemo, createEffect, ErrorBoundary, lazy, onCleanup, For, Index, Show, type JSX } from "solid-js";
 import { render as mount, Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -23,6 +23,8 @@ import { currentRoute } from "../merged_routes";
 import { parseExtRoute } from "../ext_routes";
 import { observeTile, type TileSize } from "~/ui/responsive";
 import { IconButton } from "~/ui/icon-button";
+import { Button } from "~/ui/button";
+import { recordError } from "../diagnostics";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 
 // Loaded with the extensions, which start after the first screen is drawn.
@@ -817,8 +819,15 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             // Read again on each store change: an extension registers its
             // widgets once it has started, which can be after this pane drew.
             const component = createMemo(() => (s(), widgetByKind(w.kind)?.component));
+            // A widget that throws says so, with a retry, instead of leaving
+            // its body empty; the error goes to the diagnostics log.
             return <Show when={component()} keyed fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(c) =>
-              <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} />}</Show>;
+              <ErrorBoundary fallback={(error, reset) => {
+                recordError(error);
+                return <WidgetBody><WidgetEmpty text="This widget couldn't be shown" action={<Button variant="link" size="sm" onClick={reset}>Try again</Button>} /></WidgetBody>;
+              }}>
+                <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} />
+              </ErrorBoundary>}</Show>;
           }}</Show>
         </div>
       </section>

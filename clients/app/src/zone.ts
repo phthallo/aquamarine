@@ -11,12 +11,13 @@ export function showCalendarZone(tz: string | undefined) {
 // Making an Intl.DateTimeFormat takes far longer than using one, and a
 // calendar week asks for hundreds, so one is kept per named zone. The
 // browser's own zone is read afresh, since it changes when the device moves.
+// An empty tz, as an unset timezone preference reads, is the browser's own.
 const clocks = new Map<string, Intl.DateTimeFormat>();
 function clock(tz: string | undefined) {
   const kept = tz ? clocks.get(tz) : undefined;
   if (kept) return kept;
   try {
-    const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     if (tz) clocks.set(tz, f);
     return f;
   } catch {
