@@ -287,7 +287,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
               const detail = () => item.detail?.();
               return (
                 <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onClick={() => search.pick(idx())} onMouseMove={() => search.select(idx())}>
-                  <Glyph of={item.glyph} />{item.label}
+                  <Glyph of={item.glyph} /><span class="label">{item.label}</span>
                   <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
                   <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
                 </li>

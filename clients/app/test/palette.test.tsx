@@ -47,7 +47,7 @@ function groups() {
   return [...palette()!.querySelectorAll('[role="group"]')].map((g) => ({
     title: document.getElementById(g.getAttribute("aria-labelledby")!)?.textContent,
     rows: [...g.querySelectorAll('[role="option"]')].map((o) => [
-      [...o.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join(""),
+      o.querySelector(".label")?.textContent ?? "",
       o.querySelector(".kind, kbd")?.textContent ?? ""
     ])
   }));
