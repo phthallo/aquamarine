@@ -71,9 +71,9 @@
 /* Tag and category pickers */
 .pick { position: relative; }
 .pick .box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: var(--btn-h); padding: 4px 6px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); cursor: text; transition: border-color var(--t-state) var(--ease-out); }
-.pick .box:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pick .box:focus-within { border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
 .pick .box input { flex: 1 1 48px; min-width: 48px; min-height: 26px; padding: 0 4px; border: 0; background: none; }
-.pick .box input:focus { outline: none; }
+.pick .box input:focus { outline: none; box-shadow: none; }
 .pick .chip .chip-open { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .pick .chip .chip-open:hover { text-decoration: underline; text-underline-offset: 2px; } }
 .pick .chip .chip-open svg { width: 12px; height: 12px; }
@@ -133,7 +133,7 @@
 .erow :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-fields-wrapper { color: inherit; }
 .erow :is(input:not([type="checkbox"]), select, textarea), .erow .pick .box { border-color: transparent; background-color: transparent; transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .erow :is(input:not([type="checkbox"]), select, textarea):hover, .erow .pick .box:hover { background-color: var(--state-hover); } }
-.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { border-color: var(--line-strong); background-color: var(--bg); }
+.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { border-color: transparent; border-bottom-color: var(--accent); background-color: var(--bg); box-shadow: inset 0 -1px 0 var(--accent); }
 .erow .pick .box input:is(:hover, :focus) { border-color: transparent; background: none; }
 .erow select { width: auto; max-width: 100%; cursor: pointer; }
 .erow textarea { min-height: 36px; resize: none; overflow: hidden; }
@@ -146,7 +146,8 @@
 .when-date > * { grid-area: 1 / 1; }
 .when-date > span { padding: 0 10px; white-space: nowrap; pointer-events: none; }
 .erow .when-date input { width: 0; min-width: 100%; min-height: 34px; padding: 0; opacity: 0; cursor: pointer; }
-.when-date:focus-within { border-color: var(--line-strong); background-color: var(--bg); }
+.when-date:focus-within { border-bottom-color: var(--accent); background-color: var(--bg); box-shadow: inset 0 -1px 0 var(--accent); }
+.erow .when-date input, .erow .when-date input:focus { border-color: transparent; background: none; box-shadow: none; }
 /* Reached by keyboard, or where the picker cannot open, the input shows for typing. */
 .erow .when-date:is(.typing, :has(input:focus-visible)) input { opacity: 1; padding: 0 10px; }
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
