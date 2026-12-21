@@ -299,9 +299,8 @@ function listPage(everyone, size) {
   }).join("");
   const empty = String(everyone.length
     ? emptyState("Nothing matches these filters", { label: "Clear filters", action: recipeList.clearAction })
-    : emptyState("No recipes yet", { label: "New recipe", go: "new" }));
-  // The empty state has its own add button.
-  const actions = everyone.length ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>` : "";
+    : emptyState("No recipes yet"));
+  const actions = `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>`;
   return `<header><h1>Recipes</h1>${actions}</header>` +
     (everyone.length >= SEARCH_FROM || filtering ? String(toolbar) : "") +
     (items ? `<ul class="ext-rows">${items}</ul>` : empty);

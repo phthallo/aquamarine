@@ -1,7 +1,7 @@
 {
   "id": "trackers",
   "name": "Trackers",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "0.1.9",
   "description": "A Trackers tab for anything you count or rate each day, such as water, sleep, reading or mood: log it in one tap, see it on a chart against your goal, and answer a daily check-in in Today.",
   "capture": "A number the user logs for something they track, such as glasses of water, hours slept or pages read: find the tracker with trackers_list, then read its month with trackers_months (filter tracker_id and month) and set that day with trackers_log_month or trackers_new_month.",

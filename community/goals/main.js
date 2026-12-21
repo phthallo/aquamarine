@@ -146,8 +146,8 @@ function goalRow(g, tasks, report, now) {
 async function goalsPage() {
   const now = today();
   const [goals, tasks, report, reviews, workflow] = await Promise.all([listAll(GOALS), aquamarine.tasks.list(), thisWeek(now), listAll(REVIEWS), aquamarine.workflows.status(WORKFLOW).catch(() => null)]);
-  const actions = aquamarine.ui.overflowMenu([{ label: "New goal", go: "new", key: "n", collapse: "never" }]);
-  if (!goals.length) return html`<header><h1>Goals</h1><div class="actions">${actions}</div></header>${aquamarine.ui.empty("No goals yet", { label: "New goal", go: "new" })}`;
+  const actions = aquamarine.ui.overflowMenu([{ label: "New goal", icon: "plus", go: "new", key: "n", primary: true }]);
+  if (!goals.length) return html`<header><h1>Goals</h1><div class="actions">${actions}</div></header>${aquamarine.ui.empty("No goals yet")}`;
   const active = goals.filter((g) => !g.data.status).sort(byPosition);
   const finished = goals.filter((g) => g.data.status).sort(byPosition);
   const rows = (list) => html`<ul class="ext-rows">${list.map((g) => goalRow(g, tasks, report, now))}</ul>`;
@@ -157,7 +157,7 @@ async function goalsPage() {
   const weekly = workflow?.set_up && workflow.enabled;
   const reviewBody = html`<p class="muted">${review ? aquamarine.ui.raw(aquamarine.ui.note(review.data.page_id, `Week of ${longDay(week)}`)) : "Not written for this week yet"}${!review && last ? html` · last: ${aquamarine.ui.raw(aquamarine.ui.note(last.data.page_id, `week of ${longDay(last.data.week)}`))}` : ""}</p>${workflow && !workflow.ai_off ? html`<label class="ext-check"><input type="checkbox" data-action="weekly"${weekly ? aquamarine.ui.raw(" checked") : ""}> Add a "Next week" section with AI on Sundays</label>` : ""}`;
   return html`<header><h1>Goals</h1><div class="actions">${actions}</div></header>` +
-    (active.length ? rows(active) : aquamarine.ui.empty("Every goal is finished", { label: "New goal", go: "new" })) +
+    (active.length ? rows(active) : aquamarine.ui.empty("Every goal is finished")) +
     aquamarine.ui.section("Weekly review", reviewBody, review ? {} : { action: { label: "Write", icon: "pencil", action: "review" } }) +
     (finished.length ? aquamarine.ui.section("Finished", rows(finished), { count: finished.length }) : "");
 }

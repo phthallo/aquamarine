@@ -541,11 +541,8 @@ function unknownCurrency(d) {
 async function listPage(records, size) {
   const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
   notice = "";
-  if (!records.length) {
-    // The empty state has its own add button.
-    return html`<header><h1>Subscriptions</h1></header>` + shown + emptyState("No subscriptions yet", { label: "New subscription", go: "new" });
-  }
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
+  if (!records.length) return header + shown + emptyState("No subscriptions yet");
   const by = await grouping();
   const active = records.filter((r) => isActive(r.data));
   const groups = by === "date" ? dateGroups(active, dayIn(new Date(), await workspaceZone())) : categoryGroups(active);

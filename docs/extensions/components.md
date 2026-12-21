@@ -44,7 +44,7 @@ Text and lists:
 |---|---|
 | `ext-lede` | The paragraph under a view's title. |
 | `ext-notice` | A status line after a change, such as "Saved". `ext-notice-quiet` is the neutral version. Give it `role="status"`. |
-| `ext-empty` | An empty state: one line with no full stop and at most one `btn`. Centred on its own, and a quiet line under the heading inside a `section`. Draw it with `ui.empty(text, { label, go })` or `{ label, action, value }`. |
+| `ext-empty` | An empty state: one line with no full stop and at most one `btn`, which is never a create action (see [Create actions](#create-actions)). Centred on its own, and a quiet line under the heading inside a `section`. Draw it with `ui.empty(text, { label, go })` or `{ label, action, value }`. |
 | `ext-aside` | Quiet text at the end of a row, such as a date or count. |
 | `ext-clamp` | Cuts text to one line. |
 | `ext-back` | The link back, above a page's title. Draw it with `ui.back({ label, go })`, which also goes back on Escape. |
@@ -101,6 +101,34 @@ outer margins, a `max-width` or centring on your view's outer elements
 in [ui.style](#uistyle). `node script/widget-sweep.mjs insets` (in
 `clients/app`) fails when a tab's content starts or ends anywhere a
 built-in page's doesn't.
+
+## Create actions
+
+A view's create actions sit in its header at the top right, as on the
+app's own pages, in every state: with records, empty, and filtered to
+nothing. Draw the header the same way each time, so the button stays in
+place as the first record arrives:
+
+```js
+const create = aquamarine.ui.overflowMenu([{ label: "New book", icon: "plus", go: "new", key: "n", primary: true }]);
+return `<header><h1>Reading list</h1><div class="actions">${create}</div></header>` +
+  (books.length ? rows : aquamarine.ui.empty("No books yet"));
+```
+
+- Each create button is the plus icon followed by "New <thing>".
+  `ui.overflowMenu` adds the plus to a "New …" action that names no icon.
+- One create action is filled (`primary: true`), as the app's pages do
+  with "New note" and "New event". A second one, such as "New place" next
+  to "New organisation", is plain and comes before it.
+- The empty state is only its line ("No books yet"). It has no create
+  button of its own; its one button, if any, is another way on, such as
+  Clear filters.
+- A record page's create action, such as "New assessment" on a course,
+  goes in [ui.recordHeader](#uirecordheader)'s actions.
+
+`ui.crud` follows this by itself. A test renders every community
+extension's tabs with no records and fails when an empty state holds a
+create button, or a header create button lacks the plus.
 
 ## ui.style
 

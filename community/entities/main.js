@@ -50,7 +50,7 @@ async function listPage() {
   const all = await listAll();
   const actions = aquamarine.ui.overflowMenu([
     { label: "New place", icon: "plus", go: "new-place" },
-    { label: "New organisation", go: "new", key: "n", collapse: "never" }
+    { label: "New organisation", icon: "plus", go: "new", key: "n", primary: true }
   ]);
   if (!all.length) return html`<header><h1>Organisations and places</h1><div class="actions">${actions}</div></header>${aquamarine.ui.empty("No organisations or places yet")}`;
   const { items, active, toolbar, more } = list.apply(all);

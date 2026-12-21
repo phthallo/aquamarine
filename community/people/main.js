@@ -425,9 +425,8 @@ function listPage(everyone, interactions, ideas) {
     ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
     : filtering
       ? String(emptyState("Nothing matches these filters", { label: "Clear filters", action: list.clearAction }))
-      : String(emptyState(everyone.length ? "Everyone is archived" : "No people yet", { label: "New person", go: "new" }));
-  // The empty state has its own add button.
-  const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New person", icon: "plus", go: "new", key: "n", primary: true }])}</div>` : "";
+      : String(emptyState(everyone.length ? "Everyone is archived" : "No people yet"));
+  const actions = `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New person", icon: "plus", go: "new", key: "n", primary: true }])}</div>`;
   return `<header><h1>People</h1>${actions}</header>` +
     (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
 }

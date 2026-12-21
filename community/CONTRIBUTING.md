@@ -44,6 +44,11 @@ A folder with two files:
   them. Leave it out when none do. See
   [take entries from capture](../docs/extensions/guide.md#take-entries-from-capture).
 
+A tab's create actions go in its header at the top right in every state,
+each as the plus icon and "New <thing>", and never in its empty state.
+See [create actions](../docs/extensions/components.md#create-actions); a
+test checks every extension in the index.
+
 ## Storing data and adding MCP tools
 
 An extension that keeps its own data declares `collections`: each has a

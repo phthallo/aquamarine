@@ -1,7 +1,7 @@
 {
   "id": "goals",
   "name": "Goals",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minAppVersion": "0.1.9",
   "description": "A Goals tab: goals tied to a project or tag, with progress from their tasks, hours this week against a target, where your time went by project and tag, and a weekly review note.",
   "capture": "A goal the user sets, such as finishing a thesis by June or running 5 hours a week: add it with goals_add (title, and project, tag, hours per week or due date when given).",

@@ -345,7 +345,8 @@ const byDue = (a, b) => (a.data.due || "9999").localeCompare(b.data.due || "9999
 
 async function homePage() {
   const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
-  if (!courses.length) return html`<header><h1>Study</h1></header>${shownNotice()}${aquamarine.ui.empty("No courses yet", { label: "New course", go: "new" })}`;
+  const header = html`<header><h1>Study</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New course", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
+  if (!courses.length) return header + shownNotice() + aquamarine.ui.empty("No courses yet");
   const today = dayIn(new Date(), zone);
   const until = addDays(today, SOON_DAYS - 1);
   const byId = new Map(courses.map((c) => [c.id, c]));
@@ -355,7 +356,7 @@ async function homePage() {
     const g = grade(c, assessments.filter((a) => a.data.course_id === c.id));
     return html`<li data-record="${COURSES}/${c.id}"><button type="button" class="ext-item" data-go="${c.id}"><span class="ext-item-text"><strong>${c.data.name}</strong>${(c.data.code || c.data.term) && html`<span class="muted">${[c.data.code, c.data.term].filter(Boolean).join(" · ")}</span>`}</span>${g.current != null && html`<span class="ext-aside">${percent(g.current)}</span>`}</button></li>`;
   };
-  return html`<header><h1>Study</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New course", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>` +
+  return header +
     shownNotice() +
     (soon.length ? aquamarine.ui.section("Next two weeks", html`<ul class="ext-rows">${soon.map((a) => assessmentRow(a, byId.get(a.data.course_id), { withCourse: true }))}</ul>`, { count: soon.length }) : "") +
     aquamarine.ui.section("Courses", html`<ul class="ext-rows">${sorted.map(courseRow)}</ul>`);
@@ -384,7 +385,7 @@ async function coursePage(course) {
   }) +
     shownNotice() +
     gradeBlock(grade(course, mine)) +
-    (mine.length ? "" : aquamarine.ui.empty("No assessments yet", { label: "New assessment", go: `${course.id}/new` })) +
+    (mine.length ? "" : aquamarine.ui.empty("No assessments yet")) +
     (upcoming.length ? aquamarine.ui.section("Upcoming", list(upcoming), { count: upcoming.length }) : "") +
     (done.length ? aquamarine.ui.section("Marked", list(done), { count: done.length }) : "") +
     (course.data.notes ? html`<p class="ext-lede">${course.data.notes}</p>` : "") +

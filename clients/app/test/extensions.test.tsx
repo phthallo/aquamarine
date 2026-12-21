@@ -3578,18 +3578,49 @@ describe("extension tabs", () => {
     expect(await toolbar()).not.toBeNull();
   });
 
+  // The rule in docs/extensions/components.md: a view's create actions sit in
+  // its header, each a plus and "New <thing>", and an empty state has none.
+  const CREATE = /^(new|add|create)\b/i;
+  const labelOf = (b: Element) => (b.getAttribute("aria-label") || b.textContent || "").trim();
+  function createButtons(el: Element) {
+    const all = [...el.querySelectorAll("button")].filter((b) => CREATE.test(labelOf(b)));
+    const head = (b: Element) => !!b.closest("header .actions");
+    return {
+      outside: all.filter((b) => !head(b)).map(labelOf),
+      header: all.filter((b) => head(b) && !b.closest(".ext-more-items")).map((b) => `${b.querySelector("[data-icon=plus]") ? "+ " : ""}${labelOf(b)}`)
+    };
+  }
+  const indexed: { id: string }[] = JSON.parse(readFileSync(resolve(COMMUNITY, "index.json"), "utf8"));
+
+  it.each(indexed.map((e) => e.id))("keeps the %s tabs' create actions in the header, with a plus, when they are empty", async (id) => {
+    const { host } = await community(id);
+    for (const view of host.views().filter((v) => v.extensionId === id)) {
+      const el = document.createElement("div");
+      el.innerHTML = sanitizeView(await host.renderView(id, view.id, ""));
+      const { outside, header } = createButtons(el);
+      expect({ view: view.id, outside, header: header.filter((h) => !/^\+ New \S/.test(h)) }).toEqual({ view: view.id, outside: [], header: [] });
+    }
+  });
+
+  it("keeps a ui.crud tab's New button in the header, and none in the empty state", async () => {
+    const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
+    const { host, server } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });
+    const page = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("probe", "books", "")); return createButtons(el); };
+    expect(await page()).toEqual({ outside: [], header: ["+ New book"] });
+    server.state.records.push({ id: "b1", extension_id: "probe", collection: "books", data: { name: "Piranesi" } });
+    expect(await page()).toEqual({ outside: [], header: ["+ New book"] });
+  });
+
   it.each([
-    ["people", { name: "Ada" }],
-    ["recipes", { name: "Toast", steps: [{ instruction: "Toast" }] }],
-    ["subscriptions", { name: "Netflix", amount: 16.99, currency: "AUD", cycle: "monthly", next_renewal: "2030-01-20" }]
-  ])("shows one add button on an empty %s list, in the empty state, and the header's once there is a record", async (id, data) => {
+    ["people", { name: "Ada" }, "+ New person"],
+    ["recipes", { name: "Toast", steps: [{ instruction: "Toast" }] }, "+ New recipe"],
+    ["subscriptions", { name: "Netflix", amount: 16.99, currency: "AUD", cycle: "monthly", next_renewal: "2030-01-20" }, "+ New subscription"]
+  ])("shows the same New button in the %s header before and after the first record", async (id, data, button) => {
     const { host, server } = await community(id);
-    const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView(id, id, "")); return el; };
-    const empty = await render();
-    expect([empty.querySelectorAll("header .actions").length, empty.querySelectorAll(".ext-empty [data-go=new]").length]).toEqual([0, 1]);
+    const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView(id, id, "")); return createButtons(el); };
+    expect(await render()).toEqual({ outside: [], header: [button] });
     server.state.records.push({ id: "r1", extension_id: id, collection: id, data });
-    const listed = await render();
-    expect([listed.querySelectorAll("header .actions").length, listed.querySelectorAll(".ext-empty").length]).toEqual([1, 0]);
+    expect(await render()).toEqual({ outside: [], header: [button] });
   });
 
   it("keeps an extension's place among the tabs when an update starts it again", async () => {

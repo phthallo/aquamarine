@@ -253,12 +253,13 @@ function row(t, days, now) {
 
 async function listPage() {
   const [trackers, values] = await Promise.all([listAll(TRACKERS), loadValues()]);
-  if (!trackers.length) return html`<header><h1>Trackers</h1></header>${aquamarine.ui.empty("No trackers yet", { label: "New tracker", go: "new" })}`;
+  const header = html`<header><h1>Trackers</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New tracker", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
+  if (!trackers.length) return header + aquamarine.ui.empty("No trackers yet");
   const now = today();
   const active = trackers.filter((t) => !t.data.archived).sort(byPosition);
   const archived = trackers.filter((t) => t.data.archived).sort(byPosition);
   const rows = (list) => html`<ul class="ext-rows">${list.map((t) => row(t, values.get(t.id) || new Map(), now))}</ul>`;
-  return html`<header><h1>Trackers</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New tracker", go: "new", key: "n", collapse: "never" }])}</div></header>` +
+  return header +
     (active.length ? rows(active) : aquamarine.ui.empty("Every tracker is archived")) +
     (archived.length ? aquamarine.ui.section("Archived", rows(archived), { count: archived.length }) : "");
 }

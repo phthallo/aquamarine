@@ -1,7 +1,7 @@
 {
   "id": "entities",
   "name": "Organisations and places",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "0.1.9",
   "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
   "capture": "An organisation or place the user mentions with details worth keeping, such as a company, school, club, café or venue: add it with entities_add (kind organisation or place), or change it with entities_update.",

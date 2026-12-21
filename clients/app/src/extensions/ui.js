@@ -432,6 +432,8 @@ export function overflowMenu(actions, { label = "More actions" } = {}) {
     return a.primary ? "never" : at;
   };
   const button = (a) => {
+    // Every create action is the plus and "New <thing>", as in the app's headers.
+    if (!a.icon && /^New\b/.test(a.label)) a = { ...a, icon: "plus" };
     const at = collapseOf(a);
     const collapse = attr("data-collapse", at === "never" ? null : at);
     if (!a.icon) return html`<button type="button" class="${buttonClass(a)} small"${raw(doing(a) + collapse)}>${a.label}</button>`;
@@ -486,7 +488,8 @@ function backLink(back) {
   return html`<button type="button" class="ext-back" data-go="${back.go ?? ""}" data-key="Escape">${back.label}</button>`;
 }
 
-// What a list or page shows with nothing in it, with at most one way on.
+// What a list or page shows with nothing in it, with at most one way on,
+// such as Clear filters. A create action belongs in the view's header.
 export function emptyState(text, { label, go, action, value } = {}) {
   const button = label == null ? ""
     : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>`
@@ -896,11 +899,11 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     async function renderList(kind = kinds[0]) {
       const records = await allRecords();
       const { items, total, active, toolbar, more } = control.apply(records);
-      const create = html`<button type="button" class="btn-primary" data-go="${at("new")}" data-key="n">New ${one}</button>`;
-      const head = html`<header><h1>${def.name}</h1><div class="actions">${records.length ? overflowMenu([{ label: "Export as CSV", icon: "download", export: collection, collapse: "always" }]) : ""}${create}</div></header>`;
-      if (!records.length) {
-        return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`, { label: `New ${one}`, go: at("new") })}`;
-      }
+      const head = html`<header><h1>${def.name}</h1><div class="actions">${overflowMenu([
+        ...(records.length ? [{ label: "Export as CSV", icon: "download", export: collection, collapse: "always" }] : []),
+        { label: `New ${one}`, go: at("new"), key: "n", primary: true }
+      ])}</div></header>`;
+      if (!records.length) return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`)}`;
       const switcher = kinds.length > 1 && def.switcher !== false ? tabs(kinds.map((k) => ({ label: CRUD_VIEWS[k], go: pathOf(k) })), pathOf(kind), { label: "Show as" }) : "";
       if (!total) {
         return html`${head}${switcher}${toolbar}${emptyState("Nothing matches these filters", { label: "Clear filters", action: control.clearAction })}`;

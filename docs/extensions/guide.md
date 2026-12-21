@@ -201,7 +201,7 @@ aquamarine.views.register({
   icon: "book",
   async render({ path }) {
     if (path === "new") {
-      return `<header><h1>Add a book</h1></header>` +
+      return `<header><h1>New book</h1></header>` +
         `<form class="ext-form" data-action="add">` +
           `<label class="ext-field"><span>Title</span><input name="title" required></label>` +
           `<label class="ext-field"><span>Author</span><input name="author"></label>` +
@@ -214,8 +214,9 @@ aquamarine.views.register({
       `<li>${escape(b.data.title)}${b.data.author ? ` <span class="muted">${escape(b.data.author)}</span>` : ""} ` +
       `<button class="btn small" data-action="toggle" data-value="${escape(b.id)}">${b.data.read ? "Mark unread" : "Mark read"}</button></li>`
     ).join("");
-    return `<header><h1>Reading list</h1><div class="actions"><button class="btn-primary small" data-go="new">Add a book</button></div></header>` +
-      (rows ? `<ul class="ext-rows">${rows}</ul>` : `<p class="empty">No books yet.</p>`);
+    const create = aquamarine.ui.overflowMenu([{ label: "New book", icon: "plus", go: "new", key: "n", primary: true }]);
+    return `<header><h1>Reading list</h1><div class="actions">${create}</div></header>` +
+      (rows ? `<ul class="ext-rows">${rows}</ul>` : aquamarine.ui.empty("No books yet"));
   },
   async action(name, data, { path }) {
     if (name === "add") {
@@ -274,7 +275,12 @@ The app's `ext-*` classes and its buttons (`btn`, `btn-primary`,
 `btn-danger`, `small`) follow the person's theme; [components](components.md#classes)
 lists them all. For a layout they don't cover, [`ui.style`](components.md#uistyle)
 takes CSS for classes that start with your extension's id. Use one `btn-primary` per
-view, usually in the header; an empty state's button is a `btn`. A
+view, usually in the header. A view's create actions always sit in its
+header at the top right, in every state, including when the list is
+empty or filtered to nothing: each is the plus icon and "New <thing>",
+the main one filled and any second one plain. An empty state is only its
+line, with no create button; its one `btn`, if any, is another way on,
+such as Clear filters. See [Create actions](components.md#create-actions). A
 `btn-danger` with `data-confirm` shows as red text, because the dialog
 that follows holds the filled button. An `ext-needs-choice` field in a
 form stays hidden until the form's `choicesPicker` has something picked,

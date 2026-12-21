@@ -221,10 +221,11 @@ function row(r) {
 
 async function listPage() {
   const all = await fillKept();
-  if (!all.length) return html`<header><h1>References</h1></header>${aquamarine.ui.empty("No references yet", { label: "New reference", go: "new" })}`;
+  const create = { label: "New reference", icon: "plus", go: "new", key: "n", primary: true };
+  if (!all.length) return html`<header><h1>References</h1><div class="actions">${aquamarine.ui.overflowMenu([create])}</div></header>${aquamarine.ui.empty("No references yet")}`;
   const { items, active, toolbar, more } = list.apply(all);
   return html`<header><h1>References</h1><div class="actions">${aquamarine.ui.overflowMenu([
-    { label: "New reference", icon: "plus", go: "new", key: "n", primary: true },
+    create,
     { label: "Export BibTeX", icon: "download", go: "bibtex" }
   ])}</div></header>` +
     toolbar +
