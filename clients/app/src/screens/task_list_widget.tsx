@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, lazy, Show } from "solid-js";
+import { createMemo, createSignal, For, lazy, Show, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -93,12 +93,22 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
       .map((t) => ({ task: t, day: taskDay(t, tz) }))
       .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || byDue(a.task, b.task));
   });
-  const label = (ymd: string | null) => {
-    if (!ymd) return "";
+  const parts = (ymd: string) => {
     const [y, m, d] = ymd.split("-").map(Number);
     const date = new Date(y, m - 1, d);
     const sameMonth = ymd.slice(0, 7) === today().slice(0, 7);
-    return `${fmtWeekday(date)} ${d}${sameMonth ? "" : ` ${fmtMonth(date)}`}`;
+    return { weekday: fmtWeekday(date), day: `${d}${sameMonth ? "" : ` ${fmtMonth(date)}`}` };
+  };
+  const label = (ymd: string | null) => {
+    if (!ymd) return "";
+    const p = parts(ymd);
+    return `${p.weekday} ${p.day}`;
+  };
+  // A narrow pane hides the weekday (widgets.css), so the title keeps the room.
+  const dateCell = (ymd: string | null) => {
+    if (!ymd) return "";
+    const p = parts(ymd);
+    return <><span class="weekday">{p.weekday} </span>{p.day}</>;
   };
   const toggle = (e: MouseEvent, t: Task) => {
     e.stopPropagation();
@@ -120,7 +130,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
     }
     return out;
   });
-  const Row = (p: { row: ReturnType<typeof rows>[number]; when: string }) => (
+  const Row = (p: { row: ReturnType<typeof rows>[number]; when: JSX.Element }) => (
     <div class="task" tabIndex={-1} data-task-id={p.row.task.id} onClick={() => props.nav.task(p.row.task.id)} {...draggable({ type: "task", task_id: p.row.task.id }, p.row.task.title)}>
       <CheckButton done={false} label={p.row.task.title} onCheck={(e) => toggle(e, p.row.task)} />
       <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button><DraftNotice store={props.store} id={p.row.task.id} /></div>
@@ -131,11 +141,11 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
   return (
     <Show when={rows().length} fallback={<WidgetEmpty text={filterActive(props.filter) ? "Nothing matches these filters" : "No open tasks"} />}>
       <div class="simple-tasks" classList={{ grouped: props.grouped }}>
-        <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={label(r.day)} />}</For>}>
+        <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={dateCell(r.day)} />}</For>}>
           <For each={groups()}>{(g) => (
             <section>
               <WidgetHeading>{g.name}</WidgetHeading>
-              <For each={g.rows}>{(r) => <Row row={r} when={g.name === "Overdue" ? label(r.day) : time(r.task)} />}</For>
+              <For each={g.rows}>{(r) => <Row row={r} when={g.name === "Overdue" ? dateCell(r.day) : time(r.task)} />}</For>
             </section>
           )}</For>
         </Show>
