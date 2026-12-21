@@ -345,7 +345,14 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
     .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
   }
 }
-.composer > .reading-chips { padding: 8px 4px 0; }
+/* One line at a fixed height whether or not it holds chips, so typing
+   moves nothing; it scrolls sideways when it runs out of room. The side and
+   bottom padding keep the chips' focus outline inside the scroller. */
+.composer > .composer-chips { display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: calc(26px + 12px); padding: 8px 4px 4px; overflow-x: auto; scrollbar-width: none; }
+.composer-chips > * { flex: none; }
+.composer-chips > .reading-chips { flex-wrap: nowrap; }
+@media (pointer: coarse) { .composer > .composer-chips { min-height: calc(44px + 12px); } }
+[data-tile-short] .today-timeline > .today-tray:not(:focus-within) .composer-chips { display: none; }
 .tray-preview { display: flex; flex-direction: column; gap: 2px; margin: 8px 4px 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview > strong { color: var(--ink); font-weight: 600; }
 /* ui/composer.tsx */

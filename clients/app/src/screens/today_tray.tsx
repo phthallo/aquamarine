@@ -408,15 +408,20 @@ export function DayTray(props: {
         </Show>
         <Composer placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
           ref={(el) => (input = el)} onSend={(text) => answering()?.send(text) ?? run(text)} onChange={change} onTab={cycle}
-          below={<Show when={read()}>{(r) => (<>
-            <ReadingChips readings={r().list} value={reading()} onChange={setPicked} onRun={() => input.form?.requestSubmit()} />
+          below={<Show when={!answering()}>
+            {/* Kept while the box is empty, so the chips appearing move nothing. */}
+            <div class="composer-chips">
+              <Show when={read()}>{(r) => (
+                <ReadingChips readings={r().list} value={reading()} onChange={setPicked} onRun={() => input.form?.requestSubmit()} />
+              )}</Show>
+              <Show when={lengthless()}>{(title) => (
+                <TrayLength store={props.store} title={title()} value={useLength()} onPick={(m) => { setUseLength(m); input.focus(); }} />
+              )}</Show>
+            </div>
             <Show when={shown()?.preview}>{(p) => (
               <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show></p>
             )}</Show>
-            <Show when={lengthless()}>{(title) => (
-              <TrayLength store={props.store} title={title()} value={useLength()} onPick={(m) => { setUseLength(m); input.focus(); }} />
-            )}</Show>
-          </>)}</Show>}
+          </Show>}
           onEscape={landed() ? () => setLanded(null) : asking() || answerShown() ? () => { setAskMode(false); setAnswerShown(false); } : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
           context={answering() && (<>
             <p>{answering()!.question}</p>

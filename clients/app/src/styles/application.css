@@ -614,7 +614,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   button.chip:hover { color: var(--ink); }
   button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--key)); }
 }
-.chip[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.chip:is([aria-pressed="true"], [aria-checked="true"]) { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip:has(> .chip-remove) { gap: 2px; padding-right: 4px; }
 .chip-remove { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); } }
