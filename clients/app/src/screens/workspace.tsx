@@ -27,6 +27,7 @@ import { Button } from "~/ui/button";
 import { recordError } from "../diagnostics";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { ownMenu, paneTabMenu } from "../menu_target";
+import { nextTask } from "../next_task";
 import { SEPARATOR, type MenuEntry } from "../actions/action";
 
 // Loaded with the extensions, which start after the first screen is drawn.
@@ -512,8 +513,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const more = fold.querySelector<HTMLElement>(".leaf-more")!;
       if (!fold.classList.contains("open") && getComputedStyle(more).display !== "none") more.click();
       if (button.getAttribute("aria-haspopup")) {
-        // The menu trigger opens on a pointer press, not a click.
-        setTimeout(() => button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })));
+        // The menu trigger opens on a pointer press, not a click. It waits for
+        // the click that picked this item, which would close the new menu.
+        nextTask(() => button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })));
       } else button.click();
     };
     const tools: MenuEntry[] = [...fold.querySelectorAll<HTMLElement>(".leaf-tools button[aria-label]")]
