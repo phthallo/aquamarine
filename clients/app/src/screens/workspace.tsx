@@ -13,7 +13,7 @@ import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
 import { normalizeLayout, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
-import { draggable, dropTarget, markAt, type Payload } from "../dnd";
+import { draggable, dragging, dropTarget, markAt, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
 import { keptView } from "../extensions/kept_views";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
@@ -47,6 +47,18 @@ const SAVE_DELAY = 400;
 const CLOSED_KEPT = 10;
 
 type Zone = Side | "center";
+
+// A drag that started inside a pane's body (a task from its list) splits
+// the pane only when it ends this close to an edge, so one put back
+// inside the list opens nothing. The keyboard's spots sit at 10%.
+const EDGE_BAND = 48;
+const EDGE_SHARE = 0.12;
+const fromInside = (body: Element) => { const source = dragging()?.source; return !!source && body.contains(source); };
+function nearEdge(rect: DOMRect, e: MouseEvent, side: Side) {
+  const across = side === "left" || side === "right" ? rect.width : rect.height;
+  const gap = side === "left" ? e.clientX - rect.left : side === "right" ? rect.right - e.clientX : side === "top" ? e.clientY - rect.top : rect.bottom - e.clientY;
+  return gap <= Math.max(EDGE_BAND, across * EDGE_SHARE);
+}
 
 // The edge of `rect` nearest to (x, y), relative to its size: the side a
 // drop on a pane's body splits it on.
@@ -618,7 +630,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       over: (p, e) => {
         const rect = body.getBoundingClientRect();
         zone = zoneAt(rect, e.clientX, e.clientY);
-        if (!accepts(node, zone, p)) { zone = null; overlay.hidden = true; return; }
+        if (!accepts(node, zone, p) || (fromInside(body) && !nearEdge(rect, e, zone))) { zone = null; overlay.hidden = true; return; }
         overlay.hidden = false;
         overlay.className = `drop-overlay ${zone}${Math.min(rect.width, rect.height) < SMALL ? " line" : ""}`;
       },

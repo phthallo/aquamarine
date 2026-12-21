@@ -63,3 +63,27 @@ describe("a note dropped from the sidebar into a pane", () => {
     store.stop();
   }, 20000);
 });
+
+describe("a task dragged out of the list in a pane", () => {
+  it("opens no pane when it is put back inside the list, and one beside it at the pane's edge", async () => {
+    location.hash = "#/tasks/list";
+    const { server, store, container } = await app();
+    const row = await find<HTMLElement>(container, '.vcard[data-id="t1"]');
+    const body = container.querySelector<HTMLElement>(".main-leaf .leaf-body")!;
+    body.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800, right: 1000, bottom: 800, x: 0, y: 0, toJSON() {} });
+    const pointer = (type: string, x: number, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+    const dragTo = (x: number) => {
+      row.dispatchEvent(pointer("pointerdown", 10, 10));
+      window.dispatchEvent(pointer("pointermove", 30, 30));
+      body.dispatchEvent(pointer("pointermove", x, 400));
+      window.dispatchEvent(pointer("pointerup", x, 400));
+    };
+    dragTo(800);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(container.querySelectorAll(".leaf-body")).toHaveLength(1);
+    expect(server.state.tasks[0]).toMatchObject({ status: "inbox", position: 1 });
+    dragTo(990);
+    await find(container, "section.leaf[data-kind=task] .widget-body");
+    store.stop();
+  }, 20000);
+});
