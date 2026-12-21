@@ -87,8 +87,8 @@ export interface Workspace {
   reopenTab(): boolean;
   splitRight(): Promise<void>;
   newTab(): void;
-  // The widgets the tab strip's picker offers, and adding one as a pane on
-  // the right, shown at once on a narrow screen.
+  // The widgets the tab strip's picker offers, and adding one as a pane
+  // beside the largest pane, shown at once on a narrow screen.
   widgetKinds(): { kind: string; name: string }[];
   addWidget(kind: string): Promise<void>;
   // Brings forward an open widget of `kind`, or adds one as addWidget does.
@@ -342,6 +342,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     await place(p, target);
   }
   async function place(p: Payload, target: Target) {
+    if (p.type === "kind") setTrayOpen(false);
     if (p.type === "widget") {
       moveWidget(layout, p.leaf, p.index, target);
     } else {
@@ -365,6 +366,17 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       if (tab >= 0) onTabChange();
     }
     changed({ structure: true });
+  }
+  // Where a widget added with a click goes: beside `from`, the pane it was
+  // picked in, or else the largest pane, on its longer side. The room comes
+  // out of that pane alone, not out of every pane in the row.
+  function beside(from?: LayoutNode): Target {
+    const all = leaves(layout);
+    const { rects } = geometry();
+    const area = (n: LayoutNode) => { const r = rects.get(n); return r ? r.w[0] * r.h[0] : 0; };
+    const node = all.find((n) => n === from) ?? all.reduce((a, b) => (area(b) > area(a) ? b : a));
+    const box = paneEls.get(node)?.getBoundingClientRect();
+    return { node, side: box && box.height > box.width ? "bottom" : "right" };
   }
   // The main view's tab that a dropped screen is open in, which it leaves.
   function tabOpenAs(p: Payload, widget: Widget) {
@@ -575,8 +587,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               <ExtensionMenu extensionId={extensionOf(def.kind)} go={(path) => { setTrayOpen(false); nav.go(path); }}>
                 <button
                   class="widget-tile"
-                  title="Drag anywhere, or click to add on the right"
-                  onClick={() => place({ type: "kind", kind: def.kind }, { node: layout.root, side: "right" })}
+                  title="Drag anywhere, or click to add beside this view"
+                  onClick={() => place({ type: "kind", kind: def.kind }, beside(props.node))}
                   {...draggable({ type: "kind", kind: def.kind }, def.name)}
                 ><WidgetIcon def={def} /><span class="label">{def.name}</span></button>
               </ExtensionMenu>
@@ -987,9 +999,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     newTab: () => tools.openTab(store.pref("start_page") || "today"),
     widgetKinds: () => [...WIDGETS, ...extensionDefs()].map((def) => ({ kind: def.kind, name: def.name })),
     async addWidget(kind) {
-      const before = leaves(layout).length;
-      await place({ type: "kind", kind }, { node: layout.root, side: "right" });
-      if (leaves(layout).length > before) setPane(leaves(layout).length - 1);
+      const before = new Set(leaves(layout));
+      await place({ type: "kind", kind }, beside());
+      const added = leaves(layout).findIndex((n) => !before.has(n));
+      if (added >= 0) setPane(added);
     },
     async openWidget(kind) {
       const all = leaves(layout);

@@ -503,6 +503,25 @@ describe("workspace", () => {
     [...ws.el.querySelectorAll(".tray .widget-tile")].find((c) => c.textContent === "Recent notes").click();
     await wait(10);
     expect(kinds(ws)).toEqual(["main", "recent"]);
+    expect(ws.el.querySelector(".tray").hidden).toBe(true);
+  });
+
+  it("takes a widget added from the tray out of the view it was picked in, leaving the other panes their size", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.3, 0.7] } });
+    ws.setRoute("today");
+    ws.el.querySelector('[aria-label="Widgets"]').click();
+    [...ws.el.querySelectorAll(".tray .widget-tile")].find((c) => c.textContent === "Recent notes").click();
+    await wait(10);
+    expect(kinds(ws)).toEqual(["tags", "main", "recent"]);
+    expect(ws.layout.root.sizes).toEqual([0.3, 0.35, 0.35]);
+  });
+
+  it("adds a widget from the app's menu beside the largest pane", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "tags" })], sizes: [0.3, 0.7] } });
+    ws.setRoute("today");
+    await ws.addWidget("recent");
+    expect(kinds(ws)).toEqual(["main", "tags", "recent"]);
+    expect(ws.layout.root.sizes).toEqual([0.3, 0.35, 0.35]);
   });
 
   it("moves between the tray's widgets with the arrow keys", async () => {
