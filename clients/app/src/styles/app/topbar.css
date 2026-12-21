@@ -35,12 +35,14 @@
 .split-btn > .split-more { width: 1.75rem; padding-inline: 0; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: inset 1px 0 0 color-mix(in srgb, var(--primary-foreground) 35%, transparent); }
 .split-icon-btn { display: inline-flex; flex: none; align-items: center; }
 .split-icon-btn > .split-icon-more { min-width: 24px; padding-inline: 0; }
-/* Labelled: the text button and its chevron fill the row as one control. */
-.split-icon-btn.labelled { flex: 1 1 auto; min-width: 0; }
+/* Labelled: the text button fills the row and the chevron sits beside it.
+   Each half is its own hover target, with the same rounded corners for its
+   hover tint and its focus ring. */
+.split-icon-btn.labelled { flex: 1 1 auto; min-width: 0; gap: 2px; }
 .split-icon-text { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 6px; padding-inline: 8px; font: inherit; font-size: var(--text-sm); }
 .split-icon-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.split-icon-btn.labelled > .split-icon-text { border-start-end-radius: 0; border-end-end-radius: 0; }
-.split-icon-btn.labelled > .split-icon-more { border-start-start-radius: 0; border-end-start-radius: 0; }
+.split-icon-btn.labelled > :is(.split-icon-text, .split-icon-more) { border-radius: var(--radius); }
+.split-icon-btn.labelled > .split-icon-more { flex: none; width: 28px; min-width: 28px; height: 28px; }
 .segment.icon-segment button { display: inline-flex; align-items: center; padding: 4px 8px; }
 .doc .toolbar .page-actions { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
 /* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML
