@@ -54,7 +54,7 @@ export interface Preset { id: string; name: string; base: "light" | "dark" | "sy
 // `[data-theme="dark"]`, with the orange accent presets keep), so a preset's
 // swatch shows its theme and not the one in use.
 export const DEFAULT_COLORS: Record<Scheme, Tokens> = {
-  light: { bg: "#f7f7f5", surface: "#eeeeeb", "surface-2": "#e2e2de", line: "#d9d9d5", ink: "#1c1d20", "ink-2": "#4a4d53", accent: "#c4520f", "accent-ink": "#ffffff", case: "#33353a" },
+  light: { bg: "#f7f7f5", surface: "#eeeeeb", "surface-2": "#e2e2de", line: "#d9d9d5", ink: "#1c1d20", "ink-2": "#4a4d53", accent: "#c4520f", "accent-ink": "#ffffff" },
   dark: { bg: "#1c1e21", surface: "#24262a", "surface-2": "#2e3035", line: "#34373c", ink: "#ececea", "ink-2": "#c1c3c8", accent: "#c4520f", "accent-ink": "#ffffff", case: "#0e0e10" }
 };
 // A preset's swatch shows its case, module and key colours.
@@ -101,7 +101,7 @@ export const PRESETS: Preset[] = [
   { id: "clay", name: "Clay", family: "Clay", variant: "Light", base: "light", tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#b4573a", "accent-ink": "#ffffff", radius: "8px" } },
   { id: "clay-dark", name: "Clay Dark", family: "Clay", variant: "Dark", base: "dark", tokens: { bg: "#262624", surface: "#30302e", "surface-2": "#1f1e1d", line: "#3e3e38", ink: "#faf9f5", "ink-2": "#c2c0b6", accent: "#d97757", "accent-ink": "#1f1e1d", radius: "8px" } },
   { id: "tui", name: "TUI", base: "dark", css: TUI_CSS, tokens: { bg: "#0c0c0c", surface: "#161616", "surface-2": "#0c0c0c", line: "#3a3a3a", ink: "#d0d0d0", "ink-2": "#8a8a8a", accent: "#5fd75f", "accent-ink": "#0c0c0c", radius: "0px" } },
-  { id: "retro", name: "Retro", base: "light", css: RETRO_CSS, tokens: { bg: "#ffffff", surface: "#d4d0c8", "surface-2": "#c0c0c0", line: "#808080", ink: "#000000", "ink-2": "#404040", accent: "#000080", "accent-ink": "#ffffff", radius: "0px" } }
+  { id: "retro", name: "Retro", base: "light", css: RETRO_CSS, tokens: { case: "#c0c0c0", bg: "#ffffff", surface: "#d4d0c8", "surface-2": "#c0c0c0", line: "#808080", ink: "#000000", "ink-2": "#404040", accent: "#000080", "accent-ink": "#ffffff", radius: "0px" } }
 ];
 
 // The CSS of the preset a `theme_style` preference names, if it has any.
@@ -218,16 +218,16 @@ const STATUS = {
 // case stays only while the ground and text are its own.
 export function schemeBase(tokens: Tokens, scheme: Scheme): Tokens {
   const { case: frame, ...base } = DEFAULT_COLORS[scheme];
-  const ownCase = !("bg" in tokens) && !("ink" in tokens) ? { case: frame } : {};
+  const ownCase = frame && !("bg" in tokens) && !("ink" in tokens) ? { case: frame } : {};
   return { ...base, ...ownCase, ...tokens };
 }
 
 // The Keys tokens for a scheme's colours, all hex. Light: modules are the
-// background and the case is the text colour deepened until the background
-// reads at 8:1 on it. Dark: the case is the background with 55% black, and a
-// module too close to it is lifted toward the text until they are 1.15:1
-// apart. Text, edges and focus are then raised to WCAG AA on every ground
-// they sit on.
+// background and the case is the raised surface with 12% black, the frame
+// light themes had before Keys. Dark: the case is the background with 55%
+// black, and a module too close to it is lifted toward the text until they
+// are 1.15:1 apart. Text, edges and focus are then raised to WCAG AA on
+// every ground they sit on.
 // The theme picker derives every preset's tokens on each render, so results
 // are kept per input. Custom colours add a new input on every picker move,
 // so the cache starts over past a cap.
@@ -247,10 +247,14 @@ function deriveKeys(t: Tokens, scheme: Scheme): Tokens {
   const ink = t.ink;
   let module = t.bg;
   let frame: string;
+  // Light tooltips and toasts stay dark: the text colour deepened until the
+  // background reads at 8:1 on it.
+  let tip = ink;
   if (!dark) {
     const deep = mixHex(ink, t.bg, 0.86);
-    frame = t.case || deep;
-    for (let k = 1; !t.case && contrast(t.bg, frame) < 8 && k < 40; k++) frame = mixHex(deep, "#000000", 1 - 0.03 * k);
+    tip = deep;
+    for (let k = 1; contrast(t.bg, tip) < 8 && k < 40; k++) tip = mixHex(deep, "#000000", 1 - 0.03 * k);
+    frame = t.case || mixHex(t["surface-2"], "#000000", 0.88);
   } else {
     frame = t.case || mixHex(t.bg, "#000000", 0.55);
     for (let k = 1; contrast(module, frame) < 1.15 && k < 40; k++) module = mixHex(ink, t.bg, 0.01 * k);
@@ -266,8 +270,12 @@ function deriveKeys(t: Tokens, scheme: Scheme): Tokens {
   // Chips are keys with secondary text and quiet counts on them.
   const ink2 = readable(t["ink-2"], ink, [...grounds, key, pressed], 4.5);
   const ink3 = readable(mixHex(ink2, module, 0.9), ink2, [...grounds, key, pressed], 4.5);
-  const caseInk = dark ? ink : readable(t.bg, "#ffffff", [frame], 7);
-  const caseFill = mixHex(caseInk, frame, 0.15);
+  // A light case takes dark text; a preset's dark case (Aubergine) keeps light text.
+  const lightCase = contrast(frame, "#000000") > contrast(frame, "#ffffff");
+  const caseInk = dark ? ink : lightCase ? readable(ink, "#000000", [frame], 7) : readable(t.bg, "#ffffff", [frame], 7);
+  // On a light case the current icon and the hover wash are lighter than the
+  // case, so quiet text keeps its step below the case text.
+  const caseFill = lightCase ? mixHex("#ffffff", frame, 0.35) : mixHex(caseInk, frame, 0.15);
   const accent = t.accent;
   const accentText = readable(accent, ink, grounds, 4.5);
   const stock = dark ? STATUS.dark : STATUS.light;
@@ -283,13 +291,13 @@ function deriveKeys(t: Tokens, scheme: Scheme): Tokens {
     case: frame, "case-ink": caseInk, "case-fill": caseFill,
     "case-ink-3": readable(mixHex(caseInk, frame, 0.68), caseInk, [frame, caseFill], 4.5),
     "case-line": readable(mixHex(caseInk, frame, 0.42), caseInk, [frame], 3),
-    "case-key": mixHex(caseInk, frame, 0.16), "case-ledge": mixHex(frame, "#000000", 0.5),
+    "case-key": mixHex(caseInk, frame, 0.16), "case-ledge": lightCase ? mixHex(caseInk, frame, 0.32) : mixHex(frame, "#000000", 0.5),
     "case-accent": readable(accent, caseInk, [frame], 3),
     "case-danger": readable(status.danger, caseInk, [frame], 4.5), "case-warn": readable(status.warn, caseInk, [frame], 4.5),
     key, ledge: dark ? mixHex(key, "#000000", 0.62) : mixHex(ink, lighter(module, surface), 0.2),
     "key-pressed": pressed, "key-pressed-ink": ink, "now-bg": nowBg,
     field: dark ? surface : lighter("#ffffff", module),
-    "tip-bg": dark ? ink : frame, "tip-ink": dark ? module : caseInk
+    "tip-bg": dark ? ink : lightCase ? tip : frame, "tip-ink": dark ? module : lightCase ? readable(t.bg, "#ffffff", [tip], 7) : caseInk
   };
 }
 

@@ -25,16 +25,16 @@
   --ink: #1c1d20;
   --ink-2: #4a4d53;
   --ink-3: #5d6067;
-  --case: #33353a;
-  --case-ink: #f1f1ee;
-  --case-ink-3: #bec1c6;
-  --case-line: #7d8087;
-  --case-fill: #4a4d53;
-  --case-key: #515357;
-  --case-ledge: #1a1b1d;
-  --case-accent: #c96225;
-  --case-danger: #d38a8d;
-  --case-warn: #b59964;
+  --case: #c7c7c3;
+  --case-ink: #1c1d20;
+  --case-ink-3: #535354;
+  --case-line: #6d6e6e;
+  --case-fill: #dbdbd8;
+  --case-key: #acaca9;
+  --case-ledge: #90918f;
+  --case-accent: #b74e10;
+  --case-danger: #9f222a;
+  --case-warn: #704b08;
   /* A key is a cap with a ledge one tone darker along its bottom. */
   --key: #e6e6e2;
   --ledge: #cbccc7;

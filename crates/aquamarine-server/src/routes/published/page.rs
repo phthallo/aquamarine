@@ -593,8 +593,8 @@ const STATUS: [[(&str, &str, &str); 3]; 2] = [
 ];
 
 /// `DEFAULT_COLORS` in theme.ts: the Default light and dark colours.
-const DEFAULT_COLORS: [[(&str, &str); 9]; 2] = [
-    [
+const DEFAULT_COLORS: [&[(&str, &str)]; 2] = [
+    &[
         ("bg", "#f7f7f5"),
         ("surface", "#eeeeeb"),
         ("surface-2", "#e2e2de"),
@@ -603,9 +603,8 @@ const DEFAULT_COLORS: [[(&str, &str); 9]; 2] = [
         ("ink-2", "#4a4d53"),
         ("accent", "#c4520f"),
         ("accent-ink", "#ffffff"),
-        ("case", "#33353a"),
     ],
-    [
+    &[
         ("bg", "#1c1e21"),
         ("surface", "#24262a"),
         ("surface-2", "#2e3035"),
@@ -656,14 +655,23 @@ fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, Stri
         }
         frame
     } else {
+        t.get("case")
+            .cloned()
+            .unwrap_or_else(|| mix(g("surface-2"), "#000000", 0.88))
+    };
+    // Light tooltips and toasts stay dark: the text colour deepened until the
+    // background reads at 8:1 on it.
+    let tip = if dark {
+        ink.to_string()
+    } else {
         let deep = mix(ink, g("bg"), 0.86);
-        let mut frame = t.get("case").cloned().unwrap_or_else(|| deep.clone());
+        let mut tip = deep.clone();
         let mut k = 1;
-        while !t.contains_key("case") && contrast(g("bg"), &frame) < 8.0 && k < 40 {
-            frame = mix(&deep, "#000000", 1.0 - 0.03 * f64::from(k));
+        while contrast(g("bg"), &tip) < 8.0 && k < 40 {
+            tip = mix(&deep, "#000000", 1.0 - 0.03 * f64::from(k));
             k += 1;
         }
-        frame
+        tip
     };
     let m = module.as_str();
     let surface = if dark {
@@ -682,14 +690,6 @@ fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, Stri
         lighter(&mix("#ffffff", m, 0.7), m).to_string()
     };
     let grounds = [m, surface.as_str(), surface2.as_str(), now_bg.as_str()];
-    let ink2 = readable(g("ink-2"), ink, &grounds, 4.5);
-    let ink3 = readable(&mix(&ink2, m, 0.9), &ink2, &grounds, 4.5);
-    let case_ink = if dark {
-        ink.to_string()
-    } else {
-        readable(g("bg"), "#ffffff", &[&frame], 7.0)
-    };
-    let case_fill = mix(&case_ink, &frame, 0.15);
     let key = if dark {
         mix(ink, m, 0.15)
     } else {
@@ -699,6 +699,30 @@ fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, Stri
         mix(ink, m, 0.16)
     } else {
         surface2.clone()
+    };
+    // Chips are keys with secondary text and quiet counts on them.
+    let chip_grounds = [
+        m,
+        surface.as_str(),
+        surface2.as_str(),
+        now_bg.as_str(),
+        key.as_str(),
+        pressed.as_str(),
+    ];
+    let ink2 = readable(g("ink-2"), ink, &chip_grounds, 4.5);
+    let ink3 = readable(&mix(&ink2, m, 0.9), &ink2, &chip_grounds, 4.5);
+    let light_case = contrast(&frame, "#000000") > contrast(&frame, "#ffffff");
+    let case_ink = if dark {
+        ink.to_string()
+    } else if light_case {
+        readable(ink, "#000000", &[&frame], 7.0)
+    } else {
+        readable(g("bg"), "#ffffff", &[&frame], 7.0)
+    };
+    let case_fill = if light_case {
+        mix("#ffffff", &frame, 0.35)
+    } else {
+        mix(&case_ink, &frame, 0.15)
     };
     let accent = g("accent");
     let accent_text = readable(accent, ink, &grounds, 4.5);
@@ -765,7 +789,14 @@ fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, Stri
             readable(&mix(&case_ink, &frame, 0.42), &case_ink, &[&frame], 3.0),
         ),
         ("case-key", mix(&case_ink, &frame, 0.16)),
-        ("case-ledge", mix(&frame, "#000000", 0.5)),
+        (
+            "case-ledge",
+            if light_case {
+                mix(&case_ink, &frame, 0.32)
+            } else {
+                mix(&frame, "#000000", 0.5)
+            },
+        ),
         ("case-accent", readable(accent, &case_ink, &[&frame], 3.0)),
         ("case-danger", readable(&danger, &case_ink, &[&frame], 4.5)),
         ("case-warn", readable(&warn, &case_ink, &[&frame], 4.5)),
@@ -789,8 +820,24 @@ fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, Stri
                 lighter("#ffffff", m).to_string()
             },
         ),
-        ("tip-bg", if dark { ink.to_string() } else { frame }),
-        ("tip-ink", if dark { module } else { case_ink }),
+        (
+            "tip-bg",
+            if dark || light_case {
+                tip.clone()
+            } else {
+                frame
+            },
+        ),
+        (
+            "tip-ink",
+            if dark {
+                module
+            } else if light_case {
+                readable(g("bg"), "#ffffff", &[&tip], 7.0)
+            } else {
+                case_ink
+            },
+        ),
     ]
 }
 
@@ -1044,17 +1091,17 @@ mod tests {
             (
                 json!({ "bg": "#eff1f5", "surface": "#e6e9ef", "surface-2": "#dce0e8", "line": "#ccd0da", "ink": "#4c4f69", "ink-2": "#5f627a", "accent": "#8839ef", "accent-ink": "#eff1f5" }),
                 false,
-                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --ink-3: #5f627a; --accent-text: #7d3dd7; --link: #7d3dd7; --accent-ledge: #4f218b; --line-strong: #7a7e92; --focus: #2c426d; --focus-module: #2c426d; --danger: #b4232c; --ok: #1b6e45; --warn: #885a04; --danger-ledge: #68141a; --case: #454758; --case-ink: #eff1f5; --case-fill: #5f6170; --case-ink-3: #dcdee3; --case-line: #92949f; --case-key: #606271; --case-ledge: #23242c; --case-accent: #af7ff1; --case-danger: #dbabb1; --case-warn: #c6b595; --key: #e1e3e9; --ledge: #ced1d9; --key-pressed: #dce0e8; --key-pressed-ink: #4c4f69; --now-bg: #fafbfc; --field: #ffffff; --tip-bg: #454758; --tip-ink: #eff1f5; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);",
+                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --ink-3: #5f627a; --accent-text: #7d3dd7; --link: #7d3dd7; --accent-ledge: #4f218b; --line-strong: #7a7e92; --focus: #2c426d; --focus-module: #2c426d; --danger: #b4232c; --ok: #1b6e45; --warn: #885a04; --danger-ledge: #68141a; --case: #c2c5cc; --case-ink: #323445; --case-fill: #d7d9de; --case-ink-3: #4f5161; --case-line: #696b78; --case-key: #abaeb6; --case-ledge: #9497a1; --case-accent: #8839ef; --case-danger: #9a2631; --case-warn: #694c1b; --key: #e1e3e9; --ledge: #ced1d9; --key-pressed: #dce0e8; --key-pressed-ink: #4c4f69; --now-bg: #fafbfc; --field: #ffffff; --tip-bg: #454758; --tip-ink: #eff1f5; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);",
             ),
             (
                 json!({ "bg": "#ffffff", "surface": "#f6f8fa", "surface-2": "#eff2f5", "line": "#d1d9e0", "ink": "#1f2328", "ink-2": "#59636e", "accent": "#1f883d", "accent-ink": "#ffffff", "radius": "6px" }),
                 false,
-                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --ink-3: #666f7a; --accent-text: #1f7e3b; --link: #1f7e3b; --accent-ledge: #124f23; --line-strong: #666c72; --focus: #1e3559; --focus-module: #1e3559; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --danger-ledge: #68141a; --case: #3e4246; --case-ink: #ffffff; --case-fill: #5b5e62; --case-ink-3: #d6d7d8; --case-line: #8f9194; --case-key: #5d6064; --case-ledge: #1f2123; --case-accent: #479d60; --case-danger: #de9ea2; --case-warn: #c5ad80; --key: #ececed; --ledge: #d2d3d4; --key-pressed: #eff2f5; --key-pressed-ink: #1f2328; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3e4246; --tip-ink: #ffffff; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(6px - 2px), 0px); --radius-key: calc(6px + 2px); --radius-lg: calc(6px + 6px);",
+                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --ink-3: #636c77; --accent-text: #1f7e3b; --link: #1f7e3b; --accent-ledge: #124f23; --line-strong: #666c72; --focus: #1e3559; --focus-module: #1e3559; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --danger-ledge: #68141a; --case: #d2d5d8; --case-ink: #1f2328; --case-fill: #e2e4e6; --case-ink-3: #585c60; --case-line: #74777c; --case-key: #b5b9bc; --case-ledge: #999ca0; --case-accent: #1f883d; --case-danger: #b1232c; --case-warn: #7d5305; --key: #ececed; --ledge: #d2d3d4; --key-pressed: #eff2f5; --key-pressed-ink: #1f2328; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3e4246; --tip-ink: #ffffff; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(6px - 2px), 0px); --radius-key: calc(6px + 2px); --radius-lg: calc(6px + 6px);",
             ),
             (
                 json!({ "bg": "#0f1420", "surface": "#171d2c", "surface-2": "#1f2638", "line": "#2a3348", "ink": "#e6ebf5", "ink-2": "#9aa6c0", "accent": "#7aa2ff", "accent-ink": "#0f1420", "radius": "8px" }),
                 true,
-                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --bg: #181d29; --surface: #232834; --surface-2: #2d323d; --ink-3: #8f9ab3; --accent-text: #7aa2ff; --link: #7aa2ff; --accent-ledge: #475e94; --line-strong: #9ba1b0; --focus: #7aa2ff; --focus-module: #7aa2ff; --danger: #f08a90; --ok: #7ccf9c; --warn: #e8b85a; --danger-ledge: #8b5054; --case: #080b12; --case-ink: #e6ebf5; --case-fill: #292d34; --case-ink-3: #9fa3ac; --case-line: #656971; --case-key: #2c2f36; --case-ledge: #040609; --case-accent: #7aa2ff; --case-danger: #f08a90; --case-warn: #e8b85a; --key: #373c48; --ledge: #22252d; --key-pressed: #393e4a; --key-pressed-ink: #e6ebf5; --now-bg: #262b37; --field: #232834; --tip-bg: #e6ebf5; --tip-ink: #181d29; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(8px - 2px), 0px); --radius-key: calc(8px + 2px); --radius-lg: calc(8px + 6px);",
+                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --bg: #181d29; --surface: #232834; --surface-2: #2d323d; --ink-2: #9da9c2; --ink-3: #9da9c2; --accent-text: #7aa2ff; --link: #7aa2ff; --accent-ledge: #475e94; --line-strong: #9ba1b0; --focus: #7aa2ff; --focus-module: #7aa2ff; --danger: #f08a90; --ok: #7ccf9c; --warn: #e8b85a; --danger-ledge: #8b5054; --case: #080b12; --case-ink: #e6ebf5; --case-fill: #292d34; --case-ink-3: #9fa3ac; --case-line: #656971; --case-key: #2c2f36; --case-ledge: #040609; --case-accent: #7aa2ff; --case-danger: #f08a90; --case-warn: #e8b85a; --key: #373c48; --ledge: #22252d; --key-pressed: #393e4a; --key-pressed-ink: #e6ebf5; --now-bg: #262b37; --field: #232834; --tip-bg: #e6ebf5; --tip-ink: #181d29; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(8px - 2px), 0px); --radius-key: calc(8px + 2px); --radius-lg: calc(8px + 6px);",
             ),
             (
                 json!({ "bg": "#ffffff", "ink": "#1d1c1d", "radius": "0px", "case": "#3f0e40" }),
