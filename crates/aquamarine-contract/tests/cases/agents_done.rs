@@ -332,8 +332,10 @@ fn ai_off(env: &Env) -> Outcome {
         {
             return Err(format!("the moved task was not flagged: {}", stuck.body));
         }
+        // Close-out never changes a due date; an untimed task stays and is
+        // named as slipped.
         ws.get(&format!("/tasks/{unfinished}"))?
-            .same("/due_on", json!(day(1)))?;
+            .same("/due_on", json!(day(0)))?;
         let diffs: i64 = env.scalar(
             sqlx::query_scalar(
                 "SELECT count(*) FROM pages WHERE account_id = $1 AND body LIKE '%Saturday%' \
