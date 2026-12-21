@@ -121,12 +121,15 @@ describe("reordering", () => {
   });
   // A mouse drag: pressed on the card, moved past the threshold, then over
   // `to`, where jsdom's missing hit test makes the move's target the one under the pointer.
-  const drag = (from: HTMLElement, to: HTMLElement, y: number) => {
-    const pointer = (type: string, clientY: number, clientX = 50) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+  // The browser then clicks the element holding both ends, `to` here.
+  const pointer = (type: string, clientY: number, clientX = 50) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+  const drag = (from: HTMLElement, to: HTMLElement, y: number, escape = false) => {
     from.dispatchEvent(pointer("pointerdown", 0, 0));
     window.dispatchEvent(pointer("pointermove", 0));
     to.dispatchEvent(pointer("pointermove", y));
+    if (escape) window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     window.dispatchEvent(pointer("pointerup", y));
+    to.click();
   };
   const column = [
     task({ id: "x", title: "X", position: 0 }), task({ id: "y", title: "Y", position: 1 }), task({ id: "z", title: "Z", position: 2 }),
@@ -145,6 +148,27 @@ describe("reordering", () => {
     drag(card(node, "x"), backlog, 40);
     expect(orders).toEqual([["z", "x", "y"], ["x", "y", "n", "z"]]);
     expect(moves).toEqual([["n", { board_column: 0 }]]);
+  });
+
+  // The column's empty space, which that click lands on, adds a task.
+  it("opens nothing with the click that ends a drag, moved or put back with Escape", () => {
+    const moves: [string, Partial<Task>][] = [];
+    const added: Partial<Task>[] = [];
+    const opened: string[] = [];
+    const node = renderTaskView("kanban", column, { today, onMove: (t, p) => moves.push([t.id, p]), onReorder: () => {}, onAdd: (p) => added.push(p), onOpen: (t) => opened.push(t.id) });
+    layOut(node);
+    const cards = (i: number) => node.querySelectorAll<HTMLElement>(".vcol .vcards")[i];
+    drag(card(node, "n"), cards(0), 400);
+    expect(moves).toEqual([["n", { board_column: 0 }]]);
+    drag(card(node, "x"), cards(1), 400, true);
+    expect(moves).toHaveLength(1);
+    expect(added).toEqual([]);
+    expect(opened).toEqual([]);
+    // Once the drag's click has passed, a click opens the card again.
+    q(card(node, "x"), ".vtitle").click();
+    cards(1).click();
+    expect(opened).toEqual(["x"]);
+    expect(added).toHaveLength(1);
   });
 
   it("reorders a List group by drag and takes no cards from other groups", () => {
