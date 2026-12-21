@@ -215,9 +215,10 @@
 /* Calendar: the month; beside it the coming items in a medium tile, and the
    items in each day in a full one. */
 .cal-widget { display: flex; gap: 16px; }
-.cal-widget .cal-month { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* The weeks share the tile's height, so a tall tile has no band under the month. */
-.cal-widget .cal-grid { flex: 1 0 0; min-height: 0; grid-template-rows: auto; grid-auto-rows: minmax(min-content, 1fr); }
+.cal-widget .cal-month { flex: 1; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
+/* The month spans the tile; a week is as tall as a day is wide, up to 40px,
+   so a tall tile does not pull the weeks apart. */
+.cal-widget .cal-grid { flex: none; grid-template-rows: auto; grid-auto-rows: minmax(min-content, min(100cqi / 7, 40px)); }
 .widget-body .cal-head .cal-title { font-weight: 600; white-space: nowrap; }
 .widget-body .cal-head .stepper { display: flex; align-items: center; gap: 2px; }
 /* Under 180 px "Today" folds to its icon, so both arrows stay in the tile. */
@@ -239,7 +240,11 @@
 [data-tile-short] > .cal-widget .cal-grid button { padding-bottom: 4px; }
 [data-tile-short] > .cal-widget .cal-grid .n { width: min(20px, 100%); }
 [data-tile-short] > .cal-widget .cal-head { margin-bottom: 2px; }
-[data-tile="medium"] > .cal-widget .cal-month { flex: 0 0 56%; }
+/* The coming items go under the month in a tall tile, beside it in a short one. */
+[data-tile="medium"]:not([data-tile-short]) > .cal-widget { flex-direction: column; }
+[data-tile="medium"]:not([data-tile-short]) > .cal-widget .cal-month { flex: none; }
+[data-tile="medium"]:not([data-tile-short]) > .cal-widget .cal-agenda { flex: none; margin-top: 0; }
+[data-tile="medium"][data-tile-short] > .cal-widget:has(> .cal-agenda) .cal-month { flex: 0 0 56%; }
 .cal-agenda { flex: 1; min-width: 0; list-style: none; margin: 34px 0 0; padding: 0; }
 .cal-agenda button { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: var(--row-widget); padding: 4px 6px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink); text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .cal-agenda button:hover { background: var(--state-hover); } }
