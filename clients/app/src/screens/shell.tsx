@@ -1,6 +1,7 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
 import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
-import { hostFor, whenHost } from "../extensions/hosts";
+import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";
+import { extensionViewsFrom } from "../ext_routes";
 import { needsWords } from "../needs_words";
 import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
@@ -199,6 +200,9 @@ const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
+  // Before the extension host is made, saved tabs and the address read the
+  // tabs kept from the last run (ext_routes.ts).
+  extensionViewsFrom((id) => viewIdsOf(s, id));
   // The sync line also counts quiet writes waiting to send.
   const outbox = useStore(s, [QUIET_CHANGE]);
   const offline = createMemo(() => store().offline);

@@ -1,4 +1,6 @@
 import type { ExtensionHost } from "./host";
+import { keptViews } from "./kept_views";
+import { extensionViewsFrom } from "../ext_routes";
 
 // Kept apart from host.ts so code that only looks a host up does not load the
 // extension UI with it.
@@ -17,8 +19,16 @@ export function whenHost(store: object, then: (host: ExtensionHost) => void) {
   else WAITING.set(store, [...(WAITING.get(store) ?? []), then]);
 }
 
-export function registerHost(store: object, host: ExtensionHost) {
+// The ids of an extension's views: the running host's, else the tabs kept
+// from the extension's last run on this device.
+export function viewIdsOf(store: Parameters<typeof keptViews>[0], extensionId: string): string[] {
+  const running = hostFor(store)?.views().filter((v) => v.extensionId === extensionId) ?? [];
+  return (running.length ? running : keptViews(store).filter((v) => v.extensionId === extensionId)).map((v) => v.id);
+}
+
+export function registerHost(store: Parameters<typeof keptViews>[0], host: ExtensionHost) {
   HOSTS.set(store, host);
+  extensionViewsFrom((extensionId) => viewIdsOf(store, extensionId));
   for (const then of WAITING.get(store) ?? []) then(host);
   WAITING.delete(store);
 }

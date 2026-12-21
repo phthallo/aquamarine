@@ -10,6 +10,7 @@ import { TextField, TextFieldInput } from "../ui/text-field";
 import { NARROW, useMedia } from "../ui/responsive";
 import { aiHost, notesSealed, type AiEndpoint } from "../suggest_setting";
 import { referenceHref } from "../references";
+import { viewRoute } from "../ext_routes";
 import {
   apply, inPeople, linkShown, parseAnswer, propose, undo, willCreate, willUpdate,
   type Applied, type Found, type PeopleApi, type PersonRecord, type Proposal, type Row
@@ -172,7 +173,7 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
 function Done(props: { state: Extract<State, { at: "done" }>; go: (route: string) => void; undo: (applied: Applied) => void }) {
   const a = () => props.state.applied;
   const person = (w: { id: string; row: Row }) => (
-    <button type="button" class="pp-person" onClick={() => props.go(`ext/people/people/${w.id}`)}>{w.row.linked && w.row.candidate ? w.row.candidate.name : w.row.name.trim()}</button>
+    <button type="button" class="pp-person" onClick={() => props.go(viewRoute("people", "people", w.id))}>{w.row.linked && w.row.candidate ? w.row.candidate.name : w.row.name.trim()}</button>
   );
   const names = (list: { id: string; row: Row }[]) => {
     const shown = list.length <= 2 ? list : list.slice(0, 2);

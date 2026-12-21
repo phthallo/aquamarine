@@ -20,6 +20,7 @@ import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
 import { currentRoute } from "../merged_routes";
+import { parseExtRoute } from "../ext_routes";
 import { observeTile, type TileSize } from "~/ui/responsive";
 import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
@@ -366,7 +367,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (head === "project" && id) return store.projects.get(id)?.name || "Project";
     if (head === "view") return id ? (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[id]?.name || "Saved view" : "Saved views";
     if (head === "ext") {
-      const view = tab.route.split("/")[2] || "";
+      const view = parseExtRoute(tab.route).viewId;
       const host = hostFor(store);
       return (host ? host.viewEntry(id, view) : keptView(store, id, view))?.name || "Extension";
     }

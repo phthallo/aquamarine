@@ -19,6 +19,7 @@ import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
 import { ExtensionProposals } from "../screens/ai_inline";
 import { tagRoute, viewRoute } from "../screens/routes";
+import { parseExtRoute } from "../ext_routes";
 import { tagName } from "../collection_keys";
 import { handwritingOn } from "../ink/setting";
 import type { MouseTool } from "../ink/surface";
@@ -65,20 +66,29 @@ export function viewNotice(t: ViewToast, run: (() => Promise<unknown>) | null, c
   return notice({ kind, text: t.text, action: { label: t.undo.label, run: () => void run() } });
 }
 
-// Builds the screen for ext/<extension>/<view>/<path>.
+// Builds the screen for an extension's view (ext_routes.ts). Which view a
+// route's second part names is read again when the extension's views become
+// known, such as once it starts on a new device.
 export function extensionViewScreen(store: Store, nav: Nav, route: string): Screen {
-  const parse = (r: string) => { const [, ext = "", view = "", ...rest] = r.split("/"); return { ext, view, path: rest.join("/") }; };
-  const first = parse(route);
-  const [path, setPath] = createSignal(first.path);
+  const [shown, setShown] = createSignal(route);
   let painted!: () => void;
   const ready = new Promise<void>((resolve) => { painted = resolve; });
-  const screen = mountScreen(() => <ExtensionView store={store} nav={nav} extensionId={first.ext} viewId={first.view} path={path()} onPainted={painted} />, "page ext-view");
+  let at = parseExtRoute(route);
+  const screen = mountScreen(() => {
+    const live = useStore(store);
+    // Equal while nothing changed, so a sync doesn't render the view again.
+    const read = createMemo(() => (live(), parseExtRoute(shown())), undefined, {
+      equals: (a, b) => a.extensionId === b.extensionId && a.viewId === b.viewId && a.path === b.path
+    });
+    createEffect(() => { at = read(); });
+    return <ExtensionView store={store} nav={nav} extensionId={read().extensionId} viewId={read().viewId} path={read().path} onPainted={painted} />;
+  }, "page ext-view");
   // Another path of the same view renders into the same frame, so the old
   // content stays until the new one replaces it.
   const show = (next: string) => {
-    const { ext, view, path: nextPath } = parse(next);
-    if (ext !== first.ext || view !== first.view) return false;
-    setPath(nextPath);
+    const { extensionId, viewId } = parseExtRoute(next);
+    if (extensionId !== at.extensionId || viewId !== at.viewId) return false;
+    setShown(next);
     return true;
   };
   return { ...screen, show, ready };

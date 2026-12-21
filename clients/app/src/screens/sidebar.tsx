@@ -15,6 +15,7 @@ import {
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { IconButton } from "~/ui/icon-button";
 import { tip } from "~/ui/tip";
+import { canonicalExtRoute, sameExtView } from "../ext_routes";
 
 export interface NavItem {
   route: string;
@@ -55,8 +56,9 @@ function saved(store: Store): Saved {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Saved : {};
 }
 
+// Saved extension routes may be in the old long form (ext/people/people).
 function list(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+  return Array.isArray(value) ? value.filter((v) => typeof v === "string").map((r) => (r.startsWith("ext/") ? canonicalExtRoute(r) : r)) : [];
 }
 
 function save(store: Store, change: Saved) {
@@ -126,7 +128,8 @@ export function SidebarNav(props: {
     move(item.route, by === 1 ? (list[j + 1] ?? null) : list[j]);
   }
 
-  const active = (route: string) => (props.route === route || props.route.startsWith(`${route}/`) ? "page" : undefined);
+  // ext/goals/time is Goals' Time view, not a path in Goals.
+  const active = (route: string) => (props.route === route || (route.startsWith("ext/") ? props.route.startsWith("ext/") && sameExtView(props.route, route) : props.route.startsWith(`${route}/`)) ? "page" : undefined);
   const isItem = (payload: Payload): payload is Extract<Payload, { type: "route" }> =>
     payload.type === "route" && props.items.some((item) => item.route === payload.route);
   const sameSection = (payload: Extract<Payload, { type: "route" }>, item: NavItem) =>

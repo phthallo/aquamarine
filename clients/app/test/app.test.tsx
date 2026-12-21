@@ -1198,14 +1198,14 @@ describe("app", () => {
     const { container } = render(() => <App store={again} />);
     await again.refresh();
     await wait();
-    const entry = () => container.querySelector('nav[aria-labelledby="side-extensions"] a[href="#/ext/people/people"]')?.textContent ?? "";
+    const entry = () => container.querySelector('nav[aria-labelledby="side-extensions"] a[href="#/ext/people"]')?.textContent ?? "";
     const title = () => container.querySelector('[role="tab"][aria-selected="true"] .label')?.textContent;
     expect([entry(), title()]).toEqual([expect.stringContaining("People"), "People"]);
 
     // They stay while the host is made and starts People.
     const missing: string[] = [];
     const watch = new MutationObserver((records) => {
-      const gone = records.some((r) => [...r.removedNodes].some((n) => n.nodeType === 1 && ((n as Element).matches('a[href="#/ext/people/people"]') || !!(n as Element).querySelector('a[href="#/ext/people/people"]'))));
+      const gone = records.some((r) => [...r.removedNodes].some((n) => n.nodeType === 1 && ((n as Element).matches('a[href="#/ext/people"]') || !!(n as Element).querySelector('a[href="#/ext/people"]'))));
       const untitled = records.some((r) => r.target.textContent === "Extension" || [...r.addedNodes].some((n) => n.textContent === "Extension"));
       if (gone || untitled || !entry().includes("People") || title() !== "People") missing.push(`${entry()} | ${title()}`);
     });
@@ -1219,24 +1219,24 @@ describe("app", () => {
     again.stop();
   });
 
-  it("puts extension tabs under their own heading and keeps each section's order apart", async () => {
+  it("puts extension tabs under their own heading and keeps each section's order apart, an order saved with the old long addresses too", async () => {
     const server = fakeServer({ preferences: { sidebar: { order: ["ext/people/people", "today", "ext/recipes/recipes", "tasks"] } } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const items = [
       { route: "today", label: "Today", icon: "•" },
       { route: "tasks", label: "Tasks", icon: "•" },
-      { route: "ext/recipes/recipes", label: "Recipes", icon: "•", extensionId: "recipes" },
-      { route: "ext/people/people", label: "People", icon: "•", extensionId: "people" }
+      { route: "ext/recipes", label: "Recipes", icon: "•", extensionId: "recipes" },
+      { route: "ext/people", label: "People", icon: "•", extensionId: "people" }
     ];
     const { container } = render(() => (
       <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} />
     ));
     const navs = [...container.querySelectorAll("nav")].map((nav) => [...nav.querySelectorAll("a:not(.nav-add)")].map((a) => a.getAttribute("href")));
-    expect(navs).toEqual([["#/today", "#/tasks"], ["#/ext/people/people", "#/ext/recipes/recipes"]]);
+    expect(navs).toEqual([["#/today", "#/tasks"], ["#/ext/people", "#/ext/recipes"]]);
     expect(container.querySelector("nav[aria-labelledby]")!.previousElementSibling!.textContent).toBe("Extensions");
 
-    const people = container.querySelector<HTMLElement>('a[href="#/ext/people/people"]')!;
+    const people = container.querySelector<HTMLElement>('a[href="#/ext/people"]')!;
     fireEvent.contextMenu(people);
     await wait();
     const item = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.trim() === text)!;

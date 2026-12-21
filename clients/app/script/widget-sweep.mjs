@@ -31,7 +31,7 @@
 // takes --eink too.
 //
 // --kinds also takes `screen:<route>` for any screen in a tile, such as
-// `screen:ext/recipes/recipes`, and an extension widget's `ext:<id>:<kind>`.
+// `screen:ext/recipes`, and an extension widget's `ext:<id>:<kind>`.
 // Extensions are installed per device, so these need a workspace where
 // they are turned on, which installs them in each new browser.
 // insets compares each extension tab's content inset with a built-in

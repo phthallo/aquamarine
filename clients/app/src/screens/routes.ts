@@ -13,9 +13,7 @@ export function tagRoute(name: string) {
   return `tag/${encodeURIComponent(name)}`;
 }
 
-export function viewRoute(extensionId: string, viewId: string, path = "") {
-  return `ext/${extensionId}/${viewId}${path ? `/${path}` : ""}`;
-}
+export { viewRoute } from "../ext_routes";
 
 // Every screen loads on first visit, keeping it out of the bundle parsed
 // at launch; main.tsx loads the start page's screen at once and the usual

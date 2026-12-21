@@ -190,7 +190,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Handwriting
 - **Reach:** Settings › AI › While writing › Handwriting (per device). Then a pen writes on a note in read mode and on a saved task's notes; the note toolbar's Pen button lets a mouse write. On the calendar, the header's Pen button lets a pen or mouse write on events and days, and a saved event's description takes ink as a task's notes do. An extension view registered with `ink: true` takes ink on its records (`data-ink-key`), from a pen or from a mouse with the view's Pen pressed.
-- **Route:** `go page/<id>` in read mode; a task opened from Lists; `go calendar`; an extension view such as `go ext/people/people`, once its view opts in.
+- **Route:** `go page/<id>` in read mode; a task opened from Lists; `go calendar`; an extension view such as `go ext/people`, once its view opts in.
 - **Behaviour:** [handwriting](behaviour/notes/handwriting.md).
 - **Proof:** `cargo test -p aquamarine-core ink::`; contract cases `ink/groups`, `ink/invalid`, `ink/scopes`, `ink/changes`, `ink/follows-its-target`, `ink/sealed`, `ink/boxes`, `ink/box-fields`, `ink/box-scopes`, `ink/calendar-sealed`; `ink.test.ts`, `ink_boxes.test.ts`.
 
@@ -207,18 +207,18 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Extension view
 - **Reach:** sidebar item added by an installed extension (People, Recipes, Subscriptions, Studio and others).
-- **Route:** `go ext/<extension>/<view>` (path after the view is optional)
-- **Proof:** `extensions.test.tsx`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`, `extensions/studio.test.ts`, `extensions/word_count.test.ts`; `node script/drive.mjs go ext/people/people screenshot /tmp/x.png`
+- **Route:** `go ext/<extension>` for the main view, `go ext/<extension>/<view>` for another (a path after either is optional)
+- **Proof:** `extensions.test.tsx`, `ext_routes.test.ts`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`, `extensions/studio.test.ts`, `extensions/word_count.test.ts`; `node script/drive.mjs go ext/people screenshot /tmp/x.png`
 
 ### Study pack: Study, Flashcards, References
 - **Reach:** sidebar items "Study", "Flashcards" and "References" once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
-- **Route:** `go ext/study/study`, `go ext/flashcards/flashcards/review`, `go ext/citations/citations/new`
+- **Route:** `go ext/study`, `go ext/flashcards/review`, `go ext/citations/new`
 - **Behaviour:** [study](behaviour/extensions/study.md), [flashcards](behaviour/extensions/flashcards.md), [references](behaviour/extensions/citations.md); options drawn in `docs/design/study-pack/`.
 - **Proof:** `extensions/study.test.ts`, `extensions/flashcards.test.ts`, `extensions/citations.test.ts`; contract case `extensions/study-pack`.
 
 ### Trackers, Organisations and places, Goals, Meetings
 - **Reach:** sidebar items "Trackers", "Orgs and places", "Goals" and "Time" once installed from Settings, Extensions; `&`/`entity:` in a note; the "Trackers", "Goals" and "Time this week" widgets; the Today check-in for a tracker set to ask; the command "Meetings: Make tasks from meeting notes" and the "Meeting notes" blueprint.
-- **Route:** `go ext/trackers/trackers`, `go ext/entities/entities`, `go ext/goals/goals`, `go ext/goals/time`; Meetings has none, it is a workflow.
+- **Route:** `go ext/trackers`, `go ext/entities`, `go ext/goals`, `go ext/goals/time`; Meetings has none, it is a workflow.
 - **Behaviour:** [trackers](behaviour/extensions/trackers.md), [organisations and places](behaviour/extensions/entities.md), [goals and time](behaviour/extensions/goals.md), [meetings](behaviour/extensions/meetings.md); the report behind Time: [time report](behaviour/focus/time-report.md); options drawn in `docs/design/trackers-goals/`.
 - **Proof:** `extensions/trackers.test.ts`, `extensions/entities.test.ts`, `extensions/goals.test.ts`; contract cases `extensions/trackers-entities-goals`, `reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`, `meetings/tasks-from-action-items`, `meetings/tasks-sealed-refused`; the unit tests in `aquamarine-core` `meetings`.
 

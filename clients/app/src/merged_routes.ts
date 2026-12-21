@@ -1,6 +1,7 @@
+import { canonicalExtRoute } from "./ext_routes";
+
 // Routes of screens that were merged into others. Saved tabs, pane widgets,
 // start pages and notification links may still hold them.
-
 const MERGED: Record<string, { route: string; filter?: Record<string, string> }> = {
   report: { route: "today" },
   notifications: { route: "today" },
@@ -36,6 +37,7 @@ export function currentRoute(path: string): { route: string; filter?: Record<str
   if (settings) return { route: settings };
   const project = /^project\/([^/]+)$/.exec(path);
   if (project) return { route: "tasks/list", filter: { project_id: project[1] } };
+  if (path.startsWith("ext/")) return { route: canonicalExtRoute(path) };
   const merged = MERGED[path];
   if (merged) return { route: merged.route, ...(merged.filter ? { filter: { ...merged.filter } } : {}) };
   return SCREENS.has(path.split(/[/?]/)[0]!) ? { route: path } : { route: "today" };
