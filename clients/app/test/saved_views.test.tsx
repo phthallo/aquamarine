@@ -39,7 +39,7 @@ describe("a saved view of tasks", () => {
     updateView(store, view.id, { kind: "board" });
     await settle();
     const columns = [...screen.el.querySelectorAll(".vcol")].map((c) => [c.querySelector("h2")!.textContent!.replace(/\d+$/, "").trim(), texts(c, ".vtitle")]);
-    expect(columns).toEqual([["Unscheduled", ["Buy milk"]], ["Planned", ["Write report"]], ["Done", []]]);
+    expect(columns).toEqual([["Unscheduled", ["Buy milk"]], ["Planned", ["Write report"]], ["Done", []], ["Won't do", []]]);
 
     updateView(store, view.id, { kind: "gallery" });
     await settle();
