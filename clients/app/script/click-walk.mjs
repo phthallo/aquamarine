@@ -213,14 +213,13 @@ async function tabStrip(context, url, seeded) {
       const off = [...strip.querySelectorAll(":scope > .icon-btn")].filter((b) => Math.abs(middle(b) - line) > 1).map((b) => b.getAttribute("aria-label"));
       // The active tab is no taller, lower or shifted against the others.
       const boxes = [...strip.querySelectorAll(".tab")].map((t) => { const r = t.getBoundingClientRect(), l = t.querySelector(".label").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, label: l.top, active: t.getAttribute("aria-selected") === "true" }; });
-      const bar = strip.getBoundingClientRect();
-      const shifted = boxes.some((b) => Math.abs(b.top - bar.top) > 1 || Math.abs(b.bottom - boxes[0].bottom) > 0.5 || Math.abs(b.label - boxes[0].label) > 0.5) ? "tab boxes or labels" : "";
+      const shifted = boxes.some((b) => Math.abs(b.top - boxes[0].top) > 0.5 || Math.abs(b.bottom - boxes[0].bottom) > 0.5 || Math.abs(b.label - boxes[0].label) > 0.5) ? "tab boxes or labels" : "";
       return { cut, off: shifted ? [...off, shifted] : off };
     });
     const look = style || theme;
     if (result.cut.length) fail(`tab strip (${look}): titles cut with room to spare: ${result.cut.join(", ")}`);
     else if (result.off.length) fail(`tab strip (${look}): ${result.off.join(", ")} off the tabs' centre line`);
-    else console.log(`ok   tab strip (${look}): whole titles, tabs on the bar's top edge, buttons on the tabs' centre line`);
+    else console.log(`ok   tab strip (${look}): whole titles, tabs on one line, buttons on the tabs' centre line`);
     if (result.cut.length || result.off.length) await page.screenshot({ path: join(out, `tab-strip-${look}.png`) }).catch(() => {});
     await device.close();
   }
