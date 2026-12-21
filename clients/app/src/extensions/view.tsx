@@ -256,7 +256,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   createEffect(on(html, (markup) => {
     const h = host();
     if (markup === null || !h) return;
-    ensureFrame(h).post({ t: "render", html: markup, wide: entry()?.wide === true, path: props.path });
+    ensureFrame(h).post({ t: "render", html: markup, path: props.path });
   }));
 
   // Handwriting, in a view registered with `ink: true`: a pen writes on
@@ -332,7 +332,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   onCleanup(() => window.removeEventListener("keydown", key));
 
   return (
-    <div ref={body} class="ext-view-body" classList={{ "ext-wide": entry()?.wide === true }} aria-busy={busy() ? "true" : undefined}>
+    <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={

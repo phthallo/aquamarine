@@ -1186,7 +1186,6 @@ export function runFrame(root, port, keys, own) {
       saving = null;
       shownPath = typeof m.path === "string" ? m.path : null;
       if (failed && failed.path !== shownPath) failed = null;
-      root.parentElement?.classList.toggle("ext-wide", m.wide === true);
       render(String(m.html));
       ink.measure();
     }

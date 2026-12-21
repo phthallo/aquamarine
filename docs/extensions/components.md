@@ -84,14 +84,17 @@ page's heading for screen readers.
 
 ## Page layout
 
-The app lays out a tab the way it lays out its own pages. The content
-starts at the page inset from the pane's left and top edges, which is
-smaller in a tile and on a phone. It is left-aligned and held to the
-reading width, as Search is. A view registered with `wide: true` fills
-the pane's width, as Calendar does. Use `wide` only for a layout that
-needs the room, such as a side column beside the content. In a wide
-view, put `ext-reading` on a page that is plain reading, such as a form,
-to hold it and the `header` before it to the reading width.
+Kit pages fill the pane. The content starts at the page inset from the
+pane's left and top edges, which is smaller in a tile and on a phone,
+and spans the pane's width to the same inset on the right, as Calendar
+does. The header row, with the title and its buttons, and every list,
+table and form use the whole width. `wide: true` is still accepted and
+changes nothing.
+
+Only a paragraph keeps a reading measure, inside itself: put plain
+reading in an `ext-reading` block and its paragraphs stop at the
+reading width while the block, and anything else in it, fills the pane.
+`ext-lede` and `ext-pre` keep a measure the same way.
 
 You get the inset and the width without any CSS. Don't set padding,
 outer margins, a `max-width` or centring on your view's outer elements

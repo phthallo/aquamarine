@@ -242,9 +242,9 @@ async function sidebarExtensionTabs(browser, url) {
 
 // Each extension tab's content against a built-in page's, at a desktop, a
 // narrower and a phone size: the same left and top inset from the pane edge
-// and the same width. A view registered `wide` is held to Calendar (a
-// .page.wide screen), any other to Search's reading column. Exits 1 on a
-// difference, or when the workspace has no extension tab to check.
+// and the same width as Calendar (a .page.wide screen): every tab fills the
+// pane. Exits 1 on a difference, or when the workspace has no extension tab
+// to check.
 async function insets() {
   // The tile sweep leaves its last layout: the main view needs the window.
   setPrefs({ layout: null });
@@ -282,23 +282,21 @@ async function insets() {
           return { left: h.left - pane.left, top: h.top - pane.top, width: h.width, wide: p.classList.contains("wide") };
         });
       };
-      const reading = await builtIn(`search/${encodeURIComponent("e")}`);
-      const wide = await builtIn("calendar");
-      if (reading.wide || !wide.wide) { console.log(`${viewport.width}: Search or Calendar changed width class; pick other reference pages`); faults++; }
+      const want = await builtIn("calendar");
+      if (!want.wide) { console.log(`${viewport.width}: Calendar changed width class; pick another reference page`); faults++; }
       for (const tab of tabs) {
         await open(tab);
-        const pane = await page.evaluate(() => ({ ...document.querySelector(".main").getBoundingClientRect().toJSON(), wide: !!document.querySelector(".main .ext-view-body.ext-wide") }));
+        const pane = await page.evaluate(() => document.querySelector(".main").getBoundingClientRect().toJSON());
         const handle = await page.$(".main .page iframe");
         const frame = await handle?.contentFrame();
         const at = await handle?.boundingBox();
         const box = frame && await frame.evaluate(() => document.querySelector(".ext-html")?.getBoundingClientRect().toJSON()).catch(() => null);
         if (!box || !at) { console.log(`${viewport.width} ${tab}: no extension frame`); faults++; continue; }
         const got = { left: box.left + at.x - pane.left, top: box.top + at.y - pane.top, width: box.width };
-        const want = pane.wide ? wide : reading;
         const off = ["left", "top", "width"].filter((k) => Math.abs(got[k] - want[k]) > 1);
         const show = (b) => `left ${Math.round(b.left)} top ${Math.round(b.top)} width ${Math.round(b.width)}`;
         if (off.length) faults++;
-        console.log(`${viewport.width} ${tab}: ${off.length ? `${show(got)}, ${pane.wide ? "Calendar" : "Search"} has ${show(want)}` : `ok, ${show(got)}`}`);
+        console.log(`${viewport.width} ${tab}: ${off.length ? `${show(got)}, Calendar has ${show(want)}` : `ok, ${show(got)}`}`);
       }
       await context.close();
     }

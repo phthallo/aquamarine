@@ -20,7 +20,9 @@
 // shell around it. It checks the tab strip (whole titles with room to
 // spare, buttons on the tabs' centre line) in the default and Graphite
 // looks, and that a note beside a note widget, at 740 and 480 px, scrolls
-// no pane sideways.
+// no pane sideways. In a 1920 px window of its own, it installs every
+// community/ extension that adds a tab and checks that each tab fills the
+// pane as Calendar does.
 // Last, the phone pass, at 390x844 with touch, where a tap opens a link at
 // once with either setting: it taps each link in the drawer (People and the
 // note included), which must close the drawer, each item of the bottom bar,
@@ -32,7 +34,7 @@
 // it uploads when the walk fails.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, openSync, rmSync } from "node:fs";
+import { mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,22 +140,78 @@ async function seed(url) {
   return { token, account, note: note.id, api };
 }
 
-// Installs People from the server's own index, which serves the repository's
-// community/ folder, through Settings as a person would.
-async function installPeople(context, url, appPath) {
+// The community/ extensions that add a tab, as the server's index lists them.
+const INDEX = JSON.parse(readFileSync(join(root, "community/index.json"), "utf8"));
+const WITH_TABS = INDEX.filter((ext) => readFileSync(join(root, "community", ext.id, "main.js"), "utf8").includes("views.register"));
+
+// Installs an extension from the server's own index, which serves the
+// repository's community/ folder, through Settings as a person would. One
+// installed from another browser of the account is installed here already.
+async function installExtension(context, url, seeded, ext) {
+  if ((await seeded.api("GET", "/extensions")).some((install) => install.extension_id === ext.id)) return;
   const page = await context.newPage();
-  await page.goto(`${url}${appPath}#/settings/extensions`);
+  await page.goto(`${url}/${seeded.account}/app#/settings/extensions`);
+  // Its tab shows in the sidebar once it has installed and started. Only an
+  // extension that asks for permissions asks to confirm.
+  const tabs = page.locator("nav[aria-labelledby='side-extensions'] a:not(.nav-add)");
   try {
-    const row = page.locator(".row").filter({ hasText: "A People tab" });
-    await row.getByRole("button", { name: "Install", exact: true }).click({ timeout: 30000 });
-    await page.getByRole("dialog").getByRole("button", { name: "Install", exact: true }).click();
-    await page.locator("nav[aria-labelledby='side-extensions'] a", { hasText: "People" }).waitFor({ timeout: 30000 });
+    const row = page.locator(".row").filter({ hasText: ext.description.slice(0, 40) });
+    await row.getByRole("button", { name: "Install", exact: true }).waitFor({ timeout: 30000 });
+    const before = await tabs.count();
+    await row.getByRole("button", { name: "Install", exact: true }).click();
+    const confirm = page.getByRole("dialog").getByRole("button", { name: "Install", exact: true });
+    await confirm.or(tabs.nth(before)).first().waitFor({ timeout: 30000 });
+    if (await confirm.isVisible()) await confirm.click();
+    await tabs.nth(before).waitFor({ timeout: 30000 });
   } catch (e) {
-    await page.screenshot({ path: join(out, "install-people.png") }).catch(() => {});
-    throw new Error(`installing People: ${e.message.split("\n")[0]}`);
+    await page.screenshot({ path: join(out, `install-${ext.id}.png`) }).catch(() => {});
+    throw new Error(`installing ${ext.name}: ${e.message.split("\n")[0]}`);
   }
-  console.log("installed People from the local community index");
+  console.log(`installed ${ext.name} from the local community index`);
   await page.close();
+}
+
+const installPeople = (context, url, seeded) => installExtension(context, url, seeded, INDEX.find((ext) => ext.id === "people"));
+
+// Every bundled extension's tab, at its short address, fills a wide pane as
+// Calendar does: its first block (the header, or the empty state when there
+// is nothing to list) and its widest block start and end where Calendar's
+// header does. A max-width on the view, the kit or an extension's own outer
+// elements leaves a band empty on the right.
+async function extensionWidths(browser, url, seeded) {
+  const appPath = `/${seeded.account}/app`;
+  await seeded.api("PATCH", "/me", { preferences: { layout: { tabs: [{ route: "calendar" }], active: 0, root: { type: "main" } } } });
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1000 } });
+  await authorize(context, url, seeded);
+  for (const ext of WITH_TABS) await installExtension(context, url, seeded, ext);
+  const page = await context.newPage();
+  await page.goto(`${url}${appPath}#/calendar`);
+  const want = await page.locator(".main > .page.wide > header").first().evaluate((h) => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; });
+  for (const ext of WITH_TABS) {
+    // A fresh load, so the frame measured is this extension's and not the last one's.
+    await page.goto(`${url}${appPath}#/ext/${ext.id}`);
+    await page.reload();
+    const handle = await page.waitForSelector(".main .page.ext-view iframe", { timeout: 30000 }).catch(() => null);
+    const frame = await handle?.contentFrame();
+    const drawn = frame && await frame.waitForSelector(".ext-html > *", { timeout: 30000 }).then(() => true, () => false);
+    if (!drawn) { fail(`extension width: ${ext.name} drew nothing at #/ext/${ext.id}`); continue; }
+    await page.waitForTimeout(500);
+    const at = await handle.boundingBox();
+    const got = await frame.evaluate(() => {
+      const blocks = [...document.querySelectorAll(".ext-html > *")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      return { left: blocks[0].left, right: blocks[0].right, widest: Math.max(...blocks.map((b) => b.right)) };
+    });
+    const off = [];
+    if (Math.abs(got.left + at.x - want.left) > 1) off.push(`starts at ${Math.round(got.left + at.x)}`);
+    if (got.right + at.x < want.right - 1) off.push(`first block ends at ${Math.round(got.right + at.x)}`);
+    if (got.widest + at.x < want.right - 1) off.push(`content ends at ${Math.round(got.widest + at.x)}`);
+    if (off.length) {
+      fail(`extension width: ${ext.name}: ${off.join(", ")}; Calendar's header spans ${Math.round(want.left)} to ${Math.round(want.right)}`);
+      await page.screenshot({ path: join(out, `width-${ext.id}.png`) }).catch(() => {});
+    } else console.log(`ok   extension width: ${ext.name} fills the pane`);
+  }
+  await context.close();
+  await seeded.api("PATCH", "/me", { preferences: { layout: null } });
 }
 
 // In a short window, scrollIntoView on a setting below the fold scrolls the
@@ -542,11 +600,12 @@ try {
   // One context for both walks: People stays installed on this device.
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await authorize(context, started.url, seeded);
-  await installPeople(context, started.url, `/${seeded.account}/app`);
+  await installPeople(context, started.url, seeded);
   for (const doubleClick of [false, true]) await walk(context, started.url, seeded, doubleClick);
   await shellStays(context, started.url, `/${seeded.account}/app`);
   await tabStrip(context, started.url, seeded);
   await narrowPanes(context, started.url, seeded);
+  await extensionWidths(browser, started.url, seeded);
   const state = await context.storageState({ indexedDB: true });
   for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
