@@ -7,6 +7,9 @@ export type MenuTarget =
   | { kind: "own"; entries: () => MenuEntry[]; el: HTMLElement }
   // A tab of the main view's strip, by its place in the strip.
   | { kind: "tab"; index: number; el: HTMLElement }
+  // A widget's tab in a pane (`paneTabMenu`): the route the widget shows, if
+  // it has one, and how to close it.
+  | { kind: "pane-tab"; route: string | null; close: () => void; el: HTMLElement }
   // A [[link]] in a note, by the name it links with: the note's menu once
   // the name finds one, else `missing`.
   | { kind: "wiki"; name: string; missing: () => MenuEntry[]; el: HTMLElement }
@@ -57,6 +60,11 @@ export function ownMenu(el: Element, entries: () => MenuEntry[]) {
   own.set(el, entries);
 }
 
+const paneTabs = new WeakMap<Element, () => { route: string | null; close: () => void }>();
+export function paneTabMenu(el: Element, tab: () => { route: string | null; close: () => void }) {
+  paneTabs.set(el, tab);
+}
+
 // Actions for one right-click, given by a handler that runs before the
 // shell's (the note editor's link or image under the pointer). The
 // handler leaves the event alone and the shell opens the menu.
@@ -76,6 +84,8 @@ export function menuTarget(target: Element | null): MenuTarget | null {
   for (let el = target as HTMLElement | null; el && el !== native; el = el.parentElement) {
     const entries = own.get(el);
     if (entries?.().length) return { kind: "own", entries, el };
+    const tab = paneTabs.get(el);
+    if (tab) return { kind: "pane-tab", ...tab(), el };
     if (native || !el.matches(CANDIDATES)) continue;
     const found = candidate(el);
     if (found !== undefined) return found;

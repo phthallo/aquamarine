@@ -335,6 +335,75 @@ describe("the app's menu on objects outside the record lists", () => {
   });
 });
 
+describe("right-clicking a widget pane", () => {
+  const PAGES = [
+    { id: "n1", title: "Plans", body: "See [[Packing]]", kind: "page", parent_id: null, tags: [] },
+    { id: "n2", title: "Packing", body: "", kind: "page", parent_id: null, tags: [] }
+  ];
+  // The main view and a pane holding `widgets`.
+  const panes = (...widgets: object[]) => ({ preferences: { layout: { tabs: [{ route: "page/n1" }], active: 0, root: { type: "split", dir: "row", sizes: [1, 1], children: [{ type: "main" }, { type: "leaf", widgets, active: 0 }] } } } });
+  const wtab = (root: HTMLElement, name: string) => [...root.querySelectorAll<HTMLElement>(".wtab")].find((t) => t.textContent === name);
+
+  it("offers Close tab and the note's actions on a widget's tab, and Close tab closes it", async () => {
+    const { root, dispose } = await shell("#/page/n1", [], { pages: PAGES, ...panes({ kind: "note", page_id: "n2" }, { kind: "tasks" }) });
+    await vi.waitFor(() => expect(wtab(root, "Packing")).toBeDefined());
+    expect(rightClick(wtab(root, "Packing")!).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(items()).toContain("Close tab"));
+    expect(items()).toContain("Archive");
+    expect(items()).not.toContain("Open");
+    pick("Close tab");
+    await vi.waitFor(() => expect(wtab(root, "Packing")).toBeUndefined());
+    expect(root.querySelector("section.leaf")).toBeTruthy();
+    dispose();
+  });
+
+  it("offers the bar's buttons on a widget pane's bar, opens View settings from it, and Close pane closes the pane", async () => {
+    const { root, dispose } = await shell("#/page/n1", [], { pages: PAGES, ...panes({ kind: "tasks" }) });
+    const head = await vi.waitFor(() => root.querySelector<HTMLElement>("section.leaf .leaf-head .leaf-tools button") ? root.querySelector<HTMLElement>("section.leaf .leaf-head")! : Promise.reject(new Error("no tools")));
+    expect(rightClick(head).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(items()).toEqual(["View settings", "Open list", "Full screen", "Close pane"]));
+    pick("View settings");
+    const kanban = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>(".widget-settings-menu [role=menuitemradio]")].find((i) => i.textContent === "Kanban") ?? Promise.reject(new Error("no settings")));
+    kanban.focus();
+    kanban.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    kanban.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(root.querySelector("section.leaf .vboard")).toBeTruthy());
+    rightClick(head);
+    await vi.waitFor(() => expect(items()).toContain("Close pane"));
+    pick("Close pane");
+    await vi.waitFor(() => expect(root.querySelector("section.leaf")).toBeNull());
+    dispose();
+  });
+
+  it("opens a note's menu on its node and on its label in the Links widget", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: (entries: unknown[]) => void) {}
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: 600, height: 500, left: 0, top: 0 }) as DOMRect; queueMicrotask(() => this.cb([])); }
+      disconnect() {}
+    });
+    try {
+      const { root, dispose } = await shell("#/page/n1", [], { pages: PAGES, ...panes({ kind: "links" }) });
+      const node = await vi.waitFor(() => root.querySelector<HTMLElement>('[aria-label="Packing, linked from this note"]') ?? Promise.reject(new Error("no node")), { timeout: 5000 });
+      expect(rightClick(node).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(items()).toContain("Open in new tab"));
+      expect(items()).toContain("Archive");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await vi.waitFor(() => expect(items()).toEqual([]));
+
+      // Labels take no pointer: the right-click lands on the graph under the label.
+      const label = [...root.querySelectorAll<HTMLElement>(".lg-label")].find((l) => l.textContent === "Packing")!;
+      const [x, y] = label.style.transform.match(/-?[\d.]+/g)!.map(Number);
+      const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x + 2, clientY: y + 2 });
+      root.querySelector(".lg")!.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(items()).toContain("Archive"));
+      dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 const key = (el: Element, k: string) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
 const check = (root: ParentNode, id: string) => root.querySelector<HTMLButtonElement>(`[data-task-id="${id}"] .check-btn`);
 

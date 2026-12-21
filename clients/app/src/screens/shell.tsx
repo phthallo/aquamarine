@@ -817,7 +817,7 @@ export function Shell(props: { store: Store }) {
   // A tab's menu, before the menu an extension's tab has of its own.
   function tabContextMenu(e: MouseEvent) {
     const target = e.target instanceof Element ? menuTarget(e.target) : null;
-    if (target?.kind !== "tab") return;
+    if (target?.kind !== "tab" && target?.kind !== "pane-tab") return;
     e.preventDefault();
     e.stopPropagation();
     setRecordMenu(menuAt(e, target));

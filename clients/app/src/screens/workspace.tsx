@@ -26,6 +26,8 @@ import { IconButton } from "~/ui/icon-button";
 import { Button } from "~/ui/button";
 import { recordError } from "../diagnostics";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+import { ownMenu, paneTabMenu } from "../menu_target";
+import { SEPARATOR, type MenuEntry } from "../actions/action";
 
 // Loaded with the extensions, which start after the first screen is drawn.
 const ExtensionWidget = lazy(() => import("../extensions/widget").then((m) => ({ default: m.ExtensionWidget })));
@@ -489,6 +491,29 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
+  // A right-click on a widget pane's bar: the bar's buttons, as its ··· fold
+  // lists them. A button that opens a menu opens it from the bar, the fold
+  // opened first in a narrow tile so the menu has its anchor.
+  function barMenu(head: HTMLElement, leaf: LeafNode): MenuEntry[] {
+    const fold = head.querySelector<HTMLElement>(".leaf-actions")!;
+    const press = (button: HTMLElement) => {
+      const more = fold.querySelector<HTMLElement>(".leaf-more")!;
+      if (!fold.classList.contains("open") && getComputedStyle(more).display !== "none") more.click();
+      if (button.getAttribute("aria-haspopup")) {
+        // The menu trigger opens on a pointer press, not a click.
+        setTimeout(() => button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })));
+      } else button.click();
+    };
+    const tools: MenuEntry[] = [...fold.querySelectorAll<HTMLElement>(".leaf-tools button[aria-label]")]
+      .map((b) => ({ label: b.getAttribute("aria-label")!, run: () => press(b) }));
+    const on = full() === leaf;
+    return [
+      ...tools, ...(tools.length ? [SEPARATOR] as const : []),
+      { label: on ? "Exit full screen" : "Full screen", glyph: on ? Minimize2 : Maximize2, run: () => setFull(on ? null : leaf) },
+      { label: "Close pane", glyph: X, run: () => closePane(leaf) }
+    ];
+  }
+
   function Tabs(props: { node: LayoutNode }) {
     const s = useStore(store);
     let list!: HTMLDivElement;
@@ -790,7 +815,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} ref={paneEl(leaf)}
         onFocusIn={() => { lastPane = leaf; }} onPointerDown={() => { lastPane = leaf; }}
         aria-label={(tick(), s(), widget() ? widgetTitle(store, widget()) : undefined)} data-kind={widget()?.kind} data-route={widget()?.kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
-        <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at), "widget", (i) => selectWidget(leaf, i))}>
+        <header class="leaf-head" ref={(head) => {
+          listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at), "widget", (i) => selectWidget(leaf, i));
+          ownMenu(head, () => barMenu(head, leaf));
+        }}>
           <div class="wtabs" role="tablist">
             <For each={widgets()}>{(w, index) => {
               const remove = () => { removeWidget(layout, leaf, index()); changed({ structure: true }); };
@@ -802,7 +830,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                     role="tab"
                     aria-selected={index() === active() ? "true" : "false"}
                     title="Drag to move. Shift+arrows dock it to an edge of the screen. Delete closes it."
-                    ref={(b) => tabEls.set(w, b)}
+                    ref={(b) => { tabEls.set(w, b); paneTabMenu(b, () => ({ route: routeFor(w), close: remove })); }}
                     onClick={() => selectWidget(leaf, index())}
                     aria-keyshortcuts="Delete"
                     onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else widgetKeys(e, leaf, index()); }}

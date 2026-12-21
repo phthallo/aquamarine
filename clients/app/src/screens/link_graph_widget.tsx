@@ -27,6 +27,7 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { useBox } from "~/ui/responsive";
 import { WidgetMenu } from "./widgets";
+import { menuTarget, offerMenu } from "../menu_target";
 import "../styles/link_graph.css";
 
 const NO_LINKS = "No links yet. Type [[ in the note to link one.";
@@ -291,6 +292,18 @@ export function LinkGraph(props: LinkGraphProps) {
     onCleanup(() => { node.removeEventListener("wheel", wheel); seen?.disconnect(); });
   }
 
+  // Labels take no pointer, so a right-click on one reaches the graph
+  // behind it: it opens the menu of the node the label names.
+  const nodeEls = new Map<string, HTMLElement>();
+  function labelMenu(e: MouseEvent) {
+    if ((e.target as Element).closest("a.lg-node")) return;
+    const p = local(e);
+    const hit = labels().find((l) => p.x >= l.left && p.x <= l.right && p.y >= l.top && p.y <= l.bottom);
+    const node = hit && nodeEls.get(hit.id);
+    const target = node?.isConnected ? menuTarget(node) : null;
+    if (target) offerMenu(e, target);
+  }
+
   function activate(e: MouseEvent, node: GraphNode, newTab = e.ctrlKey || e.metaKey) {
     e.preventDefault();
     if (dragged) { dragged = false; return; }
@@ -304,7 +317,7 @@ export function LinkGraph(props: LinkGraphProps) {
     <Show when={!folded()} fallback={<FoldedList store={props.store} nav={props.nav} node={folded()!} onBack={() => setFoldedId(null)} onOpen={props.onOpen} />}>
       <div ref={attach} class="lg" classList={{ hovering: !!near() }} role="group" aria-label={`Link graph of ${graph()?.nodes[0]?.label ?? ""}`}
         style={{ width: `${props.width}px`, height: `${props.height}px` }}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={labelMenu}>
         <svg class="lg-edges" width={props.width} height={props.height} aria-hidden="true">
           <defs>
             <marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
@@ -324,6 +337,8 @@ export function LinkGraph(props: LinkGraphProps) {
             classList={{ centre: node.id === props.pageId, gone: !!node.gone, near: !!near()?.has(node.id) }}
             style={{ transform: `translate(${at(node.id).x - at(node.id).r}px, ${at(node.id).y - at(node.id).r}px)`, width: `${2 * at(node.id).r}px`, height: `${2 * at(node.id).r}px` }}
             aria-label={describe(node, props.pageId)} draggable={false}
+            ref={(a) => nodeEls.set(node.id, a)}
+            data-ref={node.kind === "note" ? `page:${node.id}` : node.kind === "task" || node.kind === "event" || node.kind === "record" ? node.id : undefined}
             onPointerDown={(e) => nodeDown(e, node)} onClick={(e) => activate(e, node)}
             onAuxClick={(e) => { if (e.button === 1) activate(e, node, true); }}
             onPointerEnter={() => setHot(node.id)} onPointerLeave={() => setHot(null)}

@@ -54,10 +54,10 @@ function frameAction(menu: NonNullable<RecordMenuContext["frameMenu"]>, item: Fr
 
 // A tab's menu: Close tab, then the note's own actions for a note's tab,
 // or Extension settings for an extension's.
-function tabActions(c: RecordMenuContext, f: RecordFacts, index: number): MenuEntry[] {
-  const route = c.tabs?.route(index);
+function tabActions(c: RecordMenuContext, f: RecordFacts, route: string | null | undefined, close: () => void): MenuEntry[] {
   if (route === undefined) return [];
-  const out: MenuEntry[] = [{ label: "Close tab", glyph: X, keys: "Delete", run: () => c.tabs!.close(index) }];
+  const out: MenuEntry[] = [{ label: "Close tab", glyph: X, keys: "Delete", run: close }];
+  if (route === null) return out;
   const page = /^page\/([\w-]+)$/.exec(route)?.[1];
   const ext = extensionOf(route);
   if (page && f.page) {
@@ -72,7 +72,8 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
   const { store, nav, target: t } = c;
   if (t.kind === "own") return t.entries();
   if (t.kind === "wiki") return t.missing();
-  if (t.kind === "tab") return tabActions(c, f, t.index);
+  if (t.kind === "tab") return tabActions(c, f, c.tabs?.route(t.index), () => c.tabs!.close(t.index));
+  if (t.kind === "pane-tab") return tabActions(c, f, t.route, t.close);
   const id = "id" in t ? t.id : "";
   const out: MenuEntry[] = [];
   const add = (...entries: MenuEntry[]) => out.push(...entries);

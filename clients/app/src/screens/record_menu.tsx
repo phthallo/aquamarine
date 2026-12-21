@@ -51,7 +51,8 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; tabs?: R
   const id = "id" in t ? t.id : "";
   const task = () => (t.kind === "task" ? findTask(store(), id) : undefined);
   // A note's tab acts on the note too.
-  const pageId = t.kind === "page" ? id : t.kind === "tab" ? /^page\/([\w-]+)$/.exec(props.tabs?.route(t.index) ?? "")?.[1] : undefined;
+  const tabRoute = t.kind === "tab" ? props.tabs?.route(t.index) : t.kind === "pane-tab" ? t.route : undefined;
+  const pageId = t.kind === "page" ? id : /^page\/([\w-]+)$/.exec(tabRoute ?? "")?.[1];
   const page = () => (pageId ? store().pages.get(pageId) : undefined);
   if (pageId) loadForWatch(props.store, props.store.pages.get(pageId));
   const routine = () => (t.kind === "routine" ? store().routines.get(id) : undefined);
