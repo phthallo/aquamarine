@@ -17,7 +17,7 @@ import { startEink } from "../eink_auto";
 import { fitViewport } from "../web_boot";
 import { watchErrors } from "../diagnostics";
 import { watchKeyboardInset } from "../ui/keyboard-inset";
-import { DEMO_ACCOUNT, DemoBackend } from "./backend";
+import { DemoBackend } from "./backend";
 import { DemoShell } from "./demo_bar";
 import { prefixedStorage } from "./storage";
 
@@ -32,12 +32,14 @@ const backend = new DemoBackend(local);
 local.setItem("server", `${location.origin}/demo`);
 local.setItem("token", "demo");
 local.setItem("needs_profile", "false");
-if (local.getItem("account") !== DEMO_ACCOUNT) {
+// After "Start over" the workspace is a new one, so the app's copy of the
+// last one, whose records are gone, is dropped.
+if (local.getItem("account") !== backend.account) {
   local.removeItem("snapshot");
   local.setItem("cursor", "0");
-  local.setItem("account", DEMO_ACCOUNT);
+  local.setItem("account", backend.account);
 }
-const store = await Store.open(local, { fetch: backend.fetch, session, account: DEMO_ACCOUNT, deviceName: "Demo" });
+const store = await Store.open(local, { fetch: backend.fetch, session, account: backend.account, deviceName: "Demo" });
 store.vault = new Vault(store, null);
 store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
 startEink(false);

@@ -4,6 +4,7 @@
 // dates as starter sets name them (starter.ts), so a fixture fits any day
 // the demo is opened. The loop recorder (M3) writes more files like these.
 import type { AiAction } from "../types";
+import { fmtTime } from "../format";
 import { addDays, at, eventDay, ymd } from "./starter";
 import planWeek from "./fixtures/plan-hackathon-week.json";
 import lectureTasks from "./fixtures/lecture-note-to-tasks.json";
@@ -59,13 +60,24 @@ function day(today: Date, ref: DayRef): Date | null {
 }
 
 const quoted = (text: string) => `“${text}”`;
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+const weekday = (d: Date) => d.toLocaleDateString(undefined, { weekday: "short" });
 const onDay = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+// Whether the records a fixture is about are in the workspace: its note,
+// and at least one open task it changes. A question about records the
+// person deleted is not offered.
+export function playable(fixture: Fixture, lookup: Lookup) {
+  if (fixture.note && !lookup.note(fixture.note)) return false;
+  const targets = fixture.actions.flatMap((a) => (a.tool === "tasks_update" && a.target ? [a.target] : []));
+  return !targets.length || targets.some((title) => lookup.task(title));
+}
 
 // The proposals a fixture makes today, as /ai/actions answers them, minus
 // the fields the backend fills in. An action whose task is missing (the
-// person deleted it) is left out.
-export function resolve(fixture: Fixture, today: Date, lookup: Lookup): Pick<AiAction, "tool" | "summary" | "arguments">[] {
+// person deleted it) is left out. Each summary is "<what>: <when>", which
+// the answer panel shows as the change and, muted, its new time.
+export function resolve(fixture: Fixture, today: Date, lookup: Lookup, timeFormat = "24h"): Pick<AiAction, "tool" | "summary" | "arguments">[] {
+  const when = (iso: string) => `${weekday(new Date(iso))} ${fmtTime(iso, timeFormat)}`;
   const out: Pick<AiAction, "tool" | "summary" | "arguments">[] = [];
   for (const action of fixture.actions) {
     const a = action.arguments;
@@ -84,20 +96,21 @@ export function resolve(fixture: Fixture, today: Date, lookup: Lookup): Pick<AiA
       if (!task) continue;
       args.id = task.id;
       const fields = [
-        args.scheduled_at ? `scheduled ${when(args.scheduled_at as string)}` : null,
+        args.scheduled_at ? when(args.scheduled_at as string) : null,
         args.due_on ? `due ${onDay(args.due_on as string)}` : null,
         a.minutes != null ? `${a.minutes} min` : null
       ].filter(Boolean);
-      summary = `Change task ${quoted(task.title)}: ${fields.join(", ")}`;
+      const only = args.scheduled_at && fields.length === 1;
+      summary = `${only ? "Schedule" : "Change"} ${quoted(task.title)}: ${fields.join(", ")}`;
     } else if (action.tool === "events_create") {
       const date = a.day != null ? day(today, a.day) : null;
       if (!date || !a.start || !a.end) continue;
       args.starts_at = at(date, a.start);
       args.ends_at = at(date, a.end);
       if (a.location) args.location = a.location;
-      summary = `Create event ${quoted(a.title ?? "")} at ${when(args.starts_at as string)}`;
+      summary = `Add event ${quoted(a.title ?? "")}: ${when(args.starts_at as string)}`;
     } else {
-      summary = `Create task ${quoted(a.title ?? "")}${args.due_on ? `, due ${onDay(args.due_on as string)}` : ""}`;
+      summary = `Add ${quoted(a.title ?? "")}${args.due_on ? `: due ${onDay(args.due_on as string)}` : ""}`;
     }
     out.push({ tool: action.tool, summary: action.summary ?? summary, arguments: args });
   }

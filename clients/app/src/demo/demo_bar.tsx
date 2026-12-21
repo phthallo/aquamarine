@@ -12,7 +12,7 @@ import { useMedia } from "~/ui/responsive"
 import { ProposalRow } from "~/ui/proposal-row"
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog"
 import type { DemoBackend } from "./backend"
-import { FIXTURES, type Fixture } from "./fixtures"
+import { FIXTURES, playable, type Fixture, type Lookup } from "./fixtures"
 
 // Writes before the demo offers an account once by itself.
 export const OFFER_AFTER = 5
@@ -27,10 +27,24 @@ export const SELF_HOST = "/docs/self-hosting"
 
 interface Playing { fixture: Fixture; shown: number; actions: AiAction[] }
 
+// One change on one line: what it does, then its new time, muted. The
+// fixtures write each summary as "<what>: <when>".
+function ChangeName(props: { text: string }) {
+  const at = () => props.text.indexOf(": ")
+  return (
+    <span class="name" title={props.text}>
+      <span class="what">{at() < 0 ? props.text : props.text.slice(0, at())}</span>
+      <Show when={at() >= 0}><span class="when">{props.text.slice(at() + 2)}</span></Show>
+    </span>
+  )
+}
+
 export function DemoShell(props: { store: Store; backend: DemoBackend; session: Storage; children: JSX.Element }) {
   const store = useStore(props.store)
   const [playing, setPlaying] = createSignal<Playing | null>(null)
   const [offer, setOffer] = createSignal(false)
+  // The reply shows its first lines until "More".
+  const [expanded, setExpanded] = createSignal(false)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const onWrite = () => {
@@ -45,12 +59,23 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
     clearTimeout(timer)
   })
 
+  // The records the questions are about, as the workspace has them now.
+  const lookup = (): Lookup => {
+    const s = store()
+    return {
+      task: (title) => [...s.tasks.values()].find((t) => t.title === title && t.status !== "done"),
+      project: () => undefined,
+      note: (title) => [...s.pages.values()].find((p) => p.title === title && p.kind !== "folder" && !p.archived_at)?.id
+    }
+  }
+  const offered = () => FIXTURES.filter((f) => playable(f, lookup()))
+
+  // The answer opens beside what it is about: the question's note, else Today.
   const play = (fixture: Fixture) => {
     clearTimeout(timer)
-    if (fixture.note) {
-      const note = [...props.store.pages.values()].find((p) => p.title === fixture.note)
-      if (note) location.hash = `#/page/${note.id}`
-    }
+    const note = fixture.note ? lookup().note(fixture.note) : undefined
+    location.hash = note ? `#/page/${note}` : "#/today"
+    setExpanded(false)
     setPlaying({ fixture, shown: 0, actions: [] })
     const step = () => {
       const now = playing()
@@ -86,7 +111,7 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
   // The bar holds all three questions only where they fit beside the rest.
   const roomy = useMedia(ROOMY)
   const actions = (): Action[] => [
-    ...FIXTURES.map((f): Action => ({ label: f.label, icon: Sparkles, run: () => play(f), collapse: roomy() ? "never" : "full" })),
+    ...offered().map((f): Action => ({ label: f.label, icon: Sparkles, run: () => play(f), collapse: roomy() ? "never" : "full" })),
     { label: "Start over", run: reset, collapse: "full" },
     { label: "Keep using it", run: () => setOffer(true), primary: true }
   ]
@@ -103,19 +128,22 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
       <div class="demo-body">
         <div class="demo-app">{props.children}</div>
         <Show when={playing()}>{(p) => (
-          <aside class="demo-answer" aria-label={p().fixture.prompt}>
+          <aside class="demo-answer" aria-label={p().fixture.prompt} onKeyDown={(e) => { if (e.key === "Escape") close() }}>
             <header>
               <h2>{p().fixture.prompt}</h2>
               <IconButton label="Close" onClick={close}><X size={16} /></IconButton>
             </header>
             <div class="demo-scroll">
-              <div class="demo-reply" aria-live="polite">
-                <For each={p().fixture.reply.slice(0, p().shown)}>{(paragraph) => <p>{paragraph}</p>}</For>
+              <div class="demo-reply" classList={{ open: expanded() }} aria-live="polite">
+                <For each={p().fixture.reply.slice(0, expanded() ? p().shown : Math.min(1, p().shown))}>{(paragraph) => <p>{paragraph}</p>}</For>
               </div>
+              <Show when={p().fixture.reply.length > 1 && p().shown > 0}>
+                <Button variant="link" size="sm" class="demo-more" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>{expanded() ? "Less" : "More"}</Button>
+              </Show>
               <Show when={p().actions.length}>
                 <ul class="demo-changes">
                   <For each={p().actions}>{(action) => (
-                    <ProposalRow as="li" class="demo-change" store={props.store} action={latest(action)} name={<span class="name">{summaryText(action)}</span>} />
+                    <ProposalRow as="li" class="demo-change" store={props.store} action={latest(action)} icons name={<ChangeName text={summaryText(action)} />} />
                   )}</For>
                 </ul>
               </Show>

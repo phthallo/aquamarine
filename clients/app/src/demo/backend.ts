@@ -2,7 +2,7 @@
 // app uses from records kept in this browser's storage. Nothing leaves the
 // page: every request is answered here, and a route the demo doesn't have
 // is refused here too.
-import type { AiAction, CalendarEvent, Change, Me, Page, Project, Task } from "../types";
+import type { AiAction, CalendarEvent, Change, FocusSession, Me, Page, Project, Task } from "../types";
 import { STARTER_SETS, SET_NAMES, addDays, at, eventDay, noteBody, ymd, type StarterSet } from "./starter";
 import { resolve, type Fixture } from "./fixtures";
 import { CLIENT_VERSION } from "../diagnostics";
@@ -14,8 +14,8 @@ export const NOT_IN_DEMO = "This isn't part of the demo.";
 export const DEMO_USER = "demo-user";
 export const DEMO_ACCOUNT = "demo-workspace";
 
-type Kind = "Task" | "Project" | "Page" | "CalendarEvent";
-type Row = Task | Project | Page | CalendarEvent;
+type Kind = "Task" | "Project" | "Page" | "CalendarEvent" | "FocusSession";
+type Row = Task | Project | Page | CalendarEvent | FocusSession;
 
 interface Undo { type: Kind; id: string; before: Row | null }
 
@@ -28,11 +28,16 @@ interface DemoState {
   projects: Project[];
   pages: Page[];
   events: CalendarEvent[];
+  // Missing from a workspace kept before focus sessions were answered here.
+  focus?: FocusSession[];
   actions: AiAction[];
   undo: Record<string, Undo[]>;
   preferences: Record<string, unknown>;
   // Writes the person made, which decide when the demo offers an account.
   writes: number;
+  // New with each seeding. The workspace id carries it, so the app's copy
+  // of an earlier seeding (other record ids, queued writes) is never used.
+  epoch?: string;
 }
 
 const now = () => new Date().toISOString();
@@ -81,7 +86,7 @@ function taskRow(fields: Partial<Task> & { title: string }): Task {
 export function seededState(today: Date, zone: string): DemoState {
   const state: DemoState = {
     version: 1, day: ymd(today), cursor: 1, changes: [], tasks: [], projects: [], pages: [], events: [], actions: [], undo: {},
-    preferences: { timezone: zone, time_format: "24h", theme: "system", start_page: "today" }, writes: 0
+    preferences: { timezone: zone, time_format: "24h", theme: "system", start_page: "today" }, writes: 0, epoch: id()
   };
   state.pages.push(pageRow({ title: "Start here", icon: "🌊", body: "Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n- Tasks live in Lists until you plan them onto a day.\n- Press ? anywhere for the keyboard shortcuts.\n" }));
   for (const name of SET_NAMES) addSet(state, STARTER_SETS[name], today);
@@ -145,8 +150,12 @@ export class DemoBackend extends EventTarget {
     let kept: DemoState | null = null;
     try { kept = JSON.parse(storage.getItem(STATE_KEY) || "null"); } catch { /* starts over */ }
     this.state = kept?.version === 1 ? kept : seededState(today, zone);
+    this.state.epoch ??= id();
     this.save();
   }
+
+  // The workspace's id, which changes when the demo starts over.
+  get account() { return `${DEMO_ACCOUNT}-${this.state.epoch}`; }
 
   // Back to the starter sets, dated from today.
   reset(today = new Date()) {
@@ -167,14 +176,14 @@ export class DemoBackend extends EventTarget {
   }
 
   private list(type: Kind): Row[] {
-    return ({ Task: this.state.tasks, Project: this.state.projects, Page: this.state.pages, CalendarEvent: this.state.events } as Record<Kind, Row[]>)[type];
+    return ({ Task: this.state.tasks, Project: this.state.projects, Page: this.state.pages, CalendarEvent: this.state.events, FocusSession: this.state.focus ??= [] } as Record<Kind, Row[]>)[type];
   }
 
   private me(): Me {
     return {
       user: { id: DEMO_USER, name: "You", ai_enabled: false, diagnostics_consent: "declined" },
-      account: { id: DEMO_ACCOUNT, name: "Demo", onboarded: true, role: "owner", setup_pending: false, preferences: this.state.preferences },
-      accounts: [{ id: DEMO_ACCOUNT, name: "Demo", onboarded: true }],
+      account: { id: this.account, name: "Demo", onboarded: true, role: "owner", setup_pending: false, preferences: this.state.preferences },
+      accounts: [{ id: this.account, name: "Demo", onboarded: true }],
       tag_colors: {},
       cursor: this.state.cursor
     };
@@ -242,9 +251,9 @@ export class DemoBackend extends EventTarget {
     const lookup = {
       task: (title: string) => s.tasks.find((t) => t.title === title),
       project: (name: string) => s.projects.find((p) => p.name === name)?.id,
-      note: (title: string) => s.pages.find((p) => p.title === title)?.id
+      note: (title: string) => s.pages.find((p) => p.title === title && p.kind !== "folder")?.id
     };
-    const made = resolve(fixture, new Date(), lookup).map((a): AiAction => ({
+    const made = resolve(fixture, new Date(), lookup, String(s.preferences.time_format || "24h")).map((a): AiAction => ({
       ...a, id: id(), status: "proposed", error: null, result: null, remote: false, server: null, undoable: true, client: null, created_at: now()
     }));
     s.actions.push(...made);
@@ -294,7 +303,7 @@ export class DemoBackend extends EventTarget {
     }
     const answer = this.answer(method, path, url.searchParams, body ?? {});
     if (method !== "GET" && answer.status < 400) {
-      if (/^\/(tasks|pages|projects|calendar_events|captures)\b/.test(path)) this.state.writes++;
+      if (/^\/(tasks|pages|projects|calendar_events|captures)\b/.test(path) && !/\/suggestion_decisions\b/.test(path)) this.state.writes++;
       this.save();
       this.dispatchEvent(new Event("write"));
     }
@@ -366,12 +375,31 @@ export class DemoBackend extends EventTarget {
           if (q.get("auto_apply")) return json([]);
           return json(s.actions.filter((a) => (status === "undoable" ? a.status === "applied" : !status || a.status === status)));
         }
-        case "/routines": case "/focus_sessions": case "/notifications": case "/calendar_feeds": case "/publishing_domains":
+        case "/focus_sessions": return json(this.list("FocusSession"));
+        case "/routines": case "/notifications": case "/calendar_feeds": case "/publishing_domains":
         case "/settings/connections": case "/settings/devices": case "/settings/webhooks": case "/settings/runners":
-        case "/settings/passkeys": case "/workflows": case "/calendar_events":
+        case "/settings/passkeys": case "/workflows": case "/calendar_events": case "/web/watches": case "/view_feeds":
           return json([]);
         case "/suggestion_decisions/counts": return json({});
         case "/rates": return json({ base: "EUR", date: null, rates: {} });
+        // What agents, workflows and other members do: the demo has none of
+        // them, so these are always empty rather than refused, which would
+        // put an error where the screen's list goes.
+        case "/needs": return json({ items: [] });
+        case "/working": return json({ count: 0, items: [], next: null });
+        case "/presence/away": return json({ away_since: null, held: [], waiting_for_device: 0, brief: null });
+        case "/best_hours": return json({ best_hours: null });
+        case "/stuck_tasks": return json({ stuck: [] });
+        case "/follow_ups": return json({ follow_ups: [] });
+        case "/related": return json({ notes: [] });
+        case "/records/unseen": return json({ pages: [] });
+        case "/activity": return json({ receipts: [], next: null });
+      }
+      if (/^\/records\/[^/]+\/[^/]+\/marks$/.test(path)) return json({ seen_at: null, unseen: 0, marks: [] });
+      const focus = path.match(/^\/focus_sessions\/([^/]+)$/);
+      if (focus) {
+        const found = this.list("FocusSession").find((f) => f.id === focus[1]);
+        return found ? json(found) : refuse(404, "Not found");
       }
       const page = path.match(/^\/pages\/([^/]+)$/);
       if (page) {
@@ -510,6 +538,35 @@ export class DemoBackend extends EventTarget {
         return json(null, 204);
       }
       return json(this.write("CalendarEvent", { ...found, ...body, id: found.id, updated_at: now() }, "updated"));
+    }
+    // Reports that a note is on screen or was read, for other members and
+    // agents; the demo has neither, so there is nothing to keep.
+    if (/^\/records\/[^/]+\/[^/]+\/(viewing|seen)$/.test(path)) return json(null, 204);
+    if (path === "/notifications/read_all") return json([]);
+    if (/^\/notifications\/[^/]+$/.test(path)) return json(null, 204);
+    const decisions = path.match(/^\/pages\/([^/]+)\/suggestion_decisions(?:\/([^/]+))?$/);
+    if (decisions) return method === "DELETE" ? json(null, 204) : json({ id: decisions[2] ?? id(), page_id: decisions[1], ...body, created_at: now() }, decisions[2] ? 200 : 201);
+    if (path === "/focus_sessions" && method === "POST") {
+      const task = body.task_id ? s.tasks.find((t) => t.id === body.task_id) : undefined;
+      const session: FocusSession = {
+        id: id(), task_id: task?.id ?? null, task_title: task?.title ?? null, started_at: body.started_at || now(), ended_at: null,
+        planned_minutes: Number(body.planned_minutes) || 25, outcome: null, auto_extend: false, task_scheduled_at: task?.scheduled_at ?? null
+      };
+      return json(this.write("FocusSession", session, "created"), 201);
+    }
+    const focus = path.match(/^\/focus_sessions\/([^/]+)(\/finish)?$/);
+    if (focus) {
+      const found = this.list("FocusSession").find((f) => f.id === focus[1]) as FocusSession | undefined;
+      if (!found) return refuse(404, "Not found");
+      if (focus[2]) {
+        const ended = this.write("FocusSession", { ...found, ended_at: body.ended_at || now(), outcome: body.outcome === "finished" ? "finished" : "stopped" }, "updated");
+        const task = found.task_id ? s.tasks.find((t) => t.id === found.task_id) : undefined;
+        if (task && (body.then === "done" || body.then === "done_now")) this.changeTask(task, { status: "done", completed_at: now() });
+        return json(ended);
+      }
+      const planned = body.delta != null && (body.if_planned_minutes == null || body.if_planned_minutes === found.planned_minutes)
+        ? found.planned_minutes + Number(body.delta) : found.planned_minutes;
+      return json(this.write("FocusSession", { ...found, planned_minutes: planned, ...(body.auto_extend != null ? { auto_extend: !!body.auto_extend } : {}) }, "updated"));
     }
     const decided = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
     if (decided) {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DemoBackend, NOT_IN_DEMO } from "../src/demo/backend";
-import { FIXTURES } from "../src/demo/fixtures";
+import { FIXTURES, playable } from "../src/demo/fixtures";
 import { prefixedStorage } from "../src/demo/storage";
 
 const API = "http://localhost/demo/api/v1";
@@ -69,6 +69,78 @@ describe("the demo", () => {
     const restored = await (await call(backend, "GET", `/tasks/${taskId}`)).json();
     expect(restored.scheduled_at).toBe(original.scheduled_at);
     expect(new DemoBackend(prefixedStorage(localStorage)).state.tasks.find((t) => t.id === taskId)?.scheduled_at).toBe(original.scheduled_at);
+  });
+
+  // What Today, a note, Needs you and the sidebar read on every visit. A
+  // refusal here puts an error where the screen should be.
+  it("answers what the app's screens read instead of refusing it", async () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const note = backend.state.pages.find((p) => p.kind === "page")!;
+    for (const path of ["/needs", "/working", "/presence/away", "/best_hours", "/stuck_tasks", "/follow_ups", "/related?ref=task:1", "/records/unseen", `/records/page/${note.id}/marks`, "/web/watches", "/focus_sessions", "/activity"]) {
+      expect((await call(backend, "GET", path)).status, path).toBe(200);
+    }
+    for (const [method, path] of [["PUT", `/records/page/${note.id}/viewing`], ["DELETE", `/records/page/${note.id}/viewing`], ["POST", `/records/page/${note.id}/seen`], ["POST", "/notifications/read_all"]]) {
+      expect((await call(backend, method, path, {})).status, `${method} ${path}`).toBeLessThan(400);
+    }
+  });
+
+  it("starts and finishes a focus session, completing its task", async () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const task = backend.state.tasks.find((t) => t.status !== "done")!;
+    const { cursor } = await (await call(backend, "GET", "/changes?since=0")).json();
+    const started = await (await call(backend, "POST", "/focus_sessions", { task_id: task.id, planned_minutes: 20 })).json();
+    expect(started).toMatchObject({ task_id: task.id, task_title: task.title, planned_minutes: 20, ended_at: null });
+    expect((await (await call(backend, "PATCH", `/focus_sessions/${started.id}`, { delta: 15, if_planned_minutes: 20 })).json()).planned_minutes).toBe(35);
+    const ended = await (await call(backend, "POST", `/focus_sessions/${started.id}/finish`, { outcome: "finished", then: "done" })).json();
+    expect(ended.outcome).toBe("finished");
+    expect((await (await call(backend, "GET", `/tasks/${task.id}`)).json()).status).toBe("done");
+    const feed = await (await call(backend, "GET", `/changes?since=${cursor}`)).json();
+    expect(feed.changes.filter((c: any) => c.type === "FocusSession").map((c: any) => c.action)).toEqual(["created", "updated", "updated"]);
+  });
+
+  // The app keeps its copy of the workspace under the workspace's id, so a
+  // new id is what keeps it from showing the old records after Start over.
+  it("is a new workspace after starting over", async () => {
+    const storage = prefixedStorage(localStorage);
+    const backend = new DemoBackend(storage);
+    const before = backend.account;
+    expect(new DemoBackend(storage).account).toBe(before);
+    backend.reset();
+    expect(backend.account).not.toBe(before);
+    expect((await (await call(backend, "GET", "/me")).json()).account.id).toBe(backend.account);
+    expect(new DemoBackend(storage).account).toBe(backend.account);
+  });
+
+  it("offers a question only while the records it is about are there", () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const s = backend.state;
+    const lookup = {
+      task: (title: string) => s.tasks.find((t) => t.title === title && t.status !== "done"),
+      project: () => undefined,
+      note: (title: string) => s.pages.find((p) => p.title === title && p.kind !== "folder")?.id
+    };
+    const offered = () => FIXTURES.filter((f) => playable(f, lookup)).map((f) => f.id);
+    expect(offered()).toEqual(FIXTURES.map((f) => f.id));
+    s.pages = s.pages.filter((p) => p.title !== "BIO 214 lecture 5, kelp forests");
+    s.tasks = s.tasks.filter((t) => t.title !== "Collect photo consent forms");
+    expect(offered()).toEqual(["plan-hackathon-week"]);
+    s.pages = s.pages.filter((p) => p.title !== "Driftwood Hack" || p.kind === "folder");
+    expect(offered()).toEqual([]);
+  });
+
+  it("names each scripted change by its task, then its time in the person's format", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T09:00:00") });
+    try {
+      const backend = new DemoBackend(prefixedStorage(localStorage));
+      backend.state.preferences.time_format = "12h";
+      const plan = FIXTURES.find((f) => f.id === "plan-hackathon-week")!;
+      const summaries = backend.play(plan).map((a) => a.summary);
+      expect(summaries[0]).toMatch(/^Schedule “Collect photo consent forms”: \S+ 11:00 am$/);
+      expect(summaries.some((s) => /\b0\d:\d\d [ap]m/.test(s))).toBe(false);
+      expect(summaries.at(-1)).toMatch(/^Add “.+”: due /);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("counts only changes to the person's records towards the sign-up offer", async () => {

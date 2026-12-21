@@ -10,7 +10,7 @@ The same two sample sets are the onboarding starter content when `starter` names
 
 ## The simple case
 
-A visitor opens `/demo`. Today shows the hackathon's and the courses' tasks and events for this week, dated from today. They press "Plan my hackathon week". A panel opens at the right with the question as its heading, and the reply appears a paragraph at a time. Then seven proposed changes appear under it, each with "Change task" or "Add task" and "Dismiss", and "Accept all" at the bottom of the panel. They press "Accept all". Each row now shows "Undo", and Today moves the tasks to their new times. After their fifth change to a task, note, project or event, the dialog "Keep using Aquamarine" opens with "What you made here stays in this browser.", "Sign up" and "Self-host".
+A visitor opens `/demo`. Today shows the hackathon's and the courses' tasks and events for this week, dated from today. They press "Plan my hackathon week". The note "Driftwood Hack" opens, and a panel opens at the right with the question as its heading. The reply's first two lines show, with "More" under them. Then seven proposed changes appear, one line each: the change and task name ("Schedule “Collect photo consent forms”"), then the new time, muted ("Mon 11:00"), then a tick and a cross. "Accept all", the panel's one filled button, is at the bottom. They press "Accept all". Each row now shows "Undo", and Today moves the tasks to their new times. After their fifth change to a task, note, project or event, the dialog "Keep using Aquamarine" opens with "What you made here stays in this browser.", "Sign up" and "Self-host".
 
 ## The interaction, event by event
 
@@ -29,11 +29,13 @@ stateDiagram-v2
 ```
 
 - **Opening.** The page is `demo.html`, built separately from the app's own page, so the app's start-up files are unchanged. The server answers `/demo` with that file for anyone, signed in or not, with no session, cookie or boot script, and a policy that allows requests to this server only. A browser with no stored demo workspace gets both sets, dated from that day; a stored one is kept as it was left, its dates included.
-- **A question.** The panel opens beside the app (over the lower part of the window below 768 px). "Turn this lecture note into tasks" first opens the note "BIO 214 lecture 5, kelp forests". The reply's paragraphs appear 450 ms apart in a live region, then the proposals. A proposal names a task by its title; one whose task was deleted or renamed is left out. Asking again replaces the panel and makes fresh proposals; undecided earlier ones stay waiting.
-- **Deciding.** "Change task", "Add task" or "Add event" applies one change, "Dismiss" drops it, "Undo" puts the records back as they were. "Accept all" shows while more than one change is waiting. Each decision is a write to the stand-in, which the app sees through its usual change feed.
+- **Which questions show.** A question shows only while what it is about is in the workspace: its note, and at least one open task it changes. Deleting "BIO 214 lecture 5, kelp forests" hides "Turn this lecture note into tasks"; "Start over" brings it back. The panel opens only from a question.
+- **A question.** The panel opens beside the app (over the lower part of the window below 768 px). "Plan my hackathon week" first opens the note "Driftwood Hack", "Turn this lecture note into tasks" the note "BIO 214 lecture 5, kelp forests", and "What's waiting for me?" Today. The reply's paragraphs appear 450 ms apart in a live region, then the proposals. Only the first paragraph shows, cut to two lines, until "More"; "Less" folds it again. A proposal names a task by its title; one whose task was deleted or renamed is left out. A change's time follows the time format setting, with no leading zero in 12-hour time ("1:00 pm"). A name too long for the line ends in "…" and shows in full on hover. Asking again replaces the panel and makes fresh proposals; undecided earlier ones stay waiting.
+- **Deciding.** The tick (labelled "Change task", "Add task" or "Add event") applies one change, the cross ("Dismiss") drops it, "Undo" puts the records back as they were. "Accept all" shows while more than one change is waiting. Each decision is a write to the stand-in, which the app sees through its usual change feed.
 - **The offer.** It opens by itself once per browser tab, after the fifth write to a task, note, project, event or capture. Settings, themes and AI decisions do not count. "Keep using it" opens it at any time. "Sign up" goes to `/session/new`, "Self-host" to `/docs/self-hosting`. Nothing made in the demo is carried into a new account.
-- **Start over.** Replaces the stored workspace with both sets dated from today and reloads on Today. The offer can open by itself again.
-- **What the demo refuses.** A request for anything the stand-in does not hold answers "This isn't part of the demo." (404 for a read, 403 for a write), and the app shows it where it would show a server's refusal. That covers AI providers and keys, integrations, sharing, publishing, members, workflows, extension installs and file uploads.
+- **Start over.** Replaces the stored workspace with both sets dated from today and reloads on Today. The new workspace has a new id, so the app drops its copy of the old one and any writes still queued for it. The offer can open by itself again.
+- **What the stand-in answers.** Everything the app's screens read on the way: Today, Needs you (empty), the sidebar, notes with their seen marks and viewers, related records, notifications, activity, web watches and calendar feeds (empty), and focus sessions, which start, extend and finish (finishing with "Done" completes the task). Opening a note, marking it seen and the note editor's suggestion decisions are answered as writes that change nothing the person made.
+- **What the demo refuses.** A request for anything the stand-in does not hold answers "This isn't part of the demo." (404 for a read, 403 for a write), and the app shows it where it would show a server's refusal. That covers AI providers and keys, integrations, sharing, publishing, members, workflows, extension installs, file uploads and Autoplan.
 
 ## Modifiers
 
@@ -41,7 +43,7 @@ Below 1024 px the three questions move into the bar's "…" menu with "Start ove
 
 ## Cancel and interrupt
 
-The panel's "Close" (×) stops a reply that is still appearing and makes no proposals; proposals already made stay waiting. Closing the tab keeps the workspace as it was.
+The panel's "Close" (×), or Escape inside the panel, stops a reply that is still appearing and makes no proposals; proposals already made stay waiting. Closing the tab keeps the workspace as it was.
 
 ## Interactions with other systems
 
