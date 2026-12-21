@@ -147,16 +147,88 @@ const ZONE_KEY = "calendar_zone";
 function storedZone() {
   try { return validTimezone(localStorage.getItem(ZONE_KEY)); } catch { return undefined; }
 }
+
+// A pane's own calendar settings, in place of the device's and the
+// session's: the Calendar widget keeps them in its config.
+const CALENDAR_MODES = (Object.keys(MODE_LABEL) as Mode[]).map((m) => [m, MODE_LABEL[m]] as const);
+// Undefined in a change clears the setting.
+export interface CalendarSettings { mode?: Mode | undefined; fit?: boolean | undefined; rolling?: boolean | undefined; zone?: string | undefined }
+export interface CalendarSettingsSource { get: () => CalendarSettings; set: (patch: CalendarSettings) => void }
+
+const workspaceZoneOf = (store: Store) => validTimezone(store.pref("timezone")) || deviceZone();
+
+// The calendar's view settings as menu items, for its View menu and a
+// pane's settings menu. `modes` is left empty where the header shows them.
+export function CalendarSettingsItems(props: {
+  modes: readonly (readonly [string, string])[]; mode: string; onMode: (mode: string) => void;
+  timed: boolean; fit: boolean; onFit: () => void; rolling: boolean; onRolling: () => void; zone: string; onZone: () => void;
+}) {
+  return (
+    <>
+      <Show when={props.modes.length > 1}>
+        <DropdownMenuRadioGroup value={props.mode} onChange={props.onMode}>
+          <For each={props.modes}>{([m, label]) => <DropdownMenuRadioItem value={m} closeOnSelect>{label}</DropdownMenuRadioItem>}</For>
+        </DropdownMenuRadioGroup>
+        <Show when={props.timed}><DropdownMenuSeparator /></Show>
+      </Show>
+      <Show when={props.timed}>
+        <DropdownMenuCheckboxItem checked={props.fit} onChange={props.onFit}>Fit day in pane</DropdownMenuCheckboxItem>
+        <Show when={props.mode === "week"}>
+          <DropdownMenuCheckboxItem checked={props.rolling} onChange={props.onRolling}>Week starts on the day shown</DropdownMenuCheckboxItem>
+        </Show>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={props.onZone}><Globe size={14} aria-hidden="true" />Timezone: {props.zone}</DropdownMenuItem>
+      </Show>
+    </>
+  );
+}
+
+// The Calendar widget's settings menu: its own Month, then the calendar's
+// views and their settings.
+export type CalendarWidgetSettings = Omit<CalendarSettings, "mode"> & { mode?: Mode | "month" | undefined };
+export function CalendarWidgetItems(props: { store: Store; settings: CalendarWidgetSettings; set: (patch: CalendarWidgetSettings) => void; onZone: () => void }) {
+  const store = useStore(props.store);
+  const mode = () => props.settings.mode ?? "month";
+  return (
+    <CalendarSettingsItems modes={[["month", "Month"], ...CALENDAR_MODES]} mode={mode()} onMode={(m) => props.set({ mode: m as Mode | "month" })}
+      timed={mode() !== "month"} fit={props.settings.fit ?? true} onFit={() => props.set({ fit: !(props.settings.fit ?? true) })}
+      rolling={!!props.settings.rolling} onRolling={() => props.set({ rolling: !props.settings.rolling })}
+      zone={props.settings.zone || (store(), workspaceZoneOf(props.store))} onZone={props.onZone} />
+  );
+}
+
+// Picks the timezone the calendar is shown in; undefined follows the workspace's.
+export function ZoneDialog(props: { store: Store; open: boolean; onOpenChange: (open: boolean) => void; value: string | undefined; onChange: (zone: string | undefined) => void }) {
+  const store = useStore(props.store);
+  const workspaceZone = () => (store(), workspaceZoneOf(props.store));
+  const pick = (next: string) => props.onChange(next === workspaceZone() ? undefined : next);
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent class="zone-dialog">
+        <DialogTitle>Timezone</DialogTitle>
+        <TimezonePicker class="vselect zone" label="Timezone" value={props.value || workspaceZone()} onChange={pick} />
+        <Show when={props.value}>
+          <Button variant="link" size="sm" class="h-auto self-start p-0" onClick={() => props.onChange(undefined)}>Use the workspace timezone ({workspaceZone()})</Button>
+        </Show>
+      </DialogContent>
+    </Dialog>
+  );
+}
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 // True for a pointer event from another finger than the one that began the drag `down`.
 const otherPointer = (down: PointerEvent, e: Event) => e instanceof MouseEvent && (e as PointerEvent).pointerId !== down.pointerId;
 
 // `date`: the day to open on. `onDate` hears each day shown after it, or
 // null back on today, so the tab that opened it keeps the day it shows.
-export function CalendarView(props: { store: Store; nav: Nav; date?: string | undefined; onDate?: ((date: string | null) => void) | undefined }) {
+// `settings`: a pane's own settings, which leave the screen's alone; the
+// pane's settings menu then holds the View menu's items.
+export function CalendarView(props: { store: Store; nav: Nav; date?: string | undefined; onDate?: ((date: string | null) => void) | undefined; settings?: CalendarSettingsSource | undefined }) {
   const store = useStore(props.store);
   const startsOnSunday = () => store().pref("week_start") === "sunday";
-  const [picked, setPicked] = createSignal<Mode>(firstMode());
+  const own = () => props.settings?.get();
+  const [screenMode, setScreenMode] = createSignal<Mode>(firstMode());
+  // A pane's unset settings take the defaults, not the screen's choices.
+  const picked = () => (props.settings ? own()?.mode ?? "week" : screenMode());
   const [width, setWidth] = createSignal(0);
   const mode = () => fittingMode(picked(), width());
   const fittingModes = () => (["day", "three", "week"] as Mode[]).filter((m) => fittingMode(m, width()) === m);
@@ -170,24 +242,30 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // header stays on one row. Per mode, the widest width that wrapped.
   const [wrappedAt, setWrappedAt] = createSignal<Partial<Record<Mode, number>>>({});
   const tight = () => !compact() && width() <= (wrappedAt()[mode()] ?? 0);
-  const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
-  const [pickedZone, setPickedZone] = createSignal(storedZone());
+  const workspaceZone = () => (store(), workspaceZoneOf(props.store));
+  const [screenZone, setScreenZone] = createSignal(storedZone());
+  const pickedZone = () => (props.settings ? validTimezone(own()?.zone) : screenZone());
   const zone = () => pickedZone() || workspaceZone();
-  createEffect(() => showCalendarZone(zone()));
-  onCleanup(() => showCalendarZone(undefined));
-  const pickZone = (next: string) => {
-    const kept = next === workspaceZone() ? undefined : next;
-    setPickedZone(kept);
+  // The status bar names the screen's zone, not a pane's.
+  if (!props.settings) {
+    createEffect(() => showCalendarZone(zone()));
+    onCleanup(() => showCalendarZone(undefined));
+  }
+  const pickZone = (kept: string | undefined) => {
+    if (props.settings) return props.settings.set({ zone: kept });
+    setScreenZone(kept);
     try {
       if (kept) localStorage.setItem(ZONE_KEY, kept);
       else localStorage.removeItem(ZONE_KEY);
     } catch { /* storage unavailable */ }
   };
   const [anchor, setAnchor] = createSignal(props.date || store().today?.date || dayIn(new Date(), zone()));
-  const [rolling, setRolling] = createSignal(storedRolling());
+  const [screenRolling, setScreenRolling] = createSignal(storedRolling());
+  const rolling = () => (props.settings ? !!own()?.rolling : screenRolling());
   const toggleRolling = () => {
     const next = !rolling();
-    setRolling(next);
+    if (props.settings) return props.settings.set({ rolling: next });
+    setScreenRolling(next);
     try { localStorage.setItem(ROLLING_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
   };
   const [data, setData] = createSignal<Calendar | null>(null);
@@ -307,7 +385,11 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   };
   window.addEventListener("keydown", onPlanKey);
   onCleanup(() => window.removeEventListener("keydown", onPlanKey));
-  const switchMode = (next: Mode) => { lastMode = next; setPicked(next); };
+  const switchMode = (next: Mode) => {
+    if (props.settings) return props.settings.set({ mode: next });
+    lastMode = next;
+    setScreenMode(next);
+  };
 
   // Events the AI proposes, drawn dashed where they would go. Compared by
   // id, so other store changes keep the blocks.
@@ -350,10 +432,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     }
     return out;
   };
-  const [fit, setFit] = createSignal(storedFit());
+  const [screenFit, setScreenFit] = createSignal(storedFit());
+  const fit = () => (props.settings ? own()?.fit ?? true : screenFit());
   const toggleFit = () => {
     const next = !fit();
-    setFit(next);
+    if (props.settings) return props.settings.set({ fit: next });
+    setScreenFit(next);
     try { localStorage.setItem(FIT_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
   };
   // With Fit day the grid fills the scroll area and the hours row takes what
@@ -744,34 +828,27 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           )}</Show>
         </div>
         <div class="actions">
-          <Show when={!compact() && fittingModes().length > 1}>
-            <Segmented label="View" options={fittingModes().map((m) => [m, MODE_LABEL[m]] as const)} value={mode()} onChange={switchMode} />
-          </Show>
-          <DropdownMenu>
-            {/* Compact, the button gives its room to the dates; the grid shows the view. */}
-            <DropdownMenuTrigger as={Button} size="sm" variant="outline" class="view-picker" title="View options" aria-label={compact() ? `View: ${MODE_LABEL[mode()]}` : undefined}>
-              <SlidersHorizontal size={14} aria-hidden="true" />
-              <Show when={!compact()}><span>View</span></Show>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <Show when={compact()}>
-                <DropdownMenuItem onSelect={() => setAnchor(today())}>Go to today</DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <Show when={fittingModes().length > 1}>
-                  <DropdownMenuRadioGroup value={mode()} onChange={(m: string) => switchMode(m as Mode)}>
-                    <For each={fittingModes()}>{(m) => <DropdownMenuRadioItem value={m} closeOnSelect>{MODE_LABEL[m]}</DropdownMenuRadioItem>}</For>
-                  </DropdownMenuRadioGroup>
+          {/* In a pane the pane's settings menu holds the view and its settings. */}
+          <Show when={!props.settings}>
+            <Show when={!compact() && fittingModes().length > 1}>
+              <Segmented label="View" options={fittingModes().map((m) => [m, MODE_LABEL[m]] as const)} value={mode()} onChange={switchMode} />
+            </Show>
+            <DropdownMenu>
+              {/* Compact, the button gives its room to the dates; the grid shows the view. */}
+              <DropdownMenuTrigger as={Button} size="sm" variant="outline" class="view-picker" title="View options" aria-label={compact() ? `View: ${MODE_LABEL[mode()]}` : undefined}>
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <Show when={!compact()}><span>View</span></Show>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <Show when={compact()}>
+                  <DropdownMenuItem onSelect={() => setAnchor(today())}>Go to today</DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </Show>
-              </Show>
-              <DropdownMenuCheckboxItem checked={fit()} onChange={toggleFit}>Fit day in pane</DropdownMenuCheckboxItem>
-              <Show when={mode() === "week"}>
-                <DropdownMenuCheckboxItem checked={rolling()} onChange={toggleRolling}>Week starts on the day shown</DropdownMenuCheckboxItem>
-              </Show>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setZoneOpen(true)}><Globe size={14} aria-hidden="true" />Timezone: {zone()}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <CalendarSettingsItems modes={compact() ? fittingModes().map((m) => [m, MODE_LABEL[m]] as const) : []} mode={mode()} onMode={(m) => switchMode(m as Mode)}
+                  timed fit={fit()} onFit={toggleFit} rolling={rolling()} onRolling={toggleRolling} zone={zone()} onZone={() => setZoneOpen(true)} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Show>
           <Show when={inkOn()}>
             <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={14} /></IconButton>
           </Show>
@@ -791,15 +868,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           </Stepper>
         </div>
       </header>
-      <Dialog open={zoneOpen()} onOpenChange={setZoneOpen}>
-        <DialogContent class="zone-dialog">
-          <DialogTitle>Timezone</DialogTitle>
-          <TimezonePicker class="vselect zone" label="Timezone" value={zone()} onChange={pickZone} />
-          <Show when={pickedZone()}>
-            <Button variant="link" size="sm" class="h-auto self-start p-0" onClick={() => pickZone(workspaceZone())}>Use the workspace timezone ({workspaceZone()})</Button>
-          </Show>
-        </DialogContent>
-      </Dialog>
+      <ZoneDialog store={props.store} open={zoneOpen()} onOpenChange={setZoneOpen} value={pickedZone()} onChange={pickZone} />
       <Dialog open={sourcesOpen()} onOpenChange={setSourcesOpen}>
         <DialogContent>
           <DialogTitle>Calendars</DialogTitle>

@@ -20,6 +20,9 @@ export interface Widget {
   detailed?: boolean;
   // The task list widget's Mine / Everyone in a shared workspace.
   owner?: "mine" | "everyone";
+  // The calendar widget's view and the calendar settings it keeps apart
+  // from the calendar screen's.
+  calendar?: { mode?: "month" | "day" | "three" | "week"; fit?: boolean; rolling?: boolean; zone?: string };
   // The links widget's graph shows two steps out.
   depth?: 2;
   // The saved view the Saved view widget shows.

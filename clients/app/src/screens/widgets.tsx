@@ -6,6 +6,7 @@ import type { Nav } from "./shell";
 import type { Calendar, CalendarEvent, Page, Routine, RoutineStep, Task } from "../types";
 import { addDays } from "../calendar";
 import type { Widget } from "../layout";
+import type { CalendarWidgetSettings } from "./calendar";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate, noteTitle } from "../format";
@@ -32,6 +33,9 @@ import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 
 // The Lists screen's views, loaded with that screen.
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
+const CalendarView = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarView })));
+const CalendarWidgetItems = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarWidgetItems })));
+const ZoneDialog = lazy(() => import("./calendar").then((m) => ({ default: m.ZoneDialog })));
 const TaskViewsMenuItems = lazy(() => import("./views").then((m) => ({ default: m.TaskViewsMenuItems })));
 const LinkGraphWidget = lazy(() => import("./link_graph_widget").then((m) => ({ default: m.LinkGraphWidget })));
 const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) => ({ default: m.SavedViewWidget })));
@@ -349,7 +353,42 @@ function monthRange(month: string): [string, string] {
   return [`${month}-01`, `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`];
 }
 
+// The widget's own month, or the calendar screen's day, 3 days or week with
+// that screen's settings. All of them are kept in the widget's config.
 function CalendarWidget(props: WidgetProps) {
+  const [settings, setSettings] = createSignal<CalendarWidgetSettings>({ ...props.config.calendar });
+  const set = (patch: CalendarWidgetSettings) => {
+    const next: CalendarWidgetSettings = { ...settings(), ...patch };
+    for (const key of Object.keys(next) as (keyof CalendarWidgetSettings)[]) if (next[key] === undefined) delete next[key];
+    setSettings(next);
+    props.config.calendar = next as NonNullable<Widget["calendar"]>;
+    props.tools.save();
+  };
+  const [zoneOpen, setZoneOpen] = createSignal(false);
+  const timed = () => { const m = settings().mode; return m && m !== "month" ? m : null; };
+  return (
+    <>
+      <WidgetMenu head={props.head}>
+        <CalendarWidgetItems store={props.store} settings={settings()} set={set} onZone={() => setZoneOpen(true)} />
+      </WidgetMenu>
+      <Show when={zoneOpen()}>
+        <Suspense><ZoneDialog store={props.store} open onOpenChange={setZoneOpen} value={settings().zone} onChange={(zone) => set({ zone })} /></Suspense>
+      </Show>
+      <Show when={timed()} fallback={<MonthCalendar {...props} />}>{(mode) => (
+        <div class="widget-body screen">
+          <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
+          <Suspense fallback={<WidgetEmpty text="Loading" />}>
+            <div class="page wide calendar-page">
+              <CalendarView store={props.store} nav={props.nav} settings={{ get: () => ({ ...settings(), mode: mode() }), set }} />
+            </div>
+          </Suspense>
+        </div>
+      )}</Show>
+    </>
+  );
+}
+
+function MonthCalendar(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
   const [month, setMonth] = createSignal(today().slice(0, 7));

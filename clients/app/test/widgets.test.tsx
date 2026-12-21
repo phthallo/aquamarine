@@ -7,6 +7,7 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { widgetByKind } from "../src/screens/widgets";
 import { SCREEN_WIDGET } from "../src/screens/screen_widget";
 import type { Nav } from "../src/screens/shell";
+import type { Widget } from "../src/layout";
 import { preload } from "./preload";
 import { NARROW } from "../src/ui/responsive";
 
@@ -28,7 +29,7 @@ async function mountWidget(kind: string, options: Record<string, unknown>, confi
   await before?.(store);
   const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
   const head = document.body.appendChild(document.createElement("header"));
-  const saved = { kind, ...config };
+  const saved: Widget = { kind, ...config };
   const save = vi.fn();
   const { container, unmount } = render(() => (
     <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={saved}
@@ -207,6 +208,54 @@ describe("week widgets", () => {
 });
 
 describe("calendar widget", () => {
+  beforeAll(() => preload("screens/calendar"));
+
+  it("offers Month, then the calendar screen's views and its View menu", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { calendarScreen } = await import("../src/screens/calendar");
+    const screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    const views = await vi.waitFor(() => { const el = screen.el.querySelectorAll<HTMLElement>('[role=group][aria-label="View"] button'); expect(el.length).toBeGreaterThan(1); return [...el].map((b) => b.textContent!.trim()); });
+    const trigger = screen.el.querySelector<HTMLElement>(".view-picker")!;
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    await wait();
+    const menu = [...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")].map((el) => el.textContent!.trim());
+    screen.dispose?.();
+    store.stop();
+    document.body.innerHTML = "";
+
+    const { head, done } = await mountWidget("calendar", {});
+    expect(await openSettings(head)).toEqual(["Month", ...views]);
+    await pickSetting("Week");
+    expect(await openSettings(head)).toEqual(["Month", ...views, ...menu]);
+    done();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps its view and calendar settings in its own config, apart from the calendar screen's", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    localStorage.clear();
+    const a = await mountWidget("calendar", {});
+    const b = await mountWidget("calendar", {});
+    await openSettings(a.head);
+    await pickSetting("Day");
+    await vi.waitFor(() => expect(a.container.querySelector(".calendar-page header")).not.toBeNull());
+    await openSettings(a.head);
+    await pickSetting("Fit day in pane");
+    expect(a.saved.calendar).toEqual({ mode: "day", fit: false });
+    expect(b.saved.calendar).toBeUndefined();
+    expect(b.container.querySelector(".cal-month")).not.toBeNull();
+    expect(["calendar_fit_day", "calendar_rolling_week", "calendar_zone"].map((k) => localStorage.getItem(k))).toEqual([null, null, null]);
+    expect(a.writes).toEqual([]);
+    a.done();
+    b.done();
+    vi.unstubAllGlobals();
+  });
+
   it("marks the days of the month with an open task or an event, named in a full tile", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { container, done } = await mountWidget("calendar", {
