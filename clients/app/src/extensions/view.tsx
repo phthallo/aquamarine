@@ -26,6 +26,8 @@ import type { MouseTool } from "../ink/surface";
 import type { FrameInkLink } from "./frame_ink";
 import { IconButton } from "~/ui/icon-button";
 import { Eraser, PenTool, Undo2 } from "lucide-solid";
+import { Button } from "~/ui/button";
+import type { IndexEntry } from "./manifest";
 
 // Attributes the frame reads as names, paths or text, never as a URL.
 // DOMPurify drops an allowed attribute whose value looks like a URL with an
@@ -342,6 +344,19 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   onMount(() => window.addEventListener("keydown", key));
   onCleanup(() => window.removeEventListener("keydown", key));
 
+  // The same prompt as Settings' Install, so the tab fills in where it is.
+  async function installHere() {
+    const h = host();
+    if (!h) return;
+    const settings = await import("../screens/settings/extensions");
+    if (!props.store.manager) return notice({ kind: "failed", text: settings.MANAGERS_ONLY });
+    let index: IndexEntry[] = [];
+    if (!await attempt(async () => { index = await h.index(); })) return;
+    const found = index.find((e) => e.id === props.extensionId);
+    if (!found) return notice({ kind: "failed", text: "Not installed: the extension index has no such extension" });
+    await settings.installAndEnable(h, found);
+  }
+
   return (
     <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
@@ -349,7 +364,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       <Show when={entry()} fallback={
         <Show when={!arriving()} fallback={<p class="empty ext-loading">Loading</p>}>
         <Show when={host() && !host()!.installed.has(props.extensionId)} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
-          <p class="empty">This tab's extension isn't installed on this device. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Install it</a></p>
+          <p class="empty">This tab's extension isn't installed on this device. <Button variant="link" onClick={() => void installHere()}>Install it</Button></p>
         </Show>
         </Show>
       }>

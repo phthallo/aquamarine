@@ -27,7 +27,7 @@ const LABELS: Record<string, string> = {
 
 // The server lets only managers register (enable) or remove an extension,
 // so a member could install one and then neither enable nor remove it.
-const MANAGERS_ONLY = "Only the workspace owner and admins can change these.";
+export const MANAGERS_ONLY = "Only the workspace owner and admins can change these.";
 
 // "read:notes" as a sentence fragment for the permission prompt. A scope
 // limited to one extension names it with `name`.

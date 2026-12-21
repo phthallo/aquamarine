@@ -2341,6 +2341,37 @@ describe("end-to-end encrypted collections", () => {
     expect(await text()).toContain("This tab's extension is off. Turn it on");
   });
 
+  it("installs a tab's missing extension from the tab with Settings' prompt, and shows the tab in place", async () => {
+    const { store, host } = await workspace();
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text);
+    const hash = location.hash;
+    const screen = extensionViewScreen(store, nav, viewRoute("people", "people"));
+    document.body.append(screen.el);
+    try {
+      const installIt = () => [...screen.el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Install it")!;
+      await vi.waitFor(() => expect(installIt()).toBeTruthy());
+
+      installIt().click();
+      await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Install People?"));
+      dialogButton("Cancel")!.click();
+      await vi.waitFor(() => expect(document.querySelector(".confirm")).toBeNull());
+      expect(host.states()).toEqual([]);
+
+      installIt().click();
+      await vi.waitFor(() => expect(dialogButton("Install")).toBeTruthy());
+      dialogButton("Install")!.click();
+      await vi.waitFor(() => expect(host.states().find((s) => s.id === "people")).toMatchObject({ enabled: true }));
+      await vi.waitFor(() => expect(screen.el.querySelector(".ext-frame-slot")).not.toBeNull());
+      expect(screen.el.textContent).not.toContain("isn't installed");
+      expect(nav.go).not.toHaveBeenCalled();
+      expect(location.hash).toBe(hash);
+    } finally {
+      screen.dispose?.();
+      screen.el.remove();
+    }
+  });
+
   it("keeps an extension that reads encrypted notes from writing plain tasks or sending a web address out", async () => {
     const reader = await running("", ["read:notes", "write:tasks"]);
     const writer = await running("", ["write:tasks"]);
