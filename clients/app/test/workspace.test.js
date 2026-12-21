@@ -58,7 +58,7 @@ async function setup(layout) {
 describe("workspace", () => {
   // Screens and extension widgets load with a dynamic import. A cold import can finish after
   // the file's jsdom is torn down, where Solid's module setup needs `window`.
-  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "extensions/widget"));
+  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/link_graph_widget", "extensions/widget"));
 
   it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({

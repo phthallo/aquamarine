@@ -95,7 +95,7 @@ import { glideTo } from "~/lib/glide";
 import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
 import { renameLinks } from "../wikilink_rename";
 import { matchTitles } from "../editor/note_titles";
-import { openGraph } from "./link_graph_widget";
+import { showGraph } from "../link_open";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
 import "../styles/notes.css";
@@ -228,7 +228,7 @@ export function pagesScreen(store: Store, nav: Nav, folderId?: string): Screen {
   };
 }
 
-type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai">;
+type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai"> & Partial<Pick<Nav, "openTab" | "widget">>;
 
 const MODES = ["read", "edit", "source"] as const;
 type Mode = (typeof MODES)[number];
@@ -708,7 +708,7 @@ function PageEditor(props: PageViewProps) {
       { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
       { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
       ...(props.store.aiEnabled ? [{ label: "Ask about this note", glyph: MessageSquare, aliases: ["ask ai"], run: () => props.store.ai.askAbout(`page:${p.id}`, noteTitle(p)) }] : []),
-      { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
+      { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => showGraph(props.store, props.nav, p.id) },
       { label: "Note history", glyph: History, aliases: ["versions", "revisions", "restore version"], run: () => history(p.id) },
       p.template
         ? { label: "Stop using as template", glyph: LayoutTemplate, run: () => setTemplate(props.store, p.id, false) }
@@ -904,7 +904,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() ? toggleWriting : undefined} onPublish={eink() ? () => openPublish?.() : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() ? toggleWriting : undefined} onPublish={eink() ? () => openPublish?.() : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>

@@ -1,74 +1,66 @@
 // The Links section at the end of a note: what the note mentions ("In this
-// note") and what links to it ("Links here"), as two lists or as the graph.
-// Both come from graphAround, the graph's own data, so the List and Graph
-// views agree; what links here is filled in from the server's answer too,
-// for records this device holds no index of.
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js";
+// note") and what links to it ("Links here"), with a link to the graph.
+// The same lists are the Links widget's List mode. Both come from
+// linksAround, the graph's own data, so the list and the graph agree; what
+// links here is filled in from the server's answer too, for records this
+// device holds no index of.
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { ChevronRight } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page } from "../types";
-import { graphAround, isDaily, type GraphNode } from "../link_graph";
+import { isDaily, linksAround, type GraphNode } from "../link_graph";
 import { coreRef, linkedFrom, parseCoreRef, type Backlink } from "../links";
 import { hostFor } from "../extensions/hosts";
-import { Segmented } from "~/ui/segmented";
-import { useBox } from "~/ui/responsive";
-import { LinkGraph, openNode, type GraphNav } from "./link_graph_widget";
+import { firstRows, linkRows } from "../link_list";
+import { openNode, showGraph, type GraphNav } from "../link_open";
+import { signalPer } from "../signal_per";
+import "../styles/note_links.css";
 
-type Shown = "list" | "graph";
-const VIEW_KEY = "aquamarine.note-links-view";
-const GRAPH_HEIGHT = 320;
 const SNIPPET = 160;
 const SNIPPET_FETCHES = 12;
 
-function savedView(): Shown {
-  try { return localStorage.getItem(VIEW_KEY) === "graph" ? "graph" : "list"; } catch { return "list"; }
-}
-
 // One row of either list. `id` is a note's id or a record's ref, as in the graph.
-interface Item { id: string; node: GraphNode; kind: string; snippet: string }
+export interface LinkItem { id: string; node: GraphNode; kind: string; snippet: string }
 
-export function NoteLinks(props: { store: Store; nav: GraphNav; pageId: string; onOpen?: () => void }) {
-  const store = useStore(props.store);
-  const heading = createUniqueId();
-  const [view, setView] = createSignal<Shown>(savedView());
-  const pick = (next: Shown) => {
-    setView(next);
-    try { localStorage.setItem(VIEW_KEY, next); } catch { /* storage unavailable */ }
-  };
-  const graph = createMemo(() => graphAround(store(), props.pageId, 1), undefined,
+// The two lists of note `pageId`, kept up to date with the store.
+export function useNoteLinks(store: Store, pageId: () => string): { out: Accessor<LinkItem[]>; here: Accessor<LinkItem[]> } {
+  const s = useStore(store);
+  const near = createMemo(() => linksAround(s(), pageId()), undefined,
     { equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b)) });
-  const centre = () => store().pages.get(props.pageId);
+  const centre = () => s().pages.get(pageId());
 
-  // What links here that the graph has no node for, from the server.
+  // What links here that this device has no node for, from the server.
   const [found, setFound] = createSignal<Backlink[]>([]);
-  createEffect(on(() => props.pageId, (id) => {
+  createEffect(on(pageId, (id) => {
     let live = true;
     onCleanup(() => { live = false; });
     setFound([]);
-    void linkedFrom(props.store, coreRef("note", id), (part) => { if (live) setFound(part); })
+    void linkedFrom(store, coreRef("note", id), (part) => { if (live) setFound(part); })
       .catch(() => null).then((all) => { if (live && all) setFound(all); });
   }));
 
   const kindOf = (node: GraphNode) => {
-    if (node.kind === "note") { const p = store().pages.get(node.id); return p && isDaily(p) ? "daily note" : "note"; }
+    if (node.kind === "note") return node.date ? "daily note" : "note";
     if (node.kind === "missing") return "not created yet";
     const core = parseCoreRef(node.id);
     if (core) return core.kind;
     const slash = node.id.indexOf("/");
-    return hostFor(props.store)?.referenceFor(node.id.slice(0, slash), node.label)?.extensionName ?? "";
+    return hostFor(store)?.referenceFor(node.id.slice(0, slash), node.label)?.extensionName ?? "";
   };
-  const item = (node: GraphNode, snippet = ""): Item => ({ id: node.id, node, kind: kindOf(node), snippet });
+  const item = (node: GraphNode, snippet = ""): LinkItem => ({ id: node.id, node, kind: kindOf(node), snippet });
 
-  const out = createMemo(() => (graph()?.nodes ?? []).filter((n) => n.side === "out" && n.step === 1).map((n) => item(n)));
+  const out = createMemo(() => (near()?.first ?? []).filter((n) => n.side === "out").map((n) => item(n)));
   const hereNodes = createMemo(() => {
-    const nodes = (graph()?.nodes ?? []).filter((n) => n.step === 1 && (n.side === "in" || n.both));
+    const nodes = (near()?.first ?? []).filter((n) => n.side === "in" || n.both);
     const seen = new Set(nodes.map((n) => n.id));
     for (const link of found()) {
       const core = parseCoreRef(link.ref);
       const id = core?.kind === "note" ? core.id : link.ref;
-      if (seen.has(id) || id === props.pageId) continue;
+      if (seen.has(id) || id === pageId()) continue;
       seen.add(id);
-      nodes.push({ id, kind: link.kind, label: link.label, side: "in", step: 1, parent: null });
+      const page = core?.kind === "note" ? s().pages.get(id) : undefined;
+      nodes.push({ id, kind: link.kind, label: link.label, side: "in", step: 1, parent: null, date: page && isDaily(page) ? page.title.trim() : undefined });
     }
     return nodes;
   });
@@ -80,66 +72,95 @@ export function NoteLinks(props: { store: Store; nav: GraphNav; pageId: string; 
     let live = true;
     onCleanup(() => { live = false; });
     for (const id of ids.split(" ").filter(Boolean).slice(0, SNIPPET_FETCHES)) {
-      const known = store().pages.get(id);
+      const known = s().pages.get(id);
       if (bodies().has(id) || !known || typeof known.body === "string" || known.locked) continue;
-      void props.store.loadPage(id).then((full) => {
+      void store.loadPage(id).then((full) => {
         if (live) setBodies((was) => new Map(was).set(id, full));
       }, () => null);
     }
   }));
   const here = createMemo(() => {
     const self = centre();
-    const resolve = store().linkResolver();
-    const bodyOf = (id: string) => { const p = store().pages.get(id); return typeof p?.body === "string" ? p : bodies().get(id); };
+    const resolve = s().linkResolver();
+    const bodyOf = (id: string) => { const p = s().pages.get(id); return typeof p?.body === "string" ? p : bodies().get(id); };
     return hereNodes().map((n) => item(n, n.kind === "note" && self ? linkSnippet(bodyOf(n.id), self, resolve) : ""));
   });
+  return { out, here };
+}
 
-  let canvas: HTMLDivElement | undefined;
-  const [box, setBox] = createSignal<HTMLDivElement>();
-  const size = useBox(box);
+// "In this note" and "Links here", side by side where there is room.
+export function LinkLists(props: { store: Store; nav: GraphNav; pageId: string; out: LinkItem[]; here: LinkItem[]; onOpen?: (() => void) | undefined }) {
   const open = (e: MouseEvent, node: GraphNode) => {
     e.preventDefault();
     openNode(props.store, props.nav, node, e.ctrlKey || e.metaKey);
     props.onOpen?.();
   };
-  const row = (i: Item) => (
+  const row = (i: LinkItem, inDays = false) => (
     <li>
       <a href={i.node.kind === "note" ? `#/page/${i.id}` : "#"} class={i.node.kind === "missing" ? "missing" : undefined} onClick={(e) => open(e, i.node)}>{i.node.label}</a>
-      <Show when={i.kind}><span class="kind">{i.kind}</span></Show>
+      <Show when={i.kind && !inDays}><span class="kind">{i.kind}</span></Show>
       <Show when={i.snippet}><p class="snippet">{i.snippet}</p></Show>
     </li>
   );
+  return (
+    <div class="note-links-lists">
+      <Show when={props.out.length}>
+        <LinkGroup title="In this note" items={props.out} pageId={props.pageId} row={row} />
+      </Show>
+      <Show when={props.here.length}>
+        <LinkGroup title="Links here" items={props.here} pageId={props.pageId} row={row} />
+      </Show>
+    </div>
+  );
+}
 
+// One list: daily notes newest first, folded into one row past a few, and
+// the first rows only until "Show N more".
+function LinkGroup(props: { title: string; items: LinkItem[]; pageId: string; row: (i: LinkItem, inDays?: boolean) => JSX.Element }) {
+  const [all, setAll] = signalPer(() => props.pageId, false);
+  const [daysOpen, setDaysOpen] = signalPer(() => props.pageId, false);
+  const rows = createMemo(() => firstRows(linkRows(props.items, (i) => i.node.date), all()));
+  const days = createUniqueId();
+  return (
+    <div>
+      <h3>{props.title}</h3>
+      <ul>
+        <For each={rows().shown}>{(r) => (
+          <Show when={r.kind === "days" && r} fallback={props.row((r as { item: LinkItem }).item)}>{(d) => (
+            <li class="note-links-days">
+              <button type="button" class="note-links-toggle" aria-expanded={daysOpen()} aria-controls={days} onClick={() => setDaysOpen(!daysOpen())}>
+                {d().items.length} daily notes<ChevronRight size={14} aria-hidden="true" />
+              </button>
+              <Show when={daysOpen()}>
+                <ul id={days}><For each={d().items}>{(i) => props.row(i, true)}</For></ul>
+              </Show>
+            </li>
+          )}</Show>
+        )}</For>
+      </ul>
+      <Show when={rows().more}>
+        <button type="button" class="note-links-toggle" onClick={() => setAll(true)}>Show {rows().more} more</button>
+      </Show>
+    </div>
+  );
+}
+
+export function NoteLinks(props: { store: Store; nav: GraphNav; pageId: string; onOpen?: () => void }) {
+  const heading = createUniqueId();
+  const { out, here } = useNoteLinks(props.store, () => props.pageId);
+  const graph = (e: MouseEvent) => {
+    e.preventDefault();
+    props.onOpen?.();
+    void showGraph(props.store, props.nav, props.pageId);
+  };
   return (
     <Show when={out().length || here().length}>
       <section class="note-links" aria-labelledby={heading}>
         <header>
           <h2 id={heading}>Links</h2>
-          <Segmented label="Show links as" options={[["list", "List"], ["graph", "Graph"]]} value={view()} onChange={pick} />
+          <a href="#" class="note-links-open" onClick={graph}>Open graph</a>
         </header>
-        <Show when={view() === "graph"} fallback={
-          <div class="note-links-lists">
-            <Show when={out().length}>
-              <div>
-                <h3>In this note</h3>
-                <ul><For each={out()}>{row}</For></ul>
-              </div>
-            </Show>
-            <Show when={here().length}>
-              <div>
-                <h3>Links here</h3>
-                <ul><For each={here()}>{row}</For></ul>
-              </div>
-            </Show>
-          </div>
-        }>
-          <div class="note-links-graph" ref={(el) => { canvas = el; setBox(el); }}>
-            <Show when={size().width}>
-              <LinkGraph store={props.store} nav={props.nav} pageId={props.pageId} depth={1} width={size().width} height={GRAPH_HEIGHT}
-                orientation={size().width < 480 ? "stacked" : "across"} onEscape={() => canvas?.closest<HTMLElement>(".note-links")?.querySelector<HTMLElement>(".segment button[aria-pressed=true]")?.focus()} onOpen={() => props.onOpen?.()} />
-            </Show>
-          </div>
-        </Show>
+        <LinkLists store={props.store} nav={props.nav} pageId={props.pageId} out={out()} here={here()} onOpen={props.onOpen} />
       </section>
     </Show>
   );

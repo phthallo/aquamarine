@@ -649,7 +649,6 @@ button.sg-chip { cursor: pointer; }
 .note-links .kind { margin-left: 8px; font-size: var(--text-xs); color: var(--ink-3); }
 /* Two lines at most, ending at a word: linkSnippet cuts long lines with "…". */
 .note-links .snippet { margin: 2px 0 0; font-size: var(--text-sm); line-height: 1.45; color: var(--ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.note-links-graph { min-height: 320px; }
 .canvas-linked .note-links { margin-top: 0; }
 @media (pointer: coarse) { .note-links li > a { display: inline-block; padding-block: 10px; } }
 .doc .page-outline .l2 { padding-left: 10px; }

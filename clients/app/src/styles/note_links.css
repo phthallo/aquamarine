@@ -1,0 +1,16 @@
+/* The note footer's links (screens/note_links.tsx) beyond the base rules in
+   app/screens.css: the "Open graph" link, the daily notes row that opens,
+   and "Show N more". All quiet text, no buttons drawn as buttons. */
+.note-links-open { font-size: var(--text-xs); color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.note-links-toggle { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-2); cursor: pointer; }
+.note-links .note-links-toggle { font-size: var(--text-sm); }
+.note-links-toggle svg { transition: rotate 120ms var(--ease-out); }
+.note-links-toggle[aria-expanded="true"] svg { rotate: 90deg; }
+.note-links-days > ul { margin-top: 6px; padding-left: 12px; }
+.note-links-lists > div > .note-links-toggle { margin-top: 6px; }
+@media (hover: hover) and (pointer: fine) {
+  .note-links-open:hover { color: var(--ink); text-decoration-color: currentColor; }
+  .note-links-toggle:hover { color: var(--ink); }
+}
+@media (pointer: coarse) { .note-links-toggle { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .note-links-toggle svg { transition: none; } }

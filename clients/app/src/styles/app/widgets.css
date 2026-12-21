@@ -11,39 +11,6 @@
 .project-list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-list .count { flex: none; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .widget-body:not(.screen) a.missing { color: var(--ink-3); }
-.link-graph-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; margin-bottom: 4px; }
-/* The bar keeps one line (BAR in link_graph_widget.tsx): the count gives way
-   to the step picker in a narrow tile or a wide font. */
-.link-graph-bar > :not(.link-graph-count) { flex: none; }
-.link-graph-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.link-graph-canvas { position: relative; }
-.link-graph-canvas svg { position: absolute; inset: 0; overflow: visible; }
-.link-graph-canvas polyline { fill: none; stroke: var(--line-strong); stroke-width: 1; stroke-linejoin: round; }
-.link-graph-canvas polyline.missing { stroke-dasharray: 3 3; }
-.link-graph-canvas marker path { fill: var(--line-strong); }
-:is(.widget-body, .link-graph-sheet) .link-graph-canvas a.gnode { position: absolute; display: flex; align-items: center; justify-content: center; padding: 0; overflow: visible; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--ink-2); background: var(--surface); color: var(--ink-2); text-decoration: none; }
-.link-graph-canvas a.gnode.centre { background: var(--accent); border-color: var(--accent); }
-.link-graph-canvas a.gnode.missing { border-style: dashed; border-color: var(--line-strong); }
-.link-graph-canvas a.gnode.gone { border-style: dashed; border-color: var(--line-strong); color: var(--ink-3); opacity: 0.6; }
-.link-graph-canvas a.gnode:is(.task, .event, .record, .more, .daily) { border-color: var(--line-strong); }
-.link-graph-canvas a.gnode:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.link-graph-canvas .gicon { display: flex; pointer-events: none; }
-.link-graph-text:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.link-graph-text:focus-within { position: absolute; inset: 0; z-index: var(--z-raised); overflow: auto; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--text-sm); }
-.link-graph-text h4 { margin: 8px 0 4px; color: var(--ink-3); font-size: var(--text-xs); font-weight: 500; }
-.link-graph-text h4:first-child { margin-top: 0; }
-.link-graph-text ul { margin: 0; padding: 0; list-style: none; }
-.link-graph-text a { color: var(--ink-2); }
-.link-graph-canvas .glabel { position: absolute; line-height: 14px; white-space: pre; overflow: hidden; color: var(--ink-2); }
-.link-graph-canvas a.gnode.centre .glabel { color: var(--ink); font-weight: 600; }
-.link-graph-canvas a.gnode.missing .glabel { color: var(--ink-3); }
-.link-graph-canvas a.gnode:focus-visible .glabel { color: var(--ink); }
-@media (hover: hover) and (pointer: fine) { .link-graph-canvas a.gnode:hover .glabel { color: var(--ink); } }
-.link-graph-sheet { gap: 8px; }
-.link-graph-sheet.phone { top: auto; bottom: 0; left: 0; translate: none; width: 100%; max-width: none; max-height: 85vh; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0; border-width: 1px 0 0; }
-.link-graph-sheet .link-graph-folded a { display: block; padding: 6px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.link-graph-back { font: inherit; font-size: var(--text-xs); padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .link-graph-back:hover { color: var(--ink); } }
 .widget-body .toc .l2 { padding-left: 18px; }
 .widget-body .toc .l3 { padding-left: 28px; }
 .widget-body .tag-cloud { display: flex; flex-wrap: wrap; gap: 4px; }

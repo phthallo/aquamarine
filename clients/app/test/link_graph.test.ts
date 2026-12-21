@@ -1,11 +1,14 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createSignal } from "solid-js";
 import { render, cleanup, fireEvent, screen } from "@solidjs/testing-library";
-import { LinkGraphWidget, openGraph } from "../src/screens/link_graph_widget";
+import { LinkGraphWidget } from "../src/screens/link_graph_widget";
+import { NoteLinks } from "../src/screens/note_links";
+import { showGraph } from "../src/link_open";
 import type { Nav } from "../src/screens/shell";
 import type { Widget } from "../src/layout";
 import { Store } from "../src/store";
-import { graphAround, labelBox, layoutLocal, MAX_NODES, type GraphNode, type LocalGraph, type Orientation } from "../src/link_graph";
+import { graphAround, MAX_NODES, type LocalGraph } from "../src/link_graph";
+import { createSim, foldDaily, placeLabels, settle, type LabelCandidate } from "../src/link_graph_layout";
+import { firstRows, linkRows } from "../src/link_list";
 import { linkIndexFor, type IndexSource } from "../src/link_index";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import type { Page, Project, Task } from "../src/types";
@@ -32,7 +35,7 @@ describe("graphAround", () => {
     expect(ids(g, "in")).toEqual(["japan"]);
     expect([g!.out, g!.in]).toEqual([2, 2]);
 
-    const deeper = graphAround(store, "trip", 2);
+    const deeper = graphAround(store, "trip", { depth: 2 });
     expect(deeper!.nodes.find((n) => n.id === "budget")).toMatchObject({ step: 2, side: "in", parent: "japan" });
     expect(deeper!.edges).toContainEqual({ from: "budget", to: "japan" });
   });
@@ -79,13 +82,26 @@ describe("graphAround", () => {
     expect(g.nodes.filter((n) => n.side === "in").map((n) => [n.kind, n.label])).toEqual([["task", "Read N"], ["event", "Sealed dinner"]]);
   });
 
-  it("folds daily notes at two steps and caps the graph with a +N more node per side", () => {
-    const days = Array.from({ length: 3 }, (_, i) => ({ id: `d${i}`, title: `2026-11-0${i + 1}`, body: "[[Hub]]" }));
-    const store = workspace([{ id: "c", title: "C", body: "[[Hub]]" }, { id: "hub", title: "Hub" }, ...days]);
-    const folded = graphAround(store, "c", 2)!;
-    expect(folded.nodes.find((n) => n.kind === "daily")).toMatchObject({ label: "3 daily notes", parent: "hub" });
-    expect(folded.nodes).toHaveLength(3);
+  it("hides daily notes and notes not created yet when filtered, adds tags as nodes when asked, and drops what only hung off a hidden note", () => {
+    const store = workspace([
+      { id: "c", title: "C", body: "[[2026-12-01]] [[Hub]] [[Nowhere]]", tags: ["trip"] },
+      { id: "day", title: "2026-12-01", body: "[[Only via day]]" },
+      { id: "via", title: "Only via day" },
+      { id: "hub", title: "Hub", tags: ["trip", "work"] }
+    ]);
+    const all = graphAround(store, "c", { depth: 2 })!;
+    expect(all.nodes.map((n) => n.id).sort()).toEqual(["c", "day", "hub", "missing:nowhere", "via"]);
+    expect(all.nodes.find((n) => n.id === "day")!.date).toBe("2026-12-01");
 
+    const filtered = graphAround(store, "c", { depth: 2, daily: false, unresolved: false })!;
+    expect(filtered.nodes.map((n) => n.id)).toEqual(["c", "hub"]);
+
+    const tagged = graphAround(store, "c", { tags: true, daily: false, unresolved: false })!;
+    expect(tagged.nodes.filter((n) => n.kind === "tag").map((n) => n.label)).toEqual(["#trip", "#work"]);
+    expect(tagged.edges).toEqual(expect.arrayContaining([{ from: "c", to: "tag:trip" }, { from: "hub", to: "tag:trip" }, { from: "hub", to: "tag:work" }]));
+  });
+
+  it("caps the graph with a +N more node per side", () => {
     const fans = Array.from({ length: 200 }, (_, i) => ({ id: `f${i}`, title: `Fan ${i}`, body: "[[C]]" }));
     const big = graphAround(workspace([{ id: "c", title: "C", body: "[[Hub]]" }, { id: "hub", title: "Hub" }, ...fans]), "c")!;
     expect(big.nodes).toHaveLength(MAX_NODES);
@@ -96,225 +112,219 @@ describe("graphAround", () => {
   it("answers two steps out of 5,000 notes in under 5 ms once the index is built", () => {
     const pages = Array.from({ length: 5000 }, (_, i) => ({ id: `p${i}`, title: `Note ${i}`, body: `[[Note ${(i * 7) % 5000}]] [[Note ${(i * 13 + 1) % 5000}]] [[Note ${(i + 1) % 5000}]]` }));
     const store = workspace(pages);
-    graphAround(store, "p0", 2);
+    graphAround(store, "p0", { depth: 2 });
     let best = Infinity;
     for (let i = 0; i < 5; i++) {
       const start = performance.now();
-      graphAround(store, `p${i * 10}`, 2);
+      graphAround(store, `p${i * 10}`, { depth: 2 });
       best = Math.min(best, performance.now() - start);
     }
     expect(best).toBeLessThan(5);
   });
 });
 
-// A graph of `n` nodes: the centre, then first-step nodes split between
-// the sides, then (two steps out) second-step nodes hanging off them.
-function fixedGraph(n: number, twoSteps: boolean): LocalGraph {
-  const node = (i: number, side: "out" | "in", step: 1 | 2, parent: string | null): GraphNode =>
-    ({ id: `n${i}`, kind: "note", label: `A fairly long note title number ${i}`, side, step, parent });
-  const nodes: GraphNode[] = [{ id: "c", kind: "note", label: "The note in the middle of it all", side: "centre", step: 0, parent: null }];
-  const firstCount = twoSteps ? Math.ceil((n - 1) / 2) : n - 1;
-  for (let i = 1; i <= firstCount; i++) nodes.push(node(i, i % 3 === 0 ? "in" : "out", 1, null));
-  for (let i = firstCount + 1; i < n; i++) {
-    const parent = nodes[1 + ((i - firstCount - 1) % firstCount)];
-    nodes.push(node(i, parent.side as "out" | "in", 2, parent.id));
+// The centre, `out` notes it links and `ins` notes linking it, the first
+// `days` of each side being daily notes.
+function star(out: number, ins: number, days = 0): LocalGraph {
+  const nodes: LocalGraph["nodes"] = [{ id: "c", kind: "note", label: "Centre", side: "centre", step: 0, parent: null }];
+  for (let i = 0; i < out + ins; i++) {
+    const side = i < out ? "out" : "in";
+    const day = i < days ? `2026-11-${String(i + 1).padStart(2, "0")}` : undefined;
+    nodes.push({ id: `n${i}`, kind: "note", label: day ?? `A note with a longish title ${i}`, side, step: 1, parent: null, date: day });
   }
-  return { nodes, edges: nodes.slice(1).map((n) => ({ from: n.parent ?? "c", to: n.id })), out: 0, in: 0 };
+  const edges = nodes.slice(1).map((n) => (n.side === "out" ? { from: "c", to: n.id } : { from: n.id, to: "c" }));
+  return { nodes, edges, out, in: ins };
 }
 
-const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) =>
-  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+describe("foldDaily", () => {
+  it("folds more than five daily notes into one node, newest first, and leaves five or an expanded group alone", () => {
+    const g = foldDaily(star(8, 2, 7), false);
+    const group = g.nodes.find((n) => n.kind === "daily")!;
+    expect(group.label).toBe("7 daily notes");
+    expect(group.members!.map((m) => m.date)).toEqual(["2026-11-07", "2026-11-06", "2026-11-05", "2026-11-04", "2026-11-03", "2026-11-02", "2026-11-01"]);
+    expect(g.nodes).toHaveLength(1 + 3 + 1);
+    expect(g.edges.filter((e) => e.to === group.id)).toEqual([{ from: "c", to: group.id }]);
 
-// Whether the segment a→b passes through the inside of `box`, sampled every
-// half pixel.
-function crosses(a: { x: number; y: number }, b: typeof a, box: Parameters<typeof overlaps>[0]) {
-  const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2);
-  for (let i = 0; i <= steps; i++) {
-    const x = a.x + ((b.x - a.x) * i) / steps, y = a.y + ((b.y - a.y) * i) / steps;
-    if (x > box.left + 0.5 && x < box.right - 0.5 && y > box.top + 0.5 && y < box.bottom - 0.5) return true;
-  }
-  return false;
-}
+    expect(foldDaily(star(8, 2, 5), false).nodes.some((n) => n.kind === "daily")).toBe(false);
+    expect(foldDaily(star(8, 2, 7), true).nodes).toHaveLength(11);
+  });
+});
 
-describe("layoutLocal", () => {
-  const sizes: [number, number, Orientation][] = [[280, 300, "across"], [600, 500, "across"], [390, 420, "stacked"]];
-  it.each(sizes)("places 1 to 40 nodes at %i×%i (%s) with no node, label or line overlapping another", (width, height, orientation) => {
-    for (const twoSteps of [false, true]) for (let n = 1; n <= MAX_NODES; n++) {
-      const layout = layoutLocal(fixedGraph(n, twoSteps), width, height, orientation);
-      const placed = layout.nodes;
-      const where = `${n} nodes${twoSteps ? ", two steps" : ""}`;
-      expect(placed, where).toHaveLength(n);
-      const circles = placed.map((p) => ({ left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r }));
-      const labels = placed.flatMap((p) => (p.label ? [labelBox(p.label)] : []));
-      for (const c of circles) expect(c.left >= 0 && c.right <= width && c.top >= 0 && c.bottom <= height, where).toBe(true);
-      for (const l of labels) expect(l.left >= 0 && l.right <= width, where).toBe(true);
-      placed.forEach((a, i) => placed.slice(i + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.y - b.y), where).toBeGreaterThanOrEqual(a.r + b.r)));
-      labels.forEach((a, i) => {
-        labels.slice(i + 1).forEach((b) => expect(overlaps(a, b), where).toBe(false));
-        circles.forEach((c) => expect(overlaps(a, c), where).toBe(false));
-      });
-      for (const e of layout.edges) e.points.slice(1).forEach((b, i) => {
-        const a = e.points[i];
-        for (const l of labels) expect(crosses(a, b, l), `${where}: ${e.from.node.id}→${e.to.node.id}`).toBe(false);
-      });
+describe("force layout", () => {
+  const positions = (g: LocalGraph, seed: number) => settle(createSim(g, seed)).nodes.map((n) => [n.id, n.x, n.y]);
+
+  it("lays out the same graph the same way for the same seed, and differently for another", () => {
+    const g = star(14, 9);
+    expect(positions(g, 7)).toEqual(positions(g, 7));
+    expect(positions(g, 7)).not.toEqual(positions(g, 8));
+  });
+
+  it("settles with the note in the middle, no two nodes touching, links out to its right and links in to its left", () => {
+    const sim = settle(createSim(star(14, 9), 3));
+    expect(sim.alpha).toBeLessThan(0.001);
+    expect([sim.nodes[0].x, sim.nodes[0].y]).toEqual([0, 0]);
+    for (const [i, a] of sim.nodes.entries()) for (const b of sim.nodes.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+    const meanX = (pull: number) => { const xs = sim.nodes.filter((n) => n.pull === pull).map((n) => n.x); return xs.reduce((s, x) => s + x, 0) / xs.length; };
+    expect(meanX(1)).toBeGreaterThan(0);
+    expect(meanX(-1)).toBeLessThan(0);
+  });
+
+  it("keeps nodes where they were when the graph changes", () => {
+    const before = settle(createSim(star(5, 3), 1));
+    const was = new Map(before.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
+    const after = settle(createSim(star(5, 3), 1, was));
+    for (const n of after.nodes) expect(Math.hypot(n.x - was.get(n.id)!.x, n.y - was.get(n.id)!.y)).toBeLessThan(15);
+  });
+});
+
+describe("placeLabels", () => {
+  const measure = (text: string) => text.length * 6.6;
+  const overlap = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) =>
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  // A crowded grid of nodes 30 px apart, with long titles.
+  const crowd: LabelCandidate[] = Array.from({ length: 48 }, (_, i) => ({ id: `n${i}`, x: 20 + (i % 8) * 30, y: 20 + Math.floor(i / 8) * 30, r: 5, text: `A long title for note ${i}`, rank: i % 5 }));
+
+  it("never overlaps two labels or a label and another node, and always labels the forced nodes", () => {
+    const placed = placeLabels([...crowd.slice(0, 47), { ...crowd[47], forced: true }], { zoom: 1, width: 260, height: 200, measure });
+    expect(placed.length).toBeGreaterThan(3);
+    expect(placed.map((p) => p.id)).toContain("n47");
+    for (const [i, a] of placed.entries()) {
+      for (const b of placed.slice(i + 1)) expect(overlap(a, b)).toBe(false);
+      for (const c of crowd) if (c.id !== a.id) expect(Math.hypot(Math.max(a.left - c.x, 0, c.x - a.right), Math.max(a.top - c.y, 0, c.y - a.bottom))).toBeGreaterThanOrEqual(c.r);
     }
   });
 
-  it("puts links out right of the centre and links in left of it, or above and below when stacked, each labelled when there is room", () => {
-    const graph = fixedGraph(4, false);
-    const across = layoutLocal(graph, 600, 500).nodes;
-    for (const [w, h, o] of sizes) expect(layoutLocal(graph, w, h, o).nodes.map((p) => p.label?.text.length ?? 0).every((n) => n > 3), `${w}×${h}`).toBe(true);
-    // Too long for one line between the rings, the whole title takes two.
-    expect(across[0].label?.lines).toBe(2);
-    expect(across[0].label?.text.replace("\n", " ")).toBe("The note in the middle of it all");
-    expect(across.filter((p) => p.node.side === "out").every((p) => p.x > across[0].x)).toBe(true);
-    expect(across.filter((p) => p.node.side === "in").every((p) => p.x < across[0].x)).toBe(true);
-    const stacked = layoutLocal(graph, 390, 420, "stacked").nodes;
-    expect(stacked.filter((p) => p.node.side === "out").every((p) => p.y < stacked[0].y)).toBe(true);
-    expect(stacked.filter((p) => p.node.side === "in").every((p) => p.y > stacked[0].y)).toBe(true);
-  });
-
-  it.each(sizes)("centres a graph with links on one side only at %i×%i (%s), its labels using the other side's room", (width, height, orientation) => {
-    const graph = fixedGraph(5, false);
-    graph.nodes = graph.nodes.map((n, i) => (i ? { ...n, side: "out" } : n));
-    const placed = layoutLocal(graph, width, height, orientation).nodes;
-    const parts = placed.flatMap((p) => [{ left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r }, ...(p.label ? [labelBox(p.label)] : [])]);
-    const left = Math.min(...parts.map((b) => b.left)), right = Math.max(...parts.map((b) => b.right));
-    const top = Math.min(...parts.map((b) => b.top)), bottom = Math.max(...parts.map((b) => b.bottom));
-    expect((left + right) / 2).toBeCloseTo(width / 2, 0);
-    expect((top + bottom) / 2).toBeCloseTo(height / 2, 0);
-    if (orientation === "across" && width >= 600) expect(placed.slice(1).map((p) => p.label?.text)).toEqual(graph.nodes.slice(1).map((n) => n.label));
-  });
-
-  it("labels every note of a small two-step graph in a small tile, and in full in a large one", () => {
-    const note = (id: string, side: "out" | "in", step: 1 | 2, parent: string | null): GraphNode => ({ id, kind: "note", label: id, side, step, parent });
-    const nodes = [
-      note("Payments API sync", "out", 1, null), note("Payments runbook", "out", 1, null), note("Queue worker", "out", 1, null), note("Weekly review", "in", 1, null),
-      note("Retry policy", "out", 2, "Payments runbook"), note("Pager setup", "out", 2, "Payments runbook"), note("Worker deploys", "out", 2, "Queue worker"), note("Q4 planning", "in", 2, "Weekly review")
-    ];
-    nodes[0] = { ...nodes[0], side: "centre", step: 0 };
-    const graph: LocalGraph = { nodes, edges: nodes.slice(1).map((n) => ({ from: n.parent ?? "Payments API sync", to: n.id })), out: 2, in: 1 };
-    for (const [w, h] of [[400, 260], [500, 330]]) expect(layoutLocal(graph, w, h).nodes.every((p) => p.label), `${w}×${h}`).toBe(true);
-    expect(layoutLocal(graph, 760, 488).nodes.slice(1).filter((p) => p.label?.text !== p.node.label)).toEqual([]);
-  });
-
-  it("keeps short titles whole at the ends of a row on a phone sheet", () => {
-    const titles = ["Budget", "Itinerary", "Packing", "Visa"];
-    const graph = fixedGraph(5, false);
-    graph.nodes = graph.nodes.map((n, i) => (i ? { ...n, side: "out", label: titles[i - 1] } : n));
-    const placed = layoutLocal(graph, 358, 480, "stacked").nodes;
-    expect(placed.slice(1).map((p) => p.label?.text)).toEqual(titles);
-    for (const l of placed.flatMap((p) => (p.label ? [labelBox(p.label)] : []))) expect(l.left >= 0 && l.right <= 358).toBe(true);
+  it("keeps only the forced labels when zoomed out, and cuts long titles", () => {
+    const few = [{ id: "a", x: 50, y: 50, r: 5, text: "Short", rank: 9 }, { id: "b", x: 150, y: 50, r: 5, text: "A title that goes on far longer than any label should", rank: 1, forced: true }];
+    expect(placeLabels(few, { zoom: 0.5, width: 400, height: 200, measure }).map((p) => p.id)).toEqual(["b"]);
+    const both = placeLabels(few.map((c) => ({ ...c, forced: false })), { zoom: 1, width: 400, height: 200, measure });
+    expect(both.find((p) => p.id === "b")!.text).toBe("A title that goes on fa…");
   });
 });
+
+describe("link rows", () => {
+  const item = (label: string, date?: string) => ({ label, date });
+  const dateOf = (i: { date?: string | undefined }) => i.date;
+
+  it("sorts daily notes by date, newest first, after the other links, and folds more than three into one row", () => {
+    const days = ["2026-12-10", "2026-12-02", "2026-12-19", "2026-11-21", "2026-12-09"].map((d) => item(d, d));
+    const rows = linkRows([item("Trip"), ...days, item("Budget")], dateOf);
+    expect(rows.slice(0, 2)).toEqual([{ kind: "item", item: item("Trip") }, { kind: "item", item: item("Budget") }]);
+    expect(rows[2]).toEqual({ kind: "days", items: ["2026-12-19", "2026-12-10", "2026-12-09", "2026-12-02", "2026-11-21"].map((d) => item(d, d)) });
+
+    const few = linkRows([item("2026-12-02", "2026-12-02"), item("2026-12-19", "2026-12-19")], dateOf);
+    expect(few.map((r) => r.kind === "item" && r.item.label)).toEqual(["2026-12-19", "2026-12-02"]);
+  });
+
+  it("shows the first eight rows and counts the rest, unless one is left or all are asked for", () => {
+    const rows = Array.from({ length: 19 }, (_, i) => i);
+    expect(firstRows(rows, false)).toEqual({ shown: rows.slice(0, 8), more: 11 });
+    expect(firstRows(rows.slice(0, 9), false)).toEqual({ shown: rows.slice(0, 9), more: 0 });
+    expect(firstRows(rows, true).more).toBe(0);
+  });
+});
+
+// jsdom has no layout: every observed element reports `width` × `height`.
+function sizedTo(width: number, height: number) {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private cb: () => void) {}
+    observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height, left: 0, top: 0 }) as DOMRect; queueMicrotask(this.cb); }
+    disconnect() {}
+  });
+}
 
 describe("Links widget", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  // jsdom has no layout: every observed element reports `width` × `height`.
-  function sizedTo(width: number, height: number) {
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(private cb: () => void) {}
-      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height }) as DOMRect; queueMicrotask(this.cb); }
-      disconnect() {}
-    });
-  }
-
-  function mount(width: number, height: number) {
+  function mount(width: number, height: number, config: Widget = { kind: "links" }) {
     sizedTo(width, height);
     const store = workspace([
       { id: "trip", title: "Trip", body: "See [[Packing]] and [[Visa]]" },
       { id: "packing", title: "Packing", body: "[[Gear]]" },
       { id: "gear", title: "Gear" }
     ]);
-    const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn() } as unknown as Nav;
-    const config: Widget = { kind: "links" };
+    const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn(), go: vi.fn() } as unknown as Nav;
     const save = vi.fn();
     const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get("trip")!, config, tools: { save } }));
     return { view, nav, config, save };
   }
 
-  it("draws the graph in a wide tile, opens a note on click and keeps two steps in the widget's config", async () => {
-    const { view, nav, config, save } = mount(600, 500);
-    await view.findByText("Links out 2 · Linked from 0");
-    fireEvent.click(view.getByLabelText("Packing, a link out of this note"));
+  it("draws the graph, opens a note on click and in a new tab with Ctrl or the middle button", async () => {
+    const { view, nav } = mount(600, 500);
+    const packing = await view.findByLabelText("Packing, linked from this note");
+    fireEvent.click(packing);
     expect(nav.page).toHaveBeenCalledWith("packing");
-    fireEvent.click(view.getByLabelText("Visa, not created yet"), { ctrlKey: true });
+    fireEvent.click(packing, { ctrlKey: true });
+    expect(nav.openTab).toHaveBeenCalledWith("page/packing");
+    fireEvent(packing, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(nav.openTab).toHaveBeenCalledTimes(2);
+    fireEvent.click(view.getByLabelText("Visa, not created yet"));
     expect(nav.newPage).toHaveBeenCalledWith("Visa");
     expect(view.queryByLabelText(/^Gear/)).toBeNull();
-    fireEvent.click(view.getByRole("button", { name: "2 steps" }));
-    expect(config.depth).toBe(2);
+    expect(view.getByText("Trip", { selector: ".lg-label" })).toBeTruthy();
+  });
+
+  it("reads two steps and the filters from its saved settings", async () => {
+    const { view } = mount(600, 500, { kind: "links", depth: 2, unresolved: false } as Widget);
+    expect(await view.findByLabelText("Gear, linked from this note, 2 steps")).toBeTruthy();
+    expect(view.queryByLabelText("Visa, not created yet")).toBeNull();
+  });
+
+  it("switches to the lists and keeps the choice in its settings", async () => {
+    const { view, config, save } = mount(600, 500);
+    await view.findByLabelText("Packing, linked from this note");
+    fireEvent.click(view.getByRole("button", { name: "List" }));
+    expect((config as Widget & { mode?: string }).mode).toBe("list");
     expect(save).toHaveBeenCalled();
-    expect(view.getByLabelText("Gear, a link out of this note")).toBeTruthy();
+    expect(view.getByRole("heading", { name: "In this note" })).toBeTruthy();
+    expect(view.queryByLabelText("Packing, linked from this note")).toBeNull();
   });
 
-  it("lists the drawn nodes as text links by side and step, kept in step with the graph", async () => {
-    const { view, nav } = mount(600, 500);
-    const canvas = await view.findByRole("group", { name: "Link graph of Trip: Links out 2 · Linked from 0" });
-    const text = () => [...canvas.querySelectorAll(".link-graph-text :is(h4, a)")].map((el) => el.textContent);
-    expect(text()).toEqual(["This note", "Trip", "Links out", "Packing", "Visa, not created yet"]);
-    fireEvent.click(view.getByRole("button", { name: "2 steps" }));
-    expect(text()).toEqual(["This note", "Trip", "Links out", "Packing", "Visa, not created yet", "Links out, 2 steps", "Gear"]);
-    const link = view.getByRole("link", { name: "Gear" });
-    link.focus();
-    expect(document.activeElement).toBe(link);
-    fireEvent.click(link);
-    expect(nav.page).toHaveBeenCalledWith("gear");
+  it("shows the lists in a tile too small to draw in", async () => {
+    const { view } = mount(130, 300);
+    expect(await view.findByRole("heading", { name: "In this note" })).toBeTruthy();
+    expect(view.getByRole("link", { name: "Packing" })).toBeTruthy();
   });
 
-  it("keeps the focused node through a store change and leaves a folded list when another note opens", async () => {
-    sizedTo(600, 500);
-    const fans = Array.from({ length: 50 }, (_, i) => ({ id: `f${i}`, title: `Fan ${i}`, body: "[[Hub]]" }));
-    const store = workspace([{ id: "hub", title: "Hub" }, ...fans, { id: "solo", title: "Solo", body: "[[Hub]]" }]);
-    const [open, setOpen] = createSignal("hub");
-    const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn() } as unknown as Nav;
-    const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get(open())!, config: { kind: "links" }, tools: { save: vi.fn() } }));
-    const node = await view.findByLabelText("Fan 0, links to this note");
-    node.focus();
-    store.changed();
-    expect(document.activeElement).toBe(node);
-    expect(node.isConnected).toBe(true);
-
-    fireEvent.click(view.getByLabelText(/^\+\d+ more/));
-    expect(view.getByRole("button", { name: "Back" })).toBeTruthy();
-    setOpen("solo");
-    expect(view.queryByRole("button", { name: "Back" })).toBeNull();
-    expect(view.getByLabelText("Solo, this note")).toBeTruthy();
-  });
-
-  it("lists the tasks a +N more node folds as record chips, a deleted one marked missing", async () => {
-    sizedTo(600, 500);
-    const links = Array.from({ length: 60 }, (_, i) => `[Task ${String(i).padStart(2, "0")}](aquamarine:aquamarine/task-t${i})`).join(" ");
-    const store = workspace([{ id: "hub", title: "Hub", body: links }]);
-    for (let i = 0; i < 59; i++) store.tasks.set(`t${i}`, { id: `t${i}`, title: `Task ${String(i).padStart(2, "0")}`, status: "inbox", tags: [] } as unknown as Task);
-    const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn(), go: vi.fn() } as unknown as Nav;
-    const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get("hub")!, config: { kind: "links" }, tools: { save: vi.fn() } }));
-    fireEvent.click(await view.findByLabelText(/^\+\d+ more/));
-    const chips = () => [...document.querySelectorAll<HTMLElement>(".link-graph-folded .record-card")];
-    await vi.waitFor(() => expect(chips().find((c) => c.dataset.ref === "aquamarine/task-t59")?.classList.contains("missing")).toBe(true));
-    const kept = chips().find((c) => !c.classList.contains("missing"))!;
-    expect(kept.querySelector(".ref-icon svg")).not.toBeNull();
-    expect(chips().every((c) => c.dataset.ref?.startsWith("aquamarine/task-t"))).toBe(true);
-  });
-
-  it("opens as a sheet on a phone, with links out above the note, and closes when a node opens", async () => {
+  it("opens as a sheet on a phone and closes when a node opens", async () => {
+    sizedTo(360, 400);
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     const store = workspace([{ id: "trip", title: "Trip", body: "[[Packing]]" }, { id: "packing", title: "Packing" }]);
-    const nav = { page: vi.fn(), newPage: vi.fn(), go: vi.fn() };
-    const closed = openGraph(store, nav, "trip");
+    const nav = { page: vi.fn(), newPage: vi.fn(), go: vi.fn(), widget: vi.fn() };
+    const closed = showGraph(store, nav, "trip");
     const sheet = await screen.findByRole("dialog");
     expect(sheet.classList.contains("phone")).toBe(true);
-    const node = (name: RegExp) => parseFloat(screen.getByLabelText(name).style.top);
-    expect(node(/^Packing/)).toBeLessThan(node(/^Trip, this note/));
-    fireEvent.click(screen.getByLabelText(/^Packing/));
+    expect(nav.widget).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByLabelText(/^Packing/));
     await closed;
     expect(nav.page).toHaveBeenCalledWith("packing");
   });
+});
 
-  it("shows the lists in a narrow tile", async () => {
-    const { view } = mount(200, 500);
-    await view.findByText("Links out 2");
-    expect(view.getByText("Linked from 0")).toBeTruthy();
+describe("note footer links", () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it("lists the first eight links, folds the daily notes newest first, and opens the graph widget", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const days = ["2026-12-10", "2026-12-02", "2026-12-19", "2026-11-21"];
+    const notes = Array.from({ length: 10 }, (_, i) => `Note ${String(i).padStart(2, "0")}`);
+    const store = workspace([
+      { id: "hub", title: "Hub", body: [...days, ...notes].map((t) => `[[${t}]]`).join(" ") },
+      ...days.map((d) => ({ id: d, title: d })),
+      ...notes.map((t) => ({ id: t, title: t }))
+    ]);
+    const nav = { page: vi.fn(), newPage: vi.fn(), go: vi.fn(), widget: vi.fn() };
+    const view = render(() => NoteLinks({ store, nav, pageId: "hub" }));
+    const list = () => [...view.container.querySelectorAll(".note-links-lists > div > ul > li > :is(a, button)")].map((el) => el.textContent);
+    expect(list()).toEqual(notes.slice(0, 8));
+    fireEvent.click(view.getByRole("button", { name: "Show 3 more" }));
+    expect(list()).toEqual([...notes, "4 daily notes"]);
+    fireEvent.click(view.getByRole("button", { name: "4 daily notes" }));
+    expect([...view.container.querySelectorAll(".note-links-days li > a")].map((a) => a.getAttribute("href"))).toEqual(
+      ["2026-12-19", "2026-12-10", "2026-12-02", "2026-11-21"].map((d) => `#/page/${d}`));
+    expect(view.queryByRole("group", { name: "Show links as" })).toBeNull();
+    fireEvent.click(view.getByRole("link", { name: "Open graph" }));
+    expect(nav.widget).toHaveBeenCalledWith("links");
   });
 });
 

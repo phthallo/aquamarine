@@ -74,6 +74,8 @@ export interface Workspace {
   // the right, shown at once on a narrow screen.
   widgetKinds(): { kind: string; name: string }[];
   addWidget(kind: string): Promise<void>;
+  // Brings forward an open widget of `kind`, or adds one as addWidget does.
+  openWidget(kind: string): Promise<void>;
   readonly layout: Layout;
   readonly activeTab: Tab;
   view(): View;
@@ -935,6 +937,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const before = leaves(layout).length;
       await place({ type: "kind", kind }, { node: layout.root, side: "right" });
       if (leaves(layout).length > before) setPane(leaves(layout).length - 1);
+    },
+    async openWidget(kind) {
+      const all = leaves(layout);
+      const at = all.findIndex((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === kind));
+      if (at < 0) return this.addWidget(kind);
+      const leaf = all[at] as LeafNode;
+      selectWidget(leaf, leaf.widgets.findIndex((w) => w.kind === kind));
+      setPane(at);
     },
     get layout() { return layout; },
     get activeTab() { return layout.tabs[layout.active]; },

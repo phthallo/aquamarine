@@ -1,7 +1,7 @@
 import { For, Show, type JSX } from "solid-js";
-import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Menu, Search, Square, Star, User } from "lucide-solid";
+import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Maximize, Menu, Search, SlidersHorizontal, Square, Star, User } from "lucide-solid";
 import { render } from "../markdown_render";
-import { LABEL_SIZE, layoutLocal, polyPoints, type GraphNode, type LocalGraph } from "../link_graph_layout";
+import { createSim, fitView, LABEL_CHAR, placeLabels, seedOf, settle, type GraphNode, type LocalGraph } from "../link_graph_layout";
 import { TodayPreview, type PreviewDay } from "../ui/today_preview";
 import { BottomNav } from "../screens/bottom_nav";
 import { Button } from "../ui/button";
@@ -47,7 +47,7 @@ function Note(props: { title: string; edited: string; body: string; backlinks?: 
         <section class="note-links">
           <header>
             <h2>Links</h2>
-            <Segmented label="Show links as" options={[["list", "List"], ["graph", "Graph"]]} value="list" onChange={() => {}} />
+            <a href="#" class="note-links-open">Open graph</a>
           </header>
           <div class="note-links-lists">
             <div>
@@ -131,32 +131,41 @@ const PAYMENTS = neighbourhood("Payments API sync", [
   ["review", "Weekly review", "in"], ["incident", "Incident 12", "in"], ["oncall", "On-call rota", "in"]
 ]);
 
+// The graph settled at once, as the widget draws it before any drag.
 function Graph(props: { graph: LocalGraph; width: number; height: number }) {
   // The bar above the graph takes 32px, as in the widget.
-  const l = layoutLocal(props.graph, Math.max(props.width, 200), Math.max(props.height - 32, 120));
+  const width = Math.max(props.width, 200), height = Math.max(props.height - 32, 120);
+  const sim = settle(createSim(props.graph, seedOf(props.graph.nodes[0].id)));
+  const v = fitView(sim.nodes, width, height);
+  const at = new Map(sim.nodes.map((n) => [n.id, { x: n.x * v.k + v.tx, y: n.y * v.k + v.ty, r: Math.max(n.r * Math.sqrt(v.k), 2) }]));
+  const labels = placeLabels(sim.nodes.map((n, i) => ({ ...at.get(n.id)!, id: n.id, text: props.graph.nodes[i].label, rank: n.degree, forced: i === 0 })),
+    { zoom: v.k, width, height, measure: (text) => [...text].length * LABEL_CHAR });
   return (
     // ui/widget.tsx's WidgetBody markup. Importing it would split the
     // module out of the app's startup chunks.
-    <div class="widget-body link-graph">
-      <div class="link-graph-bar">
-        <span class="link-graph-count">Links out {props.graph.out} · Linked from {props.graph.in}</span>
-        <Segmented label="Steps out" value="1" onChange={() => {}} options={[["1", "1 step"], ["2", "2 steps"]]} />
-      </div>
-      <div class="link-graph-canvas" style={{ width: `${l.width}px`, height: `${l.height}px` }}>
-        <svg width={l.width} height={l.height} aria-hidden="true">
-          <defs><marker id="home-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" /></marker></defs>
-          <For each={l.edges}>{(e) => <polyline points={polyPoints(e.points)} marker-end="url(#home-arrow)" />}</For>
-        </svg>
-        <For each={l.nodes}>{(p) => (
-          <a href="#" class={`gnode ${p.node.kind} ${p.node.side}`} style={{ left: `${p.x - p.r}px`, top: `${p.y - p.r}px`, width: `${2 * p.r}px`, height: `${2 * p.r}px` }}>
-            <Show when={p.label}>{(label) => (
-              <span class="glabel" style={{
-                left: `${label().anchor === "start" ? label().x - p.x + p.r : label().anchor === "end" ? label().x - label().width - p.x + p.r : label().x - label().width / 2 - p.x + p.r}px`,
-                top: `${label().y - p.y + p.r - 7 * label().lines}px`, width: `${label().width}px`, "text-align": label().anchor === "middle" ? "center" : label().anchor === "end" ? "right" : "left", "font-size": `${LABEL_SIZE}px`
-              }}>{label().text}</span>
-            )}</Show>
-          </a>
-        )}</For>
+    <div class="widget-body links-widget">
+      <div class="lg-view">
+        <div class="lg-bar">
+          <Segmented label="Show links as" value="graph" onChange={() => {}} options={[["graph", "Graph"], ["list", "List"]]} />
+          <IconButton size="sm" label="Fit graph"><Maximize size={14} aria-hidden="true" /></IconButton>
+          <IconButton size="sm" label="Graph options"><SlidersHorizontal size={14} aria-hidden="true" /></IconButton>
+        </div>
+        <div class="lg-room">
+          <div class="lg" style={{ width: `${width}px`, height: `${height}px` }}>
+            <svg class="lg-edges" width={width} height={height} aria-hidden="true">
+              <For each={props.graph.edges}>{(e) => <line x1={at.get(e.from)!.x} y1={at.get(e.from)!.y} x2={at.get(e.to)!.x} y2={at.get(e.to)!.y} />}</For>
+            </svg>
+            <For each={props.graph.nodes}>{(n, i) => (
+              <a href="#" class={`lg-node ${n.kind}`} classList={{ centre: i() === 0 }} aria-label={n.label}
+                style={{ transform: `translate(${at.get(n.id)!.x - at.get(n.id)!.r}px, ${at.get(n.id)!.y - at.get(n.id)!.r}px)`, width: `${2 * at.get(n.id)!.r}px`, height: `${2 * at.get(n.id)!.r}px` }} />
+            )}</For>
+            <div class="lg-labels" aria-hidden="true">
+              <For each={labels}>{(l) => (
+                <span class="lg-label" classList={{ centre: l.id === props.graph.nodes[0].id }} style={{ transform: `translate(${l.left}px, ${l.top}px)`, width: `${l.right - l.left}px` }}>{l.text}</span>
+              )}</For>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -1,8 +1,9 @@
-// The Links widget: the open note's neighbourhood as a graph, or as two
-// lists when the tile is too narrow to draw it.
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import { Ellipsis, type LucideProps } from "lucide-solid";
-import type { Component } from "solid-js";
+// The Links widget and the graph it draws: the open note's neighbourhood
+// as a force-directed graph, like Obsidian's local graph, or as the same
+// lists the note's footer shows. Loaded only when a graph or the widget is
+// first shown.
+import { createEffect, createMemo, createSignal, createUniqueId, For, Index, on, onCleanup, Show } from "solid-js";
+import { Maximize, SlidersHorizontal } from "lucide-solid";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import type { Store } from "../store";
@@ -10,201 +11,345 @@ import { noteTitle } from "../format";
 import type { Page } from "../types";
 import type { Nav } from "./shell";
 import type { Widget } from "../layout";
-import { draggable } from "../dnd";
-import { graphAround, layoutLocal, LABEL_SIZE, polyPoints, type GraphNode, type Orientation, type PlacedNode } from "../link_graph";
-import { openRecord } from "./open_reference";
-import { RecordCard, recordIcon } from "~/ui/record_card";
+import { motionOff } from "../eink";
+import { graphAround, type GraphNode } from "../link_graph";
+import {
+  createSim, fitView, foldDaily, LABEL_CHAR, LABEL_SIZE, placeLabels, reheat, seedOf, settle, settled, tick, zoomAt,
+  type Sim, type View
+} from "../link_graph_layout";
+import { openNode, PHONE, type GraphNav } from "../link_open";
+import { LinkLists, useNoteLinks } from "./note_links";
+import { RecordCard } from "~/ui/record_card";
 import { Segmented } from "~/ui/segmented";
+import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { NARROW_WIDTH, SHORT_HEIGHT, TILE_WIDTHS, useBox } from "~/ui/responsive";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { useBox } from "~/ui/responsive";
+import "../styles/link_graph.css";
 
-const NO_LINKS = "No links";
-const BAR = 32;
-const MIN_HEIGHT = 200;
+const NO_LINKS = "No links yet. Type [[ in the note to link one.";
+// Below this the bar keeps only its menu, and the List/Graph switch moves into it.
+const COMPACT_BAR = 300;
+// A graph needs at least this much room; a smaller tile shows the lists.
+const MIN_GRAPH = { width: 140, height: 100 };
 
-export function linkCounts(out: number, linkedIn: number) {
-  return `Links out ${out} · Linked from ${linkedIn}`;
+export interface GraphSettings {
+  depth: 1 | 2;
+  daily: boolean;
+  tags: boolean;
+  unresolved: boolean;
+  arrows: boolean;
 }
 
-const isRecord = (node: GraphNode) => node.kind === "task" || node.kind === "event" || node.kind === "record";
+export const DEFAULT_SETTINGS: GraphSettings = { depth: 1, daily: true, tags: false, unresolved: true, arrows: false };
 
-function nodeIcon(store: Store, node: GraphNode): Component<LucideProps> | null {
-  if (node.kind === "more" || node.kind === "daily") return Ellipsis;
-  return isRecord(node) ? recordIcon(store, node.id, node.label) : null;
+// The Links widget's saved settings, beside `kind`. Only values that differ
+// from DEFAULT_SETTINGS and the Graph mode are written.
+type LinksConfig = Widget & { mode?: "list"; daily?: false; tags?: true; unresolved?: false; arrows?: true };
+
+function settingsOf(c: LinksConfig): GraphSettings {
+  return { depth: c.depth === 2 ? 2 : 1, daily: c.daily !== false, tags: c.tags === true, unresolved: c.unresolved !== false, arrows: c.arrows === true };
 }
 
-const RELATION: Record<string, string> = { centre: "this note", out: "a link out of this note", in: "links to this note" };
+function saveSettings(c: LinksConfig, s: GraphSettings) {
+  if (s.depth === 2) c.depth = 2; else delete c.depth;
+  if (!s.daily) c.daily = false; else delete c.daily;
+  if (s.tags) c.tags = true; else delete c.tags;
+  if (!s.unresolved) c.unresolved = false; else delete c.unresolved;
+  if (s.arrows) c.arrows = true; else delete c.arrows;
+}
 
-function describe(node: GraphNode) {
+const sameJSON = <T,>(a: T, b: T) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
+
+let measureContext: CanvasRenderingContext2D | null | undefined;
+
+// The width of a label as drawn in `el`'s font, or an estimate where text
+// can't be measured (jsdom).
+function measurer(el: Element): (text: string) => number {
+  if (measureContext === undefined) measureContext = /jsdom/i.test(navigator.userAgent) ? null : document.createElement("canvas").getContext("2d");
+  const ctx = measureContext;
+  if (!ctx) return (text) => [...text].length * LABEL_CHAR;
+  const font = `${LABEL_SIZE}px ${getComputedStyle(el).fontFamily}`;
+  return (text) => { ctx.font = font; return ctx.measureText(text).width; };
+}
+
+function describe(node: GraphNode, centre: string) {
+  if (node.id === centre) return `${node.label}, this note`;
+  if (node.kind === "daily") return `${node.label}, show each`;
+  if (node.kind === "more") return `${node.label}, show the list`;
+  if (node.kind === "tag") return `${node.label}, tag`;
   if (node.kind === "missing") return `${node.label}, not created yet`;
   if (node.gone) return `${node.label}, not found`;
-  if (node.side === "centre") return `${node.label}, ${RELATION.centre}`;
-  return `${node.label}, ${node.both ? "linked both ways" : RELATION[node.side]}`;
-}
-
-// Opens what a node stands for, as the Links list did: a note, a new note
-// for a missing one, or the task, event or record.
-// A note screen's nav has no tabs; a new-tab click opens the note there.
-export type GraphNav = Pick<Nav, "page" | "newPage" | "go"> & Partial<Pick<Nav, "openTab">>;
-
-export function openNode(store: Store, nav: GraphNav, node: GraphNode, newTab: boolean) {
-  if (node.kind === "note") return newTab && nav.openTab ? nav.openTab(`page/${node.id}`) : nav.page(node.id);
-  if (node.kind === "missing") return nav.newPage(node.label);
-  const slash = node.id.indexOf("/");
-  openRecord(store, nav, node.id.slice(0, slash), node.id.slice(slash + 1), node.label);
+  const how = node.both ? "linked both ways" : node.side === "in" ? "links here" : "linked from this note";
+  return `${node.label}, ${how}${node.step === 2 ? ", 2 steps" : ""}`;
 }
 
 function focusNote() {
   document.querySelector<HTMLElement>(".workspace .main :is(.ProseMirror, .cm-content)")?.focus();
 }
 
-// The node nearest `from` in the direction of an arrow key.
-function nearest(nodes: PlacedNode[], from: PlacedNode, key: string) {
-  const [dx, dy] = key === "ArrowRight" ? [1, 0] : key === "ArrowLeft" ? [-1, 0] : key === "ArrowDown" ? [0, 1] : [0, -1];
-  let best: PlacedNode | null = null, score = Infinity;
-  for (const p of nodes) {
-    const along = (p.x - from.x) * dx + (p.y - from.y) * dy;
-    if (p === from || along <= 0) continue;
-    const s = along + 2 * Math.abs((p.x - from.x) * dy + (p.y - from.y) * dx);
-    if (s < score) { score = s; best = p; }
-  }
-  return best;
-}
-
 export interface LinkGraphProps {
   store: Store;
   nav: GraphNav;
   pageId: string;
-  depth: 1 | 2;
   width: number;
   height: number;
-  orientation?: Orientation;
-  // Escape from a node; the default focuses the open note.
-  onEscape?: () => void;
+  settings: GraphSettings;
+  // Bumped to fit the whole graph in view again.
+  fitRequest?: () => number;
+  // Whether more than DAILY_FOLD daily notes are drawn one by one.
+  daysOpen: boolean;
+  onDaysOpen: (open: boolean) => void;
+  onEscape?: (() => void) | undefined;
   // After a node opened something.
-  onOpen?: () => void;
+  onOpen?: (() => void) | undefined;
 }
 
-// The graph drawn: edges in SVG, nodes as links over it so they take focus,
-// drag and the theme's focus ring like any other link.
+// The graph: edges in SVG, nodes as links over it so they take focus and
+// the theme's focus ring, and labels as text under them.
 export function LinkGraph(props: LinkGraphProps) {
   const store = useStore(props.store);
   const arrow = createUniqueId();
-  // A sync fires a change for any record; keeping an unchanged graph keeps
-  // its nodes, so focus and a drag in progress survive it.
-  const graph = createMemo(() => graphAround(store(), props.pageId, props.depth), undefined,
-    { equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b)) });
-  const layout = createMemo(() => { const g = graph(); return g && layoutLocal(g, props.width, props.height, props.orientation); });
+  const raw = createMemo(() => graphAround(store(), props.pageId, {
+    depth: props.settings.depth, daily: props.settings.daily, tags: props.settings.tags, unresolved: props.settings.unresolved
+  }), undefined, { equals: sameJSON });
+  const graph = createMemo(() => { const g = raw(); return g && foldDaily(g, props.daysOpen); });
   const [foldedId, setFoldedId] = signalPer<string | null>(() => props.pageId, null);
   const folded = () => graph()?.nodes.find((n) => n.id === foldedId()) ?? null;
-  const [current, setCurrent] = createSignal(props.pageId);
-  const refs = new Map<string, HTMLElement>();
-  const focusable = () => (layout()?.nodes.some((p) => p.node.id === current()) ? current() : props.pageId);
 
-  function activate(e: MouseEvent, node: GraphNode) {
-    e.preventDefault();
-    if (node.members) return setFoldedId(node.id);
-    openNode(props.store, props.nav, node, e.ctrlKey || e.metaKey);
-    props.onOpen?.();
+  let el: HTMLDivElement | undefined;
+  let sim: Sim | null = null;
+  const [frame, setFrame] = createSignal(0);
+  const bump = () => setFrame((n) => n + 1);
+  const [view, setView] = createSignal<View>({ k: 1, tx: props.width / 2, ty: props.height / 2 });
+  // Panned or zoomed by hand: a resize or a changed graph keeps the view.
+  let moved = false;
+  const fit = () => { if (sim) setView(fitView(sim.nodes, props.width, props.height)); };
+
+  createEffect(on(graph, (g) => {
+    const same = sim?.nodes[0]?.id === props.pageId;
+    const prev = same ? new Map(sim!.nodes.map((n) => [n.id, { x: n.x, y: n.y }])) : undefined;
+    sim = g ? settle(createSim(g, seedOf(props.pageId), prev)) : null;
+    if (!same) moved = false;
+    if (!moved) fit();
+    bump();
+  }));
+  createEffect(on(() => [props.width, props.height], () => { if (!moved) fit(); }, { defer: true }));
+  createEffect(on(() => props.fitRequest?.(), () => { moved = false; fit(); }, { defer: true }));
+
+  // The simulation runs only after a drag, until it settles, and not while
+  // the graph is off screen.
+  let raf = 0;
+  let visible = true;
+  const run = () => {
+    if (raf || !sim || !visible || settled(sim)) return;
+    raf = requestAnimationFrame(function step() {
+      raf = 0;
+      if (!sim) return;
+      tick(sim);
+      bump();
+      if (!settled(sim) && visible) raf = requestAnimationFrame(step);
+    });
+  };
+  onCleanup(() => cancelAnimationFrame(raf));
+
+  // Where each node is on screen this frame.
+  const screen = createMemo(() => {
+    frame();
+    const v = view();
+    const out = new Map<string, { x: number; y: number; r: number }>();
+    for (const n of sim?.nodes ?? []) out.set(n.id, { x: n.x * v.k + v.tx, y: n.y * v.k + v.ty, r: Math.max(n.r * Math.sqrt(v.k), 2) });
+    return out;
+  });
+  const at = (id: string) => screen().get(id) ?? { x: 0, y: 0, r: 0 };
+
+  const [hot, setHot] = createSignal<string | null>(null);
+  const near = createMemo(() => {
+    const id = hot();
+    if (!id) return null;
+    const set = new Set([id]);
+    for (const e of graph()?.edges ?? []) { if (e.from === id) set.add(e.to); if (e.to === id) set.add(e.from); }
+    return set;
+  });
+  const edges = createMemo(() => {
+    const s = screen();
+    return (graph()?.edges ?? []).flatMap((e) => {
+      const a = s.get(e.from), b = s.get(e.to);
+      if (!a || !b) return [];
+      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const end = props.settings.arrows ? b.r + 2 : 0;
+      return [{ e, x1: a.x, y1: a.y, x2: b.x - ((b.x - a.x) / d) * end, y2: b.y - ((b.y - a.y) / d) * end }];
+    });
+  });
+  let measure: ((text: string) => number) | null = null;
+  const labels = createMemo(() => {
+    const s = screen(), g = graph(), h = hot(), n = near();
+    if (!g) return [];
+    const width = measure ?? (el ? (measure = measurer(el)) : (text: string) => [...text].length * LABEL_CHAR);
+    const degree = new Map<string, number>();
+    for (const e of g.edges) for (const id of [e.from, e.to]) degree.set(id, (degree.get(id) ?? 0) + 1);
+    const centreY = at(props.pageId).y;
+    return placeLabels(g.nodes.map((node) => ({
+      ...at(node.id), id: node.id, text: node.label,
+      rank: (n?.has(node.id) ? 1000 : 0) + (degree.get(node.id) ?? 0),
+      forced: node.id === props.pageId || node.id === h,
+      above: at(node.id).y < centreY
+    })).filter((c) => s.has(c.id)), { zoom: view().k, width: props.width, height: props.height, measure: width });
+  });
+
+  // Pointer state: a node being dragged, or the view being panned or pinched.
+  const pointers = new Map<number, { x: number; y: number }>();
+  let drag: { id: string; pointer: number; start: { x: number; y: number }; moved: boolean } | null = null;
+  let pan: { start: { x: number; y: number }; view: View } | null = null;
+  let pinch: { dist: number; mid: { x: number; y: number }; view: View } | null = null;
+  let dragged = false;
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = el!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const twoPoints = () => {
+    const [a, b] = [...pointers.values()];
+    return { dist: Math.hypot(b.x - a.x, b.y - a.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
+
+  function nodeDown(e: PointerEvent, node: GraphNode) {
+    if (e.button === 1) { e.preventDefault(); return; }
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    drag = { id: node.id, pointer: e.pointerId, start: local(e), moved: false };
   }
-
-  function onKey(e: KeyboardEvent, from: PlacedNode) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      (props.onEscape ?? focusNote)();
+  function down(e: PointerEvent) {
+    if (e.button !== 0) return;
+    el!.setPointerCapture?.(e.pointerId);
+    pointers.set(e.pointerId, local(e));
+    if (pointers.size === 2) { pinch = { ...twoPoints(), view: view() }; pan = null; }
+    else pan = { start: local(e), view: view() };
+  }
+  function move(e: PointerEvent) {
+    const p = local(e);
+    if (drag && e.pointerId === drag.pointer && sim) {
+      if (!drag.moved && Math.hypot(p.x - drag.start.x, p.y - drag.start.y) < 4) return;
+      drag.moved = true;
+      const node = sim.byId.get(drag.id);
+      if (!node) return;
+      const v = view();
+      node.fx = (p.x - v.tx) / v.k;
+      node.fy = (p.y - v.ty) / v.k;
+      if (motionOff()) { node.x = node.fx; node.y = node.fy; bump(); } else { reheat(sim); run(); }
       return;
     }
-    if (!e.key.startsWith("Arrow")) return;
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, p);
+    if (pinch && pointers.size >= 2) {
+      const now = twoPoints();
+      const v = zoomAt(pinch.view, now.dist / pinch.dist, pinch.mid);
+      setView({ ...v, tx: v.tx + now.mid.x - pinch.mid.x, ty: v.ty + now.mid.y - pinch.mid.y });
+      moved = true;
+    } else if (pan) {
+      setView({ ...pan.view, tx: pan.view.tx + p.x - pan.start.x, ty: pan.view.ty + p.y - pan.start.y });
+      moved = true;
+    }
+  }
+  function up(e: PointerEvent) {
+    if (drag && e.pointerId === drag.pointer) {
+      const node = sim?.byId.get(drag.id);
+      if (drag.moved && node && sim) {
+        dragged = true;
+        // The current note stays where it was put; the rest go back to the forces.
+        if (node.id !== props.pageId) {
+          if (motionOff()) { node.x = node.fx!; node.y = node.fy!; }
+          node.fx = null; node.fy = null;
+        }
+        if (!motionOff()) { reheat(sim, 0.1); run(); }
+      }
+      drag = null;
+      return;
+    }
+    pointers.delete(e.pointerId);
+    pinch = null;
+    const [rest] = pointers.values();
+    pan = rest ? { start: rest, view: view() } : null;
+  }
+  // The drawing is made again after a folded list closes, so its listeners
+  // go with each element.
+  function attach(node: HTMLDivElement) {
+    el = node;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setView(zoomAt(view(), Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), local(e)));
+      moved = true;
+    };
+    node.addEventListener("wheel", wheel, { passive: false });
+    const seen = typeof IntersectionObserver === "function" ? new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible) run(); else { cancelAnimationFrame(raf); raf = 0; }
+    }) : null;
+    seen?.observe(node);
+    onCleanup(() => { node.removeEventListener("wheel", wheel); seen?.disconnect(); });
+  }
+
+  function activate(e: MouseEvent, node: GraphNode, newTab = e.ctrlKey || e.metaKey) {
     e.preventDefault();
-    const to = nearest(layout()!.nodes, from, e.key);
-    if (!to) return;
-    setCurrent(to.node.id);
-    refs.get(to.node.id)?.focus();
+    if (dragged) { dragged = false; return; }
+    if (node.kind === "daily") return props.onDaysOpen(true);
+    if (node.members) return setFoldedId(node.id);
+    openNode(props.store, props.nav, node, newTab);
+    props.onOpen?.();
   }
 
   return (
     <Show when={!folded()} fallback={<FoldedList store={props.store} nav={props.nav} node={folded()!} onBack={() => setFoldedId(null)} onOpen={props.onOpen} />}>
-      <Show when={layout()}>{(l) => (
-        <div class="link-graph-canvas" role="group" aria-label={`Link graph of ${graph()!.nodes[0].label}: ${linkCounts(graph()!.out, graph()!.in)}`} style={{ width: `${l().width}px`, height: `${l().height}px` }}>
-          <svg width={l().width} height={l().height} aria-hidden="true">
-            <defs>
-              <marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M0 1L9 5L0 9z" />
-              </marker>
-            </defs>
-            <For each={l().edges}>{(e) => (
-              <polyline points={polyPoints(e.points)} class={e.from.node.kind === "missing" || e.to.node.kind === "missing" ? "missing" : undefined}
-                marker-end={`url(#${arrow})`} marker-start={e.both ? `url(#${arrow})` : undefined} />
-            )}</For>
-          </svg>
-          <For each={l().nodes}>{(p) => {
-            const Icon = nodeIcon(props.store, p.node);
-            const page = p.node.kind === "note" ? p.node.id : null;
-            return (
-              <a href="#" ref={(el) => refs.set(p.node.id, el)} class={`gnode ${p.node.kind} ${p.node.side}${p.node.gone ? " gone" : ""}`}
-                style={{ left: `${p.x - p.r}px`, top: `${p.y - p.r}px`, width: `${2 * p.r}px`, height: `${2 * p.r}px` }}
-                tabindex={focusable() === p.node.id ? 0 : -1} title={p.node.label} aria-label={describe(p.node)}
-                onFocus={() => setCurrent(p.node.id)} onClick={(e) => activate(e, p.node)} onKeyDown={(e) => onKey(e, p)}
-                {...(page ? draggable({ type: "page", page_id: page }, p.node.label) : {})}>
-                <Show when={Icon && p.r >= 5}><span class="gicon">{Icon && <Icon size={Math.round(p.r * 1.4)} aria-hidden="true" />}</span></Show>
-                <Show when={p.label}>{(label) => (
-                  <span class="glabel" aria-hidden="true" style={{
-                    left: `${label().anchor === "start" ? label().x - p.x + p.r : label().anchor === "end" ? label().x - label().width - p.x + p.r : label().x - label().width / 2 - p.x + p.r}px`,
-                    top: `${label().y - p.y + p.r - 7 * label().lines}px`, width: `${label().width}px`, "text-align": label().anchor === "middle" ? "center" : label().anchor === "end" ? "right" : "left", "font-size": `${LABEL_SIZE}px`
-                  }}>{label().text}</span>
-                )}</Show>
-              </a>
-            );
-          }}</For>
-          <GraphText nodes={l().nodes.map((p) => p.node)} activate={activate} onEscape={props.onEscape ?? focusNote} />
+      <div ref={attach} class="lg" classList={{ hovering: !!near() }} role="group" aria-label={`Link graph of ${graph()?.nodes[0]?.label ?? ""}`}
+        style={{ width: `${props.width}px`, height: `${props.height}px` }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+        <svg class="lg-edges" width={props.width} height={props.height} aria-hidden="true">
+          <defs>
+            <marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+              <path d="M0 1L9 5L0 9z" />
+            </marker>
+          </defs>
+          {/* Index, not For: each frame of a drag makes new line and label
+              objects, and these update the same elements in place. */}
+          <Index each={edges()}>{(l) => (
+            <line x1={l().x1} y1={l().y1} x2={l().x2} y2={l().y2}
+              classList={{ near: l().e.from === hot() || l().e.to === hot() }}
+              marker-end={props.settings.arrows ? `url(#${arrow})` : undefined} />
+          )}</Index>
+        </svg>
+        <For each={graph()?.nodes ?? []}>{(node) => (
+          <a href={node.kind === "note" ? `#/page/${node.id}` : "#"} class={`lg-node ${node.kind}`}
+            classList={{ centre: node.id === props.pageId, gone: !!node.gone, near: !!near()?.has(node.id) }}
+            style={{ transform: `translate(${at(node.id).x - at(node.id).r}px, ${at(node.id).y - at(node.id).r}px)`, width: `${2 * at(node.id).r}px`, height: `${2 * at(node.id).r}px` }}
+            aria-label={describe(node, props.pageId)} draggable={false}
+            onPointerDown={(e) => nodeDown(e, node)} onClick={(e) => activate(e, node)}
+            onAuxClick={(e) => { if (e.button === 1) activate(e, node, true); }}
+            onPointerEnter={() => setHot(node.id)} onPointerLeave={() => setHot(null)}
+            onFocus={() => setHot(node.id)} onBlur={() => setHot(null)}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); (props.onEscape ?? focusNote)(); } }} />
+        )}</For>
+        <div class="lg-labels" aria-hidden="true">
+          <Index each={labels()}>{(l) => (
+            <span classList={{ "lg-label": true, near: !!near()?.has(l().id), centre: l().id === props.pageId }}
+              style={{ transform: `translate(${l().left}px, ${l().top}px)`, width: `${l().right - l().left}px` }}>{l().text}</span>
+          )}</Index>
         </div>
-      )}</Show>
+      </div>
     </Show>
   );
 }
 
-// The drawn nodes as text for screen readers: the note, then what links to
-// it and what it links, one step out before two. Hidden until a link in it
-// has keyboard focus.
-function GraphText(props: { nodes: GraphNode[]; activate: (e: MouseEvent, node: GraphNode) => void; onEscape: () => void }) {
-  const entry = (node: GraphNode) =>
-    node.kind === "missing" ? `${node.label}, not created yet` : node.both ? `${node.label}, linked both ways` : node.label;
-  const groups = () => {
-    const of = (side: GraphNode["side"], step: number) => props.nodes.filter((n) => n.side === side && n.step === step);
-    const all: [string, GraphNode[]][] = [
-      ["This note", of("centre", 0)],
-      ["Linked from", of("in", 1)],
-      ["Linked from, 2 steps", of("in", 2)],
-      ["Links out", of("out", 1)],
-      ["Links out, 2 steps", of("out", 2)]
-    ];
-    return all.filter(([, nodes]) => nodes.length);
-  };
-  return (
-    <div class="link-graph-text" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); props.onEscape(); } }}>
-      <For each={groups()}>{([heading, nodes]) => (
-        <>
-          <h4>{heading}</h4>
-          <ul>
-            <For each={nodes}>{(node) => <li><a href="#" onClick={(e) => props.activate(e, node)}>{entry(node)}</a></li>}</For>
-          </ul>
-        </>
-      )}</For>
-    </div>
-  );
-}
-
-// What a "+N more" or "N daily notes" node folds, as a list.
+// What a "+N more" node folds, as a list.
 function FoldedList(props: { store: Store; nav: GraphNav; node: GraphNode; onBack: () => void; onOpen?: (() => void) | undefined }) {
+  const isRecord = (n: GraphNode) => n.kind === "task" || n.kind === "event" || n.kind === "record";
   return (
-    <div class="link-graph-folded">
-      <button type="button" class="link-graph-back" onClick={props.onBack}>Back</button>
+    <div class="lg-folded">
+      <button type="button" class="lg-back" onClick={props.onBack}>Back to graph</button>
       <WidgetHeading>{props.node.label}</WidgetHeading>
       <For each={props.node.members}>{(m) => (
         <Show when={isRecord(m)} fallback={
-          <a href="#" class={m.kind === "missing" ? "missing" : ""} onClick={(e) => { e.preventDefault(); openNode(props.store, props.nav, m, e.ctrlKey || e.metaKey); props.onOpen?.(); }}
-            {...(m.kind === "note" ? draggable({ type: "page", page_id: m.id }, m.label) : {})}>{m.label}</a>
+          <a href="#" class={m.kind === "missing" ? "missing" : ""} onClick={(e) => { e.preventDefault(); openNode(props.store, props.nav, m, e.ctrlKey || e.metaKey); props.onOpen?.(); }}>{m.label}</a>
         }>
           <RecordCard store={props.store} nav={props.nav} record={m.id} label={m.label} onOpen={props.onOpen} />
         </Show>
@@ -213,28 +358,83 @@ function FoldedList(props: { store: Store; nav: GraphNav; node: GraphNode; onBac
   );
 }
 
-// The narrow form: links out and in as lists, as the Links widget was.
-export function LinkList(props: { store: Store; nav: Nav; page: Page }) {
-  const store = useStore(props.store);
-  const out = () => store().linksOf(props.page);
-  const back = () => store().backlinksOf(props.page);
-  const target = createMemo(() => store().linkResolver());
-  const Link = (p: { label: string; target: Page | null }) => (
-    <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }} {...(p.target ? draggable({ type: "page", page_id: p.target.id }, noteTitle(p.target)) : {})}>{p.target ? noteTitle(p.target) : p.label}</a>
-  );
+type Mode = "graph" | "list";
+
+// The graph's settings as a menu, with the List/Graph switch in it when
+// the bar has no room for the switch.
+function GraphMenu(props: { settings: GraphSettings; change: (s: GraphSettings) => void; mode: Mode; setMode?: ((m: Mode) => void) | undefined; daysOpen: boolean; onDaysOpen: (open: boolean) => void }) {
+  const set = <K extends keyof GraphSettings>(key: K, value: GraphSettings[K]) => props.change({ ...props.settings, [key]: value });
   return (
-    <>
-      <WidgetHeading>Links out {out().length}</WidgetHeading>
-      <For each={out()} fallback={<WidgetEmpty text="None" />}>{(t) => <Link label={t} target={target()(t)} />}</For>
-      <WidgetHeading>Linked from {back().length}</WidgetHeading>
-      <For each={back()} fallback={<WidgetEmpty text="None" />}>{(p) => <Link label={noteTitle(p)} target={p} />}</For>
-    </>
+    <DropdownMenu>
+      <DropdownMenuTrigger as={IconButton} size="sm" label="Graph options"><SlidersHorizontal size={14} aria-hidden="true" /></DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <Show when={props.setMode}>
+          <DropdownMenuRadioGroup value={props.mode} onChange={(m: string) => props.setMode!(m as Mode)}>
+            <DropdownMenuRadioItem value="graph" closeOnSelect>Graph</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="list" closeOnSelect>List</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+        </Show>
+        <DropdownMenuRadioGroup value={String(props.settings.depth)} onChange={(d: string) => set("depth", d === "2" ? 2 : 1)}>
+          <DropdownMenuRadioItem value="1">1 step out</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="2">2 steps out</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem checked={props.settings.daily} onChange={(on: boolean) => set("daily", on)}>Daily notes</DropdownMenuCheckboxItem>
+        <Show when={props.settings.daily && props.daysOpen}>
+          <DropdownMenuItem onSelect={() => props.onDaysOpen(false)}>Group daily notes</DropdownMenuItem>
+        </Show>
+        <DropdownMenuCheckboxItem checked={props.settings.tags} onChange={(on: boolean) => set("tags", on)}>Tags</DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem checked={props.settings.unresolved} onChange={(on: boolean) => set("unresolved", on)}>Notes not created yet</DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem checked={props.settings.arrows} onChange={(on: boolean) => set("arrows", on)}>Arrows</DropdownMenuCheckboxItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-// Below this the graph opens as a sheet from the bottom, links out above
-// the note and links in below it.
-const PHONE = "(max-width: 599.98px)";
+// The bar, and the graph or the lists under it, sized to whatever holds it.
+function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode; setMode: (m: Mode) => void; settings: GraphSettings; change: (s: GraphSettings) => void; onOpen?: (() => void) | undefined; onEscape?: (() => void) | undefined }) {
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const [canvas, setCanvas] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
+  const room = useBox(canvas);
+  const [fitRequest, setFitRequest] = createSignal(0);
+  const [daysOpen, setDaysOpen] = signalPer(() => props.page.id, false);
+  const compact = () => box().width < COMPACT_BAR;
+  const { out, here } = useNoteLinks(props.store, () => props.page.id);
+  const hasLinks = () => out().length > 0 || here().length > 0;
+  // Nothing measured yet, as in a test before layout, draws the lists.
+  const drawn = () => props.mode === "graph" && room().width >= MIN_GRAPH.width && room().height >= MIN_GRAPH.height;
+  return (
+    <div class="lg-view" ref={setRoot}>
+      <div class="lg-bar">
+        <Show when={!compact()}>
+          <Segmented label="Show links as" options={[["graph", "Graph"], ["list", "List"]]} value={props.mode} onChange={props.setMode} />
+        </Show>
+        <Show when={props.mode === "graph" && hasLinks()}>
+          <IconButton size="sm" label="Fit graph" onClick={() => setFitRequest((n) => n + 1)}><Maximize size={14} aria-hidden="true" /></IconButton>
+          <GraphMenu settings={props.settings} change={props.change} mode={props.mode} setMode={compact() ? props.setMode : undefined}
+            daysOpen={daysOpen()} onDaysOpen={setDaysOpen} />
+        </Show>
+        <Show when={props.mode === "list" && compact()}>
+          <GraphMenu settings={props.settings} change={props.change} mode={props.mode} setMode={props.setMode} daysOpen={false} onDaysOpen={setDaysOpen} />
+        </Show>
+      </div>
+      <Show when={props.page.body != null} fallback={<WidgetEmpty text="Loading" />}>
+        <Show when={hasLinks()} fallback={<WidgetEmpty text={NO_LINKS} />}>
+          <div class="lg-room" classList={{ list: props.mode === "list" }} ref={setCanvas}>
+            <Show when={drawn()} fallback={<div class="note-links"><LinkLists store={props.store} nav={props.nav} pageId={props.page.id} out={out()} here={here()} onOpen={props.onOpen} /></div>}>
+              <LinkGraph store={props.store} nav={props.nav} pageId={props.page.id} width={room().width} height={room().height}
+                settings={props.settings} fitRequest={fitRequest} daysOpen={daysOpen()} onDaysOpen={setDaysOpen}
+                onEscape={props.onEscape} onOpen={props.onOpen} />
+            </Show>
+          </div>
+        </Show>
+      </Show>
+    </div>
+  );
+}
 
 // The graph of note `pageId` over the app: a bottom sheet on a phone, a
 // dialog elsewhere. Opening a node closes it.
@@ -242,19 +442,15 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
   const page = store.pages.get(pageId);
   if (!page) return Promise.resolve();
   const phone = !!window.matchMedia?.(PHONE).matches;
-  const width = phone ? window.innerWidth - 32 : Math.min(window.innerWidth - 96, 464);
-  const height = phone ? Math.min(Math.round(window.innerHeight * 0.6), 480) : 400;
   return openDialog<void>((close) => {
-    const graph = graphAround(store, pageId, 1);
+    const [mode, setMode] = createSignal<Mode>("graph");
+    const [settings, setSettings] = createSignal(DEFAULT_SETTINGS);
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-        <DialogContent class={phone ? "link-graph-sheet phone" : "link-graph-sheet"} sheet={false}>
+        <DialogContent class={phone ? "lg-sheet phone" : "lg-sheet"} sheet={false}>
           <DialogTitle>{noteTitle(page)}</DialogTitle>
-          <Show when={graph && graph.nodes.length > 1} fallback={<p class="empty">{NO_LINKS}</p>}>
-            <span class="link-graph-count">{linkCounts(graph!.out, graph!.in)}</span>
-            <LinkGraph store={store} nav={nav} pageId={pageId} depth={1} width={width} height={height}
-              orientation={phone ? "stacked" : "across"} onEscape={() => close()} onOpen={() => close()} />
-          </Show>
+          <LinksView store={store} nav={nav} page={store.pages.get(pageId) ?? page} mode={mode()} setMode={setMode}
+            settings={settings()} change={setSettings} onOpen={() => close()} onEscape={() => close()} />
         </DialogContent>
       </Dialog>
     );
@@ -262,40 +458,23 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
 }
 
 export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Page | null; config: Widget; tools: { save(): void } }) {
-  const store = useStore(props.store);
-  const [root, setRoot] = createSignal<HTMLDivElement>();
-  const box = useBox(root);
-  const [depth, setDepth] = createSignal<1 | 2>(props.config.depth === 2 ? 2 : 1);
-  // Nothing measured yet, as in a test or before the pane lays out, counts
-  // as narrow, so the lists always show something.
-  const narrow = () => box().width < NARROW_WIDTH;
-  const roomy = () => box().width >= TILE_WIDTHS.compact || box().height >= SHORT_HEIGHT;
-  const shownDepth = () => (roomy() ? depth() : 1);
-  const counts = createMemo(() => { const p = props.page(); return p && !narrow() ? graphAround(store(), p.id, 1) : null; });
-  const pick = (value: "1" | "2") => {
-    const next = value === "2" ? 2 : 1;
-    setDepth(next);
-    if (next === 2) props.config.depth = 2; else delete props.config.depth;
+  const config = props.config as LinksConfig;
+  const [mode, setModeSignal] = createSignal<Mode>(config.mode === "list" ? "list" : "graph");
+  const [settings, setSettings] = createSignal(settingsOf(config));
+  const setMode = (m: Mode) => {
+    setModeSignal(m);
+    if (m === "list") config.mode = "list"; else delete config.mode;
+    props.tools.save();
+  };
+  const change = (s: GraphSettings) => {
+    setSettings(s);
+    saveSettings(config, s);
     props.tools.save();
   };
   return (
-    <WidgetBody class="link-graph" ref={setRoot}>
+    <WidgetBody class="links-widget">
       <Show when={!props.page()?.locked && props.page()} fallback={<WidgetEmpty text="No note open" />}>{(p) => (
-        <Show when={!narrow()} fallback={<LinkList store={props.store} nav={props.nav} page={p()} />}>
-          <Show when={p().body != null} fallback={<WidgetEmpty text="Loading" />}>
-            <Show when={counts() && counts()!.nodes.length > 1} fallback={<WidgetEmpty text={NO_LINKS} />}>
-              <div class="link-graph-bar">
-                <span class="link-graph-count" title={linkCounts(counts()!.out, counts()!.in)}>{linkCounts(counts()!.out, counts()!.in)}</span>
-                <Show when={roomy()}>
-                  <Segmented label="Steps out" value={String(depth()) as "1" | "2"} onChange={pick}
-                    options={[["1", "1 step"], ["2", "2 steps"]]} />
-                </Show>
-              </div>
-              <LinkGraph store={props.store} nav={props.nav} pageId={p().id} depth={shownDepth()}
-                width={box().width - 24} height={Math.max(box().height - 16 - BAR, MIN_HEIGHT)} />
-            </Show>
-          </Show>
-        </Show>
+        <LinksView store={props.store} nav={props.nav} page={p()} mode={mode()} setMode={setMode} settings={settings()} change={change} />
       )}</Show>
     </WidgetBody>
   );

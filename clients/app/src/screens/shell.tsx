@@ -150,6 +150,8 @@ export interface Nav {
   // Opens a tab's route the way the click in progress asks: in the current
   // tab, or a new tab on a double click. Outside a click, in a new tab.
   open(path: string, extra?: Record<string, unknown>): void;
+  // Brings forward the pane widget of `kind`, adding it when none is open.
+  widget?(kind: string): void;
   // Focuses the composer with its words read as a question for the AI.
   ai?(): void;
   // Shows the whole of one AI conversation.
@@ -485,6 +487,7 @@ export function Shell(props: { store: Store }) {
     capture: () => openTray(),
     openTab: (path, extra) => ws.openTab(path, extra),
     open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra)),
+    widget: (kind) => void ws.openWidget(kind),
     ai: () => openAi(),
     aiThread: (thread) => expand(thread)
   };

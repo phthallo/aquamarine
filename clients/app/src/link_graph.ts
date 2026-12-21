@@ -1,6 +1,7 @@
-// A note's neighbourhood as a small graph: the notes and records it links
-// on one side, those that link it on the other. Built only from what is on
-// this device, so encrypted workspaces work the same as plain ones.
+// A note's neighbourhood: the notes and records it links, those that link
+// it, and with two steps the notes linked with those. Built only from what
+// is on this device, so encrypted workspaces work the same as plain ones.
+// Drawing it lives in link_graph_layout.ts, loaded with the graph.
 import { CONFLICT_COPY, type Store } from "./store";
 import { isNote } from "./page_kind";
 import type { Page } from "./types";
@@ -8,11 +9,11 @@ import { noteTitle } from "./format";
 import { coreRef, parseCoreRef, type CoreKind } from "./links";
 import { linkIndexFor } from "./link_index";
 import { PREFIXES } from "./references";
-import type { GraphEdge, GraphNode, LocalGraph, NodeKind } from "./link_graph_layout";
+import type { GraphEdge, GraphNode, LocalGraph, NodeKind, Side } from "./link_graph_layout";
 
-export * from "./link_graph_layout";
+export type { GraphEdge, GraphNode, LocalGraph, NodeKind } from "./link_graph_layout";
 
-export const MAX_NODES = 40;
+export const MAX_NODES = 120;
 const DAILY = /^\d{4}-\d{2}-\d{2}$/;
 const REF_LINK = /\[((?:\\.|[^\]\\])*)\]\(aquamarine:([a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64})\)/g;
 
@@ -40,33 +41,42 @@ function nodeKind(kind: CoreKind | undefined): NodeKind {
   return kind === "note" || kind === "task" || kind === "event" ? kind : "record";
 }
 
-const KIND_ORDER: Record<NodeKind, number> = { note: 0, daily: 1, missing: 2, task: 3, event: 4, record: 5, more: 6 };
+const KIND_ORDER: Record<NodeKind, number> = { note: 0, daily: 1, missing: 2, task: 3, event: 4, record: 5, tag: 6, more: 7 };
 
 function byKindAndLabel(a: GraphNode, b: GraphNode) {
   return KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.label.localeCompare(b.label);
 }
 
-// The notes, tasks, events and records within `depth` steps of the note
-// `pageId`. Only notes are followed to the second step. Null when the note
-// is not on this device.
-export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): LocalGraph | null {
-  const centre = store.pages.get(pageId);
-  if (!centre) return null;
-  const graph = store.linkGraph();
-  const placed = new Map<string, GraphNode>();
-  const edges: GraphEdge[] = [];
-  const add = (node: GraphNode) => { placed.set(node.id, node); return node; };
-  add({ id: centre.id, kind: "note", label: noteTitle(centre), side: "centre", step: 0, parent: null });
+function noteNode(page: Page, side: Side, step: 0 | 1 | 2, parent: string | null): GraphNode {
+  const node: GraphNode = { id: page.id, kind: "note", label: noteTitle(page), side, step, parent };
+  if (isDaily(page)) node.date = page.title.trim();
+  return node;
+}
 
-  const noteOut = new Set(graph.get(centre.id)?.out ?? []);
-  const noteIn = new Set(graph.get(centre.id)?.in ?? []);
-  for (const id of store.localReferrers(coreRef("note", centre.id))) if (id !== centre.id) noteIn.add(id);
+export interface Neighbours {
+  centre: GraphNode;
+  // What the note links ("out", or "both" ways) and what links it ("in"),
+  // notes first, then missing notes and records. Never capped.
+  first: GraphNode[];
+}
+
+// The note `pageId` and everything one step from it. Null when the note is
+// not on this device.
+export function linksAround(store: Store, pageId: string): Neighbours | null {
+  const centrePage = store.pages.get(pageId);
+  if (!centrePage) return null;
+  const graph = store.linkGraph();
+  const centre = noteNode(centrePage, "centre", 0, null);
+
+  const noteOut = new Set(graph.get(centrePage.id)?.out ?? []);
+  const noteIn = new Set(graph.get(centrePage.id)?.in ?? []);
+  for (const id of store.localReferrers(coreRef("note", centrePage.id))) if (id !== centrePage.id) noteIn.add(id);
 
   const leaves: GraphNode[] = [];
-  const labels = centre.body ? refLabels(centre.body) : new Map<string, string>();
-  for (const ref of store.refsOf(centre)) {
+  const labels = centrePage.body ? refLabels(centrePage.body) : new Map<string, string>();
+  for (const ref of store.refsOf(centrePage)) {
     const core = parseCoreRef(ref);
-    if (core?.kind === "note") { if (core.id !== centre.id) noteOut.add(core.id); continue; }
+    if (core?.kind === "note") { if (core.id !== centrePage.id) noteOut.add(core.id); continue; }
     const saved = labels.get(ref) ?? "";
     const task = core?.kind === "task" ? store.tasks.get(core.id) ?? [...store.subtasks.values()].flat().find((t) => t.id === core.id) : undefined;
     const found = core?.kind === "task" ? task?.title
@@ -80,15 +90,15 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
   }
   const resolve = store.linkResolver();
   const written = new Map<string, string>();
-  for (const m of (centre.body ?? "").matchAll(/\[\[([^\]|#^\n]+)/g)) {
+  for (const m of (centrePage.body ?? "").matchAll(/\[\[([^\]|#^\n]+)/g)) {
     const name = m[1].trim();
     if (!written.has(name.toLowerCase())) written.set(name.toLowerCase(), name);
   }
-  for (const name of store.linksOf(centre)) {
+  for (const name of store.linksOf(centrePage)) {
     if (!resolve(name)) leaves.push({ id: `missing:${name}`, kind: "missing", label: written.get(name) ?? name, side: "out", step: 1, parent: null });
   }
 
-  const self = coreRef("note", centre.id);
+  const self = coreRef("note", centrePage.id);
   const inLeaves = new Map<string, GraphNode>();
   const inLeaf = (ref: string, kind: NodeKind, label: string) => {
     if (!inLeaves.has(ref) && label) inLeaves.set(ref, { id: ref, kind, label, side: "in", step: 1, parent: null });
@@ -103,49 +113,80 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
   const first: GraphNode[] = [];
   for (const id of noteOut) {
     const page = store.pages.get(id);
-    if (shown(page)) first.push({ id, kind: "note", label: noteTitle(page), side: "out", step: 1, parent: null, both: noteIn.has(id) || undefined });
+    if (shown(page)) first.push({ ...noteNode(page, "out", 1, null), both: noteIn.has(id) || undefined });
   }
   for (const id of noteIn) {
     const page = store.pages.get(id);
-    if (!noteOut.has(id) && shown(page)) first.push({ id, kind: "note", label: noteTitle(page), side: "in", step: 1, parent: null });
+    if (!noteOut.has(id) && shown(page)) first.push(noteNode(page, "in", 1, null));
   }
   first.push(...leaves, ...inLeaves.values());
   first.sort((a, b) => (a.side === b.side ? 0 : a.side === "out" ? -1 : 1) || byKindAndLabel(a, b));
+  return { centre, first };
+}
+
+export interface GraphOptions {
+  depth?: 1 | 2;
+  // Each shown unless false.
+  daily?: boolean;
+  unresolved?: boolean;
+  // Tags of the drawn notes as nodes; off unless true.
+  tags?: boolean;
+}
+
+// The graph of note `pageId` within `depth` steps. Only notes are followed
+// to the second step. Null when the note is not on this device.
+export function graphAround(store: Store, pageId: string, opts: GraphOptions = {}): LocalGraph | null {
+  const near = linksAround(store, pageId);
+  if (!near) return null;
+  const { centre } = near;
+  const index = store.linkGraph();
+  const keep = (n: GraphNode) => (opts.daily !== false || !n.date) && (opts.unresolved !== false || n.kind !== "missing");
+  const first = near.first.filter(keep);
+  const placed = new Map<string, GraphNode>([[centre.id, centre], ...first.map((n): [string, GraphNode] => [n.id, n])]);
+  const edges: GraphEdge[] = [];
   for (const node of first) {
-    add(node);
     edges.push(node.side === "out" ? { from: centre.id, to: node.id } : { from: node.id, to: centre.id });
     if (node.both) edges.push({ from: node.id, to: centre.id });
   }
-  const counts = { out: first.filter((n) => n.side === "out").length, in: first.filter((n) => n.side === "in" || n.both).length };
 
   const second: GraphNode[] = [];
-  if (depth === 2) {
+  if (opts.depth === 2) {
     for (const parent of first) {
       if (parent.kind !== "note") continue;
-      const near = graph.get(parent.id);
-      if (!near) continue;
-      const daily: GraphNode[] = [];
-      const mine: GraphNode[] = [];
-      for (const id of new Set([...near.out, ...near.in])) {
+      const links = index.get(parent.id);
+      if (!links) continue;
+      for (const id of new Set([...links.out, ...links.in])) {
         const page = store.pages.get(id);
-        if (placed.has(id) || !shown(page)) continue;
-        const node: GraphNode = { id, kind: "note", label: noteTitle(page), side: parent.side, step: 2, parent: parent.id };
+        if (!shown(page)) continue;
+        edges.push(links.out.has(id) ? { from: parent.id, to: id } : { from: id, to: parent.id });
+        if (placed.has(id)) continue;
+        const node = noteNode(page, parent.side, 2, parent.id);
+        if (!keep(node)) { edges.pop(); continue; }
         placed.set(id, node);
-        edges.push(near.out.has(id) ? { from: parent.id, to: id } : { from: id, to: parent.id });
-        (isDaily(page) ? daily : mine).push(node);
+        second.push(node);
       }
-      if (daily.length > 1) {
-        const id = `daily:${parent.id}`;
-        for (const d of daily) for (const e of edges) { if (e.from === d.id) e.from = id; if (e.to === d.id) e.to = id; }
-        mine.push({ id, kind: "daily", label: `${daily.length} daily notes`, side: parent.side, step: 2, parent: parent.id, members: daily.sort(byKindAndLabel) });
-      } else {
-        mine.push(...daily);
+    }
+    second.sort(byKindAndLabel);
+  }
+
+  const tags: GraphNode[] = [];
+  if (opts.tags) {
+    for (const node of [centre, ...first, ...second]) {
+      if (node.kind !== "note") continue;
+      for (const name of store.pages.get(node.id)?.tags ?? []) {
+        const id = `tag:${name}`;
+        if (!placed.has(id)) {
+          const tag: GraphNode = { id, kind: "tag", label: `#${name}`, side: "out", step: node.step === 0 ? 1 : 2, parent: null };
+          placed.set(id, tag);
+          tags.push(tag);
+        }
+        edges.push({ from: node.id, to: id });
       }
-      second.push(...mine.sort(byKindAndLabel));
     }
   }
 
-  return capped({ nodes: [placed.get(centre.id)!, ...first, ...second], edges: dedupe(edges), ...counts });
+  const counts = { out: near.first.filter((n) => n.side === "out").length, in: near.first.filter((n) => n.side === "in" || n.both).length };
+  return capped({ nodes: [centre, ...first, ...second, ...tags], edges: dedupe(edges), ...counts });
 }
 
 function dedupe(edges: GraphEdge[]) {
@@ -165,7 +206,7 @@ function capped(graph: LocalGraph): LocalGraph {
   const nodes = [centre, ...kept];
   const edges = graph.edges.filter((e) => keep.has(e.from) && keep.has(e.to));
   for (const side of ["out", "in"] as const) {
-    const members = rest.filter((n) => n.side === side && !keep.has(n.id)).flatMap((n) => n.members ?? [n]);
+    const members = rest.filter((n) => n.side === side && !keep.has(n.id));
     if (!members.length) continue;
     const id = `more:${side}`;
     nodes.push({ id, kind: "more", label: `+${members.length} more`, side, step: 1, parent: null, members });
