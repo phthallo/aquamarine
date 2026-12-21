@@ -2,13 +2,13 @@
 
 ## Summary
 
-The server serves a public home page at `/` and documentation under `/docs`. Anyone can open them without an account. The home page introduces Aquamarine under the heading "A second brain on your own server", on a dusk-coloured band with a grain texture and a few star dots. The header offers "Sign in" (or "Open app" when the visitor is already signed in). The page has a filled "Open in browser" button, an outlined "Host your own" button, a sample app window, and sections of tabs and tiles that show copies of the app on sample data. The docs describe using the app, self-hosting, the REST API, the MCP server, publishing, and how to write extensions.
+The server serves a public home page at `/` and documentation under `/docs`. Anyone can open them without an account. The home page introduces Aquamarine under the heading "A second brain on your own server", on a dusk-coloured band with a grain texture and a few star dots. The header offers "Sign in" (or "Open app" when the visitor is already signed in). Signed out, the page has a filled "Try the demo" button, an outlined "Open in browser" button and a "Host your own" link; signed in, a filled "Open in browser" button and an outlined "Host your own" button. Then come a sample app window and sections of tabs and tiles that show copies of the app on sample data. The docs describe using the app, self-hosting, the REST API, the MCP server, publishing, and how to write extensions.
 
 The docs list at `/docs` has eleven pages, in this order: Using Aquamarine, REST API, MCP server, Publishing, Install, Self-hosting, Extension quickstart, Writing extensions, Extension components, Extension API and Sharing extensions, followed by a link to the [extension gallery](../extensions/gallery.md) at `/extensions`. The last five are `docs/extensions/quickstart.md`, `guide.md`, `components.md`, `api.md` and `community/CONTRIBUTING.md`, rendered by the server. The REST API page lists every route with a description. A table wider than the page scrolls sideways instead of cutting off its cells. Below 720 px the docs list and the page's headings are two closed pickers above the page, "Docs · <current page>" and "On this page", so a page opens on its title; Enter or Space on a picker opens it. An unknown docs address gives a 404: in a browser, the docs layout with its nav and "No docs page at this address", with a link to the overview; for a `.md` address or a request that asks for JSON, `{"error":"not found"}`.
 
 ## The simple case
 
-A visitor opens the server's address. The page says "A second brain on your own server", with an "Open in browser" button and a "Host your own" button. They choose "Host your own", read "Self-hosting", and use the "On this page" list to jump to "Configure". They never sign in.
+A visitor opens the server's address. The page says "A second brain on your own server", with "Try the demo", "Open in browser" and "Host your own". They choose "Host your own", read "Self-hosting", and use the "On this page" list to jump to "Configure". They never sign in.
 
 ## The interaction, event by event
 
@@ -17,6 +17,7 @@ stateDiagram-v2
     [*] --> Home
     Home --> Docs: Host your own, Docs link or header link
     Home --> SignIn: Open in browser or header Sign in (accounts list when signed in)
+    Home --> DemoApp: Try the demo (signed out)
     Home --> Demo: use the app window or a tab list
     Demo --> Home: leave it
     Docs --> DocsPage: choose a page
@@ -38,7 +39,7 @@ Leaving the page. Nothing is stored on the server. The visitor's theme choice an
 
 The home page shows copies of the app on sample data. Nothing is sent to the server or saved, and there is no limit on changes and no prompt to sign in. Top to bottom:
 
-- **Hero.** The heading and lead line, then "Open in browser" (filled; it goes to the sign-in screen, or to the accounts list when signed in) and an outlined "Host your own". Under them a line reads "No desktop release yet", or "Desktop app for Linux" linking `/download` followed by "Version x" when there is a release. The sample app window follows.
+- **Hero.** The heading and lead line, then the buttons. Signed out: "Try the demo" (filled; it opens `/demo`), an outlined "Open in browser" (the sign-in screen) and a "Host your own" link. Signed in: "Open in browser" (filled; the accounts list) and an outlined "Host your own". While an operator has the launch list on, a "Notify me" email form is the filled button and the others are links under it ("Try the demo" only when signed out). Under them a line reads "No desktop release yet", or "Desktop app for Linux" linking `/download` followed by "Version x" when there is a release; signed out the line starts with "No account needed.". The sample app window follows.
 - **App window.** A sample window with Today, Calendar, Lists and People tabs, a sidebar tree of sample notes (one starred) and a toolbar. A note in the tree opens the Notes screen. At 1100px wide or less the tree is hidden and a Notes tab takes its place. People lists four people; choosing one opens their page, and a back button returns to the list. Arrow keys, Home and End move between the tabs. Today is drawn by the web app's own Today screen code.
 - **"The second brain for developers / artists / students / everyone".** The heading's last word changes with four tabs ("Developers", "Artists", "Students", "Everyone") in the app's segmented control. Each tab shows three panes of the app, a large one and two beside it (stacked on phones), with a one-line caption:
   - Developers: a meeting note with code and tasks, the Links widget's graph of that note one step out, and Claude Code reading and editing notes over MCP.
@@ -51,7 +52,7 @@ The home page shows copies of the app on sample data. Nothing is sent to the ser
 - **"Same note, every screen".** One note on a computer and on a phone.
 - **"Yours to keep".** Three tiles: Encrypted (note titles and bodies are encrypted on the device; key setup needs the desktop app), Works offline (changes wait on the device and sync when the server is back) and Your server (Docker and Postgres, GPL-3.0-or-later, with a link to the self-hosting docs).
 - **"Bring your own AI".** One line (Anthropic with the visitor's own key, a local model through Ollama, or none), chips for Anthropic, Ollama, OpenAI-compatible and MCP, and a link to connect an MCP client.
-- **"Start your second brain".** A dusk band with a filled "Open in browser" button and a "Host your own" link, then the shared footer.
+- **"Start your second brain".** A dusk band with the hero's buttons, except that "Host your own" is always a link, then the shared footer.
 
 Below the hero the page uses the app's colours, buttons and chips, and follows the light or dark theme. Only the hero and the closing band keep the dusk colours in every theme.
 
@@ -63,7 +64,7 @@ The sample content is drawn by the web app's own screens, so it follows the page
 
 ### Finishing
 
-**Sign in** and a signed-out **Open in browser** go to the sign-in screen ([sign-in](../start/sign-in.md)). **Open app** and a signed-in **Open in browser** go to `/accounts`, the workspace list. **Host your own** opens `/docs/self-hosting`. **Docs** opens `/docs`, with a left list of pages, "Overview", and an "On this page" outline on each page. The page titles and headings are links that can be shared.
+**Try the demo** opens `/demo`, the web app on sample data kept in the browser, with no account ([demo](../start/demo.md)). **Sign in** and a signed-out **Open in browser** go to the sign-in screen ([sign-in](../start/sign-in.md)). **Open app** and a signed-in **Open in browser** go to `/accounts`, the workspace list. **Host your own** opens `/docs/self-hosting`. **Docs** opens `/docs`, with a left list of pages, "Overview", and an "On this page" outline on each page. The page titles and headings are links that can be shared.
 
 ## Modifiers
 
@@ -133,7 +134,7 @@ The sample content is drawn by the web app's own screens, so it follows the page
 ## Open questions and verification
 
 - **Not confirmed:** layout on narrow windows and with scripts blocked.
-- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/site.rs`: "site/home", "site/docs". `the_docs_reference_matches_the_served_tools` in `crates/aquamarine-server/src/routes/ai/endpoint.rs` keeps the MCP part of the docs reference in step with the tools.
-- A unit test in `crates/aquamarine-server/src/routes/home.rs` checks the hero's "No desktop release yet" and "Version x" lines and the "Open in browser" link. No kept test covers the theme picker, the tabs or the narrow layout.
+- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/site.rs`: "site/home" (which also checks that `/demo` is linked signed out only), "site/docs". `the_docs_reference_matches_the_served_tools` in `crates/aquamarine-server/src/routes/ai/endpoint.rs` keeps the MCP part of the docs reference in step with the tools.
+- A unit test in `crates/aquamarine-server/src/routes/home.rs` checks the hero's "No desktop release yet" and "Version x" lines and which button is filled signed out, signed in and with the launch list on. No kept test covers the theme picker, the tabs or the narrow layout.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

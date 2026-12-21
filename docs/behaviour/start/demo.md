@@ -2,7 +2,7 @@
 
 ## Summary
 
-`/demo` opens the real web app with no account and no server behind it. The person sees a workspace named "Demo" that already holds two sample sets: a 24-hour hackathon ("Driftwood Hack") and a term of coursework (two courses, "BIO 214 Marine Ecology" and "CS 220 Data Structures"). Every screen, editor and setting works on that data. Nothing leaves the browser: the app's requests go to a stand-in for the API (`clients/app/src/demo/backend.ts`) that keeps the workspace in `localStorage`, under keys that start with `aquamarine_demo:`, so a real session in the same browser is never read or changed.
+`/demo` opens the real web app with no account and no server behind it. A signed-out visitor reaches it from the home page's "Try the demo" ([public site](../external/public-site-and-docs.md)). The person sees a workspace named "Demo" that already holds two sample sets: a 24-hour hackathon ("Driftwood Hack") and a term of coursework (two courses, "BIO 214 Marine Ecology" and "CS 220 Data Structures"). Every screen, editor and setting works on that data. Nothing leaves the browser: the app's requests go to a stand-in for the API (`clients/app/src/demo/backend.ts`) that keeps the workspace in `localStorage`, under keys that start with `aquamarine_demo:`, so a real session in the same browser is never read or changed.
 
 A bar across the top holds "Demo", three scripted questions, "Start over" and the filled button "Keep using it". The questions are "Plan my hackathon week", "Turn this lecture note into tasks" and "What's waiting for me?". The model is not called: each question replays a fixture, a recorded reply and a list of proposed changes, through the same proposal rows the [AI bar](../ai/ai-bar.md) uses.
 

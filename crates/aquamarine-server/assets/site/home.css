@@ -76,14 +76,15 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-kb .note svg { left: 176px; top: 4px; width: 60px; height: 70px; }
 .home-waves path { fill: none; stroke: var(--dusk-ink); stroke-width: 2.5; stroke-linecap: round; }
 
-/* The app's .btn-primary and .btn at their big size; "Open in browser" is
-   the one filled button, or "Notify me" when the launch list is on. */
+/* The app's .btn-primary and .btn at their big size. One filled button:
+   "Try the demo" signed out, "Open in browser" signed in, or "Notify me"
+   when the launch list is on. */
 .home-cta { display: grid; justify-items: center; gap: 16px; margin-top: 8px; }
 .home-cta-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; }
 .home-cta-meta { font-size: var(--text-md); color: var(--dusk-ink-2); }
 .home-dusk a:not(.btn, .btn-primary) { color: var(--dusk-ink); }
 .home-arrow { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.is-close .home-cta-row > a:not(.btn, .btn-primary) { padding: 0 12px; }
+.home-cta-row > a:not(.btn, .btn-primary) { padding: 0 12px; text-align: center; }
 
 /* The launch list's "Notify me" form, on a dusk band in either theme. The
    app's --danger is too dark on the band in the light theme, so an error

@@ -470,32 +470,64 @@ fn notify(place: &str, launch: &Launch) -> String {
     )
 }
 
-/// The web app and self-hosting as links, under a "Notify me" form.
+const DEMO_LABEL: &str = "Try the demo";
+
+/// The demo, the web app and self-hosting as links, under a "Notify me"
+/// form. A signed-in visitor has a workspace, so gets no demo link.
 fn links(signed_in: bool) -> String {
+    let demo = if signed_in {
+        String::new()
+    } else {
+        format!(r#"<a href="/demo">{DEMO_LABEL}</a>"#)
+    };
     format!(
-        r#"<p class="home-cta-links"><a href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
+        r#"<p class="home-cta-links">{demo}<a href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
         web = web_path(signed_in),
     )
 }
 
-/// The hero's buttons and the line under them. The web app is the filled
-/// button whether or not there is a desktop release, unless the launch list
-/// is on, when "Notify me" is the filled button and the web app a link. The
-/// line names the latest release, if any, and links /download.
+/// The button row while the launch list is off. Signed out, the demo is
+/// the filled button, the web app an outlined one and self-hosting a link.
+/// Signed in, the web app is the filled button and self-hosting is outlined
+/// in the hero (`host_outlined`) or a link in the closing band.
+fn buttons(signed_in: bool, host_outlined: bool) -> String {
+    if !signed_in {
+        return format!(
+            r#"<p class="home-cta-row"><a class="btn-primary big" href="/demo">{DEMO_LABEL}{ARROW}</a><a class="btn big" href="{web}">{WEB_LABEL}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
+            web = web_path(false),
+        );
+    }
+    let host = if host_outlined {
+        r#" class="btn big""#
+    } else {
+        ""
+    };
+    format!(
+        r#"<p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a{host} href="/docs/self-hosting">Host your own</a></p>"#,
+        web = web_path(true),
+    )
+}
+
+/// The hero's buttons and the line under them: see [`buttons`], or with the
+/// launch list on, "Notify me" as the filled button and the rest as links.
+/// The line names the latest release, if any, and links /download; signed
+/// out it starts with "No account needed." for the demo.
 fn cta(release: Option<&str>, signed_in: bool, launch: Option<&Launch>) -> String {
-    let meta = match release {
+    let release = match release {
         Some(tag) => format!(
             r#"<a href="/download">Desktop app for Linux</a> · Version {}"#,
             esc(tag.trim_start_matches('v'))
         ),
         None => "No desktop release yet".to_string(),
     };
+    let meta = if signed_in {
+        release
+    } else {
+        format!("No account needed. {release}")
+    };
     let actions = match launch {
         Some(launch) => format!("{}\n        {}", notify("hero", launch), links(signed_in)),
-        None => format!(
-            r#"<p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a class="btn big" href="/docs/self-hosting">Host your own</a></p>"#,
-            web = web_path(signed_in),
-        ),
+        None => buttons(signed_in, true),
     };
     format!(
         r#"<div class="home-cta">
@@ -505,8 +537,8 @@ fn cta(release: Option<&str>, signed_in: bool, launch: Option<&Launch>) -> Strin
     )
 }
 
-/// The closing band's buttons: the web app, and self-hosting as a link; or
-/// with the launch list on, "Notify me" and both as links.
+/// The closing band's buttons, as in the hero but with self-hosting always
+/// a link; or with the launch list on, "Notify me" and the rest as links.
 fn close_cta(signed_in: bool, launch: Option<&Launch>) -> String {
     match launch {
         Some(launch) => format!(
@@ -514,10 +546,7 @@ fn close_cta(signed_in: bool, launch: Option<&Launch>) -> String {
             notify("close", launch),
             links(signed_in)
         ),
-        None => format!(
-            r#"<p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
-            web = web_path(signed_in),
-        ),
+        None => buttons(signed_in, false),
     }
 }
 
@@ -677,14 +706,28 @@ mod tests {
     #[test]
     fn home_claims_a_desktop_app_only_when_there_is_a_release() {
         let none = page(false, None, None);
-        assert!(none.contains("No desktop release yet"));
+        assert!(none.contains("No account needed. No desktop release yet"));
         assert!(!none.contains(r#"href="/download""#));
+        // Signed out, the demo is the one filled button in each band.
+        assert_eq!(none.matches(r#"class="btn-primary big""#).count(), 2);
         assert_eq!(
-            none.matches(r#"class="btn-primary big" href="/session/new">Open in browser"#)
+            none.matches(r#"class="btn-primary big" href="/demo">Try the demo"#)
                 .count(),
             2
         );
-        assert!(page(true, None, None).contains(r#"href="/accounts">Open in browser"#));
+        assert_eq!(
+            none.matches(r#"class="btn big" href="/session/new">Open in browser"#)
+                .count(),
+            2
+        );
+        let signed_in = page(true, None, None);
+        assert_eq!(
+            signed_in
+                .matches(r#"class="btn-primary big" href="/accounts">Open in browser"#)
+                .count(),
+            2
+        );
+        assert!(!signed_in.contains("No account needed"));
 
         let released = page(false, Some("v0.2.0"), None);
         assert!(
@@ -712,11 +755,13 @@ mod tests {
             2
         );
         assert_eq!(
-            on.matches(r#"<a href="/session/new">Open in browser"#)
+            on.matches(r#"<a href="/demo">Try the demo</a><a href="/session/new">Open in browser"#)
                 .count(),
             2
         );
-        assert!(on.contains("No desktop release yet"));
+        assert!(on.contains("No account needed. No desktop release yet"));
+        let on_signed_in = page(true, None, Some(&launch("", false, false)));
+        assert!(!on_signed_in.contains("/demo"));
 
         // The opening tag that contains `marker`.
         let tag = |html: &str, marker: &str| -> String {

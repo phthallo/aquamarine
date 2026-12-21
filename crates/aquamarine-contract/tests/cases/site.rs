@@ -180,6 +180,7 @@ fn home(env: &Env) -> Outcome {
     contains(&resp, "<title>Aquamarine</title>")?;
     contains(&resp, r#"<h1 id="home-h1">A second brain "#)?;
     contains(&resp, r#"href="/session/new">Sign in"#)?;
+    contains(&resp, r#"href="/demo""#)?;
     contains(
         &resp,
         "/assets/preview.png\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">",
@@ -203,6 +204,9 @@ fn home(env: &Env) -> Outcome {
     kim.bearer = Some(ws.token.clone());
     let resp = kim.get("/")?;
     page(&resp)?;
+    if body(&resp).contains(r#"href="/demo""#) {
+        return Err("GET / offers the demo to a signed-in member".into());
+    }
     contains(&resp, r#"href="/accounts">Open app"#)
 }
 
