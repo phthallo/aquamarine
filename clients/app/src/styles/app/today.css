@@ -10,7 +10,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 
 /* Today timeline: colour marks state only. The accent is now and amber is
    missed; a done row's dot is filled grey. */
-.page:has(> .today-timeline) { --page-max: var(--reading-max); }
 .page > header.tl-head { justify-content: flex-start; gap: 10px; }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
 :is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
@@ -47,7 +46,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    reply's "2 tasks added · Undo 2" wraps, rounded up. A short tile keeps
    one column at any width, with the note as one line (below). */
 @container (min-width: 760px) {
-  .page:has(> .today-timeline:not([data-tile-short] *)) { --page-max: 1352px; }
   /* The page is the pane's height and each column scrolls on its own, so
      the note's write box stays on the pane's bottom edge on a long day. */
   :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; height: 100%; padding-bottom: 16px; }
@@ -236,7 +234,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (hover: none) { .tl-gap-task .tl-do-now { display: none; } }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
-.empty-state { display: flex; align-items: center; gap: 16px; max-width: 52ch; padding: 20px 0; }
+/* The box spans its column; only its text keeps a line length. */
+.empty-state { display: flex; align-items: center; gap: 16px; padding: 20px 0; }
+.empty-state-text { max-width: 52ch; }
 .empty-state-art { display: block; flex: none; width: 56px; height: 56px; border-radius: var(--radius-lg); }
 .empty-state-title { color: var(--ink); font-weight: 600; }
 .empty-state-text > p:not(.empty-state-title) { margin-top: 2px; color: var(--ink-2); font-size: var(--text-base); }

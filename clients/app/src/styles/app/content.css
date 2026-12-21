@@ -1,18 +1,14 @@
-/* Content pages. --page-max caps the header and the content alike, so the
-   header's actions end where the content does; a full-bleed screen (.wide)
-   sets it to none. */
+/* Content pages, extension views included (their frames get this
+   stylesheet too), fill the pane at the page inset, so the header's actions
+   end where the content does. Only running text keeps the reading measure:
+   a paragraph of the page, of an .ext-reading block, and a note's body
+   (.doc). A cap on a container leaves an empty band on the right of a wide
+   pane; script/click-walk.mjs fails on one. */
 :root { --reading-max: 712px; }
-.page { --page-max: var(--reading-max); padding: 32px 24px 96px; }
-:where(.page > *) { max-width: var(--page-max); }
-/* An extension view fills the pane at the page inset, in the host page and
-   in its frame, which gets this stylesheet too. Only paragraphs in an
-   .ext-reading block keep the reading measure; a cap on a container leaves
-   an empty band beside the header and the lists in a wide pane. */
-.page.ext-view { --page-max: none; }
-:where(.ext-view-body .ext-reading > p) { max-width: var(--reading-max); }
+.page { padding: 32px 24px 96px; }
+:where(.page > p, .ext-view-body .ext-reading > p) { max-width: var(--reading-max); }
 .ext-view-body { container: ext-view / inline-size; }
-/* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
-.page.wide { --page-max: none; padding-bottom: 40px; }
+.page.wide { padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding-bottom: var(--heading-rule-gap); }
 .page > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
 .page > header .sub { color: var(--ink-2); font-size: var(--text-md); }

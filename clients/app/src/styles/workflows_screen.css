@@ -12,7 +12,7 @@
 /* The open workflow's pane sits beside the list and scrolls on its own; in a
    narrow tile or on a phone it takes the list's place until closed. */
 .workflows-screen { container-type: inline-size; }
-.workflows-screen .workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); column-gap: 32px; align-items: start; max-width: calc(var(--page-max) + 452px); }
+.workflows-screen .workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); column-gap: 32px; align-items: start; }
 /* The header keeps the list's width, so "New workflow" stays over the rows' actions. */
 .workflows-screen .workflows > :not(.workflow-pane) { grid-column: 1; }
 .workflow-pane { grid-column: 2; grid-row: 1 / span 99; position: sticky; top: 0; max-height: calc(100dvh - 96px); overflow-y: auto; padding-left: 24px; border-left: 1px solid var(--line); }

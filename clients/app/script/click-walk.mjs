@@ -21,8 +21,8 @@
 // spare, buttons on the tabs' centre line) in the default and Graphite
 // looks, and that a note beside a note widget, at 740 and 480 px, scrolls
 // no pane sideways. In a 1920 px window of its own, it installs every
-// community/ extension that adds a tab and checks that each tab fills the
-// pane as Calendar does.
+// community/ extension that adds a tab and checks that every screen but a
+// note, and each extension's tab, fills the pane as Calendar does.
 // Last, the phone pass, at 390x844 with touch, where a tap opens a link at
 // once with either setting: it taps each link in the drawer (People and the
 // note included), which must close the drawer, each item of the bottom bar,
@@ -173,12 +173,18 @@ async function installExtension(context, url, seeded, ext) {
 
 const installPeople = (context, url, seeded) => installExtension(context, url, seeded, INDEX.find((ext) => ext.id === "people"));
 
-// Every bundled extension's tab, at its short address, fills a wide pane as
-// Calendar does: its first block (the header, or the empty state when there
-// is nothing to list) and its widest block start and end where Calendar's
-// header does. A max-width on the view, the kit or an extension's own outer
-// elements leaves a band empty on the right.
-async function extensionWidths(browser, url, seeded) {
+// Every screen but a note, at its short address. A note's body keeps the
+// reading measure.
+const SCREENS = ["today", "tasks", "calendar", "pages", "routines", "focus", "settings", "server-stats", "activity", "workflows", "agents", "search", "view", "tag/errand"];
+
+// Every screen in SCREENS and every bundled extension's tab fills a wide
+// pane as Calendar does. In a built-in screen, each block of the page that
+// is not a paragraph (the header, lists, cards, empty states) spans at least
+// from where Calendar's header starts to where it ends. In an extension's tab, the first block
+// and the widest one do. A max-width on the page, a screen's wrapper, the
+// extension kit or an extension's own outer elements leaves a band empty on
+// the right.
+async function screenWidths(browser, url, seeded) {
   const appPath = `/${seeded.account}/app`;
   await seeded.api("PATCH", "/me", { preferences: { layout: { tabs: [{ route: "calendar" }], active: 0, root: { type: "main" } } } });
   const context = await browser.newContext({ viewport: { width: 1920, height: 1000 } });
@@ -187,6 +193,27 @@ async function extensionWidths(browser, url, seeded) {
   const page = await context.newPage();
   await page.goto(`${url}${appPath}#/calendar`);
   const want = await page.locator(".main > .page.wide > header").first().evaluate((h) => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; });
+  const spans = `Calendar's header spans ${Math.round(want.left)} to ${Math.round(want.right)}`;
+  for (const route of SCREENS) {
+    await page.goto(`${url}${appPath}#/${route}`);
+    await page.reload();
+    // lazyScreen's placeholder is an empty .page until the screen loads.
+    const drawn = await page.waitForSelector(".main > .page > *", { timeout: 30000 }).then(() => true, () => false);
+    if (!drawn) { fail(`screen width: #/${route} drew nothing`); continue; }
+    await page.waitForTimeout(500);
+    const off = await page.locator(".main > .page").first().evaluate((el, want) => [...el.children].flatMap((block) => {
+      const r = block.getBoundingClientRect();
+      // Hidden, out of flow (a heading kept for screen readers) or running text.
+      if (r.width <= 1 || r.height <= 1 || block.tagName === "P" || ["absolute", "fixed"].includes(getComputedStyle(block).position)) return [];
+      // A block may reach past the inset, as one that keeps room for its rows' focus rings does.
+      if (r.left <= want.left + 1 && r.right >= want.right - 1) return [];
+      return [`${block.tagName.toLowerCase()}${block.classList.length ? `.${[...block.classList].join(".")}` : ""} spans ${Math.round(r.left)} to ${Math.round(r.right)}`];
+    }), want);
+    if (off.length) {
+      fail(`screen width: #/${route}: ${off.join(", ")}; ${spans}`);
+      await page.screenshot({ path: join(out, `width-${route.replace(/\W/g, "-")}.png`) }).catch(() => {});
+    } else console.log(`ok   screen width: #/${route} fills the pane`);
+  }
   for (const ext of WITH_TABS) {
     // A fresh load, so the frame measured is this extension's and not the last one's.
     await page.goto(`${url}${appPath}#/ext/${ext.id}`);
@@ -206,7 +233,7 @@ async function extensionWidths(browser, url, seeded) {
     if (got.right + at.x < want.right - 1) off.push(`first block ends at ${Math.round(got.right + at.x)}`);
     if (got.widest + at.x < want.right - 1) off.push(`content ends at ${Math.round(got.widest + at.x)}`);
     if (off.length) {
-      fail(`extension width: ${ext.name}: ${off.join(", ")}; Calendar's header spans ${Math.round(want.left)} to ${Math.round(want.right)}`);
+      fail(`extension width: ${ext.name}: ${off.join(", ")}; ${spans}`);
       await page.screenshot({ path: join(out, `width-${ext.id}.png`) }).catch(() => {});
     } else console.log(`ok   extension width: ${ext.name} fills the pane`);
   }
@@ -605,7 +632,7 @@ try {
   await shellStays(context, started.url, `/${seeded.account}/app`);
   await tabStrip(context, started.url, seeded);
   await narrowPanes(context, started.url, seeded);
-  await extensionWidths(browser, started.url, seeded);
+  await screenWidths(browser, started.url, seeded);
   const state = await context.storageState({ indexedDB: true });
   for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
