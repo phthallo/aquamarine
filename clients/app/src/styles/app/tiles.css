@@ -39,8 +39,8 @@
 .erow .repeat-days { display: inline-flex; gap: 2px; padding-left: 11px; }
 .erow .repeat-days .chip { justify-content: center; min-width: 26px; min-height: 26px; padding: 0; }
 .confirm label.row { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
-.tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background-color: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .tz-trigger:hover { background-color: color-mix(in srgb, var(--ink) 6%, var(--bg)); } }
+.tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background-color: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .tz-trigger:hover { background-color: color-mix(in srgb, var(--ink) 9%, transparent); } }
 .tz-trigger .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tz-picker.tz-picker { width: 300px; padding: 6px; }
 .tz-search { width: 100%; box-sizing: border-box; min-height: 32px; margin-bottom: 4px; }

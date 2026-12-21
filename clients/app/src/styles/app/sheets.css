@@ -70,7 +70,7 @@
 
 /* Tag and category pickers */
 .pick { position: relative; }
-.pick .box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: var(--btn-h); padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); cursor: text; transition: border-color var(--t-state) var(--ease-out); }
+.pick .box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: var(--btn-h); padding: 4px 6px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); cursor: text; transition: border-color var(--t-state) var(--ease-out); }
 .pick .box:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pick .box input { flex: 1 1 48px; min-width: 48px; min-height: 26px; padding: 0 4px; border: 0; background: none; }
 .pick .box input:focus { outline: none; }

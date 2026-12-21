@@ -246,14 +246,16 @@ input[type="text"], input[type="email"], input[type="password"], input[type="num
   width: 100%;
   min-height: var(--btn-h);
   padding: 6px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--field);
+  /* No frame: an ink wash with a bottom hairline, as in the app. */
+  border: 1px solid transparent;
+  border-bottom-color: var(--line-strong);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background-color: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 /* Focus touches only the border and a ring in its colour, as in the app. */
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
-input:user-invalid { border-color: var(--danger); }
+input:user-invalid { border-bottom-color: var(--danger); }
 select { appearance: auto; }
 .inline-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .inline-form input { flex: 1 1 200px; }

@@ -51,8 +51,8 @@
   .gate.with-band .onboarding > .stack { flex: 1 0 auto; }
   .gate.with-band .onboarding > .stack > .gate-actions { margin-top: auto; padding-top: 24px; }
 }
-.onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--field); color: var(--ink); font: inherit; }
-/* As the kit's fields: the edge turns accent, with no outline. */
+.onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); font: inherit; }
+/* As the kit's fields: an accent ring, with no outline. */
 .onb-answer:focus-visible { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); }
 .onb-draft.added { border-color: transparent; background: var(--surface); }

@@ -83,7 +83,7 @@
 .ext-mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 /* Code or other text kept as written, on a tint, scrolling sideways. */
 .ext-code { margin: 0 0 12px; padding: 12px; overflow-x: auto; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; white-space: pre; tab-size: 2; }
-textarea.ext-code { display: block; width: 100%; border: 1px solid var(--line-strong); background: var(--field); white-space: pre; resize: vertical; }
+textarea.ext-code { display: block; width: 100%; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); white-space: pre; resize: vertical; }
 /* An icon-only button: with btn-quiet and small, a ghost circle. */
 :is(.btn, .btn-quiet).ext-icon-btn { width: var(--btn-h-sm); padding-inline: 0; justify-content: center; border-radius: 50%; color: var(--ink-3); }
 
@@ -137,7 +137,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-form > header .actions { display: flex; gap: 6px; }
 .ext-form textarea { min-height: 0; }
 .ext-form input, .ext-form select, .ext-form textarea { font-size: var(--text-base); color: var(--ink); }
-.ext-form input[type="tel"] { width: 100%; min-height: var(--btn-h); padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--field); }
+.ext-form input[type="tel"] { width: 100%; min-height: var(--btn-h); padding: 4px 10px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .ext-form-section { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
 .ext-form-section > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .ext-repeat { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -278,16 +278,16 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-combo-list li { padding: 5px 8px; border-radius: var(--radius); font-size: var(--text-sm); color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .ext-combo-list li:hover { background: var(--state-hover); } }
 .ext-combo-list li[aria-selected="true"] { background: var(--option-active); }
-.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: var(--btn-h); padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--field); }
+.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: var(--btn-h); padding: 2px 4px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); }
 /* A select drawn by frame.js: one field height with the other fields, the
    chosen option in full where the row has room, and a list like the app's menus. */
 .ext-select { position: relative; display: flex; min-width: 100%; }
 /* The same box, text size and height as the text fields beside it. */
-.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background-color: var(--field); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background-color: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ext-select-button { font-size: 16px; } }
 .ext-select-button:focus-visible { outline: none; border-color: var(--accent); }
 .ext-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ext-field.invalid .ext-select-button { border-color: var(--danger); }
+.ext-field.invalid .ext-select-button { border-bottom-color: var(--danger); }
 .ext-select-list { right: auto; min-width: 100%; width: max-content; max-width: min(360px, 90vw); }
 .ext-select-list li[data-chosen] { font-weight: 600; }
 .ext-row > .ext-field:has(.ext-select) { flex: 1 0 auto; }

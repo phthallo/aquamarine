@@ -547,17 +547,19 @@ details[open] > summary::before { content: "▾ "; }
 }
 /* Resting field looks sit in a layer under every unlayered component rule,
    so a component that clears a border never fights the defaults or a
-   theme's theme-fields rules. A focused field shows its border in the
-   accent instead of the outline other focused controls get; focus sets
-   only border-color, so a borderless field shows nothing. */
+   theme's theme-fields rules. A field has no frame: an ink wash with a
+   bottom hairline, which gives its edge the 3:1 the wash can't. A focused
+   field shows an accent ring instead of the outline other focused controls
+   get; focus sets only border-color, so a borderless field shows nothing. */
 @layer fields {
   :is(input, select, textarea) { color: inherit; }
   .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius);
-    background: var(--field);
+    border: 1px solid transparent;
+    border-bottom-color: var(--line-strong);
+    border-radius: var(--radius) var(--radius) 0 0;
+    background-color: color-mix(in srgb, var(--ink) 5%, transparent);
   }
-  input:user-invalid { border-color: var(--danger); }
+  input:user-invalid { border-bottom-color: var(--danger); }
 }
 /* Focus touches only the border (and a ring the border's colour), so a
    borderless field shows nothing. */

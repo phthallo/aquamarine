@@ -350,8 +350,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* One box: tools, text and Send sit inside it on the last line, with the
    same 6px inset all round. */
 .composer { --send: 32px; --composer-inset: 6px; display: flex; flex-direction: column; }
-.composer-box { display: flex; align-items: flex-end; gap: 4px; padding: var(--composer-inset); border: 1px solid var(--line-strong); border-radius: var(--radius-key); background: var(--field); cursor: text; }
-.composer-box:focus-within { border-color: var(--accent); }
+.composer-box { display: flex; align-items: flex-end; gap: 4px; padding: var(--composer-inset); border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius-key) var(--radius-key) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); cursor: text; }
+.composer-box:focus-within { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .composer-context { display: flex; align-items: flex-start; gap: 4px; padding-bottom: 4px; font-size: var(--text-sm); color: var(--ink-2); }
 .composer-context > p { flex: 1; min-width: 0; margin: 0; padding-top: 4px; overflow-wrap: anywhere; }
 .composer textarea { flex: 1; min-width: 0; min-height: var(--send); max-height: 40vh; resize: none; border: 0; background: none; font: inherit; line-height: 20px; color: var(--ink); padding: 6px 4px; field-sizing: content; }

@@ -468,7 +468,7 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .doc .line-value-ai[data-estimate] { font-style: italic; }
 @media (hover: hover) and (pointer: fine) { .doc .line-value-ai:hover { color: var(--accent-text); } }
 .sg-value { display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
-.sg-value-input { width: 8em; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
+.sg-value-input { width: 8em; padding: 4px 8px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
 /* A section's total; clicking it lists the lines it adds up. */
 .doc .line-total { position: relative; }
 .doc .line-total-button { padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; cursor: pointer; }
