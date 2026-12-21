@@ -88,13 +88,13 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 
 /* The launch list's "Notify me" form, on a dusk band in either theme. The
    app's --danger is too dark on the band in the light theme, so an error
-   uses the band's warm --dusk-3. */
+   uses the band's warm --dusk-3, on the field's bottom hairline only. */
 .notify { width: min(100%, 440px); text-align: left; }
 .notify-form label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--dusk-ink-2); }
 .notify-row { display: flex; gap: 8px; }
 .notify-row input[type="email"] { flex: 1 1 auto; min-width: 0; min-height: 52px; font-size: 17px; color: var(--ink); }
 .notify-row .big { flex: none; }
-.notify-row input[aria-invalid="true"] { border-color: var(--dusk-3); box-shadow: 0 0 0 1px var(--dusk-3); }
+.notify-row input[aria-invalid="true"] { border-bottom-color: var(--dusk-3); }
 .notify-error { margin: 4px 0 0; font-size: var(--text-sm); color: var(--dusk-3); }
 .notify-done { margin: 0; font-size: var(--text-md); color: var(--dusk-ink); text-align: center; }
 .notify-done:empty { display: none; }
