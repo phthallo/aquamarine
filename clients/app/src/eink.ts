@@ -74,7 +74,7 @@ export const EINK_TOKENS: Record<string, string> = {
   "scroll-thumb": "#888888", "scroll-thumb-hover": "#000000",
   "logo-bg": "#000000", "logo-ink": "#ffffff", "dusk-gradient": "#000000", "hue-event": "#000000",
   "gh-mark": "#000000",
-  // Keys: a white case with black rules, outlined keys and no ledges.
+  // Keys: a white case with black rules and outlined buttons.
   case: "#ffffff", "case-ink": "#000000", "case-ink-3": "#333333", "case-line": "#000000", "case-fill": "#ffffff",
   "case-accent": "#000000", "case-danger": "#000000", "case-warn": "#000000", "case-key": "#ffffff", "case-ledge": "transparent",
   key: "#ffffff", ledge: "transparent", "accent-ledge": "transparent", "danger-ledge": "transparent", "ledge-w": "0px",
@@ -152,9 +152,9 @@ ${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 
 
 ${FLOATING} { border: 1px solid #000; box-shadow: none; }
 ${E} :is([role^="menuitem"], [role="option"]):is([data-highlighted], :focus-visible) { background: none; box-shadow: inset 0 0 0 1px #000; }
-/* Keys on a panel: grey keys and modules are outlined in black, with no
-   ledge; the header and footer take a rule toward the content. */
-${E} :is(.btn, .ui-key):not(.btn-primary, .btn-danger, .btn-quiet, .ui-key-accent, .ui-key-danger) { box-shadow: inset 0 0 0 1px #000; }
+/* Outline buttons and modules are outlined in black; the header and footer
+   take a rule toward the content. */
+${E} :is(.btn, .ui-key):not(.btn-primary, .btn-danger, .btn-quiet, .ui-key-accent, .ui-key-danger) { border-color: #000; }
 ${E} :is(.btn, .btn-primary, .ui-key):active { background: #000 !important; color: #fff !important; }
 ${E}:not([data-phone="on"]) :is(.leaf, .side.rail .side-panel) { box-shadow: inset 0 0 0 1px #000; }
 ${E} .app-head { box-shadow: inset 0 -1px 0 #000; }

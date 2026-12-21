@@ -43,7 +43,7 @@ function checkTokens() {
     for (const m of css.matchAll(own)) failures.push(`${file}: sets --${m[1]}; the site uses the app's tokens`);
   }
   const home = readFileSync(join(site, "home.css"), "utf8");
-  for (const name of ["case", "case-ink", "key", "ledge", "key-pressed"]) {
+  for (const name of ["case", "case-ink", "key", "key-pressed"]) {
     if (!token(name)) failures.push(`application.css :root: no --${name}`);
     if (!home.includes(`var(--${name})`)) failures.push(`home.css: the hero window never reads --${name}`);
   }

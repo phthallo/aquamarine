@@ -27,9 +27,9 @@
 .filter-btn { position: relative; }
 .filter-btn .badge { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 600; line-height: 17px; text-align: center; }
 [data-tile="compact"] .filter-btn .label { display: none; }
-/* Icon-only there, so a ghost with no cap or ledge, like the … beside them.
-   A set filter keeps its cap and count. :root outranks the kit's utilities. */
-:root [data-tile="compact"] .page > header .actions :is(.view-picker, .filter-btn:not(.on)) { border-color: transparent; background-color: transparent; box-shadow: none; padding-bottom: 0; }
+/* Icon-only there, so a ghost with no fill or border, like the … beside them.
+   A set filter keeps its fill and count. :root outranks the kit's utilities. */
+:root [data-tile="compact"] .page > header .actions :is(.view-picker, .filter-btn:not(.on)) { border-color: transparent; background-color: transparent; }
 .split-btn { display: inline-flex; }
 .split-btn > :first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
 .split-btn > .split-more { width: 1.75rem; padding-inline: 0; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: inset 1px 0 0 color-mix(in srgb, var(--primary-foreground) 35%, transparent); }

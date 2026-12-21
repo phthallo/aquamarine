@@ -61,10 +61,9 @@
 .bottom-nav > a > .glyph { position: relative; display: flex; }
 .bottom-nav .presence-dot { position: absolute; top: -1px; left: calc(100% - 4px); --dot: var(--case-accent); --dot-ring: var(--case); }
 .bottom-nav > :is(a, button):focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; }
-/* Capture is a key on the case: a grey cap on its ledge, not a coloured circle. */
-.bottom-nav > .capture > span { display: flex; align-items: center; justify-content: center; width: 52px; height: 40px; padding-bottom: var(--ledge-w); box-sizing: border-box; border: 1px solid transparent; border-radius: var(--radius-key); background: var(--case-key); color: var(--case-ink); box-shadow: inset 0 calc(-1 * var(--ledge-w)) 0 var(--case-ledge); }
-.bottom-nav > .capture:active > span { box-shadow: none; translate: 0 1px; }
-:root[data-motion="off"] .bottom-nav > .capture:active > span { translate: none; }
+/* Capture is a flat grey button on the case, not a coloured circle. */
+.bottom-nav > .capture > span { display: flex; align-items: center; justify-content: center; width: 52px; height: 40px; box-sizing: border-box; border: 1px solid transparent; border-radius: var(--radius-key); background: var(--case-key); color: var(--case-ink); }
+.bottom-nav > .capture:active > span { background: color-mix(in srgb, var(--case-ink) 12%, var(--case-key)); }
 .bottom-nav > .capture:focus-visible { outline: none; }
 .bottom-nav > .capture:focus-visible > span { outline: 2px solid var(--focus); outline-offset: 2px; }
 .mobile-bar .more { position: relative; }

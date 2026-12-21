@@ -485,44 +485,37 @@ details[open] > summary::before { content: "▾ "; }
   font-size: var(--btn-text);
   font-weight: var(--btn-weight);
   border-radius: var(--radius-key);
-  /* Transparent, so forced colours still draw an edge. */
-  border: 1px solid transparent;
-  background: var(--key);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
   text-decoration: none;
   line-height: 1;
-  transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out), box-shadow var(--t-state) var(--ease-out);
+  transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out);
 }
-/* A key is a cap on a ledge one tone darker; the label sits above the
-   ledge. .ui-key is the kit's Button (ui/button.tsx); its colours come from
+/* Buttons are flat: no ledge, no shadow and no movement when pressed.
+   .ui-key is the kit's Button (ui/button.tsx); its colours come from
    Tailwind utilities, which these unlayered rules override for the states. */
-:is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm]) { padding-bottom: var(--ledge-w); box-shadow: inset 0 calc(-1 * var(--ledge-w)) 0 var(--key-ledge, var(--ledge)); }
-.btn-primary { background: var(--accent); color: var(--accent-ink); }
-.btn-danger { background: var(--danger); color: var(--danger-ink); }
-:is(.btn-primary, .ui-key-accent) { --key-ledge: var(--accent-ledge); }
-:is(.btn-danger, .ui-key-danger) { --key-ledge: var(--danger-ledge); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
 @media (hover: hover) and (pointer: fine) {
-  .btn:not(.btn-quiet, .btn-primary, .btn-danger, :disabled, [aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--key)); text-decoration: none; }
+  .btn:not(.btn-quiet, .btn-primary, .btn-danger, :disabled, [aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); text-decoration: none; }
   :is(.btn-primary, .btn-danger):not(:disabled):hover { filter: brightness(1.08); text-decoration: none; }
 }
-/* Pressed: the key sinks. The ledge goes and the label drops 1px. */
-:is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm], :disabled):active { box-shadow: none; translate: 0 1px; }
 :is(.btn:not(.btn-quiet, .btn-primary, .btn-danger), .ui-key:not(.ui-key-accent, .ui-key-danger)):not(:disabled):active { background: var(--key-pressed); color: var(--key-pressed-ink); }
 :is(.btn-primary, .ui-key-accent):not(:disabled):active { background: color-mix(in srgb, var(--accent-ledge) 30%, var(--accent)); }
-/* Latched: the darker cap with a 3:1 edge, so it differs from its neighbours. */
-:is(.btn, .btn-quiet, .ui-key)[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
-:root[data-motion="off"] :is(.btn, .btn-primary, .btn-danger, .ui-key):active { translate: none; }
+/* Latched: the pressed fill with a 3:1 edge, so it differs from its neighbours. */
+:is(.btn, .btn-quiet, .ui-key)[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* A dialog asks before this runs, and the dialog's button is the filled one. */
-.btn-danger[data-confirm] { background: transparent; color: var(--danger); box-shadow: none; }
+.btn-danger[data-confirm] { background: transparent; border-color: transparent; color: var(--danger); }
 @media (hover: hover) and (pointer: fine) { .btn-danger[data-confirm]:hover { filter: none; background: var(--state-hover); } }
-.btn-quiet { background: transparent; color: var(--ink-2); box-shadow: none; }
+.btn-quiet { background: transparent; border-color: transparent; color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) { .btn-quiet:hover { background: var(--state-hover); color: var(--ink); text-decoration: none; } }
 .btn.small, .btn-primary.small, .btn-danger.small, .btn-quiet.small { min-height: var(--btn-h-sm); padding-inline: var(--btn-pad-sm); font-size: var(--btn-text-sm); }
 .btn.big, .btn-primary.big, .btn-danger.big, .btn-quiet.big { min-height: 52px; padding-inline: 22px; font-size: var(--text-lg); }
-/* Disabled: the cap stays, the ledge goes, the label dims. An accent key turns grey. */
-:is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm]):disabled { background: var(--key); color: var(--ink-3); box-shadow: none; padding-bottom: 0; cursor: default; filter: none; }
+/* Disabled: the label dims and an accent button turns grey. */
+:is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm]):disabled { background: var(--bg); border-color: var(--line); color: var(--ink-3); cursor: default; filter: none; }
 .btn-quiet:disabled { color: var(--ink-3); cursor: default; }
 /* Text actions: Button variant="link" in src/ui and the extension kit.
    Community extensions write .ext-link and .ext-link.danger. */

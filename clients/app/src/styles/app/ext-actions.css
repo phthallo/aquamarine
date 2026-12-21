@@ -5,7 +5,7 @@
    toggle keeps its pressed fill and edge. The primary action stays an
    accent key, as AdaptiveButton keeps it (spec 2.18). */
 details.ext-more > summary.ext-more-button,
-:is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-danger):not([aria-pressed="true"]) { border-color: transparent; background: transparent; box-shadow: none; padding-bottom: 0; color: var(--ink-2); }
+:is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-danger):not([aria-pressed="true"]) { border-color: transparent; background: transparent; color: var(--ink-2); }
 :is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-primary, .btn-danger) { width: var(--btn-h-sm); padding-inline: 0; justify-content: center; }
 :is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-danger) { border-radius: 50%; }
 @media (hover: hover) and (pointer: fine) {

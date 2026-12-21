@@ -10,9 +10,9 @@
   --focus: var(--case-ink); --state-hover: var(--case-fill);
 }
 .demo-name { font-weight: 600; }
-/* The bar is part of the case, so its keys are case keys and its ghost
-   buttons case text; the accent key keeps its colours. */
-.demo-bar [data-variant="outline"] { background: var(--case-key); color: var(--case-ink); --key-ledge: var(--case-ledge); }
+/* The bar is part of the case, so its outline buttons take the case's grey
+   and its ghost buttons case text; the accent button keeps its colours. */
+.demo-bar [data-variant="outline"] { border-color: transparent; background: var(--case-key); color: var(--case-ink); }
 .demo-bar [data-variant="ghost"] { color: var(--case-ink-3); }
 @media (hover: hover) and (pointer: fine) {
   .demo-bar [data-variant="outline"]:hover { background: color-mix(in srgb, var(--case-ink) 8%, var(--case-key)); }

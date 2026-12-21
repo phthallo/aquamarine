@@ -9,15 +9,13 @@ type ThemeSwatchProps = {
 }
 
 // A theme drawn small as Keys draws the app: its case around a module that
-// holds a grey key and the accent key, each on its ledge.
+// holds a grey button and the accent button.
 const ThemeSwatch = (props: ThemeSwatchProps) => {
   const style = (): JSX.CSSProperties => ({
     "--sw-case": props.colors.case,
     "--sw-module": props.colors.bg,
     "--sw-key": props.colors.key,
-    "--sw-ledge": props.colors.ledge,
-    "--sw-accent": props.colors.accent,
-    "--sw-accent-ledge": props.colors["accent-ledge"]
+    "--sw-accent": props.colors.accent
   })
   return <span class={cn("theme-swatch", props.class)} style={style()} aria-hidden="true"><i /><i /></span>
 }

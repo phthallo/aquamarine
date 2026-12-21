@@ -22,9 +22,9 @@ const AdaptiveButton = (props: AdaptiveButtonProps) => {
   let el: HTMLButtonElement | undefined
   const size = useTileSize(() => el)
   const iconOnly = () => atMost(size(), local.iconOnly ?? "compact")
-  // Folded, a grey key becomes a ghost circle and a pressed one keeps the
-  // ghost variant's 1px pressed edge. The accent key stays a key: it is the
-  // screen's main action (spec 2.18).
+  // Folded, an outline button becomes a ghost circle and a pressed one keeps
+  // the ghost variant's 1px pressed edge. The accent button stays filled: it
+  // is the screen's main action (spec 2.18).
   const ghost = () => iconOnly() && local.variant !== "default"
   return (
     <Button

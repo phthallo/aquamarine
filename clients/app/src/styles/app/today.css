@@ -185,9 +185,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row.now { align-items: start; padding: 8px 0; }
 .tl-row.now time { padding-top: 12px; color: var(--accent-text); font-weight: 500; }
 .tl-row.now > i { top: 14px; border-color: var(--accent); background: var(--accent); }
-/* The Now card: a raised tile with a hairline and a bottom edge; the
-   accent stays on its Start focus key. */
-.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--now-bg); box-shadow: 0 0 0 1px var(--line), inset 0 -2px 0 var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* The Now card: a flat tile with a hairline; the accent stays on its
+   Start focus button. */
+.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--now-bg); box-shadow: 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-3xl); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
@@ -359,8 +359,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .composer textarea:focus, .composer textarea:focus-visible { outline: none; }
 .composer-tools { display: flex; flex: none; align-items: center; }
 .composer-tools > .icon-btn { min-width: var(--send); min-height: var(--send); border-radius: 50%; color: var(--ink-3); }
-/* Send is a grey cap with no ledge, so the page's accent key stays the only
-   one; with nothing to send it is quiet. */
+/* Send is a grey circle, so the page's accent button stays the only one;
+   with nothing to send it is quiet. */
 .composer-send { flex: none; display: grid; place-items: center; width: var(--send); height: var(--send); padding: 0; border: 0; border-radius: 50%; background: var(--key); background-clip: content-box; color: var(--ink); cursor: pointer; transition: background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .composer-send:not(:disabled):hover { background-color: color-mix(in srgb, var(--ink) 6%, var(--key)); } }
 .composer-send:active:not(:disabled) { background-color: var(--key-pressed); }
