@@ -133,6 +133,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const toLocalInput = (iso: string | null | undefined) => (iso ? toInput(new Date(iso), zone) : "");
   const [scheduled, setScheduled] = createSignal(toLocalInput(task.scheduled_at));
   const [duration, setDuration] = createSignal(task.duration_minutes ? String(task.duration_minutes) : "");
+  const [took, setTook] = createSignal(task.actual_minutes ? String(task.actual_minutes) : "");
   const [priority, setPriority] = createSignal(String(task.priority ?? 0));
   const [projectId, setProjectId] = createSignal(task.project_id || "");
   const [pageId, setPageId] = createSignal(task.page_id || "");
@@ -314,6 +315,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       due_on: dueOn() || null,
       scheduled_at: scheduled() ? fromInput(scheduled(), zone).toISOString() : null,
       duration_minutes: duration() ? Number(duration()) : null,
+      actual_minutes: took() ? Number(took()) : null,
       priority: Number(priority()),
       project_id: projectId() || null,
       page_id: pageId() || null,
@@ -658,6 +660,14 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                 <For each={durationChoices(Number(duration()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
               </select>
             </Field>
+            <Show when={done}>
+              <Field id="task-actual_minutes" label="Took">
+                <select id="task-actual_minutes" value={took()} onInput={edit("actual_minutes", setTook)}>
+                  <option value="">Not recorded</option>
+                  <For each={durationChoices(Number(took()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
+                </select>
+              </Field>
+            </Show>
             <Show when={shows("recurrence")}>
               <Field id="task-recurrence" label="Repeat">
                 <select id="task-recurrence" value={repeatChoice()} onInput={(e) => pickRepeat(e.currentTarget.value)}>

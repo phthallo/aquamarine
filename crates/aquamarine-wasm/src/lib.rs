@@ -513,13 +513,15 @@ pub fn ink_place_box(
 }
 
 /// `estimate::task_estimate` for task_meta.ts. `titles` are the done
-/// tasks' titles, one per line, newest first; for each, the minutes of
-/// focus on it, from its scheduled start to done, and its length, in
-/// whole minutes, NaN where it has none. 0 when there is no estimate.
+/// tasks' titles, one per line, newest first; for each, the minutes the
+/// person said it took, the minutes of focus on it, from its scheduled
+/// start to done, and its length, in whole minutes, NaN where it has none.
+/// 0 when there is no estimate.
 #[wasm_bindgen]
 pub fn task_estimate(
     title: &str,
     titles: &str,
+    actual: &[f64],
     focus: &[f64],
     elapsed: &[f64],
     lengths: &[f64],
@@ -527,9 +529,10 @@ pub fn task_estimate(
     let some = |v: f64| (!v.is_nan()).then_some(v as i64);
     let done = titles
         .split('\n')
-        .zip(focus.iter().zip(elapsed).zip(lengths))
-        .filter_map(|(title, ((f, e), l))| {
-            let minutes = estimate::actual_minutes(some(*f).unwrap_or(0), some(*e), some(*l))?;
+        .zip(actual.iter().zip(focus).zip(elapsed).zip(lengths))
+        .filter_map(|(title, (((a, f), e), l))| {
+            let minutes =
+                estimate::actual_minutes(some(*a), some(*f).unwrap_or(0), some(*e), some(*l))?;
             Some((title, minutes))
         });
     estimate::task_estimate(title, done).unwrap_or(0) as f64

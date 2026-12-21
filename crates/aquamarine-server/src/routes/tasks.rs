@@ -68,7 +68,8 @@ pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, not
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
     source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
-    reminder_minutes, reminder_user_id, reminded_at, assignee_id, snoozed_until, blocked_by";
+    reminder_minutes, reminder_user_id, reminded_at, assignee_id, snoozed_until, blocked_by, \
+    estimated_minutes, actual_minutes";
 
 /// The most tasks one task waits for.
 pub(crate) const BLOCKER_LIMIT: usize = 20;
@@ -201,6 +202,10 @@ pub(crate) struct Fields {
     pub(crate) snoozed_until: Option<NaiveDateTime>,
     /// The tasks to finish first, in this workspace.
     pub(crate) blocked_by: Vec<Uuid>,
+    /// The last length a request set; never one Autoplan or focus gave.
+    pub(crate) estimated_minutes: Option<i64>,
+    /// How long the person says the task took.
+    pub(crate) actual_minutes: Option<i64>,
 }
 
 impl Fields {
@@ -233,6 +238,10 @@ impl Fields {
             ("paused_at", self.paused_at != before.paused_at),
             ("snoozed_until", self.snoozed_until != before.snoozed_until),
             ("blocked_by", self.blocked_by != before.blocked_by),
+            (
+                "actual_minutes",
+                self.actual_minutes != before.actual_minutes,
+            ),
         ]
         .into_iter()
         .filter(|(_, changed)| *changed)
@@ -275,6 +284,8 @@ impl Default for Fields {
             assignee_id: None,
             snoozed_until: None,
             blocked_by: Vec::new(),
+            estimated_minutes: None,
+            actual_minutes: None,
         }
     }
 }
@@ -337,6 +348,8 @@ impl Stored {
                 assignee_id: row.try_get("assignee_id")?,
                 snoozed_until: row.try_get("snoozed_until")?,
                 blocked_by: row.try_get("blocked_by")?,
+                estimated_minutes: int("estimated_minutes")?,
+                actual_minutes: int("actual_minutes")?,
             },
             resizing_for_focus: false,
         })
@@ -382,6 +395,8 @@ impl Stored {
             status: f.status,
             priority: f.priority.unwrap_or(0),
             duration_minutes: f.duration_minutes,
+            estimated_minutes: f.estimated_minutes,
+            actual_minutes: f.actual_minutes,
             due_on: f.due_on.map(|d| d.to_string()),
             scheduled_at: at(f.scheduled_at),
             recurrence: f.recurrence.clone(),
@@ -434,6 +449,9 @@ impl Stored {
         }
         if f.duration_minutes.is_some_and(|m| !(1..=1440).contains(&m)) {
             errors.push("Duration minutes must be in 1..1440".to_string());
+        }
+        if f.actual_minutes.is_some_and(|m| !(1..=1440).contains(&m)) {
+            errors.push("Actual minutes must be in 1..1440".to_string());
         }
         if f.recurrence
             .as_deref()
@@ -584,7 +602,13 @@ impl Stored {
             f.source_anchor = None;
         }
         p.priority.set(&mut f.priority);
-        p.duration_minutes.set(&mut f.duration_minutes);
+        if let Some(minutes) = p.duration_minutes.sent() {
+            f.duration_minutes = minutes;
+            if minutes.is_some() {
+                f.estimated_minutes = minutes;
+            }
+        }
+        p.actual_minutes.set(&mut f.actual_minutes);
         // A blank value clears the date; one that does not parse is refused,
         // so a mistyped date cannot remove the stored one.
         if let Some(day) = p.due_on.sent() {
@@ -638,6 +662,7 @@ struct TaskPatch {
     source_anchor: Patch<String>,
     priority: Patch<i64>,
     duration_minutes: Patch<i64>,
+    actual_minutes: Patch<i64>,
     due_on: Patch<String>,
     scheduled_at: Patch<String>,
     recurrence: Patch<String>,
@@ -986,8 +1011,9 @@ pub(crate) async fn insert(
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
          created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind, \
-         extension_id, reminder_minutes, reminder_user_id, assignee_id, snoozed_until, blocked_by) \
-         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30, $31, $32, $33) \
+         extension_id, reminder_minutes, reminder_user_id, assignee_id, snoozed_until, blocked_by, \
+         estimated_minutes, actual_minutes) \
+         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30, $31, $32, $33, $34, $35) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -1023,6 +1049,8 @@ pub(crate) async fn insert(
     .bind(f.assignee_id)
     .bind(f.snoozed_until)
     .bind(&f.blocked_by)
+    .bind(int4(f.estimated_minutes))
+    .bind(int4(f.actual_minutes))
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
@@ -1143,7 +1171,7 @@ pub(crate) async fn save(
          location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
          source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24, \
          reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27, assignee_id = $28, \
-         snoozed_until = $29, blocked_by = $30 \
+         snoozed_until = $29, blocked_by = $30, estimated_minutes = $31, actual_minutes = $32 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -1176,6 +1204,8 @@ pub(crate) async fn save(
     .bind(f.assignee_id)
     .bind(f.snoozed_until)
     .bind(&f.blocked_by)
+    .bind(int4(f.estimated_minutes))
+    .bind(int4(f.actual_minutes))
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -1317,6 +1347,7 @@ async fn spawn_next_occurrence(
         project_id: f.project_id,
         priority: f.priority,
         duration_minutes: planned,
+        estimated_minutes: f.estimated_minutes,
         recurrence: f.recurrence.clone(),
         repeat_from_completion: f.repeat_from_completion,
         repeat_day,
@@ -2146,8 +2177,9 @@ impl Proposal {
 /// newest first.
 struct Past(Vec<(String, i64)>);
 
-/// A done task's title, focus minutes, minutes from start to done, and length.
-type DoneRow = (String, Option<i64>, Option<i64>, Option<i32>);
+/// A done task's title, the minutes it took as given, focus minutes,
+/// minutes from start to done, and length.
+type DoneRow = (String, Option<i32>, Option<i64>, Option<i64>, Option<i32>);
 
 impl Past {
     /// How many done tasks an estimate looks through.
@@ -2155,7 +2187,7 @@ impl Past {
 
     async fn load(conn: &mut PgConnection, account_id: Uuid) -> Result<Self, sqlx::Error> {
         let rows: Vec<DoneRow> = sqlx::query_as(
-            "SELECT t.title, \
+            "SELECT t.title, t.actual_minutes, \
                (SELECT (sum(extract(epoch FROM f.ended_at - f.started_at)) / 60)::bigint \
                   FROM focus_sessions f WHERE f.task_id = t.id AND f.ended_at IS NOT NULL), \
                (extract(epoch FROM t.completed_at - t.scheduled_at) / 60)::bigint, \
@@ -2169,8 +2201,9 @@ impl Past {
         .await?;
         Ok(Self(
             rows.into_iter()
-                .filter_map(|(title, focus, elapsed, length)| {
+                .filter_map(|(title, recorded, focus, elapsed, length)| {
                     let minutes = aquamarine_core::estimate::actual_minutes(
+                        recorded.map(i64::from),
                         focus.unwrap_or(0),
                         elapsed,
                         length.map(i64::from),

@@ -353,6 +353,8 @@ async fn export_json_value(
         ("status", Text),
         ("priority", Int),
         ("duration_minutes", Int),
+        ("estimated_minutes", Int),
+        ("actual_minutes", Int),
         ("due_on", Date),
         ("scheduled_at", At),
         ("recurrence", Text),

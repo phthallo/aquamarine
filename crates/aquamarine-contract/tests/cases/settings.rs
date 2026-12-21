@@ -2020,6 +2020,12 @@ fn import_one_at_a_time(env: &Env) -> Outcome {
 fn export(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.create("/pages", json!({ "title": "Ideas", "body": "Grow #beans" }))?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Write the report", "duration_minutes": 60 }),
+    )?;
+    ws.patch(&format!("/tasks/{task}"), json!({ "actual_minutes": 90 }))?
+        .ok()?;
     let resp = ws.get("/settings/export")?;
     resp.status(200)?;
     let disposition = resp.header("content-disposition").unwrap_or_default();
@@ -2029,7 +2035,8 @@ fn export(env: &Env) -> Outcome {
     resp.same("/workspace/name", json!("Kim's workspace"))?;
     resp.same("/pages/0/title", json!("Ideas"))?;
     resp.same("/pages/0/tags", json!(["beans"]))?;
-    resp.same("/tasks", json!([]))
+    resp.same("/tasks/0/estimated_minutes", json!(60))?;
+    resp.same("/tasks/0/actual_minutes", json!(90))
 }
 
 /// A note without frontmatter gets one with its tags and dates.

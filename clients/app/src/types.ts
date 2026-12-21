@@ -33,6 +33,10 @@ export interface Task {
   // When the block ends: the start plus the duration, or the default block.
   scheduled_end?: string | null;
   duration_minutes?: number | null;
+  // The last length the person set; Autoplan and focus never change it.
+  estimated_minutes?: number | null;
+  // How long the person says the done task took.
+  actual_minutes?: number | null;
   recurrence?: string | null;
   // The next occurrence counts from the completion day, not the due date.
   repeat_from_completion?: boolean;

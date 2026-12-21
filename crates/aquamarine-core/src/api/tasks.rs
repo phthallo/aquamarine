@@ -47,6 +47,12 @@ pub struct Task {
     pub status: Status,
     pub priority: i64,
     pub duration_minutes: Option<i64>,
+    /// The last length the person set, which Autoplan and focus never change.
+    #[serde(default)]
+    pub estimated_minutes: Option<i64>,
+    /// How long the person says the done task took.
+    #[serde(default)]
+    pub actual_minutes: Option<i64>,
     pub due_on: Option<String>,
     pub scheduled_at: Option<String>,
     pub recurrence: Option<String>,

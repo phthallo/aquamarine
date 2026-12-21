@@ -49,6 +49,7 @@ export function estimateMinutes(tasks: Iterable<Task>, sessions: Iterable<FocusS
   const minutes = task_estimate(
     title,
     done.map((t) => t.title.replace(/\n/g, " ")).join("\n"),
+    Float64Array.from(done, (t) => whole(t.actual_minutes ?? undefined)),
     Float64Array.from(done, (t) => whole(focus.get(t.id))),
     Float64Array.from(done, (t) => whole(elapsed(t))),
     Float64Array.from(done, (t) => whole(t.duration_minutes ?? undefined))
