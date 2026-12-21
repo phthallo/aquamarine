@@ -160,8 +160,9 @@
   --btn-text-sm: 13px;
   --btn-weight: 500;
   --sidebar: 220px;
-  /* Only floating surfaces (menus, popovers, dialogs, the toast) cast one. */
-  --shadow: 0 1px 2px rgb(20 21 24 / 0.08), 0 16px 40px rgb(20 21 24 / 0.18);
+  /* Only floating surfaces (menus, popovers, dialogs, the toast) cast one,
+     and it stays small and soft. */
+  --shadow: 0 1px 2px rgba(10, 22, 51, 0.08), 0 4px 16px rgba(10, 22, 51, 0.07);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   /* Hover is ink laid over whatever the element stands on, so it reads the
@@ -235,7 +236,7 @@
   --ok-bg: #1b2f28;
   --warn: #e8b85a;
   --warn-bg: #322a1d;
-  --shadow: 0 2px 4px rgb(0 0 0 / 0.4), 0 20px 48px rgb(0 0 0 / 0.6);
+  --shadow: 0 1px 2px rgba(4, 6, 10, 0.45), 0 6px 20px rgba(4, 6, 10, 0.4);
   /* Neutral, so the default orange accent's selection wash is not blue. */
   --select-tint: #8a93a6;
   --scrim: rgb(0 0 0 / 0.6);
@@ -285,7 +286,7 @@
     --ok-bg: #1b2f28;
     --warn: #e8b85a;
     --warn-bg: #322a1d;
-    --shadow: 0 2px 4px rgb(0 0 0 / 0.4), 0 20px 48px rgb(0 0 0 / 0.6);
+    --shadow: 0 1px 2px rgba(4, 6, 10, 0.45), 0 6px 20px rgba(4, 6, 10, 0.4);
     --select-tint: #8a93a6;
     --scrim: rgb(0 0 0 / 0.6);
     --hue-event: var(--hue-blue-dark);
