@@ -724,7 +724,7 @@ function PageEditor(props: PageViewProps) {
         { label: "Copy public link", glyph: Link, aliases: ["share", "url"], run: () => copyPublicLink(props.store, p) },
         { label: "Unpublish page", glyph: Globe, aliases: ["take down"], run: () => unpublish(p) }
       ] : []),
-      { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
+      { label: p.favorite ? "Unstar" : "Star", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
       { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
       ...(props.store.aiEnabled ? [{ label: "Ask about this note", glyph: MessageSquare, aliases: ["ask ai"], run: () => props.store.ai.askAbout(`page:${p.id}`, noteTitle(p)) }] : []),
       { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => showGraph(props.store, props.nav, p.id) },
@@ -918,7 +918,7 @@ function PageEditor(props: PageViewProps) {
           {(p) => (
             <span class="page-actions">
               <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
-              <IconButton size="sm" label="Favorite" pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></IconButton>
+              <IconButton size="sm" label={p().favorite ? "Unstar" : "Star"} pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></IconButton>
               <Show when={p().archived_at}>
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
