@@ -176,10 +176,10 @@ export function SidebarNav(props: {
           href={`#/${item.route}`}
           aria-current={active(item.route)}
           aria-label={named()}
-          title={props.collapsed && !waiting() ? item.label : undefined}
           ref={(el: HTMLElement) => {
             target(el, item);
-            if (item.waiting) tip(el, () => (props.collapsed ? named() ?? "" : waiting()), "right");
+            // In the icon column the name shows only here; .label names the link.
+            tip(el, () => (props.collapsed ? named() ?? item.label : waiting()), "right");
           }}
           {...draggable({ type: "route", route: item.route }, item.label)}
         >
@@ -251,7 +251,7 @@ export function SidebarNav(props: {
         <nav classList={{ editing: props.editing }} aria-labelledby="side-extensions">
           <For each={extensionRows()}>{rows}</For>
           <Show when={canAdd()}>
-            <a class="nav-add" href="#/settings/extensions" title={props.collapsed ? "Add extensions" : undefined}>
+            <a class="nav-add" href="#/settings/extensions" ref={(el) => tip(el, () => (props.collapsed ? "Add extensions" : ""), "right")}>
               <Glyph of={Plus} /><span class="label">Add extensions</span>
             </a>
           </Show>

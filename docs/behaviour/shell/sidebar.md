@@ -25,6 +25,7 @@ stateDiagram-v2
 
 - **Click or keyboard** on a link opens its screen under the [click rules](../foundations/actions-and-input.md#starting).
 - **Press on a link** may become a drag after 5 px. A link can be dropped into a pane.
+- **Hover or keyboard focus on an icon** in the desktop icon column shows its name in a tooltip to the right of it: each screen and extension view, "Add extensions" and "Notifications" (with the count when something is new). The first tooltip waits 300 ms; moving to the next icon while one shows, or within 300 ms of it hiding, shows the next at once. A touch shows none. Each icon keeps its accessible name.
 - **Click on a favourite note** opens it ([page tree](../notes/page-tree.md)). A note with no title shows as "Untitled"; one with no icon shows a star.
 - **Right click on a link** opens its context menu: "Open in new tab", "Move up", "Move down", "Hide", "Show hidden" (a submenu listing the hidden links, present only when some are hidden; "Routines", "Unscheduled", "Notes", "Focus", "Activity" and "Search" are listed there until shown) and, on an extension view's link, "Extension settings". "Move up" is disabled on the first link, "Move down" on the last, and "Hide" when only one link is visible.
 - **Press on the right edge** (the "Resize sidebar" handle) starts a resize. The handle is the sidebar's last Tab stop. Double-clicking the handle sets the width back to 220 px. With the handle focused, Left and Right change the width by 16 px and save it.

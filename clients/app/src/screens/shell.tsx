@@ -932,7 +932,8 @@ export function Shell(props: { store: Store }) {
   // Both bells: the glyph's own dot says something is new; the number is in
   // the tooltip, the name and the panel. The tooltip stands in for the title.
   const bellTitle = () => (store().attentionCount ? "" : undefined);
-  const bellTip = (placement: "right" | "bottom") => (el: HTMLElement) => tip(el, () => (store().attentionCount ? bellLabel() : ""), placement);
+  // In the sidebar's icon column the tooltip always names it, as on the icons above.
+  const bellTip = (placement: "right" | "bottom") => (el: HTMLElement) => tip(el, () => (placement === "right" || store().attentionCount ? bellLabel() : ""), placement);
   const bellGlyph = (size: number) => (
     <Show when={store().attentionCount} fallback={<Bell size={size} aria-hidden="true" />}><BellDot size={size} class="bell-dot" aria-hidden="true" /></Show>
   );
@@ -1198,7 +1199,7 @@ export function Shell(props: { store: Store }) {
               <div class="rail-end">
                 <Show when={!toggleInStrip()}>{historyControls()}{sidebarToggle()}</Show>
                 <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
-                  <PopoverTrigger as={IconButton} label={bellLabel()} title={bellTitle()} ref={bellTip("right")} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
+                  <PopoverTrigger as={IconButton} label={bellLabel()} title="" ref={bellTip("right")} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
                     {bellGlyph(16)}
                   </PopoverTrigger>
                   {/* Focus starts on the panel, not on Mark all read, which would outrank the heading. */}

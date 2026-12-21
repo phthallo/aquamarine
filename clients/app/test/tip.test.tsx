@@ -38,6 +38,26 @@ describe("tip", () => {
     expect(shown()).toBeUndefined();
   });
 
+  it("shows the next control's words at once when the mouse moves along a column of icons, and waits again after a pause", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const today = mount("Today");
+    const calendar = mount("Calendar");
+    pointer(today, "pointerenter", "mouse");
+    vi.advanceTimersByTime(300);
+    expect(shown()).toBe("Today");
+    pointer(today, "pointerleave", "mouse");
+    pointer(calendar, "pointerenter", "mouse");
+    expect(shown()).toBe("Calendar");
+    pointer(calendar, "pointerleave", "mouse");
+    vi.advanceTimersByTime(1000);
+    expect(shown()).toBeUndefined();
+    pointer(today, "pointerenter", "mouse");
+    expect(shown()).toBeUndefined();
+    vi.advanceTimersByTime(300);
+    expect(shown()).toBe("Today");
+  });
+
   it("shows nothing for a touch", () => {
     vi.useFakeTimers();
     onTestFinished(() => { vi.useRealTimers(); });

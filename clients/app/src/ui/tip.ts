@@ -8,14 +8,19 @@ const DELAY = 300
 // How long the tooltip stays after the mouse leaves, so it can cross the gap
 // onto the tooltip (WCAG 1.4.13).
 const LINGER = 150
+// Moving onto another control while a tooltip shows, or this soon after it
+// hid, shows that control's tooltip at once, as along a column of icons.
+const WARM = 300
 
 let shown: { el: HTMLElement; node: HTMLElement; stop: () => void } | null = null
+let hiddenAt = -Infinity
 
 function hide(el?: HTMLElement) {
   if (!shown || (el && shown.el !== el)) return
   shown.stop()
   shown.node.remove()
   shown = null
+  hiddenAt = performance.now()
 }
 
 function focusVisible(el: HTMLElement) {
@@ -58,7 +63,9 @@ export function tip(el: HTMLElement, text: () => string, placement: Placement = 
   const enter = (e: PointerEvent) => {
     if (e.pointerType === "touch") return
     cancel()
-    if (shown?.el !== el) timer = setTimeout(show, DELAY)
+    if (shown?.el === el) return
+    if (shown || performance.now() - hiddenAt < WARM) show()
+    else timer = setTimeout(show, DELAY)
   }
   function leave() {
     cancel()

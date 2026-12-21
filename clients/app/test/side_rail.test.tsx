@@ -30,6 +30,7 @@ async function mount(sidebar: object = {}, { collapsed = false, layout }: { coll
   return { root, side, dispose, sent };
 }
 
+const linkName = (a: Element) => a.querySelector(".label")?.textContent;
 const labels = (el: Element | null) => [...(el?.querySelectorAll("button, a") ?? [])].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent);
 
 describe("the desktop sidebar", () => {
@@ -49,9 +50,16 @@ describe("the desktop sidebar", () => {
     const bottom = ends[0]!;
     expect(labels(bottom)).toEqual(["Notifications"]);
     const links = [...side.querySelectorAll<HTMLAnchorElement>(".rail-nav nav a")];
-    expect(links.map((a) => a.title)).toEqual(expect.arrayContaining(["Today", "Calendar", "Lists"]));
-    expect(links.every((a) => a.title)).toBe(true);
-    expect(links.find((a) => a.title === "Today")!.getAttribute("aria-current")).toBe("page");
+    expect(links.map(linkName)).toEqual(expect.arrayContaining(["Today", "Calendar", "Lists"]));
+    const today = links.find((a) => linkName(a) === "Today")!;
+    expect(today.getAttribute("aria-current")).toBe("page");
+    // The name shows in a tooltip, not a second, native one from a title.
+    expect(links.filter((a) => a.title)).toEqual([]);
+    const hover = new Event("pointerenter");
+    Object.defineProperty(hover, "pointerType", { value: "mouse" });
+    today.dispatchEvent(hover);
+    await vi.waitFor(() => expect(document.querySelector(".tip")?.textContent).toBe("Today"));
+    today.dispatchEvent(new Event("pointerdown"));
 
     const panel = side.querySelector(".side-panel")!;
     expect(panel.firstElementChild!.classList.contains("note-actions")).toBe(true);
@@ -112,7 +120,7 @@ describe("the desktop sidebar", () => {
     saveEink(true);
     try {
       const { root, side, dispose, sent } = await mount();
-      const notesLink = () => [...side.querySelectorAll<HTMLAnchorElement>(".rail-nav nav a")].find((a) => a.title === "Notes");
+      const notesLink = () => [...side.querySelectorAll<HTMLAnchorElement>(".rail-nav nav a")].find((a) => linkName(a) === "Notes");
       expect(side.querySelector(".side-panel")).not.toBeNull();
       expect(notesLink()).toBeDefined();
       location.hash = "#/pages";
