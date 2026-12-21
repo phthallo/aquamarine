@@ -225,15 +225,16 @@ cmd_rebuild_server() {
   flock 9
   wait_for_memory
   say "building the server from ${head:0:8}"
-  (cd "$tree" && systemd-run --user --scope -q --slice=aquamarine-agents.slice -p MemoryMax=4G -p MemorySwapMax=0 \
-    nice -n 19 env PATH="$path" CARGO_TARGET_DIR="$target" \
-    cargo build -j2 -p aquamarine-server --bin aquamarine-server)
+  # Two jobs under 4G ran out of memory on the server crate.
+  (cd "$tree" && systemd-run --user --scope -q --slice=aquamarine-agents.slice -p MemoryMax=5G -p MemorySwapMax=0 \
+    nice -n 19 env PATH="$path" CARGO_TARGET_DIR="$target" CARGO_INCREMENTAL=0 \
+    cargo build -j1 -p aquamarine-server --bin aquamarine-server)
   echo "$head" >"$built_file"
   if [[ -n $build_wasm ]]; then
     wait_for_memory
     say "building the wasm"
-    (cd "$tree/clients/app" && systemd-run --user --scope -q --slice=aquamarine-agents.slice -p MemoryMax=4G -p MemorySwapMax=0 \
-      nice -n 19 env PATH="$path" CARGO_TARGET_DIR="$target" CARGO_BUILD_JOBS=2 \
+    (cd "$tree/clients/app" && systemd-run --user --scope -q --slice=aquamarine-agents.slice -p MemoryMax=5G -p MemorySwapMax=0 \
+      nice -n 19 env PATH="$path" CARGO_TARGET_DIR="$target" CARGO_BUILD_JOBS=1 \
       node script/build-wasm.mjs)
     echo "$head" >"$wasm_file"
   fi
