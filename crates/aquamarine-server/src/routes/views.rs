@@ -289,7 +289,8 @@ pub(crate) struct Day {
     pub(crate) scheduled: Vec<Stored>,
     /// Not done, due on the day with no time.
     pub(crate) due: Vec<Stored>,
-    /// Not done, due before the day, oldest first.
+    /// Not done, due before the day and with no time on the day or later,
+    /// oldest first.
     pub(crate) overdue: Vec<Stored>,
     /// Active routines set for the day's weekday, as rows of
     /// `routines::COLUMNS`.
@@ -322,7 +323,7 @@ pub(crate) async fn day(
         None,
     )
     .await?;
-    let overdue = tasks_where(
+    let mut overdue = tasks_where(
         conn,
         ws,
         user,
@@ -331,6 +332,7 @@ pub(crate) async fn day(
         None,
     )
     .await?;
+    overdue.retain(|t| t.f.scheduled_at.is_none_or(|at| at < from));
     let weekday = date.format("%A").to_string().to_lowercase();
     let routines = sqlx::query(&format!(
         "SELECT {} FROM routines WHERE account_id = $1 AND archived_at IS NULL \

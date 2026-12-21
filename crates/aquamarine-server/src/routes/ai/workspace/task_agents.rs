@@ -289,14 +289,27 @@ fn workday_over(stored: &Value, zone: chrono_tz::Tz, now: NaiveDateTime) -> Opti
     (preferences::work_day(stored, local.date()) && local.time() >= end).then_some(local.date())
 }
 
-/// The Close-out note's three lines, for tomorrow's daily note.
-fn close_out_lines(done: i64, moved: &[String], first: Option<&str>) -> String {
-    let named: Vec<&str> = moved.iter().take(NAMED).map(String::as_str).collect();
-    let rest = moved.len().saturating_sub(NAMED);
-    let moved_line = match (named.len(), rest) {
-        (0, _) => "Moved here: nothing".to_string(),
-        (_, 0) => format!("Moved here: {}", named.join(", ")),
-        (_, n) => format!("Moved here: {} and {n} more", named.join(", ")),
+/// The first [`NAMED`] titles, then "and N more".
+fn named(titles: &[String]) -> String {
+    let named: Vec<&str> = titles.iter().take(NAMED).map(String::as_str).collect();
+    match titles.len().saturating_sub(NAMED) {
+        0 => named.join(", "),
+        n => format!("{} and {n} more", named.join(", ")),
+    }
+}
+
+/// The Close-out note's lines, for tomorrow's daily note: a "Slipped"
+/// line names the untimed tasks left where they are.
+fn close_out_lines(done: i64, moved: &[String], slipped: &[String], first: Option<&str>) -> String {
+    let moved_line = if moved.is_empty() {
+        "Moved here: nothing".to_string()
+    } else {
+        format!("Moved here: {}", named(moved))
+    };
+    let slipped_line = if slipped.is_empty() {
+        String::new()
+    } else {
+        format!("Slipped: {}\n", named(slipped))
     };
     let done_line = match done {
         1 => "Yesterday: 1 task done".to_string(),
@@ -306,7 +319,7 @@ fn close_out_lines(done: i64, moved: &[String], first: Option<&str>) -> String {
         Some(title) => format!("First up: {title}"),
         None => "First up: nothing planned".to_string(),
     };
-    format!("## Close-out\n\n{done_line}\n{moved_line}\n{first_line}\n")
+    format!("## Close-out\n\n{done_line}\n{moved_line}\n{slipped_line}{first_line}\n")
 }
 
 /// Markdown that would format, link or tag in a task title, escaped.
@@ -322,9 +335,10 @@ fn plain(title: &str) -> String {
 }
 
 /// G25: once the workday is over and the member is away (or asleep), moves
-/// the member's unfinished tasks for today, and overdue ones, to tomorrow,
-/// keeping a time of day, and adds 3 lines to tomorrow's daily note. A day
-/// closes once.
+/// the time of the member's unfinished timed tasks for today, and overdue
+/// ones, to the same time tomorrow, and adds lines to tomorrow's daily note.
+/// Due dates never change; untimed tasks stay and are named as slipped. A
+/// day closes once.
 async fn close_out(
     pool: &PgPool,
     by: (Uuid, Uuid, Uuid),
@@ -388,23 +402,25 @@ async fn close_out(
         return Ok(Err("Tasks can't be changed here.".to_string()));
     };
     let mut moved = Vec::new();
+    let mut slipped = Vec::new();
     for row in &rows {
         let id: Uuid = row.try_get("id")?;
+        let Some(at) = row.try_get::<Option<NaiveDateTime>, _>("scheduled_at")? else {
+            slipped.push(plain(&row.try_get::<String, _>("title")?));
+            continue;
+        };
+        let local = time::local(ws.zone, at) + TimeDelta::days(1);
+        let local = if local.date() < tomorrow {
+            tomorrow.and_time(local.time())
+        } else {
+            local
+        };
         let mut args = Map::new();
         args.insert("id".into(), json!(id.to_string()));
-        args.insert("due_on".into(), json!(tomorrow.to_string()));
-        if let Some(at) = row.try_get::<Option<NaiveDateTime>, _>("scheduled_at")? {
-            let local = time::local(ws.zone, at) + TimeDelta::days(1);
-            let local = if local.date() < tomorrow {
-                tomorrow.and_time(local.time())
-            } else {
-                local
-            };
-            args.insert(
-                "scheduled_at".into(),
-                json!(local.format("%Y-%m-%dT%H:%M").to_string()),
-            );
-        }
+        args.insert(
+            "scheduled_at".into(),
+            json!(local.format("%Y-%m-%dT%H:%M").to_string()),
+        );
         // A move the tasks route refuses stays out of the note.
         if fixed_step::record(pool, pool.acquire().await?, by, &update, args, saves, ws)
             .await?
@@ -436,7 +452,7 @@ async fn close_out(
         args.insert("date".into(), json!(tomorrow.to_string()));
         args.insert(
             "text".into(),
-            json!(close_out_lines(done, &moved, first.as_deref())),
+            json!(close_out_lines(done, &moved, &slipped, first.as_deref())),
         );
         drop(conn);
         if let Err(error) =
@@ -446,10 +462,11 @@ async fn close_out(
         }
     }
     let weekday = tomorrow.weekday();
+    let verb = if saves { "Moved" } else { "Proposed moving" };
     Ok(Ok(match moved.len() {
         0 => format!("Closed out the day; nothing moved to {weekday}."),
-        1 => format!("Moved 1 task to {weekday}."),
-        n => format!("Moved {n} tasks to {weekday}."),
+        1 => format!("{verb} 1 task to {weekday}."),
+        n => format!("{verb} {n} tasks to {weekday}."),
     }))
 }
 
@@ -1236,15 +1253,15 @@ mod tests {
     }
 
     #[test]
-    fn the_close_out_note_is_three_lines_whatever_moved() {
+    fn the_close_out_note_names_slipped_tasks_only_when_there_are_some() {
         let moved: Vec<String> = ["A", "B", "C", "D", "E"].map(String::from).to_vec();
         assert_eq!(
-            close_out_lines(1, &moved, Some("A")),
+            close_out_lines(1, &moved, &[], Some("A")),
             "## Close-out\n\nYesterday: 1 task done\nMoved here: A, B, C and 2 more\nFirst up: A\n"
         );
         assert_eq!(
-            close_out_lines(0, &[], None),
-            "## Close-out\n\nYesterday: 0 tasks done\nMoved here: nothing\nFirst up: nothing planned\n"
+            close_out_lines(0, &[], &moved[..1], None),
+            "## Close-out\n\nYesterday: 0 tasks done\nMoved here: nothing\nSlipped: A\nFirst up: nothing planned\n"
         );
     }
 

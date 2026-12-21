@@ -3,7 +3,7 @@
   "name": "Close-out",
   "kind": "tasks",
   "description": "Unfinished tasks moved to tomorrow after work",
-  "tier": "auto",
+  "tier": "ask",
   "workflows": [
     {
       "id": "close_out",
@@ -11,7 +11,7 @@
       "purpose": "move today's unfinished tasks to tomorrow and note the day",
       "tool": "tasks_close_out",
       "tool_arguments": {},
-      "saves": true,
+      "saves": false,
       "fetches": false,
       "runs_on": "server",
       "trigger": "schedule",

@@ -1084,6 +1084,12 @@ fn today_show(env: &Env) -> Outcome {
         "/tasks",
         json!({ "title": "Mow the lawn", "due_on": (today() - chrono::Days::new(1)).to_string() }),
     )?;
+    // Late, but given a time tomorrow: not overdue.
+    ws.create(
+        "/tasks",
+        json!({ "title": "Renew the passport", "due_on": (today() - chrono::Days::new(1)).to_string(),
+            "scheduled_at": format!("{}T09:00:00Z", today() + chrono::Days::new(1)) }),
+    )?;
     let resp = ws.get("/today")?;
     env.expect(&resp, "today_show")?;
     resp.same("/date", json!(today().to_string()))?;

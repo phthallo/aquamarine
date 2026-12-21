@@ -7,7 +7,7 @@ Standing agents in `community/agents/tasks/` that watch the member's tasks and t
 | Agent | Starts | Tier | Needs AI |
 |---|---|---|---|
 | Stuck detector | Daily at 06:00 | Ask | Only for Split |
-| Close-out | When the member goes away, and daily at 23:00 | Auto | No |
+| Close-out | When the member goes away, and daily at 23:00 | Ask | No |
 | Commitment catcher | Every hour | Suggest | No |
 | Waiting-on | Daily at 09:00 | Ask | No |
 | Best hours | Sundays at 18:00 | Suggest | No |
@@ -37,20 +37,21 @@ Routes, for the member's own full session only:
 
 `tasks_close_out` runs once the workday is over: on a work day, at or after "Work ends", while the member is away or asleep. Each workday closes once, however often the member goes away that evening. It:
 
-1. Moves the member's open tasks due today or earlier, and those timed for today, to tomorrow. A task with a time keeps its time of day. Repeating tasks stay where they are. At most 50.
+1. Looks at the member's open tasks due today or earlier, and those timed for today. At most 50; repeating tasks are left out. A task with a time moves to the same time tomorrow. A task with no time stays where it is. Due dates never change: only the member, or Study syncing an assessment, sets one.
 2. Adds to tomorrow's daily note:
 
 ```markdown
 ## Close-out
 
 Yesterday: 3 tasks done
-Moved here: Draft contract, Call Sam, Book trains and 2 more
-First up: Draft contract
+Moved here: Call Sam, Book trains, Draft contract and 2 more
+Slipped: Renew passport
+First up: Call Sam
 ```
 
-"First up" is the first task already timed for tomorrow, else the first task moved. Task titles are escaped so nothing in them links, tags or formats.
+"Slipped" names the tasks with no time that were left, and is there only when there are some. "First up" is the first task already timed for tomorrow, else the first task moved. Task titles are escaped so nothing in them links, tags or formats.
 
-On the Auto tier both changes are saved, each with its receipt and Undo; on Ask they wait as one set. A task edited in the last 5 minutes is held until it goes idle (edit etiquette). Where notes are end-to-end encrypted, the note waits for one of the member's devices.
+Close-out starts on Ask, so the moves and the note wait as one set in Needs you. On the Auto tier they are saved, each with its receipt and Undo. A task edited in the last 5 minutes is held until it goes idle (edit etiquette). Where notes are end-to-end encrypted, the note waits for one of the member's devices.
 
 ## Commitment catcher
 

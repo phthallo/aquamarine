@@ -150,10 +150,10 @@ fn stuck(env: &Env) -> Outcome {
 }
 
 /// Close-out waits while the member is here; once they are away after the
-/// workday, it moves today's and overdue unfinished tasks to tomorrow,
-/// keeping a time of day, leaves done, later and repeating ones, and
-/// writes 3 lines in tomorrow's daily note. A second run that day does
-/// nothing.
+/// workday, on Ask it proposes moving today's and overdue timed tasks to
+/// the same time tomorrow, never their due dates, names untimed ones as
+/// slipped in tomorrow's daily note, and saves nothing. A second run that
+/// day does nothing.
 fn close_out(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.patch(
@@ -198,14 +198,19 @@ fn close_out(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Close-out", "instructions": null, "saves": true, "tool": "tasks_close_out",
+        json!({ "name": "Close-out", "instructions": null, "saves": false, "tool": "tasks_close_out",
             "tool_arguments": {} }),
     )?;
-    let due = |task: &str| -> Result<Value, String> {
+    let task = |task: &str| -> Result<Value, String> {
         let got = ws.get(&format!("/tasks/{task}"))?;
         got.ok()?;
-        Ok(got.body["due_on"].clone())
+        Ok(json!([got.body["due_on"], got.body["scheduled_at"]]))
     };
+    let tasks = [&today, &overdue, &timed, &later, &repeating];
+    let before = tasks
+        .iter()
+        .map(|t| task(t))
+        .collect::<Result<Vec<_>, _>>()?;
 
     env.exec(
         sqlx::query(
@@ -214,9 +219,11 @@ fn close_out(env: &Env) -> Outcome {
         .bind(ws.account_id)
         .bind(ws.user_id),
     )?;
-    run(&ws, &workflow)?;
-    if due(&today)? != json!(day(0).to_string()) {
-        return Err("Close-out moved a task while the member was here".into());
+    let here = run(&ws, &workflow)?;
+    if here["actions"] != json!([]) {
+        return Err(format!(
+            "Close-out proposed while the member was here: {here}"
+        ));
     }
 
     env.exec(
@@ -226,47 +233,42 @@ fn close_out(env: &Env) -> Outcome {
         )
         .bind(ws.account_id),
     )?;
-    run(&ws, &workflow)?;
-    let tomorrow = json!(day(1).to_string());
-    for (task, want) in [
-        (&today, tomorrow.clone()),
-        (&overdue, tomorrow.clone()),
-        (&timed, tomorrow.clone()),
-        (&later, json!(day(3).to_string())),
-        (&repeating, json!(day(0).to_string())),
-    ] {
-        if due(task)? != want {
-            return Err(format!("task {task} is due {}, not {want}", due(task)?));
-        }
+    let closed = run(&ws, &workflow)?;
+    let after = tasks
+        .iter()
+        .map(|t| task(t))
+        .collect::<Result<Vec<_>, _>>()?;
+    if after != before {
+        return Err(format!(
+            "the Ask tier saved changes: {before:?} became {after:?}"
+        ));
     }
-    let at = ws.get(&format!("/tasks/{timed}"))?;
-    let scheduled = at.body["scheduled_at"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    if !scheduled.starts_with(&format!("{}T00:00", day(1))) {
-        return Err(format!("the timed task is at {scheduled}"));
-    }
-    let note: String = env.scalar(
-        sqlx::query_scalar(
-            "SELECT body FROM pages WHERE account_id = $1 AND body LIKE '%## Close-out%'",
-        )
-        .bind(ws.account_id),
-    )?;
-    let want = "## Close-out\n\nYesterday: 1 task done\nMoved here: Draft contract, Call Sam, Book trains\nFirst up: Draft contract";
-    if !note.contains(want) {
-        return Err(format!("the note reads {note:?}"));
+    let proposed: Vec<(Value, Value)> = closed["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["status"] == json!("proposed"))
+        .map(|a| (a["tool"].clone(), a["arguments"].clone()))
+        .collect();
+    let note = "## Close-out\n\nYesterday: 1 task done\nMoved here: Call Sam\n\
+        Slipped: Draft contract, Book trains\nFirst up: Call Sam\n";
+    let want = vec![
+        (
+            json!("tasks_update"),
+            json!({ "id": timed, "scheduled_at": format!("{}T00:00", day(1)) }),
+        ),
+        (
+            json!("notes_append"),
+            json!({ "date": day(1).to_string(), "text": note }),
+        ),
+    ];
+    if proposed != want || closed["actions"].as_array().map(Vec::len) != Some(2) {
+        return Err(format!("the run proposed {}", closed["actions"]));
     }
 
-    run(&ws, &workflow)?;
-    let notes: i64 = env.scalar(
-        sqlx::query_scalar(
-            "SELECT count(*) FROM pages WHERE account_id = $1 AND body LIKE '%## Close-out%Close-out%'",
-        )
-        .bind(ws.account_id),
-    )?;
-    if notes != 0 {
-        return Err("a second run wrote the note again".into());
+    let again = run(&ws, &workflow)?;
+    if again["actions"] != json!([]) {
+        return Err(format!("a second run proposed again: {again}"));
     }
     Ok(())
 }
