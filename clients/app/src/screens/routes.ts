@@ -2,6 +2,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { currentRoute } from "../merged_routes";
 import { isMissingChunk, missingChunk } from "../chunks";
+import * as today from "./today";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
@@ -15,13 +16,14 @@ export function tagRoute(name: string) {
 
 export { viewRoute } from "../ext_routes";
 
-// Every screen loads on first visit, keeping it out of the bundle parsed
-// at launch; main.tsx loads the start page's screen at once and the usual
-// ones when the app is idle. Until then the screen is an empty page of the
-// same size. The loaded screen's element takes the placeholder's place, so
-// CSS child selectors on screen roots still match.
+// Every screen but Today, the usual start page, loads on first visit,
+// keeping it out of the bundle parsed at launch; main.tsx loads the start
+// page's screen at once and the usual ones when the app is idle. Until then
+// the screen is an empty page of the same size. The loaded screen's element
+// takes the placeholder's place, so CSS child selectors on screen roots
+// still match.
 const LOAD = {
-  today: () => import("./today"),
+  today: () => Promise.resolve(today),
   calendar: () => import("./calendar"),
   pages: () => import("./pages"),
   search: () => import("./search"),

@@ -8,7 +8,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, CalendarEvent, Task } from "../types";
 import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
-import { marks } from "./ai_inline";
+import { marks } from "./ai_marks";
 import { Decide } from "../ui/proposal-row";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
 import { dayOf, instant } from "../zone";

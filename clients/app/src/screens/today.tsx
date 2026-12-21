@@ -3,8 +3,10 @@ import { CalendarClock, RotateCcw } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { autoplanSheet, resetMyDay } from "./autoplan";
 import { TimelineScreen } from "./today_timeline";
+
+// Today loads with the app (routes.ts); Autoplan loads on first use.
+const autoplan = () => import("./autoplan");
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -19,7 +21,7 @@ export function Today(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   // The preview takes a moment to arrive; a second click would ask twice.
   const [planning, setPlanning] = createSignal(false);
-  async function plan(run = () => autoplanSheet(props.store, store().today?.date)) {
+  async function plan(run = async () => (await autoplan()).autoplanSheet(props.store, store().today?.date)) {
     setPlanning(true);
     try { await run(); } finally { setPlanning(false); }
   }
@@ -28,7 +30,7 @@ export function Today(props: { store: Store; nav: Nav }) {
     <TimelineScreen store={props.store} nav={props.nav} actions={(_, isToday) => isToday ? [
       // Autoplan fills today's free time; other days have none to fill from here.
       { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
-      { label: "Replan", icon: RotateCcw, collapse: "full" as const, ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) }
+      { label: "Replan", icon: RotateCcw, collapse: "full" as const, ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(async () => (await autoplan()).resetMyDay(props.store)) }
     ] : []} />
   );
 }

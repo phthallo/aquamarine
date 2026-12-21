@@ -1,4 +1,4 @@
-import { createSignal, lazy, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
+import { createSignal, lazy, onCleanup, Show, Suspense, Switch, Match, For, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { ApiError, SERVER_ADDRESS_FORMAT, serverAddress, unencrypted, UNENCRYPTED } from "../api";
@@ -9,8 +9,6 @@ import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Logo } from "~/ui/logo";
 import { DuskField } from "~/ui/dusk_field";
-import { AppPreview } from "~/ui/app_preview";
-import { SAMPLE_DAY } from "~/ui/today_preview";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Mail } from "lucide-solid";
 import { attempt, errorText } from "../notify";
@@ -19,6 +17,11 @@ import { openExternal } from "../platform";
 
 // Screens before the workspace: server choice, sign-in, first-run profile
 // and workspace choice.
+
+// The app picture beside the form is left out of the startup scripts, which
+// load this file for signed-in people too.
+const SamplePreview = lazy(() => Promise.all([import("~/ui/app_preview"), import("~/ui/today_preview")])
+  .then(([m, t]) => ({ default: (p: { highlight?: "workspace" }) => <m.AppPreview day={t.SAMPLE_DAY} {...p} /> })));
 
 interface DeviceCode {
   device_code: string;
@@ -62,7 +65,7 @@ export function Gate(props: { children: JSX.Element; preview?: JSX.Element; pict
     <div class="gate with-band">
       <div class="gate-band" classList={{ "with-phone": !!props.phone }}>
         <DuskField class="gate-art" />
-        {props.preview ?? <AppPreview day={SAMPLE_DAY} />}
+        <Suspense>{props.preview ?? <SamplePreview />}</Suspense>
       </div>
       <main class="gate-main"><div class="card" classList={{ wide: !!props.wide }}>{props.children}</div></main>
     </div>
@@ -699,7 +702,7 @@ export function Workspaces(props: { store: Store }) {
   const store = useStore(props.store);
   const [creating, setCreating] = createSignal(false);
   return (
-    <Gate preview={<AppPreview day={SAMPLE_DAY} highlight="workspace" />}>
+    <Gate preview={<SamplePreview highlight="workspace" />}>
       <SetupSteps at={1} returning={store().setUpBefore || store().accounts.length > 0} />
       <h1>{store().accounts.length ? "Workspaces" : "Set up your workspace"}</h1>
       <div class="stack">

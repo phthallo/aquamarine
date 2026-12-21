@@ -13,22 +13,9 @@ import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
 import { todayDate } from "./tasks";
 import { compose, diffText, hunks, type Part } from "../text_diff";
+import { marks } from "./ai_marks";
 
-// The proposal under the pointer, in the bar or on the screen; both
-// highlight it.
-const [hovered, setHovered] = createSignal<string | null>(null);
-export { hovered, setHovered };
-
-// What every in-place marker carries: the attribute the bar finds it by,
-// and the shared hover.
-export function marks(action: AiAction) {
-  return {
-    "data-ai-action": action.id,
-    onMouseEnter: () => setHovered(action.id),
-    onMouseLeave: () => setHovered((id) => (id === action.id ? null : id)),
-    get classList() { return { "ai-hot": hovered() === action.id }; }
-  };
-}
+export { hovered, marks, setHovered } from "./ai_marks";
 
 // Scrolls to the action's marker, or its record's row, and flashes it.
 // Answers false when neither is on screen.

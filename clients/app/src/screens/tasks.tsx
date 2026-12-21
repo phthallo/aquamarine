@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { Show, Suspense, lazy } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Task } from "../types";
@@ -10,8 +10,10 @@ import { isClosed, isWontDo } from "../task_status";
 import { TaskMetaLine, type MetaItem } from "../views/task_meta_line";
 import { attempt, deleteNote, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { TaskChanges } from "./ai_inline";
 import { noteOpened } from "../recent";
+
+// The shell imports this file at startup; the AI proposal views don't load with it.
+const TaskChanges = lazy(() => import("./ai_inline").then((m) => ({ default: m.TaskChanges })));
 
 // Drops a task the server refused to make, held like a delete so the note
 // can bring it back.
@@ -62,7 +64,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
         <button type="button" class="title open-task">{live().title}</button>
         <TaskMetaLine parts={meta()} />
         <DraftNotice store={props.store} id={live().id} />
-        <TaskChanges store={props.store} task={live()} />
+        <Suspense><TaskChanges store={props.store} task={live()} /></Suspense>
       </div>
       <Show when={(live().priority || 0) >= 2}>
         <span class="flag" role="img" aria-label={live().priority === 3 ? "High priority" : "Medium priority"} title={live().priority === 3 ? "High priority" : "Medium priority"}>{"!".repeat(live().priority! - 1)}</span>
