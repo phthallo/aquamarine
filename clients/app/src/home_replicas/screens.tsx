@@ -1,5 +1,5 @@
 import { For, Show, type JSX } from "solid-js";
-import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Maximize, Menu, Search, SlidersHorizontal, Square, Star, User } from "lucide-solid";
+import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Maximize, Menu, Search, Square, Star, User } from "lucide-solid";
 import { render } from "../markdown_render";
 import { createSim, fitView, LABEL_CHAR, placeLabels, seedOf, settle, type GraphNode, type LocalGraph } from "../link_graph_layout";
 import { TodayPreview, type PreviewDay } from "../ui/today_preview";
@@ -7,7 +7,6 @@ import { BottomNav } from "../screens/bottom_nav";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { RecordRow } from "../ui/record-row";
-import { Segmented } from "../ui/segmented";
 import { SuggestCard, SuggestChip } from "../ui/suggest-card";
 import { HOME_CSS, type Mount } from "./frame";
 
@@ -146,9 +145,8 @@ function Graph(props: { graph: LocalGraph; width: number; height: number }) {
     <div class="widget-body links-widget">
       <div class="lg-view">
         <div class="lg-bar">
-          <Segmented label="Show links as" value="graph" onChange={() => {}} options={[["graph", "Graph"], ["list", "List"]]} />
+          {/* Graph / List and the graph's settings are in the pane's View settings menu. */}
           <IconButton size="sm" label="Fit graph"><Maximize size={14} aria-hidden="true" /></IconButton>
-          <IconButton size="sm" label="Graph options"><SlidersHorizontal size={14} aria-hidden="true" /></IconButton>
         </div>
         <div class="lg-room">
           <div class="lg" style={{ width: `${width}px`, height: `${height}px` }}>

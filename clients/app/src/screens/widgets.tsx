@@ -271,7 +271,7 @@ function TocWidget(props: WidgetProps) {
 
 function LinksWidget(props: WidgetProps) {
   const { page } = useActivePage(props);
-  return <LinkGraphWidget store={props.store} nav={props.nav} page={page} config={props.config} tools={props.tools} />;
+  return <LinkGraphWidget store={props.store} nav={props.nav} page={page} config={props.config} tools={props.tools} head={props.head} />;
 }
 
 function TagsWidget(props: WidgetProps) {

@@ -227,14 +227,14 @@ describe("link rows", () => {
 // jsdom has no layout: every observed element reports `width` × `height`.
 function sizedTo(width: number, height: number) {
   vi.stubGlobal("ResizeObserver", class {
-    constructor(private cb: () => void) {}
-    observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height, left: 0, top: 0 }) as DOMRect; queueMicrotask(this.cb); }
+    constructor(private cb: (entries: unknown[]) => void) {}
+    observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height, left: 0, top: 0 }) as DOMRect; queueMicrotask(() => this.cb([])); }
     disconnect() {}
   });
 }
 
 describe("Links widget", () => {
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.body.innerHTML = ""; });
 
   function mount(width: number, height: number, config: Widget = { kind: "links" }) {
     sizedTo(width, height);
@@ -245,8 +245,9 @@ describe("Links widget", () => {
     ]);
     const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn(), go: vi.fn() } as unknown as Nav;
     const save = vi.fn();
-    const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get("trip")!, config, tools: { save } }));
-    return { view, nav, config, save };
+    const head = document.body.appendChild(document.createElement("header"));
+    const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get("trip")!, config, tools: { save }, head: () => head }));
+    return { view, nav, config, save, head };
   }
 
   it("draws the graph, opens a note on click and in a new tab with Ctrl or the middle button", async () => {
@@ -270,10 +271,19 @@ describe("Links widget", () => {
     expect(view.queryByLabelText("Visa, not created yet")).toBeNull();
   });
 
-  it("switches to the lists and keeps the choice in its settings", async () => {
-    const { view, config, save } = mount(600, 500);
+  it("switches to the lists from the pane's settings menu, which holds the graph's settings, and keeps the choice", async () => {
+    const { view, config, save, head } = mount(600, 500);
     await view.findByLabelText("Packing, linked from this note");
-    fireEvent.click(view.getByRole("button", { name: "List" }));
+    expect(view.queryByRole("button", { name: "Graph options" })).toBeNull();
+    const trigger = head.querySelector<HTMLElement>('[aria-label="View settings"]')!;
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const items = await vi.waitFor(() => { const all = [...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")]; expect(all.length).toBeGreaterThan(0); return all; });
+    expect(items.map((el) => el.textContent!.trim())).toEqual(["Graph", "List", "1 step out", "2 steps out", "Daily notes", "Tags", "Notes not created yet", "Arrows"]);
+    const list = items.find((el) => el.textContent!.trim() === "List")!;
+    list.focus();
+    fireEvent.keyDown(list, { key: "Enter" });
+    await new Promise((r) => setTimeout(r));
     expect((config as Widget & { mode?: string }).mode).toBe("list");
     expect(save).toHaveBeenCalled();
     expect(view.getByRole("heading", { name: "In this note" })).toBeTruthy();

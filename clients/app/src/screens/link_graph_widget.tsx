@@ -26,6 +26,7 @@ import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { useBox } from "~/ui/responsive";
+import { WidgetMenu } from "./widgets";
 import "../styles/link_graph.css";
 
 const NO_LINKS = "No links yet. Type [[ in the note to link one.";
@@ -362,45 +363,57 @@ type Mode = "graph" | "list";
 
 // The graph's settings as a menu, with the List/Graph switch in it when
 // the bar has no room for the switch.
-function GraphMenu(props: { settings: GraphSettings; change: (s: GraphSettings) => void; mode: Mode; setMode?: ((m: Mode) => void) | undefined; daysOpen: boolean; onDaysOpen: (open: boolean) => void }) {
+type MenuProps = { settings: GraphSettings; change: (s: GraphSettings) => void; mode: Mode; setMode?: ((m: Mode) => void) | undefined; daysOpen: boolean; onDaysOpen: (open: boolean) => void };
+
+// The graph's settings as menu items, for its own menu and a pane's settings menu.
+function GraphMenuItems(props: MenuProps) {
   const set = <K extends keyof GraphSettings>(key: K, value: GraphSettings[K]) => props.change({ ...props.settings, [key]: value });
+  return (
+    <>
+      <Show when={props.setMode}>
+        <DropdownMenuRadioGroup value={props.mode} onChange={(m: string) => props.setMode!(m as Mode)}>
+          <DropdownMenuRadioItem value="graph" closeOnSelect>Graph</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="list" closeOnSelect>List</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+      </Show>
+      <DropdownMenuRadioGroup value={String(props.settings.depth)} onChange={(d: string) => set("depth", d === "2" ? 2 : 1)}>
+        <DropdownMenuRadioItem value="1">1 step out</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="2">2 steps out</DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuCheckboxItem checked={props.settings.daily} onChange={(on: boolean) => set("daily", on)}>Daily notes</DropdownMenuCheckboxItem>
+      <Show when={props.settings.daily && props.daysOpen}>
+        <DropdownMenuItem onSelect={() => props.onDaysOpen(false)}>Group daily notes</DropdownMenuItem>
+      </Show>
+      <DropdownMenuCheckboxItem checked={props.settings.tags} onChange={(on: boolean) => set("tags", on)}>Tags</DropdownMenuCheckboxItem>
+      <DropdownMenuCheckboxItem checked={props.settings.unresolved} onChange={(on: boolean) => set("unresolved", on)}>Notes not created yet</DropdownMenuCheckboxItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuCheckboxItem checked={props.settings.arrows} onChange={(on: boolean) => set("arrows", on)}>Arrows</DropdownMenuCheckboxItem>
+    </>
+  );
+}
+
+function GraphMenu(props: MenuProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={IconButton} size="sm" label="Graph options"><SlidersHorizontal size={14} aria-hidden="true" /></DropdownMenuTrigger>
-      <DropdownMenuContent>
-        <Show when={props.setMode}>
-          <DropdownMenuRadioGroup value={props.mode} onChange={(m: string) => props.setMode!(m as Mode)}>
-            <DropdownMenuRadioItem value="graph" closeOnSelect>Graph</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="list" closeOnSelect>List</DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-        </Show>
-        <DropdownMenuRadioGroup value={String(props.settings.depth)} onChange={(d: string) => set("depth", d === "2" ? 2 : 1)}>
-          <DropdownMenuRadioItem value="1">1 step out</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="2">2 steps out</DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem checked={props.settings.daily} onChange={(on: boolean) => set("daily", on)}>Daily notes</DropdownMenuCheckboxItem>
-        <Show when={props.settings.daily && props.daysOpen}>
-          <DropdownMenuItem onSelect={() => props.onDaysOpen(false)}>Group daily notes</DropdownMenuItem>
-        </Show>
-        <DropdownMenuCheckboxItem checked={props.settings.tags} onChange={(on: boolean) => set("tags", on)}>Tags</DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem checked={props.settings.unresolved} onChange={(on: boolean) => set("unresolved", on)}>Notes not created yet</DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem checked={props.settings.arrows} onChange={(on: boolean) => set("arrows", on)}>Arrows</DropdownMenuCheckboxItem>
-      </DropdownMenuContent>
+      <DropdownMenuContent><GraphMenuItems {...props} /></DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 // The bar, and the graph or the lists under it, sized to whatever holds it.
-function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode; setMode: (m: Mode) => void; settings: GraphSettings; change: (s: GraphSettings) => void; onOpen?: (() => void) | undefined; onEscape?: (() => void) | undefined }) {
+// `head`: a pane's header, whose settings menu then holds the Graph / List
+// switch and the graph's settings.
+function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode; setMode: (m: Mode) => void; settings: GraphSettings; change: (s: GraphSettings) => void; onOpen?: (() => void) | undefined; onEscape?: (() => void) | undefined; head?: (() => HTMLElement | undefined) | undefined }) {
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const [canvas, setCanvas] = createSignal<HTMLDivElement>();
   const box = useBox(root);
   const room = useBox(canvas);
   const [fitRequest, setFitRequest] = createSignal(0);
   const [daysOpen, setDaysOpen] = signalPer(() => props.page.id, false);
+  const inPane = () => !!props.head;
   const compact = () => box().width < COMPACT_BAR;
   const { out, here } = useNoteLinks(props.store, () => props.page.id);
   const hasLinks = () => out().length > 0 || here().length > 0;
@@ -408,19 +421,28 @@ function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode;
   const drawn = () => props.mode === "graph" && room().width >= MIN_GRAPH.width && room().height >= MIN_GRAPH.height;
   return (
     <div class="lg-view" ref={setRoot}>
-      <div class="lg-bar">
-        <Show when={!compact()}>
-          <Segmented label="Show links as" options={[["graph", "Graph"], ["list", "List"]]} value={props.mode} onChange={props.setMode} />
-        </Show>
-        <Show when={props.mode === "graph" && hasLinks()}>
-          <IconButton size="sm" label="Fit graph" onClick={() => setFitRequest((n) => n + 1)}><Maximize size={14} aria-hidden="true" /></IconButton>
-          <GraphMenu settings={props.settings} change={props.change} mode={props.mode} setMode={compact() ? props.setMode : undefined}
-            daysOpen={daysOpen()} onDaysOpen={setDaysOpen} />
-        </Show>
-        <Show when={props.mode === "list" && compact()}>
-          <GraphMenu settings={props.settings} change={props.change} mode={props.mode} setMode={props.setMode} daysOpen={false} onDaysOpen={setDaysOpen} />
-        </Show>
-      </div>
+      <Show when={inPane()}>
+        <WidgetMenu head={props.head!}>
+          <GraphMenuItems settings={props.settings} change={props.change} mode={props.mode} setMode={props.setMode} daysOpen={daysOpen()} onDaysOpen={setDaysOpen} />
+        </WidgetMenu>
+      </Show>
+      <Show when={!inPane() || (props.mode === "graph" && hasLinks())}>
+        <div class="lg-bar">
+          <Show when={!inPane() && !compact()}>
+            <Segmented label="Show links as" options={[["graph", "Graph"], ["list", "List"]]} value={props.mode} onChange={props.setMode} />
+          </Show>
+          <Show when={props.mode === "graph" && hasLinks()}>
+            <IconButton size="sm" label="Fit graph" onClick={() => setFitRequest((n) => n + 1)}><Maximize size={14} aria-hidden="true" /></IconButton>
+            <Show when={!inPane()}>
+              <GraphMenu settings={props.settings} change={props.change} mode={props.mode} setMode={compact() ? props.setMode : undefined}
+                daysOpen={daysOpen()} onDaysOpen={setDaysOpen} />
+            </Show>
+          </Show>
+          <Show when={!inPane() && props.mode === "list" && compact()}>
+            <GraphMenu settings={props.settings} change={props.change} mode={props.mode} setMode={props.setMode} daysOpen={false} onDaysOpen={setDaysOpen} />
+          </Show>
+        </div>
+      </Show>
       <Show when={props.page.body != null} fallback={<WidgetEmpty text="Loading" />}>
         <Show when={hasLinks()} fallback={<WidgetEmpty text={NO_LINKS} />}>
           <div class="lg-room" classList={{ list: props.mode === "list" }} ref={setCanvas}>
@@ -457,7 +479,7 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
   });
 }
 
-export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Page | null; config: Widget; tools: { save(): void } }) {
+export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Page | null; config: Widget; tools: { save(): void }; head: () => HTMLElement | undefined }) {
   const config = props.config as LinksConfig;
   const [mode, setModeSignal] = createSignal<Mode>(config.mode === "list" ? "list" : "graph");
   const [settings, setSettings] = createSignal(settingsOf(config));
@@ -474,7 +496,7 @@ export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Pag
   return (
     <WidgetBody class="links-widget">
       <Show when={!props.page()?.locked && props.page()} fallback={<WidgetEmpty text="No note open" />}>{(p) => (
-        <LinksView store={props.store} nav={props.nav} page={p()} mode={mode()} setMode={setMode} settings={settings()} change={change} />
+        <LinksView store={props.store} nav={props.nav} page={p()} mode={mode()} setMode={setMode} settings={settings()} change={change} head={props.head} />
       )}</Show>
     </WidgetBody>
   );
