@@ -30,6 +30,7 @@ pub const CASES: &[Case] = &[
     case("tasks/autoplan-after-blocker", autoplan_after_blocker),
     case("tasks/autoplan-blocker-first", autoplan_blocker_first),
     case("tasks/autoplan-estimates", autoplan_estimates),
+    case("tasks/autoplan-realistic", autoplan_realistic),
     case("tasks/show-and-destroy", show_destroy),
     case("tasks/extension-deletes-its-own", extension_destroy),
     case("tasks/index", index),
@@ -1102,7 +1103,66 @@ fn autoplan_estimates(env: &Env) -> Outcome {
     if minutes(&open) != Some(json!(40)) || minutes(&other) != Some(json!(30)) {
         return Err(format!("lengths: {}", preview.at("/placements")));
     }
+    // Both lengths were filled in, and each says from what.
+    let given = |id: &str| {
+        preview
+            .at("/placements")
+            .as_array()
+            .and_then(|list| list.iter().find(|p| p["id"] == json!(id)))
+            .map(|p| (p["given_minutes"].clone(), p["given_from"].clone()))
+    };
+    if given(&open) != Some((json!(40), json!({ "kind": "similar", "count": 2 })))
+        || given(&other) != Some((json!(30), json!({ "kind": "default", "count": null })))
+    {
+        return Err(format!("sources: {}", preview.at("/placements")));
+    }
     Ok(())
+}
+
+/// With `realistic`, a length the person set is scaled by how long their
+/// tasks really took against the lengths they set; without it, it is kept.
+/// Saving writes `duration_minutes` and leaves `estimated_minutes`.
+fn autoplan_realistic(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    work_days(&ws, None)?;
+    // Ten done tasks set at 30 minutes that each took an hour.
+    for n in 0..10 {
+        let id = ws.create(
+            "/tasks",
+            json!({ "title": format!("Errand {n} {}", ["bank", "post", "shop", "vet", "tip"][n % 5]), "duration_minutes": 30 }),
+        )?;
+        ws.patch(&format!("/tasks/{id}"), json!({ "actual_minutes": 60 }))?
+            .ok()?;
+        ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+    }
+    let open = ws.create(
+        "/tasks",
+        json!({ "title": "Book the venue", "duration_minutes": 45 }),
+    )?;
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let ask = |realistic: bool, preview: bool| {
+        ws.post(
+            "/tasks/autoplan",
+            json!({ "from": day, "to": day, "task_ids": [open], "preview": preview, "realistic": realistic }),
+        )
+    };
+    let plain = ask(false, true)?;
+    env.expect(&plain, "tasks_autoplan_preview")?;
+    plain.same("/realistic", json!(1))?;
+    plain.same("/placements/0/duration_minutes", json!(45))?;
+    plain.same("/placements/0/given_minutes", Value::Null)?;
+    let real = ask(true, true)?;
+    real.same("/placements/0/duration_minutes", json!(90))?;
+    real.same("/placements/0/given_minutes", json!(90))?;
+    real.same(
+        "/placements/0/given_from",
+        json!({ "kind": "all", "count": 10 }),
+    )?;
+    let saved = ask(true, false)?;
+    saved.same("/planned", json!(1))?;
+    let task = ws.get(&format!("/tasks/{open}"))?;
+    task.same("/duration_minutes", json!(90))?;
+    task.same("/estimated_minutes", json!(45))
 }
 
 fn time_of(value: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {

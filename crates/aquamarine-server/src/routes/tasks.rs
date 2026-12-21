@@ -1971,7 +1971,12 @@ async fn reorder(
 /// `scheduled_at` pairs from a preview) those tasks are kept at those
 /// times while the times are still free, and planned again otherwise.
 /// With `next_work_day`, a range without a work day is moved to the next
-/// work day, and the answer's `from` and `to` say which day that is.
+/// work day, and the answer's `from` and `to` say which day that is. With
+/// `realistic`, a length the person set is scaled by how long their tasks
+/// really take; `realistic` in the answer counts the tasks it changes.
+/// Each placement's `given_minutes` and `given_from` say when Autoplan
+/// filled the length in and from what. Saving writes `duration_minutes`,
+/// never `estimated_minutes`.
 async fn autoplan(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
@@ -2043,7 +2048,11 @@ async fn autoplan(
         .get("replan")
         .and_then(params::boolean)
         .unwrap_or(false);
-    let mut proposal = plan(
+    let realistic = params
+        .get("realistic")
+        .and_then(params::boolean)
+        .unwrap_or(false);
+    let mut proposal = plan_with(
         &mut tx,
         &ws,
         &ctx.account.preferences,
@@ -2051,6 +2060,7 @@ async fn autoplan(
         to,
         only.as_deref().map(|ids| Only { ids, replan }),
         &fixed,
+        realistic,
     )
     .await?;
     if let Some(keep) = &keep {
@@ -2073,11 +2083,14 @@ async fn autoplan(
         .placed
         .iter()
         .map(|(task, slot)| {
+            let given = proposal.given.get(&task.id);
             json!({
                 "id": task.id.to_string(),
                 "title": title(task),
                 "scheduled_at": time::json(*slot, ws.zone),
                 "duration_minutes": proposal.minutes(task, &ws),
+                "given_minutes": given.map(|_| proposal.minutes(task, &ws)),
+                "given_from": given.map(|g| g.json()),
             })
         })
         .collect();
@@ -2107,6 +2120,7 @@ async fn autoplan(
             .count(),
         "placements": placements,
         "unplaced": unplaced,
+        "realistic": proposal.realistic,
     })))
 }
 
@@ -2160,8 +2174,35 @@ pub(crate) struct Proposal {
     /// Tasks sent with a time that was no longer free.
     pub(crate) moved: Vec<Uuid>,
     /// Each candidate's length in minutes: its own, else its estimate,
-    /// else the workspace default.
+    /// else the workspace default. With `realistic`, a length the person
+    /// set is scaled by how long their tasks really take.
     lengths: HashMap<Uuid, i64>,
+    /// The lengths Autoplan filled in rather than took as set, and from what.
+    pub(crate) given: HashMap<Uuid, Given>,
+    /// How many tasks planned would get another length with `realistic`.
+    pub(crate) realistic: usize,
+}
+
+/// Where a length Autoplan filled in came from.
+#[derive(Clone, Copy)]
+pub(crate) enum Given {
+    /// The median of this many done tasks with a similar title.
+    Estimate(usize),
+    /// The length the person set, scaled by how long tasks like it took.
+    Realistic(aquamarine_core::estimate::Bias),
+    /// The workspace's default length.
+    Default,
+}
+
+impl Given {
+    pub(crate) fn json(self) -> Value {
+        let (kind, count) = match self {
+            Given::Estimate(count) => ("similar", Some(count)),
+            Given::Realistic(bias) => (bias.scope.code(), Some(bias.count)),
+            Given::Default => ("default", None),
+        };
+        json!({ "kind": kind, "count": count })
+    }
 }
 
 impl Proposal {
@@ -2173,13 +2214,40 @@ impl Proposal {
     }
 }
 
-/// Recent done tasks, for estimates: each title and the minutes it took,
-/// newest first.
-struct Past(Vec<(String, i64)>);
+/// Recent done tasks, for estimates, newest first.
+struct Past(Vec<Done>);
 
-/// A done task's title, the minutes it took as given, focus minutes,
-/// minutes from start to done, and length.
-type DoneRow = (String, Option<i32>, Option<i64>, Option<i64>, Option<i32>);
+/// A done task as estimates read it.
+struct Done {
+    title: String,
+    project: Option<String>,
+    /// The minutes it took.
+    minutes: i64,
+    /// The length the person set.
+    estimated: Option<i64>,
+}
+
+/// A done task's title, project, the minutes it took as given, focus
+/// minutes, minutes from start to done, length, and the length the person
+/// set.
+type DoneRow = (
+    String,
+    Option<Uuid>,
+    Option<i32>,
+    Option<i64>,
+    Option<i64>,
+    Option<i32>,
+    Option<i32>,
+);
+
+/// The length Autoplan plans a task for.
+struct Length {
+    minutes: i64,
+    /// Set when Autoplan filled the length in.
+    given: Option<Given>,
+    /// Whether `realistic` gives the task another length.
+    realistic_differs: bool,
+}
 
 impl Past {
     /// How many done tasks an estimate looks through.
@@ -2187,11 +2255,11 @@ impl Past {
 
     async fn load(conn: &mut PgConnection, account_id: Uuid) -> Result<Self, sqlx::Error> {
         let rows: Vec<DoneRow> = sqlx::query_as(
-            "SELECT t.title, t.actual_minutes, \
+            "SELECT t.title, t.project_id, t.actual_minutes, \
                (SELECT (sum(extract(epoch FROM f.ended_at - f.started_at)) / 60)::bigint \
                   FROM focus_sessions f WHERE f.task_id = t.id AND f.ended_at IS NOT NULL), \
                (extract(epoch FROM t.completed_at - t.scheduled_at) / 60)::bigint, \
-               t.duration_minutes \
+               t.duration_minutes, t.estimated_minutes \
              FROM tasks t WHERE t.account_id = $1 AND t.status = 'done' \
              ORDER BY t.completed_at DESC NULLS LAST LIMIT $2",
         )
@@ -2201,33 +2269,69 @@ impl Past {
         .await?;
         Ok(Self(
             rows.into_iter()
-                .filter_map(|(title, recorded, focus, elapsed, length)| {
-                    let minutes = aquamarine_core::estimate::actual_minutes(
-                        recorded.map(i64::from),
-                        focus.unwrap_or(0),
-                        elapsed,
-                        length.map(i64::from),
-                    )?;
-                    Some((title, minutes))
-                })
+                .filter_map(
+                    |(title, project, recorded, focus, elapsed, length, estimated)| {
+                        let minutes = aquamarine_core::estimate::actual_minutes(
+                            recorded.map(i64::from),
+                            focus.unwrap_or(0),
+                            elapsed,
+                            length.map(i64::from),
+                        )?;
+                        Some(Done {
+                            title,
+                            project: project.map(|id| id.to_string()),
+                            minutes,
+                            estimated: estimated.map(i64::from),
+                        })
+                    },
+                )
                 .collect(),
         ))
     }
 
-    /// The length autoplan gives `task`.
-    fn planned_minutes(&self, task: &Stored, ws: &Ws) -> i64 {
-        let estimate = || {
-            aquamarine_core::estimate::task_estimate(
-                task.f.title.as_deref().unwrap_or(""),
-                self.0.iter().map(|(t, m)| (t.as_str(), *m)),
-            )
+    /// The length autoplan gives `task`: its own, else the estimate from
+    /// similar done tasks, else the default. With `realistic`, its own
+    /// length scaled by how long the person's tasks really take.
+    fn length(&self, task: &Stored, ws: &Ws, realistic: bool) -> Length {
+        use aquamarine_core::estimate;
+        let title = task.f.title.as_deref().unwrap_or("");
+        let Some(own) = task.f.duration_minutes else {
+            let found = estimate::task_estimate_from(
+                title,
+                self.0.iter().map(|d| (d.title.as_str(), d.minutes)),
+            );
+            return Length {
+                minutes: schedule::length(None, found.map(|(m, _)| m), ws.default_minutes),
+                given: Some(found.map_or(Given::Default, |(_, n)| Given::Estimate(n))),
+                realistic_differs: false,
+            };
         };
-        let own = task.f.duration_minutes;
-        schedule::length(
-            own,
-            own.is_none().then(estimate).flatten(),
-            ws.default_minutes,
+        let project = task.f.project_id.map(|id| id.to_string());
+        let bias = estimate::bias(
+            title,
+            project.as_deref(),
+            self.0.iter().filter_map(|d| {
+                Some(estimate::Sample {
+                    title: &d.title,
+                    project: d.project.as_deref(),
+                    estimated: d.estimated?,
+                    actual: d.minutes,
+                })
+            }),
         )
+        .filter(|b| estimate::biased(own, b) != own);
+        match bias {
+            Some(b) if realistic => Length {
+                minutes: estimate::biased(own, &b),
+                given: Some(Given::Realistic(b)),
+                realistic_differs: true,
+            },
+            _ => Length {
+                minutes: own,
+                given: None,
+                realistic_differs: bias.is_some(),
+            },
+        }
     }
 }
 
@@ -2256,6 +2360,22 @@ pub(crate) async fn plan(
     only: Option<Only<'_>>,
     fixed: &[(Uuid, NaiveDateTime)],
 ) -> Result<Proposal, ApiError> {
+    plan_with(conn, ws, preferences, from, to, only, fixed, false).await
+}
+
+/// [`plan`], with `realistic` lengths: a length the person set is scaled
+/// by how long their tasks really take (core `estimate::bias`).
+#[allow(clippy::too_many_arguments)]
+async fn plan_with(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    preferences: &Value,
+    from: NaiveDate,
+    to: NaiveDate,
+    only: Option<Only<'_>>,
+    fixed: &[(Uuid, NaiveDateTime)],
+    realistic: bool,
+) -> Result<Proposal, ApiError> {
     let today = time::today(ws.zone);
     let first = from.max(today);
     let mut days = Vec::new();
@@ -2275,6 +2395,8 @@ pub(crate) async fn plan(
         unplaced: vec![],
         moved: vec![],
         lengths: HashMap::new(),
+        given: HashMap::new(),
+        realistic: 0,
     };
     if proposal.past {
         return Ok(proposal);
@@ -2297,17 +2419,20 @@ pub(crate) async fn plan(
     .fetch_all(&mut *conn)
     .await?;
     let mut tasks = rows(&candidates)?;
-    let past = Past::load(conn, ws.account_id).await?;
-    for task in &tasks {
-        proposal
-            .lengths
-            .insert(task.id, past.planned_minutes(task, ws));
-    }
     if let Some(only) = only {
         tasks.retain(|task| only.ids.contains(&task.id));
     }
     if !fixed.is_empty() {
         tasks.retain(|task| fixed.iter().any(|(id, _)| *id == task.id));
+    }
+    let past = Past::load(conn, ws.account_id).await?;
+    for task in &tasks {
+        let length = past.length(task, ws, realistic);
+        proposal.lengths.insert(task.id, length.minutes);
+        if let Some(given) = length.given {
+            proposal.given.insert(task.id, given);
+        }
+        proposal.realistic += usize::from(length.realistic_differs);
     }
     let links = Links::load(conn, ws, &tasks).await?;
     let ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
@@ -2340,6 +2465,7 @@ pub(crate) async fn plan(
             })
             .collect(),
         horizon: Some(micros(day_range(to, ws.zone).1)),
+        overdue_later: replan,
     };
     let plan = schedule::schedule(input);
     let mut by_id: HashMap<Uuid, Stored> = tasks.into_iter().map(|t| (t.id, t)).collect();
@@ -2465,7 +2591,6 @@ impl Busy {
                 excluded_dates: row.try_get("excluded_dates")?,
                 zone: recurrence::zone(timezone.as_deref(), ws.zone),
             })
-        overdue_later: replan,
         })
         .collect::<Result<_, sqlx::Error>>()?;
         Ok(Self { tasks, events })

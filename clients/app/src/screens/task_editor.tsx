@@ -16,7 +16,8 @@ import { taskRepeatToRule } from "../repeat";
 import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, BlockedByField, SnoozeField, linkedPage, splitTags } from "./shared_fields";
-import { estimateMinutes, isSnoozed } from "../views/task_meta";
+import { biasSource, biasedMinutes, durationBias, estimateMinutes, isSnoozed } from "../views/task_meta";
+import { Chip } from "~/ui/chip";
 import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Ellipsis, Flag, Folder, History, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
 import { MemberPicker } from "~/ui/member-picker";
 import { CheckButton } from "~/ui/check-button";
@@ -28,7 +29,7 @@ import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
 import { askToNotify } from "../platform";
 import { nextTask } from "../next_task";
-import { PRIORITIES, REPEATS } from "../task_choices";
+import { PRIORITIES, REPEATS, durationChoices } from "../task_choices";
 import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
 import { wasmLoaded, wasmReady } from "../wasm";
@@ -36,13 +37,6 @@ import { handwritingOn } from "../ink/setting";
 
 // Handwriting over a task's notes, only once the setting is on.
 const InkSurface = lazy(() => import("../ink/surface"));
-
-const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
-
-// The preset lengths, plus the task's own when it is none of them.
-function durationChoices(current: number): number[] {
-  return current > 0 && !DURATIONS.includes(current) ? [...DURATIONS, current].sort((a, b) => a - b) : DURATIONS;
-}
 
 export interface TaskEditorOptions {
   id?: string | null;
@@ -153,9 +147,21 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // The day it wakes; a snooze already over reads as none.
   const [snooze, setSnooze] = createSignal(task.snoozed_until && isSnoozed(task as Task) ? dayOf(new Date(task.snoozed_until), zone) : "");
   const [blockedBy, setBlockedBy] = createSignal<string[]>(task.blocked_by || []);
-  // What autoplan would give the task without a duration, shown in the
-  // Duration field's empty choice.
+  // What autoplan would give the task without a duration, offered under
+  // the title; with a duration, how long tasks like it really took.
   const estimate = createMemo(() => estimateMinutes(store().tasks.values(), store().focusSessions.values(), title()));
+  const bias = createMemo(() => (Number(duration()) > 0 && title().trim()
+    ? durationBias(store().tasks.values(), store().focusSessions.values(), title(), projectId()) : null));
+  const biasLine = createMemo(() => {
+    const b = bias();
+    if (!b) return null;
+    const set = Number(duration());
+    const took = biasedMinutes(set, b);
+    if (took === set) return null;
+    const source = biasSource(b, store().projects.get(projectId())?.name);
+    return { took, text: `You set ${fmtMinutes(set)}. ${source} took ${fmtMinutes(took)} (${b.count} tasks)` };
+  });
+  const studyRef = () => refs().find((r) => r.startsWith("study/"));
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   const [subtasks, setSubtasks] = createSignal<Task[]>([]);
   const [pending, setPending] = createSignal<string[]>([]);
@@ -571,6 +577,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               />
             </Field>
           </div>
+          <Show when={!duration() && estimate()}>{(m) => (
+            <div class="te-suggest">
+              <Chip onClick={() => typed("duration_minutes", setDuration)(String(m()))}>Tasks like this took about {fmtMinutes(m())} · Use {fmtMinutes(m())}</Chip>
+            </div>
+          )}</Show>
           <Show when={filled().length || offers().length}>
             <div class="te-read" role="group" aria-label="Read from the title">
               <For each={filled()}>{(f) => (
@@ -656,10 +667,15 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             </Field>
             <Field id="task-duration_minutes" label="Duration">
               <select id="task-duration_minutes" value={duration()} onInput={edit("duration_minutes", setDuration)}>
-                <option value="">{estimate() ? `About ${fmtMinutes(estimate()!)}` : "No duration"}</option>
+                <option value="">No duration</option>
                 <For each={durationChoices(Number(duration()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
               </select>
             </Field>
+            <Show when={biasLine()}>{(line) => (
+              <p class="te-bias muted">{line().text}{" "}
+                <Button variant="link" size="sm" onClick={() => typed("duration_minutes", setDuration)(String(line().took))}>Use {fmtMinutes(line().took)}</Button>
+              </p>
+            )}</Show>
             <Show when={done}>
               <Field id="task-actual_minutes" label="Took">
                 <select id="task-actual_minutes" value={took()} onInput={edit("actual_minutes", setTook)}>
@@ -688,6 +704,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             <Field id="task-date" label="Due" class="shown">
               <DateButton id="task-date" label="Due date" empty="No date" value={dueOn()} onPick={typed("due_on", setDueOn)} onClear={() => typed("due_on", setDueOn)("")} />
             </Field>
+            <Show when={dueOn() && studyRef()}>{(ref) => (
+              <p class="te-bias muted">Due date from Study{" "}
+                <Button variant="link" size="sm" onClick={() => void openRef(ref())}>Change it in Study</Button>
+              </p>
+            )}</Show>
           </EditorRow>
           <EditorRow icon={<Flag />}>
             <Field id="task-priority" label="Priority" class="priority">

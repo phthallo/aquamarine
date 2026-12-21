@@ -7,6 +7,7 @@ import type { Nav } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
 import { watchFocus } from "../src/focus_return";
 import { undoLast } from "../src/notify";
+import { wasmReady } from "../src/wasm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { declarations, repoRoot } from "./css_rules";
@@ -737,6 +738,23 @@ describe("today tray readings", () => {
     button(sheet()!, "Undo").click();
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("venue walkthrough"));
     await vi.waitFor(() => expect(sheet()).toBeNull());
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("suggests a length from similar done tasks and gives the new task that length only once tapped", async () => {
+    await wasmReady;
+    const done = (id: string) => ({ id, title: "Tidy the garage", status: "done", tags: [], completed_at: "2026-11-01T10:00:00Z", actual_minutes: 120 });
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [done("d1"), done("d2")] });
+    type(screen.el, "- [ ] tidy the garage");
+    const chip = () => screen.el.querySelector<HTMLButtonElement>(".tray-length");
+    await vi.waitFor(() => expect(chip()?.textContent?.trim()).toBe("Tasks like this took about 2 h · Use 2 h"));
+    expect(chip()!.getAttribute("aria-pressed")).toBe("false");
+    chip()!.click();
+    await vi.waitFor(() => expect(chip()!.getAttribute("aria-pressed")).toBe("true"));
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string; title: string }) => t.title === "tidy the garage")).toMatchObject({ duration_minutes: 120 }));
     screen.dispose!();
     store.stop();
   });

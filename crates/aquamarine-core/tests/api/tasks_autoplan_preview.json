@@ -23,7 +23,9 @@
         "id": "0b6a3c1e-7a51-4f43-9d3e-2b8c5f1a9e10",
         "title": "Call the bank",
         "scheduled_at": "2026-11-12T09:00:00.000Z",
-        "duration_minutes": 30
+        "duration_minutes": 30,
+        "given_minutes": null,
+        "given_from": null
       }
     ],
     "unplaced": [
@@ -33,6 +35,7 @@
         "duration_minutes": 120,
         "reason": "no_room"
       }
-    ]
+    ],
+    "realistic": 0
   }
 }

@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { taskEditor, type TaskEditorOptions } from "../src/screens/task_editor";
 import { eventEditor } from "../src/screens/calendar";
+import { wasmReady } from "../src/wasm";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -480,6 +481,34 @@ describe("task editor", () => {
     expect(request(server, "POST", "/calendar_events").body).toMatchObject({ title: "Pack", all_day: true, tags: ["trip"] });
     const writes = server.state.requests.filter((r: Request) => ["PATCH", "DELETE"].includes(r.method)).map((r: Request) => `${r.method} ${r.path}`);
     expect(writes).toEqual([expect.stringMatching(/^DELETE \/calendar_events\//)]);
+    store.stop();
+  });
+
+  it("suggests lengths from done tasks and sets one only when tapped", async () => {
+    await wasmReady;
+    const done = (id: string, title: string, estimated: number, actual: number) =>
+      ({ id, title, status: "done", tags: [], completed_at: "2026-11-01T10:00:00Z", duration_minutes: estimated, estimated_minutes: estimated, actual_minutes: actual });
+    const tasks = [
+      ...["d1", "d2", "d3", "d4", "d5"].map((id) => done(id, "Weekly review", 60, 120)),
+      { id: "t1", title: "Weekly review", status: "planned", duration_minutes: 60, estimated_minutes: 60, tags: [] }
+    ];
+    const { store, dialog } = await open({ id: "t1" }, { tasks });
+    const duration = q<HTMLSelectElement>(dialog, "#task-duration_minutes");
+    expect([...duration.options].find((o) => o.value === "")!.textContent).toBe("No duration");
+    expect(q(dialog, ".te-bias").textContent).toBe("You set 1 h. Tasks like this took 2 h (5 tasks) Use 2 h");
+    expect(duration.value).toBe("60");
+    button(dialog, "Use 2 h").click();
+    await wait(0);
+    expect(duration.value).toBe("120");
+
+    type(duration, "");
+    await wait(0);
+    const chip = dialog.querySelector<HTMLButtonElement>(".te-suggest .chip")!;
+    expect(chip.textContent).toBe("Tasks like this took about 2 h · Use 2 h");
+    expect(duration.value).toBe("");
+    chip.click();
+    await wait(0);
+    expect(duration.value).toBe("120");
     store.stop();
   });
 });

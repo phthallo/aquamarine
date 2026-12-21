@@ -95,8 +95,8 @@ export abstract class StoreTasks extends StoreCalendar {
   // nothing. With `taskIds`, only those tasks are considered; with
   // `replan`, also those of them whose time has passed. With
   // `nextWorkDay`, days off are planned as the next work day.
-  autoplanPreview(from?: string, to?: string, taskIds?: string[], { replan = false, nextWorkDay = false } = {}) {
-    return this.api.autoplan(from, to, { preview: true, ...(taskIds && { task_ids: taskIds }), ...(replan && { replan }), ...(nextWorkDay && { next_work_day: true }) });
+  autoplanPreview(from?: string, to?: string, taskIds?: string[], { replan = false, nextWorkDay = false, realistic = false } = {}) {
+    return this.api.autoplan(from, to, { preview: true, ...(taskIds && { task_ids: taskIds }), ...(replan && { replan }), ...(nextWorkDay && { next_work_day: true }), ...(realistic && { realistic }) });
   }
 
   // Schedules unscheduled open tasks into the free time of the days from
@@ -105,11 +105,12 @@ export abstract class StoreTasks extends StoreCalendar {
   // `placements` from a preview, only those tasks are placed, at those
   // times while they are still free. With `replan`, the placements may be
   // of tasks whose time has passed, as `autoplanPreview`.
-  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[], { replan = false } = {}) {
+  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[], { replan = false, realistic = false } = {}) {
     const sent = placements?.map(({ id, scheduled_at }) => ({ id, scheduled_at }));
     const result = await this.api.autoplan(from, to, {
       ...(sent && { placements: sent }),
-      ...(replan && sent && { task_ids: sent.map((p) => p.id), replan })
+      ...(replan && sent && { task_ids: sent.map((p) => p.id), replan }),
+      ...(realistic && { realistic })
     });
     const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
     this.replaceRecords(this.tasks, tasks);

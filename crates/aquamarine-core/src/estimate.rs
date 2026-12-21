@@ -95,6 +95,14 @@ pub fn task_estimate<'a>(
     title: &str,
     done: impl IntoIterator<Item = (&'a str, i64)>,
 ) -> Option<i64> {
+    task_estimate_from(title, done).map(|(minutes, _)| minutes)
+}
+
+/// [`task_estimate`] with the number of similar tasks it read.
+pub fn task_estimate_from<'a>(
+    title: &str,
+    done: impl IntoIterator<Item = (&'a str, i64)>,
+) -> Option<(i64, usize)> {
     let wanted = words(title);
     if wanted.is_empty() {
         return None;
@@ -105,7 +113,120 @@ pub fn task_estimate<'a>(
         .map(|(_, minutes)| minutes)
         .take(MAX_SAMPLES)
         .collect();
-    (samples.len() >= 2).then(|| plan::estimate(0, &samples))
+    (samples.len() >= 2).then(|| (plan::estimate(0, &samples), samples.len()))
+}
+
+/// A done task as [`bias`] reads it: its title, project, the length the
+/// person set and the minutes it took.
+#[derive(Clone, Copy, Debug)]
+pub struct Sample<'a> {
+    pub title: &'a str,
+    pub project: Option<&'a str>,
+    pub estimated: i64,
+    pub actual: i64,
+}
+
+/// Which done tasks a [`Bias`] was read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Tasks with a similar title.
+    Similar,
+    /// Tasks in the same project.
+    Project,
+    /// All the person's tasks.
+    All,
+}
+
+impl Scope {
+    pub fn code(self) -> &'static str {
+        match self {
+            Scope::Similar => "similar",
+            Scope::Project => "project",
+            Scope::All => "all",
+        }
+    }
+}
+
+/// How the time tasks took compares with the length set for them: the
+/// median of taken ÷ set, and how many tasks it was read from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bias {
+    pub ratio: f64,
+    pub count: usize,
+    pub scope: Scope,
+}
+
+/// Fewest similar or same-project tasks a [`Bias`] is read from.
+pub const BIAS_MIN_NARROW: usize = 5;
+/// Fewest tasks a [`Bias`] over all tasks is read from.
+pub const BIAS_MIN_ALL: usize = 10;
+const BIAS_CLAMP: (f64, f64) = (0.5, 4.0);
+/// A ratio inside this range is close enough to say nothing.
+const BIAS_QUIET: (f64, f64) = (0.8, 1.25);
+
+/// How long tasks like `title` in `project` really take against the length
+/// set for them, from `done` (newest first): tasks with a similar title
+/// once there are [`BIAS_MIN_NARROW`], else tasks in the same project once
+/// there are as many, else all tasks once there are [`BIAS_MIN_ALL`]. Each
+/// scope reads its newest [`MAX_SAMPLES`]. The ratio is clamped to 0.5–4;
+/// none when it is between 0.8 and 1.25, or there are too few tasks.
+pub fn bias<'a>(
+    title: &str,
+    project: Option<&str>,
+    done: impl IntoIterator<Item = Sample<'a>>,
+) -> Option<Bias> {
+    let done: Vec<Sample> = done
+        .into_iter()
+        .filter(|s| s.estimated > 0 && s.actual > 0)
+        .collect();
+    let wanted = words(title);
+    let pick = |keep: &dyn Fn(&Sample) -> bool| -> Vec<f64> {
+        done.iter()
+            .filter(|s| keep(s))
+            .take(MAX_SAMPLES)
+            .map(|s| s.actual as f64 / s.estimated as f64)
+            .collect()
+    };
+    let similar_ones = pick(&|s| similar(&wanted, &words(s.title)));
+    let in_project = pick(&|s| project.is_some() && s.project == project);
+    let (ratios, scope) = if similar_ones.len() >= BIAS_MIN_NARROW {
+        (similar_ones, Scope::Similar)
+    } else if in_project.len() >= BIAS_MIN_NARROW {
+        (in_project, Scope::Project)
+    } else {
+        let all = pick(&|_| true);
+        if all.len() < BIAS_MIN_ALL {
+            return None;
+        }
+        (all, Scope::All)
+    };
+    let ratio = median(&ratios).clamp(BIAS_CLAMP.0, BIAS_CLAMP.1);
+    if (BIAS_QUIET.0..=BIAS_QUIET.1).contains(&ratio) {
+        return None;
+    }
+    Some(Bias {
+        ratio,
+        count: ratios.len(),
+        scope,
+    })
+}
+
+/// `length` minutes scaled by `bias`, to the nearest 5 minutes, from 5
+/// minutes to a day.
+pub fn biased(length: i64, bias: &Bias) -> i64 {
+    let minutes = (length as f64 * bias.ratio / 5.0).round() as i64 * 5;
+    minutes.clamp(5, 24 * 60)
+}
+
+fn median(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        sorted[mid]
+    } else {
+        (sorted[mid - 1] + sorted[mid]) / 2.0
+    }
 }
 
 #[cfg(test)]
@@ -160,5 +281,75 @@ mod tests {
             .chain(std::iter::repeat_n(("Inbox zero", 99), 30))
             .collect();
         assert_eq!(task_estimate("Inbox zero", done), Some(10));
+    }
+
+    fn sample(
+        title: &'static str,
+        project: Option<&'static str>,
+        estimated: i64,
+        actual: i64,
+    ) -> Sample<'static> {
+        Sample {
+            title,
+            project,
+            estimated,
+            actual,
+        }
+    }
+
+    #[test]
+    fn bias_reads_similar_titles_then_the_project_then_all_tasks() {
+        let reviews = std::iter::repeat_n(sample("Weekly review", None, 30, 60), 5);
+        let house = std::iter::repeat_n(sample("Paint fence", Some("house"), 60, 180), 5);
+        let other = std::iter::repeat_n(sample("Email Sam", None, 20, 10), 10);
+        let done: Vec<Sample> = reviews.chain(house).chain(other).collect();
+
+        let similar_bias = bias("weekly reviews", Some("house"), done.clone()).unwrap();
+        assert_eq!(
+            (similar_bias.ratio, similar_bias.count, similar_bias.scope),
+            (2.0, 5, Scope::Similar)
+        );
+        let project_bias = bias("Fix the gutter", Some("house"), done.clone()).unwrap();
+        assert_eq!(
+            (project_bias.ratio, project_bias.count, project_bias.scope),
+            (3.0, 5, Scope::Project)
+        );
+        // 20 tasks: 10 at ½, 5 at 2 and 5 at 3, so the median is 1.25: quiet.
+        assert_eq!(bias("Fix the gutter", None, done.clone()), None);
+        let all_bias = bias("Fix the gutter", None, done[5..].iter().copied()).unwrap();
+        assert_eq!(
+            (all_bias.ratio, all_bias.count, all_bias.scope),
+            (0.5, 15, Scope::All)
+        );
+    }
+
+    #[test]
+    fn bias_needs_enough_tasks_with_both_lengths() {
+        let four = std::iter::repeat_n(sample("Weekly review", None, 30, 60), 4);
+        let unset = std::iter::repeat_n(sample("Weekly review", None, 0, 60), 5);
+        let done: Vec<Sample> = four.chain(unset).collect();
+        assert_eq!(bias("Weekly review", None, done), None);
+        let nine: Vec<Sample> = std::iter::repeat_n(sample("Call", None, 30, 90), 9).collect();
+        assert_eq!(bias("Something else", None, nine), None);
+    }
+
+    #[test]
+    fn bias_is_clamped_and_quiet_near_one() {
+        let ratio = |actual: i64| {
+            let done: Vec<Sample> =
+                std::iter::repeat_n(sample("Weekly review", None, 10, actual), 5).collect();
+            bias("Weekly review", None, done).map(|b| b.ratio)
+        };
+        assert_eq!(ratio(100), Some(4.0));
+        assert_eq!(ratio(2), Some(0.5));
+        assert_eq!(ratio(8), None);
+        assert_eq!(ratio(12), None);
+        assert_eq!(ratio(13), Some(1.3));
+        let two = Bias {
+            ratio: 2.3,
+            count: 5,
+            scope: Scope::Similar,
+        };
+        assert_eq!(biased(60, &two), 140);
     }
 }

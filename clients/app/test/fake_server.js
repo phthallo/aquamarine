@@ -1459,9 +1459,13 @@ export function fakeServer(options = {}) {
         .filter((t) => !t.parent_id && ((t.status === "inbox" && !t.scheduled_at) || (body.replan && body.task_ids && t.status !== "done")))
         .filter((t) => !body.task_ids || body.task_ids.includes(t.id))
         .sort((a, b) => (b.priority || 0) - (a.priority || 0) || (a.position || 0) - (b.position || 0));
+      // A stand-in for `realistic`: every length the person set takes twice as long.
+      let realistic = 0;
       for (const t of candidates) {
-        const minutes = t.duration_minutes || 30;
-        const row = { id: t.id, title: t.title, duration_minutes: minutes };
+        if (t.duration_minutes) realistic++;
+        const minutes = t.duration_minutes ? t.duration_minutes * (body.realistic ? 2 : 1) : 30;
+        const given = body.realistic && t.duration_minutes ? { given_minutes: minutes, given_from: { kind: "all", count: 10 } } : {};
+        const row = { id: t.id, title: t.title, duration_minutes: minutes, ...given };
         if (off) unplaced.push({ ...row, reason: "no_work_days" });
         else if (minutes > 480) unplaced.push({ ...row, reason: "too_long" });
         else if (cursor + minutes * 60000 > end) unplaced.push({ ...row, reason: "no_room" });
@@ -1475,7 +1479,7 @@ export function fakeServer(options = {}) {
       if (!body.preview) {
         for (const p of kept) Object.assign(state.tasks.find((t) => t.id === p.id), { status: "planned", scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes });
       }
-      return json({ date: from, from, to, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced });
+      return json({ date: from, from, to, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced, realistic });
     }
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
     if (taskAction) {

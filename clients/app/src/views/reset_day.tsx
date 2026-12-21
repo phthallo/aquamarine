@@ -1,6 +1,6 @@
-import { createSignal, type JSX } from "solid-js";
+import { createSignal, Show, type JSX } from "solid-js";
 import type { Store } from "../store";
-import type { AiAction, AutoplanPlacement, AutoplanUnplaced } from "../types";
+import type { AiAction, Autoplan, AutoplanPlacement, AutoplanUnplaced } from "../types";
 import type { Verb } from "../ai_session";
 import { ChangeSet } from "~/ui/change-set";
 import { Button } from "~/ui/button";
@@ -12,6 +12,7 @@ import { addDays } from "./task_views";
 import { slippedTasks } from "./slipped";
 import { LeftForLater, applyPlan, placementEnd } from "../screens/autoplan";
 import { taskSheet } from "../screens/tasks";
+import { givenLine, realisticChoice, RealisticSwitch } from "../screens/autoplan_lengths";
 import "../styles/reset_day.css";
 
 // "Replan": every slipped task gets a new time in the next seven days from
@@ -41,31 +42,44 @@ export async function resetDaySheet(store: Store) {
   const last = addDays(today, DAYS - 1);
   const overdue = slippedTasks(store, now);
   if (!overdue.length) { notice({ text: "Nothing is overdue." }); return; }
-  let placements: AutoplanPlacement[];
-  let unplaced: AutoplanUnplaced[];
-  try {
-    ({ placements, unplaced } = await store.autoplanPreview(today, last, overdue.map((t) => t.id), { replan: true }));
-  } catch (e) {
-    notice({ kind: "failed", text: (e as Error)?.message || "Couldn't plan the day. Try again." });
-    return;
-  }
-  placements = [...placements].sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
+  const realistic = realisticChoice(store);
+  const ids = overdue.map((t) => t.id);
+  // The preview, its placements in time order.
+  const ask = async (on: boolean): Promise<Autoplan | null> => {
+    try {
+      const plan = await store.autoplanPreview(today, last, ids, { replan: true, realistic: on });
+      return { ...plan, placements: [...plan.placements].sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at)) };
+    } catch (e) {
+      notice({ kind: "failed", text: (e as Error)?.message || "Couldn't plan the day. Try again." });
+      return null;
+    }
+  };
+  const first = await ask(realistic.on());
+  if (!first) return;
   const day = (p: AutoplanPlacement) => fmtWeekday(new Date(`${dayOf(new Date(p.scheduled_at), tz)}T12:00`));
   const time = (p: AutoplanPlacement) => `${day(p)} ${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
   const due = (p: AutoplanPlacement) => {
     const on = store.tasks.get(p.id)?.due_on;
-    return on ? `due ${fmtDay(on, today)}` : null;
+    return [givenLine(store, p), on ? `due ${fmtDay(on, today)}` : null].filter(Boolean).join(" · ") || null;
   };
 
   await openDialog((close) => {
     const [busy, setBusy] = createSignal(false);
-    const [left, setLeft] = createSignal(unplaced);
-    const byId = new Map(placements.map((p) => [p.id, p]));
-    const rows = placements.map((p) => row(p, `Plan “${p.title || "Untitled"}” at ${time(p)}`));
+    const [plan, setPlan] = createSignal(first);
+    const [left, setLeft] = createSignal(first.unplaced);
+    // Flipping the switch asks for the preview again with the other lengths.
+    const flip = async (on: boolean) => {
+      realistic.set(on);
+      setBusy(true);
+      const next = await ask(on);
+      setBusy(false);
+      if (next) { setPlan(next); setLeft(next.unplaced); }
+    };
     const decide = async (picked: AiAction[], verb: Verb) => {
       if (verb !== "apply") { close(); return; }
       setBusy(true);
-      const ok = await applyPlan(store, today, last, picked.map((a) => byId.get(a.id)!), { replan: true });
+      const byId = new Map(plan().placements.map((p) => [p.id, p]));
+      const ok = await applyPlan(store, today, last, picked.map((a) => byId.get(a.id)!), { replan: true, realistic: realistic.on() });
       setBusy(false);
       if (ok) close();
     };
@@ -81,29 +95,36 @@ export async function resetDaySheet(store: Store) {
         <Button variant="link" size="sm" class="h-auto p-0" onClick={() => void someday(u)}>Someday</Button>
       </>
     );
-    const item = (action: AiAction, tick: JSX.Element | null) => {
-      const p = byId.get(action.id)!;
-      return (
-        <li>
-          <label class="plan-row">
-            {tick}
-            <span class="t">{time(p)}</span>
-            <span class="n-due">
-              <span class="n">{p.title || "Untitled"}</span>
-              <span class="due">{due(p)}</span>
-            </span>
-          </label>
-        </li>
-      );
+    // The set of changes, drawn again for each preview.
+    const changes = (current: Autoplan) => {
+      const byId = new Map(current.placements.map((p) => [p.id, p]));
+      const rows = current.placements.map((p) => row(p, `Plan “${p.title || "Untitled"}” at ${time(p)}`));
+      const item = (action: AiAction, tick: JSX.Element | null) => {
+        const p = byId.get(action.id)!;
+        return (
+          <li>
+            <label class="plan-row">
+              {tick}
+              <span class="t">{time(p)}</span>
+              <span class="n-due">
+                <span class="n">{p.title || "Untitled"}</span>
+                <span class="due">{due(p)}</span>
+              </span>
+            </label>
+          </li>
+        );
+      };
+      const n = current.placements.length;
+      return n
+        ? <ChangeSet label={`Move ${plural(n, "overdue task")}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
+        : <p class="muted">No task fits the free time.</p>;
     };
-    const n = placements.length;
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="autoplan-sheet reset-day">
           <DialogTitle>Replan</DialogTitle>
-          {n
-            ? <ChangeSet label={`Move ${plural(n, "overdue task")}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
-            : <p class="muted">No task fits the free time.</p>}
+          <RealisticSwitch checked={realistic.on()} changes={plan().realistic ?? 0} busy={busy()} onChange={(on) => void flip(on)} />
+          <Show when={plan()} keyed>{changes}</Show>
           <LeftForLater unplaced={left()} actions={actions} />
         </DialogContent>
       </Dialog>

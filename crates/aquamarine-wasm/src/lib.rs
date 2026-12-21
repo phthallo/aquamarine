@@ -538,6 +538,60 @@ pub fn task_estimate(
     estimate::task_estimate(title, done).unwrap_or(0) as f64
 }
 
+/// `estimate::bias` for task_meta.ts, with the done tasks as for
+/// [`task_estimate`] plus each one's project id (one per line, empty for
+/// none) and the length the person set (`estimated`, NaN for none).
+/// Answers `[ratio, count, scope]`, scope 0 similar titles, 1 the project,
+/// 2 all tasks; empty when there is nothing to say.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn task_bias(
+    title: &str,
+    project: &str,
+    titles: &str,
+    projects: &str,
+    actual: &[f64],
+    focus: &[f64],
+    elapsed: &[f64],
+    lengths: &[f64],
+    estimated: &[f64],
+) -> Vec<f64> {
+    let some = |v: f64| (!v.is_nan()).then_some(v as i64);
+    let done = titles
+        .split('\n')
+        .zip(projects.split('\n'))
+        .zip(
+            actual
+                .iter()
+                .zip(focus)
+                .zip(elapsed)
+                .zip(lengths)
+                .zip(estimated),
+        )
+        .filter_map(|((title, project), ((((a, f), e), l), set))| {
+            let actual =
+                estimate::actual_minutes(some(*a), some(*f).unwrap_or(0), some(*e), some(*l))?;
+            Some(estimate::Sample {
+                title,
+                project: (!project.is_empty()).then_some(project),
+                estimated: some(*set)?,
+                actual,
+            })
+        });
+    let project = (!project.is_empty()).then_some(project);
+    match estimate::bias(title, project, done) {
+        Some(b) => {
+            let scope = match b.scope {
+                estimate::Scope::Similar => 0.0,
+                estimate::Scope::Project => 1.0,
+                estimate::Scope::All => 2.0,
+            };
+            vec![b.ratio, b.count as f64, scope]
+        }
+        None => vec![],
+    }
+}
+
 /// The notes agents' rule passes (core `note_agents`), for a device that
 /// runs them on sealed notes. Each takes and answers JSON; input it can't
 /// read finds nothing.

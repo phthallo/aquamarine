@@ -186,6 +186,8 @@
 .task-editor .field.title textarea:focus { outline: none; border-bottom-color: var(--accent); }
 /* What a rename read from the title: filled fields with ×, offers with Use. */
 .task-editor .te-read { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 32px 0 8px; }
+.task-editor .te-suggest { margin: 4px 32px 0 8px; }
+.erow .te-bias { flex-basis: 100%; margin: 0; font-size: var(--text-sm); }
 .task-editor .te-read .chip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; }
 .task-editor .te-read .chip.offer { border: 1px dashed var(--line-strong); background: none; }
 .task-editor .te-read button { min-width: 24px; min-height: 24px; display: inline-grid; place-items: center; border: 0; background: none; color: var(--ink-3); cursor: pointer; }

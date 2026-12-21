@@ -57,9 +57,9 @@ The fields, in order:
 | Title | Text that wraps and grows, placeholder "Add title" | Up to 300 characters, on one line: Enter saves and a pasted line break becomes a space. Required. On an existing task, a check box before it marks the task done. |
 | Notes | Text area, placeholder "Notes" | Grows with its text. |
 | Scheduled | A date as text ("No time" while unset) that opens the browser's date picker, then a typed time and a "Clear" button once a date is set | The task's planned start. Picking a day schedules the task at 09:00 until a time is typed; times are typed as in the event sheet ([calendar events](../calendar/calendar-events.md)). Clearing it unschedules the task. |
-| Duration | Drop-down | "No duration", 15 min, 30 min, 45 min, 1 hr, 1 hr 30 min, 2 hr, 3 hr, 4 hr; a task's own length is added to the list when it is none of these. When two or more done tasks have titles like this one, the empty choice reads "About <length>" instead of "No duration" (see [Estimates](#estimates)). |
+| Duration | Drop-down | "No duration", 15 min, 30 min, 45 min, 1 hr, 1 hr 30 min, 2 hr, 3 hr, 4 hr; a task's own length is added to the list when it is none of these. The empty choice always reads "No duration"; suggestions show outside the field (see [Estimates](#estimates)). |
 | Took | Drop-down, only on a done task | "Not recorded" and the same lengths as Duration, with the task's own value added when it is none of them. How long the task really took; estimates read it first. |
-| Due | A date as text ("No date" while unset) that opens the browser's date picker, with a "Clear" button once set | The task's due date. |
+| Due | A date as text ("No date" while unset) that opens the browser's date picker, with a "Clear" button once set | The task's due date. On a task linked to a Study assessment (a `study/` record link), a muted line "Due date from Study" with the link "Change it in Study", which saves and opens the assessment. Study keeps syncing the date. |
 | Priority | Drop-down on a row of its own | "No priority", "Low priority", "Medium priority", "High priority". |
 | Project | Drop-down | "No project" and each active project ([projects](projects.md)). |
 
@@ -167,7 +167,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Notifications and webhooks.** A new task fires `task.created`, an edit `task.updated`, and finishing a task `task.completed`, once the server accepts the write. Connected Google Calendar, Todoist and Slack accounts are updated from the saved task ([integrations](../external/integrations.md)).
 
-**Preferences.** Default task length ("Default task length") is used wherever a task without a length needs one, such as a focus session; autoplan tries the task's estimate first. The Duration field itself stays on "No duration" or "About <length>".
+**Preferences.** Default task length ("Default task length") is used wherever a task without a length needs one, such as a focus session; autoplan tries the task's estimate first. The Duration field itself stays on "No duration".
 
 ### Snooze
 
@@ -199,14 +199,18 @@ When a task has no duration, Aquamarine estimates one from done tasks with simil
 - Titles are compared by their words, leaving out short common words and numbers, folding a plural "s", and allowing one typo in words of five letters or more. Two titles are similar when more than half the words of the longer one match.
 - Each done task counts as the time it took: its "Took" value; else its focus time; else the time from its scheduled start to done, when that is 1 minute to twice its duration (2 hours when it has none). A task ticked long after its start, such as a 09:00 task ticked at 20:00, is left out. Its planned duration alone never counts as the time it took. The 20 most recently done similar tasks are used, and the estimate is their median, once there are two or more.
 - Each task also keeps two numbers the editor does not show as fields: the last duration a person or client set (`estimated_minutes`), which Autoplan and focus sessions never change, and the time it took (`actual_minutes`), set with "Took". Both are in the workspace export.
-- The editor shows it as "About <length>" in the empty Duration choice. Saving does not store it; picking a length does.
+- With no duration set, a chip under the title reads "Tasks like this took about 2 h · Use 2 h". Tapping it sets Duration; nothing is set until then. The Today composer shows the same chip under a single task it is about to add; tapped, it is pressed and the task is added with that length.
 - Autoplan uses it as the task's length when the task has none, before Default task length. The device estimates from the done tasks and focus sessions it holds, which may be fewer than the server's, so the two can differ for a task with old history.
+
+### How long tasks really take
+
+When a task has a duration set, the editor compares how long tasks took with the length set for them (core `estimate::bias`): the median of time taken ÷ `estimated_minutes`, over done tasks that have both. It reads tasks with a similar title once there are 5, else tasks in the same project once there are 5, else all tasks once there are 10; each from the 20 most recent. The ratio is kept between ½ and 4, and nothing shows between 0.8 and 1.25. Otherwise a muted line under Duration reads "You set 1 h. Tasks like this took 2 h 20 min (5 tasks)", naming the source as "Tasks like this", "Tasks in <project>" or "Your tasks", with the link "Use 2 h 20 min", which sets Duration. The suggested length is the set one times the ratio, to the nearest 5 minutes.
 
 ### Design choices
 
 - **Snooze in the Add row, not a menu of presets.** Gmail and Todoist offer snooze presets ("Tomorrow", "Next week") from a menu; Things uses a start date field. Aquamarine's editor already reveals optional fields from the Add row (Reminder, Location), and a date field shows the chosen day afterwards, which a preset menu does not. A day picker kept it to one control.
 - **Blocked by as task chips.** Linear and Jira show blockers as relation chips that open the other issue; GitHub uses a "blocked by" list in the sidebar. Chips reuse the existing combobox and keep the blocker one click away.
-- **Estimate inside the Duration choice.** A separate hint line would add text under every field; placing the estimate in the empty choice shows it where a length is picked, and leaves no stored value the user did not choose.
+- **Suggestions outside the Duration choice.** An "About <length>" empty choice read as if a length were set. A chip or line that names its source and sets the length only when tapped keeps every stored length one the person chose.
 
 ## Edge cases
 

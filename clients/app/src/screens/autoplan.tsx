@@ -78,16 +78,15 @@ export const PAST = "These days are over. Nothing to plan.";
 export function placementEnd(p: AutoplanPlacement) {
   return new Date(new Date(p.scheduled_at).getTime() + p.duration_minutes * 60000).toISOString();
 }
-
 // Asks the server what Autoplan would place in the days from `from` to
 // `to`, of only `taskIds` when given. With `nextWorkDay`, days off are
 // planned as the next work day. Resolves null, after a note, when it
 // failed or there is nothing to show. `warnLate: false` leaves out the note
 // about tasks with no room before their due date, for a caller that lists them.
-export async function previewPlan(store: Store, from?: string, to?: string, taskIds?: string[], { nextWorkDay = false, warnLate = true } = {}): Promise<Autoplan | null> {
+export async function previewPlan(store: Store, from?: string, to?: string, taskIds?: string[], { nextWorkDay = false, warnLate = true, realistic = false } = {}): Promise<Autoplan | null> {
   let plan: Autoplan;
   try {
-    plan = await store.autoplanPreview(from, to, taskIds, { nextWorkDay });
+    plan = await store.autoplanPreview(from, to, taskIds, { nextWorkDay, realistic });
   } catch (e) {
     notice({ kind: "failed", text: (e as Error)?.message || "Couldn't plan the day. Try again." });
     return null;
@@ -105,13 +104,13 @@ export async function previewPlan(store: Store, from?: string, to?: string, task
 // previewed times; with `replan`, of tasks whose time has passed too. The
 // server checks every time again in one transaction. Resolves true when
 // the request went through. Undo puts back each task's old time and length.
-export function applyPlan(store: Store, from: string, to: string, kept: AutoplanPlacement[], { replan = false } = {}) {
+export function applyPlan(store: Store, from: string, to: string, kept: AutoplanPlacement[], { replan = false, realistic = false } = {}) {
   const before = new Map(kept.map((p) => {
     const t = store.tasks.get(p.id);
     return [p.id, { scheduled_at: t?.scheduled_at ?? null, duration_minutes: t?.duration_minutes ?? null }];
   }));
   return attempt(async () => {
-    const { planned, moved } = await store.autoplan(from, to, kept, { replan });
+    const { planned, moved } = await store.autoplan(from, to, kept, { replan, realistic });
     const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
     const placed = kept.filter((p) => store.tasks.get(p.id)?.scheduled_at !== before.get(p.id)!.scheduled_at);
     // A task that had no time is unscheduled again. Otherwise a length is
@@ -192,52 +191,62 @@ function placementRow(p: AutoplanPlacement, summary: string): AiAction {
 // `taskIds`, only those tasks. Days off are planned as the next work day.
 export async function autoplanSheet(store: Store, from?: string, to?: string, taskIds?: string[]) {
   const asked = from ?? store.today?.date;
-  const plan = await previewPlan(store, from, to, taskIds, { nextWorkDay: true, warnLate: false });
-  if (!plan) return;
-  const moved = asked ? movedLine(asked, plan.from) : null;
-  const shared = sharedReason(plan.unplaced);
   // Loaded when first asked for, to keep them out of the startup bundle.
-  const [{ ChangeSet }] = await Promise.all([import("~/ui/change-set"), import("../styles/reset_day.css")]);
+  const [{ ChangeSet }, lengths] = await Promise.all([import("~/ui/change-set"), import("./autoplan_lengths"), import("../styles/reset_day.css")]);
+  const realistic = lengths.realisticChoice(store);
+  const first = await previewPlan(store, from, to, taskIds, { nextWorkDay: true, warnLate: false, realistic: realistic.on() });
+  if (!first) return;
+  const moved = asked ? movedLine(asked, first.from) : null;
   await openDialog((close) => {
     const [busy, setBusy] = createSignal(false);
-    // Nothing fits only because the work hours of the range are over.
-    const over = !plan.placements.length && plan.unplaced.length > 0 && plan.unplaced.every((u) => u.reason === "hours_over");
-    const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to), taskIds); };
+    const [current, setCurrent] = createSignal(first);
+    // Flipping the switch asks for the preview again with the other lengths.
+    const flip = async (on: boolean) => {
+      realistic.set(on);
+      setBusy(true);
+      const next = await previewPlan(store, current().from, current().to, taskIds, { warnLate: false, realistic: on });
+      setBusy(false);
+      if (next) setCurrent(next);
+    };
     const tz = store.pref("timezone") || undefined;
     const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
     // Planning a task early keeps its due date; say so when that is another day.
     const due = (p: AutoplanPlacement) => {
       const on = store.tasks.get(p.id)?.due_on;
-      return on && on !== dayOf(new Date(p.scheduled_at), tz) ? `due ${fmtDay(on, store.today?.date)}` : null;
+      const late = on && on !== dayOf(new Date(p.scheduled_at), tz) ? `due ${fmtDay(on, store.today?.date)}` : null;
+      return [lengths.givenLine(store, p), late].filter(Boolean).join(" · ") || null;
     };
-    const byId = new Map(plan.placements.map((p) => [p.id, p]));
-    const rows = plan.placements.map((p) => placementRow(p, `Plan “${p.title || "Untitled"}” at ${time(p)}`));
-    const decide = async (picked: AiAction[], verb: Verb) => {
-      if (verb !== "apply") { close(); return; }
-      setBusy(true);
-      const ok = await applyPlan(store, plan.from, plan.to, picked.map((a) => byId.get(a.id)!));
-      setBusy(false);
-      if (ok) close();
-    };
-    const item = (action: AiAction, tick: JSX.Element | null) => {
-      const p = byId.get(action.id)!;
+    // The plan's part of the sheet, drawn again for each preview.
+    const body = (plan: Autoplan) => {
+      const shared = sharedReason(plan.unplaced);
+      // Nothing fits only because the work hours of the range are over.
+      const over = !plan.placements.length && plan.unplaced.length > 0 && plan.unplaced.every((u) => u.reason === "hours_over");
+      const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to), taskIds); };
+      const byId = new Map(plan.placements.map((p) => [p.id, p]));
+      const rows = plan.placements.map((p) => placementRow(p, `Plan “${p.title || "Untitled"}” at ${time(p)}`));
+      const decide = async (picked: AiAction[], verb: Verb) => {
+        if (verb !== "apply") { close(); return; }
+        setBusy(true);
+        const ok = await applyPlan(store, plan.from, plan.to, picked.map((a) => byId.get(a.id)!), { realistic: realistic.on() });
+        setBusy(false);
+        if (ok) close();
+      };
+      const item = (action: AiAction, tick: JSX.Element | null) => {
+        const p = byId.get(action.id)!;
+        return (
+          <li>
+            <label class="plan-row">
+              {tick}
+              <span class="t">{time(p)}</span>
+              <span class="n">{p.title || "Untitled"}</span>
+              <Show when={due(p)}>{(d) => <span class="due">{d()}</span>}</Show>
+            </label>
+          </li>
+        );
+      };
+      const n = plan.placements.length;
       return (
-        <li>
-          <label class="plan-row">
-            {tick}
-            <span class="t">{time(p)}</span>
-            <span class="n">{p.title || "Untitled"}</span>
-            <Show when={due(p)}>{(d) => <span class="due">{d()}</span>}</Show>
-          </label>
-        </li>
-      );
-    };
-    const n = plan.placements.length;
-    return (
-      <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-        <DialogContent class="autoplan-sheet">
-          <DialogTitle>Autoplan</DialogTitle>
-          <Show when={moved}><p class="muted">{moved}</p></Show>
+        <>
           <Show when={n} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : shared ?? "No task fits the free time."}</p>}>
             <ChangeSet label={`Plan ${n} ${n === 1 ? "task" : "tasks"}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
           </Show>
@@ -250,6 +259,16 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
             </div>
             <Show when={!over}><LeftForLater unplaced={plan.unplaced} said /></Show>
           </Show>
+        </>
+      );
+    };
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
+        <DialogContent class="autoplan-sheet">
+          <DialogTitle>Autoplan</DialogTitle>
+          <Show when={moved}><p class="muted">{moved}</p></Show>
+          <lengths.RealisticSwitch checked={realistic.on()} changes={current().realistic ?? 0} busy={busy()} onChange={(on) => void flip(on)} />
+          <Show when={current()} keyed>{body}</Show>
         </DialogContent>
       </Dialog>
     );

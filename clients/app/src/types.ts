@@ -62,6 +62,11 @@ export interface AutoplanPlacement {
   title: string;
   scheduled_at: string;
   duration_minutes: number;
+  // Set when Autoplan filled the length in rather than taking the task's
+  // own, with what it read: similar titles, the project, all tasks, or
+  // the default length.
+  given_minutes?: number | null;
+  given_from?: { kind: "similar" | "project" | "all" | "default"; count: number | null } | null;
 }
 export interface AutoplanUnplaced {
   id: string;
@@ -80,6 +85,8 @@ export interface Autoplan {
   moved: number;
   placements: AutoplanPlacement[];
   unplaced: AutoplanUnplaced[];
+  // How many of the tasks get another length with `realistic`.
+  realistic?: number;
 }
 
 // What the server's capture parser reads out of a title.

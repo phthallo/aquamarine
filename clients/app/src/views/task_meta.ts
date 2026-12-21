@@ -3,7 +3,7 @@ import type { FocusSession, Project, Task } from "../types";
 import { dayLabel, fmtDay, fmtMinutes, fmtTime } from "../format";
 import { dayOf } from "../zone";
 import { wasmLoaded } from "../wasm";
-import { task_estimate } from "../wasm/aquamarine_wasm.js";
+import { task_bias, task_estimate } from "../wasm/aquamarine_wasm.js";
 
 // Whether the task is snoozed at `now`: it stays off Today and the task
 // lists until then.
@@ -31,11 +31,9 @@ export function workingMeta(id: string): string | null {
 // How many done tasks an estimate looks through, as the server's autoplan.
 const ESTIMATE_PAST = 500;
 
-// The estimated minutes for a task titled `title`, from the done tasks like
-// it (core `estimate::task_estimate`, the length autoplan gives a task with
-// none); null without one.
-export function estimateMinutes(tasks: Iterable<Task>, sessions: Iterable<FocusSession>, title: string): number | null {
-  if (!wasmLoaded() || !title.trim()) return null;
+// The done tasks an estimate reads, newest first, with what each took as
+// whole minutes (NaN for none), in the columns aquamarine-wasm takes.
+function pastColumns(tasks: Iterable<Task>, sessions: Iterable<FocusSession>) {
   const focus = new Map<string, number>();
   for (const s of sessions) {
     if (!s.task_id || !s.ended_at) continue;
@@ -44,17 +42,52 @@ export function estimateMinutes(tasks: Iterable<Task>, sessions: Iterable<FocusS
   const done = [...tasks].filter((t) => t.status === "done")
     .sort((a, b) => (b.completed_at || "").localeCompare(a.completed_at || ""))
     .slice(0, ESTIMATE_PAST);
-  const whole = (v: number | undefined) => (v == null || Number.isNaN(v) ? NaN : Math.round(v));
+  const whole = (v: number | null | undefined) => (v == null || Number.isNaN(v) ? NaN : Math.round(v));
   const elapsed = (t: Task) => (t.completed_at && t.scheduled_at ? (Date.parse(t.completed_at) - Date.parse(t.scheduled_at)) / 60000 : NaN);
-  const minutes = task_estimate(
-    title,
-    done.map((t) => t.title.replace(/\n/g, " ")).join("\n"),
-    Float64Array.from(done, (t) => whole(t.actual_minutes ?? undefined)),
-    Float64Array.from(done, (t) => whole(focus.get(t.id))),
-    Float64Array.from(done, (t) => whole(elapsed(t))),
-    Float64Array.from(done, (t) => whole(t.duration_minutes ?? undefined))
-  );
+  return {
+    titles: done.map((t) => t.title.replace(/\n/g, " ")).join("\n"),
+    projects: done.map((t) => t.project_id || "").join("\n"),
+    actual: Float64Array.from(done, (t) => whole(t.actual_minutes)),
+    focus: Float64Array.from(done, (t) => whole(focus.get(t.id))),
+    elapsed: Float64Array.from(done, (t) => whole(elapsed(t))),
+    lengths: Float64Array.from(done, (t) => whole(t.duration_minutes)),
+    estimated: Float64Array.from(done, (t) => whole(t.estimated_minutes))
+  };
+}
+
+// The estimated minutes for a task titled `title`, from the done tasks like
+// it (core `estimate::task_estimate`, the length autoplan gives a task with
+// none); null without one.
+export function estimateMinutes(tasks: Iterable<Task>, sessions: Iterable<FocusSession>, title: string): number | null {
+  if (!wasmLoaded() || !title.trim()) return null;
+  const c = pastColumns(tasks, sessions);
+  const minutes = task_estimate(title, c.titles, c.actual, c.focus, c.elapsed, c.lengths);
   return minutes > 0 ? Math.min(1440, minutes) : null;
+}
+
+export type BiasScope = "similar" | "project" | "all";
+export interface DurationBias { ratio: number; count: number; scope: BiasScope }
+
+// How long tasks like this one really take against the length set for
+// them (core `estimate::bias`); null when there is nothing to say.
+export function durationBias(tasks: Iterable<Task>, sessions: Iterable<FocusSession>, title: string, projectId: string | null | undefined): DurationBias | null {
+  if (!wasmLoaded()) return null;
+  const c = pastColumns(tasks, sessions);
+  const out = task_bias(title, projectId || "", c.titles, c.projects, c.actual, c.focus, c.elapsed, c.lengths, c.estimated);
+  if (out.length < 3) return null;
+  return { ratio: out[0], count: out[1], scope: (["similar", "project", "all"] as const)[out[2]] ?? "all" };
+}
+
+// `minutes` scaled by `bias`, to the nearest 5 minutes (core `estimate::biased`).
+export function biasedMinutes(minutes: number, bias: DurationBias) {
+  return Math.min(1440, Math.max(5, Math.round((minutes * bias.ratio) / 5) * 5));
+}
+
+// Where a suggested length comes from, as the start of a sentence.
+export function biasSource(bias: Pick<DurationBias, "scope">, project: string | null | undefined) {
+  if (bias.scope === "similar") return "Tasks like this";
+  if (bias.scope === "project" && project) return `Tasks in ${project}`;
+  return "Your tasks";
 }
 
 // The pieces shown under a task's title. View cards and list rows draw them

@@ -36,6 +36,7 @@ const BESIDE_BOX = ".today-tray .composer";
 // load the AI bar with it.
 const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })));
 // Imported with the first record the box makes.
+const TrayLength = lazy(() => import("./tray_length"));
 const LandedSheet = lazy(() => import("./landed").then((m) => ({ default: m.LandedSheet })));
 // Imported with the first question the box asks.
 const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.AnswerCard })));
@@ -215,13 +216,21 @@ export function DayTray(props: {
     return r && p && r.list.some((x) => x.id === p) ? p : r?.fallback ?? "journal";
   };
   const shown = () => read()?.list.find((r) => r.id === reading()) ?? null;
+  // A length for a new task, from the done tasks like it; set only when
+  // the suggestion is tapped, and dropped when the box empties.
+  const [useLength, setUseLength] = createSignal<number | null>(null);
+  const lengthless = createMemo(() => {
+    const r = read();
+    const one = reading() === "task" && r?.task?.tasks.length === 1 ? r.task.tasks[0] : null;
+    return one && !one.duration_minutes ? one.title : null;
+  });
   // The box empties before its words are handed over, so the reading they
   // had is kept as it empties.
-  let sending: { text: string; id: ReadingId; read: Readings | null } | null = null;
+  let sending: { text: string; id: ReadingId; read: Readings | null; length: number | null } | null = null;
   const change = (text: string) => {
-    if (!text.trim()) sending = { text: draft(), id: reading(), read: read() };
+    if (!text.trim()) sending = { text: draft(), id: reading(), read: read(), length: useLength() };
     setDraft(text);
-    if (!text.trim()) setPicked(null);
+    if (!text.trim()) { setPicked(null); setUseLength(null); }
   };
   // Tab and Shift+Tab step through the readings; past either end the key
   // moves focus as usual, so the box never holds the keyboard.
@@ -292,7 +301,7 @@ export function DayTray(props: {
     sending = null;
     const id = kept?.id ?? "journal";
     const r = kept?.read;
-    if (id === "task" && r?.task) return makeTasks(r);
+    if (id === "task" && r?.task) return makeTasks(r, kept?.length ?? null);
     if (id === "event" && r?.event) return makeEvent(r);
     if (id === "ask") return ask(text);
     // The form opens filled in a tab of its own, as from "Automate…";
@@ -308,10 +317,12 @@ export function DayTray(props: {
     if (!host || !reading) return false;
     return attempt(() => host.runReading(reading, text));
   }
-  async function makeTasks(r: Readings) {
+  async function makeTasks(r: Readings, length: number | null) {
     const ids: string[] = [];
     const ok = await attempt(async () => {
-      for (const f of readTasks(props.store, r, isToday() ? null : props.date)) ids.push((await props.store.createTask(taskAttrs(f))).id);
+      for (const f of readTasks(props.store, r, isToday() ? null : props.date)) {
+        ids.push((await props.store.createTask({ ...taskAttrs(f), ...(length && !f.duration_minutes && { duration_minutes: length }) })).id);
+      }
     });
     if (!ok) return false;
     const label = ids.length === 1 ? `Added task ${props.store.tasks.get(ids[0])?.title ?? ""}`.trim() : `Added ${ids.length} tasks`;
@@ -401,6 +412,9 @@ export function DayTray(props: {
             <ReadingChips readings={r().list} value={reading()} onChange={setPicked} onRun={() => input.form?.requestSubmit()} />
             <Show when={shown()?.preview}>{(p) => (
               <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show></p>
+            )}</Show>
+            <Show when={lengthless()}>{(title) => (
+              <TrayLength store={props.store} title={title()} value={useLength()} onPick={(m) => { setUseLength(m); input.focus(); }} />
             )}</Show>
           </>)}</Show>}
           onEscape={landed() ? () => setLanded(null) : asking() || answerShown() ? () => { setAskMode(false); setAnswerShown(false); } : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}

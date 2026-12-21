@@ -222,4 +222,37 @@ describe("autoplan preview", () => {
     button(sheet, "Cancel")!.click();
     await done;
   });
+
+  it("asks again with the time tasks really take when the switch is on, names the source, and saves those lengths", async () => {
+    const server = fakeServer({ tasks: [
+      { id: "a", title: "Call the bank", status: "inbox", position: 1, tags: [], duration_minutes: 30 },
+      { id: "b", title: "Book the dentist", status: "inbox", position: 2, tags: [] },
+      { id: "c", title: "Water the plants", status: "inbox", position: 3, tags: [] }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const done = autoplanSheet(store, "2026-11-03");
+    await vi.waitFor(() => expect(document.querySelector(".autoplan-sheet .uc-set")).not.toBeNull());
+    const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
+    const dues = () => [...sheet.querySelectorAll(".plan-row")].map((r) => r.querySelector(".due")?.textContent ?? null);
+    expect(dues()).toEqual([null, null, null]);
+    const toggle = sheet.querySelector<HTMLInputElement>(".realistic-switch input")!;
+    expect(toggle.checked).toBe(false);
+
+    toggle.click();
+    await vi.waitFor(() => expect(dues()).toEqual(["1 h from 10 of your tasks", null, null]));
+    expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ preview: true, realistic: true }));
+    sheet.querySelectorAll<HTMLInputElement>(".uc-items input.uc-tick")[2].click();
+    button(sheet, "Accept 2")!.click();
+    await done;
+    expect(autoplanCalls(server)[2]).toEqual(expect.objectContaining({ realistic: true }));
+    expect(store.tasks.get("a")!.duration_minutes).toBe(60);
+
+    // The choice is kept for the next sheet.
+    const again = autoplanSheet(store, "2026-11-04");
+    await vi.waitFor(() => expect(autoplanCalls(server)[3]).toEqual(expect.objectContaining({ preview: true, realistic: true })));
+    await vi.waitFor(() => expect(document.querySelector(".autoplan-sheet .uc-set")).not.toBeNull());
+    button(document.querySelector(".autoplan-sheet")!, "Dismiss")!.click();
+    await again;
+  });
 });
