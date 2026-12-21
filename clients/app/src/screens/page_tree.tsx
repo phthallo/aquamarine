@@ -29,8 +29,10 @@ const OPEN_KEY = "aquamarine.page-tree.open";
 type TreeNav = Pick<Nav, "page" | "newPage"> & Partial<Pick<Nav, "openTab">>;
 
 export interface TreeHandle {
-  create(kind: "folder" | "section"): void;
+  create(kind: "folder" | "section", parentId?: string | null): void;
   reveal(folderId: string): void;
+  expand(folderId: string): void;
+  current(): string | null | undefined;
 }
 
 interface TreeProps {
@@ -143,23 +145,46 @@ export function PageTree(props: TreeProps) {
 
   function create(kind: "folder" | "section", parent: Page | null) {
     const made = props.store.createPage(kind === "folder" ? "New folder" : "New section", "", parent?.id ?? null, kind);
-    if (parent) toggle(parent, true);
+    if (parent) expand(parent.id);
     setRenamingStarred(false);
     setRenaming(made);
   }
-  // Opens the folders down to `id` and moves focus to its row.
-  function reveal(id: string) {
+  // Opens `id` and the folders down to it.
+  function expand(id: string) {
     const opened: Record<string, boolean> = {};
     for (let p = props.store.pages.get(id); p && Object.keys(opened).length < 50; p = p.parent_id ? props.store.pages.get(p.parent_id) : undefined) opened[p.id] = true;
     setOpen({ ...open(), ...opened });
     try { localStorage.setItem(OPEN_KEY, JSON.stringify({ ...loadOpen(), ...opened })); } catch { /* storage unavailable */ }
+  }
+  // Opens the folders down to `id` and moves focus to its row.
+  function reveal(id: string) {
+    expand(id);
     requestAnimationFrame(() => {
       const row = treeEl?.querySelector<HTMLElement>(`.tree-row.folder[data-page-id="${CSS.escape(id)}"]`);
       row?.scrollIntoView?.({ block: "nearest" });
       row?.focus({ preventScroll: true });
     });
   }
-  props.register?.({ create: (kind) => create(kind, null), reveal });
+
+  // The row last focused in this tree, kept while focus is on the note
+  // actions above it, a menu they open or the command palette, so New note
+  // and New folder there know where the member is.
+  let placeRow: string | null = null;
+  const trackFocus = (e: FocusEvent) => {
+    const el = e.target instanceof Element ? e.target : null;
+    if (el && treeEl?.contains(el)) placeRow = el.closest("[data-page-id]")?.getAttribute("data-page-id") ?? null;
+    else if (!el?.closest(".note-actions, .tree-head, [role=menu], [role=dialog], .head-search")) placeRow = null;
+  };
+  document.addEventListener("focusin", trackFocus);
+  onCleanup(() => document.removeEventListener("focusin", trackFocus));
+  // The folder a new note or folder goes in: the focused folder or section,
+  // or the folder of the focused note; undefined when no row was focused.
+  function current(): string | null | undefined {
+    const page = placeRow ? props.store.pages.get(placeRow) : undefined;
+    if (!page) return undefined;
+    return isNoteOrCanvas(page) ? page.parent_id ?? null : page.id;
+  }
+  props.register?.({ create: (kind, parentId = null) => create(kind, parentId ? props.store.pages.get(parentId) ?? null : null), reveal, expand, current });
 
   function newPage(parent: Page) {
     toggle(parent, true);

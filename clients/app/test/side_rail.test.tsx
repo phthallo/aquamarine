@@ -9,6 +9,7 @@ import { screen } from "./screen_media";
 import { preload } from "./preload";
 import { createSource } from "../src/editor/source";
 import { saveEink } from "../src/eink";
+import { EditorView } from "@codemirror/view";
 
 beforeAll(() => preload("screens/today", "screens/pages"));
 
@@ -97,6 +98,66 @@ describe("the desktop sidebar", () => {
     location.hash = "#/today";
     await vi.waitFor(() => expect(path()).toEqual(["Personal"]));
     dispose();
+  });
+
+  describe("New note and New folder in the Notes panel", () => {
+    const pages = [
+      { id: "f1", title: "Work", kind: "folder", parent_id: null },
+      { id: "n1", title: "Plan", kind: "page", parent_id: "f1", body: "" },
+      { id: "n0", title: "Loose", kind: "page", parent_id: null, body: "" }
+    ];
+    async function open(hash: string, focus: string | null) {
+      screen(1440, 900, "fine");
+      localStorage.removeItem("aquamarine.page-tree.open");
+      // The fake server adds new pages to the array it was given.
+      const server = fakeServer({ pages: pages.map((p) => ({ ...p })) });
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      location.hash = hash;
+      const root = document.createElement("div");
+      document.body.append(root);
+      const dispose = render(() => <Shell store={store} />, root);
+      const actions = await vi.waitFor(() => root.querySelector<HTMLElement>(".side-panel .note-actions") ?? Promise.reject(new Error("no note actions")));
+      if (focus) (await vi.waitFor(() => root.querySelector<HTMLElement>(`.side-panel .tree-row[data-page-id="${focus}"]`) ?? Promise.reject(new Error("no row")))).focus();
+      const press = (label: string) => {
+        const button = [...actions.querySelectorAll<HTMLElement>("button")].find((b) => (b.getAttribute("aria-label") || b.textContent) === label)!;
+        button.focus();
+        button.click();
+      };
+      return { root, store, dispose, press };
+    }
+    // The note open, the row focused in the tree, and where the new item goes.
+    const CASES: [string, string, string | null, string | null][] = [
+      ["a note in a folder open", "#/page/n1", null, "f1"],
+      ["a folder focused in the tree, with a top-level note open", "#/page/n0", "f1", "f1"],
+      ["nothing open or focused", "#/today", null, null]
+    ];
+
+    it.each(CASES)("puts a new note in its place with %s", async (_name, hash, focus, parent) => {
+      const { root, store, dispose, press } = await open(hash, focus);
+      press("New note");
+      await vi.waitFor(() => expect(location.hash).toBe("#/page/new"));
+      const mode = await vi.waitFor(() => root.querySelector<HTMLButtonElement>(".main .mode button[aria-label=Source]") ?? Promise.reject(new Error("no mode buttons")));
+      mode.click();
+      const editor = await vi.waitFor(() => root.querySelector(".main .source-host .cm-editor") ?? Promise.reject(new Error("no editor")), { timeout: 10000 });
+      const view = EditorView.findFromDOM(editor as HTMLElement)!;
+      view.dispatch({ changes: { from: 0, insert: "Fresh note" } });
+      const made = await vi.waitFor(() => store.pageList.find((p) => p.body === "Fresh note") ?? Promise.reject(new Error("not saved")), { timeout: 3000 });
+      expect(made.parent_id ?? null).toBe(parent);
+      if (parent) expect(root.querySelector(`.side-panel .tree-row.folder[data-page-id="${parent}"]`)!.getAttribute("aria-expanded")).toBe("true");
+      dispose();
+    });
+
+    it.each(CASES)("puts a new folder in its place with %s, open and named for typing", async (_name, hash, focus, parent) => {
+      const { root, store, dispose, press } = await open(hash, focus);
+      press("New folder");
+      const made = await vi.waitFor(() => [...store.pages.values()].find((p) => p.kind === "folder" && p.id !== "f1") ?? Promise.reject(new Error("no folder")));
+      expect(made.parent_id ?? null).toBe(parent);
+      const field = await vi.waitFor(() => root.querySelector<HTMLInputElement>(".side-panel .tree input") ?? Promise.reject(new Error("no name field")));
+      await vi.waitFor(() => expect(document.activeElement).toBe(field));
+      if (parent) expect(root.querySelector(`.side-panel .tree-row.folder[data-page-id="${parent}"]`)!.getAttribute("aria-expanded")).toBe("true");
+      dispose();
+    });
   });
 
   it("opens today's note from the New note menu by keyboard", async () => {

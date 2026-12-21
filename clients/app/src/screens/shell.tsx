@@ -891,6 +891,22 @@ export function Shell(props: { store: Store }) {
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   let tree: TreeHandle | undefined;
+  // Where a new note or folder from the sidebar or the palette goes: the
+  // folder focused in the tree (a focused note's folder), else the folder of
+  // the note open in the active pane, else the top level. Notes never hold
+  // new items.
+  const currentFolder = (): string | null => {
+    const focused = tree?.current();
+    if (focused !== undefined) return focused;
+    const open = activePage();
+    return (open && open !== "new" && s.pages.get(s.serverId(open))?.parent_id) || null;
+  };
+  const newNoteHere = () => {
+    const parent = currentFolder();
+    if (parent) tree?.expand(parent);
+    nav.newPage(undefined, parent ?? undefined);
+  };
+  const newFolderHere = () => tree?.create("folder", currentFolder());
   // A folder to show once the Notes panel, closed when it was asked for, has its tree again.
   let revealing: string | undefined;
   const registerTree = (handle: TreeHandle) => {
@@ -984,11 +1000,11 @@ export function Shell(props: { store: Store }) {
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], suggested: 2, run: () => nav.newTask() },
-      { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: () => nav.newPage() },
+      { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: newNoteHere },
       { label: "New canvas", kind: "Do", glyph: LayoutDashboard, aliases: ["whiteboard", "board"], run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
       { label: "New note from template", kind: "Do", glyph: LayoutTemplate, aliases: ["template"], run: () => newFromTemplate(s, nav) },
       { label: "New project", kind: "Do", glyph: Folder, run: () => import("./projects").then((m) => m.projectEditor(s)).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
-      { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
+      { label: "New folder", kind: "Do", glyph: FolderPlus, run: newFolderHere },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
       { label: "Weekly note", kind: "Do", glyph: CalendarRange, aliases: ["this week's note", "week note"], run: () => attempt(async () => {
@@ -1085,13 +1101,13 @@ export function Shell(props: { store: Store }) {
   const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} alsoShown={eink() && !narrow() ? ["pages"] : undefined} />;
   // The desktop panel labels New note; the drawer's Notes heading keeps icons.
   const noteActions = (o: { labelled?: boolean } = {}) => <>
-    <SplitIconButton label="New note" menuLabel="More new items" labelled={!!o.labelled} onClick={() => nav.newPage()} items={[
-      { label: "Note", icon: Plus, run: () => nav.newPage() },
+    <SplitIconButton label="New note" menuLabel="More new items" labelled={!!o.labelled} onClick={newNoteHere} items={[
+      { label: "Note", icon: Plus, run: newNoteHere },
       { label: "Daily note", icon: CalendarDays, run: () => nav.daily() },
-      { label: "Canvas", icon: LayoutDashboard, run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
+      { label: "Canvas", icon: LayoutDashboard, run: () => { const parent = currentFolder(); if (parent) tree?.expand(parent); nav.page(s.createPage("Canvas", "", parent, "canvas").id); } },
       { label: "Section", icon: Rows3, run: () => tree?.create("section") },
     ]}><Plus size={o.labelled || narrow() ? 14 : 16} aria-hidden="true" /></SplitIconButton>
-    <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={narrow() ? 14 : 16} /></IconButton>
+    <IconButton label="New folder" onClick={newFolderHere}><FolderPlus size={narrow() ? 14 : 16} /></IconButton>
   </>;
   const notesTree = (o: { labelled?: boolean } = {}) => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites pointAtNewNote={!!o.labelled} register={registerTree} /></div>;
   // The phone's drawer, under the screens' labelled links.
