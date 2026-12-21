@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { EditorView } from "@codemirror/view";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { pageScreen } from "../src/screens/pages";
@@ -8,6 +9,7 @@ import type { AiSuggestionRequest } from "../src/types";
 
 // Accepting a suggestion changes only the matched words: the line keeps its
 // kind and the marks around the words, and Undo puts the note back exactly.
+// The open note is never offered as a link target.
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
 
 beforeAll(() => {
@@ -71,6 +73,28 @@ describe("accepting a link suggestion in the rich editor", () => {
     const undo = await vi.waitFor(() => t.screen.el.querySelector<HTMLButtonElement>(".suggest-line-action") ?? Promise.reject(new Error("no Undo")));
     undo.click();
     await vi.waitFor(() => expect(t.body()).toBe(start));
+    t.screen.dispose!();
+  });
+});
+
+describe("the open note as a link target", () => {
+  it("is never underlined by its own title", async () => {
+    const t = await edit("Health", "## Health and Hobbies\n\nHealth walks", "Edit");
+    await vi.waitFor(() => expect(t.marks()).toEqual(["Hobbies"]), { timeout: 5000 });
+    t.screen.dispose!();
+  });
+
+  it("is never offered when the AI names it, while another note still is", async () => {
+    const t = await edit("Health", "", "Source", [["my routine", "Health"], ["long swims", "Swimming"]]);
+    const view = EditorView.findFromDOM(t.screen.el.querySelector<HTMLElement>(".source-host .cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, insert: "Notes on my routine and long swims.\n" } });
+    await vi.waitFor(() => expect(t.marks(".source-host .suggest-ai")).toEqual(["my routine", "long swims"]), { timeout: 5000 });
+    const mark = (words: string) => [...t.screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((m) => m.textContent === words)!;
+    mark("long swims").click();
+    expect(t.buttons()).toContain("Create note");
+    mark("my routine").click();
+    expect(t.buttons()).not.toContain("Link to Health");
+    expect(t.buttons()).not.toContain("Create note");
     t.screen.dispose!();
   });
 });

@@ -312,7 +312,9 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     }));
     if (current === request) setRecords(lists.flat());
   }));
-  const known = createMemo<Known>(() => ({ notes: notes(), records: records(), tags: tags() }));
+  // The open note is never a link target in itself, whatever its title.
+  const others = createMemo(() => notes().filter((n) => n.id !== page.pageId()), [], { equals: sameNames });
+  const known = createMemo<Known>(() => ({ notes: others(), records: records(), tags: tags() }));
   const context = createMemo(() => {
     const note = page.note?.();
     return note ? noteContext({ ...note, people: records().filter((r) => r.person).map((r) => r.name), today: isoDate(new Date()) }) : { kind: null, score: 1, lines: new Map<string, number>() };
@@ -321,7 +323,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   syncSuggestionCounts(store);
   const noteRef = (title: string) => {
     const lower = title.trim().toLowerCase();
-    const found = notes().find((n) => n.title.toLowerCase() === lower || n.aliases.some((a) => a.toLowerCase() === lower));
+    const found = others().find((n) => n.title.toLowerCase() === lower || n.aliases.some((a) => a.toLowerCase() === lower));
     return found ? { id: found.id, title: found.title } : null;
   };
   let lastAccept: Accept | null = null;
@@ -659,9 +661,13 @@ function labelParts(label: string): PlanPart[] {
   return parts;
 }
 
+// Whether `title` is the open note's own title or alias.
+const ownTitle = (src: SuggestSource, title: string) => src.self().some((s) => s.toLowerCase() === title.trim().toLowerCase());
+
 // Fields an Auto record needs; without one it is only suggested.
 function complete(s: AiSuggestion, src: SuggestSource) {
   const f = s.fields;
+  if (s.kind === "note" && ownTitle(src, f.title ?? "")) return false;
   if (s.kind === "event") return !!f.title && !!f.starts_at;
   // Never a new person while someone in People may be them.
   if (s.kind === "person") return !!f.name && !!src.person && !peopleNamed(src.known().records, f.name).length && !src.known().records.some((r) => entryId(r) === s.same_as?.id);
@@ -1912,8 +1918,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       } else {
         const title = f.title;
         const note = src.note(title);
-        if (note) actions.push({ label: `Link to ${noteTitle(note)}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
-        else if (!entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
+        // The open note's own name is neither linked nor made again.
+        const own = ownTitle(src, title);
+        if (note && !own) actions.push({ label: `Link to ${noteTitle(note)}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
+        else if (!note && !own && !entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }
     actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(aiQuote(item)); src.count(sug.kind, "dismissed", { key: aiQuote(item), text: item.text }); edit.refresh(); }) });
