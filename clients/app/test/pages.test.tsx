@@ -102,6 +102,54 @@ describe("tasks under a note", () => {
   });
 });
 
+describe("the note header in a compact pane", () => {
+  it("keeps the edit time and ⋯ on one row and moves the mode switch, Writing mode, Publish and Star into ⋯", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Pack bags\n", updated_at: "2026-11-01T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const pane = document.createElement("div");
+    pane.dataset.tile = "compact";
+    document.body.append(pane);
+    const screen = pageScreen(store, nav, "p1");
+    pane.append(screen.el);
+    document.dispatchEvent(new CustomEvent("tilechange"));
+    const toolbar = await vi.waitFor(() => q<HTMLElement>(screen.el, ".toolbar.folded") ?? Promise.reject(new Error("not folded")));
+    const labels = [...toolbar.querySelectorAll<HTMLElement>("button")].map((b) => b.getAttribute("aria-label"));
+    expect(toolbar.querySelector(".mode")).toBeNull();
+    expect(labels).toContain("Note options");
+    for (const moved of ["Writing mode", "Star", "Unstar"]) expect(labels).not.toContain(moved);
+    const menu = await openNoteMenu(screen.el);
+    expect([...menu.querySelectorAll("[role=menuitemradio]")].map((m) => m.textContent)).toEqual(["Read", "Edit", "Source"]);
+    const items = [...menu.querySelectorAll("[role=menuitem]")].map((m) => m.textContent);
+    expect(items).toEqual(expect.arrayContaining(["Star", "Publish", "Writing mode"]));
+    const star = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Star")!;
+    star.focus();
+    star.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    star.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(store.pages.get("p1")?.favorite).toBe(true));
+    screen.dispose!();
+    pane.remove();
+  });
+
+  it("keeps the mode switch and Star on an archived note, which has no ⋯ menu", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Pack bags\n", archived_at: "2026-11-02T10:00:00Z", updated_at: "2026-11-01T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const pane = document.createElement("div");
+    pane.dataset.tile = "compact";
+    document.body.append(pane);
+    const screen = pageScreen(store, nav, "p1");
+    pane.append(screen.el);
+    document.dispatchEvent(new CustomEvent("tilechange"));
+    const toolbar = await vi.waitFor(() => q<HTMLElement>(screen.el, ".toolbar .page-actions")?.closest<HTMLElement>(".toolbar") ?? Promise.reject(new Error("no actions")));
+    expect(toolbar.classList.contains("folded")).toBe(false);
+    expect(toolbar.querySelector(".mode")).not.toBeNull();
+    expect([...toolbar.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Star", "Restore"]));
+    screen.dispose!();
+    pane.remove();
+  });
+});
+
 describe("links at the end of a note", () => {
   it("lists the notes and records the note mentions, and shows no section for a note without links", async () => {
     const pages = [

@@ -23,7 +23,7 @@ import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
 import { RoutineIcon } from "./routine_icon";
 import { Segmented } from "~/ui/segmented";
-import { NARROW, useMedia } from "~/ui/responsive";
+import { NARROW, useMedia, useTileSize } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, notice, undoNote } from "../notify";
 import { parseCanvas, type FileNode } from "../canvas/model";
@@ -842,6 +842,11 @@ function PageEditor(props: PageViewProps) {
   // On a phone the top bar's More holds the mode switch and the note's
   // options, so the note row has neither.
   const phone = useMedia(NARROW);
+  // In a compact pane the mode switch, Writing mode, Publish and Star move
+  // into the note's ⋯ menu, so the header stays one row over the title.
+  const [headEl, setHeadEl] = createSignal<HTMLDivElement>();
+  const tile = useTileSize(headEl);
+  const folded = () => !phone() && tile() === "compact" && hasOptions();
   // A canvas on a phone can be read and its text cards edited as a list.
   const [canvasList, setCanvasList] = createSignal(false);
   const [optionsAt, setOptionsAt] = createSignal<DOMRect | null>(null);
@@ -933,12 +938,12 @@ function PageEditor(props: PageViewProps) {
           {(p) => (
             <span class="page-actions">
               <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
-              <IconButton size="sm" label={p().favorite ? "Unstar" : "Star"} pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></IconButton>
+              <Show when={!folded()}><IconButton size="sm" label="Star" pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></IconButton></Show>
               <Show when={p().archived_at}>
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() ? toggleWriting : undefined} onPublish={eink() ? () => openPublish?.() : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() || folded() ? toggleWriting : undefined} onPublish={eink() || folded() ? () => openPublish?.() : undefined} folded={folded() ? { mode: mode(), onMode: switchTo, starred: !!p().favorite, onStar: () => attempt(() => props.store.favoritePage(p().id)) } : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>
@@ -1039,12 +1044,12 @@ function PageEditor(props: PageViewProps) {
       <Show when={writing()}>
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
-      <div class="note-head" ref={(el) => queueMicrotask(() => setNoteRoot(el.parentElement ?? undefined))}>
-      <div class="toolbar">
+      <div class="note-head" ref={(el) => { setHeadEl(el); queueMicrotask(() => setNoteRoot(el.parentElement ?? undefined)); }}>
+      <div class="toolbar" classList={{ folded: folded() }}>
         <span class="toolbar-start">
           <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
           <Show when={repeats() && canMerge() && !merging()}>
-            <Button variant="link" size="sm" class="merge-link" onClick={previewMerge}>{phone() ? "Merge repeats" : "Merge repeated sections"}</Button>
+            <Button variant="link" size="sm" class="merge-link" onClick={previewMerge}>{phone() || folded() ? "Merge repeats" : "Merge repeated sections"}</Button>
           </Show>
           <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         </span>
@@ -1062,8 +1067,8 @@ function PageEditor(props: PageViewProps) {
         <Show when={inkTarget()}>
           <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={14} /></IconButton>
         </Show>
-        <Show when={!phone()}>{modeSwitch(eink())}</Show>
-        <Show when={!eink()}>
+        <Show when={!phone() && !folded()}>{modeSwitch(eink())}</Show>
+        <Show when={!eink() && !folded()}>
           <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
         </Show>
         {pageActions()}
@@ -1140,7 +1145,8 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu. On a phone it has no button of its own: More opens it,
 // under `anchor`.
-function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void) | undefined; onPublish?: (() => void) | undefined; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+// `folded`: the header's mode switch and Star, for a pane too narrow to show them.
+function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void) | undefined; onPublish?: (() => void) | undefined; folded?: { mode: Mode; onMode: (mode: Mode) => void; starred: boolean; onStar: () => void } | undefined; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
   const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
@@ -1185,10 +1191,21 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
     >
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options" hidden={props.hideTrigger}><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent class="min-w-56">
+        <Show when={props.folded}>{(f) => (
+          <>
+            <DropdownMenuRadioGroup value={f().mode} onChange={(v: string) => f().onMode(v as Mode)}>
+              <DropdownMenuRadioItem value="read" closeOnSelect><BookOpen size={14} />Read</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="edit" closeOnSelect><Pencil size={14} />Edit</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="source" closeOnSelect><FileCode size={14} />Source</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}</Show>
         <Show when={props.store.aiEnabled}>
           <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, noteTitle({ title: props.title }))}><MessageSquare size={14} />Ask about this</DropdownMenuItem>
           <DropdownMenuSeparator />
         </Show>
+        <Show when={props.folded}>{(f) => <DropdownMenuItem onSelect={f().onStar}><Star size={14} fill={f().starred ? "currentColor" : "none"} />{f().starred ? "Unstar" : "Star"}</DropdownMenuItem>}</Show>
         <DropdownMenuItem onSelect={props.onGraph}><Network size={14} />Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}><History size={14} />History</DropdownMenuItem>
         <Show when={props.onPublish}>{(run) => <DropdownMenuItem onSelect={run()}><Globe size={14} />Publish</DropdownMenuItem>}</Show>

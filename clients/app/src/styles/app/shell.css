@@ -146,12 +146,19 @@
 @keyframes ext-loading-late { from { visibility: hidden; } }
 :is([data-tile="compact"], [data-tile="medium"]) .doc { padding: 32px 20px 0; }
 :is([data-tile="compact"], [data-tile="medium"]) .doc .toolbar { flex-wrap: wrap; }
-/* Too narrow for one row: the edit time and the note's actions, then the
-   mode switch on a row of its own, instead of a wrap wherever it falls. */
 [data-tile="compact"] .doc .toolbar .add-property-label { display: none; }
 [data-tile="compact"] .doc .toolbar .page-actions { order: 1; padding-left: 0; margin-left: 0; border-left: 0; }
-[data-tile="compact"] .doc .toolbar:has(.mode)::after { content: ""; order: 2; flex-basis: 100%; }
+/* A note with no ⋯ menu (archived) keeps its mode switch: the edit time and
+   actions, then the switch on a row of its own. */
+[data-tile="compact"] .doc .toolbar:not(.folded):has(.mode)::after { content: ""; order: 2; flex-basis: 100%; }
 [data-tile="compact"] .doc .toolbar :is(.mode, .writing-toggle) { order: 3; }
+/* .folded (pages.tsx, a compact pane off phones): the mode switch, Writing
+   mode, Publish and Star are in the ⋯ menu, so the edit time and the rest
+   keep one row. Publish stays as the popover's 1px anchor, as on e-ink. */
+.doc .toolbar.folded { flex-wrap: nowrap; }
+.doc .toolbar.folded .toolbar-start { flex: 1 1 auto; overflow: hidden; }
+.doc .toolbar.folded :is(.add-property, .page-actions) { flex: none; }
+.doc .toolbar.folded .page-actions .publish-trigger { width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; overflow: hidden; visibility: hidden; }
 /* The tab strip sits on the module; space, not a rule, parts it from the screen. */
 .workspace .tabs { display: flex; align-items: center; gap: 2px; height: var(--bar); box-sizing: border-box; padding: 0 6px; background: var(--bg); min-width: 0; position: relative; }
 .workspace .tabs .tab-list { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }

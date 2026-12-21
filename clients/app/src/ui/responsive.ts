@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 
 // How much room a tile (a pane of the workspace layout or a dashboard card)
 // gives its content. These constants are the only breakpoints the app uses
@@ -130,10 +130,11 @@ export function atLeast(size: TileSize, limit: TileSize) {
 // than CSS (a different layout, which actions go in a menu). The element
 // can be built before it is attached or moved between tiles, so its tile is
 // looked up again on every size change of any tile and of the element
-// itself. Outside any tile it is "full".
+// itself. Outside any tile it is "full". `el` may be a signal, for an
+// element drawn after its owner mounts.
 export function useTileSize(el: () => Element | undefined): Accessor<TileSize> {
   const [size, setSize] = createSignal<TileSize>("full");
-  onMount(() => {
+  createEffect(() => {
     const node = el();
     if (!node) return;
     const read = () => setSize(parse(node.closest<HTMLElement>("[data-tile]")?.dataset.tile));
