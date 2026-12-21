@@ -76,7 +76,7 @@ textarea, input:not([type="checkbox"]), select {
   background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 textarea { resize: vertical; }
-:is(textarea, input:not([type="checkbox"]), select):focus-visible { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+:is(textarea, input:not([type="checkbox"]), select):focus-visible { outline: none; border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
 .capture-actions { display: flex; justify-content: space-between; gap: 8px; }
 .capture-page { display: flex; gap: 8px; }
 

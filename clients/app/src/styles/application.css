@@ -539,8 +539,8 @@ details[open] > summary::before { content: "▾ "; }
    so a component that clears a border never fights the defaults or a
    theme's theme-fields rules. A field has no frame: an ink wash with a
    bottom hairline, which gives its edge the 3:1 the wash can't. A focused
-   field shows an accent ring instead of the outline other focused controls
-   get; focus sets only border-color, so a borderless field shows nothing. */
+   field turns that hairline into a 2px accent line instead of the outline
+   other focused controls get. */
 @layer fields {
   :is(input, select, textarea) { color: inherit; }
   .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
@@ -551,11 +551,11 @@ details[open] > summary::before { content: "▾ "; }
   }
   input:user-invalid { border-bottom-color: var(--danger); }
 }
-/* Focus touches only the border (and a ring the border's colour), so a
-   borderless field shows nothing. */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); }
+/* Focus touches only the bottom border (and a second pixel under it), so a
+   borderless field shows nothing from the border. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-bottom-color: var(--accent); }
 @layer fields {
-  :is(.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea):focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+  :is(.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea):focus-visible { box-shadow: inset 0 -1px 0 var(--accent); }
 }
 textarea { min-height: 96px; padding-block: 6px; resize: vertical; line-height: 1.5; }
 /* One chevron for native selects, .tz-trigger and the extension toolkit's

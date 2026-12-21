@@ -199,7 +199,7 @@
 .task-editor .save-as { padding-left: 8px; }
 .task-editor :is(.notes, .subtasks-field) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .task-editor .notes textarea { min-height: 52px; padding: 6px 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--text-md); line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
-.task-editor .notes textarea:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.task-editor .notes textarea:focus { outline: none; box-shadow: inset 0 -2px 0 var(--accent); }
 .task-editor .subtasks-field { padding: 0 8px; }
 .task-editor .subtasks { list-style: none; margin: 0; padding: 0; }
 .task-editor .subtasks li { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: var(--text-base); }

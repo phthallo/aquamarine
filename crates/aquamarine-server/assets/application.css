@@ -253,7 +253,7 @@ input[type="text"], input[type="email"], input[type="password"], input[type="num
   background-color: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 /* Focus touches only the border and a ring in its colour, as in the app. */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
 textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
 input:user-invalid { border-bottom-color: var(--danger); }
 select { appearance: auto; }
