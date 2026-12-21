@@ -232,9 +232,12 @@ export default defineConfig({
         // above, it lands in a chunk loaded at startup. Vite's import()
         // helper needs its own chunk, or it joins haptics.ts in "touch". The
         // pen modules that the ink screens share are kept out the same way;
-        // solid-js gets its own chunk so it isn't pulled into "pen".
+        // solid-js gets its own chunk so it isn't pulled into "pen", and
+        // solid-js/store, which only lazy screens use, one apart from it so
+        // the merge above doesn't put it in a chunk loaded at startup.
         manualChunks: (id) => (/\/src\/ui\/(press|haptics)\.ts$/.test(id) ? "touch" : id.includes("vite/preload-helper") ? "preload"
-          : /\/src\/canvas\/(pen_crosshair\.tsx|pen_log\.ts|firmware_ink\.ts)$|\/src\/ink\/pen_input\.ts$/.test(id) ? "pen" : /\/node_modules\/.*\/solid-js\/(web\/)?dist\//.test(id) ? "solid" : undefined)
+          : /\/src\/canvas\/(pen_crosshair\.tsx|pen_log\.ts|firmware_ink\.ts)$|\/src\/ink\/pen_input\.ts$/.test(id) ? "pen"
+          : /\/node_modules\/.*\/solid-js\/store\/dist\//.test(id) ? "solid-store" : /\/node_modules\/.*\/solid-js\/(web\/)?dist\//.test(id) ? "solid" : undefined)
       }
     }
   },
