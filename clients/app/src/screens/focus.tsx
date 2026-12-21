@@ -272,7 +272,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
 
   return (
     <>
-      <header><h1>Focus</h1></header>
+      <header><h1 class="repeats-bar">Focus</h1></header>
       <div class="focus-screen" ref={root}>
         <Show
           when={session()}

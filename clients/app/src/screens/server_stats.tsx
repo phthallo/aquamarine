@@ -99,7 +99,7 @@ function ServerStats(props: { store: Store }) {
   const signups = useSignups(props.store);
   return (
     <>
-      <header><h1>Server stats</h1></header>
+      <header><h1 class="repeats-bar">Server stats</h1></header>
       <Show when={!notOperator()} fallback={<p class="muted">Server stats are only for the people who run this server.</p>}>
         <div class="settings server-stats">
           <AccessRequests signups={signups} />

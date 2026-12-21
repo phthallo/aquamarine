@@ -22,7 +22,9 @@
 // looks, and that a note beside a note widget, at 740 and 480 px, scrolls
 // no pane sideways. In a 1920 px window of its own, it installs every
 // community/ extension that adds a tab and checks that every screen but a
-// note, and each extension's tab, fills the pane as Calendar does.
+// note, and each extension's tab, fills the pane as Calendar does. Then,
+// with all of them as widgets in a pane, that none repeats the widget's
+// tab title in a heading of its own.
 // Last, the phone pass, at 390x844 with touch, where a tap opens a link at
 // once with either setting: it taps each link in the drawer (People and the
 // note included), which must close the drawer, each item of the bottom bar,
@@ -236,6 +238,65 @@ async function screenWidths(browser, url, seeded) {
       fail(`extension width: ${ext.name}: ${off.join(", ")}; ${spans}`);
       await page.screenshot({ path: join(out, `width-${ext.id}.png`) }).catch(() => {});
     } else console.log(`ok   extension width: ${ext.name} fills the pane`);
+  }
+  await context.close();
+  await seeded.api("PATCH", "/me", { preferences: { layout: null } });
+}
+
+// A screen shown as a pane widget is titled by the widget's tab, so it draws
+// no heading that repeats that title (one kept for screen readers is 1px).
+// Every screen in SCREENS and every extension tab, as widgets in one pane
+// beside the main view. Runs after screenWidths, which installs the
+// extensions for the account.
+async function widgetTitles(browser, url, seeded) {
+  const appPath = `/${seeded.account}/app`;
+  const routes = [...SCREENS, ...WITH_TABS.map((ext) => `ext/${ext.id}`)];
+  const root = { type: "split", dir: "row", sizes: [720, 720], children: [{ type: "main" }, { type: "leaf", widgets: routes.map((route) => ({ kind: "screen", route })), active: 0 }] };
+  await seeded.api("PATCH", "/me", { preferences: { layout: { tabs: [{ route: "calendar" }], active: 0, root } } });
+  // A fresh device, so the app loads the patched layout and not a cached one.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await authorize(context, url, seeded);
+  const page = await context.newPage();
+  await page.goto(`${url}${appPath}#/calendar`);
+  const tabs = page.locator(".workspace .leaf .wtab");
+  const applied = await page.waitForFunction((n) => document.querySelectorAll(".workspace .leaf .wtab").length === n, routes.length, { timeout: 30000 }).then(() => true, () => false);
+  if (!applied) {
+    fail("widget titles: the app did not open the pane of screen widgets");
+    await page.screenshot({ path: join(out, "widget-titles.png") }).catch(() => {});
+    await context.close();
+    return;
+  }
+  // A heading counts when neither it nor a box around it is clipped to 1px,
+  // as one kept for screen readers is.
+  const headings = (body) => [...body.querySelectorAll("h1")].filter((h) => {
+    for (let el = h; el && el !== body.ownerDocument.body; el = el.parentElement) { const r = el.getBoundingClientRect(); if (r.width <= 1 || r.height <= 1) return false; }
+    return true;
+  }).map((h) => h.textContent.trim());
+  const body = page.locator(".workspace .leaf .widget-body.screen");
+  for (const [i, route] of routes.entries()) {
+    // Twenty-odd widget tabs overlap in one pane's strip, so the click is sent
+    // to the tab itself.
+    await tabs.nth(i).dispatchEvent("click");
+    // The widget before stays a moment while this one replaces it.
+    await page.waitForTimeout(500);
+    const drawn = await page.waitForFunction(() => document.querySelector(".workspace .leaf .widget-body.screen > :not(:empty)"), null, { timeout: 30000 }).then(() => true, () => false);
+    let frame = null;
+    for (let tries = 0; drawn && route.startsWith("ext/") && !frame && tries < 60; tries++) {
+      const candidate = await (await body.locator("iframe").elementHandle({ timeout: 1000 }).catch(() => null))?.contentFrame();
+      if (candidate && await candidate.$(".ext-html > *").catch(() => null)) frame = candidate;
+      else await page.waitForTimeout(500);
+    }
+    if (!drawn || (route.startsWith("ext/") && !frame)) {
+      fail(`widget titles: #/${route} drew nothing as a widget`);
+      await page.screenshot({ path: join(out, `widget-title-${route.replace(/\W/g, "-")}.png`) }).catch(() => {});
+      continue;
+    }
+    const title = (await tabs.nth(i).textContent()).trim();
+    const shown = [...await body.evaluate(headings), ...(frame ? await frame.locator("body").evaluate(headings) : [])];
+    if (shown.includes(title)) {
+      fail(`widget titles: #/${route} as a widget shows its heading "${title}" under the widget's tab of the same name`);
+      await page.screenshot({ path: join(out, `widget-title-${route.replace(/\W/g, "-")}.png`) }).catch(() => {});
+    } else console.log(`ok   widget titles: #/${route} as a widget is titled once`);
   }
   await context.close();
   await seeded.api("PATCH", "/me", { preferences: { layout: null } });
@@ -633,6 +694,7 @@ try {
   await tabStrip(context, started.url, seeded);
   await narrowPanes(context, started.url, seeded);
   await screenWidths(browser, started.url, seeded);
+  await widgetTitles(browser, started.url, seeded);
   const state = await context.storageState({ indexedDB: true });
   for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");

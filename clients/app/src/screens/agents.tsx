@@ -92,7 +92,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
   return (
     <>
       <header class="agents-head">
-        <h1>Agents</h1>
+        <h1 class="repeats-bar">Agents</h1>
         <label class="agents-budget">
           Interruptions a day
           <input type="number" min="0" max={BUDGET_MAX} step="1" value={budget()} onChange={(e) => setBudget(e.currentTarget)} />

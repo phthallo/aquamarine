@@ -894,7 +894,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   return (
     <div class="workflows" ref={group}>
       <header class="workflows-head">
-        <h1>Workflows</h1>
+        <h1 class="repeats-bar">Workflows</h1>
         <div class="workflows-pause">
           <label for="pref-background_paused">Pause all</label>
           <Pref store={props.store} name="background_paused" label="Pause all background work" />

@@ -73,7 +73,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   return (
     <>
       <header>
-        <h1><span data-tag-menu={props.name}>#{props.name}</span></h1>
+        <h1 class="repeats-bar"><span data-tag-menu={props.name}>#{props.name}</span></h1>
       </header>
       <Show when={found()} fallback={
         <Show when={!tag.loading}>

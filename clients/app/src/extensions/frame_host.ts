@@ -51,10 +51,11 @@ const FRAME_CSS: Record<FrameKind, string> = {
 // the frame's stylesheet, which cannot see the app's elements.
 // `phone` mirrors the root's data-phone, read from the query itself so that
 // it never depends on whether the shell has updated the attribute yet.
+// `screen`: the frame is in a screen widget, whose tab names the view.
 const phoneQuery = typeof window.matchMedia === "function" ? window.matchMedia(NARROW) : null;
 function tileOf(el: HTMLElement) {
   const tile = el.closest<HTMLElement>("[data-tile]");
-  return { t: "tile", tile: tile?.dataset.tile ?? "full", short: tile?.dataset.tileShort != null, wide: tile?.dataset.tileWide != null, phone: !!phoneQuery?.matches };
+  return { t: "tile", tile: tile?.dataset.tile ?? "full", short: tile?.dataset.tileShort != null, wide: tile?.dataset.tileWide != null, phone: !!phoneQuery?.matches, screen: !!el.closest(".widget-body.screen") };
 }
 
 const SCRIPT = [

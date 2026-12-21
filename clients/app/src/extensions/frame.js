@@ -1198,6 +1198,7 @@ export function runFrame(root, port, keys, own) {
       if (m.short) data.tileShort = ""; else delete data.tileShort;
       if (m.wide) data.tileWide = ""; else delete data.tileWide;
       data.phone = m.phone === true ? "on" : "off";
+      if (m.screen === true) data.inScreen = ""; else delete data.inScreen;
     }
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();

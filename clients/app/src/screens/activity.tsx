@@ -76,7 +76,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
   return (
     <>
       <header class="activity-head">
-        <Show when={props.record} fallback={<h1>Activity</h1>}>
+        <Show when={props.record} fallback={<h1 class="repeats-bar">Activity</h1>}>
           <h1>History<Show when={recordName()}>{(name) => <span class="activity-of">{name()}</span>}</Show></h1>
           <Button variant="link" size="sm" onClick={() => props.nav.go("activity")}>All activity</Button>
         </Show>
