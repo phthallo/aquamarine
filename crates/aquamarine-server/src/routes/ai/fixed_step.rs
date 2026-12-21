@@ -321,15 +321,22 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
         }
     }
     let mut tools: Vec<Tool> = own.into_iter().filter(|tool| tool.write).collect();
-    tools.extend(super::rule_passes::tools());
+    tools.extend(passes());
+    tools.extend(remote);
+    Ok(tools)
+}
+
+/// The rule passes a fixed step may run. A pass records each change it
+/// makes with one of the workspace's own tools.
+pub(super) fn passes() -> Vec<Tool> {
+    let mut tools = super::rule_passes::tools();
     tools.extend(super::workspace::task_agents::tools());
     tools.extend(super::workspace::resurfacing::tools());
     tools.extend(super::workspace::people_pages::tools());
     tools.extend(super::workspace::study_agents::tools());
     tools.extend(super::workspace::studio_agents::tools());
     tools.extend(super::workspace::dev_agents::tools());
-    tools.extend(remote);
-    Ok(tools)
+    tools
 }
 
 /// `GET /workflows/tools`: the tools the member may choose for a fixed step

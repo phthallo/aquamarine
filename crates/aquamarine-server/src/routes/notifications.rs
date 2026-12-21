@@ -58,6 +58,7 @@ pub(crate) const EXTENSION_UPDATED: &str = "extension_updated";
 pub(crate) const WORKFLOW_NOTICE: &str = "workflow_notice";
 
 const KINDS: &[&str] = &[
+    super::ai::auto_offer::NOTICE,
     MEMBER_JOINED,
     EVENT_REMINDER,
     DIGEST,

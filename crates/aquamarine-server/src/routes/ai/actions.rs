@@ -864,6 +864,7 @@ async fn decide_in<C: Controller>(
             let applied = executor::apply(conn, action, &ws, sealed?, &by).await;
             if applied.is_ok() {
                 carry_siblings(conn, action, ctx.account.id, before).await?;
+                super::auto_offer::after_accept(conn, action.ai_run_id).await?;
             }
             applied
         }
@@ -872,7 +873,13 @@ async fn decide_in<C: Controller>(
                 "Undo {} first: it uses what this change made.",
                 named_in(&summary)
             ))),
-            None => executor::undo(conn, action, &ws).await,
+            None => {
+                let undone = executor::undo(conn, action, &ws).await;
+                if undone.is_ok() {
+                    super::auto_offer::after_undo(conn, action.ai_run_id).await?;
+                }
+                undone
+            }
         },
         Step::Reject => reject_action(conn, action, ctx.account.id)
             .await

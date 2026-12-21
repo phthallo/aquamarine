@@ -6807,7 +6807,7 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
                 .execute(&mut *conn)
                 .await?;
             let title = match row.try_get::<i64, _>("waiting")? {
-                0 => return Ok(()),
+                0 => return super::ai::auto_offer::first_auto_run(conn, run).await,
                 1 => format!("{name} has 1 change to review"),
                 waiting => format!("{name} has {waiting} changes to review"),
             };

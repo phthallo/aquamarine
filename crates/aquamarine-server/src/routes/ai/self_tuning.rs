@@ -83,7 +83,8 @@ pub(super) async fn after_dismissal(
     let Some(run) = run else { return Ok(()) };
     let workflow: Option<Uuid> = sqlx::query_scalar(&format!(
         "SELECT w.id FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
-         WHERE r.id = $1 AND NOT r.context ?| array['replay', 'retrying'] AND {TUNABLE}"
+         WHERE r.id = $1 AND NOT r.context ?| array['replay', 'retrying', 'tier_offer'] \
+         AND {TUNABLE}"
     ))
     .bind(run)
     .fetch_optional(&mut *conn)
@@ -134,11 +135,12 @@ async fn dismissed(
         return Ok(None);
     }
     // A set counts as dismissed when the member took none of it. An answer
-    // to an ask in place says nothing about the workflow's own work.
+    // to an ask in place, or an offer of Auto, says nothing about the
+    // workflow's own work.
     let rows = sqlx::query(
         "SELECT a.ai_run_id, a.tool FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE r.workflow_id = $1 AND a.status = 'rejected' AND a.updated_at >= $2 \
-         AND NOT r.context ? 'in_place' \
+         AND NOT r.context ?| array['in_place', 'tier_offer'] \
          AND NOT EXISTS (SELECT 1 FROM ai_actions b WHERE b.ai_run_id = a.ai_run_id \
            AND b.status IN ('applied', 'undone')) \
          AND a.updated_at > COALESCE((SELECT max(t.created_at) FROM ai_actions t \
@@ -355,6 +357,7 @@ async fn sets_count(conn: &mut PgConnection, workflow: Uuid) -> Result<usize, sq
     let n: i64 = sqlx::query_scalar(
         "SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE r.workflow_id = $1 AND a.status = 'rejected' AND a.updated_at >= $2 \
+         AND NOT r.context ?| array['in_place', 'tier_offer'] \
          AND NOT EXISTS (SELECT 1 FROM ai_actions b WHERE b.ai_run_id = a.ai_run_id \
            AND b.status IN ('applied', 'undone'))",
     )

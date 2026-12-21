@@ -8,7 +8,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { attempt, notice, undoNote } from "../notify";
 import { installPack, PACKS, type AgentPack } from "../agent_packs";
-import { AGENT_LIMIT, costText, fetchAgentList, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
+import { AGENT_LIMIT, autoSinceText, costText, fetchAgentList, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { Segmented } from "~/ui/segmented";
@@ -118,7 +118,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
               <Show when={kind}><h2>{kind}</h2></Show>
               <ul class="agents-list">
                 <For each={members}>{(agent) => (
-                  <AgentRow agent={agent} prices={prefs()} busy={busy() === agent.id}
+                  <AgentRow agent={agent} prices={prefs()} busy={busy() === agent.id} since={(store(), autoSinceText(agent, props.store.timezone))}
                     onOpen={() => setOpen(agent.id)} onTier={(tier) => change(agent, tier)} />
                 )}</For>
               </ul>
@@ -165,7 +165,7 @@ function TierControl(props: { agent: Agent; busy: boolean; onTier: (tier: Tier) 
   );
 }
 
-function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: boolean; onOpen: () => void; onTier: (tier: Tier) => void }) {
+function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: boolean; since: string | null; onOpen: () => void; onTier: (tier: Tier) => void }) {
   const watch = createMemo(() => [watches(props.agent), placeText(props.agent)].filter(Boolean).join(" · "));
   return (
     <li class="agents-row">
@@ -175,6 +175,7 @@ function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: 
           {props.agent.name}
         </button>
         <span class="agents-watch" title={watch()}>{watch()}</span>
+        <Show when={props.since}>{(since) => <span class="agents-watch">{since()}</span>}</Show>
         <Show when={lowKept(props.agent.week) && props.agent.tier !== "off" && props.agent.tier !== "suggest"}>
           <span class="agents-low">
             <span class="agents-warn">{props.agent.week.kept}% kept</span>

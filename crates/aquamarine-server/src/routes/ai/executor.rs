@@ -74,6 +74,12 @@ pub(super) async fn apply(
     if matches!(action.tool.as_str(), "notes_publish" | "notes_unpublish") {
         return apply_publication(conn, action, by).await;
     }
+    // As `PUT /agents/:id/tiers`, which answers only a full session.
+    if action.tool == super::auto_offer::TOOL && !by.full_session {
+        return Err(Failure::Refused(
+            "Change an agent's tier from the app, signed in.".into(),
+        ));
+    }
     refuse_twin(conn, action, ws).await?;
     Ok(apply_workspace(conn, action, ws, sealed, None).await?.0)
 }
@@ -1769,6 +1775,9 @@ async fn revert(
         Some("recreate_event") => recreate_event(conn, ws, changes, undo, &attrs).await?,
         Some(super::self_tuning::UNDO) => {
             super::self_tuning::revert(conn, ws, undo).await?;
+        }
+        Some(super::auto_offer::UNDO) => {
+            super::auto_offer::revert(conn, ws, undo).await?;
         }
         // A merge's parts, last first.
         Some(merges::MANY) => {

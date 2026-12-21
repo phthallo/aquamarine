@@ -1,6 +1,8 @@
 // The member's agents as `GET /agents` answers them (routes/agents.rs), and
 // the words the Agents screen shows for them.
 import type { Api } from "./api";
+import { fmtDayMonth, localDay, parseTime } from "./format";
+import { dayOf } from "./zone";
 
 export type Tier = "off" | "suggest" | "ask" | "auto";
 
@@ -24,6 +26,8 @@ export interface Agent {
   memory_page_id: string | null;
   // Null when its workflows disagree: some save without asking, some don't.
   tier: Tier | null;
+  // When it went to Auto; null on any other tier.
+  auto_since?: string | null | undefined;
   runs_on: ("server" | "device")[];
   workflows: { id: string; name: string; enabled: boolean }[];
   // Has instructions of its own, so "@" over a selection offers it (G38).
@@ -39,6 +43,13 @@ export interface Agent {
 export interface TierBefore {
   tier: Tier | null;
   workflows: { id: string; enabled: boolean; saves: boolean }[];
+  auto_since?: string | null;
+}
+
+// "Auto since 21 Dec", in the workspace's date format and zone.
+export function autoSinceText(agent: Agent, tz?: string) {
+  const at = agent.tier === "auto" ? parseTime(agent.auto_since) : null;
+  return at ? `Auto since ${fmtDayMonth(localDay(dayOf(at, tz)))}` : null;
 }
 
 // Below this share kept, a row offers a lower tier.

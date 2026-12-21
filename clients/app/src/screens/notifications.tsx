@@ -9,7 +9,8 @@ import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access"
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
-import { attempt, errorText, notice } from "../notify";
+import { attempt, errorText, notice, undoNote } from "../notify";
+import { restoreTier, setTier } from "../agents";
 import { fetchActivity } from "../activity";
 import { dayLabel, fmtRelative, parseTime } from "../format";
 import { dayOf } from "../zone";
@@ -146,8 +147,20 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
   };
   function act(n: Notification, a: NoticeAction) {
     if ("go" in a) { read(n); return props.nav.go(a.go); }
-    attempt(async () => { await a.run(); props.store.dismissNotice(n.id); });
+    attempt(async () => { await a.run(); props.store.dismissNotice(n.id); read(n); });
   }
+  // An agent's first run on Auto: "Back to Ask" sets its tier as the
+  // Agents screen does, with Undo.
+  const actionsOf = (n: Notification): NoticeAction[] | undefined => {
+    if (n.actions) return n.actions;
+    const id = n.kind === "agent_auto" && !n.read_at ? n.data?.agent_id : undefined;
+    if (!id) return undefined;
+    const name = n.data?.agent_name ?? "Agent";
+    return [{ label: "Back to Ask", run: async () => {
+      const { before } = await setTier(props.store.api, id, "ask");
+      undoNote(`${name} set to Ask`, () => restoreTier(props.store.api, id, before));
+    } }];
+  };
   function open(n: Notification, all: Notification[] = [n]) {
     read(...all);
     follow(props.nav, n.path);
@@ -190,11 +203,11 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     const { n, all } = item;
     const unread = all.some((x) => !x.read_at);
     return (
-      <Show when={!n.actions} fallback={
+      <Show when={!actionsOf(n)} fallback={
         <div class={cls(item, unread, " plain")}>
           {text(item, unread)}
           <span class="notif-actions">
-            <For each={n.actions}>{(a, i) => (
+            <For each={actionsOf(n)}>{(a, i) => (
               <Button size="sm" variant={i() === 0 ? "outline" : "ghost"} onClick={() => act(n, a)}>{a.label}</Button>
             )}</For>
           </span>

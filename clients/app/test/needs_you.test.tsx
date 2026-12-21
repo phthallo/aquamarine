@@ -385,6 +385,32 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(decided).toEqual(["skip x1", "reopen x1"]);
   });
 
+  it("shows the offer of Auto in its agent's group with Turn on Auto, and a dismissed one points to Settings, Agents", async () => {
+    const decided: string[] = [];
+    const closer = { id: "ag5", name: "Close-out", tier: "ask" };
+    const offer = { id: "o1", run_id: "t1", tool: "agents_set_tier", agent: closer, arguments: { agent: "ag5", tier: "auto", before: "ask" },
+      summary: "You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking?" };
+    const { el, nav } = await open([offer], { needs: [] }, (fetch) => async (url, init) => {
+      if (String(url).includes("/ai/actions/batch")) {
+        const body = JSON.parse(String(init!.body));
+        decided.push(`${body.decision} ${body.ids}`);
+      }
+      return fetch(url, init);
+    });
+    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Close-out']")!;
+    const card = () => group().querySelector<HTMLElement>("[data-need]");
+    await vi.waitFor(() => expect(card()).toBeTruthy());
+    expect(text(card())).toBe("You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking? Turn on Auto Dismiss");
+    buttonIn(card()!, "Dismiss").click();
+    await vi.waitFor(() => expect(text(group().querySelector(".needs-done"))).toBe("You can turn on Auto in Settings → Agents Undo"));
+    buttonIn(group().querySelector(".needs-done")!, "Settings → Agents").click();
+    expect(nav.go).toHaveBeenCalledWith("agents");
+    buttonIn(group().querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(card()).toBeTruthy());
+    buttonIn(card()!, "Turn on Auto").click();
+    await vi.waitFor(() => expect(decided).toEqual(["skip o1", "reopen o1", "accept o1"]));
+  });
+
   // The server strips a device run's dismissed change and can't reopen it.
   it("holds the dismiss of a device run's change until its line goes, so Undo needs no server", async () => {
     const decided: string[] = [];

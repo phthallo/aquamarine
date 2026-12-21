@@ -375,7 +375,8 @@ export interface Notification {
   // `workflow_limited`: the workflow, the client or connected account whose
   // changes started it and the kinds the run could not reach. `quiet`: over
   // the member's interruption budget, so no system notification.
-  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean } | null;
+  // `agent_auto`: the agent whose first run on Auto it tells of.
+  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean; agent_id?: string; agent_name?: string } | null;
   // Only on the ones this device makes itself; the first is the answer.
   actions?: NoticeAction[];
 }

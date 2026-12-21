@@ -137,6 +137,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [agents working together](behaviour/ai/agents.md#self-tuning).
 - **Proof:** `instructions_diff.test.tsx`; contract case `agents/self-tuning`
 
+### Offering Auto
+- **Reach:** Today, the Needs you tab: in an agent's group, "You accepted all of <agent>'s changes N times in 2 weeks. Let it save without asking?" with "Turn on Auto"; "Auto since <day>" on the Agents screen; "Back to Ask" on the notification of the agent's first run on Auto.
+- **Route:** `go today`, `go agents`
+- **Behaviour:** [standing agents](behaviour/agents/standing.md#offering-auto).
+- **Proof:** `needs_you.test.tsx`, `agents.test.tsx`, `notifications.test.tsx`; contract case `agents/auto-offer`
+
 ### People pages
 - **Reach:** Today, the Needs you tab: a row "<person> · last talked about: <topic>, <day>" with Add and ✕, from the People pages agent (agents gallery, people). Add shows on the person's page under Last talked.
 - **Route:** `go today`

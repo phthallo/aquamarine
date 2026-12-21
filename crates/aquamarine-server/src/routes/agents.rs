@@ -159,7 +159,7 @@ pub(crate) enum Tier {
 }
 
 impl Tier {
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         match text {
             "off" => Some(Self::Off),
             "suggest" => Some(Self::Suggest),
@@ -202,10 +202,14 @@ struct TierSent {
     restore: Option<Restore>,
 }
 
+/// An agent's tier and workflow switches as they were, to put back.
 #[derive(Deserialize, serde::Serialize, Default)]
-struct Restore {
+pub(crate) struct Restore {
     tier: Option<String>,
     workflows: Vec<WorkflowSwitch>,
+    /// When it went to Auto, for a tier of auto; older answers have none.
+    #[serde(default)]
+    auto_since: Option<NaiveDateTime>,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -216,6 +220,12 @@ struct WorkflowSwitch {
 }
 
 const UNKNOWN_TIER: &str = "tier must be off, suggest, ask or auto";
+
+/// What [`change_tier`] does to an agent.
+pub(crate) enum TierChange {
+    To(Tier),
+    Restore(Restore),
+}
 
 /// `PUT /agents/:id/tiers`: sets the agent's tier, and its workflows to
 /// match: off disables them; suggest, ask and auto enable them, and only
@@ -228,19 +238,43 @@ async fn set_tier(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let sent: TierSent = params.parse()?;
+    let unknown = || ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, UNKNOWN_TIER);
+    let change = match (sent.restore, sent.tier) {
+        (Some(restore), _) => TierChange::Restore(restore),
+        (None, Some(text)) => TierChange::To(Tier::parse(&text).ok_or_else(unknown)?),
+        (None, None) => return Err(unknown()),
+    };
     let mut tx = state.pool.begin().await?;
+    let (mut answer, before) =
+        change_tier(&mut tx, (ctx.account.id, ctx.user.id), id, change, None).await?;
+    answer["before"] = json!(before);
+    tx.commit().await?;
+    Ok(Json(answer))
+}
+
+/// Changes agent `id` of member `owner` in workspace `account`, as Settings,
+/// Agents does: `set_tier` and the accepted offer of Auto (`auto_offer.rs`)
+/// both come here. With `from`, refused unless the agent's tier is still
+/// that. Answers the agent's row and what it held before.
+pub(crate) async fn change_tier(
+    conn: &mut PgConnection,
+    (account, owner): (Uuid, Uuid),
+    id: Uuid,
+    change: TierChange,
+    from: Option<&str>,
+) -> Result<(Value, Restore), ApiError> {
     let agent = sqlx::query(&format!("{AGENTS} AND u.id = $3 FOR UPDATE OF u"))
-        .bind(ctx.account.id)
-        .bind(ctx.user.id)
+        .bind(account)
+        .bind(owner)
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(ApiError::not_found)?;
     let workflows: Vec<WorkflowSwitch> = sqlx::query(
         "SELECT id, enabled, saves FROM workflows WHERE agent_id = $1 ORDER BY id FOR UPDATE",
     )
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *conn)
     .await?
     .iter()
     .map(|w| {
@@ -254,21 +288,35 @@ async fn set_tier(
     let before = Restore {
         tier: agent.try_get("agent_tier")?,
         workflows,
+        auto_since: agent.try_get("agent_auto_since")?,
     };
-    let unknown = || ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, UNKNOWN_TIER);
-    match (sent.restore, sent.tier) {
-        (Some(restore), _) => {
+    if let Some(from) = from
+        && before.tier.as_deref() != Some(from)
+    {
+        let name: String = agent.try_get("name")?;
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!("{name}'s tier was changed since."),
+        ));
+    }
+    match change {
+        TierChange::Restore(restore) => {
             if restore
                 .tier
                 .as_deref()
                 .is_some_and(|t| Tier::parse(t).is_none())
             {
-                return Err(unknown());
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    UNKNOWN_TIER,
+                ));
             }
-            sqlx::query("UPDATE users SET agent_tier = $2 WHERE id = $1")
+            let auto = restore.tier.as_deref() == Some(Tier::Auto.name());
+            sqlx::query("UPDATE users SET agent_tier = $2, agent_auto_since = $3 WHERE id = $1")
                 .bind(id)
                 .bind(&restore.tier)
-                .execute(&mut *tx)
+                .bind(auto.then(|| restore.auto_since.unwrap_or_else(time::now)))
+                .execute(&mut *conn)
                 .await?;
             for w in &restore.workflows {
                 sqlx::query(
@@ -280,27 +328,20 @@ async fn set_tier(
                 .bind(w.enabled)
                 .bind(w.saves)
                 .bind(time::now())
-                .execute(&mut *tx)
+                .execute(&mut *conn)
                 .await?;
             }
         }
-        (None, Some(text)) => {
-            let tier = Tier::parse(&text).ok_or_else(unknown)?;
-            set(&mut tx, id, tier).await?;
-        }
-        (None, None) => return Err(unknown()),
+        TierChange::To(tier) => set(conn, id, tier).await?,
     }
     let since = time::now() - TimeDelta::days(WEEK_DAYS);
     let agent = sqlx::query(&format!("{AGENTS} AND u.id = $3"))
-        .bind(ctx.account.id)
-        .bind(ctx.user.id)
+        .bind(account)
+        .bind(owner)
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *conn)
         .await?;
-    let mut answer = row(&mut tx, &agent, since).await?;
-    answer["before"] = json!(before);
-    tx.commit().await?;
-    Ok(Json(answer))
+    Ok((row(conn, &agent, since).await?, before))
 }
 
 /// After the member undid change `action`: when an agent's workflow saved
@@ -337,11 +378,16 @@ pub(crate) async fn set(
     agent: Uuid,
     tier: Tier,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE users SET agent_tier = $2 WHERE id = $1")
-        .bind(agent)
-        .bind(tier.name())
-        .execute(&mut *conn)
-        .await?;
+    // Auto again keeps the day it first went to Auto.
+    sqlx::query(
+        "UPDATE users SET agent_tier = $2, agent_auto_since = CASE WHEN $2 <> 'auto' THEN NULL \
+         WHEN agent_tier = 'auto' THEN COALESCE(agent_auto_since, $3) ELSE $3 END WHERE id = $1",
+    )
+    .bind(agent)
+    .bind(tier.name())
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
     sqlx::query(
         "UPDATE workflows SET enabled = $2, saves = $3, updated_at = $4 WHERE agent_id = $1",
     )
@@ -367,7 +413,7 @@ struct Sent {
 /// The agent columns a row is made from; `$1` is the workspace, `$2` the
 /// member who owns the agents.
 const AGENTS: &str = "SELECT u.id, u.name, u.memory_page_id, u.agent_tier, u.agent_slug, \
-     p.name AS model \
+     u.agent_auto_since, p.name AS model \
      FROM users u LEFT JOIN ai_providers p ON p.id = u.ai_provider_id \
      WHERE u.is_agent AND u.account_id = $1 AND u.owner_id = $2";
 
@@ -387,6 +433,7 @@ pub(super) async fn workspace_count(
 
 /// What one agent's workflows did since `$2`: changes saved, undone,
 /// waiting for the member, and dismissed, and the tokens their runs used.
+/// An offer of Auto is filed under the agent but is not its work.
 const WEEK: &str = "SELECT \
        count(*) FILTER (WHERE a.status IN ('applied', 'undone')) AS done, \
        count(*) FILTER (WHERE a.status = 'undone') AS undone, \
@@ -394,7 +441,7 @@ const WEEK: &str = "SELECT \
        count(*) FILTER (WHERE a.status = 'rejected') AS dismissed \
      FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
      JOIN workflows w ON w.id = r.workflow_id \
-     WHERE w.agent_id = $1 AND a.created_at >= $2";
+     WHERE w.agent_id = $1 AND a.created_at >= $2 AND NOT r.context ? 'tier_offer'";
 
 const TOKENS: &str = "SELECT \
        COALESCE(sum((r.usage ->> 'input_tokens')::bigint), 0)::bigint AS input, \
@@ -645,6 +692,9 @@ async fn row(
         "model": agent.try_get::<Option<String>, _>("model")?,
         "memory_page_id": agent.try_get::<Option<Uuid>, _>("memory_page_id")?,
         "tier": tier,
+        "auto_since": agent
+            .try_get::<Option<NaiveDateTime>, _>("agent_auto_since")?
+            .map(|at| time::json(at, chrono_tz::UTC)),
         "runs_on": runs_on,
         "workflows": workflows,
         // Offered when the member types `@` over a selection (G38).

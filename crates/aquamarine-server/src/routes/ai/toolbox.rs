@@ -208,6 +208,13 @@ impl Tool {
         }
     }
 
+    /// Whether the call may reach other people, by sending or publishing,
+    /// or delete a record: an agent with such a tool is never offered Auto
+    /// (`auto_offer.rs`).
+    pub(super) fn reaches_others_or_deletes(&self) -> bool {
+        matches!(self.sink(), Sink::Outbound | Sink::Publish) || self.name.ends_with("_delete")
+    }
+
     /// Whether what the call answers comes from outside the workspace.
     pub(super) fn reads_outside(&self) -> bool {
         self.kind() != Kind::Own
@@ -469,10 +476,11 @@ pub(super) async fn own_tools(
     let mut tools = Vec::new();
     for tool in workspace::tools() {
         // Only an agent's run hands work on (`handing_off`), and only the
-        // Self-tuning job proposes a tuning.
+        // Self-tuning and Auto offer jobs propose a tuning or a tier.
         if workspace::MCP_TOOLS.contains(&tool.name)
             || tool.name == workspace::handoff::TOOL
             || tool.name == super::self_tuning::TOOL
+            || tool.name == super::auto_offer::TOOL
         {
             continue;
         }

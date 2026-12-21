@@ -51,7 +51,8 @@ function saveOpen(id: string, open: boolean) {
 // A dismissed item's line, in its group until the tab is left. `undo` puts
 // it back; `send`, when set, is the dismiss itself, sent as the line goes.
 // `inline`: shown in the item's own place, not at its group's end.
-interface Dismissed { key: string; agent: AgentRef | null; text: string; undo: () => Promise<unknown>; send?: () => Promise<unknown>; inline?: boolean }
+// `link`: a place named after the text, such as Settings, Agents.
+interface Dismissed { key: string; agent: AgentRef | null; text: string; link?: { label: string; go: () => void }; undo: () => Promise<unknown>; send?: () => Promise<unknown>; inline?: boolean }
 
 // What the cards share: the card whose accept is the page's one filled
 // button, and the dismiss that leaves a line with Undo.
@@ -138,6 +139,13 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     // dismissed one by one, each with its own line.
     const ids = actions.map((a) => a.id);
     const key = `needs:${ids.join(",")}`;
+    // A dismissed offer of Auto says where the member can still turn it on.
+    if (actions[0]?.tool === "agents_set_tier") {
+      if (await bulk(key, actions, "reject")) {
+        addLine({ key, agent, text: "You can turn on Auto in", link: { label: "Settings → Agents", go: () => props.nav.go("agents") }, undo: () => bulk(`${key}:back`, actions, "reopen") });
+      }
+      return;
+    }
     const text = `Dismissed “${title}”`;
     // The server can't put back what a dismiss strips: changes of runs
     // that read encrypted records (`read_updated_at` marks a device's) or
@@ -442,7 +450,9 @@ function DismissedLine(props: { line: Dismissed | undefined }) {
   return (
     <Show when={props.line}>{(line) => (
       <p class="needs-done" aria-live="polite">
-        <span>{line().text}</span>
+        <span>{line().text}
+          <Show when={line().link}>{(link) => <>{" "}<Button variant="link" size="sm" onClick={link().go}>{link().label}</Button></>}</Show>
+        </span>
         <Button ref={take} variant="link" size="sm" tone="quiet" onClick={() => void needs.undo(line())}>Undo</Button>
       </p>
     )}</Show>
@@ -490,8 +500,9 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
   const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune";
+  // An offer of Auto says why in its title.
   const whyLink = () => (
-    <Show when={!first().booking}>
+    <Show when={!first().booking && first().tool !== "agents_set_tier"}>
       <Button variant="link" size="sm" tone="quiet" aria-expanded={why()} onClick={() => setWhy(!why())}>Why?</Button>
       <button type="button" hidden data-key="e" onClick={() => props.nav.ai?.()} />
     </Show>

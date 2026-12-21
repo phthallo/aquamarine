@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("agents/ask-in-place", ask_in_place),
     case("agents/asked-from-outside", asked_from_outside),
     case("agents/self-tuning", self_tuning),
+    case("agents/auto-offer", auto_offer),
 ];
 
 /// The workflow that acts for `agent` on tasks assigned to it.
@@ -182,6 +183,275 @@ fn self_tuning(env: &Env) -> Outcome {
     ws.post(&format!("/ai/actions/{id}/undo"), json!({}))?
         .ok()?;
     instructions("undone", &before)
+}
+
+/// The member accepts every change of an agent on Ask: once 5 sets are a
+/// day past their Undo, the agent is offered Auto, in Needs you, once.
+/// Dismissed, it isn't offered again for 60 days; accepted, the agent is
+/// on Auto since today, and Undo puts it back on Ask. An undone change
+/// stops the offer and takes a waiting one away. An agent that publishes,
+/// or whose changes went to another service, is never offered Auto.
+fn auto_offer(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    // An agent of one tool step on Ask, as the gallery installs a pack.
+    let agent_of = |name: &str, tool: &str, arguments: Value| -> Result<(String, Uuid), String> {
+        let agent = add_agent(&ws, json!({ "name": name }))?;
+        let workflow = ws.create(
+            "/workflows",
+            json!({ "name": name, "instructions": null, "saves": false, "tool": tool,
+                    "tool_arguments": arguments, "agent_id": agent }),
+        )?;
+        ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": "ask" }))?
+            .same("/tier", json!("ask"))?;
+        Ok((agent, uuid(&workflow)?))
+    };
+    // A set of one change the member accepts; `old` puts it past its Undo.
+    let accept = |workflow: Uuid, title: &str, old: bool| -> Result<Uuid, String> {
+        let change = run_change(
+            &ws,
+            workflow,
+            json!({ "unattended": true, "saves": false }),
+            "tasks_create",
+            json!({ "title": title }),
+        )?;
+        let (status, error) = applied(&ws, change)?;
+        if status != "applied" {
+            return Err(format!("accepting {title}: {status} {error:?}"));
+        }
+        if old {
+            env.exec(
+                sqlx::query(
+                    "UPDATE ai_actions SET applied_at = applied_at - interval '2 days' WHERE id = $1",
+                )
+                .bind(change),
+            )?;
+        }
+        Ok(change)
+    };
+    let offers = |agent: &str| -> Result<Vec<Value>, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'status', status, \
+                 'summary', summary, 'arguments', arguments) ORDER BY created_at), '[]'::jsonb) \
+                 FROM ai_actions WHERE tool = 'agents_set_tier' AND arguments->>'agent' = $1",
+            )
+            .bind(agent),
+        )
+        .map(|all: Value| all.as_array().cloned().unwrap_or_default())
+    };
+    let offer = |agent: &str| run_job(env, "AutoOfferJob", json!({ "agent": agent }));
+    let waiting = |agent: &str| -> Result<Option<Uuid>, String> {
+        Ok(offers(agent)?
+            .iter()
+            .find(|o| o["status"] == "proposed")
+            .and_then(|o| o["id"].as_str())
+            .and_then(|id| Uuid::parse_str(id).ok()))
+    };
+
+    let (closer, workflow) = agent_of("Closer", "tasks_close_out", json!({}))?;
+    for n in 0..4 {
+        accept(workflow, &format!("Close {n}"), true)?;
+    }
+    offer(&closer)?;
+    if !offers(&closer)?.is_empty() {
+        return Err("offered Auto after 4 sets".into());
+    }
+    // The fifth can still be undone for a day, so the offer waits for it.
+    accept(workflow, "Close 4", false)?;
+    let later: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = 'AutoOfferJob' \
+             AND args->>'agent' = $1 AND run_at > (now() AT TIME ZONE 'UTC') + interval '23 hours')",
+        )
+        .bind(&closer),
+    )?;
+    if !later || !offers(&closer)?.is_empty() {
+        return Err(format!("the fifth set's offer: queued for later {later}"));
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET applied_at = applied_at - interval '2 days' \
+             WHERE account_id = $1 AND arguments->>'title' = 'Close 4'",
+        )
+        .bind(ws.account_id),
+    )?;
+    offer(&closer)?;
+    let found = offers(&closer)?;
+    let expected = json!([{
+        "status": "proposed",
+        "summary": "You accepted all of Closer's changes 5 times in 2 weeks. Let it save without asking?",
+        "arguments": { "agent": closer, "tier": "auto", "before": "ask" },
+    }]);
+    let shown: Vec<Value> = found
+        .iter()
+        .map(|o| json!({ "status": o["status"], "summary": o["summary"], "arguments": o["arguments"] }))
+        .collect();
+    if json!(shown) != expected {
+        return Err(format!("the offers are {shown:?}, not {expected}"));
+    }
+    // It waits in Needs you, under the agent.
+    let needs = ws.get("/needs")?;
+    let listed = needs.body.to_string();
+    if !listed.contains("agents_set_tier") || !listed.contains(&closer) {
+        return Err(format!(
+            "Needs you doesn't list the offer under Closer: {listed}"
+        ));
+    }
+    // One at a time.
+    offer(&closer)?;
+    if offers(&closer)?.len() != 1 {
+        return Err(format!("offers: {:?}", offers(&closer)?));
+    }
+
+    // Dismissed, it stays away for 60 days.
+    let first = waiting(&closer)?.ok_or("no offer waits")?;
+    ws.post(&format!("/ai/actions/{first}/reject"), json!({}))?
+        .ok()?;
+    offer(&closer)?;
+    if waiting(&closer)?.is_some() {
+        return Err("offered again right after a dismiss".into());
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET created_at = created_at - interval '61 days', \
+             updated_at = updated_at - interval '61 days' WHERE id = $1",
+        )
+        .bind(first),
+    )?;
+    offer(&closer)?;
+    let second = waiting(&closer)?.ok_or("no offer 60 days after the dismiss")?;
+
+    // Accepted: Auto since today, as Settings, Agents sets it; Undo puts Ask back.
+    let (status, error) = applied(&ws, second)?;
+    if status != "applied" {
+        return Err(format!("accepting the offer: {status} {error:?}"));
+    }
+    let on = ws.get(&format!("/agents/{closer}"))?;
+    on.same("/tier", json!("auto"))?;
+    if !on.at("/auto_since").is_string() {
+        return Err(format!("no auto_since: {}", on.body));
+    }
+    let saves: bool =
+        env.scalar(sqlx::query_scalar("SELECT saves FROM workflows WHERE id = $1").bind(workflow))?;
+    if !saves {
+        return Err("on Auto, the workflow doesn't save".into());
+    }
+    // Its first run on Auto that saves tells the member, once.
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "UTC", "work_start": "00:00", "work_end": "00:00",
+            "work_days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] } }),
+    )?
+    .ok()?;
+    let today = chrono::Utc::now().date_naive();
+    ws.create(
+        "/tasks",
+        json!({ "title": "Book trains", "due_on": (today - chrono::Days::new(3)).to_string() }),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE changes SET created_at = created_at - interval '10 minutes' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO member_presence (account_id, user_id, last_seen_at) \
+             VALUES ($1, $2, now() - interval '3 hours')",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id),
+    )?;
+    let notices = || -> Result<Value, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(jsonb_agg(jsonb_build_object('title', title, 'data', data)), '[]') \
+                 FROM notifications WHERE account_id = $1 AND kind = 'agent_auto'",
+            )
+            .bind(ws.account_id),
+        )
+    };
+    for _ in 0..2 {
+        let before: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE workflow_id = $1")
+                .bind(workflow),
+        )?;
+        ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+            .status(201)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let ended: i64 = env.scalar(
+                sqlx::query_scalar(
+                    "SELECT count(*) FROM ai_runs WHERE workflow_id = $1 AND status <> 'running'",
+                )
+                .bind(workflow),
+            )?;
+            if ended > before {
+                break;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err("Closer's run on Auto did not end".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let told = notices()?;
+        let told = told.as_array().cloned().unwrap_or_default();
+        if told.len() != 1 || told[0]["data"]["agent_id"] != json!(closer) {
+            return Err(format!("the first run on Auto told: {told:?}"));
+        }
+    }
+    ws.post(&format!("/ai/actions/{second}/undo"), json!({}))?
+        .ok()?;
+    let off = ws.get(&format!("/agents/{closer}"))?;
+    off.same("/tier", json!("ask"))?;
+    off.same("/auto_since", Value::Null)?;
+
+    // An undone change takes the waiting offer away and stops another.
+    let (keeper, kept) = agent_of("Keeper", "tasks_find_stuck", json!({}))?;
+    for n in 0..5 {
+        accept(kept, &format!("Keep {n}"), true)?;
+    }
+    offer(&keeper)?;
+    waiting(&keeper)?.ok_or("Keeper wasn't offered Auto")?;
+    let undone = accept(kept, "Keep 5", false)?;
+    ws.post(&format!("/ai/actions/{undone}/undo"), json!({}))?
+        .ok()?;
+    offer(&keeper)?;
+    if waiting(&keeper)?.is_some() {
+        return Err("an offer waits after a change was undone".into());
+    }
+
+    // Publishing, or a change sent to another service, keeps an agent on Ask.
+    let post = ws.create("/pages", json!({ "title": "Launch post" }))?;
+    let (publisher, publishes) = agent_of("Publisher", "notes_publish", json!({ "id": post }))?;
+    let (mailer, mails) = agent_of("Mailer", "tasks_draft_follow_ups", json!({}))?;
+    // Its assigned-tasks workflow may fetch web pages.
+    let (fetcher, fetches) = agent_of("Fetcher", "tasks_find_stuck", json!({}))?;
+    env.exec(
+        sqlx::query("UPDATE workflows SET fetches = true WHERE agent_id = $1 AND tool IS NULL")
+            .bind(uuid(&fetcher)?),
+    )?;
+    for n in 0..5 {
+        accept(publishes, &format!("Publish {n}"), true)?;
+        accept(mails, &format!("Mail {n}"), true)?;
+        accept(fetches, &format!("Fetch {n}"), true)?;
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET tool = '0b6f0c55-0000-4000-8000-000000000000__send_email' \
+             WHERE account_id = $1 AND arguments->>'title' = 'Mail 0'",
+        )
+        .bind(ws.account_id),
+    )?;
+    for agent in [&publisher, &mailer, &fetcher] {
+        offer(agent)?;
+        if !offers(agent)?.is_empty() {
+            return Err(format!(
+                "offered Auto to an agent that reaches others: {agent}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Until dropped, every AI run job the queue gets starts an hour later, so

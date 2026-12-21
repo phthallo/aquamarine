@@ -8,6 +8,7 @@ import { follow, Notifications } from "../src/screens/notifications";
 import { workflowsScreen } from "../src/screens/workflows_screen";
 import type { Nav } from "../src/screens/shell";
 import type { OnboardingUpdate } from "../src/types";
+import { undoLast } from "../src/notify";
 
 beforeAll(() => preload("screens/settings/workflows"));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -239,6 +240,29 @@ describe("notifications popover", () => {
     expect(el.querySelector(".notif button")).toBeNull();
     expect(nav.go).not.toHaveBeenCalled();
     dispose();
+  });
+});
+
+describe("an agent's first run on Auto", () => {
+  it("carries Back to Ask, which sets the agent to Ask as the Agents screen does, and Undo puts Auto back", async () => {
+    const server = fakeServer({
+      notifications: [{ id: "n9", kind: "agent_auto", title: "Close-out saved 3 changes without asking", body: "Each has Undo in Activity.", path: "/a1/agents",
+        read_at: null, created_at: "2026-12-21T23:00:00Z", data: { agent_id: "g1", agent_name: "Close-out" } }],
+      agents: [{ id: "g1", name: "Close-out", tier: "auto", workflows: [{ id: "w1", name: "Close-out", enabled: true }] }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    const back = () => [...el.querySelectorAll<HTMLButtonElement>(".notif button")].find((b) => b.textContent === "Back to Ask");
+    await vi.waitFor(() => expect(back()).toBeDefined());
+    back()!.click();
+    await vi.waitFor(() => expect(server.state.agents[0].tier).toBe("ask"));
+    await vi.waitFor(() => expect(back()).toBeUndefined());
+    await undoLast();
+    await vi.waitFor(() => expect(server.state.agents[0].tier).toBe("auto"));
   });
 });
 

@@ -4,6 +4,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { agentsScreen } from "../src/screens/agents";
 import { undoLast } from "../src/notify";
+import { setDateFormat } from "../src/format";
 import type { Nav } from "../src/screens/shell";
 import type { Agent } from "../src/agents";
 import index from "../../../community/agents/index.json";
@@ -37,6 +38,19 @@ describe("Agents", () => {
     expect(rows().map((r) => [pressed(r), r.querySelector(".agents-watch")!.textContent, r.querySelector(".agents-week")!.textContent, r.querySelector(".agents-cost")!.textContent])).toEqual([
       ["Auto", "Link notes · Server", "41 done", "12.4k tokens, about 0.04"],
       ["Ask", "Link notes · Server and your devices", "3 waiting", "No tokens"]
+    ]);
+  });
+
+  it("says since when an agent on Auto has been on it, in the workspace's date format", async () => {
+    onTestFinished(() => setDateFormat("day_month"));
+    const { rows } = await open([
+      agent({ auto_since: "2026-12-21T01:00:00Z" }),
+      agent({ id: "g2", name: "Distiller", tier: "ask", auto_since: null })
+    ], { date_format: "month_day" });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows().map((r) => [...r.querySelectorAll(".agents-watch")].map((w) => w.textContent))).toEqual([
+      ["Link notes · Server", "Auto since Dec 21"],
+      ["Link notes · Server"]
     ]);
   });
 

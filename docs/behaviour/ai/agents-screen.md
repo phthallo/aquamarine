@@ -83,9 +83,11 @@ Nothing else is open. The rest of the screen stays usable, and another agent's t
 
 An agent's share kept for the week is (done minus undone) over (done plus dismissed), as a whole percent. "Done" counts changes saved and changes saved then undone. Changes still waiting do not count. When at least 4 changes were decided this week and fewer than 50% were kept, and the agent is not on Off or Suggest, the row shows "N% kept" in the warning colour and a "Lower to Suggest" link. An agent with no tier pressed also gets the warning.
 
+An agent on Auto has a second line under its watch line, "Auto since 21 Dec": the day it last moved to Auto from another tier, in the workspace's zone and date format. Setting Auto again keeps the day. Any other tier takes the line away, and the Undo of a tier change puts back the day it held.
+
 ### What moves a tier
 
-The member's click is the only thing that moves an agent up. Undoing a change that an Auto agent saved without asking moves the agent to Ask, one step down. With no tier set, only the workflow that saved that change stops saving. An Undo of a change the agent only proposed, or of one it saved while the member had it on Ask, moves nothing.
+The member's click is the only thing that moves an agent up: on a tier here, or on "Turn on Auto" in the offer of Auto in Needs you, which sets the tier as this screen does ([standing agents](../agents/standing.md#offering-auto)). Undoing a change that an Auto agent saved without asking moves the agent to Ask, one step down. With no tier set, only the workflow that saved that change stops saving. An Undo of a change the agent only proposed, or of one it saved while the member had it on Ask, moves nothing.
 
 ## The interruption budget
 

@@ -40,6 +40,9 @@ pub(crate) const REVIEW_OVERLAP: &str = "ReviewOverlapJob";
 /// Not from Rails: proposes new instructions for a workflow whose changes
 /// the member keeps dismissing.
 pub(crate) const SELF_TUNE: &str = "SelfTuneJob";
+/// Not from Rails: offers Auto for an agent whose changes the member
+/// accepts every time.
+pub(crate) const AUTO_OFFER: &str = "AutoOfferJob";
 /// Not from Rails: the server stats page's daily counts.
 pub(crate) const INSTANCE_STATS: &str = "InstanceStatsJob";
 /// `deliver_later` of each mailer method.
@@ -86,6 +89,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         AGENTS_WEEKLY => routes::agent_report::write_due(pool).await,
         REVIEW_OVERLAP => ai::reviewer::merge_overlap(pool, &args).await,
         SELF_TUNE => ai::self_tuning::tune(pool, &args).await,
+        AUTO_OFFER => ai::auto_offer::offer(pool, &args).await,
         INSTANCE_STATS => crate::instance_stats::nightly(pool).await,
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             mailer::deliver(pool, kind, &args).await

@@ -158,6 +158,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     super::merges::TAGS_MERGE,
     handoff::TOOL,
     super::self_tuning::TOOL,
+    super::auto_offer::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
@@ -906,6 +907,13 @@ pub(super) fn tools() -> Vec<Tool> {
             super::self_tuning::DESCRIPTION,
             super::self_tuning::input_schema(),
             &["id", "instructions", "before"],
+        ),
+        tool(
+            super::auto_offer::TOOL,
+            "write:settings",
+            super::auto_offer::DESCRIPTION,
+            super::auto_offer::input_schema(),
+            &["agent", "tier", "before"],
         ),
     ]
 }
@@ -2251,6 +2259,11 @@ async fn result(
         }
         super::self_tuning::TOOL => {
             let (reply, undo) = super::self_tuning::apply(conn, ws, args).await?;
+            writes.undo = Some(undo);
+            reply
+        }
+        super::auto_offer::TOOL => {
+            let (reply, undo) = super::auto_offer::apply(conn, ws, writes.user, args).await?;
             writes.undo = Some(undo);
             reply
         }
