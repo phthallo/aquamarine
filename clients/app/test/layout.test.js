@@ -61,6 +61,46 @@ describe("layout", () => {
     expect(layout.root.sizes.map((s) => Math.round(s * 100))).toEqual([40, 40, 10, 10]);
   });
 
+  it("gives a closed pane's room back to the panes it was taken from", () => {
+    const start = () => normalizeLayout({ root: { type: "split", dir: "row", children: [{ type: "main" }, { type: "split", dir: "col", children: [{ type: "leaf", widgets: [{ kind: "calendar" }] }, { type: "leaf", widgets: [{ kind: "tasks" }] }], sizes: [1, 1] }], sizes: [0.67, 0.33] } });
+    const main = (layout) => layout.root.children[0];
+
+    // Closed untouched, after a save and load in between: the sizes from before.
+    let layout = start();
+    dockWidget(layout, { kind: "note", page_id: "canvas" }, main(layout), "right");
+    expect(layout.root.children).toHaveLength(3);
+    layout = normalizeLayout(JSON.parse(JSON.stringify(layout)));
+    removeWidget(layout, layout.root.children[1], 0);
+    expect(layout.root.sizes).toEqual([0.67, 0.33]);
+
+    // Two panes closed in either order.
+    for (const order of [[1, 2], [2, 1]]) {
+      layout = start();
+      const a = dockWidget(layout, { kind: "links" }, main(layout), "right");
+      const b = dockWidget(layout, { kind: "tags" }, a, "right");
+      const panes = { 1: a, 2: b };
+      for (const n of order) removeWidget(layout, panes[n], 0);
+      expect(layout.root.sizes.map((s) => Math.round(s * 1000))).toEqual([670, 330]);
+    }
+
+    // Resized in between: the pane it was taken from gets its share.
+    layout = start();
+    const canvas = dockWidget(layout, { kind: "note", page_id: "canvas" }, main(layout), "right");
+    resizeSplit(layout, layout.root, 1, 0.1);
+    removeWidget(layout, canvas, 0);
+    expect(layout.root.sizes.map((s) => Math.round(s * 1000))).toEqual([770, 230]);
+
+    // A widget tile moved out of its column and back.
+    layout = start();
+    const calendar = layout.root.children[1].children[0];
+    const moved = moveWidget(layout, calendar, 0, { node: layout.root, side: "right" });
+    const out = leaves(layout).find((n) => n.type === "leaf" && n.widgets[0] === moved);
+    moveWidget(layout, out, 0, { node: leaves(layout).find((n) => n.type === "leaf" && n.widgets[0].kind === "tasks"), side: "top" });
+    expect(kinds(layout)).toEqual(["main", "calendar", "tasks"]);
+    expect(layout.root.sizes).toEqual([0.67, 0.33]);
+    expect(layout.root.children[1].sizes).toEqual([0.5, 0.5]);
+  });
+
   it("removes widgets, collapsing emptied leaves and single-child splits", () => {
     const layout = normalizeLayout(null);
     const right = dockWidget(layout, { kind: "links" }, layout.root, "right");

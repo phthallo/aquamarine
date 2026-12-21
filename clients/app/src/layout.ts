@@ -28,9 +28,16 @@ export interface Tab {
   filter?: Record<string, unknown>;
 }
 
+// How a pane docked into a split took its room, so closing it can give the
+// room back: `before` and `after` are the split's sizes around the insert,
+// and `from` is the sibling it took from (-1 the one before it, 1 the one
+// after it, 0 every sibling in proportion). It belongs to the node's place
+// in the split, so a split that wraps the node takes it over.
+export interface Dock { from: -1 | 0 | 1; before: number[]; after: number[] }
+
 export interface MainNode { type: "main" }
-export interface LeafNode { type: "leaf"; widgets: Widget[]; active: number }
-export interface SplitNode { type: "split"; dir: "row" | "col"; children: LayoutNode[]; sizes: number[] }
+export interface LeafNode { type: "leaf"; widgets: Widget[]; active: number; dock?: Dock }
+export interface SplitNode { type: "split"; dir: "row" | "col"; children: LayoutNode[]; sizes: number[]; dock?: Dock }
 export type LayoutNode = MainNode | LeafNode | SplitNode;
 
 export interface Layout {
@@ -83,7 +90,7 @@ function normalizeNode(raw: any): LayoutNode | null {
   if (raw.type === "leaf") {
     const widgets = normalizeWidgets(raw.widgets);
     if (!widgets.length) return null;
-    return { type: "leaf", widgets, active: Math.min(Math.max(0, Number(raw.active) || 0), widgets.length - 1) };
+    return withDock({ type: "leaf", widgets, active: Math.min(Math.max(0, Number(raw.active) || 0), widgets.length - 1) }, raw.dock);
   }
   if (raw.type === "split" && Array.isArray(raw.children)) {
     const children: LayoutNode[] = [];
@@ -96,9 +103,20 @@ function normalizeNode(raw: any): LayoutNode | null {
     });
     if (!children.length) return null;
     if (children.length === 1) return children[0];
-    return { type: "split", dir: raw.dir === "col" ? "col" : "row", children, sizes: share(sizes) };
+    const split: SplitNode = { type: "split", dir: raw.dir === "col" ? "col" : "row", children, sizes: share(sizes) };
+    // A child dropped as malformed leaves its siblings' records the wrong length.
+    for (const child of children) if (child.type !== "main" && child.dock && child.dock.after.length !== children.length) delete child.dock;
+    return withDock(split, raw.dock);
   }
   return null;
+}
+
+function withDock<T extends LeafNode | SplitNode>(node: T, raw: any): T {
+  const sizes = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "number" && s > 0);
+  if (raw && [-1, 0, 1].includes(raw.from) && sizes(raw.before) && sizes(raw.after) && raw.after.length === raw.before.length + 1) {
+    node.dock = { from: raw.from, before: [...raw.before], after: [...raw.after] };
+  }
+  return node;
 }
 
 function share(sizes: number[]) {
@@ -153,20 +171,25 @@ export function dockWidget(layout: Layout, widget: Widget, node: LayoutNode, sid
   const before = side === "left" || side === "top";
   const parent = parentOf(layout, node);
   if (node.type === "split" && node.dir === dir) {
+    const was = [...node.sizes];
     const take = Math.min(DOCK_SHARE, 1 / (node.sizes.length + 1));
     node.sizes = node.sizes.map((s) => s * (1 - take));
     if (before) { node.children.unshift(leaf); node.sizes.unshift(take); } else { node.children.push(leaf); node.sizes.push(take); }
+    leaf.dock = { from: 0, before: was, after: [...node.sizes] };
     return leaf;
   }
   if (parent && parent.dir === dir) {
+    const was = [...parent.sizes];
     const i = parent.children.indexOf(node);
     const take = parent.sizes[i] / 2;
     parent.sizes[i] -= take;
     parent.children.splice(before ? i : i + 1, 0, leaf);
     parent.sizes.splice(before ? i : i + 1, 0, take);
+    leaf.dock = { from: before ? 1 : -1, before: was, after: [...parent.sizes] };
     return leaf;
   }
   const split: SplitNode = { type: "split", dir, children: before ? [leaf, node] : [node, leaf], sizes: [0.5, 0.5] };
+  if (node.type !== "main" && node.dock) { split.dock = node.dock; delete node.dock; }
   if (parent) parent.children[parent.children.indexOf(node)] = split;
   else layout.root = split;
   return leaf;
@@ -195,20 +218,39 @@ export function closeLeaf(layout: Layout, leaf: LeafNode) {
   removeNode(layout, leaf);
 }
 
+// The room of a removed node goes back where it came from: untouched since
+// the node docked, the split gets its sizes from before back exactly;
+// resized since, the sibling it took from gets its share. Otherwise, or with
+// that sibling gone, every sibling grows in proportion.
 function removeNode(layout: Layout, node: LayoutNode) {
   const parent = parentOf(layout, node);
   if (!parent) return;
   const i = parent.children.indexOf(node);
-  parent.children.splice(i, 1);
-  parent.sizes.splice(i, 1);
+  const dock = node.type === "main" ? undefined : node.dock;
+  const donor = dock && dock.from !== 0 ? parent.children[i + dock.from] : undefined;
+  if (dock && sameSizes(parent.sizes, dock.after)) {
+    parent.children.splice(i, 1);
+    parent.sizes = [...dock.before];
+  } else {
+    if (donor) parent.sizes[i + dock!.from] += parent.sizes[i];
+    parent.children.splice(i, 1);
+    parent.sizes.splice(i, 1);
+    parent.sizes = share(parent.sizes);
+  }
   if (parent.children.length === 1) {
     const only = parent.children[0];
+    if (only.type !== "main") {
+      delete only.dock;
+      if (parent.dock) only.dock = parent.dock;
+    }
     const grand = parentOf(layout, parent);
     if (grand) grand.children[grand.children.indexOf(parent)] = only;
     else layout.root = only;
-  } else {
-    parent.sizes = share(parent.sizes);
   }
+}
+
+function sameSizes(a: number[], b: number[]) {
+  return a.length === b.length && a.every((s, i) => Math.abs(s - b[i]) < 1e-6);
 }
 
 // Moves a widget into `leaf` at `at`, or splits `node` on `side` with it.
