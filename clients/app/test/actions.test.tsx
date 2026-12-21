@@ -84,10 +84,10 @@ describe("record menu items", () => {
     ]],
     ["a task not loaded on this device", (el) => ({ kind: "task", id: "gone", el }), {}, ["Open · file-text", "History · history"]],
     ["a note", (el) => ({ kind: "page", id: "n1", el }), {}, [
-      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "Automate… · workflow", "---", "!Archive · trash-2"
+      "Open · file-text", "Open in new tab · panel-top", "Star · star", "Duplicate · copy", "Automate… · workflow", "---", "!Archive · trash-2"
     ]],
-    ["a favourite template", (el) => ({ kind: "page", id: "n2", el }), {}, [
-      "Open · file-text", "Open in new tab · panel-top", "Remove from favorites · star", "New note from template · copy", "Automate… · workflow", "---", "!Archive · trash-2"
+    ["a starred template", (el) => ({ kind: "page", id: "n2", el }), {}, [
+      "Open · file-text", "Open in new tab · panel-top", "Unstar · star", "New note from template · copy", "Automate… · workflow", "---", "!Archive · trash-2"
     ]],
     ["an event occurrence", (el) => ({ kind: "event", id: "e1", el }), { starts: at(10) }, [
       "Open · file-text", "History · history", "---", "!Delete · trash-2"
@@ -137,7 +137,7 @@ describe("record menu items", () => {
   it("adds Ask AI about this under anything the AI can read, with AI on", async () => {
     const store = await storeWith(true);
     expect(await openRecordMenu(store, { kind: "page", id: "n1", el: element({ ref: "page:n1" }) })).toEqual([
-      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "Automate… · workflow", "---", "!Archive · trash-2",
+      "Open · file-text", "Open in new tab · panel-top", "Star · star", "Duplicate · copy", "Automate… · workflow", "---", "!Archive · trash-2",
       "---", "Ask AI about this · message-circle"
     ]);
   });
@@ -213,7 +213,7 @@ describe("watching a web clip", () => {
     const { server, store } = await clipStore([watch]);
     await openRecordMenu(store, { kind: "page", id: "c1", el: element() });
     await vi.waitFor(() => expect(listed()).toEqual([
-      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "Stop watching · eye-off", "Automate… · workflow", "---", "!Archive · trash-2"
+      "Open · file-text", "Open in new tab · panel-top", "Star · star", "Duplicate · copy", "Stop watching · eye-off", "Automate… · workflow", "---", "!Archive · trash-2"
     ]));
     await pick("Stop watching");
     await vi.waitFor(() => expect(server.state.webWatches).toEqual([]));

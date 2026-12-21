@@ -100,7 +100,7 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
     const page = f.page;
     if (page) {
       if (isNoteOrCanvas(page)) {
-        add({ label: page.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, run: () => attempt(() => store.favoritePage(id)) },
+        add({ label: page.favorite ? "Unstar" : "Star", glyph: Star, run: () => attempt(() => store.favoritePage(id)) },
           { label: page.template ? "New note from template" : "Duplicate", glyph: Copy, run: () => duplicatePage(store, page, nav.page) });
         const watch = watchItem(store, page);
         if (watch) add(watch);

@@ -197,7 +197,7 @@ const KINDS: Kind[] = [
   { kind: "event_has_link", label: "Has a link", record: "CalendarEvent", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "with a link" : "without a link") },
   { kind: "note_folder", label: "Folder", record: "Page", key: "page_id", value: "note", compare: "Is", initial: { page_id: "" }, phrase: (c, n) => `in ${n.note(String(c.page_id)) ?? "a deleted folder"}` },
   { kind: "note_daily", label: "Daily note", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a daily note" : "not a daily note") },
-  { kind: "note_favorite", label: "Favorite", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a favorite" : "not a favorite") },
+  { kind: "note_favorite", label: "Starred", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "starred" : "not starred") },
   { kind: "note_category", label: "Category", record: "Page", key: "category", value: "text", compare: "Is", initial: { category: "" }, phrase: (c) => `in category ${String(c.category)}` },
   { kind: "note_title_contains", label: "Note title", record: "Page", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted },
   // The Field menu lists each field of the collections the starts watch in its place.
