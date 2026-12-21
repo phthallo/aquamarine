@@ -9,13 +9,16 @@ import { rowMove } from "../dnd";
 import { parseRule } from "../recurrence";
 import { wasmLoaded } from "../wasm";
 import { frameRecordMenus } from "../extensions/menu";
-import { recordActions } from "../actions/record";
+import { recordActions, type RecordMenuContext } from "../actions/record";
 import { ActionMenuItems } from "../actions/menu";
 import { listAt } from "../views/selection";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 
-import type { MenuAt } from "../menu_target";
+import type { MenuAt, MenuTarget } from "../menu_target";
 import { loadForWatch } from "../web_watches";
+import { nextTask } from "../next_task";
+
+const FOCUSABLE = "a[href], button:not(:disabled), [tabindex]:not([tabindex='-1'])";
 
 // An event opens through its own block's click. The calendar may have drawn
 // the block anew while the menu was open, so it is found again by its ref.
@@ -39,13 +42,18 @@ function findEvent(store: Store, id: string, starts: string | undefined): Calend
 // The menu a right-click opens on a task, note, event, project, routine,
 // day, extension record or link anywhere in the app. Rows with a menu of
 // their own keep it.
-export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose: () => void; onTag: (name: string) => void }) {
+export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; tabs?: RecordMenuContext["tabs"]; onClose: () => void; onTag: (name: string) => void }) {
   const store = useStore(props.store);
-  const t = props.at.target;
+  // A [[link]] to a note acts as the note.
+  const at = props.at.target;
+  const linked = at.kind === "wiki" ? props.store.linkResolver()(at.name) : null;
+  const t: MenuTarget = linked ? { kind: "page", id: linked.id, el: at.el } : at;
   const id = "id" in t ? t.id : "";
   const task = () => (t.kind === "task" ? findTask(store(), id) : undefined);
-  const page = () => (t.kind === "page" ? store().pages.get(id) : undefined);
-  if (t.kind === "page") loadForWatch(props.store, props.store.pages.get(id));
+  // A note's tab acts on the note too.
+  const pageId = t.kind === "page" ? id : t.kind === "tab" ? /^page\/([\w-]+)$/.exec(props.tabs?.route(t.index) ?? "")?.[1] : undefined;
+  const page = () => (pageId ? store().pages.get(pageId) : undefined);
+  if (pageId) loadForWatch(props.store, props.store.pages.get(pageId));
   const routine = () => (t.kind === "routine" ? store().routines.get(id) : undefined);
   // A repeating event's block must say which occurrence it is before Delete can ask which to delete.
   const event = () => {
@@ -68,11 +76,26 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
     down: t.kind === "task" ? rowMove(t.el, 1) : null,
     openEvent: () => openEvent(t.el),
     onTag: props.onTag,
-    select: list && !list.selection.has(list.ref) ? () => list.selection.toggle(list.ref) : null
+    select: list && !list.selection.has(list.ref) ? () => list.selection.toggle(list.ref) : null,
+    tabs: props.tabs
   };
   // A right-click on one of several selected rows acts on all of them.
   const bulk = () => (list && list.selection.count() > 1 && list.selection.has(list.ref) ? list.selection.menu() : null);
   const entries = createMemo(() => bulk()?.() ?? recordActions(context, { task: task(), page: page(), event: event(), routine: routine(), aiEnabled: store().aiEnabled }));
+
+  // The menu's trigger is a stand-in at the pointer, so focus goes back to
+  // the row itself, or to what had it before, unless a picked item moved
+  // it on (a rename field, a dialog).
+  const from = document.activeElement as HTMLElement | null;
+  const returnFocus = (e: Event) => {
+    e.preventDefault();
+    nextTask(() => {
+      const at = document.activeElement;
+      if (at && at !== document.body && !at.closest("[role=menu]")) return;
+      const back = t.el.isConnected && t.el.matches(FOCUSABLE) ? t.el : from?.isConnected && from !== document.body ? from : null;
+      back?.focus({ preventScroll: true });
+    });
+  };
 
   // On top of the menu where it is a sheet (phones).
   const title = () => (bulk() ? `${list!.selection.count()} selected` : undefined) ?? (task()?.title ?? (page() && noteTitle(page())) ?? event()?.title ?? routine()?.name
@@ -81,7 +104,7 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
   return (
     <DropdownMenu open onOpenChange={(open) => { if (!open) props.onClose(); }} placement="bottom-start" gutter={0}>
       <DropdownMenuTrigger as="span" aria-hidden="true" tabIndex={-1} style={{ position: "fixed", left: `${props.at.x}px`, top: `${props.at.y}px`, width: "0", height: "0", "pointer-events": "none" }} />
-      <DropdownMenuContent mount={props.at.within ?? undefined} class="min-w-48" sheet={title()}>
+      <DropdownMenuContent mount={props.at.within ?? undefined} class="min-w-48" sheet={title()} onCloseAutoFocus={returnFocus}>
         <ActionMenuItems entries={entries} slots />
       </DropdownMenuContent>
     </DropdownMenu>

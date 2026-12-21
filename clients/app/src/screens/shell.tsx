@@ -47,7 +47,7 @@ import { desktopKeys, inTauri, OPEN_NOTIFICATION, openExternal, reloadApp } from
 import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { TagMenu } from "./tag_menu";
-import { menuAt, menuTarget, type MenuAt } from "../menu_target";
+import { menuAt, menuTarget, offeredMenu, type MenuAt } from "../menu_target";
 import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
 import { NewWorkspaceDialog, renameWorkspace } from "./gate";
@@ -791,7 +791,9 @@ export function Shell(props: { store: Store }) {
   // Right-clicking a chip opens the tag's colour menu instead of the row's own menu.
   const [tagMenu, setTagMenu] = createSignal<{ name: string; x: number; y: number; within: Element | null } | null>(null);
   function tagContextMenu(e: MouseEvent) {
-    const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tag], [data-tag-menu]");
+    const at = e.target as HTMLElement | null;
+    if (at?.closest?.("input, textarea")) return;
+    const chip = at?.closest<HTMLElement>("[data-tag], [data-tag-menu]");
     const name = chip?.dataset.tag || chip?.dataset.tagMenu;
     // A calendar block carries its tag too; it gets the record menu, which links to the colour.
     if (!name || chip!.dataset.ref) return;
@@ -807,11 +809,20 @@ export function Shell(props: { store: Store }) {
     if (e.defaultPrevented || !(e.target instanceof Element)) return;
     const selection = document.getSelection();
     if (selection && !selection.isCollapsed && selection.containsNode(e.target, true)) return;
-    const target = menuTarget(e.target);
+    const target = offeredMenu(e) ?? menuTarget(e.target);
     if (!target) return;
     e.preventDefault();
     setRecordMenu(menuAt(e, target));
   }
+  // A tab's menu, before the menu an extension's tab has of its own.
+  function tabContextMenu(e: MouseEvent) {
+    const target = e.target instanceof Element ? menuTarget(e.target) : null;
+    if (target?.kind !== "tab") return;
+    e.preventDefault();
+    e.stopPropagation();
+    setRecordMenu(menuAt(e, target));
+  }
+  const tabs = { route: (i: number) => ws.layout.tabs[i]?.route, close: (i: number) => ws.closeTab(i) };
 
   const pressStart = (e: MouseEvent) => opener.mousedown(e);
   const clickStart = (e: MouseEvent) => opener.track(e);
@@ -860,6 +871,7 @@ export function Shell(props: { store: Store }) {
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
   document.addEventListener("contextmenu", tagContextMenu, true);
+  document.addEventListener("contextmenu", tabContextMenu, true);
   window.addEventListener("contextmenu", recordContextMenu);
   const unwatchFocus = watchFocus();
   const untrackTask = trackContextTask();
@@ -887,6 +899,7 @@ export function Shell(props: { store: Store }) {
     document.removeEventListener("keydown", keydown);
     document.removeEventListener("click", tagClick, true);
     document.removeEventListener("contextmenu", tagContextMenu, true);
+    document.removeEventListener("contextmenu", tabContextMenu, true);
     window.removeEventListener("contextmenu", recordContextMenu);
     lastRoute = location.hash;
     history.replaceState(null, "", location.pathname);
@@ -1050,10 +1063,10 @@ export function Shell(props: { store: Store }) {
       ...(hostFor(s)?.views() ?? keptViews(s)).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...extensionCommands(s),
       ...viewCommands(),
-      ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
-      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
-      ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
-      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, aliases: dayWords(t.due_on), kind: "Task", detail: () => taskDetail(s, t), glyph: Circle, run: () => taskSheet(s, t.id) }))
+      ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),
+      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }), of: { "data-ref": `project:${p.id}` } })),
+      ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id), of: { "data-routine": r.id } })),
+      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, aliases: dayWords(t.due_on), kind: "Task", detail: () => taskDetail(s, t), glyph: Circle, run: () => taskSheet(s, t.id), of: { "data-ref": `task:${t.id}` } }))
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
@@ -1385,7 +1398,7 @@ export function Shell(props: { store: Store }) {
         <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); openTag(m.name); }} />
       )}</Show>
       <Show when={recordMenu()} keyed>{(m) => (
-        <RecordMenu store={s} nav={nav} at={m} onClose={() => setRecordMenu(null)} onTag={(name) => setTagMenu({ name, x: m.x, y: m.y, within: m.within })} />
+        <RecordMenu store={s} nav={nav} at={m} tabs={tabs} onClose={() => setRecordMenu(null)} onTag={(name) => setTagMenu({ name, x: m.x, y: m.y, within: m.within })} />
       )}</Show>
     </div>
   );

@@ -1,7 +1,15 @@
 // What a right-click, or a finger's hold and lift (ui/press.ts), opens the
 // record menu (screens/record_menu.tsx) on.
+import type { MenuEntry } from "./actions/action";
 
 export type MenuTarget =
+  // Something that gave its own actions (`ownMenu`, `offerMenu`).
+  | { kind: "own"; entries: () => MenuEntry[]; el: HTMLElement }
+  // A tab of the main view's strip, by its place in the strip.
+  | { kind: "tab"; index: number; el: HTMLElement }
+  // A [[link]] in a note, by the name it links with: the note's menu once
+  // the name finds one, else `missing`.
+  | { kind: "wiki"; name: string; missing: () => MenuEntry[]; el: HTMLElement }
   | { kind: "task" | "page" | "event" | "project" | "routine"; id: string; el: HTMLElement }
   | { kind: "day"; date: string; el: HTMLElement }
   | { kind: "route"; path: string; el: HTMLElement }
@@ -12,7 +20,7 @@ export type MenuTarget =
 
 // Where the browser's own menu (paste, spelling, copy link address) is the useful one.
 const NATIVE = "input, textarea, select, [contenteditable]:not([contenteditable=false]), .cm-editor";
-const CANDIDATES = "[data-ref], [data-routine], [data-project], a[href], [data-date]";
+const CANDIDATES = "[data-ref], [data-routine], [data-project], a[href], [data-date], .tab-list [role=tab]";
 const REF = /^(task|page|event|project|day|record):(.+)$/;
 const LINK = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 
@@ -42,21 +50,54 @@ export function menuAt(e: MouseEvent, target: MenuTarget): MenuAt {
   return { target, x: rect.left, y: rect.bottom, within };
 }
 
+// Rows and objects whose actions live in their component rather than in
+// the record menu: the same list their ⋯ button or buttons offer.
+const own = new WeakMap<Element, () => MenuEntry[]>();
+export function ownMenu(el: Element, entries: () => MenuEntry[]) {
+  own.set(el, entries);
+}
+
+// Actions for one right-click, given by a handler that runs before the
+// shell's (the note editor's link or image under the pointer). The
+// handler leaves the event alone and the shell opens the menu.
+const offered = new WeakMap<Event, MenuTarget>();
+export function offerMenu(e: Event, target: MenuTarget) {
+  offered.set(e, target);
+}
+export const offeredMenu = (e: Event) => offered.get(e) ?? null;
+
+const TAB = ".tab-list > * > [role=tab]";
+
 // The nearest thing under `target` that has actions of its own, or null
 // to leave the right-click to the browser.
 export function menuTarget(target: Element | null): MenuTarget | null {
-  if (!target || target.closest(NATIVE)) return null;
-  for (let el = target.closest<HTMLElement>(CANDIDATES); el; el = el.parentElement?.closest<HTMLElement>(CANDIDATES) ?? null) {
-    const ref = fromRef(el);
-    if (ref) return ref;
-    if (el.dataset.routine) return { kind: "routine", id: el.dataset.routine, el };
-    if (el.dataset.project) return { kind: "project", id: el.dataset.project, el };
-    if (el.matches("a[href]")) {
-      const href = el.getAttribute("href")!;
-      if (!href.startsWith("#/")) return null;
-      return { kind: "route", path: href.slice(2), el };
-    }
-    if (el.dataset.date) return { kind: "day", date: el.dataset.date, el };
+  if (!target) return null;
+  const native = target.closest(NATIVE);
+  for (let el = target as HTMLElement | null; el && el !== native; el = el.parentElement) {
+    const entries = own.get(el);
+    if (entries?.().length) return { kind: "own", entries, el };
+    if (native || !el.matches(CANDIDATES)) continue;
+    const found = candidate(el);
+    if (found !== undefined) return found;
   }
   return null;
+}
+
+// What `el`, one of CANDIDATES, stands for: undefined when it stands for
+// nothing and the search goes on to its parent, null when the browser's
+// menu is the right one.
+export function candidate(el: HTMLElement): MenuTarget | null | undefined {
+  const ref = fromRef(el);
+  if (ref) return ref;
+  if (el.dataset.routine) return { kind: "routine", id: el.dataset.routine, el };
+  if (el.dataset.project) return { kind: "project", id: el.dataset.project, el };
+  if (el.matches("a[href]")) {
+    const href = el.getAttribute("href")!;
+    if (!href.startsWith("#/")) return null;
+    const page = /^#\/page\/([\w-]+)$/.exec(href);
+    return page ? { kind: "page", id: page[1], el } : { kind: "route", path: href.slice(2), el };
+  }
+  if (el.dataset.date) return { kind: "day", date: el.dataset.date, el };
+  if (el.matches(TAB)) return { kind: "tab", index: [...el.closest(".tab-list")!.querySelectorAll(TAB)].indexOf(el), el };
+  return undefined;
 }

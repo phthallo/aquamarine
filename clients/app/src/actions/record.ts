@@ -13,6 +13,7 @@ import type { MenuTarget } from "../menu_target";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import type { FrameMenuItem } from "../extensions/frame_host";
 import { watchItem } from "../web_watches";
+import { extensionOf } from "../extensions/menu";
 import { extensionSettings } from "./extension";
 import { SEPARATOR, type Action, type MenuEntry } from "./action";
 
@@ -42,6 +43,8 @@ export interface RecordMenuContext {
   onTag: (name: string) => void;
   // Starts selecting with this row, in a list that can select several.
   select?: (() => void) | null;
+  // The main view's tabs, for a tab's menu.
+  tabs?: { route(index: number): string | undefined; close(index: number): void } | undefined;
 }
 
 function frameAction(menu: NonNullable<RecordMenuContext["frameMenu"]>, item: FrameMenuItem): Action {
@@ -49,9 +52,27 @@ function frameAction(menu: NonNullable<RecordMenuContext["frameMenu"]>, item: Fr
   return { label: item.label, glyph, danger: item.danger, run: () => menu.pick(menu.items.indexOf(item)) };
 }
 
+// A tab's menu: Close tab, then the note's own actions for a note's tab,
+// or Extension settings for an extension's.
+function tabActions(c: RecordMenuContext, f: RecordFacts, index: number): MenuEntry[] {
+  const route = c.tabs?.route(index);
+  if (route === undefined) return [];
+  const out: MenuEntry[] = [{ label: "Close tab", glyph: X, keys: "Delete", run: () => c.tabs!.close(index) }];
+  const page = /^page\/([\w-]+)$/.exec(route)?.[1];
+  const ext = extensionOf(route);
+  if (page && f.page) {
+    const own = recordActions({ ...c, target: { kind: "page", id: page, el: c.target.el }, asked: null, select: null }, f).filter((e) => typeof e !== "object" || !/^Open/.test(e.label));
+    out.push(SEPARATOR, ...own);
+  } else if (ext) out.push(SEPARATOR, extensionSettings(ext, c.nav.go));
+  return out;
+}
+
 // The record menu's rows for the target, top to bottom.
 export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[] {
   const { store, nav, target: t } = c;
+  if (t.kind === "own") return t.entries();
+  if (t.kind === "wiki") return t.missing();
+  if (t.kind === "tab") return tabActions(c, f, t.index);
   const id = "id" in t ? t.id : "";
   const out: MenuEntry[] = [];
   const add = (...entries: MenuEntry[]) => out.push(...entries);

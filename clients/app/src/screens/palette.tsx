@@ -27,6 +27,8 @@ export interface PaletteItem extends Command {
   detail?: (() => string) | undefined;
   // Its place among the actions offered while nothing is typed.
   suggested?: number | undefined;
+  // The record it names, for the right-click menu (menu_target.ts).
+  of?: { "data-ref": string } | { "data-routine": string } | undefined;
 }
 
 // The kinds that name a record; every other kind is an action.
@@ -177,11 +179,11 @@ export function paletteSearch(props: SearchProps) {
         const r = await s.search(q);
         if (mine !== generation) return;
         setRemote([
-          ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
-          ...r.tasks.map((t) => ({ label: t.title, kind: taskKind(t), detail: () => taskDetail(s, t), glyph: taskGlyph(t), run: () => props.nav.task(t.id) })),
-          ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
-          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) })),
-          ...r.events.map((e) => ({ label: e.title, kind: "Event", detail: () => eventDetail(s, e), glyph: CalendarDays, run: () => openEvent(s, props.nav, e) })),
+          ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),
+          ...r.tasks.map((t) => ({ label: t.title, kind: taskKind(t), detail: () => taskDetail(s, t), glyph: taskGlyph(t), run: () => props.nav.task(t.id), of: { "data-ref": `task:${t.id}` } })),
+          ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id), of: { "data-routine": routine.id } })),
+          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }), of: { "data-ref": `project:${p.id}` } })),
+          ...r.events.map((e) => ({ label: e.title, kind: "Event", detail: () => eventDetail(s, e), glyph: CalendarDays, run: () => openEvent(s, props.nav, e), of: { "data-ref": `event:${e.id}` } })),
           ...r.records.map((rec) => ({ label: rec.title, kind: "Record", glyph: Shapes, run: () => openFoundRecord(s, props.nav, rec) }))
         ]);
       } catch {
@@ -195,9 +197,9 @@ export function paletteSearch(props: SearchProps) {
   const recent = (): PaletteItem[] => {
     store();
     return recentOpened(s, RECENT).map((row): PaletteItem => {
-      if (row.kind === "page") return { label: noteTitle(row.page), kind: "Note", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id) };
-      if (row.kind === "event") return { label: row.event.title, kind: "Event", detail: () => eventDetail(s, row.event), glyph: CalendarDays, run: () => openEvent(s, props.nav, row.event) };
-      return { label: row.task.title, kind: taskKind(row.task), detail: () => taskDetail(s, row.task), glyph: taskGlyph(row.task), run: () => props.nav.task(row.task.id) };
+      if (row.kind === "page") return { label: noteTitle(row.page), kind: "Note", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id), of: { "data-ref": `page:${row.page.id}` } };
+      if (row.kind === "event") return { label: row.event.title, kind: "Event", detail: () => eventDetail(s, row.event), glyph: CalendarDays, run: () => openEvent(s, props.nav, row.event), of: { "data-ref": `event:${row.event.id}` } };
+      return { label: row.task.title, kind: taskKind(row.task), detail: () => taskDetail(s, row.task), glyph: taskGlyph(row.task), run: () => props.nav.task(row.task.id), of: { "data-ref": `task:${row.task.id}` } };
     });
   };
   const sections = createMemo((): Section[] => {
@@ -290,7 +292,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
               const idx = () => section.start + i();
               const detail = () => item.detail?.();
               return (
-                <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onClick={() => search.pick(idx())} onMouseMove={() => search.select(idx())}>
+                <li {...item.of} id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onClick={() => search.pick(idx())} onMouseMove={() => search.select(idx())}>
                   <Glyph of={item.glyph} /><span class="label">{item.label}</span>
                   <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
                   <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>

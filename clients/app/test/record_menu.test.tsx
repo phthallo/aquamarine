@@ -30,7 +30,7 @@ const pick = (text: string) => {
 // On the fake server's today, which the calendar opens on.
 const at = (h: number) => new Date(2026, 10, 3, h).toISOString();
 
-async function shell(hash: string, tasks: object[] = []) {
+async function shell(hash: string, tasks: object[] = [], more: Record<string, unknown> = {}) {
   const server = fakeServer({
     tasks: [
       { id: "a", title: "Water the plants", status: "inbox", position: 1, tags: [] },
@@ -39,7 +39,8 @@ async function shell(hash: string, tasks: object[] = []) {
     ],
     pages: [{ id: "n1", title: "Plans", body: "", kind: "page", parent_id: null, tags: [] }],
     routines: [{ id: "r1", name: "Morning", steps: [{ title: "Stretch", minutes: 5 }] }],
-    events: [{ id: "e1", title: "Standup", starts_at: at(10), ends_at: at(11), all_day: false, tags: [] }]
+    events: [{ id: "e1", title: "Standup", starts_at: at(10), ends_at: at(11), all_day: false, tags: [] }],
+    ...more
   });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
@@ -226,6 +227,35 @@ describe("right-clicking in the shell", () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe("the app's menu on objects outside the record lists", () => {
+  it("offers Close tab and the note's own actions on a note's tab, and Close tab closes it", async () => {
+    const { root, dispose } = await shell("#/page/n1");
+    const tab = () => [...root.querySelectorAll<HTMLElement>(".tab-list [role=tab]")].find((t) => t.textContent === "Plans");
+    await vi.waitFor(() => expect(tab()).toBeDefined());
+    expect(rightClick(tab()!).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(items()).toContain("Close tab"));
+    expect(items()).toContain("Archive");
+    expect(items()).not.toContain("Open");
+    pick("Close tab");
+    await vi.waitFor(() => expect(tab()).toBeUndefined());
+    dispose();
+  });
+
+  it("opens a note's actions on its search result", async () => {
+    const { dispose } = await shell("#/today");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", altKey: true, code: "KeyK", bubbles: true }));
+    const input = await vi.waitFor(() => document.querySelector<HTMLInputElement>(".head-search input") ?? Promise.reject(new Error("no field")));
+    input.value = "Plans";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const option = await vi.waitFor(() => document.querySelector<HTMLElement>('[role=option][data-ref="page:n1"]') ?? Promise.reject(new Error("no result")));
+    rightClick(option);
+    await vi.waitFor(() => expect(items()).toContain("Open in new tab"));
+    expect(items()).toContain("Archive");
+    dispose();
+  });
+
 });
 
 const key = (el: Element, k: string) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
