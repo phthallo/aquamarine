@@ -1,6 +1,6 @@
 /* The demo's frame around the app: one bar on top, the app below, and the
-   app's answer card (screens/ai_answer.tsx) under the app while a scripted
-   answer shows. */
+   app's answer card (screens/ai_answer.tsx) over the bottom of the app's
+   content area while a scripted answer shows. */
 .demo { display: flex; flex-direction: column; height: 100%; }
 .demo-bar {
   display: flex; align-items: center; gap: 12px; flex: none;
@@ -19,8 +19,18 @@
   .demo-bar [data-variant="ghost"]:hover { background: var(--case-fill); color: var(--case-ink); }
 }
 .demo-actions { display: flex; align-items: center; gap: 4px; flex: 1; justify-content: flex-end; min-width: 0; }
-.demo-body { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--case); }
+.demo-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--case); }
 .demo-app { flex: 1; min-width: 0; min-height: 0; position: relative; }
-.demo-answer { flex: none; padding: 0 var(--gutter) max(var(--gutter), env(safe-area-inset-bottom)); }
-.demo-answer > .ai-answer { width: min(720px, 100%); margin: 0 auto; }
+/* demo_bar.tsx sets the left edge and width to the content area's. Clicks
+   beside the card reach the app. */
+.demo-answer {
+  position: absolute; left: 0; width: 100%; bottom: calc(var(--foot) + var(--gutter)); z-index: var(--z-fixed);
+  display: flex; justify-content: center; box-sizing: border-box; padding: 0 var(--gutter);
+  pointer-events: none;
+}
+.demo-answer > .ai-answer { width: min(720px, 100%); margin: 0; box-shadow: var(--shadow); pointer-events: auto; }
+/* Above the bottom navigation bar or the keyboard, as the app's docked toolbar sits. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  .demo-answer { bottom: calc(max(var(--kb-inset), var(--bnav-h, 0px), env(safe-area-inset-bottom)) + var(--gutter)); }
+}
 .demo-offer p { margin: 8px 0 0; color: var(--ink-2); }

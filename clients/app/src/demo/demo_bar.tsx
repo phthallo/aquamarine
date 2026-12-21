@@ -12,7 +12,8 @@ import type { DemoBackend } from "./backend"
 import { FIXTURES, playable, type Fixture, type Lookup } from "./fixtures"
 
 // Loaded apart from the startup scripts, as the app loads it.
-const AnswerCard = lazy(() => import("~/screens/ai_answer").then((m) => ({ default: m.AnswerCard })))
+const loadCard = () => import("~/screens/ai_answer")
+const AnswerCard = lazy(() => loadCard().then((m) => ({ default: m.AnswerCard })))
 
 // Writes before the demo offers an account once by itself.
 export const OFFER_AFTER = 5
@@ -59,15 +60,46 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
   }
   const offered = () => FIXTURES.filter((f) => playable(f, lookup()))
 
+  let box: HTMLDivElement | undefined
+  let opener: HTMLElement | null = null
+
   // The answer shows beside what it is about: the question's note, else
   // Today. Each question is a conversation of its own, which the backend
   // answers from its fixture.
   const play = (fixture: Fixture) => {
+    if (!box?.contains(document.activeElement)) opener = document.activeElement as HTMLElement | null
     const note = fixture.note ? lookup().note(fixture.note) : undefined
     go(note ? `page/${note}` : "today")
     const thread = props.store.ai.branch()
     void props.store.ai.ask(fixture.prompt, {}, thread.id)
     setAnswer(true)
+    // The card's own Escape handler needs focus inside it.
+    void loadCard().then(() => requestAnimationFrame(() => box?.querySelector<HTMLElement>(".ai-answer-head button")?.focus()))
+  }
+  // A prompt picked from the menu is gone by now, so the menu's button takes focus.
+  const closeAnswer = () => {
+    setAnswer(false)
+    const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>(".demo-actions .overflow-more")
+    back?.focus()
+    opener = null
+  }
+
+  // Over the bottom of the app's content area, which the sidebar's width moves.
+  let body: HTMLDivElement | undefined
+  const fit = (el: HTMLDivElement) => {
+    const content = document.querySelector<HTMLElement>(".app > .content")
+    const frame = body
+    if (!content || !frame) return
+    const place = () => {
+      const c = content.getBoundingClientRect()
+      el.style.left = `${c.left - frame.getBoundingClientRect().left}px`
+      el.style.width = `${c.width}px`
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(content)
+    observer.observe(frame)
+    onCleanup(() => observer.disconnect())
   }
 
   const reset = () => {
@@ -91,12 +123,12 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
         <span class="demo-name">Demo</span>
         <OverflowMenu class="demo-actions" actions={actions()} label="Demo actions" />
       </header>
-      <div class="demo-body">
+      <div class="demo-body" ref={body}>
         <div class="demo-app">{props.children}</div>
         <Show when={answer()}>
-          <div class="demo-answer">
+          <div class="demo-answer" ref={(el) => { box = el; fit(el) }}>
             <Suspense>
-              <AnswerCard store={props.store} nav={nav} route={route} onClose={() => setAnswer(false)} focusBox={() => {}} />
+              <AnswerCard store={props.store} nav={nav} route={route} onClose={closeAnswer} focusBox={() => {}} />
             </Suspense>
           </div>
         </Show>
