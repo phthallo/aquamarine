@@ -33,6 +33,7 @@ import { Stepper } from "../ui/stepper";
 import { RelatedStrip } from "./related_strip";
 import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
 import { fetchBestHours, type BestHours } from "../best_hours";
+import { slippedTasks } from "../views/slipped";
 
 // Loaded when the Needs you tab first shows.
 const NeedsYou = lazy(() => import("./needs_you"));
@@ -171,6 +172,9 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
   const [index, setIndex] = createSignal(0);
   const today = () => store().today!.date;
   const list = createMemo(() => questions(props.overdue, unscheduledTasks(store(), today()), Date.now(), props.dismissed));
+  // Two or more slipped tasks are offered Replan as one, above the questions.
+  const slipped = createMemo(() => (store(), slippedTasks(props.store).length));
+  const replan = () => slipped() >= 2;
   const at = () => Math.min(index(), list().length - 1);
   const current = () => list()[at()];
   const tomorrow = () => addDays(today(), 1);
@@ -202,17 +206,28 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
   // The number shows in the tooltip, the name and the popover's pager.
   const words = () => {
     const n = late();
+    if (!list().length) return `Overdue, ${slipped()} tasks slipped`;
     if (!n) return "To decide, 1 task";
     return `Overdue, ${n} ${n === 1 ? "task" : "tasks"}${list().length > n ? " and 1 to decide" : ""}`;
   };
+  function startReplan() {
+    setOpen(false);
+    void import("./autoplan").then((m) => m.resetMyDay(props.store));
+  }
 
   return (
-    <Show when={list().length}>
+    <Show when={list().length || replan()}>
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
         <PopoverTrigger as={Button} variant="link" size="sm" tone="warn" class="q-link" aria-label={words()} ref={(el: HTMLElement) => tip(el, words, "bottom-start")}>
-          <span class="presence-dot" aria-hidden="true" />{late() ? "Overdue" : "To decide"}
+          <span class="presence-dot" aria-hidden="true" />{late() || !list().length || replan() ? "Overdue" : "To decide"}
         </PopoverTrigger>
         <PopoverContent class="q-pop w-[340px]" trapFocus>
+          <Show when={replan()}>
+            <div class="q-replan">
+              <span>{slipped()} tasks slipped</span>
+              <Button size="sm" disabled={store().offline} title={store().offline ? "Needs a connection" : undefined} onClick={startReplan}>Replan</Button>
+            </div>
+          </Show>
           <Show when={current()}>{(q) => (
             <>
               <Show when={list().length > 1}>

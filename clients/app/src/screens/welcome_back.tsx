@@ -13,6 +13,8 @@ import { needsCount, setTodayTab } from "../needs";
 import { fmtDay } from "../format";
 import { dayOf } from "../zone";
 import { itemTitle, opener, undoReceipt, writerName } from "./receipts";
+import { resetMyDay } from "./autoplan";
+import { slippedTasks } from "../views/slipped";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import "../styles/welcome_back.css";
@@ -98,8 +100,9 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
   const held = () => loaded()?.away.held ?? [];
   const waiting = () => loaded()?.away.waiting_for_device ?? 0;
   const brief = () => loaded()?.away.brief ?? null;
+  const slipped = () => (store(), slippedTasks(props.store).length);
   // Needs you alone doesn't keep the card: its tab already shows that something waits.
-  const empty = () => !brief() && !groups().length && !held().length && !waiting();
+  const empty = () => !brief() && !groups().length && !held().length && !waiting() && !slipped();
   const replace = (before: Receipt, after: Receipt) => {
     const d = loaded();
     if (d) mutate({ ...d, receipts: d.receipts.map((r) => (r === before ? after : r)) });
@@ -138,6 +141,10 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
             <For each={held()}>{(h) => <li class="wb-line wb-quiet"><span class="uc-dot" aria-hidden="true" /><span class="wb-text">{heldLine(h.reason, h.count)}</span></li>}</For>
             <Show when={waiting()}>
               <li class="wb-line wb-quiet"><span class="uc-dot" aria-hidden="true" /><span class="wb-text">Waiting for a device: {plural(waiting(), "change")} to encrypted notes</span></li>
+            </Show>
+            <Show when={slipped()}>
+              <li class="wb-line"><span class="uc-dot" aria-hidden="true" /><span class="wb-text">{plural(slipped(), "task")} slipped</span>
+                <Button variant="link" size="sm" class="h-auto p-0" disabled={store().offline} onClick={() => void resetMyDay(props.store)}>Replan</Button></li>
             </Show>
           </ul>
           <Show when={needs()}>

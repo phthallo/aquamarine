@@ -26,6 +26,7 @@ The member stops at 22:40 and opens the app at 07:40. Overnight, the Link garden
 | One line per writer | `GET /activity?away=1&limit=200`: others' receipts since `away_since`, grouped by writer (kind and name), newest writer first. The words come from Activity's receipt line, for all of that writer's receipts at once. |
 | Held notifications | `held` from `GET /presence/away`, by reason, in this order: quiet hours, digest, focus, meetings, past the interruption limit. Held and since released both count. |
 | Waiting for a device | `waiting_for_device` from `GET /presence/away`: changes the member's workflows saved to end-to-end encrypted notes that no device has saved yet. |
+| Slipped tasks | A grey dot, "4 tasks slipped", and Replan, which opens [Replan](../tasks/autoplan.md#replan). The count is the member's open tasks that Replan would plan again, counted on the device. The line alone is enough to show the card. Replan is disabled offline. |
 | Needs you | The same count as the Needs you tab. |
 
 Each writer line has one action:

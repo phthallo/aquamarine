@@ -37,6 +37,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .stepper.q-pager { display: flex; gap: 4px; align-self: flex-end; margin: -6px -8px 0 0; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .q-title { overflow-wrap: anywhere; }
 .q-pop .tl-actions { margin-top: 4px; }
+.q-replan { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.q-replan:not(:last-child) { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .today-timeline { display: flex; flex-direction: column; gap: 16px; }
 .tl-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 /* A pane 760px wide or more (TODAY_COLUMNS_WIDTH in responsive.ts) puts the

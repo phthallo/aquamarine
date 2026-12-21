@@ -12,8 +12,8 @@ const receipt = (id: string, writer: { kind: string; name: string | null }, item
   id, at: hoursAgo(1), writer: { extension_id: null, ...writer }, count: items.length, items, actions: []
 });
 
-async function open(options: { away?: object; activity?: object[]; storage?: Record<string, string> } = {}) {
-  const server = fakeServer({ away: options.away, activity: options.activity ?? [] });
+async function open(options: { away?: object; activity?: object[]; storage?: Record<string, string>; tasks?: object[] } = {}) {
+  const server = fakeServer({ away: options.away, activity: options.activity ?? [], ...(options.tasks && { tasks: options.tasks }) });
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
   for (const [k, v] of Object.entries(options.storage ?? {})) storage.setItem(k, v);
   const store = new Store(storage, { fetch: server.fetch });
@@ -95,6 +95,16 @@ describe("Welcome back", () => {
     const { el } = await open({ away: { away_since: since, held: [], waiting_for_device: 0, brief: "Venue call at 10:00; 2 changes wait for you." } });
     await vi.waitFor(() => expect(el.querySelector(".wb-brief")?.textContent).toBe("Venue call at 10:00; 2 changes wait for you."));
     expect(el.querySelectorAll(".wb-line")).toHaveLength(0);
+  });
+
+  it("shows the card for slipped tasks alone, with Replan", async () => {
+    const late = (id: string, due_on: string) => ({ id, title: id, status: "inbox", position: 1, tags: [], due_on });
+    const { lines, el } = await open({
+      away: { away_since: since, held: [], waiting_for_device: 0 },
+      tasks: [late("a", "2020-01-01"), late("b", "2020-01-02"), late("c", "2999-01-01")]
+    });
+    await vi.waitFor(() => expect(lines()).toEqual(["2 tasks slippedReplan"]));
+    expect([...el.querySelectorAll("button")].some((b) => b.textContent === "Replan")).toBe(true);
   });
 
   it("starts collapsed to its header line on a phone, with the totals in it", async () => {
