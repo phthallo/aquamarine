@@ -478,7 +478,6 @@ fn shown(env: &Env) -> Outcome {
     }
     for piece in [
         r#"<html lang="en" data-theme="dark" data-accent="rose" data-font="sans""#.to_string(),
-        r#":root[data-theme="dark"] { --accent: #123456; --focus: #123456;"#.to_string(),
         format!(r#"<style nonce="{nonce}">p {{ color: red }}<\/style><b>x</style>"#),
         r#"<main class="published has-toc"><header class="published-header"><h1 class="published-title">Beans &lt;&amp;&gt; &quot;q&quot;</h1><p class="published-meta"><span>By "#.to_string(),
         r#"</span><span>Edited <time datetime="20"#.to_string(),
@@ -492,6 +491,19 @@ fn shown(env: &Env) -> Outcome {
         r#"<input type="checkbox" id="badge_hide" class="published-badge-hide" aria-label="Hide badge"><div class="published-badge"><a href="/">"#.to_string(),
     ] {
         has(&resp, &piece)?;
+    }
+    // The author's dark accent is in the dark block; the derived tokens around
+    // it follow the theme rule, so only the accent is pinned.
+    let html = text(&resp);
+    let dark = html
+        .split(r#":root[data-theme="dark"] { "#)
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .ok_or_else(|| format!("GET /p/{slug}: no dark theme block"))?;
+    if !dark.contains("--accent: #123456;") {
+        return Err(format!(
+            "GET /p/{slug}: the dark block has no --accent: #123456"
+        ));
     }
     // A token that could fetch something is dropped.
     lacks(&resp, "x.test")?;
