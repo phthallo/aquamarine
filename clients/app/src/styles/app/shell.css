@@ -208,10 +208,14 @@
 .leaf-head .full-toggle { flex: none; color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .leaf-head .full-toggle:hover { color: var(--ink); } }
 .leaf-head .leaf-close { flex: none; color: var(--ink-3); }
+/* At rest a pane's bar shows only its title. Its buttons (the widget's own,
+   Open, full screen, Close) fade in as one group while the pointer is on the
+   pane or the focus is in it, keeping their places so nothing moves. Touch
+   screens, with no hover, always show them. */
 @media (hover: hover) and (pointer: fine) {
-  .leaf-head .leaf-close { opacity: 0; }
-  .leaf:hover .leaf-close, .leaf-head .leaf-close:focus-visible, .leaf-actions.open .leaf-close { opacity: 1; }
   .leaf-head .leaf-close:hover { color: var(--ink); }
+  .leaf-actions { opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
+  .leaf:is(:hover, :focus-within) .leaf-actions, .leaf-actions.open { opacity: 1; }
 }
 /* One pane over the whole window, until the toggle or Esc turns it off. */
 .workspace .leaf.full { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }
