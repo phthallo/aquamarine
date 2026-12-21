@@ -698,7 +698,7 @@ fn autoplan_next_work_day(env: &Env) -> Outcome {
 }
 
 /// A task whose time has passed is left out of a plan, unless it is named
-/// in `task_ids` with `replan` ("Reset my day").
+/// in `task_ids` with `replan` ("Replan").
 fn autoplan_replan(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     work_days(&ws, None)?;
@@ -719,7 +719,62 @@ fn autoplan_replan(env: &Env) -> Outcome {
     plain.same("/placements", json!([]))?;
     let again = ask(true)?;
     env.expect(&again, "tasks_autoplan_preview")?;
-    again.same("/placements/0/id", json!(missed))
+    again.same("/placements/0/id", json!(missed))?;
+
+    // Over seven days whose first two are full, a task past due lands on
+    // the third; one due on the second day is never placed after it.
+    let first = today() + chrono::Days::new(2);
+    let third = first + chrono::Days::new(2);
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Conference", "starts_at": format!("{first}T00:00:00Z"),
+            "ends_at": format!("{third}T00:00:00Z") }),
+    )?;
+    let late_due = (today() - chrono::Days::new(3)).to_string();
+    let late = ws.create(
+        "/tasks",
+        json!({ "title": "Renew the insurance", "duration_minutes": 60, "due_on": late_due }),
+    )?;
+    let soon = ws.create(
+        "/tasks",
+        json!({ "title": "Book the venue", "duration_minutes": 30,
+            "due_on": (first + chrono::Days::new(1)).to_string() }),
+    )?;
+    let week = |extra: Value| {
+        let mut body = json!({ "from": first.to_string(),
+            "to": (first + chrono::Days::new(6)).to_string(), "task_ids": [late, soon], "replan": true });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        ws.post("/tasks/autoplan", body)
+    };
+    let preview = week(json!({ "preview": true }))?;
+    preview.same("/placements/0/id", json!(late))?;
+    preview.same("/unplaced/0/id", json!(soon))?;
+    preview.same("/unplaced/0/reason", json!("due_date"))?;
+    let at = preview.at("/placements/0/scheduled_at").clone();
+    let start = time_of(&at).ok_or("the late task has no time")?;
+    if start.date_naive() != third {
+        return Err(format!("the late task lands at {start}, not on {third}"));
+    }
+
+    // Its time is taken before the plan is applied: the server plans it
+    // again, still on a free day, and keeps its due date.
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Dentist", "starts_at": at,
+            "ends_at": (start + chrono::TimeDelta::minutes(60)).to_rfc3339() }),
+    )?;
+    let applied = week(json!({ "placements": [{ "id": late, "scheduled_at": at }] }))?;
+    applied.same("/planned", json!(1))?;
+    applied.same("/moved", json!(1))?;
+    let saved = ws.get(&format!("/tasks/{late}"))?;
+    saved.same("/due_on", json!(late_due))?;
+    let moved = time_of(saved.at("/scheduled_at")).ok_or("the late task was not saved")?;
+    if moved == start || moved.date_naive() < third {
+        return Err(format!("saved at {moved}, previewed at {start}"));
+    }
+    Ok(())
 }
 
 /// Applying with the preview's placements saves them at the previewed

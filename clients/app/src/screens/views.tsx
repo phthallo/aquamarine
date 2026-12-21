@@ -178,7 +178,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
             <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={() => setShowFilter(!showFilter())} />
             <OverflowMenu actions={[
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
-              { label: "Reset my day", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },
+              { label: "Replan", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
               { label: "Save as view", icon: LayoutGrid, collapse: "full", run: () => void import("../views/generic/screen").then((m) => m.newSavedView(props.store, props.nav, { source: { kind: "tasks" }, kind: view() === "kanban" ? "board" : view() === "calendar" ? "calendar" : "table", filter: { ...filter() } })) },
               { label: "Saved views", icon: LayoutGrid, collapse: "full", run: () => props.nav.open("view") },

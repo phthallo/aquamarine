@@ -102,14 +102,28 @@ export async function previewPlan(store: Store, from?: string, to?: string, task
 }
 
 // Saves the kept placements from a preview of `from`..`to` at their
-// previewed times. Resolves true when the request went through.
-export function applyPlan(store: Store, from: string, to: string, kept: AutoplanPlacement[]) {
+// previewed times; with `replan`, of tasks whose time has passed too. The
+// server checks every time again in one transaction. Resolves true when
+// the request went through. Undo puts back each task's old time and length.
+export function applyPlan(store: Store, from: string, to: string, kept: AutoplanPlacement[], { replan = false } = {}) {
+  const before = new Map(kept.map((p) => {
+    const t = store.tasks.get(p.id);
+    return [p.id, { scheduled_at: t?.scheduled_at ?? null, duration_minutes: t?.duration_minutes ?? null }];
+  }));
   return attempt(async () => {
-    const { planned, moved } = await store.autoplan(from, to, kept);
+    const { planned, moved } = await store.autoplan(from, to, kept, { replan });
     const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
-    // Only tasks without a time are planned, so undoing takes the time away again.
-    const placed = kept.filter((p) => store.tasks.get(p.id)?.scheduled_at);
-    const undo = planned ? { label: "Undo", run: () => { void attempt(async () => { for (const p of placed) await store.unscheduleTask(p.id); }); } } : undefined;
+    const placed = kept.filter((p) => store.tasks.get(p.id)?.scheduled_at !== before.get(p.id)!.scheduled_at);
+    // A task that had no time is unscheduled again. Otherwise a length is
+    // sent back only when Autoplan changed it, so Undo never sets the
+    // task's estimate (task `estimated_minutes`).
+    const restore = (id: string) => {
+      const old = before.get(id)!;
+      if (!old.scheduled_at) return store.unscheduleTask(id);
+      const same = store.tasks.get(id)?.duration_minutes === old.duration_minutes;
+      return store.updateTask(id, same ? { scheduled_at: old.scheduled_at } : old);
+    };
+    const undo = planned ? { label: "Undo", run: () => { void attempt(async () => { for (const p of placed) await restore(p.id); }); } } : undefined;
     if (planned < kept.length) notice({ kind: "warning", text: `Planned ${planned} of ${tasks(kept.length)}. The free time changed since the preview.`, action: undo });
     else if (moved) notice({ kind: "warning", text: `Planned ${tasks(planned)}. ${moved} moved because the previewed time was taken.`, action: undo });
     else notice({ text: planned ? `Planned ${tasks(planned)}` : "Nothing left to plan.", action: undo });
@@ -119,20 +133,26 @@ export function applyPlan(store: Store, from: string, to: string, kept: Autoplan
 // The tasks a plan could not place. Unless they all share one reason, which
 // is then said once above them, the first row of each run of tasks with the
 // same reason says it.
-export function UnplacedList(props: { unplaced: AutoplanUnplaced[]; id?: string; shared?: boolean }) {
+export function UnplacedList(props: { unplaced: AutoplanUnplaced[]; id?: string; shared?: boolean; actions?: RowActions | undefined }) {
   const says = (i: number) => !props.shared && props.unplaced[i - 1]?.reason !== props.unplaced[i]!.reason;
   return (
     <ul id={props.id}>
       <For each={props.unplaced}>{(u, i) => (
-        <li><span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}{says(i()) ? `, ${REASONS[u.reason] || u.reason}` : ""}</span></li>
+        <li>
+          <span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}{says(i()) ? `, ${REASONS[u.reason] || u.reason}` : ""}</span>
+          <Show when={props.actions}>{(row) => <span class="lfl-actions">{row()(u)}</span>}</Show>
+        </li>
       )}</For>
     </ul>
   );
 }
 
+// Buttons at the end of each row of `LeftForLater`.
+type RowActions = (u: AutoplanUnplaced) => JSX.Element;
+
 // The tasks left for later behind a toggle, closed when there are more than
 // SHORT. `said`: the shared reason is already the sheet's headline.
-export function LeftForLater(props: { unplaced: AutoplanUnplaced[]; said?: boolean }) {
+export function LeftForLater(props: { unplaced: AutoplanUnplaced[]; said?: boolean; actions?: RowActions }) {
   const SHORT = 3;
   const list = createUniqueId();
   const [open, setOpen] = createSignal(props.unplaced.length <= SHORT);
@@ -145,14 +165,14 @@ export function LeftForLater(props: { unplaced: AutoplanUnplaced[]; said?: boole
           <ChevronRight size={14} aria-hidden="true" class="chev" />{n()} {n() === 1 ? "task" : "tasks"} left for later
         </button>
         <Show when={!props.said && shared()}>{(why) => <p class="why">{why()}</p>}</Show>
-        <Show when={open()}><UnplacedList id={list} unplaced={props.unplaced} shared={!!shared()} /></Show>
+        <Show when={open()}><UnplacedList id={list} unplaced={props.unplaced} shared={!!shared()} actions={props.actions} /></Show>
       </section>
     </Show>
   );
 }
 
-// "Reset my day": the overdue tasks planned again as one set of changes
-// (views/reset_day.tsx, loaded when asked for).
+// "Replan": the slipped tasks planned again over seven days as one set of
+// changes (views/reset_day.tsx, loaded when asked for).
 export async function resetMyDay(store: Store) {
   const { resetDaySheet } = await import("../views/reset_day");
   await resetDaySheet(store);

@@ -28,7 +28,7 @@ export function Today(props: { store: Store; nav: Nav }) {
     <TimelineScreen store={props.store} nav={props.nav} actions={(_, isToday) => isToday ? [
       // Autoplan fills today's free time; other days have none to fill from here.
       { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
-      { label: "Reset my day", icon: RotateCcw, collapse: "full" as const, ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) }
+      { label: "Replan", icon: RotateCcw, collapse: "full" as const, ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) }
     ] : []} />
   );
 }

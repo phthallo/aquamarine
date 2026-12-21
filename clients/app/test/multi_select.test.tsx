@@ -180,7 +180,7 @@ describe("bulk actions", () => {
   });
 });
 
-describe("reset my day", () => {
+describe("replan", () => {
   const OVERDUE: Task[] = [
     { id: "late", title: "Renew the insurance", status: "inbox", position: 1, tags: [], due_on: "2026-11-01" },
     { id: "missed", title: "Call the bank", status: "planned", position: 2, tags: [], scheduled_at: "2026-11-02T09:00:00Z", duration_minutes: 30 },
@@ -192,28 +192,46 @@ describe("reset my day", () => {
     { id: "blocked", title: "Book the flights", status: "inbox", position: 6, tags: [], due_on: "2026-11-01", blocked_by: ["later"] }
   ];
 
-  it("plans the overdue tasks again, skipping snoozed and blocked ones, clears the time of ones that don't fit, keeps every due date, and undoes them together", async () => {
+  it("replans slipped tasks over seven days with the day in each row, skips snoozed and blocked ones, leaves what doesn't fit, keeps due dates, and undoes the times", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 8));
     const { store, server } = await storeWith(OVERDUE);
     void resetMyDay(store);
-    const accept = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Change all") ?? Promise.reject(new Error("no set")));
-    const asked = server.state.requests.filter((r: { path: string }) => r.path === "/tasks/autoplan").map((r: { body: Record<string, unknown> }) => r.body);
-    expect(asked).toEqual([expect.objectContaining({ preview: true, replan: true, task_ids: ["late", "missed", "huge"] })]);
+    const accept = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Plan all") ?? Promise.reject(new Error("no set")));
+    const asked = () => server.state.requests.filter((r: { path: string }) => r.path === "/tasks/autoplan").map((r: { body: Record<string, unknown> }) => r.body);
+    expect(asked()).toEqual([expect.objectContaining({ from: "2026-11-03", to: "2026-11-09", preview: true, replan: true, task_ids: ["late", "missed", "huge"] })]);
+    const sheet = document.querySelector<HTMLElement>(".reset-day")!;
+    const rows = [...sheet.querySelectorAll(".plan-row")].map((r) => [r.querySelector(".t")!.textContent, r.querySelector(".n")!.textContent, r.querySelector(".due")!.textContent]);
+    expect(rows).toEqual([["Tue 09:00 – 09:30", "Renew the insurance", "due Sun 1"], ["Tue 09:35 – 10:05", "Call the bank", ""]]);
+    expect(sheet.querySelector(".left-for-later")!.textContent).toContain("Write the report");
+
     accept.click();
     await wait();
+    // One request saves the times the server checks again.
+    expect(asked()[1]).toEqual(expect.objectContaining({ replan: true, task_ids: ["late", "missed"], placements: [expect.objectContaining({ id: "late" }), expect.objectContaining({ id: "missed" })] }));
     const task = (id: string) => store.tasks.get(id)!;
-    expect(task("late").scheduled_at).toBeTruthy();
-    expect(task("late").due_on).toBe("2026-11-01");
-    expect(task("missed").scheduled_at).not.toBe("2026-11-02T09:00:00Z");
-    expect(task("huge")).toMatchObject({ due_on: "2026-11-17", scheduled_at: null });
-    expect(task("snoozed").due_on).toBe("2026-11-01");
-    expect(task("blocked")).toMatchObject({ due_on: "2026-11-01" });
-    expect(task("blocked").scheduled_at ?? null).toBeNull();
-    await undoLast();
-    expect(task("late").scheduled_at ?? null).toBeNull();
-    expect(task("late").due_on).toBe("2026-11-01");
-    expect(task("missed").scheduled_at).toBe("2026-11-02T09:00:00Z");
+    expect(task("late")).toMatchObject({ due_on: "2026-11-01", scheduled_at: new Date(2026, 10, 3, 9).toISOString() });
+    expect(task("missed").scheduled_at).toBe(new Date(2026, 10, 3, 9, 35).toISOString());
     expect(task("huge")).toMatchObject({ due_on: "2026-11-17", scheduled_at: "2026-11-02T08:00:00Z" });
+    expect(task("snoozed").due_on).toBe("2026-11-01");
+    expect(task("blocked").scheduled_at ?? null).toBeNull();
+
+    [...document.getElementById("note")!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!.click();
+    await wait();
+    expect(task("late").scheduled_at ?? null).toBeNull();
+    expect(task("missed").scheduled_at).toBe("2026-11-02T09:00:00Z");
+    expect(task("huge").scheduled_at).toBe("2026-11-02T08:00:00Z");
+  });
+
+  it("puts a task left for later on Someday from the sheet", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 8));
+    const { store } = await storeWith(OVERDUE);
+    void resetMyDay(store);
+    const left = await vi.waitFor(() => document.querySelector<HTMLElement>(".reset-day .left-for-later") ?? Promise.reject(new Error("no sheet")));
+    [...left.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Someday")!.click();
+    await wait();
+    expect(store.tasks.get("huge")!.paused_at).toBeTruthy();
+    await vi.waitFor(() => expect(document.querySelector(".reset-day .left-for-later")).toBeNull());
   });
 });

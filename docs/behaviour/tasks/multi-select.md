@@ -126,7 +126,7 @@ The user is left on the same list, with nothing or everything acted on.
 - **How touch starts it.** Options compared: a hold selects the row (Android Files, Google Photos), a "Select" button in the header (iOS Mail, Things), and a "Select" item in the record menu. The hold already opens the record menu everywhere in the app, so the item was picked; a hold keeps doing what it does on every other screen.
 - **Mixed selections.** Tasks and notes share no action that makes sense for both, so a mixed selection shows only "Done" rather than a partial list.
 - **Undo of "Complete".** A repeating task makes its next occurrence when completed. Reopening it on Undo would leave two open copies, so only tasks that do not repeat are reopened.
-- **Reset my day as a change set.** It uses the same proposal list as the AI's changes, so the user ticks what to keep in a list they already know, and the whole set undoes at once.
+- **Replan as a change set.** It uses the same proposal list as the AI's changes, so the user ticks what to keep in a list they already know, and the whole set undoes at once.
 
 ## Open questions and verification
 

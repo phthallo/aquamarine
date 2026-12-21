@@ -103,10 +103,14 @@ export abstract class StoreTasks extends StoreCalendar {
   // `from` to `to` on the server and takes the result; answers how many
   // were placed and how many of `placements` had to move. With
   // `placements` from a preview, only those tasks are placed, at those
-  // times while they are still free.
-  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[]) {
+  // times while they are still free. With `replan`, the placements may be
+  // of tasks whose time has passed, as `autoplanPreview`.
+  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[], { replan = false } = {}) {
     const sent = placements?.map(({ id, scheduled_at }) => ({ id, scheduled_at }));
-    const result = await this.api.autoplan(from, to, sent ? { placements: sent } : {});
+    const result = await this.api.autoplan(from, to, {
+      ...(sent && { placements: sent }),
+      ...(replan && sent && { task_ids: sent.map((p) => p.id), replan })
+    });
     const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
     this.replaceRecords(this.tasks, tasks);
     this.today = today;

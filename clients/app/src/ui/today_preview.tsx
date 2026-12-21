@@ -66,7 +66,7 @@ export const NOOP_NAV: Nav = {
 
 export const timelineActions = () => [
   { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} },
-  { label: "Reset my day", icon: RotateCcw, collapse: "full" as const, run: () => {} }
+  { label: "Replan", icon: RotateCcw, collapse: "full" as const, run: () => {} }
 ];
 
 const minutesOf = (hm: string) => {

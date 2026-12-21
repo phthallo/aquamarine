@@ -87,6 +87,10 @@ pub struct Input<Id> {
     pub tasks: Vec<Task<Id>>,
     /// A task snoozed until this or later is left out without a word.
     pub horizon: Option<i64>,
+    /// Replan: a task already past due may go on any day of the range, not
+    /// only today. A task due today or later still goes no later than its
+    /// due day.
+    pub overdue_later: bool,
 }
 
 /// Why a task was left unplaced.
@@ -155,6 +159,7 @@ pub fn schedule<Id: Copy + Ord + std::hash::Hash>(input: Input<Id>) -> Plan<Id> 
         mut days,
         tasks,
         horizon,
+        overdue_later,
     } = input;
     let mut tasks: Vec<Task<Id>> = tasks
         .into_iter()
@@ -183,7 +188,10 @@ pub fn schedule<Id: Copy + Ord + std::hash::Hash>(input: Input<Id>) -> Plan<Id> 
     };
     // Where each placed task ends, for the tasks that wait for it.
     let mut ends: Vec<(Id, i64)> = Vec::new();
-    let latest = |task: &Task<Id>| task.due.map(|due| due.max(today));
+    let latest = |task: &Task<Id>| match task.due {
+        Some(due) if due < today && overdue_later => None,
+        due => due.map(|due| due.max(today)),
+    };
 
     // Kept times first, in order, each only once the tasks it waits for
     // are pinned before it.
@@ -373,6 +381,7 @@ mod tests {
             days,
             tasks,
             horizon: None,
+            overdue_later: false,
         }
     }
 
@@ -496,6 +505,23 @@ mod tests {
                 ),
                 placed: vec![(2, hm(1, 9, 0))],
                 unplaced: vec![(1, DueDate)],
+            },
+            Case {
+                // Replan over a week: days 1 and 2 are full.
+                name: "with overdue_later, an overdue task lands on day 3, a task due tomorrow never later",
+                input: Input {
+                    overdue_later: true,
+                    ..input(
+                        vec![
+                            day(0, &[(hm(0, 9, 0), hm(0, 17, 0))]),
+                            day(1, &[(hm(1, 9, 0), hm(1, 17, 0))]),
+                            day(2, &[]),
+                        ],
+                        vec![dated(1, 30, -3, 0, 0), dated(2, 30, 1, 0, 0)],
+                    )
+                },
+                placed: vec![(1, hm(2, 9, 0))],
+                unplaced: vec![(2, DueDate)],
             },
             Case {
                 name: "an overdue task waits when today is not in the range",

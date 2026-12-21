@@ -2231,8 +2231,9 @@ impl Past {
     }
 }
 
-/// The tasks a plan may place, named by the caller. With `replan`, an open
-/// task whose time has already passed ("Reset my day") is planned again too.
+/// The tasks a plan may place, named by the caller. With `replan`
+/// ("Replan"), an open task whose time has already passed is planned again
+/// too, and a task past due may go on any day of the range.
 #[derive(Clone, Copy)]
 pub(crate) struct Only<'a> {
     pub(crate) ids: &'a [Uuid],
@@ -2464,6 +2465,7 @@ impl Busy {
                 excluded_dates: row.try_get("excluded_dates")?,
                 zone: recurrence::zone(timezone.as_deref(), ws.zone),
             })
+        overdue_later: replan,
         })
         .collect::<Result<_, sqlx::Error>>()?;
         Ok(Self { tasks, events })

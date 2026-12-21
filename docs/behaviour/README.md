@@ -192,7 +192,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - tasks/recurrence.md: repeating tasks.
 - tasks/inbox.md: the status `inbox`, the Unscheduled count and the Unscheduled filter of Lists.
 - tasks/projects.md: creating, ordering, archiving and restoring projects in the project row of Lists.
-- tasks/autoplan.md: planning the day's tasks into the calendar, and "Reset my day".
+- tasks/autoplan.md: planning the day's tasks into the calendar, and "Replan".
 - tasks/multi-select.md: selecting several tasks or notes and acting on them at once.
 
 ### Calendar
