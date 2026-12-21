@@ -76,8 +76,8 @@ export const EINK_TOKENS: Record<string, string> = {
   "gh-mark": "#000000",
   // Keys: a white case with black rules and outlined buttons.
   case: "#ffffff", "case-ink": "#000000", "case-ink-3": "#333333", "case-line": "#000000", "case-fill": "#ffffff",
-  "case-accent": "#000000", "case-danger": "#000000", "case-warn": "#000000", "case-key": "#ffffff", "case-ledge": "transparent",
-  key: "#ffffff", ledge: "transparent", "accent-ledge": "transparent", "danger-ledge": "transparent", "ledge-w": "0px",
+  "case-accent": "#000000", "case-danger": "#000000", "case-warn": "#000000", "case-key": "#ffffff",
+  key: "#ffffff", "accent-ledge": "transparent",
   "key-pressed": "#ffffff", "key-pressed-ink": "#000000", "now-bg": "#ffffff", field: "#ffffff",
   "tip-bg": "#000000", "tip-ink": "#ffffff", "focus-module": "#000000"
 };

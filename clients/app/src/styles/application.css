@@ -31,14 +31,10 @@
   --case-line: #6d6e6e;
   --case-fill: #dbdbd8;
   --case-key: #acaca9;
-  --case-ledge: #90918f;
   --case-accent: #b74e10;
   --case-danger: #9f222a;
   --case-warn: #704b08;
-  /* A key is a cap with a ledge one tone darker along its bottom. */
   --key: #e6e6e2;
-  --ledge: #cbccc7;
-  --ledge-w: 2px;
   --key-pressed: #e2e2de;
   --key-pressed-ink: #1c1d20;
   --now-bg: #ffffff;
@@ -46,7 +42,6 @@
   --tip-bg: #33353a;
   --tip-ink: #f1f1ee;
   --danger: #b4232c;
-  --danger-ledge: #68141a;
   --danger-ink: #ffffff;
   --danger-bg: #fbe6e4;
   --ok: #1b6e45;
@@ -213,12 +208,10 @@
   --case-line: #6b6e75;
   --case-fill: #2f3237;
   --case-key: #323233;
-  --case-ledge: #070708;
   --case-accent: #c4520f;
   --case-danger: #f08a90;
   --case-warn: #e8b85a;
   --key: #33363b;
-  --ledge: #25272b;
   --key-pressed: #3a3d42;
   --key-pressed-ink: #ececea;
   --now-bg: #26292d;
@@ -228,7 +221,6 @@
   --accent-ledge: #6a2a06;
   --accent-text: #ef9f6a;
   --danger: #f08a90;
-  --danger-ledge: #8b5054;
   /* 7.4:1 on --danger; white is 2.3:1. */
   --danger-ink: #15181f;
   --danger-bg: #382427;
@@ -264,12 +256,10 @@
     --case-line: #6b6e75;
     --case-fill: #2f3237;
     --case-key: #323233;
-    --case-ledge: #070708;
     --case-accent: #c4520f;
     --case-danger: #f08a90;
     --case-warn: #e8b85a;
     --key: #33363b;
-    --ledge: #25272b;
     --key-pressed: #3a3d42;
     --key-pressed-ink: #ececea;
     --now-bg: #26292d;
@@ -279,7 +269,6 @@
     --accent-ledge: #6a2a06;
     --accent-text: #ef9f6a;
     --danger: #f08a90;
-    --danger-ledge: #8b5054;
     --danger-ink: #15181f;
     --danger-bg: #382427;
     --ok: #7ccf9c;
@@ -303,7 +292,7 @@
    accent darkened toward --ink until it keeps 4.5:1 on --surface-2 and the
    Now card. On dark backgrounds links use a lighter mix to keep 4.5:1.
    Theme tokens that set their own accent also set --link to it (theme.ts).
-   The ledge is the hue with 42% black.
+   --accent-ledge, mixed into the pressed fill, is the hue with 42% black.
    The logo tile is the brand gradient for orange and the plain accent
    otherwise, so presets and the other accents tint it.
    Accent fills keep the light hue in dark themes, so white text stays on

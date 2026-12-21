@@ -36,7 +36,7 @@ function checkTokens() {
   const root = base.slice(base.indexOf(":root {"), base.indexOf("}", base.indexOf(":root {")));
   const token = (name) => new RegExp(`--${name}:\\s*([^;]+);`).exec(root)?.[1].trim().toLowerCase();
   const server = join(site, "..");
-  const colours = ["bg", "surface", "surface-2", "line", "line-strong", "ink", "ink-2", "ink-3", "accent", "accent-ink", "accent-text", "accent-soft", "link", "case", "case-ink", "case-fill", "key", "ledge", "key-pressed", "field"];
+  const colours = ["bg", "surface", "surface-2", "line", "line-strong", "ink", "ink-2", "ink-3", "accent", "accent-ink", "accent-text", "accent-soft", "link", "case", "case-ink", "case-fill", "key", "key-pressed", "field"];
   const own = new RegExp(`(?<![\\w-])--(${colours.join("|")})\\s*:`, "g");
   for (const file of ["site/site.css", "site/home.css", "site/download.css", "application.css", "published.css"]) {
     const css = readFileSync(join(server, file), "utf8");

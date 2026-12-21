@@ -771,7 +771,6 @@ fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, Stri
         ("danger", danger.clone()),
         ("ok", ok),
         ("warn", warn.clone()),
-        ("danger-ledge", mix(&danger, "#000000", 0.58)),
         ("case", frame.clone()),
         ("case-ink", case_ink.clone()),
         ("case-fill", case_fill.clone()),
@@ -789,26 +788,10 @@ fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, Stri
             readable(&mix(&case_ink, &frame, 0.42), &case_ink, &[&frame], 3.0),
         ),
         ("case-key", mix(&case_ink, &frame, 0.16)),
-        (
-            "case-ledge",
-            if light_case {
-                mix(&case_ink, &frame, 0.32)
-            } else {
-                mix(&frame, "#000000", 0.5)
-            },
-        ),
         ("case-accent", readable(accent, &case_ink, &[&frame], 3.0)),
         ("case-danger", readable(&danger, &case_ink, &[&frame], 4.5)),
         ("case-warn", readable(&warn, &case_ink, &[&frame], 4.5)),
-        ("key", key.clone()),
-        (
-            "ledge",
-            if dark {
-                mix(&key, "#000000", 0.62)
-            } else {
-                mix(ink, lighter(m, &surface), 0.2)
-            },
-        ),
+        ("key", key),
         ("key-pressed", pressed),
         ("key-pressed-ink", ink.to_string()),
         ("now-bg", now_bg.clone()),
@@ -884,7 +867,6 @@ fn declarations(tokens: &[(&str, String)], dark: bool) -> String {
             "--link: var(--accent); --accent-text: var(--accent);".to_string(),
             "--accent-ledge: color-mix(in srgb, var(--accent) 58%, #000000);".to_string(),
             format!("--key: color-mix(in srgb, var(--ink) {key_mix}%, var(--bg));"),
-            "--ledge: color-mix(in srgb, var(--ink) 20%, var(--bg));".to_string(),
             "--key-pressed: var(--surface-2); --key-pressed-ink: var(--ink);".to_string(),
         ]);
     }
@@ -1091,22 +1073,22 @@ mod tests {
             (
                 json!({ "bg": "#eff1f5", "surface": "#e6e9ef", "surface-2": "#dce0e8", "line": "#ccd0da", "ink": "#4c4f69", "ink-2": "#5f627a", "accent": "#8839ef", "accent-ink": "#eff1f5" }),
                 false,
-                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --ink-3: #5f627a; --accent-text: #7d3dd7; --link: #7d3dd7; --accent-ledge: #4f218b; --line-strong: #7a7e92; --focus: #2c426d; --focus-module: #2c426d; --danger: #b4232c; --ok: #1b6e45; --warn: #885a04; --danger-ledge: #68141a; --case: #c2c5cc; --case-ink: #323445; --case-fill: #d7d9de; --case-ink-3: #4f5161; --case-line: #696b78; --case-key: #abaeb6; --case-ledge: #9497a1; --case-accent: #8839ef; --case-danger: #9a2631; --case-warn: #694c1b; --key: #e1e3e9; --ledge: #ced1d9; --key-pressed: #dce0e8; --key-pressed-ink: #4c4f69; --now-bg: #fafbfc; --field: #ffffff; --tip-bg: #454758; --tip-ink: #eff1f5; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);",
+                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --ink-3: #5f627a; --accent-text: #7d3dd7; --link: #7d3dd7; --accent-ledge: #4f218b; --line-strong: #7a7e92; --focus: #2c426d; --focus-module: #2c426d; --danger: #b4232c; --ok: #1b6e45; --warn: #885a04; --case: #c2c5cc; --case-ink: #323445; --case-fill: #d7d9de; --case-ink-3: #4f5161; --case-line: #696b78; --case-key: #abaeb6; --case-accent: #8839ef; --case-danger: #9a2631; --case-warn: #694c1b; --key: #e1e3e9; --key-pressed: #dce0e8; --key-pressed-ink: #4c4f69; --now-bg: #fafbfc; --field: #ffffff; --tip-bg: #454758; --tip-ink: #eff1f5; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);",
             ),
             (
                 json!({ "bg": "#ffffff", "surface": "#f6f8fa", "surface-2": "#eff2f5", "line": "#d1d9e0", "ink": "#1f2328", "ink-2": "#59636e", "accent": "#1f883d", "accent-ink": "#ffffff", "radius": "6px" }),
                 false,
-                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --ink-3: #636c77; --accent-text: #1f7e3b; --link: #1f7e3b; --accent-ledge: #124f23; --line-strong: #666c72; --focus: #1e3559; --focus-module: #1e3559; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --danger-ledge: #68141a; --case: #d2d5d8; --case-ink: #1f2328; --case-fill: #e2e4e6; --case-ink-3: #585c60; --case-line: #74777c; --case-key: #b5b9bc; --case-ledge: #999ca0; --case-accent: #1f883d; --case-danger: #b1232c; --case-warn: #7d5305; --key: #ececed; --ledge: #d2d3d4; --key-pressed: #eff2f5; --key-pressed-ink: #1f2328; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3e4246; --tip-ink: #ffffff; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(6px - 2px), 0px); --radius-key: calc(6px + 2px); --radius-lg: calc(6px + 6px);",
+                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --ink-3: #636c77; --accent-text: #1f7e3b; --link: #1f7e3b; --accent-ledge: #124f23; --line-strong: #666c72; --focus: #1e3559; --focus-module: #1e3559; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --case: #d2d5d8; --case-ink: #1f2328; --case-fill: #e2e4e6; --case-ink-3: #585c60; --case-line: #74777c; --case-key: #b5b9bc; --case-accent: #1f883d; --case-danger: #b1232c; --case-warn: #7d5305; --key: #ececed; --key-pressed: #eff2f5; --key-pressed-ink: #1f2328; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3e4246; --tip-ink: #ffffff; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(6px - 2px), 0px); --radius-key: calc(6px + 2px); --radius-lg: calc(6px + 6px);",
             ),
             (
                 json!({ "bg": "#0f1420", "surface": "#171d2c", "surface-2": "#1f2638", "line": "#2a3348", "ink": "#e6ebf5", "ink-2": "#9aa6c0", "accent": "#7aa2ff", "accent-ink": "#0f1420", "radius": "8px" }),
                 true,
-                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --bg: #181d29; --surface: #232834; --surface-2: #2d323d; --ink-2: #9da9c2; --ink-3: #9da9c2; --accent-text: #7aa2ff; --link: #7aa2ff; --accent-ledge: #475e94; --line-strong: #9ba1b0; --focus: #7aa2ff; --focus-module: #7aa2ff; --danger: #f08a90; --ok: #7ccf9c; --warn: #e8b85a; --danger-ledge: #8b5054; --case: #080b12; --case-ink: #e6ebf5; --case-fill: #292d34; --case-ink-3: #9fa3ac; --case-line: #656971; --case-key: #2c2f36; --case-ledge: #040609; --case-accent: #7aa2ff; --case-danger: #f08a90; --case-warn: #e8b85a; --key: #373c48; --ledge: #22252d; --key-pressed: #393e4a; --key-pressed-ink: #e6ebf5; --now-bg: #262b37; --field: #232834; --tip-bg: #e6ebf5; --tip-ink: #181d29; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(8px - 2px), 0px); --radius-key: calc(8px + 2px); --radius-lg: calc(8px + 6px);",
+                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --bg: #181d29; --surface: #232834; --surface-2: #2d323d; --ink-2: #9da9c2; --ink-3: #9da9c2; --accent-text: #7aa2ff; --link: #7aa2ff; --accent-ledge: #475e94; --line-strong: #9ba1b0; --focus: #7aa2ff; --focus-module: #7aa2ff; --danger: #f08a90; --ok: #7ccf9c; --warn: #e8b85a; --case: #080b12; --case-ink: #e6ebf5; --case-fill: #292d34; --case-ink-3: #9fa3ac; --case-line: #656971; --case-key: #2c2f36; --case-accent: #7aa2ff; --case-danger: #f08a90; --case-warn: #e8b85a; --key: #373c48; --key-pressed: #393e4a; --key-pressed-ink: #e6ebf5; --now-bg: #262b37; --field: #232834; --tip-bg: #e6ebf5; --tip-ink: #181d29; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(8px - 2px), 0px); --radius-key: calc(8px + 2px); --radius-lg: calc(8px + 6px);",
             ),
             (
                 json!({ "bg": "#ffffff", "ink": "#1d1c1d", "radius": "0px", "case": "#3f0e40" }),
                 false,
-                "--bg: #ffffff; --ink: #1d1c1d; --radius: 0px; --case: #3f0e40; --surface: #eeeeeb; --surface-2: #e2e2de; --line: #d9d9d5; --ink-2: #4a4d53; --ink-3: #5c5f64; --accent: #c4520f; --accent-ink: #ffffff; --accent-text: #a64812; --link: #a64812; --accent-ledge: #723009; --line-strong: #686867; --focus: #1e3356; --focus-module: #1e3356; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --danger-ledge: #68141a; --case-ink: #ffffff; --case-fill: #5c325d; --case-ink-3: #c2b2c2; --case-line: #907390; --case-key: #5e355f; --case-ledge: #200720; --case-accent: #c4520f; --case-danger: #ce6e74; --case-warn: #a88542; --key: #ececec; --ledge: #d2d2d2; --key-pressed: #e2e2de; --key-pressed-ink: #1d1c1d; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3f0e40; --tip-ink: #ffffff; --radius-sm: max(calc(0px - 2px), 0px); --radius-key: 0px; --radius-lg: 0px;",
+                "--bg: #ffffff; --ink: #1d1c1d; --radius: 0px; --case: #3f0e40; --surface: #eeeeeb; --surface-2: #e2e2de; --line: #d9d9d5; --ink-2: #4a4d53; --ink-3: #5c5f64; --accent: #c4520f; --accent-ink: #ffffff; --accent-text: #a64812; --link: #a64812; --accent-ledge: #723009; --line-strong: #686867; --focus: #1e3356; --focus-module: #1e3356; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --case-ink: #ffffff; --case-fill: #5c325d; --case-ink-3: #c2b2c2; --case-line: #907390; --case-key: #5e355f; --case-accent: #c4520f; --case-danger: #ce6e74; --case-warn: #a88542; --key: #ececec; --key-pressed: #e2e2de; --key-pressed-ink: #1d1c1d; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3f0e40; --tip-ink: #ffffff; --radius-sm: max(calc(0px - 2px), 0px); --radius-key: 0px; --radius-lg: 0px;",
             ),
         ] {
             assert_eq!(declarations(&clean_tokens(&tokens), dark), expected);

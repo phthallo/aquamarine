@@ -19,7 +19,7 @@ export interface Token { key: string; label: string; kind: "color" | "length" }
 
 // Every variable the editor exposes. The key is the variable name without
 // its dashes; the design system derives the rest (--ink-3, --line-strong,
-// the case, keys and ledges, the radius scale) from these.
+// the case, the keys, the radius scale) from these.
 export const TOKENS: Token[] = [
   { key: "bg", label: "Background", kind: "color" },
   { key: "surface", label: "Surface", kind: "color" },
@@ -287,14 +287,14 @@ function deriveKeys(t: Tokens, scheme: Scheme): Tokens {
     "accent-text": accentText, link: accentText, "accent-ledge": mixHex(accent, "#000000", 0.58),
     "line-strong": readable(mixHex(t.line, ink, 0.4), ink, [module, surface, pressed], 3),
     focus, "focus-module": focus,
-    danger: status.danger, ok: status.ok, warn: status.warn, "danger-ledge": mixHex(status.danger, "#000000", 0.58),
+    danger: status.danger, ok: status.ok, warn: status.warn,
     case: frame, "case-ink": caseInk, "case-fill": caseFill,
     "case-ink-3": readable(mixHex(caseInk, frame, 0.68), caseInk, [frame, caseFill], 4.5),
     "case-line": readable(mixHex(caseInk, frame, 0.42), caseInk, [frame], 3),
-    "case-key": mixHex(caseInk, frame, 0.16), "case-ledge": lightCase ? mixHex(caseInk, frame, 0.32) : mixHex(frame, "#000000", 0.5),
+    "case-key": mixHex(caseInk, frame, 0.16),
     "case-accent": readable(accent, caseInk, [frame], 3),
     "case-danger": readable(status.danger, caseInk, [frame], 4.5), "case-warn": readable(status.warn, caseInk, [frame], 4.5),
-    key, ledge: dark ? mixHex(key, "#000000", 0.62) : mixHex(ink, lighter(module, surface), 0.2),
+    key,
     "key-pressed": pressed, "key-pressed-ink": ink, "now-bg": nowBg,
     field: dark ? surface : lighter("#ffffff", module),
     "tip-bg": dark ? ink : lightCase ? tip : frame, "tip-ink": dark ? module : lightCase ? readable(t.bg, "#ffffff", [tip], 7) : caseInk
@@ -330,7 +330,6 @@ export function declarations(tokens: Tokens, scheme?: Scheme): string {
       `--link: var(--accent); --accent-text: var(--accent);`,
       `--accent-ledge: color-mix(in srgb, var(--accent) 58%, #000000);`,
       `--key: color-mix(in srgb, var(--ink) ${s === "dark" ? 15 : 8.5}%, var(--bg));`,
-      `--ledge: color-mix(in srgb, var(--ink) 20%, var(--bg));`,
       `--key-pressed: var(--surface-2); --key-pressed-ink: var(--ink);`
     );
   }
