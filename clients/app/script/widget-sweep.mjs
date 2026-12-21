@@ -402,7 +402,13 @@ async function records() {
 // Each tile keeps its share when a group has fewer widgets than `per`; the
 // main view takes what is left.
 function layout(kinds, size, picked) {
-  const widget = (kind) => (kind.startsWith("screen:") ? { kind: "screen", route: kind.slice(7) } : { kind, ...picked[kind] });
+  // `kind@{json}` adds that config, for a widget's view settings, such as
+  // tasks@{"detailed":true,"view":"kanban"}.
+  const widget = (given) => {
+    const [kind, json] = given.split(/@(.*)/s);
+    const extra = json ? JSON.parse(json) : {};
+    return kind.startsWith("screen:") ? { kind: "screen", route: kind.slice(7), ...extra } : { kind, ...picked[kind], ...extra };
+  };
   const leaves = kinds.map((kind) => ({ type: "leaf", widgets: [widget(kind)], active: 0 }));
   const share = (1 - size.main) / size.per;
   const tab = picked.note.page_id ? `page/${picked.note.page_id}` : "today";
@@ -437,7 +443,8 @@ function measure() {
 }
 
 async function sweep(args) {
-  const opt = (name, all) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1].split(",") : all; };
+  // Commas inside a kind's {json} do not split the list.
+  const opt = (name, all) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1].split(/,(?![^{]*})/) : all; };
   const themes = opt("themes", THEMES), kinds = opt("kinds", KINDS), sizes = opt("sizes", Object.keys(SIZES));
   const shots = opt("shots", [null])[0];
   if (shots) mkdirSync(shots, { recursive: true });
@@ -480,7 +487,7 @@ async function sweep(args) {
           await page.waitForTimeout(1000);
           if (theme !== "default" && !(await page.evaluate(() => document.adoptedStyleSheets.some((s) => s.cssRules.length)))) console.log(`${theme}: no theme stylesheet applied`);
           const rows = await page.evaluate(measure);
-          if (shots) await page.screenshot({ path: join(shots, `${theme}-${sizeName}-${group.join("+").replaceAll("/", "_")}.png`) });
+          if (shots) await page.screenshot({ path: join(shots, `${theme}-${sizeName}-${group.join("+").replace(/[^\w:+-]+/g, "_").slice(0, 200)}.png`) });
           group.forEach((kind, j) => {
             const r = rows[j];
             console.log(r
