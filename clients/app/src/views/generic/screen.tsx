@@ -2,7 +2,7 @@ import { For, Index, Show, createMemo, createResource, createSignal, onCleanup }
 import { Dynamic } from "solid-js/web";
 import "../../styles/saved_views.css";
 import { Portal } from "solid-js/web";
-import { ArrowUpRight, CalendarPlus, LayoutGrid, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
+import { ArrowUpRight, CalendarPlus, Ellipsis, LayoutGrid, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
 import type { PaletteItem } from "../../screens/palette";
 import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
@@ -59,8 +59,12 @@ function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
 
 // The view with its heading, also drawn by the Saved view widget with
 // `compact`: the pane's heading names it and `headSlot` takes its buttons.
-export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize }) {
+// `local`: a pane's own display, sort and filter laid over the saved view,
+// so the widget leaves the saved view as it is.
+export interface ViewOverlay { patch: () => ViewPatch; set: (patch: ViewPatch) => void }
+export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay }) {
   const s = useStore(props.store);
+  const change = (patch: ViewPatch) => (props.local ? props.local.set(patch) : updateView(props.store, props.view.id, patch));
   // A filter being typed applies at once and is saved, as one change to
   // undo, FILTER_SAVE_MS after the last keystroke, as on Lists.
   const [draft, setDraft] = createSignal<SavedView["filter"] | null>(null);
@@ -69,16 +73,17 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
     setDraft(next);
     clearTimeout(saving);
     saving = setTimeout(() => {
-      updateView(props.store, props.view.id, { filter: next });
+      change({ filter: next });
       setDraft(null);
     }, FILTER_SAVE_MS);
   };
   onCleanup(() => {
     clearTimeout(saving);
     const next = draft();
-    if (next) updateView(props.store, props.view.id, { filter: next });
+    if (next) change({ filter: next });
   });
-  const view = () => (draft() ? { ...props.view, filter: draft()! } : props.view);
+  const shown = (): SavedView => (props.local ? { ...props.view, ...props.local.patch() } as SavedView : props.view);
+  const view = () => (draft() ? { ...shown(), filter: draft()! } : shown());
   const today = () => s().today?.date || isoDate(new Date());
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const day = () => anchor() || today();
@@ -92,7 +97,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   const sort = (field: string) => {
     const now = view().sort;
     const next = now?.field !== field ? { field } : now.desc ? undefined : { field, desc: true };
-    updateView(props.store, view().id, { sort: next });
+    change({ sort: next });
   };
   const image = (item: { id: string; values: Record<string, unknown> }, field: string) => {
     const src = view().source;
@@ -104,10 +109,11 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   const filter = () => normalizeFilter(view().filter);
   const actions = () => (
     <div class="actions gview-actions">
-          <Show when={isTasks()}>
+          <Show when={isTasks() && !props.headSlot}>
             <FilterButton count={filterCount(filter())} expanded={filterOpen()} label={!atMost(size(), "compact")} onClick={() => setFilterOpen(!filterOpen())} />
           </Show>
-          <Display store={props.store} view={view()} source={source()} compact={atMost(size(), "compact")} />
+          <Display view={view()} source={source()} compact={atMost(size(), "compact")} set={change} pane={!!props.headSlot}
+            filters={props.headSlot && isTasks() ? { open: filterOpen(), count: filterCount(filter()), toggle: () => setFilterOpen(!filterOpen()) } : undefined} />
           <Show when={!props.compact} fallback={
             <IconButton label="Open view" onClick={() => props.nav.open(`view/${view().id}`)}><ArrowUpRight size={14} /></IconButton>
           }>
@@ -140,9 +146,11 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   );
 }
 
-// The Display menu: the kind, then the settings that kind reads.
-function Display(props: { store: Store; view: SavedView; source: Source; compact: boolean }) {
-  const set = (patch: ViewPatch) => updateView(props.store, props.view.id, patch);
+// The Display menu: the kind, then the settings that kind reads. With
+// `filters`, in a pane, it opens from the pane's ⋯ View settings button and
+// holds the Filters toggle too.
+function Display(props: { view: SavedView; source: Source; compact: boolean; set: (patch: ViewPatch) => void; pane: boolean; filters?: { open: boolean; count: number; toggle: () => void } | undefined }) {
+  const set = (patch: ViewPatch) => props.set(patch);
   const current = () => KIND_OPTIONS.find((k) => k.id === props.view.kind)!;
   const fields = () => props.source.fields;
   const select = (label: string, value: string | undefined, options: { id: string; label: string }[], onChange: (v: string | undefined) => void, none?: string) => {
@@ -166,11 +174,15 @@ function Display(props: { store: Store; view: SavedView; source: Source; compact
   };
   return (
     <Popover>
-      <PopoverTrigger as={Button} size="sm" variant="outline" class="view-picker" aria-label={`Display: ${current().name}`} title="Display">
-        <Dynamic component={current().icon} size={14} aria-hidden="true" />
-        <Show when={!props.compact}><span>{current().name}</span></Show>
-        <SlidersHorizontal size={13} aria-hidden="true" class="chev" />
-      </PopoverTrigger>
+      <Show when={props.pane} fallback={
+        <PopoverTrigger as={Button} size="sm" variant="outline" class="view-picker" aria-label={`Display: ${current().name}`} title="Display">
+          <Dynamic component={current().icon} size={14} aria-hidden="true" />
+          <Show when={!props.compact}><span>{current().name}</span></Show>
+          <SlidersHorizontal size={13} aria-hidden="true" class="chev" />
+        </PopoverTrigger>
+      }>
+        <PopoverTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={14} aria-hidden="true" /></PopoverTrigger>
+      </Show>
       <PopoverContent class="gview-display" trapFocus>
         <div class="gview-kinds" role="radiogroup" aria-label="Show as">
           <Index each={KIND_OPTIONS}>{(k) => (
@@ -209,6 +221,9 @@ function Display(props: { store: Store; view: SavedView; source: Source; compact
         <Show when={props.view.kind !== "chart"}>
           {select("Sort", props.view.sort?.field, asOptions([{ id: "title", label: "Title" }, ...fields().filter((f) => f.id !== "title" && f.type !== "image")]), (v) => set({ sort: v ? (props.view.sort?.desc ? { field: v, desc: true } : { field: v }) : undefined }), "As they come")}
         </Show>
+        <Show when={props.filters}>{(f) => (
+          <FilterButton count={f().count} expanded={f().open} label onClick={f().toggle} />
+        )}</Show>
       </PopoverContent>
     </Popover>
   );
@@ -379,8 +394,18 @@ export function SavedViewWidget(props: WidgetProps) {
   const s = useStore(props.store);
   const view = createMemo(() => (s(), props.config.view_id ? savedView(props.store, props.config.view_id) : null));
   const views = createMemo(() => (s(), savedViews(props.store)));
+  // The widget's own display, sort and filter, over the saved view's.
+  const [patch, setPatch] = createSignal<ViewPatch>({ ...(props.config.view_patch as ViewPatch | undefined) });
+  const change = (next: ViewPatch) => {
+    const merged: ViewPatch = { ...patch(), ...next };
+    setPatch(merged);
+    props.config.view_patch = merged;
+    props.tools.save();
+  };
   const pick = (id: string) => {
     props.config.view_id = id;
+    delete props.config.view_patch;
+    setPatch({});
     props.tools.save();
   };
   const add = async () => {
@@ -399,7 +424,7 @@ export function SavedViewWidget(props: WidgetProps) {
           </ul>
         </Show>
       }>
-        {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} compact headSlot={props.head} size={props.size} />}
+        {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} compact headSlot={props.head} size={props.size} local={{ patch, set: change }} />}
       </Show>
     </WidgetBody>
   );

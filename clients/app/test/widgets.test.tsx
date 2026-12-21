@@ -495,6 +495,29 @@ describe("Lists screen in a pane", () => {
   });
 });
 
+describe("saved view widget", () => {
+  beforeAll(() => preload("views/generic/screen"));
+
+  it("shows the saved view as another kind from its own View settings, leaving the saved view as it was", async () => {
+    const { createView, savedView } = await import("../src/views/generic/saved");
+    const config: Record<string, unknown> = {};
+    const tasks = [{ id: "t1", title: "Dig", status: "planned", position: 1, tags: [] }];
+    const { container, head, saved, store, done } = await mountWidget("saved-view", { tasks }, config, "full", async (store) => {
+      config.view_id = createView(store, { name: "Open work", source: { kind: "tasks" }, kind: "table", filter: { status: "open" } })!.id;
+    });
+    const id = saved.view_id!;
+    await vi.waitFor(() => expect(container.querySelector(".gview-table")).not.toBeNull());
+    head.querySelector<HTMLElement>('[aria-label="View settings"]')!.click();
+    const display = await vi.waitFor(() => { const el = document.querySelector<HTMLElement>(".gview-display"); expect(el).not.toBeNull(); return el!; });
+    expect(display.querySelector('[aria-label^="Filters"]')).not.toBeNull();
+    [...display.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent!.trim() === "Board")!.click();
+    await vi.waitFor(() => expect(container.querySelector(".vcol")).not.toBeNull());
+    expect(saved.view_patch).toEqual({ kind: "board" });
+    expect(savedView(store, id)!.kind).toBe("table");
+    done();
+  });
+});
+
 describe("recent notes widget", () => {
   it("lists canvases with the notes, newest first, and leaves folders out", async () => {
     const pages = [

@@ -25,8 +25,10 @@ export interface Widget {
   calendar?: { mode?: "month" | "day" | "three" | "week"; fit?: boolean; rolling?: boolean; zone?: string };
   // The links widget's graph shows two steps out.
   depth?: 2;
-  // The saved view the Saved view widget shows.
+  // The saved view the Saved view widget shows, and its own display, sort
+  // and filter over the saved view's.
   view_id?: string;
+  view_patch?: Record<string, unknown>;
 }
 
 export interface Tab {
