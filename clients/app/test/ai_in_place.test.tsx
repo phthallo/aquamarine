@@ -156,7 +156,7 @@ describe("AI changes in place", () => {
 
     const card = bar.querySelector<HTMLElement>(".ai-group")!;
     expect(card.querySelector(".uc-label")!.textContent).toBe("Add 2 tasks");
-    fireEvent.change(card.querySelector<HTMLInputElement>('.ai-item input[aria-label="Title"]')!, { target: { value: "Pay rent by Friday" } });
+    fireEvent.change(card.querySelector<HTMLTextAreaElement>('.ai-item [aria-label="Title"]')!, { target: { value: "Pay rent by Friday" } });
     fireEvent.click(button(card, "Add all"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pay rent by Friday", "Call landlord"]);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DemoBackend, NOT_IN_DEMO } from "../src/demo/backend";
+import { DemoBackend, NOT_IN_DEMO, PARAGRAPH_MS } from "../src/demo/backend";
 import { FIXTURES, playable } from "../src/demo/fixtures";
 import { openDemoStorage, prefixedStorage, type Backing } from "../src/demo/storage";
 
@@ -125,6 +125,36 @@ describe("the demo", () => {
     const restored = await (await call(backend, "GET", `/tasks/${taskId}`)).json();
     expect(restored.scheduled_at).toBe(original.scheduled_at);
     expect(new DemoBackend(prefixedStorage(localStorage)).state.tasks.find((t) => t.id === taskId)?.scheduled_at).toBe(original.scheduled_at);
+  });
+
+  // The app's own ask and poll, then the answer card's edit and Accept all.
+  it("answers a demo question as an AI run, then decides its changes in one batch", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const backend = new DemoBackend(prefixedStorage(localStorage));
+      const plan = FIXTURES.find((f) => f.id === "plan-hackathon-week")!;
+      expect((await call(backend, "POST", "/ai/runs", { prompt: "Something else", context: {} })).status).toBe(403);
+      const started = await (await call(backend, "POST", "/ai/runs", { prompt: plan.prompt, context: {} })).json();
+      expect(started).toMatchObject({ status: "running", reply: null, actions: [] });
+      vi.advanceTimersByTime(PARAGRAPH_MS);
+      expect(await (await call(backend, "GET", `/ai/runs/${started.id}`)).json()).toMatchObject({ status: "running", reply: plan.reply[0] });
+      vi.advanceTimersByTime(PARAGRAPH_MS * plan.reply.length);
+      const done = await (await call(backend, "GET", `/ai/runs/${started.id}`)).json();
+      expect(done.status).toBe("done");
+      expect(done.reply).toBe(plan.reply.join("\n\n"));
+      expect(done.actions).toHaveLength(plan.actions.length);
+      expect((await (await call(backend, "GET", `/ai/runs/${started.id}`)).json()).actions.map((a: any) => a.id)).toEqual(done.actions.map((a: any) => a.id));
+
+      const made = done.actions.find((a: any) => a.tool === "tasks_create");
+      await call(backend, "PATCH", `/ai/actions/${made.id}`, { arguments: { ...made.arguments, title: "Shop for snacks and drinks" } });
+      const ids = done.actions.map((a: any) => a.id);
+      await call(backend, "POST", `/ai/actions/${ids[1]}/reject`);
+      const { results } = await (await call(backend, "POST", "/ai/actions/batch", { ids, decision: "accept" })).json();
+      expect(results.map((r: any) => r.status)).toEqual(ids.map((_: string, n: number) => (n === 1 ? 409 : 200)));
+      expect(backend.state.tasks.some((t) => t.title === "Shop for snacks and drinks")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // What Today, a note, Needs you and the sidebar read on every visit. A

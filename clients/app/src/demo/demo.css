@@ -1,6 +1,6 @@
 /* The demo's frame around the app: one bar on top, the app below, and the
-   scripted answer beside it, or over its lower half on a phone. Only the
-   answer's text scrolls. */
+   app's answer card (screens/ai_answer.tsx) under the app while a scripted
+   answer shows. */
 .demo { display: flex; flex-direction: column; height: 100%; }
 .demo-bar {
   display: flex; align-items: center; gap: 12px; flex: none;
@@ -19,41 +19,8 @@
   .demo-bar [data-variant="ghost"]:hover { background: var(--case-fill); color: var(--case-ink); }
 }
 .demo-actions { display: flex; align-items: center; gap: 4px; flex: 1; justify-content: flex-end; min-width: 0; }
-.demo-body { position: relative; display: flex; flex: 1; min-height: 0; background: var(--case); }
+.demo-body { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--case); }
 .demo-app { flex: 1; min-width: 0; min-height: 0; position: relative; }
-.demo-answer {
-  display: flex; flex-direction: column; gap: 12px; flex: none;
-  width: min(380px, 40%); min-height: 0; padding: 12px 16px;
-  margin: 0 var(--gutter) var(--gutter) 0; border-radius: var(--radius-module);
-  background: var(--bg); color: var(--ink);
-}
-.demo-answer > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.demo-answer h2 { margin: 0; font-size: 1rem; font-weight: 600; }
-.demo-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-/* The reply is context for the changes under it: two lines until "More". */
-.demo-reply p { margin: 0 0 8px; line-height: 1.5; color: var(--ink-2); }
-.demo-reply:not(.open) p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
-.demo-more { height: auto; padding: 0; }
-.demo-changes { list-style: none; margin: 12px 0 0; padding: 0; }
-/* One line a change: what it does, its new time muted, then the tick and
-   cross; only "Accept all" is filled. */
-.demo-change { display: flex; align-items: center; gap: 4px; min-height: 44px; border-top: 1px solid var(--line); }
-.demo-answer > footer { display: flex; justify-content: flex-end; flex: none; }
-.demo-change .name { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; }
-.demo-change .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.demo-change .when { flex: none; color: var(--ink-3); font-size: var(--text-sm); }
-.demo-change[data-status="rejected"] .what { color: var(--ink-3); text-decoration: line-through; }
+.demo-answer { flex: none; padding: 0 var(--gutter) max(var(--gutter), env(safe-area-inset-bottom)); }
+.demo-answer > .ai-answer { width: min(720px, 100%); margin: 0 auto; }
 .demo-offer p { margin: 8px 0 0; color: var(--ink-2); }
-
-/* Phones and narrow windows: the answer covers the lower half. */
-@media (max-width: 767.98px) {
-  .demo-answer {
-    position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%;
-    z-index: var(--z-fixed, 30); margin: 0;
-    border-radius: var(--radius-module) var(--radius-module) 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 0.12);
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
-  }
-}
-
-/* E-ink: borders and weight, no shadow. */
-:root[data-eink="on"] .demo-answer { box-shadow: none; border-width: 2px; }

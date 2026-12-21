@@ -93,8 +93,8 @@ export function Sealed(props: { store: Store; thread: Thread }) {
 
 // The AI's answer, above the composer it was asked from (plan U9, option B).
 // The changes it proposes are also marked where they land; "Open in AI"
-// shows the whole conversation.
-export function AnswerCard(props: { store: Store; nav: Navigate; route: () => string; onClose: () => void; onOpen: (thread: string) => void; focusBox: () => void }) {
+// shows the whole conversation, where there is one to open.
+export function AnswerCard(props: { store: Store; nav: Navigate; route: () => string; onClose: () => void; onOpen?: ((thread: string) => void) | undefined; focusBox: () => void }) {
   const store = useStore(props.store);
   const thread = () => (store(), props.store.ai.thread);
   const send = (text: string) => void props.store.ai.ask(text, screenContext(props.route()), thread().id);
@@ -114,7 +114,9 @@ export function AnswerCard(props: { store: Store; nav: Navigate; route: () => st
       <Sealed store={props.store} thread={thread()} />
       <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={thread()} send={send} other={props.focusBox} />
       <p class="ai-answer-foot" hidden={!thread().runs.length}>
-        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.onOpen(thread().id)}>Open in AI</button>
+        <Show when={props.onOpen}>{(open) => (
+          <button type="button" class="link ai-link" data-tone="quiet" onClick={() => open()(thread().id)}>Open in AI</button>
+        )}</Show>
         <Show when={thread().runs.length && !thread().busy}>
           <button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(thread().id); props.onClose(); props.focusBox(); }}>New conversation</button>
         </Show>

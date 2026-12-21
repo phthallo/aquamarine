@@ -2,14 +2,16 @@
 // app uses from records kept in this browser's storage. Nothing leaves the
 // page: every request is answered here, and a route the demo doesn't have
 // is refused here too.
-import type { AiAction, CalendarEvent, Change, FocusSession, Me, Page, Project, Task } from "../types";
+import type { AiAction, AiRun, CalendarEvent, Change, FocusSession, Me, Page, Project, Task } from "../types";
 import { STARTER_SETS, SET_NAMES, addDays, at, eventDay, noteBody, ymd, type StarterSet } from "./starter";
-import { resolve, type Fixture } from "./fixtures";
+import { FIXTURES, resolve, type Fixture } from "./fixtures";
 import { CLIENT_VERSION } from "../diagnostics";
 
 const STATE_KEY = "demo_state";
 // Changes kept for /changes; a cursor older than these resets the client.
 const CHANGES_KEPT = 500;
+// Between reply paragraphs of a scripted answer.
+export const PARAGRAPH_MS = 450;
 export const NOT_IN_DEMO = "This isn't part of the demo.";
 export const DEMO_USER = "demo-user";
 export const DEMO_ACCOUNT = "demo-workspace";
@@ -140,9 +142,14 @@ function addSet(state: DemoState, set: StarterSet, today: Date) {
 const sameDay = (iso: string | null | undefined, date: string) => !!iso && ymd(new Date(iso)) === date;
 const overlaps = (event: CalendarEvent, date: string) => ymd(new Date(event.starts_at)) <= date && date <= ymd(new Date(new Date(event.ends_at).getTime() - 1));
 
+type DemoVerb = "apply" | "reject" | "undo" | "reopen";
+interface Started { fixture: Fixture; run: AiRun; at: number }
+
 export class DemoBackend extends EventTarget {
   state: DemoState;
   private storage: Storage & { written?(): Promise<void> };
+  // Runs of this page load; a reload starts the conversation over, as the app does.
+  private runs = new Map<string, Started>();
 
   constructor(storage: Storage & { written?(): Promise<void> }, today = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
     super();
@@ -282,6 +289,32 @@ export class DemoBackend extends EventTarget {
     }
     this.state.undo[action.id] = undo;
     return { ...action, status: "applied", result: result ? { id: result.id } : null };
+  }
+
+  // One decision on one action, as a single or batch request answers it.
+  private decide(actionId: string, verb: DemoVerb): { status: number; action?: AiAction; error?: string } {
+    const s = this.state;
+    const at = s.actions.findIndex((a) => a.id === actionId);
+    const action = s.actions[at];
+    if (!action) return { status: 404, error: "Not found" };
+    const from = verb === "undo" ? "applied" : verb === "reopen" ? "rejected" : "proposed";
+    if (action.status !== from) return { status: 409, action, error: "This change was already decided." };
+    const next = verb === "apply" ? this.apply(action) : verb === "undo" ? this.undo(action) : { ...action, status: verb === "reject" ? "rejected" as const : "proposed" as const };
+    s.actions[at] = next;
+    return { status: 200, action: next };
+  }
+
+  // A scripted run as it stands: one more reply paragraph every
+  // PARAGRAPH_MS, then the fixture's proposals once the reply is whole.
+  private runNow(started: Started): AiRun {
+    if (started.run.status !== "running") return started.run;
+    const paragraphs = started.fixture.reply;
+    const shown = Math.min(paragraphs.length, Math.floor((Date.now() - started.at) / PARAGRAPH_MS));
+    const reply = shown ? paragraphs.slice(0, shown).join("\n\n") : null;
+    started.run = shown < paragraphs.length
+      ? { ...started.run, reply }
+      : { ...started.run, reply, status: "done", actions: this.play(started.fixture) };
+    return started.run;
   }
 
   private undo(action: AiAction): AiAction {
@@ -426,6 +459,11 @@ export class DemoBackend extends EventTarget {
       if (project) {
         const found = s.projects.find((p) => p.id === project[1]);
         return found ? json(found) : refuse(404, "Not found");
+      }
+      const run = path.match(/^\/ai\/runs\/([^/]+)$/);
+      if (run) {
+        const found = this.runs.get(run[1]);
+        return found ? json(this.runNow(found)) : refuse(404, "Not found");
       }
       return refuse(404, NOT_IN_DEMO);
     }
@@ -573,17 +611,40 @@ export class DemoBackend extends EventTarget {
         ? found.planned_minutes + Number(body.delta) : found.planned_minutes;
       return json(this.write("FocusSession", { ...found, planned_minutes: planned, ...(body.auto_extend != null ? { auto_extend: !!body.auto_extend } : {}) }, "updated"));
     }
-    const decided = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
-    if (decided) {
-      const at = s.actions.findIndex((a) => a.id === decided[1]);
+    if (path === "/ai/runs" && method === "POST") {
+      const fixture = FIXTURES.find((f) => f.prompt === body.prompt);
+      if (!fixture) return refuse(403, NOT_IN_DEMO);
+      const run: AiRun = { id: id(), conversation_id: id(), prompt: fixture.prompt, reply: null, status: "running", error: null, question: null, actions: [], created_at: now() };
+      const started = { fixture, run, at: Date.now() };
+      this.runs.set(run.id, started);
+      return json(this.runNow(started), 201);
+    }
+    const cancel = path.match(/^\/ai\/runs\/([^/]+)\/cancel$/);
+    if (cancel && method === "POST") {
+      const found = this.runs.get(cancel[1]);
+      if (!found) return refuse(404, "Not found");
+      if (this.runNow(found).status === "running") found.run = { ...found.run, status: "cancelled" };
+      return json(found.run);
+    }
+    if (path === "/ai/actions/batch" && method === "POST") {
+      const verbs: Record<string, DemoVerb> = { accept: "apply", skip: "reject", undo: "undo", reopen: "reopen" };
+      const verb = verbs[body.decision];
+      if (!verb || !Array.isArray(body.ids)) return refuse(422, "Unknown decision.");
+      return json({ results: (body.ids as string[]).map((actionId) => ({ id: actionId, ...this.decide(actionId, verb) })) });
+    }
+    const edited = path.match(/^\/ai\/actions\/([^/]+)$/);
+    if (edited && method === "PATCH") {
+      const at = s.actions.findIndex((a) => a.id === edited[1]);
       const action = s.actions[at];
       if (!action) return refuse(404, "Not found");
-      const verb = decided[2];
-      const ready = verb === "undo" ? action.status === "applied" : action.status === "proposed";
-      if (!ready) return json({ error: "This change was already decided.", action }, 409);
-      const next = verb === "apply" ? this.apply(action) : verb === "reject" ? { ...action, status: "rejected" as const } : this.undo(action);
-      s.actions[at] = next;
-      return json(next);
+      if (action.status !== "proposed") return json({ error: "This change was already decided.", action }, 409);
+      s.actions[at] = { ...action, arguments: { ...action.arguments, ...body.arguments } };
+      return json(s.actions[at]);
+    }
+    const decided = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
+    if (decided) {
+      const out = this.decide(decided[1], decided[2] as DemoVerb);
+      return out.status === 404 ? refuse(404, "Not found") : json(out.status === 200 ? out.action : { error: out.error, action: out.action }, out.status);
     }
     return refuse(403, NOT_IN_DEMO);
   }

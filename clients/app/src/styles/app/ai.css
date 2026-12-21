@@ -69,7 +69,7 @@
 .ai-items { list-style: none; margin: 0; padding: 0 0 0 16px; }
 .ai-group:not(:has(.ai-group-head)) .ai-items { padding-left: 0; }
 .ai-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; min-height: 28px; max-width: 100%; border-radius: var(--radius-sm); }
-.ai-item .name { flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-item .name { flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow-wrap: break-word; }
 @media (hover: hover) and (pointer: fine) { .ai-item .name:hover { text-decoration: underline; text-underline-offset: 2px; } }
 .ai-item .state, .ai-item .err { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-item .err { flex: 0 1 auto; min-width: 0; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -79,7 +79,7 @@
 @media (hover: none) { .ai-item[data-status="applied"] .ai-decide { visibility: visible; } }
 .ai-item .ai-args { flex-basis: 100%; }
 /* The tray column is narrow: a title wraps to a second line before it's cut. */
-.tray-reply .ai-item .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.tray-reply .ai-item .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .ai-more { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
 .ai-more[aria-expanded="true"] { color: var(--ink); background: var(--state-hover); }
 @media (hover: hover) and (pointer: fine) { .ai-more:hover { color: var(--ink); background: var(--state-hover); } }
@@ -100,7 +100,7 @@
 .ai-ref .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-ref .when { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .ai-ref:hover { background: var(--state-hover); } }
-.ai-ref:focus-visible, .ai-chip:focus-visible, .ai-title:focus-visible, .ai-due:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ai-ref:focus-visible, .ai-chip:focus-visible, .ai-title > textarea:focus-visible, .ai-due:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ai-ref.done .t { color: var(--ink-3); text-decoration: line-through; }
 .ai-records.chips .ai-ref { margin: 0; min-height: 22px; color: var(--link); background: var(--surface-2); }
 .ai-records.chips .ai-ref .ref-icon { color: inherit; }
@@ -121,9 +121,16 @@
 .ai-item .ai-title { flex: none; max-width: calc(100% - 3rem); }
 :is(.ai-bar, .ai-convo, .uc-sheet) .ai-item:has(> .ai-title) { flex-wrap: wrap; }
 .ai-item:has(> .ai-title) > .ai-decide { margin-left: auto; }
-.ai-title { min-width: 4ch; max-width: 100%; field-sizing: content; height: 24px; padding: 0 4px; margin-left: -4px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; box-shadow: none; }
-.ai-title:focus { border-color: var(--line); background: var(--bg); }
-@media (hover: hover) and (pointer: fine) { .ai-title:hover { border-color: var(--line); background: var(--bg); } }
+/* The field and the hidden copy of its text share one grid cell, so the
+   field is as wide as the title and wraps it at max-width. */
+.ai-title { display: inline-grid; min-width: 4ch; max-width: 100%; margin-left: -4px; }
+.ai-title > textarea, .ai-title::after { grid-area: 1 / 1; min-width: 0; padding: 0 4px; border: 1px solid transparent; font: inherit; line-height: 22px; white-space: pre-wrap; overflow-wrap: break-word; }
+.ai-title::after { content: attr(data-value) " "; visibility: hidden; }
+/* As application.css sizes the field on narrow screens. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-title::after { font-size: 16px; } }
+.ai-title > textarea { width: 100%; height: 100%; min-height: 24px; margin: 0; overflow: hidden; resize: none; border-radius: var(--radius-sm); background: none; color: var(--ink); box-shadow: none; }
+.ai-title > textarea:focus { border-color: var(--line); background: var(--bg); }
+@media (hover: hover) and (pointer: fine) { .ai-title > textarea:hover { border-color: var(--line); background: var(--bg); } }
 .ai-due { flex: none; height: 22px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-2); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 span.ai-due { cursor: default; line-height: 22px; }
 .ai-due.empty { background: none; color: var(--ink-3); text-decoration: underline dotted; text-underline-offset: 3px; }

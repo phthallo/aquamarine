@@ -175,14 +175,22 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
   return (
     <>
       <SquareCheckBig size={14} class="ai-kind" aria-hidden="true" />
-      <input
-        class="ai-title"
-        aria-label="Title"
-        value={task().title}
-        size={Math.max(4, Math.min(task().title.length, 48))}
-        onChange={(e) => rename(e.currentTarget.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-      />
+      {/* data-value is a hidden copy of the title that sizes the field, so a
+          long title wraps instead of being cut off (ai.css). */}
+      <span class="ai-title" data-value={task().title}>
+        <textarea
+          aria-label="Title"
+          rows={1}
+          value={task().title}
+          onInput={(e) => {
+            const flat = e.currentTarget.value.replace(/\s*[\r\n]+\s*/g, " ");
+            if (flat !== e.currentTarget.value) e.currentTarget.value = flat;
+            e.currentTarget.parentElement!.dataset.value = flat;
+          }}
+          onChange={(e) => rename(e.currentTarget.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+        />
+      </span>
       <Show when={task().scheduled_at} fallback={
         <Show when={dating()} fallback={
           <button type="button" class="ai-due" classList={{ empty: !due() }} onClick={() => setDating(true)}>
