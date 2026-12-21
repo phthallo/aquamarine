@@ -47,8 +47,10 @@ const nodes = base.spec.nodes
     attrs: { align: { default: "" } },
     toDOM: (node) => ["p", alignAttrs(node.attrs.align), 0]
   } as NodeSpec)
+  // Links may sit in a heading; a Markdown heading is one line, so no break.
   .update("heading", {
     ...base.spec.nodes.get("heading")!,
+    content: "(text | image | wikilink | reference | footnote_ref)*",
     attrs: { level: { default: 1 }, align: { default: "" } },
     toDOM: (node) => [`h${node.attrs.level}`, alignAttrs(node.attrs.align), 0]
   } as NodeSpec)

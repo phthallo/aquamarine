@@ -22,10 +22,14 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
   const coarse = useMedia(COARSE);
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
-      view?.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
+      if (!view || view.state.sliceDoc(from, to).includes("\n")) return false;
+      view.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
+      return true;
     },
-    unlink(markdown, text) {
-      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+    unlink(markdown, text, near) {
+      const doc = view?.state.doc.toString() ?? "";
+      const after = doc.indexOf(markdown, near);
+      const at = after >= 0 ? after : doc.indexOf(markdown);
       if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: text } });
     },
     relink(markdown, link) {

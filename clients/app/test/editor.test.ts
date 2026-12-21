@@ -115,6 +115,14 @@ describe("rich editor Markdown", () => {
     expect(format("# Plan\nbody\n", "Plan", "italic")).toBe("# *Plan*\nbody\n");
   });
 
+  it("keeps a note link and a record link inside a heading", () => {
+    const source = "## [[Health]] and [@Anna](aquamarine:people/r1) plan\n\nbody\n";
+    const heading = fromMarkdown(source).doc.firstChild!;
+    expect(heading.type).toBe(schema.nodes.heading);
+    expect(heading.content.content.map((n) => n.type.name)).toEqual(["wikilink", "text", "reference", "text"]);
+    expect(format(source, "plan", "bold")).toBe("## [[Health]] and [@Anna](aquamarine:people/r1) **plan**\n\nbody\n");
+  });
+
   it("separates a rewritten paragraph from a list that followed it directly", () => {
     expect(format("intro\n- item\n", "intro", "bold")).toBe("**intro**\n\n- item\n");
   });

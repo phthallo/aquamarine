@@ -11,7 +11,7 @@ import { pasteOffersPlugin } from "../editor/paste_rich";
 import { slashAt, slashHint, textBeforeCaret, triggerHint } from "../editor/slash";
 import { triggerInsert } from "../editor/triggers";
 import { codeHighlight } from "../editor/code_highlight_rich";
-import { refreshRichSuggestions, richSuggestions } from "../editor/suggest_rich";
+import { refreshRichSuggestions, richSuggestions, richSuggestKey } from "../editor/suggest_rich";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { afterFrontmatter, splitFrontmatter } from "../markdown";
 import { render } from "../markdown_render";
@@ -138,28 +138,39 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
-      if (!view) return;
+      if (!view) return false;
       const { tr } = view.state;
-      if (link.kind === "wikilink") tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw: link.markdown }));
-      else if (link.kind === "notelink") tr.replaceWith(from, to, schema.text(link.text, [schema.marks.link.create({ href: link.href })]));
-      else if (link.kind === "reference") tr.replaceWith(from, to, schema.nodes.reference.create({ raw: link.markdown, href: link.href, label: link.label }));
-      else tr.insertText(link.markdown, from, to);
-      view.dispatch(markPulse(tr).scrollIntoView());
+      // Only words inside one line change: its block and the marks on the
+      // words (bold, italic) stay.
+      const $from = tr.doc.resolve(from);
+      const $to = tr.doc.resolve(to);
+      if (!$from.sameParent($to) || !$from.parent.isTextblock) return false;
+      const marks = (from < to ? $from.marksAcross($to) : $from.marks())?.filter((m) => m.type !== schema.marks.link) ?? [];
+      const node = link.kind === "wikilink" ? schema.nodes.wikilink.create({ raw: link.markdown }, null, marks)
+        : link.kind === "notelink" ? schema.text(link.text, [...marks, schema.marks.link.create({ href: link.href })])
+        : link.kind === "reference" ? schema.nodes.reference.create({ raw: link.markdown, href: link.href, label: link.label }, null, marks)
+        : link.markdown ? schema.text(link.markdown, marks) : null;
+      if (node && !$from.parent.canReplaceWith($from.index(), $to.indexAfter(), node.type, node.marks)) return false;
+      if (node) tr.replaceWith(from, to, node);
+      else tr.delete(from, to);
+      // Framed now, not after the typing pause: a frame then would read the
+      // link as the person writing in the line and drop its Undo.
+      view.dispatch(markPulse(tr).setMeta(richSuggestKey, true).scrollIntoView());
+      return true;
     },
-    unlink(markdown, text) {
+    unlink(markdown, text, near) {
       if (!view) return;
-      let at: number | null = null;
-      let size = 0;
+      const found: { at: number; size: number }[] = [];
       // A Markdown link is held as its words with a link mark.
       const href = /\]\(([^)]*)\)$/.exec(markdown)?.[1];
       view.state.doc.descendants((node, pos) => {
-        if (at != null) return false;
-        if ((node.type === schema.nodes.wikilink || node.type === schema.nodes.reference) && node.attrs.raw === markdown) { at = pos; size = node.nodeSize; return false; }
-        if (href && node.isText && node.marks.some((m) => m.type === schema.marks.link && m.attrs.href === href)) { at = pos; size = node.nodeSize; return false; }
-        if (node.isText && node.text!.includes(markdown)) { at = pos + node.text!.indexOf(markdown); size = markdown.length; }
+        if ((node.type === schema.nodes.wikilink || node.type === schema.nodes.reference) && node.attrs.raw === markdown) found.push({ at: pos, size: node.nodeSize });
+        else if (href && node.isText && node.marks.some((m) => m.type === schema.marks.link && m.attrs.href === href)) found.push({ at: pos, size: node.nodeSize });
+        else if (node.isText && node.text!.includes(markdown)) found.push({ at: pos + node.text!.indexOf(markdown), size: markdown.length });
         return true;
       });
-      if (at != null) view.dispatch(markPulse(view.state.tr.insertText(text, at, at + size)));
+      const hit = found.find((f) => f.at >= near) ?? found[0];
+      if (hit) view.dispatch(markPulse(view.state.tr.insertText(text, hit.at, hit.at + hit.size)));
     },
     relink(markdown, link) {
       if (!view || link.kind !== "reference") return;
@@ -170,7 +181,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       if (tr.docChanged) view.dispatch(tr.setMeta("addToHistory", false));
     },
     text: (from, to) => {
-      try { return view!.state.doc.textBetween(from, to, undefined, "￼"); } catch { return ""; }
+      // A block boundary reads as a line break, so words checked against
+      // this never match a range that crosses one.
+      try { return view!.state.doc.textBetween(from, to, "\n", "￼"); } catch { return ""; }
     },
     caret: () => view?.state.selection.head ?? null,
     anchor: (pos) => {

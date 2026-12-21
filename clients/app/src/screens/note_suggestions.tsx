@@ -153,9 +153,11 @@ export interface SuggestSource {
 
 // How the editor puts a link where the match was, and reads its line.
 export interface SuggestEdit {
-  link: (from: number, to: number, link: Link) => void;
-  // Puts `text` back where the link written as `markdown` is.
-  unlink: (markdown: string, text: string) => void;
+  // False when nothing was written: [from, to) is not words of one line.
+  link: (from: number, to: number, link: Link) => boolean;
+  // Puts `text` back where the link written as `markdown` is: the first
+  // such link from `near` on, else the first in the note.
+  unlink: (markdown: string, text: string, near: number) => void;
   // Points the link written as `markdown` at `link` instead, outside the
   // editor's undo history so a redo still waiting stays.
   relink: (markdown: string, link: Link) => void;
@@ -1358,8 +1360,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function writeLink(from: number, to: number, text: string, link: Link | null) {
     if (!link || edit.text(from, to) !== text) return null;
     writing = true;
-    try { edit.link(from, to, link); } finally { writing = false; }
-    return { markdown: link.markdown, text };
+    let wrote = false;
+    try { wrote = edit.link(from, to, link); } finally { writing = false; }
+    return wrote ? { markdown: link.markdown, text } : null;
   }
 
   function linkOver(item: AiShown, link: Link | null) {
@@ -1458,6 +1461,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // go, and the record's link takes the words before the first.
     const removed: Link = { kind: "text", markdown: "" };
     writing = true;
+    let wrote = false;
     try {
       kept.forEach((_, i) => {
         const at = kept.length - 1 - i;
@@ -1466,9 +1470,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       });
       if (kept.length) {
         edit.link(from + kept[0].start, from + kept[0].start, { kind: "text", markdown: " " });
-        edit.link(from, from + kept[0].start, link);
-      } else edit.link(from, to, link);
+        wrote = edit.link(from, from + kept[0].start, link);
+      } else wrote = edit.link(from, to, link);
     } finally { writing = false; }
+    if (!wrote) return null;
     const added = refs.length ? s.addRefs(record, refs) : [];
     return { markdown: link.markdown, text, refs: added };
   }
@@ -1566,7 +1571,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // An accept taken back ends the run of accepts too.
       const accepted = a.kind ? null : doneKind.get(a.key);
       if (accepted) s.count(accepted.kind, "undone", accepted.about);
-      if (a.link) edit.unlink(a.link.markdown, a.link.text);
+      if (a.link) edit.unlink(a.link.markdown, a.link.text, blocks[a.block]?.from ?? 0);
       if (a.linked?.refs.length) s.removeRefs(a.linked.record, a.linked.refs);
     }
     // An Undo of what Auto applied sets that kind to Ask, once.
