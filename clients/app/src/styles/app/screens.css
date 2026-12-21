@@ -205,8 +205,9 @@
 :is(.project-bar, .linked-chips) .chip.project .dot { background: var(--c); }
 /* A long project name is cut to the bar's width; the chip's title has it whole. */
 .project-bar .chip.project { min-width: 0; }
-/* A one-line empty state inside a list is a tint where its rows would be. */
-.lists-page .empty { padding: 10px 12px; border-radius: var(--radius-lg); background: var(--surface); }
+/* A one-line empty state inside a list is a tint where its rows would be,
+   with a row's inset and height and the group block's radius. */
+.lists-page .empty-line { min-height: 36px; padding: 8px 12px; line-height: 1.35; border-radius: var(--radius-lg); background: var(--surface); }
 .vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): projects are picked in the Filter bar, and each task is
@@ -703,5 +704,6 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 @media (hover: hover) and (pointer: fine) { .search-chip-words:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; } }
 .ask-answer { margin-top: 24px; font-size: var(--text-lg); line-height: 1.65; }
 .load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; font-size: var(--text-base); color: var(--ink-2); }
-.empty.no-match { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 4px 0; font-size: var(--text-sm); }
+/* EmptyState size="line" with an action: the text and its link on one line, centred on each other. */
+.empty-line:has(> *) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 

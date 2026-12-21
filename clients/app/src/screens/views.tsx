@@ -206,16 +206,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
       <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
-        <p class="empty no-match" role="status">
-          Nothing matches these filters
-          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
-        </p>
+        <EmptyState size="line" title="Nothing matches these filters" action={<Button variant="link" size="sm" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>} />
       </Show>
       <Show when={owner() === "mine" && !filterActive(filter()) && tasks().length === 0 && allTasks().length > 0}>
-        <p class="empty no-match" role="status">
-          No tasks are yours or unassigned
-          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setOwner("everyone")}>Show everyone's</Button>
-        </p>
+        <EmptyState size="line" title="No tasks are yours or unassigned" action={<Button variant="link" size="sm" onClick={() => setOwner("everyone")}>Show everyone's</Button>} />
       </Show>
       <Show when={allTasks().length > 0} fallback={
         <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => props.nav.newTask({})}>New task</Button>}>

@@ -16,7 +16,7 @@ export function EmptyState(props: { title: string; children?: JSX.Element; actio
         </div>
       </div>
     }>
-      <div class={props.class ? `empty ${props.class}` : "empty"}>{props.title}{props.action}</div>
+      <div class={props.class ? `empty empty-line ${props.class}` : "empty empty-line"} role="status">{props.title}{props.action}</div>
     </Show>
   );
 }
