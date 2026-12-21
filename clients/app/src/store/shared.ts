@@ -228,7 +228,7 @@ export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number; retries?: number; retryAt?: number } & (
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
-  | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
+  | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
   // `more`: the local tasks shown for the second and later lines, in order.
   | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource; more?: string[] }
@@ -311,7 +311,7 @@ export function sameRecord(a: Entry, b: Entry) {
 }
 // Writes that change a record already on the server, so a 404 says another
 // member deleted it.
-const TASK_EDITS = new Set(["task.update", "task.complete", "task.reopen", "task.pause", "task.resume", "task.unschedule"]);
+const TASK_EDITS = new Set(["task.update", "task.complete", "task.wont_do", "task.reopen", "task.pause", "task.resume", "task.unschedule"]);
 export const editsRecord = (e: Entry) => TASK_EDITS.has(e.kind) || (e.kind === "ext_record" && e.op === "update");
 export const DELETES = new Set(["task.delete", "project.delete", "routine.delete", "event.delete"]);
 // How long a write the server refused for now waits before it is sent
@@ -501,8 +501,9 @@ function titleRank(title: string | null | undefined, q: string) {
 // that starts with the query, as views.rs `page_rank`.
 export function byMatch(q: string, days: Set<string> = new Set()) {
   const rank = (x: { id?: string; title?: string }) => Math.min(titleRank(x.title, q), x.id && days.has(x.id) ? 1 : 3);
+  const closed = (x: { status?: string }) => Number(x.status === "done" || x.status === "wont_do");
   return (a: { id?: string; title?: string; status?: string; updated_at?: string }, b: typeof a) =>
-    rank(a) - rank(b) || Number(a.status === "done") - Number(b.status === "done") || byRecent(a, b);
+    rank(a) - rank(b) || closed(a) - closed(b) || byRecent(a, b);
 }
 
 // The lowercased names a page links to and its aliases: from the body once

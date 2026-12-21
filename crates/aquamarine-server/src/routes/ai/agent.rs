@@ -3295,7 +3295,7 @@ async fn with_open_tasks(
     };
     let open: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, title FROM tasks WHERE account_id = $1 AND page_id = $2 \
-         AND status <> 'done' ORDER BY position, created_at LIMIT 50",
+         AND status NOT IN ('done', 'wont_do') ORDER BY position, created_at LIMIT 50",
     )
     .bind(account)
     .bind(page)
@@ -3942,7 +3942,7 @@ async fn context_projects(
     }
     let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
         "SELECT p.id, p.name, (SELECT count(*) FROM tasks t WHERE t.account_id = p.account_id \
-         AND t.project_id = p.id AND t.status <> 'done') \
+         AND t.project_id = p.id AND t.status NOT IN ('done', 'wont_do')) \
          FROM projects p WHERE p.account_id = $1 AND p.id = ANY($2)",
     )
     .bind(account)

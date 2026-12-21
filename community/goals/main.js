@@ -92,10 +92,12 @@ function hours(minutes) {
 
 const projectId = (g) => PROJECT_REF.exec(g.data.project || "")?.[1] ?? null;
 
+// A task marked won't do counts toward neither number of a goal's progress.
 function tasksOf(g, tasks) {
   const project = projectId(g);
-  if (project) return tasks.filter((t) => t.project_id === project);
-  if (g.data.tag) return tasks.filter((t) => (t.tags || []).some((name) => name.toLowerCase() === g.data.tag.toLowerCase()));
+  const counted = tasks.filter((t) => t.status !== "wont_do");
+  if (project) return counted.filter((t) => t.project_id === project);
+  if (g.data.tag) return counted.filter((t) => (t.tags || []).some((name) => name.toLowerCase() === g.data.tag.toLowerCase()));
   return [];
 }
 

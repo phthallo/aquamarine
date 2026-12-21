@@ -128,7 +128,7 @@ export function BlockedByField(props: { store: Store; id: string; self?: string 
   const store = useStore(props.store);
   const chip = (id: string) => {
     const task = store().tasks.get(id);
-    return { label: !task ? "Deleted task" : task.status === "done" ? `${task.title} · done` : task.title };
+    return { label: !task ? "Deleted task" : task.status === "done" ? `${task.title} · done` : task.status === "wont_do" ? `${task.title} · won't do` : task.title };
   };
   const search = async (query: string) => {
     const words = query.trim().toLowerCase();

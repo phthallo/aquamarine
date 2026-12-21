@@ -356,7 +356,7 @@ pub async fn focus(s: &mut Session, what: &Focus) -> Result<Done, String> {
                     .as_array()
                     .map(|a| {
                         a.iter()
-                            .filter(|t| t["status"] != "done")
+                            .filter(|t| t["status"] != "done" && t["status"] != "wont_do")
                             .cloned()
                             .collect()
                     })

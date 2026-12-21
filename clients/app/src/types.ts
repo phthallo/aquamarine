@@ -4,7 +4,8 @@
 export interface Task {
   id: string;
   title: string;
-  status: "inbox" | "planned" | "done";
+  // `wont_do`: closed without being finished. See task_status.ts.
+  status: "inbox" | "planned" | "done" | "wont_do";
   position?: number;
   parent_id?: string | null;
   project_id?: string | null;

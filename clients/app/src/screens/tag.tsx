@@ -19,13 +19,14 @@ import { hostFor } from "../extensions/host";
 import { iconElement } from "../extensions/icons";
 import { openRecord } from "./open_reference";
 import { tagRoute } from "./routes";
+import { isClosed } from "../task_status";
 
 // Everything carrying one tag. Tasks and pages come from the store; events
 // are not synced, so they come from the server.
 export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   const store = useStore(props.store);
   const tasks = createMemo(() => [...store().tasks.values()].filter((t) => (t.tags || []).includes(props.name))
-    .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")));
+    .sort((a, b) => Number(isClosed(a)) - Number(isClosed(b))));
   const pages = createMemo(() => store().pageList.filter((p) => (p.tags || []).includes(props.name)));
   const [events, { refetch }] = createResource(() => props.store.api.taggedEvents(props.name).catch(() => [] as CalendarEvent[]));
   // Records are read as their extension, so a sealed collection is searched on this device.

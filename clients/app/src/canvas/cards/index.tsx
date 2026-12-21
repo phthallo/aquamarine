@@ -11,6 +11,7 @@ import type { Page } from "../../types";
 import { render } from "../../markdown_render";
 import { noteTitle } from "../../format";
 import { attempt, finishTask } from "../../notify";
+import { isClosed, isWontDo } from "../../task_status";
 import { CheckButton } from "../../ui/check-button";
 import { useStore } from "../../solid";
 import { COARSE, useMedia } from "../../ui/responsive";
@@ -59,7 +60,7 @@ function CardHeading(props: Ctx) {
 function StoreHeading(props: Ctx) {
   const store = useStore(props.store);
   const node = () => props.slot.node;
-  const heading = createMemo((): { text: string; icon?: Component<LucideProps> | null; done?: boolean; missing?: boolean } => {
+  const heading = createMemo((): { text: string; icon?: Component<LucideProps> | null; done?: boolean; skipped?: boolean; missing?: boolean } => {
     store();
     const n = node();
     if (n.type === "file") {
@@ -77,7 +78,7 @@ function StoreHeading(props: Ctx) {
     if (!sole) return { text: textTitle(n.text) };
     const core = parseCoreRef(sole.record);
     const task = core?.kind === "task" ? props.store.tasks.get(core.id) : undefined;
-    if (task) return { text: task.title, done: task.status === "done" };
+    if (task) return { text: task.title, done: task.status === "done", skipped: isWontDo(task) };
     const slash = sole.record.indexOf("/");
     const pill = savedPill(props.store, sole.record.slice(0, slash), sole.record.slice(slash + 1), sole.label);
     return { text: pill.text, icon: recordIcon(props.store, sole.record, sole.label) };
@@ -85,7 +86,7 @@ function StoreHeading(props: Ctx) {
   return (
     <div class="card-heading" classList={{ "card-missing": !!heading().missing, "card-heading-record": heading().icon !== undefined || heading().done !== undefined }}>
       {/* A drawn circle, not an icon component: dozens mount at once while zooming. */}
-      <Show when={heading().done !== undefined}><span class="card-heading-check" classList={{ done: !!heading().done }} aria-hidden="true" /></Show>
+      <Show when={heading().done !== undefined}><span class="card-heading-check" classList={{ done: !!heading().done, skipped: !!heading().skipped }} aria-hidden="true" /></Show>
       <Show when={heading().icon}>{(icon) => <Dynamic component={icon()} aria-hidden="true" />}</Show>
       <span class="card-heading-text">{heading().text}</span>
     </div>
@@ -243,8 +244,8 @@ function RecordBody(props: { store: Store; nav: CardNav; record: string; label: 
   return (
     <div class="card-record" data-ref={ref()}>
       <Show when={task()}>{(t) => (
-        <CheckButton class="card-check" data-canvas-live done={t().status === "done"} label={t().title}
-          onCheck={() => void (t().status === "done" ? attempt(() => props.store.reopenTask(t().id)) : finishTask(props.store, t().id))} />
+        <CheckButton class="card-check" data-canvas-live done={isClosed(t())} wontDo={isWontDo(t())} label={t().title}
+          onCheck={() => void (isClosed(t()) ? attempt(() => props.store.reopenTask(t().id)) : finishTask(props.store, t().id))} />
       )}</Show>
       <span class="card-chip" data-canvas-live><RecordCard store={props.store} nav={props.nav} record={props.record} label={props.label} /></span>
       <Show when={event()}>{(e) => <span class="card-when">{e().all_day ? "All day" : store().clock(e().starts_at)}</span>}</Show>

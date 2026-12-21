@@ -4,13 +4,13 @@
 // look and keys; a full-screen sheet on a phone, as every kit dialog is.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup } from "solid-js";
-import { CalendarDays, Circle, CircleCheck, FileText, Folder, LayoutDashboard, Repeat, Shapes } from "lucide-solid";
+import { CalendarDays, FileText, Folder, LayoutDashboard, Repeat, Shapes } from "lucide-solid";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { noteTitle } from "../format";
 import { recentRecords } from "../recent";
-import { Glyph, type Icon } from "../screens/palette";
+import { Glyph, taskGlyph, type Icon } from "../screens/palette";
 import type { SearchResults } from "../types";
 import type { CanvasNode } from "./model";
 import { extensionCard, pageCard, recordCard } from "./cards/resolve";
@@ -25,7 +25,7 @@ function rows(store: Store, r: SearchResults, canvasId: string | null): Found[] 
     ...r.pages.filter((p) => p.id !== canvasId && !p.archived_at && (!p.kind || p.kind === "page" || p.kind === "canvas")).map((p): Found => ({
       key: `page:${p.id}`, label: noteTitle(p), kind: p.kind === "canvas" ? "Canvas" : "Note", glyph: p.icon || (p.kind === "canvas" ? LayoutDashboard : FileText), card: (at) => pageCard(p, store.pages, at)
     })),
-    ...r.tasks.map((t): Found => ({ key: `task:${t.id}`, label: t.title, kind: "Task", glyph: t.status === "done" ? CircleCheck : Circle, card: (at) => recordCard("task", t.id, t.title, at) })),
+    ...r.tasks.map((t): Found => ({ key: `task:${t.id}`, label: t.title, kind: "Task", glyph: taskGlyph(t), card: (at) => recordCard("task", t.id, t.title, at) })),
     ...r.events.map((e): Found => ({ key: `event:${e.id}`, label: e.title, kind: "Event", glyph: CalendarDays, card: (at) => recordCard("event", e.id, e.title, at) })),
     ...r.projects.map((p): Found => ({ key: `project:${p.id}`, label: p.name, kind: "Project", glyph: Folder, card: (at) => recordCard("project", p.id, p.name, at) })),
     ...r.routines.map((x): Found => ({ key: `routine:${x.id}`, label: x.name, kind: "Routine", glyph: x.icon || Repeat, card: (at) => recordCard("routine", x.id, x.name, at) })),
@@ -42,7 +42,7 @@ export function AddPicker(props: { store: Store; canvasId: string | null; onPick
     store();
     return recentRecords(props.store).flatMap((row): Found[] => row.kind === "page"
       ? row.page.id === props.canvasId ? [] : [{ key: `page:${row.page.id}`, label: noteTitle(row.page), kind: row.page.kind === "canvas" ? "Canvas" : "Note", glyph: row.page.icon || FileText, card: (at) => pageCard(row.page, props.store.pages, at) }]
-      : [{ key: `task:${row.task.id}`, label: row.task.title, kind: "Task", glyph: row.task.status === "done" ? CircleCheck : Circle, card: (at) => recordCard("task", row.task.id, row.task.title, at) }]);
+      : [{ key: `task:${row.task.id}`, label: row.task.title, kind: "Task", glyph: taskGlyph(row.task), card: (at) => recordCard("task", row.task.id, row.task.title, at) }]);
   });
   const local = createMemo(() => (store(), query().trim() ? rows(props.store, props.store.localSearch(query()), props.canvasId) : []));
   const items = createMemo(() => {

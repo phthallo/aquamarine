@@ -2,7 +2,7 @@
 
 ## Summary
 
-A task is open or done. Completing marks it done, with the time it was completed. Reopening puts a done task back among the open ones. Pausing sets an open task aside without finishing it; resuming takes the pause off. Deleting removes the task, and its subtasks, for good.
+A task is open or closed. A closed task is done or won't do. Completing marks it done, with the time it was completed. "Won't do" closes it without finishing it: it leaves every open list as a done task does, but it never counts as finished. Reopening puts a closed task back among the open ones. Pausing sets an open task aside without finishing it; resuming takes the pause off. Deleting removes the task, and its subtasks, for good.
 
 Completing and reopening are one click on the check button at the left of a task row or card, or Space or X on a focused row, or the "Done" and "Reopen" buttons in the task editor ([task editor](task-editor.md)). Pausing and deleting are only in the task editor. Dragging a card into or out of Kanban's "Done" column also completes or reopens ([drag tasks](drag-tasks.md)). A task that repeats makes its next occurrence when it is completed ([recurrence](recurrence.md)).
 
@@ -20,6 +20,8 @@ stateDiagram-v2
     Open --> Paused: "Pause" (commit)
     Paused --> Open: "Resume", or a focus session starts on it (commit)
     Paused --> Done: completing clears the pause
+    Open --> WontDo: "Won't do" (commit)
+    WontDo --> Open: check button, Space or X, or "Reopen" (commit)
     Open --> Gone: "Delete" then the confirmation's "Delete"
     Open --> Open: "Delete" then Cancel, Escape or click outside (discard)
     Gone --> [*]
@@ -29,6 +31,7 @@ stateDiagram-v2
 
 - **Complete or reopen.** Click the round check button on a row or card. A task row has the label "Done" for an open task and "Reopen" for a done one. On a row focused with the arrow keys or J and K, Space or X presses it ([actions and input](../foundations/actions-and-input.md#starting)). Rows are in Today, task lists, search results, the tag screen and task widgets. In a task view (Lists, a project, a task widget) a row just completed with the pointer stays where it was, ticked and struck through, until the pointer leaves the view or 1.5 seconds pass, and only then moves to "Done"; so the next row does not slide under the pointer and take a quick second click. Clicking its check button again in that time reopens it. The arrow keys, J, K and F skip a row held this way. A row completed with Space or X moves to "Done" at once, and Down or J goes on to the next open row.
 - **The task editor.** "Done" completes and "Reopen" reopens. "Pause" and "Resume" pause and resume. "Delete" starts a delete. Each closes the dialog when it works.
+- **Won't do.** "Won't do" is in the task editor's "More actions" menu, a task row's context menu, the bar shown while several tasks are selected ([multi-select](multi-select.md)), and the command palette as "Mark as won't do" for the task row that had focus before the palette opened. It is offered only for an open task.
 - **Focus.** Finishing a focus session as done completes its task. Checking the last subtask in Focus completes the task too ([focus sessions](../focus/focus-sessions.md)).
 
 ### Ending at once
@@ -54,6 +57,8 @@ In the confirmation, the "Delete" button has the keyboard. The text reads "Delet
 - any waiting integration is told.
 
 **Reopen.** The task is marked open on this device at once. When the server accepts it, a task with a scheduled time becomes planned and one without becomes unscheduled ([unscheduled tasks](inbox.md)). Its completed time is cleared. In Kanban a task from "Done" returns to "Doing". This device makes the same planned-or-unscheduled choice at once, before the answer arrives. Reopening a repeating task also deletes the occurrence its completion made, unless that occurrence was changed since ([recurrence](recurrence.md)).
+
+**Won't do.** The task is marked won't do on this device at once and one write is queued. When the server accepts it, the task is closed with no completed time and any pause is cleared; in Kanban it is in the "Done" column. It leaves Today, the timeline, overdue, the open task lists, Needs you, Autoplan and Replan, close-out and the agents, as a done task does. It does not count as finished: it is left out of estimates and durations, the "How long did it take?" question and done counts in reports, and a won't-do subtask counts in neither number of its parent's subtask count. A repeating task skips this occurrence: its next occurrence is made as for a completion ([recurrence](recurrence.md)). Being blocked does not stop it. A row shows a muted cross in place of the check and a struck, muted title. Where a list shows done tasks ("Done" in the task filters, the List's Done group, Kanban's Done column), won't-do tasks show with them. In the workspace folder it is a ticked line in `Tasks/Done.md`. The note "Marked as won't do" offers "Undo" for 8 seconds, except for a repeating task; "Undo" reopens it. Reopening, by its check button or "Reopen", works as for a done task.
 
 **Pause and resume.** The task gets or loses a paused time. Nothing else about it changes: it stays in the same lists, with the same dates. The task has no marker in task lists. The task editor's button changes between "Pause" and "Resume", and the Focus screen says "Paused" for it and offers "Resume". A done task has no "Pause" button; completing a paused task clears the pause. Starting a focus session on a paused task resumes it.
 
@@ -117,7 +122,7 @@ After any of these the user is on the same screen with the task in the state the
 
 **Extensions.** No interaction, except extensions that read tasks seeing the new state.
 
-**AI and MCP.** Their completions, reopens and deletes arrive through the change feed.
+**AI and MCP.** Their completions, reopens and deletes arrive through the change feed. `tasks_update` with `status: "wont_do"` closes a task as won't do, as `POST /tasks/:id/wont_do` and a `PATCH` with that status do; `tasks_reopen` reopens it.
 
 **Notifications and webhooks.** Completing fires `task.completed`. Reopening fires `task.updated`. Deleting fires nothing. A completed task that was captured from Slack gets a reply in its thread, and a task pushed to Google Calendar or Todoist is updated or removed there ([integrations](../external/integrations.md)).
 
@@ -135,6 +140,6 @@ After any of these the user is on the same screen with the task in the state the
 ## Open questions and verification
 
 - **Product question:** should paused tasks be marked in task lists?
-- Kept tests: contract cases `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". `clients/app/test/store.test.js` "shows a reopened task with a time as planned before the server answers". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
+- Kept tests: contract cases `tasks/wont-do`, `mcp/tasks-blocked-and-snoozed`, `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". `clients/app/test/store.test.js` "shows a reopened task with a time as planned before the server answers". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

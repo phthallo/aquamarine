@@ -26,6 +26,7 @@ import { IconButton } from "~/ui/icon-button";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
+import { isClosed } from "../task_status";
 import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 
 // The Lists screen's views, loaded with that screen.
@@ -343,7 +344,7 @@ function CalendarWidget(props: WidgetProps) {
     const add = (d: string, item: DayItem) => byDay.set(d, [...(byDay.get(d) || []), item]);
     for (const [d, list] of events()) for (const e of list) add(d, { title: e.title || "Untitled", time: e.all_day ? "" : store().clock(e.starts_at) });
     for (const t of store().tasks.values() as Iterable<Task>) {
-      if (t.status === "done" || t.parent_id) continue;
+      if (isClosed(t) || t.parent_id) continue;
       const d = taskDay(t, store().pref("timezone"));
       if (d) add(d, { title: t.title, time: t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "" });
     }
@@ -456,7 +457,7 @@ function WeekWidget(props: WidgetProps) {
   const tasks = createMemo(() => {
     const byDay = new Map<string, Task[]>();
     for (const t of store().tasks.values() as Iterable<Task>) {
-      if (t.status === "done" || t.parent_id) continue;
+      if (isClosed(t) || t.parent_id) continue;
       const d = taskDay(t, store().pref("timezone"));
       if (d) byDay.set(d, [...(byDay.get(d) || []), t]);
     }
@@ -582,7 +583,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   const rows = createMemo(() => {
     const tz = store().pref("timezone");
     const open = (store().tasks.values() as unknown as Task[]);
-    return filterTasks(ownedTasks(store(), [...open].filter((t) => t.status !== "done" && !t.parent_id)), props.filter, tz)
+    return filterTasks(ownedTasks(store(), [...open].filter((t) => !isClosed(t) && !t.parent_id)), props.filter, tz)
       .map((t) => ({ task: t, day: taskDay(t, tz) }))
       .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || byDue(a.task, b.task));
   });

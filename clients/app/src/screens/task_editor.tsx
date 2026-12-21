@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { COARSE } from "~/ui/responsive";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, deleteNote, finishTask, notice } from "../notify";
+import { attempt, deleteNote, finishTask, notice, skipTask } from "../notify";
+import { isClosed, isWontDo } from "../task_status";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
 import { fmtDate, fmtMinutes, fmtTime, isoDate } from "../format";
@@ -413,7 +414,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // Subtasks are not in the store's map, so the answer only carries the status.
   function toggleSubtask(s: Task) {
     attempt(async () => {
-      const next = s.status === "done" ? await props.store.reopenTask(s.id) : await props.store.completeTask(s.id);
+      const next = isClosed(s) ? await props.store.reopenTask(s.id) : await props.store.completeTask(s.id);
       setSubtasks((list) => list.map((x) => (x.id === s.id ? withCompletion(x, next) : x)));
     });
   }
@@ -453,11 +454,16 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   }
 
   const done = existing?.status === "done";
+  const closed = !!existing && isClosed(existing);
   const paused = !!existing?.paused_at;
   // Edits made in the sheet save first, so ticking the box doesn't drop them.
   async function finish() {
     if (unsavedFields() && !(await persist())) return;
-    if (await (done ? attempt(() => props.store.reopenTask(id!)) : finishTask(props.store, id!))) props.onClose(true);
+    if (await (closed ? attempt(() => props.store.reopenTask(id!)) : finishTask(props.store, id!))) props.onClose(true);
+  }
+  async function wontDo() {
+    if (unsavedFields() && !(await persist())) return;
+    if (await skipTask(props.store, id!)) props.onClose(true);
   }
   async function pause() {
     if (await attempt(() => (paused ? props.store.resumeTask(id!) : props.store.pauseTask(id!)))) props.onClose(true);
@@ -559,7 +565,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           )}</Show>
           <div class="te-title">
             <Show when={existing}>
-              <CheckButton done={done} label={title().trim() || existing!.title} onCheck={finish} />
+              <CheckButton done={closed} wontDo={isWontDo(existing!)} label={title().trim() || existing!.title} onCheck={finish} />
             </Show>
             <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
               <textarea
@@ -613,8 +619,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={subtaskNote()}><p class="muted subtask-note">{subtaskNote()}</p></Show>
               <ul class="subtasks">
                 <For each={shownSubtasks()}>{(s) => (
-                  <li class={s.status === "done" ? "done" : ""}>
-                    <input type="checkbox" checked={s.status === "done"} aria-label={s.title} onChange={() => toggleSubtask(s)} />
+                  <li class={isClosed(s) ? "done" : ""}>
+                    <input type="checkbox" checked={isClosed(s)} aria-label={isWontDo(s) ? `${s.title} (won't do)` : s.title} onChange={() => toggleSubtask(s)} />
                     <input
                       type="text"
                       class="subtask-title"
@@ -800,13 +806,14 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       </div>
       <div class="te-actions">
         <Show when={existing}>
-          <Show when={!done && !isLocal(id)}><Button size="icon" variant="ghost" aria-label="Focus" title="Focus" onClick={focus}><Timer /></Button></Show>
+          <Show when={!closed && !isLocal(id)}><Button size="icon" variant="ghost" aria-label="Focus" title="Focus" onClick={focus}><Timer /></Button></Show>
           <DropdownMenu>
             <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "icon" })} aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent class="[&_svg]:size-4">
-              <Show when={!done}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
-              <Show when={!done && existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
-              <Show when={!done}><DropdownMenuSeparator /></Show>
+              <Show when={!closed}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
+              <Show when={!closed && existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
+              <Show when={!closed}><DropdownMenuItem onSelect={wontDo}><X /> Won't do</DropdownMenuItem></Show>
+              <Show when={!closed}><DropdownMenuSeparator /></Show>
               <Show when={props.store.aiEnabled}><DropdownMenuItem onSelect={askAbout}><MessageSquare /> Ask about this</DropdownMenuItem></Show>
               <ConvertItems from="task" convert onPick={convertTo} />
               <Show when={!isLocal(id)}><DropdownMenuItem onSelect={history}><History /> History</DropdownMenuItem></Show>

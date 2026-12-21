@@ -1,5 +1,6 @@
 import { isLocal, type Store } from "./store";
 import { coreRef, notesLinking } from "./links";
+import { isClosed } from "./task_status";
 
 const FENCE = /^\s*(?:```|~~~)/;
 const BOX = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(?=\]\s)/;
@@ -39,7 +40,8 @@ export async function syncTaskLines(store: Store, taskId: string, done: boolean)
     if (store.generation !== generation || !page || page.locked || page.body == null) continue;
     // Read now: an Undo may have reopened the task while the search ran.
     const status = store.tasks.get(taskId)?.status;
-    const body = tickTaskLines(page.body, id, status ? status === "done" : done);
+    // A won't-do task's line is ticked too: a checkbox has no third state.
+    const body = tickTaskLines(page.body, id, status ? isClosed({ status }) : done);
     if (body != null) await store.updatePage(pageId, { body });
   }
 }

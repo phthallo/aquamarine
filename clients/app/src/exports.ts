@@ -158,7 +158,8 @@ function csv(rows: unknown[][]) {
 export function tasksMarkdown(tasks: Task[]) {
   return tasks.map((t) => {
     const when = t.due_on ? ` (due ${t.due_on})` : "";
-    return `- [${t.status === "done" ? "x" : " "}] ${t.title.replace(/\s*\n\s*/g, " ")}${when}`;
+    // `[-]` is the Obsidian Tasks plugin's mark for a cancelled task.
+    return `- [${t.status === "done" ? "x" : t.status === "wont_do" ? "-" : " "}] ${t.title.replace(/\s*\n\s*/g, " ")}${when}`;
   }).join("\n") + "\n";
 }
 

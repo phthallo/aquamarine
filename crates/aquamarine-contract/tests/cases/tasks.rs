@@ -11,6 +11,7 @@ pub const CASES: &[Case] = &[
     case("tasks/agent-creator", agent_creator),
     case("tasks/pause-and-resume", pause_resume),
     case("tasks/complete-and-reopen", complete_reopen),
+    case("tasks/wont-do", wont_do),
     case("tasks/repeat-from-completion", repeat_from_completion),
     case("tasks/reminder", reminder),
     case("tasks/assignee", assignee),
@@ -307,6 +308,72 @@ fn complete_reopen(env: &Env) -> Outcome {
     ws.post(&format!("/tasks/{id}/reopen"), json!({}))?.ok()?;
     ws.get(&format!("/tasks/{next_id}"))?
         .same("/notes", json!("Front only"))
+}
+
+/// Won't do closes a task without finishing it: no completed time, off the
+/// open lists, not counted among done subtasks, allowed while blocked, and a
+/// repeating task still moves on to its next occurrence. Reopen undoes it.
+fn wont_do(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let yesterday = (today() - chrono::Days::new(1)).to_string();
+    let blocker = ws.create("/tasks", json!({ "title": "Fix the mower" }))?;
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Mow the lawn", "recurrence": "weekly", "due_on": yesterday,
+            "blocked_by": [blocker] }),
+    )?;
+    let edges = ws.create(
+        "/tasks",
+        json!({ "title": "Trim the edges", "parent_id": id }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Empty the box", "parent_id": id }),
+    )?;
+    let skipped = ws.patch(&format!("/tasks/{edges}"), json!({ "status": "wont_do" }))?;
+    skipped.same("/status", json!("wont_do"))?;
+    skipped.same("/completed_at", Value::Null)?;
+    let parent = ws.get(&format!("/tasks/{id}"))?;
+    parent.same("/subtasks_done", json!(0))?;
+    parent.same("/subtasks_total", json!(1))?;
+
+    let closed = ws.post(&format!("/tasks/{id}/wont_do"), json!({}))?;
+    closed.same("/status", json!("wont_do"))?;
+    closed.same("/completed_at", Value::Null)?;
+    let listed = ws.get("/tasks?status=wont_do")?;
+    if listed.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("wont_do list: {:?}", listed.pluck("", "title")));
+    }
+    let day = ws.get("/today")?;
+    if !day.pluck("/overdue", "title").is_empty() {
+        return Err(format!("overdue: {:?}", day.pluck("/overdue", "title")));
+    }
+    let next = ws.get("/tasks?status=inbox")?;
+    let due = json!((today() + chrono::Days::new(6)).to_string());
+    let found =
+        next.at("").as_array().into_iter().flatten().any(|t| {
+            t["title"] == json!("Mow the lawn") && t["due_on"] == due && t["id"] != json!(id)
+        });
+    if !found {
+        return Err(format!("no next occurrence: {:?}", next.pluck("", "title")));
+    }
+    // Closing it again makes no second occurrence.
+    ws.post(&format!("/tasks/{id}/wont_do"), json!({}))?.ok()?;
+    if ws.get("/tasks?status=inbox")?.pluck("", "id").len() != 2 {
+        return Err("a second won't do made another occurrence".into());
+    }
+
+    let reopened = ws.post(&format!("/tasks/{id}/reopen"), json!({}))?;
+    reopened.same("/status", json!("inbox"))?;
+    let open = ws.get("/tasks?status=inbox")?;
+    let mut ids = open.pluck("", "id");
+    ids.sort_by_key(|v| v.to_string());
+    let mut want = vec![json!(blocker), json!(id)];
+    want.sort_by_key(|v| v.to_string());
+    if ids != want {
+        return Err(format!("after reopen: {:?}", open.pluck("", "title")));
+    }
+    Ok(())
 }
 
 /// A repeat set to count from completion is due one step after the day it

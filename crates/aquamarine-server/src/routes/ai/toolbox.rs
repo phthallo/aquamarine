@@ -1769,6 +1769,12 @@ pub(super) async fn summary(
             named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?,
             arg("agent")
         ),
+        "tasks_update" if args.get("status").and_then(Value::as_str) == Some("wont_do") => {
+            format!(
+                "Mark task {} as won't do",
+                named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
+            )
+        }
         "tasks_update" => format!(
             "Change task {}: {}",
             named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?,

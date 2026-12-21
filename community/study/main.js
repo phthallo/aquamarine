@@ -186,7 +186,7 @@ async function taskOrNull(id) {
 async function syncTask(a, wanted) {
   const task = await taskOrNull(a.data.task_id);
   if (!wanted) {
-    if (task && task.status !== "done") await aquamarine.tasks.delete(task.id).catch(() => {});
+    if (task && task.status !== "done" && task.status !== "wont_do") await aquamarine.tasks.delete(task.id).catch(() => {});
     return task ? { task_id: null } : {};
   }
   if (!task) {

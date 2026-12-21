@@ -5,7 +5,8 @@ import type { Nav, Screen } from "./shell";
 import type { Answer, SearchRecord, SearchResults } from "../types";
 import { ApiError } from "../api";
 import { errorText } from "../notify";
-import { CalendarDays, Circle, CircleCheck, FileText, History, Plus, Repeat, Shapes } from "lucide-solid";
+import { CalendarDays, FileText, History, Plus, Repeat, Shapes } from "lucide-solid";
+import { taskGlyph } from "./palette";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -269,7 +270,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           <h2>Recent</h2>
           <For each={recent()}>{(row) => (row.kind === "page"
             ? <RecordRow href={`#/page/${row.page.id}`} icon={FileText} glyph={row.page.icon || undefined} title={noteTitle(row.page)} when={fmtRelative(editedAt(row.page), "short")} {...draggable({ type: "page", page_id: row.page.id }, noteTitle(row.page))} />
-            : <RecordRow onClick={() => props.nav.task(row.task.id)} icon={row.task.status === "done" ? CircleCheck : Circle} title={row.task.title} />
+            : <RecordRow onClick={() => props.nav.task(row.task.id)} icon={taskGlyph(row.task)} title={row.task.title} />
           )}</For>
         </section>
       </Show>

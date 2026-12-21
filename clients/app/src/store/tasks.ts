@@ -46,6 +46,15 @@ export abstract class StoreTasks extends StoreCalendar {
     return task;
   }
 
+  // Closes the task without finishing it. The server makes a repeating
+  // task's next occurrence, as for a completion.
+  async wontDoTask(id: string) {
+    const task = this.patchTask(id, { status: "wont_do", completed_at: null, paused_at: null });
+    this.enqueue({ kind: "task.wont_do", id });
+    this.syncTaskLines(id, true);
+    return task;
+  }
+
   async reopenTask(id: string) {
     // As the server decides: a task with a time is planned again.
     const known = this.tasks.get(id) ?? [...this.subtasks.values()].flat().find((t) => t.id === id);

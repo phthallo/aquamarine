@@ -16,6 +16,7 @@ import {
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
 } from "~/ui/dropdown-menu";
 import { attempt } from "../notify";
+import { isClosed, isWontDo } from "../task_status";
 import { fmtClock, fmtMinutes, fmtRelative, fmtTime } from "../format";
 import { screenKey } from "../keys";
 import { Section } from "./today";
@@ -100,12 +101,12 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
 
   function toggleSubtask(sub: Task) {
     act(async () => {
-      const next = sub.status === "done" ? await props.store.reopenTask(sub.id) : await props.store.completeTask(sub.id);
+      const next = isClosed(sub) ? await props.store.reopenTask(sub.id) : await props.store.completeTask(sub.id);
       const list = subtasks().map((x) => (x.id === sub.id ? withCompletion(x, next) : x));
       setSubtasks(list);
       // Checking off the last subtask completes the task.
       const s = session();
-      if (s && !s.ended_at && list.every((x) => x.status === "done")) await props.store.finishFocus(s.id, "finished", "done");
+      if (s && !s.ended_at && next.status === "done" && list.every(isClosed)) await props.store.finishFocus(s.id, "finished", "done");
     });
   }
 
@@ -347,8 +348,8 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                 <Show when={s().task_id && (subtasks().length || adding())}>
                   <div class="subtasks">
                     <For each={subtasks()}>{(sub) => (
-                      <div class={sub.status === "done" ? "task done" : "task"} tabIndex={-1} data-row data-ref={`task:${sub.id}`} onClick={() => toggleSubtask(sub)}>
-                        <CheckButton done={sub.status === "done"} label={sub.title} disabled={busy()} onCheck={(e) => { e.stopPropagation(); toggleSubtask(sub); }} />
+                      <div class={isClosed(sub) ? "task done" : "task"} tabIndex={-1} data-row data-ref={`task:${sub.id}`} onClick={() => toggleSubtask(sub)}>
+                        <CheckButton done={isClosed(sub)} wontDo={isWontDo(sub)} label={sub.title} disabled={busy()} onCheck={(e) => { e.stopPropagation(); toggleSubtask(sub); }} />
                         <span class="body">{sub.title}</span>
                       </div>
                     )}</For>

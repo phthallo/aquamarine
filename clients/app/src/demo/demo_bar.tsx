@@ -53,7 +53,7 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
   const lookup = (): Lookup => {
     const s = store()
     return {
-      task: (title) => [...s.tasks.values()].find((t) => t.title === title && t.status !== "done"),
+      task: (title) => [...s.tasks.values()].find((t) => t.title === title && t.status !== "done" && t.status !== "wont_do"),
       project: () => undefined,
       note: (title) => [...s.pages.values()].find((p) => p.title === title && p.kind !== "folder" && !p.archived_at)?.id
     }

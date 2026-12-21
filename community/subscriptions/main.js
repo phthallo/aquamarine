@@ -339,7 +339,7 @@ async function taskOrNull(id) {
 // answer; a done one stays as a record of the answer. Returns whether it went.
 async function removeReminder(id) {
   const task = await taskOrNull(id);
-  if (!task || task.status === "done") return false;
+  if (!task || task.status === "done" || task.status === "wont_do") return false;
   await aquamarine.tasks.delete(id);
   return true;
 }
@@ -359,7 +359,7 @@ async function syncEvent(record, wanted, events, zone) {
 async function syncReminder(record, wanted) {
   const data = record.data;
   const task = await taskOrNull(data.reminder_task_id);
-  const open = task && task.status !== "done" ? task : null;
+  const open = task && task.status !== "done" && task.status !== "wont_do" ? task : null;
   if (!wanted) {
     if (open) await aquamarine.tasks.delete(open.id);
     return { reminder_task_id: null, reminder_for: null };

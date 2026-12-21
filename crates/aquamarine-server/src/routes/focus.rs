@@ -203,7 +203,7 @@ fn client_time(sent: Option<String>, ws: &Ws) -> NaiveDateTime {
 fn block_started(focus: &Focus, task: Option<&Stored>, ws: &Ws) -> bool {
     let Some(task) = task else { return false };
     let now = time::now();
-    !task.done()
+    !task.closed()
         && task.f.scheduled_at.is_some_and(|at| at <= now)
         && task
             .scheduled_end(ws)

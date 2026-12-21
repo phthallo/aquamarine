@@ -72,7 +72,7 @@ async fn stuck(ctx: StuckCtx, State(state): State<AppState>) -> Result<Json<Valu
          FROM stuck_tasks s JOIN tasks t ON t.id = s.task_id \
          LEFT JOIN users u ON u.id = s.agent_id \
          WHERE s.account_id = $1 AND s.user_id = $2 AND s.kept_at IS NULL \
-         AND t.completed_at IS NULL \
+         AND t.completed_at IS NULL AND t.status <> 'wont_do' \
          ORDER BY s.flagged_at, s.task_id LIMIT $3",
     )
     .bind(ctx.account.id)

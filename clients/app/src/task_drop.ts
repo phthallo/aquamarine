@@ -2,6 +2,7 @@
 
 import type { Store } from "./store";
 import { isoDate } from "./format";
+import { isClosed } from "./task_status";
 
 export type TaskDestination =
   | { kind: "inbox" }
@@ -18,7 +19,7 @@ export function routeDestination(route: string, store: Store): TaskDestination |
 
 export async function moveTask(store: Store, id: string, to: TaskDestination) {
   const task = store.tasks.get(id);
-  if (!task || task.status === "done") return;
+  if (!task || isClosed(task)) return;
   switch (to.kind) {
     case "inbox":
       if (task.scheduled_at) await store.unscheduleTask(id);

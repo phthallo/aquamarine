@@ -38,6 +38,7 @@ import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, Suggest
 import type { Component } from "solid-js";
 import { noteLinkParts, proseDates } from "../note_links";
 import { openTwin } from "../task_twin";
+import { isClosed } from "../task_status";
 
 // The margin key of a kept answer.
 const ANSWER = "answer|";
@@ -414,7 +415,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     openTask: (title) => !!openTwin(store, title),
     records() {
       const events = store.cachedEvents().filter((e) => !e.locked).map((e) => ({ id: e.id, kind: "event" as const, title: e.title, start: localStamp(e.starts_at), end: localStamp(e.ends_at) }));
-      const tasks = [...store.tasks.values()].filter((t) => t.status !== "done" && !t.completed_at).map((t) => ({ id: t.id, kind: "task" as const, title: t.title, ...(t.due_on ? { due: t.due_on } : t.scheduled_at ? { due: localStamp(t.scheduled_at).slice(0, 10) } : {}) }));
+      const tasks = [...store.tasks.values()].filter((t) => !isClosed(t) && !t.completed_at).map((t) => ({ id: t.id, kind: "task" as const, title: t.title, ...(t.due_on ? { due: t.due_on } : t.scheduled_at ? { due: localStamp(t.scheduled_at).slice(0, 10) } : {}) }));
       return [...events, ...tasks];
     },
     addRefs: (r, refs) => addRefs(store, r, refs),

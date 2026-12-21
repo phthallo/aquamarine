@@ -77,7 +77,7 @@ async function openRecordMenu(store: Store, target: MenuTarget) {
 describe("record menu items", () => {
   it.each<[string, (el: HTMLElement) => MenuTarget, Record<string, string>, string[]]>([
     ["an open task", (el) => ({ kind: "task", id: "a", el }), {}, [
-      "Open · file-text", "Mark done · check", "Start focus · timer", "History · history", "Automate… · workflow", "---", "!Delete · trash-2"
+      "Open · file-text", "Mark done · check", "Won't do · x", "Start focus · timer", "History · history", "Automate… · workflow", "---", "!Delete · trash-2"
     ]],
     ["a done task", (el) => ({ kind: "task", id: "d", el }), {}, [
       "Open · file-text", "Reopen · rotate-ccw", "History · history", "Automate… · workflow", "---", "!Delete · trash-2"

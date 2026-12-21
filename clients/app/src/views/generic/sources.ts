@@ -3,7 +3,8 @@ import type { Store } from "../../store";
 import type { Nav } from "../../screens/shell";
 import type { CalendarEvent, Page, Task } from "../../types";
 import { useStore } from "../../solid";
-import { attempt, finishTask, undoNote } from "../../notify";
+import { attempt, finishTask, skipTask, undoNote } from "../../notify";
+import { isClosed } from "../../task_status";
 import { hostFor } from "../../extensions/hosts";
 import { openEvent, openRecord } from "../../screens/open_reference";
 import { filterTasks, ownedTasks } from "../task_filters";
@@ -91,9 +92,9 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
     return ordered.map((t): ViewItem => ({
       id: t.id,
       title: t.title,
-      done: t.status === "done",
+      done: isClosed(t),
       values: {
-        title: t.title, status: t.status, priority: String(t.priority || 0), column: String(t.status === "done" ? 3 : t.board_column ?? 0),
+        title: t.title, status: t.status, priority: String(t.priority || 0), column: String(isClosed(t) ? 3 : t.board_column ?? 0),
         project: t.project_id ?? "", tags: t.tags || [], day: taskDay(t, tz), due_on: t.due_on ?? null, scheduled_at: t.scheduled_at ?? null,
         duration: t.duration_minutes ?? null
       }
@@ -119,11 +120,15 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
       const task = live(item.id);
       if (!task) return;
       if (field.id === "status") {
-        if ((key === "done") === (task.status === "done")) return;
+        if (key === task.status) return;
         if (key === "done") return void finishTask(store, task.id);
+        if (key === "wont_do") return void skipTask(store, task.id);
+        // Inbox and planned follow from the task's time, so only a closed task moves.
+        if (!isClosed(task)) return;
+        const close = task.status === "wont_do" ? skipTask : finishTask;
         return void attempt(async () => {
           await store.reopenTask(task.id);
-          undoNote(`Reopened ${task.title}`, () => finishTask(store, task.id));
+          undoNote(`Reopened ${task.title}`, () => close(store, task.id));
         });
       }
       const patch: Patch = field.id === "priority" ? { priority: Number(key) || 0 }
@@ -132,7 +137,7 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
       const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Patch;
       void attempt(async () => {
         await apply(task, patch);
-        undoNote(`Moved ${task.title}`, () => apply(live(task.id) ?? task, field.id === "column" && task.status === "done" ? { board_column: 3 } : before), () => apply(live(task.id) ?? task, patch));
+        undoNote(`Moved ${task.title}`, () => apply(live(task.id) ?? task, field.id === "column" && isClosed(task) ? { board_column: 3 } : before), () => apply(live(task.id) ?? task, patch));
       });
     }
   };

@@ -167,7 +167,7 @@ pub(super) const NOTIFY_ME: &str = "notify_me";
 pub(super) const PUBLICATION_TOOLS: &[&str] =
     &["notes_publication_get", "notes_publish", "notes_unpublish"];
 
-const STATUSES: [&str; 3] = ["inbox", "planned", "done"];
+const STATUSES: [&str; 4] = ["inbox", "planned", "done", "wont_do"];
 const RECORD_REFS_LIMIT: usize = 20;
 
 /// `McpWorkspace::AGENT_TOOLS`: `TOOLS` in order, then `AI_TOOLS`.
@@ -398,7 +398,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_list",
             "read:tasks",
-            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` on every day through `to` (a week: date is its first day, to its last). `assignee` picks whose: a member's name or user id, \"me\", \"unassigned\" or \"everyone\"; left out, your tasks and the unassigned ones. Snoozed tasks are left out unless `include_snoozed` is true. `limit` defaults to 50.",
+            "List top-level tasks. `status` is inbox, planned, done or wont_do; `date` lists the tasks scheduled or due on a day, and with `to` on every day through `to` (a week: date is its first day, to its last). `assignee` picks whose: a member's name or user id, \"me\", \"unassigned\" or \"everyone\"; left out, your tasks and the unassigned ones. Snoozed tasks are left out unless `include_snoozed` is true. `limit` defaults to 50.",
             json!({
                 "status": { "type": "string", "enum": STATUSES },
                 "include_snoozed": { "type": "boolean" },
@@ -426,8 +426,17 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_update",
             "write:tasks",
-            "Change a task's fields.",
-            with_id(&task_fields),
+            "Change a task's fields. `status: \"wont_do\"` closes it as won't do: it leaves the open lists like a done task but never counts as finished, and a repeating task moves on to its next occurrence. tasks_reopen opens it again.",
+            {
+                let mut fields = with_id(&task_fields);
+                if let Some(fields) = fields.as_object_mut() {
+                    fields.insert(
+                        "status".into(),
+                        json!({ "type": "string", "enum": ["wont_do"], "description": "Close the task as won't do" }),
+                    );
+                }
+                fields
+            },
             &["id"],
         ),
         tool(
@@ -440,7 +449,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_reopen",
             "write:tasks",
-            "Reopen a done task.",
+            "Reopen a done or won't-do task.",
             only_id.clone(),
             &["id"],
         ),
@@ -2563,7 +2572,9 @@ async fn result(
                 let before = tasks::find_for_update(conn, ws, &id).await?;
                 let mut task = before.clone();
                 let tag_names = task.assign(&params, conn, ws).await?;
-                tasks::save(conn, &mut writes.changes, ws, &before, task, tag_names).await?
+                let task =
+                    tasks::save(conn, &mut writes.changes, ws, &before, task, tag_names).await?;
+                tasks::close_if_sent(conn, &mut writes.changes, ws, &params, task).await?
             };
             with_when(one(conn, ws, "Task", task.id).await?, ws.zone)
         }
@@ -2833,6 +2844,7 @@ fn task_params(args: &Map<String, Value>) -> Params {
         "reminder_minutes",
         "source_anchor",
         "snoozed_until",
+        "status",
     ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());

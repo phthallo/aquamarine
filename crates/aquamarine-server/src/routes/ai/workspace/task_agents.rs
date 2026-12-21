@@ -170,9 +170,9 @@ async fn agent_of(conn: &mut PgConnection, run: Uuid) -> Result<Option<Uuid>, sq
 }
 
 /// SQL for the open tasks `t` of member `$2` in workspace `$1`: theirs or
-/// no one's, not done, paused, snoozed, repeating or an extension's.
+/// no one's, not closed, paused, snoozed, repeating or an extension's.
 const OPEN_TASKS: &str = "t.account_id = $1 AND (t.assignee_id = $2 OR t.assignee_id IS NULL) \
-     AND t.completed_at IS NULL AND t.status <> 'done' AND t.paused_at IS NULL \
+     AND t.completed_at IS NULL AND t.status NOT IN ('done', 'wont_do') AND t.paused_at IS NULL \
      AND t.recurrence IS NULL AND t.extension_id IS NULL \
      AND (t.snoozed_until IS NULL OR t.snoozed_until <= $3)";
 
@@ -1037,7 +1037,7 @@ pub(crate) async fn split(
     let row = sqlx::query(
         "SELECT t.title, t.notes, s.agent_id FROM stuck_tasks s JOIN tasks t ON t.id = s.task_id \
          WHERE s.account_id = $1 AND s.user_id = $2 AND s.task_id = $3 AND s.kept_at IS NULL \
-         AND t.completed_at IS NULL",
+         AND t.completed_at IS NULL AND t.status <> 'wont_do'",
     )
     .bind(account)
     .bind(user)

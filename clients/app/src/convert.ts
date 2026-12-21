@@ -9,6 +9,7 @@ import { referenceMarkdown, referencesIn } from "./references";
 import { noteLinkMarkdown } from "./note_links";
 import { notice, undoNote } from "./notify";
 import { checkboxLine } from "./quick_parse";
+import { isClosed } from "./task_status";
 
 // Turning a task, event or note into one of the other two kinds, or copying
 // it as one. The new record is made through the same create calls as by
@@ -89,7 +90,7 @@ interface Fields {
 function read(from: Original, ctx: ConvertContext, out: Notes): Fields {
   if (from.kind === "task") {
     const t = from.task;
-    const checklist = from.subtasks.map((s) => checkboxLine(s.title, s.status === "done")).join("\n");
+    const checklist = from.subtasks.map((s) => checkboxLine(s.title, isClosed(s))).join("\n");
     const start = t.scheduled_at ? new Date(t.scheduled_at) : null;
     // Only tasks send reminders.
     if (t.reminder_minutes != null) out.dropped.push("The reminder wasn't kept");

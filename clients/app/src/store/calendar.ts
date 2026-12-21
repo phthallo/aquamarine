@@ -7,6 +7,7 @@ import { EVENT_FIELDS } from "../sealing";
 import { writtenEvent } from "../recurrence";
 import { CALENDARS_KEPT, isLocal, localId, placeEvent } from "./shared";
 import { StoreHolds } from "./holds";
+import { isClosed } from "../task_status";
 
 export abstract class StoreCalendar extends StoreHolds {
   // Calendar ---------------------------------------------------------------
@@ -165,7 +166,7 @@ export abstract class StoreCalendar extends StoreHolds {
         date,
         events,
         scheduled: roots.filter((t) => t.scheduled_at && isoDate(new Date(t.scheduled_at)) === date).sort((a, b) => time(a) - time(b)),
-        due: roots.filter((t) => !t.scheduled_at && t.status !== "done" && t.due_on === date)
+        due: roots.filter((t) => !t.scheduled_at && !isClosed(t) && t.due_on === date)
       });
     }
     return { from, to, today: this.today?.date || isoDate(new Date()), hours: cached[0]?.hours || [], days };

@@ -93,7 +93,7 @@ server refuses the same writes to a plain collection.
 | `tasks.create({ title, notes, due_on, scheduled_at, duration_minutes, priority, project_id, tags, record_id })` | `write:tasks` | Task | Makes a task on the server. `duration_minutes` is how long Autoplan blocks out for it. `record_id` links the task to one of the extension's own records, so the task opens it; write dates in `notes` as words, since `aquamarine.ui.date` gives markup for a view. |
 | `tasks.update(id, attrs)` | `write:tasks` | Task | Changes a task on the server. `record_id: null` removes the link. |
 | `tasks.complete(id)` | `write:tasks` | Task | Marks a task done. |
-| `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done task. |
+| `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done or won't-do task. A task's `status` is `inbox`, `planned`, `done` or `wont_do`; `wont_do` is closed without being finished. |
 | `tasks.delete(id)` | `write:tasks` |  | Deletes a task the extension made, with its subtasks. The server refuses any other task, and the call fails with "<extension> has no task". |
 
 ### `aquamarine.calendar`
@@ -354,12 +354,12 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | `notes_publication_get` | `read:notes` | `id` | A note's publication, or null, and the links that would not work for visitors if it were published now. |
 | `notes_publish` | `publish:notes` | `id`, `confirm?`, `display?`, `password?`, `expires_at?`, `slug?`, `domain_id?` | Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway. |
 | `notes_unpublish` | `publish:notes` | `id`, `confirm_takedown?` | Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`. |
-| `tasks_list` | `read:tasks` | `status?`, `date?`, `to?`, `limit?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` (at most 31 days after `date`) on every day through `to`. `limit` defaults to 50, at most 200. |
+| `tasks_list` | `read:tasks` | `status?`, `date?`, `to?`, `limit?` | List top-level tasks. `status` is inbox, planned, done or wont_do; `date` lists the tasks scheduled or due on a day, and with `to` (at most 31 days after `date`) on every day through `to`. `limit` defaults to 50, at most 200. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
 | `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?` | Create a task. `source_anchor` is the `HH:MM` stamp of the journal entry in `page_id` the task came from. |
-| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?` | Change a task's fields. |
+| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?`, `status?` | Change a task's fields. `status: "wont_do"` closes the task as won't do: it leaves the open lists like a done task but never counts as finished, and a repeating task moves on to its next occurrence. |
 | `tasks_complete` | `write:tasks` | `id` | Mark a task done. |
-| `tasks_reopen` | `write:tasks` | `id` | Reopen a done task. |
+| `tasks_reopen` | `write:tasks` | `id` | Reopen a done or won't-do task. |
 | `routines_list` | `read:routines` | none | List active routines with their steps. |
 | `routines_get` | `read:routines` | `id` | A routine with its steps and the id of its running run. |
 | `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or return the run already going. |

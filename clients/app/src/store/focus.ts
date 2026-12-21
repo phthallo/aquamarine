@@ -4,6 +4,7 @@ import { instant } from "../zone";
 import { focusMinutes } from "../today_timeline";
 import { blockMinutes, taskBlock, localId } from "./shared";
 import { StorePreferences } from "./preferences";
+import { isClosed } from "../task_status";
 
 export abstract class StoreFocus extends StorePreferences {
   // Focus sessions run on this device's clock and queue like other writes,
@@ -76,7 +77,7 @@ export abstract class StoreFocus extends StorePreferences {
   // the session began.
   protected startedBlockTask(session: FocusSession) {
     const task = session.task_id ? this.tasks.get(session.task_id) : null;
-    const block = task && task.status !== "done" ? taskBlock(task) : null;
+    const block = task && !isClosed(task) ? taskBlock(task) : null;
     if (!block || block.start > Date.now() || block.end < Date.parse(session.started_at)) return null;
     return task;
   }

@@ -2,6 +2,7 @@ import { createMemo, For, Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Task } from "../types";
 import { attempt, finishTask } from "../notify";
+import { isClosed, isWontDo } from "../task_status";
 import { draggable } from "../dnd";
 import { dayLabel, isoDate } from "../format";
 import { render } from "../markdown_render";
@@ -25,7 +26,7 @@ export function TaskWidget(props: WidgetProps) {
   });
   const check = (e: MouseEvent, t: Task) => {
     e.stopPropagation();
-    if (t.status === "done") attempt(() => props.store.reopenTask(t.id));
+    if (isClosed(t)) attempt(() => props.store.reopenTask(t.id));
     else finishTask(props.store, t.id);
   };
   return (
@@ -36,7 +37,7 @@ export function TaskWidget(props: WidgetProps) {
           <>
             <OpenButton head={props.head} label="Open task" onOpen={() => props.nav.task(t().id)} />
             <div class="task-head">
-              <CheckButton done={t().status === "done"} label={t().title} onCheck={(e) => check(e, t())} />
+              <CheckButton done={isClosed(t())} wontDo={isWontDo(t())} label={t().title} onCheck={(e) => check(e, t())} />
               <button type="button" class="task-title" onClick={() => props.nav.task(t().id)} {...draggable({ type: "task", task_id: t().id }, t().title)}>{t().title}</button>
             </div>
             <Show when={day() || (t().tags || []).length}>
@@ -51,8 +52,8 @@ export function TaskWidget(props: WidgetProps) {
             <Show when={roomy() && subtasks().length}>
               <ul class="task-subtasks">
                 <For each={subtasks()}>{(s) => (
-                  <li classList={{ done: s.status === "done" }}>
-                    <CheckButton done={s.status === "done"} label={s.title} onCheck={(e) => check(e, s)} />
+                  <li classList={{ done: isClosed(s) }}>
+                    <CheckButton done={isClosed(s)} wontDo={isWontDo(s)} label={s.title} onCheck={(e) => check(e, s)} />
                     <button type="button" class="title" onClick={() => props.nav.task(s.id)}>{s.title}</button>
                   </li>
                 )}</For>

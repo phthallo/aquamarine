@@ -1,6 +1,7 @@
-import { Archive, CalendarDays, Check, Download, FolderInput, Tag, Trash2 } from "lucide-solid";
+import { Archive, CalendarDays, Check, Download, FolderInput, Tag, Trash2, X } from "lucide-solid";
 import type { Store } from "../store";
 import type { Page, Task } from "../types";
+import { isClosed } from "../task_status";
 import { isNoteOrCanvas } from "../page_kind";
 import { noteTitle } from "../format";
 import { attempt, deleteNote, undoNote } from "../notify";
@@ -51,11 +52,21 @@ function updateTasks(store: Store, tasks: Task[], patchOf: (t: Task) => Patch | 
 // Completing a repeating task makes its next occurrence, which a reopen
 // would leave behind, so Undo reopens only the others (as finishTask does).
 export function completeTasks(store: Store, tasks: Task[]) {
-  const open = tasks.filter((t) => t.status !== "done");
+  const open = tasks.filter((t) => !isClosed(t));
   return attempt(async () => {
     for (const t of open) await store.completeTask(t.id);
     const undoable = open.filter((t) => !t.recurrence);
     undoSet(`Completed ${plural(open.length, "task")}`, undoable.map((t) => ({ undo: () => store.reopenTask(t.id), redo: () => store.completeTask(t.id) })));
+  });
+}
+
+// As completeTasks, closing them as won't do.
+export function skipTasks(store: Store, tasks: Task[]) {
+  const open = tasks.filter((t) => !isClosed(t));
+  return attempt(async () => {
+    for (const t of open) await store.wontDoTask(t.id);
+    const undoable = open.filter((t) => !t.recurrence);
+    undoSet(`Marked ${plural(open.length, "task")} as won't do`, undoable.map((t) => ({ undo: () => store.reopenTask(t.id), redo: () => store.wontDoTask(t.id) })));
   });
 }
 
@@ -140,9 +151,10 @@ function taskActions(c: BulkContext, tasks: Task[], run: (fn: () => unknown) => 
       run: run(() => updateTasks(store, tasks, (t) => (t.tags?.includes(name) ? null : { tags: [...(t.tags ?? []), name] }), `Tagged ${plural(n, "task")} #${name}`))
     }))
   };
-  const open = tasks.some((t) => t.status !== "done");
+  const open = tasks.some((t) => !isClosed(t));
   return [
-    ...(open ? [{ label: "Complete", glyph: Check, run: run(() => completeTasks(store, tasks)) }] : []),
+    ...(open ? [{ label: "Complete", glyph: Check, run: run(() => completeTasks(store, tasks)) },
+      { label: "Won't do", glyph: X, run: run(() => skipTasks(store, tasks)) }] : []),
     projects,
     ...(names.length ? [tags] : []),
     { label: "Set date", glyph: CalendarDays, items: dateActions(c, tasks, run) },

@@ -587,6 +587,7 @@ export class Api {
   createTask(attrs: Partial<Task>, id?: string) { return this.post<Task>("/tasks", id ? { ...attrs, id } : attrs); }
   // A task blocked by an open task is refused unless `anyway`.
   completeTask(id: string, anyway = false) { return this.post<Task>(`/tasks/${id}/complete`, anyway ? { anyway } : {}); }
+  wontDoTask(id: string) { return this.post<Task>(`/tasks/${id}/wont_do`); }
   reopenTask(id: string) { return this.post<Task>(`/tasks/${id}/reopen`); }
   updateTask(id: string, attrs: Partial<Task>) { return this.patch<Task>(`/tasks/${id}`, attrs); }
   deleteTask(id: string) { return this.delete(`/tasks/${id}`); }

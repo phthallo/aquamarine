@@ -1,9 +1,10 @@
 import { RECORD_TYPES } from "../record_types";
-import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow } from "lucide-solid";
+import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow, X } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
-import { attempt, deleteNote, finishTask } from "../notify";
+import { attempt, deleteNote, finishTask, skipTask } from "../notify";
+import { isClosed } from "../task_status";
 import type { Nav } from "../screens/shell";
 import { archivePage, duplicatePage } from "../screens/page_actions";
 import { deletable, deleteEvent } from "../screens/event_series";
@@ -61,10 +62,10 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
     add({ label: "Open", glyph: FileText, run: () => nav.task(id) }, ...selectAction);
     const task = f.task;
     if (task) {
-      const done = task.status === "done";
-      add(done
-        ? { label: "Reopen", glyph: RotateCcw, run: () => attempt(() => store.reopenTask(id)) }
-        : { label: "Mark done", glyph: Check, run: () => void finishTask(store, id) });
+      const done = isClosed(task);
+      if (done) add({ label: "Reopen", glyph: RotateCcw, run: () => attempt(() => store.reopenTask(id)) });
+      else add({ label: "Mark done", glyph: Check, run: () => void finishTask(store, id) },
+        { label: "Won't do", glyph: X, run: () => void skipTask(store, id) });
       if (!done) add({ label: "Start focus", glyph: Timer, run: () => attempt(async () => { await store.startFocus(id); nav.go("focus"); }) });
       if (c.up || c.down) {
         add({ label: "Move up", glyph: ArrowUp, disabled: !c.up, run: () => c.up?.() },

@@ -280,7 +280,8 @@ async fn task_merges(
     let rows: Vec<(Uuid, String, Option<Uuid>, NaiveDateTime, NaiveDateTime)> =
         sqlx::query_as(&format!(
             "SELECT id, title, parent_id, created_at, updated_at FROM tasks WHERE account_id = $1 \
-         AND status <> 'done' AND COALESCE(recurrence, '') = '' AND btrim(title) <> '' \
+         AND status NOT IN ('done', 'wont_do') AND COALESCE(recurrence, '') = '' \
+         AND btrim(title) <> '' \
          ORDER BY updated_at DESC LIMIT {READ}"
         ))
         .bind(account)

@@ -739,7 +739,8 @@ async fn book_sessions(
     let candidates: Vec<Uuid> = sqlx::query_scalar(
         "SELECT t.id FROM tasks t WHERE t.account_id = $1 \
          AND (t.assignee_id = $2 OR t.assignee_id IS NULL) AND t.completed_at IS NULL \
-         AND t.status <> 'done' AND t.paused_at IS NULL AND t.scheduled_at IS NULL \
+         AND t.status NOT IN ('done', 'wont_do') AND t.paused_at IS NULL \
+         AND t.scheduled_at IS NULL \
          AND (t.due_on IS NULL OR t.due_on >= $3) AND NOT (t.id = ANY($4)) \
          AND (starts_with(t.title, $5) OR (starts_with(t.title, $6) \
            AND EXISTS (SELECT 1 FROM unnest(t.record_refs) r WHERE r LIKE 'study/%'))) \

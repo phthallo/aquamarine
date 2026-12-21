@@ -563,6 +563,18 @@ export function finishTask(store: Store, id: string, anyway = false): Promise<bo
   });
 }
 
+// Closes a task as won't do and offers to reopen it, as finishTask does.
+// Nothing waits on a task nobody will do, so blockers don't stop it.
+export function skipTask(store: Store, id: string): Promise<boolean> {
+  const task = store.tasks.get(id);
+  return attempt(async () => {
+    const repeats = !!task?.recurrence;
+    await store.wontDoTask(id);
+    if (repeats) notice({ text: "Marked as won't do" });
+    else notice({ text: "Marked as won't do", undo: { run: () => store.reopenTask(id), redo: () => store.wontDoTask(id) }, merge: { key: "task.wont_do", text: (n) => `${n} tasks marked as won't do` } });
+  });
+}
+
 // The words to show for a failure. The Api already words its errors for
 // people (see UNREACHABLE and SERVER_FAULT in api.ts), so this only fills
 // in for an error without a message.

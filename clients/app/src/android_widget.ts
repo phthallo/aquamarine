@@ -8,6 +8,7 @@
 import type { Store } from "./store"
 import type { CalendarEvent, Task, Today } from "./types"
 import { fmtDayMonth, fmtWeekday } from "./format"
+import { isClosed } from "./task_status"
 import { CORE, keysFor } from "./collection_keys"
 
 export const WIDGET_ROWS = 5
@@ -27,7 +28,7 @@ interface Read {
 export function widgetToday(today: Today, read: Read): WidgetToday {
   const [y, m, d] = today.date.split("-").map(Number)
   const date = new Date(y, m - 1, d)
-  const open = (t: Task) => t.status !== "done"
+  const open = (t: Task) => !isClosed(t)
   const seen = new Set<string>()
   const once = (t: Task) => !seen.has(t.id) && !!seen.add(t.id)
   const timed: { at: string; when: string; text: string }[] = [

@@ -272,6 +272,7 @@ and enqueue `Integrations::PushJob` when a provider is connected.
 - [x] PATCH /api/v1/tasks/:id
 - [x] DELETE /api/v1/tasks/:id
 - [x] POST /api/v1/tasks/:id/complete
+- [x] POST /api/v1/tasks/:id/wont_do (Rust only; also `PATCH` with `status: "wont_do"`; case `tasks/wont-do`)
 - [x] POST /api/v1/tasks/:id/reopen
 - [x] POST /api/v1/tasks/:id/pause
 - [x] POST /api/v1/tasks/:id/resume

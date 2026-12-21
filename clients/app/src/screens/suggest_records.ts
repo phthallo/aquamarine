@@ -3,6 +3,7 @@ import type { AiSuggestion } from "../types";
 import { hostFor, type ReferenceEntry } from "../extensions/host";
 import { coreRef } from "../links";
 import { restoredFields } from "../task_restore";
+import { isClosed } from "../task_status";
 
 // The records an accepted note suggestion made, read back and changed in
 // the suggestion's own field names: title, due_on, scheduled_at, starts_at,
@@ -149,7 +150,7 @@ export async function takeBack(store: Store, made: Made, written: Fields | null)
   if (made.type !== "task" || !written) return null;
   const task = store.tasks.get(store.serverId(made.id));
   const now = currentFields(store, made);
-  const untouched = !!task && !!now && task.status !== "done" && !task.completed_at && !task.notes?.trim() && !task.project_id && !task.parent_id
+  const untouched = !!task && !!now && !isClosed(task) && !task.completed_at && !task.notes?.trim() && !task.project_id && !task.parent_id
     &&!task.subtasks_total && !store.subtasks.get(task.id)?.length
     && Object.keys(now).every((k) => now[k] === (written[k] ?? ""));
   if (!untouched) return null;

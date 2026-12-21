@@ -39,6 +39,13 @@
 /* A task's check state, drawn as the check button is (.check-btn). */
 .canvas-card .card-heading-check { flex: none; box-sizing: border-box; width: 1em; height: 1em; border: 0.08em solid var(--line-strong); border-radius: 50%; background: var(--bg); }
 .canvas-card .card-heading-check.done { border-color: var(--accent); background: var(--accent); }
+/* Won't do: a muted cross, as the check button draws it. */
+.canvas-card .card-heading-check.skipped {
+  background:
+    linear-gradient(45deg, transparent 44%, var(--ink-3) 44% 56%, transparent 56%) center / 60% 60% no-repeat,
+    linear-gradient(-45deg, transparent 44%, var(--ink-3) 44% 56%, transparent 56%) center / 60% 60% no-repeat,
+    var(--bg);
+}
 .canvas-card .card-heading-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 /* Record cards are one row high. */
 .canvas-card .card-heading-record .card-heading-text { display: block; white-space: nowrap; text-overflow: ellipsis; }

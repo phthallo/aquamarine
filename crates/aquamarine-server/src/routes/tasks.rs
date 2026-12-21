@@ -45,6 +45,7 @@ pub fn router() -> Router<AppState> {
             get(show).patch(update).put(update).delete(destroy),
         )
         .route("/tasks/{id}/complete", post(complete))
+        .route("/tasks/{id}/wont_do", post(wont_do))
         .route("/tasks/{id}/reopen", post(reopen))
         .route("/tasks/{id}/pause", post(pause))
         .route("/tasks/{id}/resume", post(resume))
@@ -369,6 +370,11 @@ impl Stored {
         self.f.status == Status::Done
     }
 
+    /// Done or won't do.
+    pub(crate) fn closed(&self) -> bool {
+        self.f.status.closed()
+    }
+
     pub(crate) fn effective_duration(&self, ws: &Ws) -> i64 {
         self.f.duration_minutes.unwrap_or(ws.default_minutes)
     }
@@ -495,13 +501,13 @@ impl Stored {
         if self.f.priority.is_none() {
             self.f.priority = Some(0);
         }
-        if self.done() {
+        if self.closed() {
             self.f.board_column = Some(DONE_COLUMN);
         }
     }
 
     fn before_save(&mut self, before: Option<&Fields>) {
-        if !self.done() {
+        if !self.closed() {
             self.f.status = Status::open(self.f.scheduled_at.is_some());
         }
         let resized = before.map_or(self.f.duration_minutes.is_some(), |b| {
@@ -823,7 +829,8 @@ pub(crate) async fn open_blockers(
         return Ok(Vec::new());
     }
     let open: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, title FROM tasks WHERE account_id = $1 AND id = ANY($2) AND status <> 'done'",
+        "SELECT id, title FROM tasks WHERE account_id = $1 AND id = ANY($2) \
+         AND status NOT IN ('done', 'wont_do')",
     )
     .bind(account_id)
     .bind(ids)
@@ -860,7 +867,7 @@ pub(crate) async fn open_twin(
         },
     };
     sqlx::query_scalar(
-        "SELECT id FROM tasks WHERE account_id = $1 AND status <> 'done' \
+        "SELECT id FROM tasks WHERE account_id = $1 AND status NOT IN ('done', 'wont_do') \
          AND parent_id IS NOT DISTINCT FROM $3 \
          AND lower(btrim(title)) = lower(btrim($2)) ORDER BY created_at LIMIT 1",
     )
@@ -1218,26 +1225,40 @@ pub(crate) async fn complete_task(
     ws: &Ws,
     before: &Stored,
 ) -> Result<Stored, ApiError> {
-    // Completing a done task again would leave a second next occurrence.
+    close_task(conn, changes, ws, before, Status::Done).await
+}
+
+/// Closes the task as done or won't do. Either way a recurring task leaves
+/// its next occurrence behind, so skipping one keeps the series going. A
+/// won't-do task has no `completed_at`: it never counts as finished.
+pub(crate) async fn close_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+    status: Status,
+) -> Result<Stored, ApiError> {
+    debug_assert!(status.closed());
+    // Closing a closed task again would leave a second next occurrence.
     // The row lock makes a request from another device wait for this one.
-    let done: bool =
-        sqlx::query_scalar("SELECT status = 'done' FROM tasks WHERE id = $1 FOR UPDATE")
-            .bind(before.id)
-            .fetch_one(&mut *conn)
-            .await?;
+    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(before.id)
+        .execute(&mut *conn)
+        .await?;
     // Read again under the lock: a change saved since `before` was read
     // would otherwise be written back over.
     let before = &find(conn, ws, &before.id.to_string()).await?;
-    if done {
+    let already_closed = before.closed();
+    if before.f.status == status {
         return Ok(before.clone());
     }
     let mut task = before.clone();
-    task.f.status = Status::Done;
-    task.f.completed_at = Some(time::now());
+    task.f.status = status;
+    task.f.completed_at = (status == Status::Done).then(time::now);
     task.f.paused_at = None;
     task.f.board_column = Some(DONE_COLUMN);
     let task = save(conn, changes, ws, before, task, None).await?;
-    if task.f.recurrence.is_some() {
+    if !already_closed && task.f.recurrence.is_some() {
         spawn_next_occurrence(conn, changes, ws, &task).await?;
     }
     Ok(task)
@@ -1267,7 +1288,7 @@ async fn reopen_by_hand(
     before: &Stored,
 ) -> Result<Stored, ApiError> {
     let task = reopen_task(conn, changes, ws, before).await?;
-    if before.done() {
+    if before.closed() {
         take_back_occurrence(conn, changes, before.id).await?;
     }
     Ok(task)
@@ -1282,7 +1303,8 @@ async fn take_back_occurrence(
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
     let untouched: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT t.id FROM tasks t WHERE t.spawned_from_id = $1 AND t.status <> 'done' \
+        "SELECT t.id FROM tasks t WHERE t.spawned_from_id = $1 \
+         AND t.status NOT IN ('done', 'wont_do') \
          AND t.updated_at = t.created_at AND NOT EXISTS ( \
            SELECT 1 FROM tasks s WHERE s.parent_id = t.id \
            AND (s.spawned_from_id IS NULL OR s.updated_at <> s.created_at))",
@@ -1542,7 +1564,9 @@ pub(crate) async fn serialize(
     let ids: Vec<Uuid> = tasks.iter().map(|t| t.id).collect();
     let mut names = tags::names(conn, "Task", &ids).await?;
     let counts: HashMap<Uuid, (i64, i64)> = sqlx::query_as::<_, (Uuid, i64, i64)>(
-        "SELECT parent_id, count(*) FILTER (WHERE status = 'done'), count(*) FROM tasks \
+        // A won't-do subtask counts in neither, so it can't hold a parent open.
+        "SELECT parent_id, count(*) FILTER (WHERE status = 'done'), \
+         count(*) FILTER (WHERE status <> 'wont_do') FROM tasks \
          WHERE parent_id = ANY($1) GROUP BY parent_id",
     )
     .bind(&ids)
@@ -1746,6 +1770,7 @@ async fn update(
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
     task.remind(ctx.user.id, Some(&before.f));
     let task = save(&mut tx, &mut changes, &ws, &before, task, tag_names).await?;
+    let task = close_if_sent(&mut tx, &mut changes, &ws, &params, task).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
@@ -1776,10 +1801,28 @@ async fn destroy(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// An update's `status`: `wont_do` closes the task as won't do, the way
+/// `POST /tasks/:id/wont_do` does. Other values are left to complete and
+/// reopen, and ignored here.
+pub(crate) async fn close_if_sent(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    params: &Params,
+    task: Stored,
+) -> Result<Stored, ApiError> {
+    if params.get("status").and_then(Value::as_str) == Some(Status::WontDo.as_str()) {
+        close_task(conn, changes, ws, &task, Status::WontDo).await
+    } else {
+        Ok(task)
+    }
+}
+
 /// The member actions: one model method on one task.
 #[derive(Clone, Copy)]
 enum Action {
     Complete,
+    WontDo,
     Reopen,
     Pause,
     Resume,
@@ -1798,6 +1841,7 @@ async fn act(
     let before = find_for_update(&mut tx, &ws, &id).await?;
     let task = match action {
         Action::Complete => complete_task(&mut tx, &mut changes, &ws, &before).await?,
+        Action::WontDo => close_task(&mut tx, &mut changes, &ws, &before, Status::WontDo).await?,
         Action::Reopen => reopen_by_hand(&mut tx, &mut changes, &ws, &before).await?,
         Action::Pause | Action::Resume | Action::Unschedule => {
             let mut task = before.clone();
@@ -1853,6 +1897,16 @@ pub(crate) async fn refuse_blocked(
         "Blocked by {}; pass anyway to complete it",
         open.join(", ")
     )]))
+}
+
+/// `POST /tasks/:id/wont_do`: closes the task without finishing it. A
+/// blocked task can be closed this way; nothing is waiting on its work.
+async fn wont_do(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    act(ctx, state, id, Action::WontDo).await
 }
 
 async fn reopen(
@@ -1940,10 +1994,10 @@ async fn reorder(
             Err(e) => return Err(e),
         };
         let current = match column {
-            Some(DONE_COLUMN) if !current.done() => {
+            Some(DONE_COLUMN) if !current.closed() => {
                 complete_task(&mut tx, &mut changes, &ws, &current).await?
             }
-            Some(_) if current.done() => {
+            Some(_) if current.closed() => {
                 reopen_by_hand(&mut tx, &mut changes, &ws, &current).await?
             }
             _ => current,
@@ -2407,10 +2461,11 @@ async fn plan_with(
     let replan = only.is_some_and(|o| o.replan);
     let candidates = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-         AND status <> 'done' AND (scheduled_at IS NULL OR ($3 AND scheduled_at < $4)) \
+         AND status NOT IN ('done', 'wont_do') \
+         AND (scheduled_at IS NULL OR ($3 AND scheduled_at < $4)) \
          AND (snoozed_until IS NULL OR snoozed_until < $2) \
          AND NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(tasks.blocked_by) \
-           AND b.status <> 'done' AND b.scheduled_at IS NULL)"
+           AND b.status NOT IN ('done', 'wont_do') AND b.scheduled_at IS NULL)"
     ))
     .bind(ws.account_id)
     .bind(day_range(to, ws.zone).1)
@@ -2501,7 +2556,8 @@ impl Links {
             "SELECT t.id, max(b.scheduled_at + make_interval(mins => \
                coalesce(b.duration_minutes, $3)::int)) \
              FROM tasks t JOIN tasks b ON b.id = ANY(t.blocked_by) \
-             WHERE t.id = ANY($1) AND b.account_id = $2 AND b.status <> 'done' \
+             WHERE t.id = ANY($1) AND b.account_id = $2 \
+               AND b.status NOT IN ('done', 'wont_do') \
                AND b.scheduled_at IS NOT NULL AND NOT (b.id = ANY($1)) \
              GROUP BY t.id",
         )
@@ -2513,7 +2569,7 @@ impl Links {
         let before = sqlx::query_as::<_, (Uuid, NaiveDateTime)>(
             "SELECT b, min(d.scheduled_at) FROM tasks d, unnest(d.blocked_by) AS b \
              WHERE d.account_id = $2 AND b = ANY($1) AND NOT (d.id = ANY($1)) \
-               AND d.status <> 'done' AND d.scheduled_at > $3 \
+               AND d.status NOT IN ('done', 'wont_do') AND d.scheduled_at > $3 \
              GROUP BY b",
         )
         .bind(&ids)

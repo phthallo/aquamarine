@@ -65,6 +65,27 @@ describe("right-clicking in the shell", () => {
     dispose();
   });
 
+  it("marks a task won't do from its row, shows it with a cross, and Undo reopens it", async () => {
+    const { server, store, root, dispose } = await shell("#/tasks/list");
+    rightClick(root.querySelector('[data-ref="task:a"]')!);
+    await vi.waitFor(() => expect(items()).toContain("Won't do"));
+    pick("Won't do");
+    await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("wont_do"));
+    await store.flush();
+    expect(server.state.tasks.find((t: { id: string }) => t.id === "a")).toMatchObject({ status: "wont_do", completed_at: null });
+    await vi.waitFor(() => expect(check(root, "a")?.getAttribute("aria-label")).toBe("Reopen ‘Water the plants’, marked won't do"));
+
+    rightClick(root.querySelector('[data-ref="task:a"]')!);
+    await vi.waitFor(() => expect(items()).toContain("Reopen"));
+    expect(items()).not.toContain("Won't do");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    const undo = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!;
+    undo.click();
+    await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("inbox"));
+    dispose();
+  });
+
   it.each([
     ["a phone", true, "Water the plants"],
     ["a narrow window with a mouse", false, null]

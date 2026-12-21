@@ -18,6 +18,7 @@ import { nextTask } from "../next_task";
 import { blockMinutes, isLocal, SWITCHED } from "../store";
 import { attempt, finishTask, notice, undoNote } from "../notify";
 import { CheckButton } from "~/ui/check-button";
+import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
@@ -881,8 +882,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   </div>
                 )}</For>
                 <For each={list.due}>{(task) => (
-                  <div class={`block task${task.status === "done" ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} {...draggable({ type: "task", task_id: task.id }, task.title)}>
-                    <CheckButton done={task.status === "done"} label={task.title} onCheck={(e) => { e.stopPropagation(); void (task.status === "done" ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
+                  <div class={`block task${isClosed(task) ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} {...draggable({ type: "task", task_id: task.id }, task.title)}>
+                    <CheckButton done={isClosed(task)} wontDo={isWontDo(task)} label={task.title} onCheck={(e) => { e.stopPropagation(); void (isClosed(task) ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
                     <button type="button" class="open" onClick={() => { setMoreOpen(false); props.nav.task(task.id); }}><span class="n">{task.title}</span></button>
                   </div>
                 )}</For>
@@ -959,7 +960,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 })() : block.item.kind === "task" ? (() => {
                   // A div, so the tick is not a button inside a button.
                   const task = block.item.task;
-                  const done = task.status === "done";
+                  const done = isClosed(task);
                   return (
                     <div
                       class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${short(block) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
@@ -968,7 +969,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                       title={`${task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
                       {...draggable({ type: "task", task_id: task.id }, task.title)}
                     >
-                      <CheckButton done={done} label={task.title} onCheck={(e) => { e.stopPropagation(); void (done ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
+                      <CheckButton done={done} wontDo={isWontDo(task)} label={task.title} onCheck={(e) => { e.stopPropagation(); void (done ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
                       <button type="button" class="open" onClick={() => open(block.item)}>
                         <span class="n">{task.title}</span>
                         <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>

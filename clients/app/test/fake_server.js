@@ -1481,12 +1481,13 @@ export function fakeServer(options = {}) {
       }
       return json({ date: from, from, to, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced, realistic });
     }
-    const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
+    const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|wont_do|reopen|pause|resume|unschedule)$/);
     if (taskAction) {
       const task = state.tasks.find((t) => t.id === taskAction[1]);
       if (!task) return json({ error: "not found" }, 404);
       const action = taskAction[2];
       if (action === "complete") Object.assign(task, { status: "done", completed_at: new Date().toISOString() });
+      if (action === "wont_do") Object.assign(task, { status: "wont_do", completed_at: null, paused_at: null });
       if (action === "reopen") Object.assign(task, { status: task.scheduled_at ? "planned" : "inbox", completed_at: null });
       if (action === "pause") task.paused_at = "2026-11-03T12:00:00Z";
       if (action === "resume") task.paused_at = null;

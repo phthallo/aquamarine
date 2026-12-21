@@ -80,7 +80,8 @@ export function passes(f: SearchFilters, family: Family | "events", record: { ta
   }
   if (f.status) {
     if (family !== "tasks") return false;
-    if ((record.status === "done") !== (f.status === "done")) return false;
+    const closed = record.status === "done" || record.status === "wont_do";
+    if (closed !== (f.status === "done")) return false;
   }
   if (f.updated) {
     const at = record.updated_at ? Date.parse(record.updated_at) : NaN;

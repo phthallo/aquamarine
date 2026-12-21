@@ -595,6 +595,8 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 @media (hover: hover) and (pointer: fine) { .check-btn:hover { border-color: var(--accent); color: var(--accent-text); } }
 .check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+/* Won't do: closed but not finished, so no fill. */
+.check-btn.skipped { border-color: var(--line-strong); color: var(--ink-3); }
 .chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-sm); background: var(--key); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 /* A name too long for the chip ends in an ellipsis. */
 .chip > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

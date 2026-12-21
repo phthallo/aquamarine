@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
 import { SETTLE_MS } from "../views/task_views";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
+import { isClosed } from "../task_status";
 import { CalendarPlus, Flag } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -320,13 +321,13 @@ const DUE_AHEAD_DAYS = 3;
 // `ahead` days after it, or undated. With `undated` false, only dated ones.
 function unscheduledTasks(s: Store, date: string, undated = true, ahead = 0, now = Date.now()) {
   const last = ahead ? addDays(date, ahead) : date;
-  return dayTasks(s, now).filter((t) => t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
+  return dayTasks(s, now).filter((t) => !isClosed(t) && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
 }
 
 // The top-level tasks a day shows: the member's own and those assigned to
 // nobody, less the open ones snoozed at `now`.
 function dayTasks(s: Store, now = Date.now()) {
-  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t) && (t.status === "done" || !isSnoozed(t, now)));
+  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t) && (isClosed(t) || !isSnoozed(t, now)));
 }
 
 function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined; best?: BestHours | undefined }) {
@@ -393,7 +394,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   const progress = createMemo(() => {
     const { scheduled, doneToday, unscheduled } = sorted();
     const done = doneToday.length + scheduled.filter((t) => t.status === "done").length;
-    const left = scheduled.filter((t) => t.status !== "done").length + unscheduled.filter((t) => t.due_on === today()).length;
+    const left = scheduled.filter((t) => !isClosed(t)).length + unscheduled.filter((t) => t.due_on === today()).length;
     return { done, total: done + left };
   });
   // Rows whose time has passed fold into one line: tasks and events once they
@@ -839,7 +840,7 @@ function LaterLine(props: { store: Store; later: Later }) {
   const store = useStore(props.store);
   return (
     <Show when={props.later.last()}>{(id) => (
-      <Show when={[store().tasks.get(id()) as Task | undefined].find((t) => t && t.status !== "done")}>{(task) => (
+      <Show when={[store().tasks.get(id()) as Task | undefined].find((t) => t && !isClosed(t))}>{(task) => (
         <p class="tray-undo">Moved “{task().title}” to later today
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.later.undo(id())}>Undo</Button></p>
       )}</Show>

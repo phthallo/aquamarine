@@ -25,7 +25,9 @@ import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
-import { attempt, notice, redoLast, undoLast } from "../notify";
+import { attempt, notice, redoLast, skipTask, undoLast } from "../notify";
+import { isClosed } from "../task_status";
+import { contextTask, trackContextTask } from "../context_task";
 import { PageTree } from "./page_tree";
 import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
@@ -860,6 +862,7 @@ export function Shell(props: { store: Store }) {
   document.addEventListener("contextmenu", tagContextMenu, true);
   window.addEventListener("contextmenu", recordContextMenu);
   const unwatchFocus = watchFocus();
+  const untrackTask = trackContextTask();
   if (!location.hash) history.replaceState(null, "", hashUrl(routeFromHash()));
   navigate();
 
@@ -873,6 +876,7 @@ export function Shell(props: { store: Store }) {
     screen?.dispose?.();
     opener.dispose();
     unwatchFocus();
+    untrackTask();
     window.removeEventListener("mousedown", pressStart, true);
     window.removeEventListener("click", clickStart, true);
     window.removeEventListener("click", clickEnd);
@@ -981,6 +985,13 @@ export function Shell(props: { store: Store }) {
     ["dark", "Dark theme", Moon, ["dark mode", "night"]],
     ["system", "Match system theme", SunMoon, ["auto theme"]]
   ];
+  // Commands for the task row focused before the palette opened.
+  function contextTaskCommands(): PaletteItem[] {
+    const id = contextTask();
+    const task = id ? s.tasks.get(id) : undefined;
+    if (!task || isClosed(task)) return [];
+    return [{ label: "Mark as won't do", kind: "Do", glyph: X, aliases: ["skip task", "not planned", "cancel task"], run: () => void skipTask(s, task.id) }];
+  }
   // Everything the palette lists: the current screen's actions first, then
   // the app's, then records to open. `suggested` picks the actions offered
   // before anything is typed: New note, New task, the screen's first action
@@ -1000,6 +1011,7 @@ export function Shell(props: { store: Store }) {
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], suggested: 2, run: () => nav.newTask() },
+      ...contextTaskCommands(),
       { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: newNoteHere },
       { label: "New canvas", kind: "Do", glyph: LayoutDashboard, aliases: ["whiteboard", "board"], run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
       { label: "New note from template", kind: "Do", glyph: LayoutTemplate, aliases: ["template"], run: () => newFromTemplate(s, nav) },

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { CalendarDays, Circle, CircleCheck, FileText, Folder, MessageSquare, Repeat, Search, Shapes } from "lucide-solid";
+import { CalendarDays, Circle, CircleCheck, CircleX, FileText, Folder, MessageSquare, Repeat, Search, Shapes } from "lucide-solid";
 import type { Action, Icon } from "../actions/action";
 import type { Store } from "../store";
 import { dayLabel, isoDate, noteTitle, parseTime, titleDay } from "../format";
@@ -9,6 +9,7 @@ import { dayOf } from "../zone";
 import type { Nav } from "./shell";
 import { openEvent, openFoundRecord } from "./open_reference";
 import { recentOpened } from "../recent";
+import { isClosed, isWontDo } from "../task_status";
 import { useStore } from "../solid";
 
 export type { Icon };
@@ -43,8 +44,12 @@ function dayOrTime(store: Store, at: string, allDay = false) {
   return day === today && !allDay ? store.clock(at) : dayLabel(day, today);
 }
 
+// A found task's kind and icon: closed ones say how they were closed.
+export const taskKind = (task: Pick<Task, "status">) => (task.status === "done" ? "Done" : isWontDo(task) ? "Won't do" : "Task");
+export const taskGlyph = (task: Pick<Task, "status">) => (task.status === "done" ? CircleCheck : isWontDo(task) ? CircleX : Circle);
+
 export function taskDetail(store: Store, task: Task) {
-  if (task.status === "done") return "";
+  if (isClosed(task)) return "";
   if (task.scheduled_at) return dayOrTime(store, task.scheduled_at);
   return task.due_on ? dayLabel(task.due_on, todayOf(store)) : "";
 }
@@ -173,7 +178,7 @@ export function paletteSearch(props: SearchProps) {
         if (mine !== generation) return;
         setRemote([
           ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
-          ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", detail: () => taskDetail(s, t), glyph: t.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(t.id) })),
+          ...r.tasks.map((t) => ({ label: t.title, kind: taskKind(t), detail: () => taskDetail(s, t), glyph: taskGlyph(t), run: () => props.nav.task(t.id) })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) })),
           ...r.events.map((e) => ({ label: e.title, kind: "Event", detail: () => eventDetail(s, e), glyph: CalendarDays, run: () => openEvent(s, props.nav, e) })),
@@ -192,8 +197,7 @@ export function paletteSearch(props: SearchProps) {
     return recentOpened(s, RECENT).map((row): PaletteItem => {
       if (row.kind === "page") return { label: noteTitle(row.page), kind: "Note", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id) };
       if (row.kind === "event") return { label: row.event.title, kind: "Event", detail: () => eventDetail(s, row.event), glyph: CalendarDays, run: () => openEvent(s, props.nav, row.event) };
-      const done = row.task.status === "done";
-      return { label: row.task.title, kind: done ? "Done" : "Task", detail: () => taskDetail(s, row.task), glyph: done ? CircleCheck : Circle, run: () => props.nav.task(row.task.id) };
+      return { label: row.task.title, kind: taskKind(row.task), detail: () => taskDetail(s, row.task), glyph: taskGlyph(row.task), run: () => props.nav.task(row.task.id) };
     });
   };
   const sections = createMemo((): Section[] => {

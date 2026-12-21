@@ -5,14 +5,15 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::tasks::{Status, Task};
+use crate::api::tasks::Task;
 
 /// A task filter as the preference keeps it: every value a string, blank
 /// for "any".
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct TaskFilter {
-    /// `open` (the default), `all`, `inbox`, `planned` or `done`.
+    /// `open` (the default), `all`, `inbox`, `planned` or `done`, which
+    /// also takes won't-do tasks.
     pub status: String,
     pub tag: String,
     pub project_id: String,
@@ -58,8 +59,10 @@ impl TaskFilter {
     /// zone: the day it is scheduled for, else the day it is due.
     pub fn matches(&self, task: &Task, day: Option<&str>) -> bool {
         let status_ok = match self.status.as_str() {
-            "open" => task.status != Status::Done,
+            "open" => !task.status.closed(),
             "all" => true,
+            // Won't-do tasks show with the done ones.
+            "done" => task.status.closed(),
             other => task.status.as_str() == other,
         };
         if !status_ok {

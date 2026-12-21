@@ -15,6 +15,7 @@ import { draggable, dropInto, dropTarget, markAt, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, ownedTasks, type TaskFilter } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
+import { isClosed } from "../task_status";
 import { FileText, Pencil, Plus } from "lucide-solid";
 
 // The server's Project::COLORS; the shared stylesheet has a `c-<name>` class for each.
@@ -29,7 +30,7 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
   const f = () => normalizeFilter(props.filter);
   const openCounts = createMemo(() => {
     const counts = new Map<string, number>();
-    for (const t of ownedTasks(store(), [...store().tasks.values()])) if (t.project_id && t.status !== "done" && !isSnoozed(t)) counts.set(t.project_id, (counts.get(t.project_id) ?? 0) + 1);
+    for (const t of ownedTasks(store(), [...store().tasks.values()])) if (t.project_id && !isClosed(t) && !isSnoozed(t)) counts.set(t.project_id, (counts.get(t.project_id) ?? 0) + 1);
     return counts;
   });
   const openCount = (p: Project) => openCounts().get(p.id) ?? 0;

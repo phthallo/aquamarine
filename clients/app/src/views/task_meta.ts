@@ -3,6 +3,7 @@ import type { FocusSession, Project, Task } from "../types";
 import { dayLabel, fmtDay, fmtMinutes, fmtTime } from "../format";
 import { dayOf } from "../zone";
 import { wasmLoaded } from "../wasm";
+import { isClosed } from "../task_status";
 import { task_bias, task_estimate } from "../wasm/aquamarine_wasm.js";
 
 // Whether the task is snoozed at `now`: it stays off Today and the task
@@ -13,9 +14,9 @@ export function isSnoozed(task: Task, now = Date.now()) {
 }
 
 // The open tasks among the ones `task` waits for, in its order. A blocker
-// that is done, or that this device doesn't have, doesn't block.
+// that is closed, or that this device doesn't have, doesn't block.
 export function openBlockers(task: Task, find: (id: string) => Task | undefined) {
-  return (task.blocked_by || []).map(find).filter((t): t is Task => !!t && t.status !== "done");
+  return (task.blocked_by || []).map(find).filter((t): t is Task => !!t && !isClosed(t));
 }
 
 // The records AI work is on now, by id, with the writer's name: filled by
@@ -129,7 +130,7 @@ export function blockedMeta(task: Task, find: (id: string) => Task | undefined):
 }
 
 export function taskMeta(task: Task, o: MetaOptions): MetaPart[] {
-  const open = task.status !== "done";
+  const open = !isClosed(task);
   const out: MetaPart[] = [];
   const at = task.scheduled_at ? new Date(task.scheduled_at) : null;
   const planned = at && !Number.isNaN(at.getTime()) ? dayOf(at, o.tz) : null;

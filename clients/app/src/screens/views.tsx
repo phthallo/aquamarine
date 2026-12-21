@@ -16,6 +16,7 @@ import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
+import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
 import { CalendarClock, ChevronDown, Download, LayoutGrid, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
@@ -138,7 +139,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const [now, setNow] = createSignal(Date.now());
   const ticker = setInterval(() => setNow(Date.now()), 60_000);
   onCleanup(() => clearInterval(ticker));
-  const awake = createMemo(() => (filter().status === "all" ? tasks() : tasks().filter((t) => t.status === "done" || !isSnoozed(t, now()))));
+  const awake = createMemo(() => (filter().status === "all" ? tasks() : tasks().filter((t) => isClosed(t) || !isSnoozed(t, now()))));
   const shown = createMemo(() => filterTasks(awake(), filter(), store().pref("timezone")));
   // The Open filter hides finished tasks, but a view with a Done group or
   // column still gets the latest ones, so a task finished there stays in sight.
@@ -228,7 +229,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         timeFormat={store().timeFormat}
         tagColors={store().tagColors}
         onOpen={(task) => props.nav.task(task.id)}
-        onToggle={(task) => (task.status === "done" ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id))}
+        onToggle={(task) => (isClosed(task) ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id))}
         onMove={(task, patch) => attempt(() => move(task, patch))}
         onReorder={(_task, ids) => attempt(() => props.store.reorderTasks(ids))}
         onAdd={(patch) => props.nav.newTask(patch)}

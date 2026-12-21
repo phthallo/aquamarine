@@ -1488,7 +1488,8 @@ async fn calendar(
     .await?;
     let due = sqlx::query(&format!(
         "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-         AND status <> 'done' AND scheduled_at IS NULL AND due_on BETWEEN $2 AND $3 \
+         AND status NOT IN ('done', 'wont_do') AND scheduled_at IS NULL \
+         AND due_on BETWEEN $2 AND $3 \
          ORDER BY position, created_at",
         tasks::COLUMNS
     ))

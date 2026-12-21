@@ -273,11 +273,12 @@ async fn apply_item(
         task.f.scheduled_at = time::parse_time(due, ws.zone);
     }
     let checked = truthy(remote.get("checked"));
-    if checked && !task.done() {
+    // Todoist has no won't do: it shows such a task as checked.
+    if checked && !task.closed() {
         task.f.status = Status::Done;
         task.f.completed_at = Some(time::now());
         task.f.board_column = Some(3);
-    } else if !checked && task.done() {
+    } else if !checked && task.closed() {
         task.f.status = Status::open(task.f.scheduled_at.is_some());
         task.f.completed_at = None;
         task.f.board_column = Some(0);
@@ -414,7 +415,7 @@ async fn push_task(
             update.insert("id".into(), json!(id));
             let mut list = vec![command("item_update", None, update)];
             if pushed.status_changed {
-                let kind = if task.done() {
+                let kind = if task.closed() {
                     "item_complete"
                 } else {
                     "item_uncomplete"

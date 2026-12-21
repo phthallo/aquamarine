@@ -936,7 +936,8 @@ fn tasks_list_limit(env: &Env) -> Outcome {
 /// caller's and unassigned tasks unless asked for others'.
 /// `blocked_by` and `snoozed_until` are set through `tasks_update`;
 /// `tasks_complete` refuses a blocked task until `anyway`, and `tasks_list`
-/// leaves snoozed tasks out unless asked.
+/// leaves snoozed tasks out unless asked. `tasks_update` with
+/// `status: "wont_do"` closes a task as won't do.
 fn tasks_blocked_snoozed(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let made = |title: &str| -> Result<String, String> {
@@ -982,6 +983,21 @@ fn tasks_blocked_snoozed(env: &Env) -> Outcome {
     )?)?;
     if done["status"] != json!("done") {
         return Err(format!("tasks_complete answered {}", excerpt(&done)));
+    }
+    // `status: "wont_do"` closes a task without finishing it.
+    let skipped = structured(&call_tool(
+        &ws,
+        "tasks_update",
+        json!({ "id": venue, "status": "wont_do" }),
+    )?)?;
+    if skipped["status"] != json!("wont_do") || !skipped["completed_at"].is_null() {
+        return Err(format!(
+            "tasks_update wont_do answered {}",
+            excerpt(&skipped)
+        ));
+    }
+    if titles(json!({ "status": "wont_do" }))? != ["Book the venue"] {
+        return Err("tasks_list status wont_do left the task out".into());
     }
     Ok(())
 }

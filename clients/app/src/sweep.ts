@@ -11,6 +11,7 @@ import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
 import { wallClock } from "./zone";
 import { openTwin } from "./task_twin";
+import { isClosed } from "./task_status";
 
 export interface SweepItem {
   // The note editor's key for the same suggestion, so a dismissal in
@@ -66,7 +67,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
   const dismissed = dismissedKeys(await store.api.suggestionDecisions(page.id).catch(() => []));
   // Titles of an encrypted workspace's tasks stay on the device.
   const candidates = allowed.sealed ? [] : [...store.tasks.values()]
-    .filter((t) => t.status !== "done" && !t.parent_id)
+    .filter((t) => !isClosed(t) && !t.parent_id)
     .map((t) => ({ id: t.id, kind: "task" as const, title: t.title, ...(t.due_on ? { due: t.due_on } : t.scheduled_at ? { due: localStamp(t.scheduled_at).slice(0, 10) } : {}) }));
   const seen = new Set<string>();
   const items: SweepItem[] = [];

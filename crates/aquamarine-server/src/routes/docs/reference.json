@@ -346,11 +346,21 @@
           "verbs": [
             "POST"
           ],
+          "path": "/tasks/:id/wont_do",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Closes a task as won't do: it leaves the open lists like a done task, has no `completed_at` and never counts as finished. A repeating task moves on to its next occurrence. A `PATCH` with `{\"status\": \"wont_do\"}` does the same."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
           "path": "/tasks/:id/reopen",
           "scope": [
             "write:tasks"
           ],
-          "description": "Reopens a done task."
+          "description": "Reopens a done or won't-do task."
         },
         {
           "verbs": [
@@ -410,7 +420,7 @@
           "scope": [
             "read:tasks"
           ],
-          "description": "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done), `date` (YYYY-MM-DD, tasks scheduled that day) or `assignee`: `me` (yours and unassigned ones), `everyone` (the default), `unassigned`, or a member's or agent's user id. With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
+          "description": "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done, wont_do), `date` (YYYY-MM-DD, tasks scheduled that day) or `assignee`: `me` (yours and unassigned ones), `everyone` (the default), `unassigned`, or a member's or agent's user id. With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
         },
         {
           "verbs": [

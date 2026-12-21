@@ -3,19 +3,20 @@ import { canvasLinkTitle, fileName, withoutCopyNumber } from "../note_links";
 import { isNote, isNoteOrCanvas } from "../page_kind";
 import { CONFLICT_COPY, isRoutineNotification, taskBlock, type LinkEdges, byPosition, byRecent, namesOf, byTreeOrder } from "./shared";
 import { StoreState } from "./state";
+import { isClosed } from "../task_status";
 
 export abstract class StoreViews extends StoreState {
   // Views ------------------------------------------------------------------
 
   get inbox() { return [...this.tasks.values()].filter((t) => t.status === "inbox").sort(byPosition); }
-  get openTasks() { return [...this.tasks.values()].filter((t) => t.status !== "done").sort(byPosition); }
+  get openTasks() { return [...this.tasks.values()].filter((t) => !isClosed(t)).sort(byPosition); }
   get routineList() { return [...this.routines.values()].filter((r) => !r.archived_at).sort(byPosition); }
   get archivedRoutines() { return [...this.routines.values()].filter((r) => r.archived_at).sort(byPosition); }
   // The open task whose calendar block is under way.
   get currentBlockTask() {
     const now = Date.now();
     return [...this.tasks.values()].find((t) => {
-      const block = t.status !== "done" && !t.parent_id ? taskBlock(t) : null;
+      const block = !isClosed(t) && !t.parent_id ? taskBlock(t) : null;
       return block && block.start <= now && block.end > now;
     }) || null;
   }

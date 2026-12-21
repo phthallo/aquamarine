@@ -40,6 +40,7 @@ import { notice, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 import { fileName } from "./note_links";
 import { restoredFields } from "./task_restore";
+import { isClosed } from "./task_status";
 import { isSnoozed } from "./views/task_meta";
 import { dayOf, instant } from "./zone";
 import { checkboxLine } from "./quick_parse";
@@ -237,7 +238,8 @@ function wakeDay(task: Task, zone?: string) {
 // wait for (`blocking`) carries its id (🆔), so their ⛔ can name it; a
 // snoozed task's wake day is its start date (🛫).
 export function taskLine(task: Task, { blocking = false, zone }: { blocking?: boolean; zone?: string | undefined } = {}) {
-  const bits = [checkboxLine(task.title, task.status === "done")];
+  // A won't-do task is ticked too, so it reads as closed in other apps.
+  const bits = [checkboxLine(task.title, isClosed(task))];
   for (const t of task.tags || []) bits.push(`#${t}`);
   if (task.priority && PRIORITY[task.priority]) bits.push(PRIORITY[task.priority]);
   if (blocking) bits.push(`🆔 ${task.id}`);
@@ -1014,7 +1016,8 @@ export class Vault extends EventTarget {
     const blocking = new Set(tasks.flatMap((t) => t.blocked_by || []));
     for (const [status, rel] of Object.entries(TASK_FILES)) {
       const head = files[rel]?.head || [];
-      const lines = tasks.filter((t) => t.status === status).map((t) => ({ id: t.id, text: taskLine(t, { blocking: blocking.has(t.id), zone: this.store.timezone }) }));
+      // Won't-do tasks are listed with the done ones.
+      const lines = tasks.filter((t) => (t.status === "wont_do" ? "done" : t.status) === status).map((t) => ({ id: t.id, text: taskLine(t, { blocking: blocking.has(t.id), zone: this.store.timezone }) }));
       const all = [...head, ...lines.map((l) => l.text)];
       const text = all.length ? all.join("\n") + "\n" : "";
       // A list edited in the folder is rewritten even when the result is
@@ -1180,7 +1183,7 @@ export class Vault extends EventTarget {
     for (const [, , lines] of read) for (const line of lines) if (!ids.get(line)) ids.set(line, take((t) => t.title === line.title));
     const matches = (l: { raw: string; done: boolean }) => {
       const task = this.store.tasks.get(ids.get(l) ?? "");
-      return !!task && l.done === (task.status === "done");
+      return !!task && l.done === isClosed(task);
     };
     this.stopIfSwitched();
     index.taskFiles = {};
@@ -1328,8 +1331,9 @@ export class Vault extends EventTarget {
     const restore = async (task: Task, parent?: string) => {
       const attrs = restoredFields(task);
       if (parent) attrs.parent_id = parent;
-      const copy = await store.createTask({ ...attrs, status: task.status === "done" ? "inbox" : task.status });
+      const copy = await store.createTask({ ...attrs, status: isClosed(task) ? "inbox" : task.status });
       if (task.status === "done") await store.completeTask(copy.id);
+      else if (task.status === "wont_do") await store.wontDoTask(copy.id);
       made.set(task.id, copy.id);
     };
     for (const { task } of deleted) await restore(task);
@@ -1362,8 +1366,8 @@ export class Vault extends EventTarget {
     if ([...line.blocked_by].sort().join(",") !== [...(task.blocked_by || [])].sort().join(",")) attrs.blocked_by = line.blocked_by;
     if (Object.keys(attrs).length) await store.updateTask(id, attrs);
     if (!line.scheduled_on && scheduled) await store.unscheduleTask(id);
-    if (line.done && task.status !== "done") await store.completeTask(id);
-    else if (!line.done && task.status === "done") await store.reopenTask(id);
+    if (line.done && !isClosed(task)) await store.completeTask(id);
+    else if (!line.done && isClosed(task)) await store.reopenTask(id);
   }
 
   // Reads every note back. A changed file updates its page; a file moved or

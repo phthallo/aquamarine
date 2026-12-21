@@ -6,6 +6,7 @@ import type { SourceFile } from "../importers/types";
 import type { Workspace } from "../importers/plan";
 import { StoreDaily } from "./daily";
 import { DAILY_FOLDER } from "./shared";
+import { isClosed } from "../task_status";
 
 // A page an import or a blueprint makes, with the id chosen here.
 export interface NewPage { id: string; title: string; body: string; kind: PageKind; parent_id: string | null; template?: boolean; icon?: string | null }
@@ -79,7 +80,7 @@ export abstract class StoreImports extends StoreDaily {
       pages: [...this.pages.values()],
       // A body the bulk load did not bring is read.
       body: async (page: Page) => (await this.loadPage(page.id).catch(() => undefined))?.body ?? undefined,
-      tasks: [...this.tasks.values()].filter((t) => t.status !== "done"),
+      tasks: [...this.tasks.values()].filter((t) => !isClosed(t)),
       projects: [...this.projects.values()],
       routines: [...this.routines.values()],
       workflows,

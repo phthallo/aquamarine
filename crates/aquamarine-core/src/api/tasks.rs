@@ -1,13 +1,16 @@
 //! /tasks and /captures.
 use serde::{Deserialize, Serialize};
 
-/// Where a task stands. An open task is planned once it has a time.
+/// Where a task stands. An open task is planned once it has a time. A
+/// won't-do task is closed like a done one but never counts as finished.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Inbox,
     Planned,
     Done,
+    #[serde(rename = "wont_do")]
+    WontDo,
 }
 
 impl Status {
@@ -20,11 +23,17 @@ impl Status {
         }
     }
 
+    /// Done or won't do: off every list of open tasks.
+    pub fn closed(self) -> bool {
+        matches!(self, Self::Done | Self::WontDo)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Inbox => "inbox",
             Self::Planned => "planned",
             Self::Done => "done",
+            Self::WontDo => "wont_do",
         }
     }
 
@@ -33,6 +42,7 @@ impl Status {
             "inbox" => Some(Self::Inbox),
             "planned" => Some(Self::Planned),
             "done" => Some(Self::Done),
+            "wont_do" => Some(Self::WontDo),
             _ => None,
         }
     }

@@ -45,6 +45,7 @@ import { cleanSaved, LOOK_KEYS } from "../theme";
 import { undoNote } from "../notify";
 import { noteTitle } from "../format";
 import { isNoteOrCanvas } from "../page_kind";
+import { isClosed } from "../task_status";
 
 const CODE_LIMIT = 512 * 1024;
 // How often a running app looks for new versions of official extensions.
@@ -2515,7 +2516,7 @@ const HANDLERS: Record<string, Handler> = {
   },
   "tasks.list"() {
     const tasks = [...this.store.tasks.values()];
-    return [...tasks.filter((t) => t.status !== "done"), ...tasks.filter((t) => t.status === "done")];
+    return [...tasks.filter((t) => !isClosed(t)), ...tasks.filter(isClosed)];
   },
   "tasks.get"(_ext, [taskId]) {
     const task = this.store.tasks.get(id(taskId));

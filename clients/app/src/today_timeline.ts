@@ -6,6 +6,7 @@ import { createSignal } from "solid-js";
 import type { CalendarEvent, Task } from "./types";
 import { plan_free_gaps } from "./wasm/aquamarine_wasm.js";
 import { wasmLoaded, wasmReady } from "./wasm";
+import { isClosed, isWontDo } from "./task_status";
 
 const MINUTE = 60_000;
 // Shorter free time isn't worth showing or filling.
@@ -116,7 +117,8 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const { now, defaultMinutes } = input;
   const dayLeft = minutesLeftToday(now, input.dayEnd);
   const rows: Row[] = [];
-  const open = input.scheduled.filter((t) => t.status !== "done");
+  // A won't-do task leaves the timeline: it is neither left to do nor done.
+  const open = input.scheduled.filter((t) => !isClosed(t));
   const done = [...input.doneToday, ...input.scheduled.filter((t) => t.status === "done")];
   // A done row sits at when it was finished, unless that was on another day,
   // such as a task for today ticked last night: then at its time today.
@@ -210,7 +212,7 @@ export type PastRow =
 export function pastDay(input: { events: CalendarEvent[]; scheduled: Task[]; doneThatDay: Task[] }): PastRow[] {
   const rows: PastRow[] = [
     ...input.doneThatDay.map((t) => ({ kind: "done" as const, at: Date.parse(t.completed_at || t.scheduled_at || ""), task: t })),
-    ...input.scheduled.map((t) => ({ kind: t.status === "done" ? "done" as const : "missed" as const, at: startOf(t), task: t })),
+    ...input.scheduled.filter((t) => !isWontDo(t)).map((t) => ({ kind: t.status === "done" ? "done" as const : "missed" as const, at: startOf(t), task: t })),
     ...input.events.filter((e) => !e.all_day && e.starts_at).map((e) => ({ kind: "event" as const, at: Date.parse(e.starts_at!), event: e }))
   ];
   return rows.sort((a, b) => a.at - b.at);

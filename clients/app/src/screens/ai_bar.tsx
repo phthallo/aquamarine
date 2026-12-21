@@ -431,7 +431,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
         <ul>
           <For each={props.block.items}>{(item) => {
             const Icon = RECORD_ICONS[item.kind] || FileText;
-            const done = () => item.kind === "task" && (store().tasks.get(item.id)?.status ?? item.status) === "done";
+            const done = () => item.kind === "task" && ["done", "wont_do"].includes(store().tasks.get(item.id)?.status ?? item.status ?? "");
             return (
               <li>
                 <button type="button" class="ai-ref" classList={{ done: done() }} {...draggable({ type: "record", kind: item.kind, id: item.id, title: titleOf(item) }, () => titleOf(item))} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>

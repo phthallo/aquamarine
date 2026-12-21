@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import type { Task, Project } from "../types";
 import type { Store } from "../store";
 import { taskDay } from "./task_views";
+import { isClosed } from "../task_status";
 import { Button } from "~/ui/button";
 
 // A filter is a plain object, so the global one can be saved as a
@@ -49,7 +50,8 @@ export function filterTasks(tasks: Task[], filter: unknown, tz?: string) {
   const text = f.text.trim().toLowerCase();
   const priority = Number(f.priority) || 0;
   return tasks.filter((t) => {
-    if (f.status === "open" ? t.status === "done" : f.status !== "all" && t.status !== f.status) return false;
+    // As core views.rs: won't-do tasks show with the done ones.
+    if (f.status === "open" ? isClosed(t) : f.status === "done" ? !isClosed(t) : f.status !== "all" && t.status !== f.status) return false;
     if (f.tag && !(t.tags || []).includes(f.tag)) return false;
     if (f.project_id && t.project_id !== f.project_id) return false;
     if (priority && (t.priority || 0) < priority) return false;

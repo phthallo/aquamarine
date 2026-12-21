@@ -6,6 +6,7 @@ import type { AiAction, AiRun, CalendarEvent, Change, FocusSession, Me, Page, Pr
 import { STARTER_SETS, SET_NAMES, addDays, at, eventDay, noteBody, ymd, type StarterSet } from "./starter";
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
 import { CLIENT_VERSION } from "../diagnostics";
+import { isClosed } from "../task_status";
 
 const STATE_KEY = "demo_state";
 // Changes kept for /changes; a cursor older than these resets the client.
@@ -70,7 +71,7 @@ function pageRow(fields: Partial<Page> & { title: string }): Page {
 }
 
 function taskStatus(task: Task): Task["status"] {
-  if (task.status === "done") return "done";
+  if (isClosed(task)) return task.status;
   return task.scheduled_at ? "planned" : "inbox";
 }
 
@@ -204,12 +205,12 @@ export class DemoBackend extends EventTarget {
   private today(date = ymd(new Date())) {
     const open = this.state.tasks.filter((t) => !t.parent_id);
     const scheduled = open.filter((t) => sameDay(t.scheduled_at, date)).sort((a, b) => String(a.scheduled_at).localeCompare(String(b.scheduled_at)));
-    const upcoming = scheduled.find((t) => t.status !== "done" && new Date(t.scheduled_at!) >= new Date());
+    const upcoming = scheduled.find((t) => !isClosed(t) && new Date(t.scheduled_at!) >= new Date());
     return {
       date,
       scheduled,
-      due: open.filter((t) => t.due_on === date && !t.scheduled_at && t.status !== "done"),
-      overdue: open.filter((t) => t.due_on != null && t.due_on < date && t.status !== "done" && !t.scheduled_at),
+      due: open.filter((t) => t.due_on === date && !t.scheduled_at && !isClosed(t)),
+      overdue: open.filter((t) => t.due_on != null && t.due_on < date && !isClosed(t) && !t.scheduled_at),
       events: this.state.events.filter((e) => overlaps(e, date)),
       routines: [],
       inbox_count: open.filter((t) => t.status === "inbox").length,
@@ -497,12 +498,13 @@ export class DemoBackend extends EventTarget {
     if (path === "/parse") {
       return json({ title: String(body.text || "").trim(), due_on: null, scheduled_at: null, duration_minutes: null, priority: 0, tags: [], project_id: null, recurrence: null, location: null });
     }
-    const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
+    const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|wont_do|reopen|pause|resume|unschedule)$/);
     if (taskAction) {
       const task = s.tasks.find((t) => t.id === taskAction[1]);
       if (!task) return refuse(404, "Not found");
       const attrs: Record<string, Partial<Task>> = {
         complete: { status: "done", completed_at: now() },
+        wont_do: { status: "wont_do", completed_at: null },
         reopen: { status: "inbox", completed_at: null },
         pause: {}, resume: {},
         unschedule: { scheduled_at: null }

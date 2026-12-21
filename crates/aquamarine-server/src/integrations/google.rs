@@ -272,7 +272,7 @@ async fn push(
     };
     let schedulable = task
         .as_ref()
-        .filter(|t| t.f.scheduled_at.is_some() && !t.done());
+        .filter(|t| t.f.scheduled_at.is_some() && !t.closed());
     let Some(task) = schedulable else {
         let Some(link) = link else {
             return Ok(());

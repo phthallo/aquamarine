@@ -261,11 +261,7 @@ async fn today(
     let date = time::today(ws.zone);
     let (now_task, mut next): (Option<Value>, Vec<(NaiveDateTime, Value)>) = if reads("tasks") {
         let day = views::day(conn, ws, Some(user), date).await?;
-        let open: Vec<Stored> = day
-            .scheduled
-            .into_iter()
-            .filter(|t| t.f.status != aquamarine_core::api::tasks::Status::Done)
-            .collect();
+        let open: Vec<Stored> = day.scheduled.into_iter().filter(|t| !t.closed()).collect();
         let unscheduled: Vec<Stored> = day.due.into_iter().chain(day.overdue).collect();
         let slots: Vec<Slot> = open.iter().map(|t| Slot::of(t, ws)).collect();
         let loose: Vec<Slot> = unscheduled.iter().map(|t| Slot::of(t, ws)).collect();

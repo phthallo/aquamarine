@@ -890,7 +890,8 @@ async fn anchored(
         time::date_in(to, zone) + TimeDelta::days(1),
     );
     let rows: Vec<(Uuid, Option<NaiveDateTime>, Option<chrono::NaiveDate>)> = sqlx::query_as(
-        "SELECT id, scheduled_at, due_on FROM tasks WHERE account_id = $1 AND status <> 'done' \
+        "SELECT id, scheduled_at, due_on FROM tasks WHERE account_id = $1 \
+         AND status NOT IN ('done', 'wont_do') \
          AND ((due_on BETWEEN $2 AND $3) OR (scheduled_at > $4 AND scheduled_at <= $5)) \
          ORDER BY id",
     )

@@ -79,7 +79,8 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
         "SELECT t.id, t.account_id, t.title, t.scheduled_at, t.due_on, t.reminder_minutes, \
            COALESCE(t.assignee_id, t.reminder_user_id) AS reminded_user, a.preferences \
          FROM tasks t JOIN accounts a ON a.id = t.account_id \
-         WHERE t.reminder_minutes IS NOT NULL AND t.reminded_at IS NULL AND t.status <> 'done' \
+         WHERE t.reminder_minutes IS NOT NULL AND t.reminded_at IS NULL \
+           AND t.status NOT IN ('done', 'wont_do') \
            AND ((t.scheduled_at IS NOT NULL \
                  AND t.scheduled_at - make_interval(mins => t.reminder_minutes) <= $1) \
              OR (t.scheduled_at IS NULL AND t.due_on <= ($1::date + 1 + t.reminder_minutes / 1440))) \

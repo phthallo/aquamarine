@@ -4,7 +4,7 @@ import type { ViewField } from "./types";
 // options that depend on the workspace (projects, folders); a blueprint's
 // saved views are checked against the ids (importers/blueprint_views.ts).
 
-const TASK_STATUS = [{ value: "inbox", label: "Unscheduled" }, { value: "planned", label: "Planned" }, { value: "done", label: "Done" }];
+const TASK_STATUS = [{ value: "inbox", label: "Unscheduled" }, { value: "planned", label: "Planned" }, { value: "done", label: "Done" }, { value: "wont_do", label: "Won't do" }];
 const PRIORITY = [{ value: "0", label: "None" }, { value: "1", label: "Low" }, { value: "2", label: "Medium" }, { value: "3", label: "High" }];
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"].map((label, i) => ({ value: String(i), label }));
 

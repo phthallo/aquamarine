@@ -387,6 +387,29 @@ describe("command palette", () => {
       vi.useRealTimers();
     }
   });
+
+  it("marks the task row that had focus as won't do, and Undo reopens it", async () => {
+    const { server, store } = await boot({ tasks: [{ id: "t1", title: "Fix the gate", status: "inbox", position: 1, tags: [] }] });
+    location.hash = "#/tasks/list";
+    const check = await waitFor(() => document.querySelector<HTMLButtonElement>('[data-ref="task:t1"] .check-btn') ?? Promise.reject(new Error("no row")), { timeout: SLOW });
+    check.focus();
+    await run("mark as won't do");
+    await waitFor(() => expect(store.tasks.get("t1")?.status).toBe("wont_do"));
+    await store.flush();
+    expect(server.state.tasks[0]).toMatchObject({ status: "wont_do", completed_at: null });
+    const undo = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!;
+    undo.click();
+    await waitFor(() => expect(store.tasks.get("t1")?.status).toBe("inbox"));
+  });
+
+  it("offers no won't do when no task row had focus", async () => {
+    await boot({ tasks: [{ id: "t1", title: "Fix the gate", status: "inbox", position: 1, tags: [] }] });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await openField();
+    fireEvent.input(input, { target: { value: "won't do" } });
+    await wait(50);
+    expect(groups().flatMap((g) => g.rows.map(([label]) => label))).not.toContain("Mark as won't do");
+  });
 });
 
 describe("today's tray on another page", () => {

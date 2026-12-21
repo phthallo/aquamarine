@@ -318,7 +318,8 @@ pub(crate) async fn day(
         conn,
         ws,
         user,
-        "status <> 'done' AND scheduled_at IS NULL AND due_on = $2 ORDER BY position, created_at",
+        "status NOT IN ('done', 'wont_do') AND scheduled_at IS NULL AND due_on = $2 \
+         ORDER BY position, created_at",
         Some(date),
         None,
     )
@@ -327,7 +328,7 @@ pub(crate) async fn day(
         conn,
         ws,
         user,
-        "status <> 'done' AND due_on < $2 ORDER BY due_on",
+        "status NOT IN ('done', 'wont_do') AND due_on < $2 ORDER BY due_on",
         Some(date),
         None,
     )
@@ -440,7 +441,7 @@ async fn today(
     .await?;
     let now = time::now();
     let next = scheduled.iter().position(|t| {
-        !t.done()
+        !t.closed()
             && t.f
                 .scheduled_at
                 .is_some_and(|at| at + TimeDelta::minutes(t.effective_duration(&ws)) > now)
@@ -631,8 +632,9 @@ impl SearchFilter {
             ));
         }
         match self.done {
-            Some(true) => sql.push_str(&format!(" AND {table}.status = 'done'")),
-            Some(false) => sql.push_str(&format!(" AND {table}.status <> 'done'")),
+            // Won't-do tasks count as done here, as in the task filters.
+            Some(true) => sql.push_str(&format!(" AND {table}.status IN ('done', 'wont_do')")),
+            Some(false) => sql.push_str(&format!(" AND {table}.status NOT IN ('done', 'wont_do')")),
             None => {}
         }
         sql
@@ -896,7 +898,7 @@ async fn search(
         // Open tasks before done ones that match as well.
         let sql = format!(
             "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2){} \
-             ORDER BY {}, status = 'done', updated_at DESC LIMIT $3",
+             ORDER BY {}, status IN ('done', 'wont_do'), updated_at DESC LIMIT $3",
             tasks::COLUMNS,
             filter.clauses("tasks", "Task"),
             title_rank("title")

@@ -2,6 +2,7 @@ import { Index, Show, batch, createEffect, createMemo, createRenderEffect, creat
 import type { Task, Project } from "../types";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
+import { isClosed, isWontDo } from "../task_status";
 import { TaskMetaLine, type MetaItem } from "./task_meta_line";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -640,7 +641,7 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
       onClick={() => ctx().onOpen?.(task())}
       {...(ctx().onMove || ctx().onReorder ? { "data-lift": "", ...draggable({ type: "task", task_id: id }, () => task().title) } : {})}
     >
-      <CheckButton done={done()} label={task().title} onCheck={(e) => { e.stopPropagation(); ctx().onToggle?.(task(), e.detail > 0); }} />
+      <CheckButton done={done()} wontDo={isWontDo(task())} label={task().title} onCheck={(e) => { e.stopPropagation(); ctx().onToggle?.(task(), e.detail > 0); }} />
       <div class="vbody">
         <button type="button" class="vtitle open-task">
           {task().title}
@@ -866,15 +867,18 @@ function journalLabel(task: Task, ctx: Ctx) {
 }
 
 
-const isDone = (t: Task) => t.status === "done";
-const notDone = (t: Task) => t.status !== "done";
+// Won't-do tasks go where done ones do, marked by their check button.
+const isDone = isClosed;
+const notDone = (t: Task) => !isClosed(t);
 
 // The views with a place for finished tasks: the list's Done group, the
 // board's Done column and the stream's Completed column.
 export const SHOWS_DONE: ViewId[] = ["list", "kanban", "stream"];
 
 export function recentlyDone(tasks: Task[], limit: number) {
-  return tasks.filter(isDone).sort((a, b) => (b.completed_at || "").localeCompare(a.completed_at || "")).slice(0, limit);
+  // A won't-do task has no completed_at; it was closed when last updated.
+  const closedAt = (t: Task) => t.completed_at || t.updated_at || "";
+  return tasks.filter(isDone).sort((a, b) => closedAt(b).localeCompare(closedAt(a))).slice(0, limit);
 }
 
 function byPosition(tasks: Task[]) {

@@ -486,7 +486,7 @@ pub(crate) async fn day(
     .sum::<Result<f64, sqlx::Error>>()?;
     let mut still_open: Vec<String> = sqlx::query_scalar(
         "SELECT title FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-         AND status <> 'done' AND due_on < $2 ORDER BY due_on",
+         AND status NOT IN ('done', 'wont_do') AND due_on < $2 ORDER BY due_on",
     )
     .bind(ws.account_id)
     .bind(date)
@@ -495,7 +495,7 @@ pub(crate) async fn day(
     still_open.extend(
         sqlx::query_scalar::<_, String>(
             "SELECT title FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-             AND status <> 'done' AND scheduled_at IS NULL AND due_on = $2 \
+             AND status NOT IN ('done', 'wont_do') AND scheduled_at IS NULL AND due_on = $2 \
              ORDER BY position, created_at",
         )
         .bind(ws.account_id)

@@ -369,7 +369,8 @@ pub(super) async fn post_daily_plan(
     let (from, to) = tasks::day_range(date, ws.zone);
     let rows = sqlx::query(
         "SELECT title, scheduled_at FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-         AND scheduled_at BETWEEN $2 AND $3 AND status <> 'done' ORDER BY scheduled_at",
+         AND scheduled_at BETWEEN $2 AND $3 AND status NOT IN ('done', 'wont_do') \
+         ORDER BY scheduled_at",
     )
     .bind(ws.account_id)
     .bind(from)

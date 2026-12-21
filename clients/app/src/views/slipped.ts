@@ -3,6 +3,7 @@ import type { Task } from "../types";
 import { dayOf, validTimezone } from "../zone";
 import { taskDay } from "./task_views";
 import { isSnoozed, openBlockers } from "./task_meta";
+import { isClosed } from "../task_status";
 
 // The tasks the day has left behind, which Replan (views/reset_day.tsx)
 // plans again and Today counts. Kept out of reset_day.tsx, which loads only
@@ -21,7 +22,7 @@ function skipped(task: Task, find: (id: string) => Task | undefined, now: number
 export function overdueTasks(tasks: Task[], today: string, now: number, tz?: string, defaultMinutes = 30) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   return tasks.filter((t) => {
-    if (t.status === "done" || t.parent_id != null || skipped(t, (id) => byId.get(id), now)) return false;
+    if (isClosed(t) || t.parent_id != null || skipped(t, (id) => byId.get(id), now)) return false;
     const day = taskDay(t, tz);
     if (day != null && day < today) return true;
     if (!t.scheduled_at || day !== today) return false;

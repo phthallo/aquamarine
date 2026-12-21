@@ -6,6 +6,7 @@ import { CheckButton } from "~/ui/check-button";
 import { Button } from "~/ui/button";
 import { isoDate } from "../format";
 import { openBlockers, taskMeta } from "../views/task_meta";
+import { isClosed, isWontDo } from "../task_status";
 import { TaskMetaLine, type MetaItem } from "../views/task_meta_line";
 import { attempt, deleteNote, finishTask } from "../notify";
 import { draggable } from "../dnd";
@@ -38,7 +39,7 @@ export function DraftNotice(props: { store: Store; id: string }) {
 export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; showDue?: boolean; showParent?: boolean }) {
   const store = useStore(props.store);
   const live = () => store().tasks.get(props.task.id) || props.task;
-  const done = () => live().status === "done";
+  const done = () => isClosed(live());
   const project = () => store().project(live().project_id);
   const overdue = () => !!props.showDue && !done() && !!live().due_on && live().due_on! < todayDate(store());
   const meta = (): MetaItem[] => {
@@ -56,7 +57,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   return (
     <div class={done() ? "task done" : overdue() ? "task overdue" : "task"} tabIndex={-1} data-task-id={live().id} data-lift onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
       <Show when={props.showTime}><span class="time">{store().clock(live().scheduled_at)}</span></Show>
-      <CheckButton done={done()} label={live().title} onCheck={toggle} />
+      <CheckButton done={done()} wontDo={isWontDo(live())} label={live().title} onCheck={toggle} />
       <div class="body">
         <button type="button" class="title open-task">{live().title}</button>
         <TaskMetaLine parts={meta()} />

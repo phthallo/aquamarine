@@ -102,10 +102,11 @@ The controls for an existing task act at once and close the dialog. "Done" or "R
 
 | Control | Shown when | Effect |
 |---|---|---|
-| "Done" or "Reopen" | Always ("Reopen" for a finished task) | Saves changed fields, then [complete, pause and reopen](complete-pause-and-reopen.md) |
-| "Focus" | Task is not done and the server has it | Starts a focus session on the task and opens Focus ([focus sessions](../focus/focus-sessions.md)) |
-| "Pause" or "Resume" | Task is not done | [Complete, pause and reopen](complete-pause-and-reopen.md) |
-| "Unschedule" | Task is not done and has a scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
+| "Done" or "Reopen" | Always ("Reopen" for a done or won't-do task, whose box shows a muted cross) | Saves changed fields, then [complete, pause and reopen](complete-pause-and-reopen.md) |
+| "Won't do" | Task is open | Saves changed fields, then closes the task as won't do ([complete, pause and reopen](complete-pause-and-reopen.md)) |
+| "Focus" | Task is open and the server has it | Starts a focus session on the task and opens Focus ([focus sessions](../focus/focus-sessions.md)) |
+| "Pause" or "Resume" | Task is open | [Complete, pause and reopen](complete-pause-and-reopen.md) |
+| "Unschedule" | Task is open and has a scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
 | "History" | The server has the task | Opens the task's History in [Activity](../shell/activity.md) |
 | "Delete" | Always | Asks "Delete “<title>”?" with "Its subtasks are deleted too.", then deletes ([complete, pause and reopen](complete-pause-and-reopen.md)) |
 

@@ -1,6 +1,7 @@
 import type { Store } from "./store";
 import type { CalendarEvent, Task } from "./types";
 import { inTauri, inTauriMobile } from "./platform";
+import { isClosed } from "./task_status";
 
 const MINUTE = 60_000;
 // Further off than this the tooltip says the time, not how long until it.
@@ -18,7 +19,7 @@ export function trayStatus(now: number, events: CalendarEvent[], tasks: Iterable
     next = { title: title.trim(), at, iso: iso! };
   };
   for (const e of events) if (!e.all_day && !e.locked) consider(e.title, e.starts_at);
-  for (const t of tasks) if (t.status !== "done" && !t.parent_id) consider(t.title, t.scheduled_at);
+  for (const t of tasks) if (!isClosed(t) && !t.parent_id) consider(t.title, t.scheduled_at);
   if (!next) return "";
   const { title, at, iso } = next as { title: string; at: number; iso: string };
   const minutes = Math.ceil((at - now) / MINUTE);

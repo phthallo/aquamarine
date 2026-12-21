@@ -98,6 +98,7 @@ import { matchTitles } from "../editor/note_titles";
 import { showGraph } from "../link_open";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
+import { isClosed } from "../task_status";
 import "../styles/notes.css";
 
 // Opens the record a reference link names in its extension's tab.
@@ -1495,7 +1496,7 @@ function Reader(props: { store: Store; body: string; onEdit: () => void; openLin
 function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
   const store = useStore(props.store);
   const tasks = createMemo(() => [...store().tasks.values()].filter((t) => t.page_id === props.pageId && !t.parent_id)
-    .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")));
+    .sort((a, b) => Number(isClosed(a)) - Number(isClosed(b))));
   const projects = createMemo(() => store().projectList.filter((p) => p.page_id === props.pageId));
   const routines = createMemo(() => (store().routineList as Routine[])
     .map((r) => ({ routine: r, steps: (r.steps || []).filter((s) => s.page_id === props.pageId) }))
@@ -1532,7 +1533,7 @@ function CanvasLinked(props: { store: Store; nav: PageNav; pageId: string; backl
   const [open, setOpen] = createSignal(false);
   const count = createMemo(() => {
     const s = store();
-    const tasks = [...s.tasks.values()].filter((t) => t.page_id === props.pageId && !t.parent_id && t.status !== "done").length;
+    const tasks = [...s.tasks.values()].filter((t) => t.page_id === props.pageId && !t.parent_id && !isClosed(t)).length;
     const projects = s.projectList.filter((p) => p.page_id === props.pageId).length;
     const routines = (s.routineList as Routine[]).filter((r) => (r.steps || []).some((st) => st.page_id === props.pageId)).length;
     return tasks + projects + routines + props.backlinks.length;

@@ -743,9 +743,10 @@ async fn run_workspace(
     let mut undo = before
         .or_else(|| writes.undo.take())
         .or_else(|| created(made, reply.structured.as_ref()));
-    if name == "tasks_complete"
-        && let Some(Value::Object(fields)) = undo.as_mut()
-    {
+    let closes = name == "tasks_complete"
+        || (name == "tasks_update"
+            && args.get("status").and_then(Value::as_str) == Some(Status::WontDo.as_str()));
+    if closes && let Some(Value::Object(fields)) = undo.as_mut() {
         let spawned = spawned_ids(conn, ws, &id, started).await?;
         fields.insert("spawned".into(), json!(texts(&spawned)));
     }
