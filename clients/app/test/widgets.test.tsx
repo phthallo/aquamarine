@@ -58,6 +58,7 @@ async function pickSetting(name: string) {
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
 
 describe("week widgets", () => {
+  beforeAll(() => preload("screens/task_list_widget"));
   it("lists the next seven days with only the busy ones holding items, and no week report", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { container, done } = await mountWidget("week", { tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] });
@@ -391,7 +392,7 @@ describe("projects widget", () => {
 // Today's compact tile is CSS only (container queries); Lists also swaps
 // the view in code, which jsdom can check with the page given a width.
 describe("task list widget", () => {
-  beforeAll(() => preload("screens/views"));
+  beforeAll(() => preload("screens/views", "screens/task_list_widget"));
 
   // A workspace with no timezone preference reads it as "", which once threw
   // in the simple view and left the widget empty after the switch.

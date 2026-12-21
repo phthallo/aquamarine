@@ -7,36 +7,34 @@ import type { Calendar, CalendarEvent, Page, Routine, RoutineStep, Task } from "
 import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import type { CalendarWidgetSettings } from "./calendar";
-import { attempt, finishTask } from "../notify";
+import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate, noteTitle } from "../format";
 import { dayOf, wallClock } from "../zone";
 import { outline } from "../markdown";
-import { byDue, DraftNotice } from "./tasks";
-import { FilterBar, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { byDue } from "./tasks";
+import { ownedTasks } from "../views/task_filters";
 import { ArrowUpRight, CalendarCheck, Ellipsis } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { projectTasks } from "../project_tasks";
 import { WeekCard } from "./week_card";
 import { openRecord } from "./open_reference";
 import { tagRoute } from "./routes";
-import { isViewId, tagChipClass, taskDay } from "../views/task_views";
+import { tagChipClass, taskDay } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
+import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { IconButton } from "~/ui/icon-button";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
-import { CheckButton } from "~/ui/check-button";
 import { isClosed } from "../task_status";
 import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 
-// The Lists screen's views, loaded with that screen.
-const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
+// The Task list, with the Lists screen's views, loads on first use.
+const TasksWidget = lazy(() => import("./task_list_widget").then((m) => ({ default: m.TasksWidget })));
 const CalendarView = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarView })));
 const CalendarWidgetItems = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarWidgetItems })));
 const ZoneDialog = lazy(() => import("./calendar").then((m) => ({ default: m.ZoneDialog })));
-const TaskViewsMenuItems = lazy(() => import("./views").then((m) => ({ default: m.TaskViewsMenuItems })));
 const LinkGraphWidget = lazy(() => import("./link_graph_widget").then((m) => ({ default: m.LinkGraphWidget })));
 const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) => ({ default: m.SavedViewWidget })));
 const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.ActivityWidget })));
@@ -602,124 +600,6 @@ function WeekReportWidget(props: WidgetProps) {
     <WidgetBody class="week-report">
       <WeekCard store={props.store} detailed={props.size() === "full"} />
     </WidgetBody>
-  );
-}
-
-// The widget's settings: the format, its filter and, in a shared workspace,
-// whose tasks. Kept in the widget's config, so each Task list keeps its own
-// and the Lists screen's stay as they are.
-function TasksWidget(props: WidgetProps) {
-  const store = useStore(props.store);
-  const config = props.config;
-  // Simple is the widget's own format: open top-level tasks by day, each a
-  // check button, its title and its date. The rest are the Lists views.
-  const [format, setFormat] = createSignal<string>(config.detailed ? (isViewId(config.view) ? config.view : "list") : "simple");
-  const [filter, setFilter] = createSignal<unknown>(config.filter);
-  const [owner, setOwner] = createSignal<TaskOwner | undefined>(config.owner);
-  const [filterOpen, setFilterOpen] = createSignal(false);
-  const pickFormat = (next: string) => {
-    setFormat(next);
-    if (next === "simple") delete config.detailed;
-    else { config.detailed = true; config.view = next; }
-    props.tools.save();
-  };
-  const changeFilter = (next: TaskFilter) => { setFilter(next); config.filter = next; props.tools.save(); };
-  const pickOwner = (next: TaskOwner) => { setOwner(next); config.owner = next; props.tools.save(); };
-  return (
-    <WidgetBody class="tasks">
-      <WidgetMenu head={props.head}>
-        <TaskViewsMenuItems view={format()} onView={pickFormat} extra={[["simple", "Simple"]]}
-          filterOpen={filterOpen()} onFilterOpen={setFilterOpen} filterCount={filterCount(filter())}
-          shared={store().shared} owner={owner() ?? taskOwner(store())} onOwner={pickOwner} />
-      </WidgetMenu>
-      <OpenButton head={props.head} label="Open list" onOpen={() => props.nav.open("tasks/list", filter() ? { filter: filter() } : {})} />
-      <Show when={format() !== "simple"} fallback={
-        <>
-          <Show when={filterOpen()}>
-            <FilterBar filter={filter()} projects={store().projectList} tags={tagNames(store().openTasks as Task[]).filter((name) => !store().heldTags.has(name))} onChange={changeFilter} />
-          </Show>
-          <SimpleTasks store={props.store} nav={props.nav} filter={filter()} owner={owner()} grouped={props.size() === "full"} />
-        </>
-      }>
-        <div class="compact-views">
-          <TaskViews
-            store={props.store}
-            nav={props.nav}
-            view={format()}
-            scope="local"
-            compact
-            filter={filter()}
-            owner={owner() ?? taskOwner(store())}
-            onOwner={pickOwner}
-            showFilter={filterOpen()}
-            onFilter={changeFilter}
-          />
-        </div>
-      </Show>
-    </WidgetBody>
-  );
-}
-
-// `grouped`, for a full tile: the rows under a heading per day, without the
-// date on each row.
-function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: TaskOwner | undefined; grouped?: boolean }) {
-  const store = useStore(props.store);
-  const today = () => store().today?.date || isoDate(new Date());
-  const rows = createMemo(() => {
-    const tz = store().pref("timezone");
-    const open = (store().tasks.values() as unknown as Task[]);
-    return filterTasks(ownedTasks(store(), [...open].filter((t) => !isClosed(t) && !t.parent_id), props.owner), props.filter, tz)
-      .map((t) => ({ task: t, day: taskDay(t, tz) }))
-      .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || byDue(a.task, b.task));
-  });
-  const label = (ymd: string | null) => {
-    if (!ymd) return "";
-    const [y, m, d] = ymd.split("-").map(Number);
-    const date = new Date(y, m - 1, d);
-    const sameMonth = ymd.slice(0, 7) === today().slice(0, 7);
-    return `${fmtWeekday(date)} ${d}${sameMonth ? "" : ` ${fmtMonth(date)}`}`;
-  };
-  const toggle = (e: MouseEvent, t: Task) => {
-    e.stopPropagation();
-    finishTask(props.store, t.id);
-  };
-  const heading = (day: string | null) => {
-    if (!day) return "No date";
-    if (day < today()) return "Overdue";
-    if (day === today()) return "Today";
-    if (day === addDays(today(), 1)) return "Tomorrow";
-    return label(day);
-  };
-  const groups = createMemo(() => {
-    const out: { name: string; rows: ReturnType<typeof rows> }[] = [];
-    for (const r of rows()) {
-      const name = heading(r.day);
-      if (out[out.length - 1]?.name === name) out[out.length - 1].rows.push(r);
-      else out.push({ name, rows: [r] });
-    }
-    return out;
-  });
-  const Row = (p: { row: ReturnType<typeof rows>[number]; when: string }) => (
-    <div class="task" tabIndex={-1} data-task-id={p.row.task.id} onClick={() => props.nav.task(p.row.task.id)} {...draggable({ type: "task", task_id: p.row.task.id }, p.row.task.title)}>
-      <CheckButton done={false} label={p.row.task.title} onCheck={(e) => toggle(e, p.row.task)} />
-      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button><DraftNotice store={props.store} id={p.row.task.id} /></div>
-      <span class="when" classList={{ overdue: !!p.row.day && p.row.day < today() }}>{p.when}</span>
-    </div>
-  );
-  const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
-  return (
-    <Show when={rows().length} fallback={<WidgetEmpty text={filterActive(props.filter) ? "Nothing matches these filters" : "No open tasks"} />}>
-      <div class="simple-tasks" classList={{ grouped: props.grouped }}>
-        <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={label(r.day)} />}</For>}>
-          <For each={groups()}>{(g) => (
-            <section>
-              <WidgetHeading>{g.name}</WidgetHeading>
-              <For each={g.rows}>{(r) => <Row row={r} when={g.name === "Overdue" ? label(r.day) : time(r.task)} />}</For>
-            </section>
-          )}</For>
-        </Show>
-      </div>
-    </Show>
   );
 }
 
