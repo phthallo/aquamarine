@@ -3,6 +3,7 @@
 //! server-rendered CSS variables, and the badge closes with a checkbox.
 //! Only a canvas and a booking page run a script, and each works without
 //! it.
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use aquamarine_core::markdown::{RenderOptions, render_html};
@@ -433,11 +434,12 @@ const LOOK_DEFAULTS: [(&str, &str); 5] = [
     ("accent", "orange"),
     ("font", "sans"),
     ("density", "comfortable"),
-    ("panels", "flush"),
+    ("panels", "rounded"),
 ];
 
-/// The variables `theme_tokens` may set and whether each is a colour.
-const TOKENS: [(&str, bool); 9] = [
+/// The variables `theme_tokens` may set and whether each is a colour:
+/// theme.ts `TOKENS` and `HIDDEN_TOKENS`.
+const TOKENS: [(&str, bool); 10] = [
     ("bg", true),
     ("surface", true),
     ("surface-2", true),
@@ -447,6 +449,7 @@ const TOKENS: [(&str, bool); 9] = [
     ("accent", true),
     ("accent-ink", true),
     ("radius", false),
+    ("case", true),
 ];
 
 impl Look {
@@ -525,51 +528,53 @@ fn rgb(color: &str) -> Option<[f64; 3]> {
 }
 
 /// `mixHex`: CSS `color-mix(in srgb, a p, b)` as hex. Both are hex colours.
-fn mix_hex(a: [f64; 3], b: [f64; 3], p: f64) -> String {
+fn mix(a: &str, b: &str, p: f64) -> String {
+    let (x, y) = (rgb(a).unwrap_or_default(), rgb(b).unwrap_or_default());
     let mut out = String::from("#");
     for i in 0..3 {
         out.push_str(&format!(
             "{:02x}",
-            (a[i] * p + b[i] * (1.0 - p)).round() as u8
+            (x[i] * p + y[i] * (1.0 - p)).round() as u8
         ));
     }
     out
 }
 
-/// The WCAG 2 contrast ratio between two colours.
-fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let lum = |c: [f64; 3]| {
-        let [r, g, b] = c.map(|v| {
-            let v = v / 255.0;
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    };
+/// WCAG 2 relative luminance of a hex colour.
+fn lum(color: &str) -> f64 {
+    let [r, g, b] = rgb(color).unwrap_or_default().map(|v| {
+        let v = v / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The WCAG 2 contrast ratio between two hex colours.
+fn contrast(a: &str, b: &str) -> f64 {
     let (x, y) = (lum(a), lum(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 /// `readable`: `fg` moved toward `toward` until it reaches `min` against
 /// every colour in `on`. The steps match theme.ts, float sums included.
-fn readable(fg: [f64; 3], toward: &str, on: &[[f64; 3]], min: f64) -> String {
-    let Some(to) = rgb(toward) else {
-        return toward.to_string();
-    };
+fn readable(fg: &str, toward: &str, on: &[&str], min: f64) -> String {
     let mut p = 1.0_f64;
     while p > 0.0 {
-        let c = mix_hex(fg, to, p);
-        if let Some(c3) = rgb(&c)
-            && on.iter().all(|bg| contrast(c3, *bg) >= min)
-        {
+        let c = mix(fg, toward, p);
+        if on.iter().all(|bg| contrast(&c, bg) >= min) {
             return c;
         }
-        p -= 0.05;
+        p -= 0.02;
     }
     toward.to_string()
+}
+
+fn lighter<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if lum(a) > lum(b) { a } else { b }
 }
 
 /// `STATUS` in theme.ts: the stock status colours and their tints in
@@ -587,67 +592,264 @@ const STATUS: [[(&str, &str, &str); 3]; 2] = [
     ],
 ];
 
-/// `declarations` in theme.ts: one scheme's overrides with the variables
-/// the design system derives from them. When `ink`, `bg` and `surface` are
-/// hex, the derived text colours keep 4.5:1 on `bg`, `surface` and
-/// `surface-2`, and the strong border 3:1 on `bg` and `surface`.
-fn declarations(tokens: &[(&str, String)]) -> String {
-    let get = |key: &str| tokens.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
-    let hex = |key: &str| get(key).and_then(|v| rgb(v));
-    let mut lines: Vec<String> = tokens.iter().map(|(k, v)| format!("--{k}: {v};")).collect();
-    let grounds: Vec<[f64; 3]> = ["bg", "surface", "surface-2"]
-        .into_iter()
-        .filter_map(hex)
+/// `DEFAULT_COLORS` in theme.ts: the Default light and dark colours.
+const DEFAULT_COLORS: [[(&str, &str); 9]; 2] = [
+    [
+        ("bg", "#f7f7f5"),
+        ("surface", "#eeeeeb"),
+        ("surface-2", "#e2e2de"),
+        ("line", "#d9d9d5"),
+        ("ink", "#1c1d20"),
+        ("ink-2", "#4a4d53"),
+        ("accent", "#c4520f"),
+        ("accent-ink", "#ffffff"),
+        ("case", "#33353a"),
+    ],
+    [
+        ("bg", "#1c1e21"),
+        ("surface", "#24262a"),
+        ("surface-2", "#2e3035"),
+        ("line", "#34373c"),
+        ("ink", "#ececea"),
+        ("ink-2", "#c1c3c8"),
+        ("accent", "#c4520f"),
+        ("accent-ink", "#ffffff"),
+        ("case", "#0e0e10"),
+    ],
+];
+
+/// `schemeBase` in theme.ts, without the radius: the Default's colours with
+/// `tokens` laid over them. The Default's case stays only while the ground
+/// and text are its own.
+fn scheme_base(tokens: &[(&str, String)], dark: bool) -> HashMap<&'static str, String> {
+    let has = |key: &str| tokens.iter().any(|(k, _)| *k == key);
+    let own_case = !has("bg") && !has("ink");
+    let mut base: HashMap<&'static str, String> = DEFAULT_COLORS[usize::from(dark)]
+        .iter()
+        .filter(|(k, _)| *k != "case" || own_case)
+        .map(|(k, v)| (*k, v.to_string()))
         .collect();
-    let ink = get("ink")
-        .zip(hex("ink"))
-        .filter(|_| hex("bg").is_some() && hex("surface").is_some());
+    for (k, v) in tokens {
+        if let Some((key, _)) = TOKENS.iter().find(|(key, _)| key == k) {
+            base.insert(key, v.clone());
+        }
+    }
+    base.remove("radius");
+    base
+}
+
+/// `keysTokens` in theme.ts: the Keys tokens for a scheme's hex colours,
+/// with text, edges and focus raised to WCAG AA on the grounds they sit on.
+fn keys_tokens(t: &HashMap<&str, String>, dark: bool) -> Vec<(&'static str, String)> {
+    let g = |key: &str| t.get(key).map_or("", String::as_str);
+    let ink = g("ink");
+    let mut module = g("bg").to_string();
+    let frame = if dark {
+        let frame = t
+            .get("case")
+            .cloned()
+            .unwrap_or_else(|| mix(g("bg"), "#000000", 0.55));
+        let mut k = 1;
+        while contrast(&module, &frame) < 1.15 && k < 40 {
+            module = mix(ink, g("bg"), 0.01 * f64::from(k));
+            k += 1;
+        }
+        frame
+    } else {
+        let deep = mix(ink, g("bg"), 0.86);
+        let mut frame = t.get("case").cloned().unwrap_or_else(|| deep.clone());
+        let mut k = 1;
+        while !t.contains_key("case") && contrast(g("bg"), &frame) < 8.0 && k < 40 {
+            frame = mix(&deep, "#000000", 1.0 - 0.03 * f64::from(k));
+            k += 1;
+        }
+        frame
+    };
+    let m = module.as_str();
+    let surface = if dark {
+        mix(ink, m, 0.055)
+    } else {
+        g("surface").to_string()
+    };
+    let surface2 = if dark {
+        mix(ink, m, 0.1)
+    } else {
+        g("surface-2").to_string()
+    };
+    let now_bg = if dark {
+        mix(ink, m, 0.07)
+    } else {
+        lighter(&mix("#ffffff", m, 0.7), m).to_string()
+    };
+    let grounds = [m, surface.as_str(), surface2.as_str(), now_bg.as_str()];
+    let ink2 = readable(g("ink-2"), ink, &grounds, 4.5);
+    let ink3 = readable(&mix(&ink2, m, 0.9), &ink2, &grounds, 4.5);
+    let case_ink = if dark {
+        ink.to_string()
+    } else {
+        readable(g("bg"), "#ffffff", &[&frame], 7.0)
+    };
+    let case_fill = mix(&case_ink, &frame, 0.15);
+    let key = if dark {
+        mix(ink, m, 0.15)
+    } else {
+        mix(ink, lighter(m, &surface), 0.085)
+    };
+    let pressed = if dark {
+        mix(ink, m, 0.16)
+    } else {
+        surface2.clone()
+    };
+    let accent = g("accent");
+    let accent_text = readable(accent, ink, &grounds, 4.5);
+    let [danger, ok, warn] = STATUS[usize::from(dark)].map(|(_, fg, tint)| {
+        let mut on = grounds.to_vec();
+        on.push(tint);
+        readable(fg, ink, &on, 4.5)
+    });
+    let focus = if dark {
+        accent_text.clone()
+    } else {
+        readable(&mix(ink, "#1e3d6e", 0.3), ink, &[m, &surface, &key], 3.0)
+    };
+    let accent_ink_toward = if lum(accent) > 0.2 {
+        "#000000"
+    } else {
+        "#ffffff"
+    };
+    vec![
+        ("bg", module.clone()),
+        ("surface", surface.clone()),
+        ("surface-2", surface2.clone()),
+        ("line", g("line").to_string()),
+        ("ink", ink.to_string()),
+        ("ink-2", ink2),
+        ("ink-3", ink3),
+        ("accent", accent.to_string()),
+        (
+            "accent-ink",
+            readable(g("accent-ink"), accent_ink_toward, &[accent], 4.5),
+        ),
+        ("accent-text", accent_text.clone()),
+        ("link", accent_text),
+        ("accent-ledge", mix(accent, "#000000", 0.58)),
+        (
+            "line-strong",
+            readable(
+                &mix(g("line"), ink, 0.4),
+                ink,
+                &[m, &surface, &pressed],
+                3.0,
+            ),
+        ),
+        ("focus", focus.clone()),
+        ("focus-module", focus),
+        ("danger", danger.clone()),
+        ("ok", ok),
+        ("warn", warn.clone()),
+        ("danger-ledge", mix(&danger, "#000000", 0.58)),
+        ("case", frame.clone()),
+        ("case-ink", case_ink.clone()),
+        ("case-fill", case_fill.clone()),
+        (
+            "case-ink-3",
+            readable(
+                &mix(&case_ink, &frame, 0.68),
+                &case_ink,
+                &[&frame, &case_fill],
+                4.5,
+            ),
+        ),
+        (
+            "case-line",
+            readable(&mix(&case_ink, &frame, 0.42), &case_ink, &[&frame], 3.0),
+        ),
+        ("case-key", mix(&case_ink, &frame, 0.16)),
+        ("case-ledge", mix(&frame, "#000000", 0.5)),
+        ("case-accent", readable(accent, &case_ink, &[&frame], 3.0)),
+        ("case-danger", readable(&danger, &case_ink, &[&frame], 4.5)),
+        ("case-warn", readable(&warn, &case_ink, &[&frame], 4.5)),
+        ("key", key.clone()),
+        (
+            "ledge",
+            if dark {
+                mix(&key, "#000000", 0.62)
+            } else {
+                mix(ink, lighter(m, &surface), 0.2)
+            },
+        ),
+        ("key-pressed", pressed),
+        ("key-pressed-ink", ink.to_string()),
+        ("now-bg", now_bg.clone()),
+        (
+            "field",
+            if dark {
+                surface
+            } else {
+                lighter("#ffffff", m).to_string()
+            },
+        ),
+        ("tip-bg", if dark { ink.to_string() } else { frame }),
+        ("tip-ink", if dark { module } else { case_ink }),
+    ]
+}
+
+/// `radiusLines` in theme.ts: a theme's corner radius sets the small steps
+/// of the scale; modules and dialogs keep theirs.
+fn radius_lines(r: &str) -> [String; 3] {
+    let zero = r
+        .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+        .parse::<f64>()
+        .is_ok_and(|n| n == 0.0);
+    let grow = |by: u8| {
+        if zero {
+            "0px".to_string()
+        } else {
+            format!("calc({r} + {by}px)")
+        }
+    };
+    [
+        format!("--radius-sm: max(calc({r} - 2px), 0px);"),
+        format!("--radius-key: {};", grow(2)),
+        format!("--radius-lg: {};", grow(6)),
+    ]
+}
+
+/// `declarations` in theme.ts: one scheme's overrides with every variable
+/// the design system derives from them. When the colours are hex,
+/// [`keys_tokens`] computes the derived set with its contrast floors;
+/// otherwise the mixes are left to the browser.
+fn declarations(tokens: &[(&str, String)], dark: bool) -> String {
+    let get = |key: &str| tokens.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+    let mut lines: Vec<String> = tokens.iter().map(|(k, v)| format!("--{k}: {v};")).collect();
+    let base = scheme_base(tokens, dark);
+    if base.values().all(|v| rgb(v).is_some()) {
+        for (key, value) in keys_tokens(&base, dark) {
+            if get(key) != Some(&value) {
+                lines.push(format!("--{key}: {value};"));
+            }
+        }
+    } else {
+        let key_mix = if dark { "15" } else { "8.5" };
+        lines.extend([
+            "--line-strong: color-mix(in srgb, var(--line) 60%, var(--ink));".to_string(),
+            "--ink-3: color-mix(in srgb, var(--ink-2) 90%, var(--bg));".to_string(),
+            "--link: var(--accent); --accent-text: var(--accent);".to_string(),
+            "--accent-ledge: color-mix(in srgb, var(--accent) 58%, #000000);".to_string(),
+            format!("--key: color-mix(in srgb, var(--ink) {key_mix}%, var(--bg));"),
+            "--ledge: color-mix(in srgb, var(--ink) 20%, var(--bg));".to_string(),
+            "--key-pressed: var(--surface-2); --key-pressed-ink: var(--ink);".to_string(),
+        ]);
+    }
     if let Some(accent) = get("accent") {
-        let link = match (hex("accent"), ink) {
-            (Some(a), Some((ink, _))) => readable(a, ink, &grounds, 4.5),
-            _ => accent.clone(),
-        };
-        lines.push(format!("--focus: {link};"));
-        lines.push(format!("--link: {link};"));
-        lines.push(format!("--accent-text: {link};"));
         lines.push(format!(
             "--accent-soft: color-mix(in srgb, {accent} 18%, var(--bg));"
         ));
         lines.push("--logo-bg: var(--accent);".to_string());
         lines.push("--logo-ink: var(--accent-ink);".to_string());
     }
-    if let Some(line) = get("line") {
-        let strong = match (hex("line"), ink, hex("bg").zip(hex("surface"))) {
-            (Some(l), Some((ink, ink_rgb)), Some((bg, surface))) => {
-                let mixed = rgb(&mix_hex(l, ink_rgb, 0.6)).unwrap_or(l);
-                readable(mixed, ink, &[bg, surface], 3.0)
-            }
-            _ => format!("color-mix(in srgb, {line} 60%, var(--ink))"),
-        };
-        lines.push(format!("--line-strong: {strong};"));
-    }
-    if let Some(ink2) = get("ink-2") {
-        let ink3 = match (hex("ink-2"), hex("bg"), ink) {
-            (Some(i2), Some(bg), Some(_)) => {
-                let faded = rgb(&mix_hex(i2, bg, 0.9)).unwrap_or(i2);
-                readable(faded, ink2, &grounds, 4.5)
-            }
-            _ => format!("color-mix(in srgb, {ink2} 90%, var(--bg))"),
-        };
-        lines.push(format!("--ink-3: {ink3};"));
-    }
-    if let (Some((ink, _)), Some(bg)) = (ink, hex("bg")) {
-        let light = contrast(bg, [0.0; 3]) > contrast(bg, [255.0; 3]);
-        for (name, fg, tint) in STATUS[usize::from(!light)] {
-            let (Some(fg), Some(tint)) = (rgb(fg), rgb(tint)) else {
-                continue;
-            };
-            let on: Vec<[f64; 3]> = grounds.iter().copied().chain([tint]).collect();
-            lines.push(format!("--{name}: {};", readable(fg, ink, &on, 4.5)));
-        }
-    }
     if let Some(radius) = get("radius") {
-        lines.push(format!("--radius-lg: calc({radius} + 4px);"));
+        lines.extend(radius_lines(radius));
     }
     lines.join(" ")
 }
@@ -659,11 +861,11 @@ fn token_css(tokens: &SchemeTokens) -> String {
     if !tokens.light.is_empty() {
         parts.push(format!(
             ":root[data-theme=\"light\"], :root[data-theme=\"system\"] {{ {} }}",
-            declarations(&tokens.light)
+            declarations(&tokens.light, false)
         ));
     }
     if !tokens.dark.is_empty() {
-        let d = declarations(&tokens.dark);
+        let d = declarations(&tokens.dark, true);
         parts.push(format!(":root[data-theme=\"dark\"] {{ {d} }}"));
         parts.push(format!(
             "@media (prefers-color-scheme: dark) {{ :root[data-theme=\"system\"] {{ {d} }} }}"
@@ -791,11 +993,13 @@ mod tests {
         assert_eq!(look.attr("accent"), "orange");
         let css = in_style(&token_css(&look.tokens));
         assert!(
-            css.contains("--accent: #ff0000; --focus: #ff0000;"),
+            css.contains(":root[data-theme=\"dark\"] { --ink: rgb(1 2 3 / <\\/style><script>); --accent: #ff0000;")
+                && css.contains("--link: var(--accent);"),
             "{css}"
         );
         assert!(
-            css.contains("--radius: 4px; --radius-lg: calc(4px + 4px);"),
+            css.contains("--radius: 4px; --bg: #f7f7f5;")
+                && css.contains("--radius-key: calc(4px + 2px); --radius-lg: calc(4px + 6px);"),
             "{css}"
         );
         assert!(!css.contains("url(") && !css.contains("--nope"), "{css}");
@@ -820,7 +1024,9 @@ mod tests {
         );
         assert!(old.contains("--accent-soft: var(--bg);"), "{css}");
         assert!(
-            old.contains("--line-strong: red;") && old.contains("--ink-3: blue;"),
+            old.contains("--line-strong: var(--line);")
+                && old.contains("--ink-3: var(--ink-2);")
+                && old.contains("--key: var(--bg);"),
             "{css}"
         );
         assert!(!old.contains("color-mix("), "{css}");
@@ -831,24 +1037,32 @@ mod tests {
     }
 
     // Expected values are theme.ts `declarations` output for the same
-    // presets, so a published page reads in the colours the app shows.
+    // presets and scheme, so a published page shows the app's colours.
     #[test]
-    fn preset_text_colours_are_derived_as_the_app_derives_them() {
-        for (tokens, expected) in [
+    fn preset_colours_are_derived_as_the_app_derives_them() {
+        for (tokens, dark, expected) in [
             (
                 json!({ "bg": "#eff1f5", "surface": "#e6e9ef", "surface-2": "#dce0e8", "line": "#ccd0da", "ink": "#4c4f69", "ink-2": "#5f627a", "accent": "#8839ef", "accent-ink": "#eff1f5" }),
-                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --focus: #7c3dd4; --link: #7c3dd4; --accent-text: #7c3dd4; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #7e8195; --ink-3: #5f627a; --danger: #b4232c; --ok: #1b6e45; --warn: #875905;",
+                false,
+                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --ink-3: #5f627a; --accent-text: #7d3dd7; --link: #7d3dd7; --accent-ledge: #4f218b; --line-strong: #7a7e92; --focus: #2c426d; --focus-module: #2c426d; --danger: #b4232c; --ok: #1b6e45; --warn: #885a04; --danger-ledge: #68141a; --case: #454758; --case-ink: #eff1f5; --case-fill: #5f6170; --case-ink-3: #dcdee3; --case-line: #92949f; --case-key: #606271; --case-ledge: #23242c; --case-accent: #af7ff1; --case-danger: #dbabb1; --case-warn: #c6b595; --key: #e1e3e9; --ledge: #ced1d9; --key-pressed: #dce0e8; --key-pressed-ink: #4c4f69; --now-bg: #fafbfc; --field: #ffffff; --tip-bg: #454758; --tip-ink: #eff1f5; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);",
             ),
             (
                 json!({ "bg": "#ffffff", "surface": "#f6f8fa", "surface-2": "#eff2f5", "line": "#d1d9e0", "ink": "#1f2328", "ink-2": "#59636e", "accent": "#1f883d", "accent-ink": "#ffffff", "radius": "6px" }),
-                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --focus: #1f7e3b; --link: #1f7e3b; --accent-text: #1f7e3b; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #8a9096; --ink-3: #666f79; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --radius-lg: calc(6px + 4px);",
+                false,
+                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --ink-3: #666f7a; --accent-text: #1f7e3b; --link: #1f7e3b; --accent-ledge: #124f23; --line-strong: #666c72; --focus: #1e3559; --focus-module: #1e3559; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --danger-ledge: #68141a; --case: #3e4246; --case-ink: #ffffff; --case-fill: #5b5e62; --case-ink-3: #d6d7d8; --case-line: #8f9194; --case-key: #5d6064; --case-ledge: #1f2123; --case-accent: #479d60; --case-danger: #de9ea2; --case-warn: #c5ad80; --key: #ececed; --ledge: #d2d3d4; --key-pressed: #eff2f5; --key-pressed-ink: #1f2328; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3e4246; --tip-ink: #ffffff; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(6px - 2px), 0px); --radius-key: calc(6px + 2px); --radius-lg: calc(6px + 6px);",
             ),
             (
                 json!({ "bg": "#0f1420", "surface": "#171d2c", "surface-2": "#1f2638", "line": "#2a3348", "ink": "#e6ebf5", "ink-2": "#9aa6c0", "accent": "#7aa2ff", "accent-ink": "#0f1420", "radius": "8px" }),
-                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --focus: #7aa2ff; --link: #7aa2ff; --accent-text: #7aa2ff; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #757d8d; --ink-3: #8c97b0; --danger: #f08a90; --ok: #7ccf9c; --warn: #e8b85a; --radius-lg: calc(8px + 4px);",
+                true,
+                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --bg: #181d29; --surface: #232834; --surface-2: #2d323d; --ink-3: #8f9ab3; --accent-text: #7aa2ff; --link: #7aa2ff; --accent-ledge: #475e94; --line-strong: #9ba1b0; --focus: #7aa2ff; --focus-module: #7aa2ff; --danger: #f08a90; --ok: #7ccf9c; --warn: #e8b85a; --danger-ledge: #8b5054; --case: #080b12; --case-ink: #e6ebf5; --case-fill: #292d34; --case-ink-3: #9fa3ac; --case-line: #656971; --case-key: #2c2f36; --case-ledge: #040609; --case-accent: #7aa2ff; --case-danger: #f08a90; --case-warn: #e8b85a; --key: #373c48; --ledge: #22252d; --key-pressed: #393e4a; --key-pressed-ink: #e6ebf5; --now-bg: #262b37; --field: #232834; --tip-bg: #e6ebf5; --tip-ink: #181d29; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-sm: max(calc(8px - 2px), 0px); --radius-key: calc(8px + 2px); --radius-lg: calc(8px + 6px);",
+            ),
+            (
+                json!({ "bg": "#ffffff", "ink": "#1d1c1d", "radius": "0px", "case": "#3f0e40" }),
+                false,
+                "--bg: #ffffff; --ink: #1d1c1d; --radius: 0px; --case: #3f0e40; --surface: #eeeeeb; --surface-2: #e2e2de; --line: #d9d9d5; --ink-2: #4a4d53; --ink-3: #5c5f64; --accent: #c4520f; --accent-ink: #ffffff; --accent-text: #a64812; --link: #a64812; --accent-ledge: #723009; --line-strong: #686867; --focus: #1e3356; --focus-module: #1e3356; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --danger-ledge: #68141a; --case-ink: #ffffff; --case-fill: #5c325d; --case-ink-3: #c2b2c2; --case-line: #907390; --case-key: #5e355f; --case-ledge: #200720; --case-accent: #c4520f; --case-danger: #ce6e74; --case-warn: #a88542; --key: #ececec; --ledge: #d2d2d2; --key-pressed: #e2e2de; --key-pressed-ink: #1d1c1d; --now-bg: #ffffff; --field: #ffffff; --tip-bg: #3f0e40; --tip-ink: #ffffff; --radius-sm: max(calc(0px - 2px), 0px); --radius-key: 0px; --radius-lg: 0px;",
             ),
         ] {
-            assert_eq!(declarations(&clean_tokens(&tokens)), expected);
+            assert_eq!(declarations(&clean_tokens(&tokens), dark), expected);
         }
     }
 

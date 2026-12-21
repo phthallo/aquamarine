@@ -35,7 +35,8 @@ details.people-add-menu > summary::before, details.people-add-menu[open] > summa
 .people-settled > li { color: var(--ink-3); }
 .people-amount { display: flex; align-items: center; gap: 8px; }
 .people-log-list { list-style: none; margin: 0; padding: 0; }
-.people-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: var(--text-base); }
+.people-log-list > li { padding: 10px 0; font-size: var(--text-base); }
+.people-log-list > li + li { border-top: 1px solid var(--line); }
 .people-log-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .people-log-head strong { font-weight: 500; }
 .people-log-head .muted { font-size: var(--text-sm); }

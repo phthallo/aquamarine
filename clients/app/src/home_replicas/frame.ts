@@ -7,6 +7,8 @@ export type Mount = (slot: HTMLElement, view: () => JSX.Element, extra?: string)
 // stylesheets.
 export const HOME_CSS = `
 :host { overflow: hidden; container-type: inline-size; }
+/* The slot is the case (home.css .home-replica) and its copy a module on it. */
+:host(.home-replica:not(.is-devices)) > div { border: 1px solid transparent; border-radius: var(--radius-module); background: var(--bg); overflow: clip; }
 .doc { padding-top: 28px; }
 .doc .title-input { pointer-events: none; }
 .doc .prose { flex: none; }
@@ -24,9 +26,9 @@ export const HOME_CSS = `
 .calendar-copy .page { padding: 16px 20px; }
 .mcp-copy { display: grid; gap: 8px; align-content: start; height: 100%; padding: 14px 16px; box-sizing: border-box; background: var(--bg); color: var(--ink); font-size: var(--text-sm); line-height: 1.5; }
 .mcp-copy p { margin: 0; }
-.mcp-copy header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.mcp-me { justify-self: end; max-width: 90%; padding: 6px 10px; border-radius: var(--radius-lg); background: var(--surface-2); }
-.mcp-tool { justify-self: start; display: flex; gap: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font: var(--text-xs) var(--font-mono); color: var(--ink-2); }
+.mcp-copy header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; }
+.mcp-me { justify-self: end; max-width: 90%; padding: 6px 10px; border-radius: var(--radius-lg); background: var(--surface); }
+.mcp-tool { justify-self: start; display: flex; gap: 8px; padding: 2px 8px; border-radius: var(--radius-sm); background: var(--key); font: var(--text-xs) var(--font-mono); color: var(--ink-2); }
 .mcp-tool span { color: var(--link); }
 /* The copies are drawn whole: the app skips off-screen tree rows, which an
    inert copy never brings back. */
@@ -48,20 +50,23 @@ export const HOME_CSS = `
 .link-typing .ref-picker { position: absolute; top: calc(100% + 2px); left: 52px; display: block; width: 200px; line-height: 1.4; }
 .caret-copy { display: inline-block; width: 1.5px; height: 1.1em; margin-left: 1px; vertical-align: -0.15em; background: var(--ink); }
 .devices-copy { position: relative; width: 760px; height: 500px; }
-.devices-desktop { position: absolute; inset: 0 160px 80px 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 30px 50px -24px rgb(2 6 18 / 0.35); }
-.devices-side { background: var(--surface-2); border-right: 1px solid var(--line); overflow: hidden; }
-.devices-main { overflow: hidden; }
+/* A desktop window: the case, with the Notes panel and the note as modules on it. */
+.devices-desktop { position: absolute; inset: 0 160px 80px 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--gutter); padding: var(--gutter); box-sizing: border-box; background: var(--case); border-radius: calc(var(--radius-module) + var(--gutter)); box-shadow: var(--shadow); }
+.devices-side { border-radius: var(--radius-module); background: var(--surface); overflow: hidden; }
+.devices-main { border-radius: var(--radius-module); background: var(--bg); overflow: hidden; }
 .devices-main .doc { padding: 28px 32px 0; }
-.devices-phone { position: absolute; right: 0; top: 30px; width: 236px; height: 470px; overflow: hidden; border: 8px solid #0a1633; border-radius: 38px; box-shadow: 0 30px 50px -20px rgb(2 6 18 / 0.45); }
+/* The phone's body is the case colour, so its top bar and bottom nav run
+   into the bezel as on a phone, and the note between them is edge to edge. */
+.devices-phone { position: absolute; right: 0; top: 30px; width: 236px; height: 470px; overflow: hidden; border: 8px solid var(--case); border-radius: 38px; background: var(--case); box-shadow: var(--shadow); }
 /* Drawn at a 390px phone's size and scaled to the frame, so the app's own
-   sizes apply: the 48px bar, 44px buttons and rows, the 26px note title. */
+   sizes apply: the 52px bar, 44px buttons and rows, the 28px note title. */
 .devices-phone-screen { display: flex; flex-direction: column; width: 390px; height: calc(100% * 390 / 220); transform: scale(calc(220 / 390)); transform-origin: 0 0; }
-.devices-phone .mobile-bar { display: flex; flex: none; align-items: center; gap: 2px; height: 48px; padding: 0 4px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
-.devices-phone .mobile-bar .icon-btn { flex: none; }
-.devices-phone .mobile-bar .pane-title { font-size: var(--text-lg); }
-.devices-phone-body { flex: 1; min-height: 0; overflow: hidden; }
+.devices-phone .mobile-bar { display: flex; flex: none; align-items: center; gap: 2px; height: 52px; padding: 0 4px; background: var(--case); color: var(--case-ink); }
+.devices-phone .mobile-bar .icon-btn { flex: none; min-width: 44px; min-height: 44px; color: var(--case-ink-3); }
+.devices-phone .mobile-bar .pane-title { font-size: 18px; font-weight: 600; color: var(--case-ink); }
+.devices-phone-body { flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
 .devices-phone-body .doc { padding: 12px 16px 0; }
-.devices-phone-body .doc .title-heading { font-size: var(--text-page-title); }
+.devices-phone-body .doc .title-heading { font-size: 28px; }
 .devices-phone-body .doc .prose { font-size: var(--text-lg); }
 .devices-phone .bottom-nav { flex: none; }
 /* A phone-width note copy takes the app's own narrow note padding. */

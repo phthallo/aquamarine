@@ -256,8 +256,9 @@ function sides(data) {
 }
 
 aquamarine.ui.style(`
-.flashcard-face { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 24px 16px; text-align: center; margin: 12px 0; font-size: var(--text-md); overflow-wrap: anywhere; }
-.flashcard-answer { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+.flashcard-face { padding: 24px 16px; text-align: center; margin: 12px 0; font-size: var(--text-md); }
+.flashcard-face > p { margin: 0; }
+.flashcard-answer { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 16px; }
 .flashcard-grades { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .flashcard-grades :is(.btn, .btn-primary) { display: flex; flex-direction: column; align-items: center; min-height: 44px; justify-content: center; }
 .flashcard-grades small { color: inherit; font-size: var(--text-2xs); }
@@ -281,7 +282,7 @@ async function reviewPage(deck, revealed) {
   });
   const title = deck ? deckOf(card) : "Review";
   return html`${back}<header><h1>${title} <span class="count">${q.length}</span></h1></header>` +
-    html`<div class="flashcard-face" data-record="${CARDS}/${card.id}"><p>${front}</p>${shown && html`<p class="flashcard-answer">${answer}</p>`}</div>` +
+    html`<div class="ext-card flashcard-face" data-record="${CARDS}/${card.id}"><p>${front}</p>${shown && html`<p class="flashcard-answer">${answer}</p>`}</div>` +
     (shown
       ? html`<div class="flashcard-grades" role="group" aria-label="How well did you know it?">${grades}</div>`
       : html`<div class="form-actions"><button type="button" class="btn-primary" data-go="${base}/${card.id}" data-key=" ">Show answer</button></div>`) +

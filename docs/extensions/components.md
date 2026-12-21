@@ -56,6 +56,12 @@ Text and lists:
 | `ext-summary` | A row above a list: totals on the left, and one `ext-toggle` or `actions` at the end. |
 | `ext-figures` | Lines of figures, smaller after the first. `ext-figure` is the one large number. |
 | `chip` | A small grey label in a row, such as "Paused". |
+| `ext-card` | A tint that groups one thing, such as a step being edited or a flashcard. Don't put a border on it, and don't put another tint inside it: group inside it with space or a 1px `var(--line)`. |
+| `ext-subhead` | A small heading inside a view, such as "Ingredients" above a list. |
+| `ext-checklist` | A `ul` of `li > label > input[type=checkbox] + span` rows. A checked row is struck through. `ui.checklist` draws one. |
+| `ext-code` | Code or other text kept as written, on a tint. Works on a `pre` or a read-only `textarea`. |
+| `ext-mono` | Text in the monospace font, such as a hex colour. |
+| `ext-icon-btn` | With `btn-quiet small`, an icon-only button drawn as a round icon. Give it an `aria-label`. |
 
 Forms: `ext-form`, `ext-field` (a `label` holding a `span` and the
 control), `ext-field-error`, `ext-row` (fields side by side),
@@ -101,7 +107,7 @@ widgets get it.
 
 ```js
 aquamarine.ui.style(`
-.recipe-table td { border: 1px solid var(--line); padding: 6px 10px; }
+.recipe-table td { padding: 6px 10px; background: var(--surface); }
 `);
 ```
 
@@ -116,6 +122,22 @@ aquamarine.ui.style(`
   and so is a sheet over 32 KB. The extension shows the reason as its
   error.
 - A later call replaces the sheet.
+
+A view sits inside one of the app's panels, so draw it the way the app
+draws its own pages:
+
+- Group with a tint, never a box. A card, a board column or a gallery
+  tile is `var(--surface)` with `var(--radius-lg)` and no border; use
+  `ext-card`. Nothing inside a tint gets another tint.
+- Lines go only between two rows, never above the first or under the
+  last: `li + li { border-top: 1px solid var(--line); }`.
+- Buttons are the `btn` classes. Only `btn` and `btn-primary` look like
+  keys; give a view at most one `btn-primary`.
+- A selected item among others (a tab, a filter) takes
+  `var(--key-pressed)` with `box-shadow: inset 0 0 0 1px var(--line-strong)`,
+  as `ext-toggle` does. Don't use `var(--accent)` or `var(--accent-soft)`
+  to show a selection.
+- Shadows are for things that float over the page, such as a menu.
 
 Use a toolkit class when one fits; keep `ui.style` for what only your
 extension draws.

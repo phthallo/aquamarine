@@ -1,0 +1,127 @@
+/* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
+   below), so these follow the pane, not the window. */
+.page > header { flex-wrap: wrap; row-gap: 10px; }
+.page > header .actions { flex-wrap: wrap; }
+/* The calendar fills its pane: the header stays and the hours scroll under
+   the sticky day names. */
+.calendar-page { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding-bottom: 16px; }
+/* Above the medium and compact panes' page padding, which leaves room for
+   a page to scroll past its end; the grid scrolls inside itself instead. */
+.main > .page.wide.calendar-page { padding-bottom: 16px; }
+/* In a tile the same inset on all four sides, and no scrollbar gutter
+   reserved on the right: the grid scrolls inside itself, so the tile scrolls
+   only when it is too short for the page. */
+.widget-body.screen:has(> .page.calendar-page) { scrollbar-gutter: auto; }
+.widget-body.screen > .page.calendar-page { padding: 16px; }
+[data-tile="compact"] > .widget-body.screen > .page.calendar-page { padding: 12px; }
+.calendar-page > header { flex: none; }
+.calendar-page > header.compact { flex-wrap: nowrap; }
+/* The title group's basis, not the title, decides when the header wraps,
+   so a longer date never pushes the actions (and the arrows) to a new row.
+   Wrapped, the actions keep to the right edge. */
+.calendar-page > header .title-group { flex: 1 1 18rem; }
+.calendar-page > header.tight .title-group { flex-basis: 9rem; }
+.calendar-page > header .actions { flex: none; margin-left: auto; }
+.calendar-page > header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Short of room, the zone gives way before the dates; compact, only its globe stays. */
+.calendar-page > header .zone-status { display: inline-flex; flex: 0 100 auto; align-items: center; gap: 4px; min-width: 0; max-width: 16em; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .calendar-page > header .zone-status:hover { color: var(--ink-2); } }
+.calendar-page > header .zone-status svg { flex: none; }
+.calendar-page > header .zone-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-page > header.compact .zone-status span { display: none; }
+.zone-dialog .zone { width: 100%; }
+.form-error { color: var(--danger); font-size: var(--text-sm); margin: 0; }
+.form-error a { color: inherit; text-decoration: underline; }
+.event-editor .zone { min-height: 28px; padding: 0 6px; font-size: var(--text-sm); width: auto; max-width: 14em; }
+.erow .field.repeat-every { flex-direction: row; align-items: center; gap: 4px; }
+.erow .field.repeat-every input { width: 48px; padding-right: 2px; }
+.erow .field.repeat-every .muted { font-size: var(--text-sm); }
+.erow .repeat-days { display: inline-flex; gap: 2px; padding-left: 11px; }
+.erow .repeat-days .chip { justify-content: center; min-width: 26px; min-height: 26px; padding: 0; }
+.confirm label.row { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
+.tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background-color: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .tz-trigger:hover { background-color: color-mix(in srgb, var(--ink) 6%, var(--bg)); } }
+.tz-trigger .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tz-picker.tz-picker { width: 300px; padding: 6px; }
+.tz-search { width: 100%; box-sizing: border-box; min-height: 32px; margin-bottom: 4px; }
+.tz-list { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow-y: auto; }
+.tz-list li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: var(--text-sm); cursor: pointer; }
+.tz-list li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tz-list li .offset { flex: none; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tz-list li.active { background: var(--option-active); }
+.tz-list li[aria-selected="true"] { font-weight: 600; }
+.tz-empty { margin: 6px 8px; font-size: var(--text-sm); color: var(--ink-3); }
+.calendar-page > :is(.empty, .load-failed) { flex: none; }
+/* The grid sits on the module with no box of its own: the hour lines and
+   the tinted day names carry it. */
+.calendar-page .week-wrap { display: flex; flex-direction: column; flex: 1; min-height: 120px; overflow: hidden auto; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.calendar-page .week { flex: none; border: 0; border-radius: 0; overflow: visible; }
+.calendar-page .week > .head { position: sticky; top: 0; z-index: var(--z-sticky); }
+/* A day with a daily note: a small link in the head's corner, quiet until pointed at. */
+:where(.week .head) { position: relative; }
+.week .head .day-note { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; background: none; border-radius: var(--radius); color: var(--ink-3); }
+.week .head .day-note:focus-visible { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .week .head .day-note:hover { color: var(--ink); background: var(--surface-2); } }
+/* Fit day: the grid takes exactly the scroll area's height. */
+.calendar-page .week.fit { flex: 1 0 0; min-height: 0; }
+/* On phones the grid runs to the screen's edges with no box. The range
+   heading takes the phone heading size set further down. */
+:root[data-phone="on"] .widget-body.screen > .page.calendar-page, :root[data-phone="on"] .main > .page.wide.calendar-page { padding-inline: 0; }
+:root[data-phone="on"] .calendar-page > :not(.week-wrap) { margin-inline: 16px; }
+:root[data-phone="on"] .calendar-page .week-wrap { border: 0; border-radius: 0; }
+:root[data-phone="on"] .calendar-page .week > .head:first-child { border-left: 0; }
+/* Focus on phones: the offer and the running task sit on the page, not in a card. */
+:root[data-phone="on"] .focus-card { border: 0; border-radius: 0; background: none; }
+:root[data-phone="on"] .focus-offer { padding-inline: 0; }
+:root[data-phone="on"] .focus-offer .footer { margin-inline: 0; }
+:root[data-phone="on"] .focus-card :is(.chips, .title-row, .meta, .subtasks) { padding-inline: 0; }
+:root[data-phone="on"] .focus-card .meter { margin-inline: 0; }
+:root[data-phone="on"] .focus-card .footer { padding-inline: 0; border-top: 0; }
+/* The focus screen centres in its pane rather than in the window. */
+.page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
+.page > .focus { flex: 1; min-height: 0; justify-content: safe center; }
+[data-tile-short] .page:has(> .focus) { padding-top: 12px; padding-bottom: 12px; }
+[data-tile-short] .page > .focus { gap: 10px; padding: 0; }
+.page:has(> .focus.run) { height: 100%; }
+.focus.run { max-height: none; }
+/* Not a block row: wrapping a column makes each item as tall as it is at its narrowest. */
+[data-tile="medium"] .settings .row:not(.block), [data-tile="compact"] .settings .row:not(.block) { flex-wrap: wrap; row-gap: 6px; }
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:not(.block) > div:first-child { flex-shrink: 1; max-width: none; }
+/* A control wrapped under a long hint keeps the right edge, as on the rows that fit. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:not(.block) > :nth-child(2):last-child { margin-left: auto; }
+/* In a compact pane the control column is the pane's whole width. */
+[data-tile="compact"] .settings .row:not(.block) > :is(select, .segment, .tz-trigger) { flex: none; width: auto; }
+/* Sized to its labels there, so each button is as wide as its own label. */
+[data-tile="compact"] .settings .row:not(.block) > .segment > button { flex: 1 0 auto; }
+[data-tile="compact"] .settings .row:not(.block) > :is(input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]), form.row) { flex-basis: 100%; width: 100%; margin-left: 0; }
+/* Wrapped, a column's line is as wide as its widest item, so the device-name
+   field and its Add button would run past the pane. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row.add-row { flex-wrap: nowrap; }
+/* A checkbox, switch or number field stays on its label's line, however long the hint. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell, > .pref-switch, > .unit) { flex-wrap: nowrap; }
+[data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
+[data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
+[data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
+[data-tile="compact"] .page > header { margin-bottom: 14px; }
+[data-tile="compact"] .page > header h1 { font-size: var(--text-2xl); }
+/* A compact pane keeps the title and its actions on one row: the actions
+   fold into an overflow menu (src/ui/overflow-menu.tsx) rather than wrap. */
+[data-tile="compact"] .page > header:has(.overflow-menu) { flex-wrap: nowrap; align-items: center; gap: 8px; }
+[data-tile="compact"] .page > header:has(.overflow-menu) h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-tile="compact"] .page > header:has(.overflow-menu) .actions { flex: none; flex-wrap: nowrap; }
+[data-tile="compact"] .page > header .sub { display: none; }
+/* Touch buttons are 44px with the icon centred, which already spaces them;
+   the gaps would leave a 360px phone too little room for the title. */
+@media (pointer: coarse) {
+  [data-tile="compact"] .page > header:has(.overflow-menu) :is(.actions, .overflow-menu, .stepper) { gap: 0; }
+  [data-tile="compact"] .page > header .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 0; margin-left: 0; }
+}
+[data-tile-short] .page > header { margin-bottom: 10px; }
+[data-tile-short] .doc .doc-status { display: none; }
+[data-tile-short] .doc .title-heading { font-size: var(--text-3xl); margin-bottom: 4px; }
+
+/* The responsive toolkit: src/ui/responsive.ts sets data-tile and
+   data-tile-short on every pane and dashboard card. */
+.overflow-menu { display: flex; flex: none; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.adaptive-btn.icon-only { width: var(--btn-h-sm); padding-inline: 0; }
+

@@ -302,7 +302,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Catppuccin Mocha"));
     await wait();
     // Each swatch keeps its own theme's colours, not the scheme in use.
-    expect(button(container, "Default Dark").style.getPropertyValue("--p-accent")).toBe("#c4520f");
+    expect(button(container, "Default Dark").querySelector<HTMLElement>(".theme-swatch")!.style.getPropertyValue("--sw-accent")).toBe("#c4520f");
     fireEvent.click(button(container, "Light"));
     await wait();
     const look = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;

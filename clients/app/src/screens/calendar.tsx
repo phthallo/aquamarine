@@ -473,12 +473,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const titleOf = (item: Item) => (item.kind === "task" ? item.task.title : item.kind === "proposed" ? item.placement.title : item.event.title) || "Untitled";
   // The blocks of a cluster with more overlaps than lanes, behind a "+N"
   // button at the first hidden block's start that opens them in the list the
-  // all-day row uses.
+  // all-day row uses. With no lane to show, it takes the column's width.
   const MoreBlocks = (p: { more: More<Item>; date: string; top: string }) => {
     const [opened, setOpened] = createSignal(false);
     return (
       <Popover open={opened()} onOpenChange={setOpened} placement="bottom-end">
-        <PopoverTrigger as="button" type="button" class="block-more" style={{ top: p.top, width: `${MORE_STRIP - 4}px` }} aria-label={`${p.more.hidden.length} more at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>+{p.more.hidden.length}</PopoverTrigger>
+        <PopoverTrigger as="button" type="button" class="block-more" style={{ top: p.top, width: maxLanes() ? `${MORE_STRIP - 4}px` : "calc(100% - 4px)" }} aria-label={`${p.more.hidden.length} more at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>+{p.more.hidden.length}</PopoverTrigger>
         <PopoverContent class="allday-list" arrowKeys aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>
           <h3>{fmtDate(localDay(p.date))}</h3>
           <For each={p.more.hidden}>{(block) => (

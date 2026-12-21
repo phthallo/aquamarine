@@ -165,7 +165,7 @@ const DropdownMenuCheckboxItem = <T extends ValidComponent = "div">(
   return (
     <DropdownMenuPrimitive.CheckboxItem
       class={cn(
-        "relative flex cursor-default select-none items-center gap-(--space) rounded-sm py-1.5 pl-8 pr-2 pointer-coarse:min-h-11 text-sm outline-none focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "relative flex cursor-default select-none items-center gap-(--space) rounded-md py-1.5 pl-8 pr-2 pointer-coarse:min-h-11 text-sm outline-none focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--ink-3)",
         props.class
       )}
       {...rest}
@@ -221,7 +221,7 @@ const DropdownMenuRadioItem = <T extends ValidComponent = "div">(
   return (
     <DropdownMenuPrimitive.RadioItem
       class={cn(
-        "relative flex cursor-default select-none items-center gap-(--space) rounded-sm py-1.5 pl-8 pr-2 pointer-coarse:min-h-11 text-sm outline-none focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "relative flex cursor-default select-none items-center gap-(--space) rounded-md py-1.5 pl-8 pr-2 pointer-coarse:min-h-11 text-sm outline-none focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--ink-3)",
         props.class
       )}
       {...rest}

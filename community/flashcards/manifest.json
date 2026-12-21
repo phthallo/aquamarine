@@ -1,7 +1,7 @@
 {
   "id": "flashcards",
   "name": "Flashcards",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "0.1.9",
   "description": "Flashcards from your notes: a line written as question :: answer, or with cloze deletions such as {{c1::answer}}, becomes a card reviewed on a spaced schedule (FSRS). Also takes cards pasted from an Anki text export.",
   "capture": "A fact to remember as a question and its answer: add it with flashcards_add, with the question in front and the answer in back.",

@@ -26,23 +26,36 @@ const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state")
 const sessionFile = join(state, "session.json");
 const failures = [];
 
-// The app's light theme, as application.css's first :root block sets it,
-// against the values home.css gives the copies of the app in the Default
-// light theme (where site.css puts the page's paper colours on :root).
+// The site is served the app's own tokens (site_assets.rs app_tokens), so
+// the check is that nothing on the site's side drifts from them: no site
+// stylesheet sets a colour token of its own, the hero window draws its case
+// and keys from the app's tokens, the server's buttons are the app's, and
+// the link preview's fallback colours are the app's light ones.
 function checkTokens() {
   const base = readFileSync(join(app, "src/styles/application.css"), "utf8");
   const root = base.slice(base.indexOf(":root {"), base.indexOf("}", base.indexOf(":root {")));
-  const token = (name) => new RegExp(`--${name}:\\s*([^;]+);`).exec(root)?.[1].trim();
+  const token = (name) => new RegExp(`--${name}:\\s*([^;]+);`).exec(root)?.[1].trim().toLowerCase();
+  const server = join(site, "..");
+  const colours = ["bg", "surface", "surface-2", "line", "line-strong", "ink", "ink-2", "ink-3", "accent", "accent-ink", "accent-text", "accent-soft", "link", "case", "case-ink", "case-fill", "key", "ledge", "key-pressed", "field"];
+  const own = new RegExp(`(?<![\\w-])--(${colours.join("|")})\\s*:`, "g");
+  for (const file of ["site/site.css", "site/home.css", "site/download.css", "application.css", "published.css"]) {
+    const css = readFileSync(join(server, file), "utf8");
+    for (const m of css.matchAll(own)) failures.push(`${file}: sets --${m[1]}; the site uses the app's tokens`);
+  }
   const home = readFileSync(join(site, "home.css"), "utf8");
-  const blocks = [...home.matchAll(/body\.site:has\(> \.home\) \{([^}]*--t-bg: #[^}]*)\}/g)].map((m) => m[1]);
-  if (!blocks.length) return failures.push("home.css: no block sets the app's light tokens (--t-bg: #…)");
-  const pairs = { bg: "bg", surface: "surface", "surface-2": "surface-2", line: "line", "line-strong": "line-strong", ink: "ink", "ink-2": "ink-2", "ink-3": "ink-3", accent: "accent", "accent-ink": "accent-ink", "accent-soft": "accent-soft", link: "accent-text" };
-  for (const [i, block] of blocks.entries()) {
-    for (const [copy, original] of Object.entries(pairs)) {
-      const want = token(original)?.toLowerCase();
-      const got = new RegExp(`--t-${copy}:\\s*([^;]+);`).exec(block)?.[1].trim().toLowerCase();
-      if (want !== got) failures.push(`home.css light block ${i + 1}: --t-${copy} is ${got ?? "missing"}, application.css --${original} is ${want}`);
-    }
+  for (const name of ["case", "case-ink", "key", "ledge", "key-pressed"]) {
+    if (!token(name)) failures.push(`application.css :root: no --${name}`);
+    if (!home.includes(`var(--${name})`)) failures.push(`home.css: the hero window never reads --${name}`);
+  }
+  const buttons = (/** @type {string} */ css) => css.slice(css.indexOf("/* Buttons */"), css.indexOf("\n", css.indexOf(".btn-quiet:disabled")));
+  const serverCss = readFileSync(join(server, "application.css"), "utf8");
+  if (!serverCss.includes("/* Buttons */") || buttons(serverCss) !== buttons(base)) {
+    failures.push("assets/application.css: the Buttons block differs from the app's application.css");
+  }
+  const preview = readFileSync(join(server, "../src/link_preview.rs"), "utf8");
+  for (const name of ["bg", "ink", "ink-2"]) {
+    const got = new RegExp(`token\\("--${name}", "(#[0-9a-f]+)"\\)`, "i").exec(preview)?.[1].toLowerCase();
+    if (got !== token(name)) failures.push(`link_preview.rs: --${name} fallback is ${got ?? "missing"}, application.css has ${token(name)}`);
   }
 }
 

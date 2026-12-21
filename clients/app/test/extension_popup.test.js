@@ -6,7 +6,7 @@ import { join } from "node:path";
 // The browser extension's popup and background worker, run against stubbed
 // extension APIs and a stubbed server.
 const stored = { server: "https://s", token: "tok", account: "a1" };
-const badge = { text: "", title: "" };
+const badge = { text: "", title: "", icon: "" };
 const listeners = {};
 const on = (name) => ({ addListener: (fn) => { listeners[name] = fn; } });
 let inbox = 1;
@@ -27,7 +27,8 @@ beforeAll(async () => {
     action: {
       setBadgeBackgroundColor: async () => {},
       setBadgeText: async ({ text }) => { badge.text = text; },
-      setTitle: async ({ title }) => { badge.title = title; }
+      setTitle: async ({ title }) => { badge.title = title; },
+      setIcon: async ({ path }) => { badge.icon = path[16]; }
     },
     runtime: { sendMessage: async () => ({ ok: true }), openOptionsPage: () => {}, onInstalled: on("installed"), onStartup: on("startup"), onMessage: on("message") },
     tabs: { query: async () => [{ title: "An article", url: "https://example.com/a" }] },
@@ -65,12 +66,12 @@ beforeAll(async () => {
 beforeEach(() => document.body.replaceChildren(...popup));
 
 describe("browser extension badge", () => {
-  it("shows the new unscheduled count after Add in the popup", async () => {
-    expect(badge.text).toBe("1");
+  it("marks the icon with a dot and puts the new unscheduled count in its title after Add in the popup", async () => {
+    expect(badge).toEqual({ text: "", title: "Aquamarine: 1 waiting", icon: "icons/icon-dot-16.png" });
     document.getElementById("text").value = "Buy milk";
     document.getElementById("capture").dispatchEvent(new Event("submit", { cancelable: true }));
     await wait();
-    expect(badge.text).toBe("2");
+    expect(badge.title).toBe("Aquamarine: 2 waiting");
   });
 
   it("clips the active tab, and asks for a new sign-in when the token cannot write notes", async () => {
@@ -110,6 +111,10 @@ describe("browser extension badge", () => {
     await new Promise((done) => listeners.message({ type: "sync" }, {}, done));
     expect(inbox).toBe(before + 2);
     expect(stored.outbox).toHaveLength(0);
-    expect(badge.text).toBe(String(inbox));
+    expect(badge).toEqual({ text: "", title: `Aquamarine: ${inbox} waiting`, icon: "icons/icon-dot-16.png" });
+
+    inbox = 0;
+    await new Promise((done) => listeners.message({ type: "sync" }, {}, done));
+    expect(badge).toEqual({ text: "", title: "Aquamarine", icon: "icons/icon-16.png" });
   });
 });

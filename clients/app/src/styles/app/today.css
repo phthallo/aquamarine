@@ -1,0 +1,377 @@
+/* Today */
+.routine-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin: 0 -8px; border-radius: var(--radius); cursor: pointer; border: 0; background: none; width: calc(100% + 16px); text-align: left; color: var(--ink); font-size: var(--text-base); }
+@media (hover: hover) and (pointer: fine) { .routine-pill:hover { background: var(--state-hover); } }
+.routine-pill .icon { width: 24px; text-align: center; }
+.routine-pill .when { margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.event { display: flex; gap: 10px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: var(--text-base); }
+button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none; border-radius: var(--radius); color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { button.event:not(.block):hover { background: var(--state-hover); } }
+.event .time { width: 58px; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+/* Today timeline: colour marks state only. The accent is now and amber is
+   missed; a done row's dot is filled grey. */
+.page:has(> .today-timeline) { --page-max: var(--reading-max); }
+.page > header.tl-head { justify-content: flex-start; gap: 10px; }
+.tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
+:is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
+.tl-head .tl-head-menu { flex: none; margin-left: auto; }
+/* Today's Timeline and Needs you tabs, under the heading. */
+.today-tabs { display: flex; gap: 4px; margin: -4px 0 8px; }
+/* Too narrow for both tabs side by side, they wrap rather than run past the tile. */
+[data-tile="compact"] .today-tabs { flex-wrap: wrap; }
+.today-tabs button { white-space: nowrap; }
+.today-tabs button { display: inline-flex; align-items: baseline; gap: 6px; min-height: 32px; padding: 6px 12px; border: 1px solid transparent; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .today-tabs button:not([aria-selected="true"]):hover { background: var(--state-hover); color: var(--ink); } }
+/* Selected is the pressed key: the edge keeps it 3:1 from its neighbours. */
+.today-tabs button[aria-selected="true"] { color: var(--key-pressed-ink); background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* Only the Now card uses the accent on Today. */
+.today-tabs .presence-dot { --dot: var(--ink); --dot-ring: transparent; position: relative; top: -2px; width: 5px; height: 5px; }
+@media (pointer: coarse) { .today-tabs button { min-height: 44px; } }
+.tl-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Narrow, the link takes a row of its own so the day's name and the menu keep theirs. */
+[data-tile="compact"] .page > header.tl-head:has(.back-today) { flex-wrap: wrap; row-gap: 4px; }
+[data-tile="compact"] .tl-head .back-today { order: 1; flex-basis: 100%; justify-content: flex-start; }
+.q-link { align-self: center; gap: 6px; }
+.q-link .presence-dot { --dot: var(--warn); --dot-ring: transparent; width: 6px; height: 6px; }
+.q-pop { display: flex; flex-direction: column; gap: 6px; }
+.stepper.q-pager { display: flex; gap: 4px; align-self: flex-end; margin: -6px -8px 0 0; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.q-title { overflow-wrap: anywhere; }
+.q-pop .tl-actions { margin-top: 4px; }
+.today-timeline { display: flex; flex-direction: column; gap: 16px; }
+.tl-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* A pane 760px wide or more (TODAY_COLUMNS_WIDTH in responsive.ts) puts the
+   day's note beside the timeline: 48 padding + a 360 timeline, under which
+   the Now card's buttons wrap, + a 32 gap + a 300 note, under which a
+   reply's "2 tasks added · Undo 2" wraps, rounded up. A short tile keeps
+   one column at any width, with the note as one line (below). */
+@container (min-width: 760px) {
+  .page:has(> .today-timeline:not([data-tile-short] *)) { --page-max: 1352px; }
+  /* The page is the pane's height and each column scrolls on its own, so
+     the note's write box stays on the pane's bottom edge on a long day. */
+  :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; height: 100%; padding-bottom: 16px; }
+  .page > .today-timeline:not([data-tile-short] *) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, 1fr); gap: 32px; }
+  /* The inline padding keeps the rows' hover backgrounds and focus rings
+     inside the scroll box. */
+  .today-timeline:not([data-tile-short] *) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -8px; padding-inline: 8px; }
+  .today-timeline:not([data-tile-short] *) > .today-tray { position: static; min-height: 0; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
+  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
+  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log > .tray-entry:first-child { margin-top: auto; }
+}
+/* Under 760px the note sits under the timeline, on the pane's bottom edge
+   however short the day. The rest of today's hours spread over the spare
+   height; each hour's time shows once its slot is tall enough for it. */
+@container not (min-width: 760px) {
+  :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
+  .page > .today-timeline:not([data-tile-short] *) { flex: 1 0 auto; }
+  .page > .today-timeline:not([data-tile-short] *) > .tl-main { flex: 1 0 auto; }
+  .page > .today-timeline:not([data-tile-short] *) > .today-tray { margin-top: auto; }
+  .today-timeline:not([data-tile-short] *) > .tl-main > .tl:has(> .tl-tick) { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .today-timeline:not([data-tile-short] *) > .tl-main > .tl > .tl-tick { display: grid; flex: 1 1 0; min-height: 0; padding: 0; align-items: start; container: tl-tick / size; }
+}
+.tl-row.tl-tick { display: none; }
+.tl-row.tl-tick > i { width: 7px; height: 1px; border: 0; border-radius: 0; background: var(--line-strong); top: 10px; }
+.tl-row.tl-tick > time { line-height: 20px; }
+@container tl-tick (height < 32px) { .tl-tick > * { visibility: hidden; } }
+.tl:has(> .tl-empty)::before { display: none; }
+.tl-row.tl-earlier > i { background: var(--ink-3); }
+.tl-fold { justify-self: start; margin-left: 8px; padding: 2px 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .tl-fold:hover { color: var(--ink); } }
+.tl-row.missed > i { border-color: var(--warn); }
+.tl-row.missed .tl-title { color: var(--ink-2); }
+.tl-row.missed > small { color: var(--warn); }
+.tl-extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px 40px; padding-top: 12px; }
+.tl-extras h3 { margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
+.tl-left-row { display: flex; align-items: center; gap: 4px; }
+/* "Show N more" sits right under the last row, so its own box takes the tap. */
+@media (pointer: coarse) { :root .tl-left > button.link { min-height: 44px; } }
+.tl-left-row .tl-pick { flex: 1; min-width: 0; margin-left: 0; }
+.tl-left-row .tl-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); opacity: 0; }
+.tl-left-row:hover .tl-add, .tl-add:focus-visible, .tl-add[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .tl-left-row .tl-add { opacity: 1; } }
+.tl-slots { display: flex; flex-direction: column; font-size: var(--text-sm); }
+.tl-slot { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) { .tl-slot:hover { background: var(--state-hover); } }
+.tl-slot small { color: var(--ink-3); }
+.tl-slot-first { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.tl-slots > .tl-meta { padding: 6px 8px; }
+.tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
+.tl-slot-at input { margin-left: 6px; font: inherit; }
+.tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Today in a short tile, with the day's note under the timeline at any
+   width: the note is one line, its write box, so the timeline keeps the
+   room. While the box has focus the latest lines and replies show above it. */
+[data-tile-short] .today-timeline > .today-tray { gap: 4px; padding-top: 8px; }
+[data-tile-short] .today-timeline > .today-tray:not(:focus-within) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+[data-tile-short] .today-timeline > .today-tray:focus-within > .tray-log { max-height: 30cqh; overflow-y: auto; }
+/* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
+   Today and Lists): the day with its arrows, the count done, the Now task
+   with its main action (with none, the first task that fits a gap, with Do
+   now), and the next two rows on one line each. The tray goes. Scoped to
+   .tl-main: the Routine widget reuses .tl rows. `< 341px` matches the
+   code's whole-pixel checks for a fractional width such as 340.4px.
+   The header and time-zone rules apply at any window size; the rules that
+   hide rows only outside the phone layout (NARROW in responsive.ts), where
+   the pane is the whole screen and scrolls, such as a 360px phone. */
+@container pane (width < 341px) {
+  /* The menu and the day arrows wrap rather than run past the tile. The
+     .leaf-body prefix outranks the compact-tile nowrap header rule further down. */
+  .leaf-body .page > header.tl-head:has(> .tl-head-menu) { flex-wrap: wrap; gap: 4px; }
+  .leaf-body .page > header.tl-head:has(> .tl-head-menu) > .tl-head-menu { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+  /* The time-zone line, then its buttons under it. */
+  .page > .zone-notice { flex-wrap: wrap; row-gap: 0; }
+  .page > .zone-notice > .zn-short { flex-basis: 100%; }
+  /* The buttons wrap, and so does a long city name inside its button, so
+     a theme with wider buttons (tui's brackets) still fits the tile. */
+  .page > .zone-notice > .tl-actions { flex: 1 1 100%; min-width: 0; margin-left: -6px; }
+  .page > .zone-notice .zn-use { max-width: 100%; height: auto; white-space: normal; text-align: left; }
+  /* The Now card's keys wrap their label the same way. */
+  .tl-now .tl-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); white-space: normal; text-align: left; }
+}
+@media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
+@container pane (width < 341px) {
+  .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-link) { display: none; }
+  .page > .today-timeline > .tl-main > .tl > .tl-row.tl-tick { display: none; }
+  .tl-main > .tl-progress { display: flex; white-space: nowrap; }
+  .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
+  .tl-done-word { display: none; }
+  .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band, .tl-main > .tl > .tl-hour { display: none; }
+  .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
+  .tl-main > .tl:has(> .now) > .gap, .tl-main > .tl > .gap:not(:has(.tl-gap-task)), .tl-main > .tl > .gap:has(.tl-gap-task) ~ .gap { display: none; }
+  .tl-main > .tl > .gap :is(.tl-meta, .tl-gap-task ~ .tl-gap-task) { display: none; }
+  .tl-main > .tl > .tl-row.gap { grid-template-columns: minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row.gap > time { display: none; }
+  .tl-main > .tl > .gap > .tl-gap { grid-column: 1 / -1; padding-left: 0; }
+  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.gap, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
+  .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
+  .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
+  .tl-main .tl-now { padding: 10px 12px; }
+  .tl-main .tl-now-title { font-size: var(--text-xl); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
+  .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
+  @media (pointer: coarse) {
+    .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
+    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title, .tl-main > .tl > .gap .tl-pick { min-height: 44px; }
+  }
+}
+}
+.tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: var(--radius); background: var(--surface); font-size: var(--text-sm); }
+.tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
+.tl-progress .meter { flex: 0 0 120px; }
+/* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
+.tl-progress-today { display: none; }
+@container not (min-width: 760px) { .tl-head h1 { font-size: var(--text-2xl); } }
+.tl { --tl-time: 44px; list-style: none; margin: 0; padding: 0; position: relative; }
+.tl[data-clock="12h"] { --tl-time: 64px; }
+/* The track: a 2px fill centred on the dot column, never a border. */
+.tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--line); }
+.tl-row { display: grid; grid-template-columns: var(--tl-time) 20px minmax(0, 1fr) auto; align-items: baseline; padding: 6px 0; position: relative; }
+.tl-row time { color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-row > i { justify-self: center; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
+.tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
+/* A past day with nothing on it: its hours down the time column, no rows. */
+.tl-row.tl-hour { padding-block: 14px; }
+.tl-title { background: none; border: 0; padding: 0 0 0 8px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) { .tl-title:hover { text-decoration: underline; } }
+.tl-row.done > i { background: var(--ink-3); }
+.tl-row.done .tl-title { color: var(--ink-3); text-decoration: line-through; }
+/* An event is a tint from the title column on; the row is its own stacking
+   context so the tint sits under the title, not under the pane. */
+.tl-row.tl-event { isolation: isolate; }
+.tl-row.tl-event::before { content: ""; position: absolute; z-index: -1; inset: 2px 0 2px calc(var(--tl-time) + 20px); border-radius: var(--radius); background: var(--surface); }
+.tl-row.tl-event > small { padding-right: 8px; }
+.tl-row.tl-event > i { background: var(--ink-3); }
+.tl-row.tl-event.from-feed > i { background: var(--c); border-color: var(--c); }
+.tl-row.now { align-items: start; padding: 8px 0; }
+.tl-row.now time { padding-top: 12px; color: var(--accent-text); font-weight: 500; }
+.tl-row.now > i { top: 14px; border-color: var(--accent); background: var(--accent); }
+/* The Now card: a raised tile with a hairline and a bottom edge; the
+   accent stays on its Start focus key. */
+.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--now-bg); box-shadow: 0 0 0 1px var(--line), inset 0 -2px 0 var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-3xl); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
+.tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
+.tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
+.tl-now-when { display: none; color: var(--accent-text); font-size: var(--text-sm); }
+/* On a phone the Now card takes the full width and carries its own time. */
+@container (width < 560px) {
+  .tl-row.now { grid-template-columns: minmax(0, 1fr); }
+  .tl-row.now > :is(time, i), .tl-now .tl-until { display: none; }
+  .tl-now { grid-column: 1 / -1; margin-left: 0; }
+  .tl-now-when { display: block; }
+}
+.tl-due { display: inline-flex; align-items: center; gap: 4px; }
+.tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.tl-row.gap { align-items: start; }
+.tl-row.gap > i { visibility: hidden; }
+/* Best hours (G26): a green tint behind the rows from the band's line to its
+   last row, see-through so the track shows. A tint, not a bar beside them. */
+.tl-band > i { visibility: hidden; }
+.tl-band > .tl-meta { grid-column: 3 / -1; padding-left: 8px; }
+.tl-row[data-band] { isolation: isolate; }
+.tl-row:is([data-band="first"], [data-band="mid"], [data-band="last"])::after { content: ""; position: absolute; z-index: -1; left: calc(var(--tl-time) + 2px); right: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--ok) 8%, transparent); }
+@supports not (color: color-mix(in srgb, red, red)) { .tl-row:is([data-band="first"], [data-band="mid"], [data-band="last"])::after { background: var(--surface); } }
+.tl-row[data-band="first"]::after { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.tl-row[data-band="last"]::after { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+/* The full-width phone Now card covers the timeline, so the band stops at its edges too. */
+@container (width < 560px) { .tl-row.now::after { display: none; } }
+.tl-gap { grid-column: 3 / -1; padding-left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.tl-pick { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--radius); padding: 4px 6px; margin-left: -6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.tl-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-pick small { color: var(--ink-3); font-size: var(--text-xs); }
+@media (hover: hover) and (pointer: fine) { .tl-pick:hover { background: var(--state-hover); } }
+.tl-gap-task { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-width: 0; }
+.tl-gap-task .tl-pick { flex: 1 1 10rem; min-width: 0; flex-direction: column; align-items: stretch; gap: 0; }
+.tl-gap-task .tl-pick span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.tl-gap-task > :last-child { flex: none; }
+/* Quiet text actions, so the task titles stay the thing to read. :root outranks the kit's utilities. */
+:root .tl-do-now, :root .tl-left > button { color: var(--ink-2); }
+/* Do now shows on the free-time row under the pointer or keyboard focus,
+   kept in the tab order while hidden. Without hover it stays hidden, and a
+   finger held on the row opens a menu with it (today_timeline.tsx GapMenu). */
+@media (hover: hover) {
+  .tl-gap-task .tl-do-now { opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
+  .tl-gap-task:is(:hover, :focus-within) .tl-do-now { opacity: 1; }
+}
+@media (hover: none) { .tl-gap-task .tl-do-now { display: none; } }
+.tl-empty { color: var(--ink-2); padding: 12px 0; }
+.empty-state { display: flex; align-items: center; gap: 16px; max-width: 52ch; padding: 20px 0; }
+.empty-state-art { display: block; flex: none; width: 56px; height: 56px; border-radius: var(--radius-lg); }
+.empty-state-title { color: var(--ink); font-weight: 600; }
+.empty-state-text > p:not(.empty-state-title) { margin-top: 2px; color: var(--ink-2); font-size: var(--text-base); }
+.empty-state-text > :last-child:not(p) { margin-top: 10px; }
+.zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); color: var(--ink-2); }
+.zone-notice > .zn-long { flex: 1; min-width: 0; }
+.zone-notice .zn-short, .zone-notice .zn-x { display: none; }
+@container (width < 560px) {
+  .zone-notice { flex-wrap: nowrap; gap: 4px; padding: 0; border: 0; background: none; font-size: var(--text-sm); color: var(--ink-3); }
+  .zone-notice > .zn-long, .zone-notice .zn-keep-text { display: none; }
+  .zone-notice > .zn-short { display: inline; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .zone-notice > .tl-actions { flex: none; gap: 0; }
+  .zone-notice .zn-use { border: 0; background: none; padding-inline: 6px; color: var(--accent-text); font-size: var(--text-sm); }
+  .zone-notice .zn-keep { padding-inline: 6px; }
+  .zone-notice .zn-x { display: block; width: 14px; height: 14px; }
+}
+@media (pointer: coarse) { @container (width < 560px) { .zone-notice :is(.zn-use, .zn-keep) { min-height: 44px; } .zone-notice .zn-keep { min-width: 44px; } } }
+.today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
+.tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
+/* Only the Now card uses the accent on Today. */
+.tray-head-actions > button { color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }
+.tray-log { display: flex; flex-direction: column; gap: 4px; }
+.tray-more { align-self: flex-start; }
+.tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
+.tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* An extension's question: one muted line, the question its own button. */
+.tray-ask { display: flex; align-items: center; gap: 2px; }
+.tray-ask > :is(button, [role="button"]) { flex: none; color: var(--ink-3); }
+.tray-ask > .tray-ask-text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.tray-ask-text > span { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) { .tray-ask-text:hover > span { color: var(--ink); text-decoration-color: currentColor; } }
+.tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+/* An entry shows its words in full. Under the timeline, every entry of the
+   day shows in a scroll box that opens on the newest. */
+.tray-entry { display: grid; grid-template-columns: calc(var(--text-xs) * 4.6 + 4px) minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; row-gap: 2px; padding: 3px 0; font-size: var(--text-base); }
+.tray-entry time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+/* The first column fits "12:59 pm" on one line. An earlier day's date and
+   time get a line of their own above the words. */
+.tray-entry > time { white-space: nowrap; }
+.tray-entry.earlier > time { grid-column: 1 / -1; }
+.tray-entry > .tray-said { grid-column: 2; }
+@container not (min-width: 760px) {
+  /* The entries and an opened reply scroll in their own box, so the Now card stays in view. */
+  .today-timeline > .today-tray > .tray-log { max-height: 40cqh; overflow-x: hidden; overflow-y: auto; }
+}
+[data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed) { display: none; }
+.tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+[data-tile-short] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
+/* A failed entry keeps its words on their own line, with the reason and actions below. */
+.tray-entry.failed .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
+/* Narrow, the words keep the whole line: the status and actions go under
+   them, smaller, and an earlier day's date gets its own line above. The
+   entry is the container so its children can query its width. */
+.tray-entry { container: tray-entry / inline-size; }
+@container tray-entry (max-width: 520px) {
+  .tray-entry > .tray-said { grid-column: 2 / -1; }
+  .tray-entry > .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; min-height: 0; font-size: var(--text-xs); }
+}
+/* A status that is only the check stays at the end of the words' line. */
+@media (hover: hover) {
+  .tray-entry:not(:has(> .tray-meta > :not(.tray-saved))) > .tray-said { grid-column: 2; }
+  .tray-entry:not(:has(> .tray-meta > :not(.tray-saved))) > .tray-meta { grid-column: 3; }
+}
+.tray-saved { position: relative; display: flex; }
+.tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
+.tray-saved:hover .tray-check, .tray-check:focus-visible { background: var(--state-hover); color: var(--ink); }
+.tray-tip { position: absolute; right: -6px; bottom: calc(100% + 10px); display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid transparent; border-radius: var(--radius); background: var(--popover); color: var(--ink-2); box-shadow: var(--shadow); white-space: nowrap; visibility: hidden; opacity: 0; transform: translateY(2px); transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out), visibility 0s 120ms; }
+:root[data-eink="on"] .tray-tip { border-color: #000; }
+/* Covers the gap so the pointer can move from the check to Undo. */
+.tray-tip::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; }
+.tray-saved:is(:hover, :focus-within, .open) .tray-tip { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) { .tray-tip { transition: none; } }
+[data-motion="off"] .tray-tip { transition: none; }
+/* Without hover the tip is a line of its own, except under an entry with an
+   AI line: that keeps the check, so its Undo and the AI line's don't stack. */
+@media (hover: none) {
+  .tray-entry:not(:has(> .tray-ai)) .tray-check { display: none; }
+  .tray-entry:not(:has(> .tray-ai)) .tray-tip { position: static; padding: 0; border: 0; background: none; box-shadow: none; visibility: visible; opacity: 1; transform: none; }
+  .tray-entry:not(:has(> .tray-ai)) .tray-tip::after { content: none; }
+  .tray-entry:has(> .tray-ai):not(:has(> .tray-meta > :not(.tray-saved))) > .tray-said { grid-column: 2; }
+  .tray-entry:has(> .tray-ai):not(:has(> .tray-meta > :not(.tray-saved))) > .tray-meta { grid-column: 3; }
+}
+@media (pointer: coarse) { .tray-check { width: 44px; height: 44px; margin: -12px -12px -12px 0; } }
+.tray-meta .error, .tray-reply .error { color: var(--danger); }
+.tray-filed { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tray-filed-where { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What the AI did with an entry: one small line under the words, which
+   opens the reply under it, in muted ink and in line with the words. */
+.tray-entry > .tray-ai { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; margin: 0; color: var(--ink-3); font-size: var(--text-xs); }
+.tray-ai-toggle { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.tray-ai-toggle.error { color: var(--danger); }
+@media (hover: hover) and (pointer: fine) { .tray-ai-toggle:hover { color: var(--ink); } }
+.tray-ai-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.tray-entry > .tray-reply { grid-column: 2 / -1; margin: 2px 0 6px; color: var(--ink-2); }
+@media (pointer: coarse) {
+  /* A 44px tap area that runs into the rows above and below. */
+  .tray-ai-toggle { position: relative; }
+  .tray-ai-toggle::after { content: ""; position: absolute; inset: -14px -8px; }
+  /* The status line under the words keeps its 44px row for the Undo's tap
+     area (application.css), but takes back the grid gaps around it, so it
+     sits as close to the words and the reply as other lines do. */
+  @container tray-entry (max-width: 520px) {
+    .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
+  }
+}
+.composer > .reading-chips { padding: 8px 4px 0; }
+.tray-preview { display: flex; flex-direction: column; gap: 2px; margin: 8px 4px 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.tray-preview > strong { color: var(--ink); font-weight: 600; }
+/* ui/composer.tsx */
+/* One box: tools, text and Send sit inside it on the last line, with the
+   same 6px inset all round. */
+.composer { --send: 32px; --composer-inset: 6px; display: flex; flex-direction: column; }
+.composer-box { display: flex; align-items: flex-end; gap: 4px; padding: var(--composer-inset); border: 1px solid var(--line-strong); border-radius: var(--radius-key); background: var(--field); cursor: text; }
+.composer-box:focus-within { border-color: var(--accent); }
+.composer-context { display: flex; align-items: flex-start; gap: 4px; padding-bottom: 4px; font-size: var(--text-sm); color: var(--ink-2); }
+.composer-context > p { flex: 1; min-width: 0; margin: 0; padding-top: 4px; overflow-wrap: anywhere; }
+.composer textarea { flex: 1; min-width: 0; min-height: var(--send); max-height: 40vh; resize: none; border: 0; background: none; font: inherit; line-height: 20px; color: var(--ink); padding: 6px 4px; field-sizing: content; }
+.composer textarea:first-child { padding-left: 10px; }
+.composer textarea:focus, .composer textarea:focus-visible { outline: none; }
+.composer-tools { display: flex; flex: none; align-items: center; }
+.composer-tools > .icon-btn { min-width: var(--send); min-height: var(--send); border-radius: 50%; color: var(--ink-3); }
+/* Send is a grey cap with no ledge, so the page's accent key stays the only
+   one; with nothing to send it is quiet. */
+.composer-send { flex: none; display: grid; place-items: center; width: var(--send); height: var(--send); padding: 0; border: 0; border-radius: 50%; background: var(--key); background-clip: content-box; color: var(--ink); cursor: pointer; transition: background-color var(--t-state) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .composer-send:not(:disabled):hover { background-color: color-mix(in srgb, var(--ink) 6%, var(--key)); } }
+.composer-send:active:not(:disabled) { background-color: var(--key-pressed); }
+.composer-send:disabled { background-color: transparent; color: var(--ink-3); cursor: default; }
+.composer-talk { background-color: transparent; color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) { .composer-talk:hover { background-color: var(--state-hover); color: var(--ink); } }
+/* Touch: 44px targets with the same drawn sizes; the box gives up its inset
+   to keep its height. */
+@media (pointer: coarse) {
+  .composer { --composer-inset: 0px; }
+  .composer-send { width: 44px; height: 44px; padding: 6px; }
+  .composer textarea { min-height: 44px; padding-block: 12px; }
+}
+

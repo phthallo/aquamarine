@@ -180,7 +180,7 @@ fn defaults() -> [(&'static str, Value); 58] {
         ("accent", json!("orange")),
         ("font", json!("sans")),
         ("density", json!("comfortable")),
-        ("panels", json!("flush")),
+        ("panels", json!("rounded")),
         ("widget_placement", json!("panes")),
         ("start_page", json!("today")),
         ("task_view", json!("list")),

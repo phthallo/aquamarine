@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
-  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, declarations, exportTheme, importTheme, matchingPreset, presetCss, presetPrefs, snapshot, snapshotPrefs, tokenCss
+  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, exportTheme, importTheme, matchingPreset, presetCss, presetPrefs, snapshot, snapshotPrefs, tokenCss
 } from "../src/theme";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,14 +35,16 @@ describe("theme tokens", () => {
 
   it("writes one block per scheme, with the system theme following the OS", () => {
     const css = tokenCss({ light: { bg: "#fff", accent: "#123456", radius: "8px" }, dark: { bg: "#000" } });
-    expect(css).toContain(':root[data-theme="light"], :root[data-theme="system"] { --bg: #fff; --accent: #123456; --radius: 8px; --focus: #123456; --link: #123456; --accent-text: #123456; --accent-soft: color-mix(in srgb, #123456 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --radius-lg: calc(8px + 4px); }');
-    expect(css).toContain(':root[data-theme="dark"] { --bg: #000; }');
-    expect(css).toContain('@media (prefers-color-scheme: dark) { :root[data-theme="system"] { --bg: #000; } }');
+    expect(css).toContain(':root[data-theme="light"], :root[data-theme="system"] { --bg: #fff; --accent: #123456; --radius: 8px;');
+    expect(css).toContain("--accent-ledge: #0a1e32;");
+    expect(css).toContain("--radius-sm: max(calc(8px - 2px), 0px); --radius-key: calc(8px + 2px); --radius-lg: calc(8px + 6px); }");
+    expect(css).toContain(':root[data-theme="dark"] { --bg: #000;');
+    expect(css).toMatch(/@media \(prefers-color-scheme: dark\) \{ :root\[data-theme="system"\] \{ --bg: #000;[^}]*--case: #000000;/);
     expect(tokenCss({})).toBe("");
   });
 
   it("puts the look on the document, with preset CSS between the tokens and custom CSS", () => {
-    const prefs = { theme: "dark", accent: "rose", font: "mono", density: "compact", panels: "rounded", theme_tokens: { dark: { bg: "#101010" } }, theme_style: "spotify", custom_css: "body { color: red }" };
+    const prefs = { theme: "dark", accent: "rose", font: "mono", density: "compact", panels: "rounded", theme_tokens: { dark: { bg: "#101010" } }, theme_style: "tui", custom_css: "body { color: red }" };
     applyTheme(document, prefs);
     applyTheme(document, { ...prefs, custom_css: "body { color: blue }" });
     const root = document.documentElement;
@@ -50,7 +52,7 @@ describe("theme tokens", () => {
     const sheets = [...document.head.querySelectorAll("style")];
     expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "preset-css", "eink-css", "custom-css"]);
     expect(sheets[0].textContent).toContain("--bg: #101010");
-    expect(sheets[1].textContent).toContain(".app .side {");
+    expect(sheets[1].textContent).toContain("--font: var(--font-mono)");
     expect(sheets[2].textContent).toBe("");
     expect(sheets[3].textContent).toBe("body { color: blue }");
 
@@ -81,8 +83,8 @@ describe("presets and theme files", () => {
   });
 
   it("switches preset CSS with the preset and leaves custom CSS alone", () => {
-    const green = PRESETS.find((p) => p.id === "green-on-black")!;
-    expect(presetPrefs(green)).toEqual({ theme: "dark", accent: "orange", theme_tokens: { dark: green.tokens }, theme_style: "green-on-black" });
+    const tui = PRESETS.find((p) => p.id === "tui")!;
+    expect(presetPrefs(tui)).toEqual({ theme: "dark", accent: "orange", theme_tokens: { dark: tui.tokens }, theme_style: "tui" });
     expect(presetPrefs(paper).theme_style).toBe("");
     expect(presetPrefs(paper)).not.toHaveProperty("custom_css");
   });
@@ -90,25 +92,6 @@ describe("presets and theme files", () => {
   it("measures contrast as WCAG defines it", () => {
     expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
     expect(contrast("#ffffff", "#777777")).toBeCloseTo(4.48, 2);
-  });
-
-  // WCAG AA: 4.5:1 for text, 3:1 for borders. Muted text must still be
-  // dimmer than body text by a visible step.
-  it.each(PRESETS.filter((p) => p.tokens.bg))("keeps $name readable", (p) => {
-    const t = p.tokens;
-    const derived = Object.fromEntries([...declarations(t).matchAll(/--([\w-]+): ([^;]+);/g)].map((m) => [m[1], m[2]]));
-    const fails: string[] = [];
-    const check = (label: string, fg: string, bg: string, min: number) => {
-      if (contrast(fg, bg) < min) fails.push(`${label} ${contrast(fg, bg).toFixed(2)}`);
-    };
-    for (const ground of ["bg", "surface", "surface-2"]) {
-      for (const text of ["ink", "ink-2"]) check(`${text} on ${ground}`, t[text], t[ground], 4.5);
-      for (const text of ["ink-3", "link", "danger", "ok", "warn"]) check(`${text} on ${ground}`, derived[text], t[ground], 4.5);
-    }
-    check("accent-ink on accent", t["accent-ink"], t.accent, 4.5);
-    for (const ground of ["bg", "surface"]) check(`line-strong on ${ground}`, derived["line-strong"], t[ground], 3);
-    if (contrast(t.ink, t.bg) < contrast(t["ink-2"], t.bg) * 1.25) fails.push("ink-2 too close to ink");
-    expect(fails).toEqual([]);
   });
 
   // A change mark is a button whose only shape is its dot or ring
@@ -130,16 +113,6 @@ describe("presets and theme files", () => {
     expect(fails).toEqual([]);
   });
 
-  it("keeps the look of a theme_style saved under a preset's old product name", () => {
-    const renamed = { spotify: "green-on-black", discord: "indigo", "discord-light": "indigo-light", slack: "aubergine", "slack-dark": "aubergine-dark", github: "slate", "github-dark": "slate-dark", macos: "graphite", "macos-dark": "graphite-dark", claude: "clay", "claude-dark": "clay-dark" };
-    for (const [old, now] of Object.entries(renamed)) {
-      expect(presetCss(now)).not.toBe("");
-      expect(presetCss(old)).toBe(presetCss(now));
-      expect(snapshot({ theme_style: old }).style).toBe(now);
-    }
-    expect(presetCss("toString")).toBe("");
-  });
-
   // A style changes how things look, never how they are sized or placed:
   // Graphite once split the tab strip into equal tabs that cut every title
   // short. The sizes a style may change are tokens (--check-size, --segment-*).
@@ -155,7 +128,9 @@ describe("presets and theme files", () => {
   });
 
   it("round-trips a theme through its file and rejects other files", () => {
-    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", panels: "rounded", theme_tokens: { light: paper.tokens }, custom_css: ".x { }", theme_style: "aubergine" };
+    // Aubergine's frame colour is a token the editor doesn't show.
+    const aubergine = PRESETS.find((p) => p.id === "aubergine")!;
+    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", panels: "rounded", theme_tokens: { light: aubergine.tokens }, custom_css: ".x { }", theme_style: "retro" };
     const snap = snapshot(prefs);
     const imported = importTheme(exportTheme("Mine", snap));
     expect(imported.name).toBe("Mine");

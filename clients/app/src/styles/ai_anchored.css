@@ -25,7 +25,7 @@
 body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 /* Open, it goes above any bar under it (set by AnchoredAi). */
 .ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { bottom: var(--ai-pill-bottom, 36px); right: var(--ai-pill-right, var(--pill-right)); width: var(--ai-pill-width, min(440px, calc(100vw - var(--pill-inset) - 32px))); }
-.ai-knob-hint { position: absolute; right: 8px; bottom: calc(100% + 6px); margin: 0; padding: 4px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: var(--text-xs); white-space: nowrap; pointer-events: none; }
+.ai-knob-hint { position: absolute; right: 8px; bottom: calc(100% + 6px); margin: 0; padding: 4px 10px; border-radius: var(--radius); background: var(--tip-bg); color: var(--tip-ink); font-size: var(--text-xs); white-space: nowrap; pointer-events: none; }
 .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { width: 36px; height: 36px; cursor: pointer; }
 .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-box { width: 36px; height: 36px; padding: 0; justify-content: center; align-items: center; border-radius: 50%; }
 @media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))):hover .composer-box { border-color: var(--line-strong); } }
@@ -39,13 +39,13 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 /* Opening reveals the field from the round button at the right edge. A clip
    repaints; animating width would lay the page out on every frame. */
 .ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }
-@keyframes ai-pill-open { from { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); } to { clip-path: inset(0 round 999px); } }
+@keyframes ai-pill-open { from { clip-path: inset(0 0 0 calc(100% - 36px) round 18px); } to { clip-path: inset(0 round var(--radius-key)); } }
 @media (prefers-reduced-motion: reduce) { .ai-pill-ask { animation: none; } }
 [data-motion="off"] .ai-pill-ask { animation: none; }
 .ai-pill-ask textarea { max-height: 4lh; }
 .ai-pill-ask .ai-with { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--ink-3); }
-.ai-card { position: fixed; left: 0; top: 0; z-index: var(--z-fixed); display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
-.ai-card:focus-within { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.ai-card { position: fixed; left: 0; top: 0; z-index: var(--z-fixed); display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
+.ai-card:focus-within { border-color: var(--line-strong); }
 .ai-card:focus { outline: none; }
 @keyframes ai-card-in { from { opacity: 0; } }
 .ai-card-head { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
@@ -53,7 +53,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ai-card-head .ctx:has(+ .ai-others) { flex: 0 1 auto; }
 .ai-others { position: relative; flex: none; margin-right: auto; border-radius: var(--radius-sm); color: var(--ink-3); white-space: nowrap; cursor: default; }
 .ai-others:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.ai-others::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-raised); display: none; width: max-content; max-width: 240px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); color: var(--ink-2); font-weight: 400; white-space: pre-line; pointer-events: none; }
+.ai-others::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-raised); display: none; width: max-content; max-width: 240px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--tip-bg); box-shadow: var(--shadow); color: var(--tip-ink); font-weight: 400; white-space: pre-line; pointer-events: none; }
 .ai-others:is(:hover, :focus-visible)::after { display: block; }
 .ai-card .ai-sealed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 0; padding: 4px 10px; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-card .ai-sealed .ai-link { padding: 0; font-size: inherit; }

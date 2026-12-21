@@ -138,13 +138,19 @@ const AquamarineApi = {
     }
   },
 
-  // The toolbar badge: the unscheduled count, or a red "!" whose reason
-  // shows when the pointer rests on the button.
+  // The toolbar button: a dot on the icon while unscheduled items wait, with
+  // the count in the tooltip, or a red "!" badge whose reason shows on hover.
   async showCount(today) {
-    await this.badge(today.inbox_count ? String(today.inbox_count) : "", "#e66c27", "Aquamarine");
+    const count = today.inbox_count ?? 0;
+    await this.icon(count > 0 ? "icon-dot" : "icon");
+    await this.badge("", "#b4232c", count > 0 ? `Aquamarine: ${count} waiting` : "Aquamarine");
   },
   async showFailure(error) {
+    await this.icon("icon");
     await this.badge("!", "#b4232c", `Aquamarine: ${this.describe(error)}`);
+  },
+  async icon(name) {
+    await ext.action.setIcon({ path: Object.fromEntries([ 16, 32, 48 ].map((size) => [ size, `icons/${name}-${size}.png` ])) });
   },
   async badge(text, color, title) {
     await ext.action.setBadgeBackgroundColor({ color });

@@ -67,7 +67,8 @@ if (!existsSync(sessionFile)) {
 }
 const session = JSON.parse(readFileSync(sessionFile, "utf8"));
 
-const THEMES = ["default", "spotify", "discord", "tui", "macos", "retro", "claude", "github", "slack"];
+// Under Keys only TUI and Retro bring CSS of their own (theme_styles.ts).
+const THEMES = ["default", "tui", "retro"];
 // "today" and "calendar-screen" are those screens in a tile, as screen widgets.
 const KINDS = ["week", "calendar", "counts", "week-report", "tasks", "recent", "projects", "tags", "toc", "links", "note", "task", "routine", "today", "calendar-screen"];
 // Tiles side by side beside a main view: `per` of them take what `main` leaves.
@@ -163,8 +164,11 @@ function screenFaults() {
       const b = box.getBoundingClientRect();
       if (r.right > b.right + 2 || r.left < b.left - 2) out.add(`text runs out of its box: ${where(el)} "${text.slice(0, 24)}"`);
     }
-    // A word too long to wrap spills over whatever sits beside its box.
-    if (text && s.overflowX === "visible" && el.scrollWidth > el.clientWidth + 2 && el.clientWidth) out.add(`text wider than its box: ${where(el)} "${text.slice(0, 24)}"`);
+    // A word too long to wrap spills over whatever sits beside its box. The
+    // text itself is measured too: scrollWidth also counts a positioned
+    // ::before, such as a touch screen's 44px hit area.
+    const textWidth = () => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight); };
+    if (text && s.overflowX === "visible" && el.scrollWidth > el.clientWidth + 2 && el.clientWidth && textWidth() > el.clientWidth + 2) out.add(`text wider than its box: ${where(el)} "${text.slice(0, 24)}"`);
     if (el.matches("button, a[href], input") && box && !scrolls) {
       const b = box.getBoundingClientRect();
       if (r.right > Math.min(b.right, innerWidth) + 1) out.add(`control cut off: ${where(el)} "${(el.getAttribute("aria-label") || el.textContent).trim().slice(0, 24)}"`);

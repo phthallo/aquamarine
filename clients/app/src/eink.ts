@@ -63,7 +63,7 @@ export const PHONE_BAR_TIGHT = "(max-width: 599.98px)";
 // Every colour is one of the panel's 16 grey levels (#000, #111 … #fff), so
 // nothing dithers. Hierarchy comes from size and weight; fills become 1 px
 // outlines, and the one filled button per area stays black.
-const EINK_TOKENS: Record<string, string> = {
+export const EINK_TOKENS: Record<string, string> = {
   bg: "#ffffff", surface: "#ffffff", "surface-2": "#ffffff",
   line: "#888888", "line-strong": "#000000",
   ink: "#000000", "ink-2": "#000000", "ink-3": "#333333",
@@ -73,7 +73,13 @@ const EINK_TOKENS: Record<string, string> = {
   ok: "#000000", "ok-bg": "#ffffff", warn: "#000000", "warn-bg": "#ffffff",
   "scroll-thumb": "#888888", "scroll-thumb-hover": "#000000",
   "logo-bg": "#000000", "logo-ink": "#ffffff", "dusk-gradient": "#000000", "hue-event": "#000000",
-  "gh-mark": "#000000"
+  "gh-mark": "#000000",
+  // Keys: a white case with black rules, outlined keys and no ledges.
+  case: "#ffffff", "case-ink": "#000000", "case-ink-3": "#333333", "case-line": "#000000", "case-fill": "#ffffff",
+  "case-accent": "#000000", "case-danger": "#000000", "case-warn": "#000000", "case-key": "#ffffff", "case-ledge": "transparent",
+  key: "#ffffff", ledge: "transparent", "accent-ledge": "transparent", "danger-ledge": "transparent", "ledge-w": "0px",
+  "key-pressed": "#ffffff", "key-pressed-ink": "#000000", "now-bg": "#ffffff", field: "#ffffff",
+  "tip-bg": "#000000", "tip-ink": "#ffffff", "focus-module": "#000000"
 };
 
 const HUES = ["gray", "blue", "teal", "green", "amber", "rose", "violet", "orange"];
@@ -96,7 +102,9 @@ const SELECTED = [
   ":is(.segment, .ext-toggle) button[aria-pressed=\"true\"]", ".segment button[aria-checked=\"true\"]",
   ".choices label:has(input:checked)", ".checks.letters label:has(input:checked)", ".publish-pills button[aria-pressed=\"true\"]",
   ".steps .step.current", ".timeline .item.now", ".vfilter.active",
-  "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])"
+  "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
+  ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]",
+  ":is(.tab, .wtab)[aria-selected=\"true\"]", ".side-rail a[aria-current=\"page\"]", ".ext-tabs > button[aria-current=\"page\"]"
 ].map((s) => `${E} ${s}`).join(",\n");
 const FLOATING = `${E} :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-content], .tray, .pick ul, .ai-card, .format-menu)`;
 const BUTTONS = `${E} :is(.btn, .btn-primary, .btn-danger, .btn-quiet, .icon-btn, [data-variant])`;
@@ -108,6 +116,9 @@ ${E}[data-theme] {
   --shadow: none; --state-hover: transparent; --option-active: transparent; --scrim: transparent;
   --sg-shadow: none; --sg-line: #000000; --sg-surface: #ffffff;
   --btn-h: 56px; --btn-h-sm: 52px; --btn-h-lg: 56px; --row: 56px; --check-size: 24px;
+  /* As tall as the 56 px icon buttons, so the tab strip and the Notes
+     panel's action row end on one line. */
+  --bar: 56px;
   --text-2xs: 15px; --text-xs: 15px; --text-sm: 16px; --text-base: 17px; --text-md: 17px; --text-lg: 18px; --text-xl: 20px;
   color-scheme: light;
 }
@@ -141,13 +152,19 @@ ${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 
 
 ${FLOATING} { border: 1px solid #000; box-shadow: none; }
 ${E} :is([role^="menuitem"], [role="option"]):is([data-highlighted], :focus-visible) { background: none; box-shadow: inset 0 0 0 1px #000; }
+/* Keys on a panel: grey keys and modules are outlined in black, with no
+   ledge; the header and footer take a rule toward the content. */
+${E} :is(.btn, .ui-key):not(.btn-primary, .btn-danger, .btn-quiet, .ui-key-accent, .ui-key-danger) { box-shadow: inset 0 0 0 1px #000; }
+${E} :is(.btn, .btn-primary, .ui-key):active { background: #000 !important; color: #fff !important; }
+${E}:not([data-phone="on"]) :is(.leaf, .side.rail .side-panel) { box-shadow: inset 0 0 0 1px #000; }
+${E} .app-head { box-shadow: inset 0 -1px 0 #000; }
+${E} .app > .status { box-shadow: inset 0 1px 0 #000; }
 ${SELECTED} { background: none; box-shadow: inset 0 0 0 1.5px #000; color: #000; font-weight: 600; }
-${E} :is(.tab, .wtab)[aria-selected="true"] { border-color: var(--line); color: #000; font-weight: 600; }
 ${E} input[role="switch"] + * { background: #fff; border-color: #000; }
 ${E} input[role="switch"] + * > * { background: #000; box-shadow: none; }
 ${E} input[role="switch"] + [data-checked] { background: #000; }
 ${E} input[role="switch"] + [data-checked] > * { background: #fff; }
-${E} .bottom-nav > [aria-current="page"] { color: #000; font-weight: 700; }
+${E} .bottom-nav > [aria-current="page"] { color: #000; font-weight: 600; }
 ${E} .bottom-nav > :is(a, button) { color: #000; }
 
 ${E} .chip { background: none; border: 1px solid var(--line); color: #000; }
@@ -182,10 +199,6 @@ ${E} .preset[aria-pressed="true"]::after { color: #000; }
 
 ${E} .ext-avatar { background: #fff; box-shadow: inset 0 0 0 1px #000; color: #000; }
 ${E} :is(.ext-note, .ext-ref):not(.unavailable) { background: none; text-decoration: underline; text-underline-offset: 2px; }
-/* The strip scrolls sideways, so it clips a tab border pulled over its own border. */
-${E} .ext-tabs { border-bottom: 0; box-shadow: inset 0 -1px var(--line); }
-${E} .ext-tabs > button { border-bottom-width: 1px; margin-bottom: 0; }
-${E} .ext-tabs > button[aria-current="page"] { border-bottom-color: #000; color: #000; font-weight: 600; }
 `;
 
 const BOLD_CSS = `

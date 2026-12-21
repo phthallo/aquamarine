@@ -18,7 +18,9 @@
 .workflow-pane { grid-column: 2; grid-row: 1 / span 99; position: sticky; top: 0; max-height: calc(100dvh - 96px); overflow-y: auto; padding-left: 24px; border-left: 1px solid var(--line); }
 .workflow-pane-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .workflow-pane-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
-.workflow-pane .ai-form { padding: 0; }
+/* A field stack with 16px between fields. The kit's `block` utility would
+   otherwise make the form's .row.block a plain block with no gap. */
+.workflow-pane .ai-form { display: flex; flex-direction: column; align-items: stretch; gap: 16px; padding: 0; }
 .workflow-try { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .workflow-try-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workflow-try-row select { flex: 1 1 10em; min-width: 0; }

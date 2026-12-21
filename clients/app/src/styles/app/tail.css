@@ -1,0 +1,33 @@
+/* Today's tray docked under the current page by Ctrl+N or the bottom bar's capture button. */
+.app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + max(var(--kb-inset), env(safe-area-inset-bottom))); background: var(--bg); }
+.today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
+.tray-head-actions { display: flex; align-items: center; gap: 8px; }
+.ai-journal { margin: 0; font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-journal.whole { white-space: normal; overflow-wrap: anywhere; }
+/* A page a capture run read: title over site, one quiet card. */
+.ai-link-card { display: grid; gap: 2px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
+.ai-link-card:hover { background: var(--surface); text-decoration: none; }
+.ai-link-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ai-link-card .title { font-size: var(--text-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-link-card .site { font-size: var(--text-xs); color: var(--ink-3); }
+/* The Notes screen's heading; the gallery's own styles load with it
+   (styles/note_gallery.css). */
+.notes-head { align-items: center; flex-wrap: nowrap; }
+.notes-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-head .actions { flex: none; gap: 8px; }
+.notes-view.segment button { justify-content: center; }
+
+/* Phones: the top bar names the screen. A heading that repeats it
+   (.repeats-bar) stays only for screen readers; one that adds to it, such
+   as a date range, a folder or a settings section, is smaller. An
+   extension view's heading repeats the tab's name, as in a compact tile;
+   frames get data-phone from frame_host.ts. */
+:root[data-phone="on"] :is(.repeats-bar, .ext-html > header:not(.ext-profile, .ext-record-head) > h1) { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root[data-phone="on"] .page > header { margin-bottom: 12px; }
+:root[data-phone="on"] .page > header h1 { font-size: var(--text-lg); }
+:root[data-phone="on"] .page > header.tl-head > .sub { display: inline; }
+:root[data-phone="on"] .page > header.tl-head > h1.repeats-bar + .sub { color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
+:root[data-phone="on"] .notes-head .actions { margin-left: auto; }
+:root[data-phone="on"] .doc .title-heading { font-size: 28px; }
+:root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) { margin-bottom: 12px; }
+:root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) > .actions { margin-left: auto; }

@@ -106,7 +106,7 @@ function renderToday(today) {
         setStatus(describe(e), "error");
         return;
       }
-      // Only the badge: redrawing the list would undo ticks still on their way.
+      // Only the toolbar icon: redrawing the list would undo ticks still on their way.
       AquamarineApi.today().then((today) => AquamarineApi.showCount(today)).catch(() => {});
     });
     const title = document.createElement("span");

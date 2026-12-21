@@ -1,9 +1,8 @@
-/* The public home page. It takes the app's own tokens (the --t-* values at
-   the end of this file) and the app's buttons, chips and segmented control,
-   so it looks like the app in every theme. Only the hero and the closing
-   band are the dusk, which keeps its colours in every theme. home.js is
-   loaded on this page only. Grain is a repeating PNG tile, never a filter
-   or a blend mode. */
+/* The public home page. It takes the app's own tokens and the app's keys,
+   chips and segments, so it looks like the app in every theme. Only the
+   hero and the closing band are the dusk, which keeps its colours in every
+   theme. home.js is loaded on this page only. Grain is a repeating PNG
+   tile, never a filter or a blend mode. */
 
 @font-face { font-family: "Geist"; src: url("geist-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("geist-mono-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
@@ -14,21 +13,10 @@ body.site:has(> .home) {
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   line-height: 1.55;
   letter-spacing: normal;
-  color: var(--t-ink);
-  background: var(--t-bg);
+  color: var(--ink);
+  background: var(--bg);
 }
-/* Paper grain on every public page. */
-body.site { background-image: url("grain-12.png"); }
-
 body.site:has(> .home) svg.logo { display: inline-block; }
-
-/* The page, its header and its footer use the app's tokens. They can't be
-   set on body, where --t-* is defined from the same names. */
-.home, body.site:has(> .home) > :is(.site-header, .site-foot) {
-  --bg: var(--t-bg); --surface: var(--t-surface); --surface-2: var(--t-surface-2); --line: var(--t-line); --line-strong: var(--t-line-strong);
-  --ink: var(--t-ink); --ink-2: var(--t-ink-2); --ink-3: var(--t-ink-3); --link: var(--t-link);
-  --accent: var(--t-accent); --accent-ink: var(--t-accent-ink); --accent-soft: var(--t-accent-soft);
-}
 
 /* body.site is a column flexbox, where auto side margins would shrink the
    page to its content's width and leave the bands short of the edges. */
@@ -49,15 +37,15 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 /* Chapters: the app's background, apart by spacing and the dusk as a 1px
    rule across the content width. */
 .home-hero, .home-ch { position: relative; isolation: isolate; }
-.home-ch { padding: clamp(72px, 9vw, 120px) 0; background: url("grain-12.png"), var(--bg); }
+.home-ch { padding: clamp(72px, 9vw, 120px) 0; background: var(--bg); }
 .home-ch + .home-ch:not(.home-dusk)::before { content: ""; position: absolute; top: 0; left: 50%; width: var(--site-width); height: 1px; background: var(--rule-dusk); transform: translateX(-50%); }
 .home-center { display: grid; justify-items: center; gap: 28px; text-align: center; }
 
 /* The dusk: application.css --dusk-gradient, dot stars, and the app's
    light background as its text in every theme. */
-.home-dusk { --dusk-ink: #faf7f2; --dusk-ink-2: color-mix(in srgb, var(--dusk-ink) 78%, var(--dusk-1)); color: var(--dusk-ink); }
+.home-dusk { --dusk-ink: #f7f7f5; --dusk-ink-2: color-mix(in srgb, var(--dusk-ink) 78%, var(--dusk-1)); color: var(--dusk-ink); }
 /* The same mix worked out, for browsers without color-mix(). */
-@supports not (color: color-mix(in srgb, red, red)) { .home-dusk { --dusk-ink-2: #caced5; } }
+@supports not (color: color-mix(in srgb, red, red)) { .home-dusk { --dusk-ink-2: #c7ced7; } }
 .home-hero { padding: clamp(56px, 7vw, 96px) 0 0; background: url("grain-26.png"), var(--dusk-gradient); }
 /* The band ends in navy and steel only, so its text keeps AA contrast. */
 .home-ch.is-close { padding: 120px 0 160px; background: url("grain-26.png"), linear-gradient(180deg, var(--dusk-0) 0%, var(--dusk-1) 70%, var(--dusk-2) 100%); }
@@ -113,12 +101,13 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .is-close .home-cta { margin-top: 0; }
 .is-close .home-cta-links { margin-top: 4px; }
 
-/* Tabs that switch the copy of the app under them: app.css's segmented
-   control (.segment), with aria-selected for its pressed state. The
-   server's stylesheet doesn't carry app.css, so the rules are copied. */
-.home .segment { display: inline-flex; max-width: 100%; gap: var(--segment-gap); padding: var(--segment-pad); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow-x: auto; scrollbar-width: thin; }
-.home .segment button { flex: none; min-height: var(--btn-h-lg); padding: 0 16px; border: 0; background: none; font-size: var(--text-lg); color: var(--ink-2); white-space: nowrap; }
-.home .segment button[aria-selected="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
+/* Tabs that switch the copy of the app under them: the app's segments
+   (.segment), separate labels with no track, the chosen one a pressed key
+   with its 3:1 edge. The server's stylesheet doesn't carry app.css, so the
+   rules are copied, at the large size. */
+.home .segment { display: inline-flex; max-width: 100%; gap: 4px; padding: 2px; overflow-x: auto; scrollbar-width: thin; }
+.home .segment button { flex: none; min-height: var(--btn-h-lg); padding: 0 16px; border: 1px solid transparent; border-radius: var(--radius); background: none; font-size: var(--text-lg); font-weight: 500; color: var(--ink-2); white-space: nowrap; }
+.home .segment button[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 @media (hover: hover) and (pointer: fine) { .home .segment button[aria-selected="false"]:hover { background: var(--state-hover); color: var(--ink); } }
 .home-tags { font-size: var(--text-sm); color: var(--ink-2); }
 .home-stage { display: grid; justify-items: center; width: 100%; }
@@ -141,11 +130,12 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-words > .is-on { opacity: 1; transform: none; }
 
 /* The copies of the app. The site script draws the app's own screen in
-   each slot. */
-.home-replica { position: relative; display: flex; width: min(100%, 760px); height: 480px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); color: var(--ink); text-align: left; }
+   each slot: the slot is the case, and the screen a module on it
+   (home_replicas/frame.ts). */
+.home-replica { position: relative; display: flex; box-sizing: border-box; width: min(100%, 760px); height: 480px; padding: var(--gutter); overflow: hidden; border: 1px solid transparent; border-radius: calc(var(--radius-module) + var(--gutter)); background: var(--case); box-shadow: var(--shadow); color: var(--ink); text-align: left; }
 .home-replica.is-card { width: min(100%, 440px); height: 440px; }
 .home-replica.is-kb { width: 100%; height: 220px; margin-bottom: 16px; box-shadow: none; }
-.home-replica.is-devices { width: min(100%, 760px); height: 500px; overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.home-replica.is-devices { width: min(100%, 760px); height: 500px; padding: 0; overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
 
 /* Tiles */
 .home-kb, .home-keep { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 48px; }
@@ -154,12 +144,12 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-kb .is-wide { grid-column: span 2; }
 /* Each tile spans three rows of its row's grid, so the pictures, titles and
    bodies of one row line up whatever each picture's height. */
-.home-tile { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 8px; padding: 24px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.home-tile { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 8px; padding: 24px; border-radius: var(--radius-lg); background: var(--surface); }
 .home-tile > :first-child { align-self: start; }
 .home-tile > p { font-size: var(--text-md); color: var(--ink-2); }
-.home-file, .home-keep-row, .home-keep-code { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); color: var(--ink); }
+.home-file, .home-keep-row, .home-keep-code { margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--bg); color: var(--ink); }
 .home-file { box-sizing: border-box; height: 220px; overflow: hidden; font-size: var(--text-sm); line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; }
-.home-file span { display: block; margin: -2px 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); }
+.home-file span { display: block; margin: -2px 0 8px; font-size: var(--text-xs); color: var(--ink-3); }
 .home-keep-row { font: var(--text-base)/1.5 var(--app-font); }
 .home-keep-row b { display: block; font-weight: 500; }
 .home-keep-row small { font-size: var(--text-xs); color: var(--ink-2); }
@@ -171,69 +161,71 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-wrap:not(.home-center) > .home-sub { margin: 20px auto 0; text-align: center; }
 
 /* Copies of app views, drawn with the theme's tokens and the app's font. */
-.home-app { margin: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr); background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow: hidden; font: var(--text-base)/1.5 var(--app-font); text-align: left; }
+.home-app { margin: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr); background: var(--bg); color: var(--ink); border: 1px solid transparent; border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow: hidden; font: var(--text-base)/1.5 var(--app-font); text-align: left; }
 .home-app p, .home-app ul, .home-app dl { margin: 0; }
 .home-app ul { list-style: none; padding: 0; }
-.home-app-side { background: var(--surface-2); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
-.home-app-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); padding: 10px 0 2px; }
-.home-app-label span { color: var(--ink-3); font-weight: 400; margin-left: 4px; }
-.home-app-h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
-.home-app-wl { color: var(--link); background: var(--accent-soft); border-radius: 3px; padding: 0 2px; }
-.home-app-tag { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.home-app-side { display: flex; flex-direction: column; }
+.home-app-label { font-size: var(--text-base); font-weight: 600; color: var(--ink); padding: 12px 0 4px; }
+.home-app-label span { color: var(--ink-3); font-size: var(--text-sm); font-weight: 400; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.home-app-h1 { font-size: var(--text-display); font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; }
+.home-app-wl { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 2px; }
+.home-app-tag { font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-sm); background: var(--key); color: var(--ink-2); }
 .home-app .is-warn { color: var(--warn); font-style: normal; }
 .home-app i { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--line-strong); border-radius: 3px; }
 
-/* The hero's app window: the desktop header row and sidebar of
-   clients/app/src/screens/shell.tsx (the column of screen icons and the
-   Notes panel) beside the content, then the status bar. Sizes and colours
-   follow app.css and app_head.css; the sidebar is its default 284px. */
-.home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; font-size: var(--text-md); }
+/* The hero's app window in Keys (clients/app/src/screens/shell.tsx): the
+   window is the case, holding the header row, the icon column and the
+   status footer, with the Notes panel and the screen as rounded modules on
+   it. Sizes and colours follow app/shell.css, app/chrome.css and
+   app_head.css; the sidebar is its default 284px. */
+.home-win { --icon-col: 56px; --panel-gap: calc(var(--gutter) - (var(--icon-col) - 44px) / 2); height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; border-radius: calc(var(--radius-module) + var(--gutter)); background: var(--case); font-size: var(--text-md); }
 .home-win svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.home-win .home-app-side { flex-direction: row; padding: 0; gap: 0; overflow: hidden; background: var(--surface-2); }
-/* The header row: the field's centre is the content column's, as in app_head.css. */
+.home-win .home-app-side { flex-direction: row; padding: 0; gap: 0; overflow: hidden; }
+/* The header row, as in app_head.css: the logo over the icon column, the
+   workspace name over New note's label, the field centred in the window. */
 .home-head {
-  --field: 300px;
-  grid-column: 1 / -1; display: grid; align-items: center; box-sizing: border-box; height: 44px; padding: 0 10px 0 16px;
-  grid-template-columns: auto minmax(0, calc((100% + 26px) / 2 - var(--field) / 2 - 16px - 26px)) var(--field) minmax(0, 1fr);
-  border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); font-size: 13px;
+  --field-w: 300px;
+  grid-column: 1 / -1; display: grid; align-items: center; box-sizing: border-box; height: var(--head); padding: 0 10px 0 0;
+  grid-template-columns: var(--icon-col) minmax(0, calc((100% + 10px) / 2 - var(--field-w) / 2 - var(--icon-col))) var(--field-w) minmax(0, 1fr);
+  color: var(--case-ink-3); font-size: var(--text-sm);
 }
-.home-head-logo { display: flex; margin-right: 8px; }
-.home-head-path { display: flex; min-width: 0; margin-right: 16px; }
-.home-head .home-ws { height: 28px; padding: 0 6px; font-size: 13px; }
-.home-head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+.home-head-logo { display: flex; justify-content: center; }
+.home-head-path { display: flex; min-width: 0; margin: 0 16px 0 calc(var(--panel-gap) + var(--space) + 28px - 6px); }
+.home-head .home-ws { height: 28px; padding: 0 6px; font-size: var(--text-sm); font-weight: 500; color: var(--case-ink); }
+.home-head .home-ws svg { color: var(--case-ink-3); }
+.home-head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--case-line); border-radius: var(--radius); background: transparent; color: var(--case-ink-3); white-space: nowrap; overflow: hidden; }
 .home-head-field svg { width: 14px; height: 14px; }
 .home-head-field > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.home-head-field kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: 12px / 16px var(--app-font); }
-/* The status bar (app.css .status): sync at the left, Settings at the right. */
-.home-status { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: 24px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--ink-3); }
-.home-status > span { display: inline-flex; align-items: center; gap: 5px; }
+.home-head-field kbd { padding: 0 4px; border: 1px solid var(--case-line); border-radius: var(--radius-sm); background: none; font: var(--text-xs) / 16px var(--app-font); }
+/* The status footer (app/shell.css .status): sync at the left, Settings at the right. */
+.home-status { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: var(--foot); padding: 0 8px; font-size: var(--text-xs); color: var(--case-ink-3); }
+.home-status > span { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px; border-radius: var(--radius-sm); }
 .home-status svg { width: 12px; height: 12px; }
-/* The icon column is one strip (app.css .side-rail): its right border runs
-   from under the header row, and the first screen button sits at its top. */
-.home-col { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; }
-.home-col::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--line); }
+/* The icon column on the case (app/chrome.css .side-rail). */
+.home-col { position: relative; display: flex; flex: none; flex-direction: column; width: var(--icon-col); color: var(--case-ink-3); }
 .home-col-end { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
 .home-col-end:last-child { margin-top: auto; }
-.home-col-btn { display: grid; place-items: center; width: 40px; height: 36px; color: var(--ink-3); }
-.home-col-btn.is-nav { height: 32px; }
+.home-col-btn { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--case-ink-3); }
 .home-col-btn svg, .home-side-nav svg { width: 16px; height: 16px; }
-.home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 8px 4px; }
-.home-win .home-side-nav button { display: grid; place-items: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); }
-.home-win .home-side-nav [aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text, var(--link)); }
-@media (hover: hover) { .home-win .home-side-nav button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
+.home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 6px; }
+.home-win .home-side-nav button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--case-ink-3); }
+.home-win .home-side-nav [aria-selected="true"] { background: var(--case-fill); color: var(--case-ink); }
+.home-win .home-side-nav button:focus-visible { outline-color: var(--case-ink); }
+@media (hover: hover) and (pointer: fine) { .home-win .home-side-nav button:hover { background: var(--case-fill); color: var(--case-ink); } }
 .home-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.home-col-sep { align-self: stretch; height: 1px; margin: 4px 2px; background: var(--line); }
+.home-col-sep { align-self: stretch; height: 1px; margin: 4px 4px; background: var(--case-fill); }
 /* The note tree opens notes at full width; the narrow layout has no tree. */
 .home-win .home-side-nav .home-narrow { display: none; }
-.home-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+/* The Notes panel: a module on the case, the gutter to its right. */
+.home-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; margin: 0 var(--gutter) 0 var(--panel-gap); border-radius: var(--radius-module); background: var(--surface); overflow: hidden; }
 .home-icons { display: inline-flex; align-items: center; gap: 12px; color: var(--ink-2); }
 .home-icons svg { width: 14px; height: 14px; }
 .home-ws { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; font-weight: 600; color: var(--ink); }
 .home-ws span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-ws svg { width: 12px; height: 12px; color: var(--ink-2); }
-/* The panel's action row (app.css .note-actions): New note with its menu and
-   New folder, its line level with the tab strip's. */
-.home-note-actions { display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: var(--bar); margin: 0 0 4px; padding: 0 var(--space); border-bottom: 1px solid var(--line); color: var(--ink-3); }
+/* The panel's action row (app/chrome.css .note-actions): New note with its
+   menu and New folder, as tall as the tab strip. */
+.home-note-actions { display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: var(--bar); margin: 0 0 4px; padding: 0 var(--space); color: var(--ink-3); }
 .home-note-actions span[data-label] { display: grid; place-items: center; width: 28px; height: 28px; }
 .home-note-actions svg { width: 15px; height: 15px; }
 .home-note-actions .home-split { display: flex; flex: 1; min-width: 0; }
@@ -243,84 +235,101 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-note-actions .home-new svg { width: 14px; height: 14px; }
 .home-starred { display: flex; flex-direction: column; margin-bottom: 4px; }
 .home-tree { display: flex; flex-direction: column; padding: 0 8px 8px; }
-.home-tree button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px var(--space) 4px 24px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: 13px; white-space: nowrap; }
-.home-tree [aria-current="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
-@media (hover: hover) { .home-tree button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
+.home-tree button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px var(--space) 4px 24px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: var(--text-sm); white-space: nowrap; }
+/* The open note: a pressed key, with the 3:1 edge that sets it apart from its neighbours. */
+.home-tree [aria-current="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (hover: hover) and (pointer: fine) { .home-tree button:hover { background: var(--state-hover); color: var(--ink); } }
 .home-tree button::before, .home-index button::before { content: attr(data-icon); width: 16px; flex: none; font-size: 12px; text-align: center; }
-.home-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.home-tabs { display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: var(--bar); padding: 0 8px; background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
-.home-tabs > [data-label] { display: inline-flex; }
-.home-tabs > .home-sidebar-toggle { color: var(--ink-3); }
-.home-tabs > .home-tab { align-self: flex-end; display: inline-flex; align-items: center; gap: 12px; padding: 5px 10px 5px 12px; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; color: var(--ink); }
-.home-tabs b { font-weight: 400; }
-.home-tabs svg { width: 13px; height: 13px; }
-.home-tabs .home-icons { margin: 0 4px 0 auto; }
-.home-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-right: 22px; font-size: 13px; }
+/* The screen: a module on the case, the gutter to its right. */
+.home-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin-right: var(--gutter); border-radius: var(--radius-module); background: var(--bg); overflow: hidden; }
+/* The tab strip sits on the module (app/shell.css .workspace .tabs). */
+.home-tabs { display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: var(--bar); padding: 0 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.home-tabs > [data-label] { display: inline-grid; place-items: center; width: 24px; height: 24px; }
+.home-tabs > .home-tab { display: inline-flex; align-items: center; gap: 12px; height: 30px; box-sizing: border-box; padding: 0 8px 0 12px; border-radius: var(--radius); background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--key-pressed-ink); }
+.home-tabs b { font-weight: 500; }
+.home-tabs svg { width: 14px; height: 14px; }
+.home-tabs .home-tab svg { color: var(--ink-3); }
+.home-tabs .home-icons { margin: 0 4px 0 auto; color: var(--ink-3); }
+.home-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-right: 22px; font-size: var(--text-sm); }
 .home-abtn svg { width: 14px; height: 14px; margin-right: 7px; }
 .home-abtn.is-select svg { margin: 0 0 0 8px; }
-.home-abtn.is-icon { padding: 0 8px; }
+.home-abtn.is-icon { padding: 0 8px var(--ledge-w); }
 .home-abtn.is-icon svg { margin: 0; }
-.home-bar-row .home-abtn { height: 28px; padding: 0 8px; font-size: 13px; }
-.home-seg { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-.home-seg span, .home-gbtn { padding: 3px 8px; border-radius: calc(var(--radius) - 2px); color: var(--ink-2); white-space: nowrap; }
-.home-seg .is-on, .home-gbtn.is-on { background: var(--surface-2); color: var(--ink); }
-.home-gbtn { color: var(--ink); font-weight: 500; }
-.home-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
-.home-chips span { padding: 3px 10px; border-radius: 999px; background: var(--surface-2); }
-.home-chips span.is-on { background: var(--bg); border: 1px solid var(--ink); color: var(--ink); padding: 2px 9px; }
+.home-bar-row .home-abtn { height: var(--btn-h-sm); padding: 0 var(--btn-pad-sm) var(--ledge-w); font-size: var(--btn-text-sm); }
+/* Segments: separate labels with no track; the chosen one a pressed key. */
+.home-seg { display: inline-flex; gap: 4px; }
+.home-seg span, .home-gbtn { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: var(--radius); color: var(--ink-2); font-weight: 500; white-space: nowrap; }
+.home-seg .is-on { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.home-gbtn { color: var(--ink); }
+.home-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-2); }
+.home-chips span { padding: 3px 10px; border-radius: var(--radius-sm); background: var(--key); }
+.home-chips span.is-on { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .home-chips .is-dot::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--hue-event); }
-.home-chips small { color: var(--ink-3); }
+.home-chips small { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .home-chips svg { width: 13px; height: 13px; margin-left: 4px; }
 .home-index { display: grid; gap: 2px; }
-.home-index button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: var(--radius); background: none; text-align: left; font-size: 14.5px; color: var(--ink); }
-.home-index small { margin-left: auto; display: inline-flex; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
-.home-index em { font-style: normal; padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
-@media (hover: hover) { .home-index button:hover { background: var(--surface-2); } }
+.home-index button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: var(--radius); background: none; text-align: left; font-size: var(--text-base); color: var(--ink); }
+.home-index small { margin-left: auto; display: inline-flex; gap: 8px; font-size: var(--text-xs); color: var(--ink-3); }
+.home-index em { font-style: normal; padding: 0 7px; border-radius: var(--radius-sm); background: var(--key); color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) { .home-index button:hover { background: var(--state-hover); } }
 .home-view { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .home-view[hidden] { display: none; }
 .home-pane { flex: 1.15; min-width: 0; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; scrollbar-width: thin; }
 .home-pane.is-flush { padding-right: 0; }
 .home-pane.is-flush .home-pane-h { padding-right: 22px; }
 .home-pane-h { display: flex; align-items: center; gap: 10px; }
-.home-pane-h b { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
-.home-pane-h span { color: var(--ink-3); font-size: 13.5px; }
+.home-pane-h b { font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; }
+.home-pane-h span { color: var(--ink-3); font-size: var(--text-sm); }
 .home-pane-h .home-abtn { margin-left: auto; }
 .home-pane-h .home-abtn.is-tight { margin-left: 0; }
 .home-pane-h .is-push { margin-left: auto; }
-.home-iseg span { display: inline-flex; padding: 3px 6px; }
+.home-iseg span { width: 32px; height: 32px; justify-content: center; padding: 0; }
 .home-iseg svg { width: 14px; height: 14px; }
 .home-pane-h .home-gbtn { color: var(--ink); }
 .home-gbtn { display: inline-flex; align-items: center; }
 .home-gbtn svg { width: 14px; height: 14px; margin-right: 7px; }
 .home-icons.is-more { padding: 0 6px; color: var(--ink); }
 .home-icons.is-more svg { stroke-width: 3; }
-.home-abtn.is-p { background: var(--accent); border-color: var(--accent); color: var(--accent-ink) !important; }
 .home-abtn.is-select svg:first-child { margin: 0 7px 0 0; }
-.home-app .home-vsep { flex: none; width: 1px; height: 22px; background: var(--line-strong); margin: 0 4px; }
-.home-split { display: inline-flex; gap: 1px; }
-.home-split .home-abtn:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-.home-split .home-abtn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
-.home-abtn { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 13.5px; font-weight: 500; background: var(--bg); color: var(--ink) !important; white-space: nowrap; }
+.home-app .home-vsep { flex: none; width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+/* A grey key (the app's .btn): a cap on a 2px ledge one tone darker. The
+   accent key is the screen's one filled button. */
+.home-abtn { display: inline-flex; align-items: center; box-sizing: border-box; height: var(--btn-h-sm); padding: 0 var(--btn-pad-sm) var(--ledge-w); border: 1px solid transparent; border-radius: var(--radius-key); font-size: var(--btn-text-sm); font-weight: var(--btn-weight); background: var(--key); box-shadow: inset 0 calc(-1 * var(--ledge-w)) 0 var(--ledge); color: var(--ink) !important; white-space: nowrap; }
+.home-abtn.is-p { background: var(--accent); box-shadow: inset 0 calc(-1 * var(--ledge-w)) 0 var(--accent-ledge); color: var(--accent-ink) !important; }
+/* A split key: one cap and one ledge under both parts, with a 1px line between. */
+.home-split { display: inline-flex; }
+.home-split .home-abtn:first-child { border-radius: var(--radius-key) 0 0 var(--radius-key); }
+.home-split .home-abtn:last-child { border-radius: 0 var(--radius-key) var(--radius-key) 0; }
+.home-split .home-abtn.is-p:last-child { box-shadow: inset 1px 0 0 var(--accent-ledge), inset 0 calc(-1 * var(--ledge-w)) 0 var(--accent-ledge); }
 .home-upcoming { display: grid; gap: 4px; }
 .home-upcoming[hidden] { display: none; }
-.home-upcoming-row { font-size: 14px; padding: 6px 10px; border-radius: 6px; background: var(--accent-soft); }
-/* The app's task cards: a bordered row with the meta under the title. */
-.home-trow { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 10px; padding: 8px 12px; margin-top: 6px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: 14px; }
-.home-trow button { width: 17px; height: 17px; margin-top: 1px; border: 1.5px solid var(--line-strong); border-radius: 50%; background: none; padding: 0; flex: none; }
+.home-upcoming-row { font-size: var(--text-base); padding: 6px 10px; border-radius: var(--radius-lg); background: var(--surface); }
+/* The app's Lists day group: one tint block, 2px of module between rows,
+   the outer corners 14 and the inner 6. */
+.home-trow { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 10px; padding: 8px 12px; margin-top: 2px; border-radius: 6px; background: var(--surface); font-size: var(--text-base); }
+.home-trow:first-of-type { border-top-left-radius: var(--radius-lg); border-top-right-radius: var(--radius-lg); }
+.home-trow:last-of-type { border-bottom-left-radius: var(--radius-lg); border-bottom-right-radius: var(--radius-lg); }
+.home-trow button { width: 18px; height: 18px; margin-top: 1px; border: 1.5px solid var(--line-strong); border-radius: 50%; background: var(--bg); padding: 0; flex: none; }
 .home-trow button[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
 .home-trow button[aria-pressed="true"] + div > span { text-decoration: line-through; color: var(--ink-3); }
 .home-trow div { display: grid; gap: 2px; min-width: 0; }
-.home-trow small { display: flex; gap: 8px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.home-trow small { display: flex; gap: 8px; font-size: var(--text-xs); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .home-trow em { font-style: normal; }
-.home-cal { flex: 1; display: grid; grid-template-columns: 30px repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(8, 44px); margin-right: 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: 12px; overflow: hidden; }
-.home-cal-d { grid-row: 1; display: grid; justify-items: center; align-content: center; padding: 5px 4px; line-height: 1.35; color: var(--ink); background: var(--surface); border-bottom: 1px solid var(--line); font-weight: 500; }
-.home-cal-d small { font-size: 11px; font-weight: 400; color: var(--ink-3); }
-.home-cal-d.is-today { color: var(--link); }
+/* The week on the module: the head row a tint, today's date the accent
+   circle, 1px hour lines and no outer border. */
+.home-cal { flex: 1; display: grid; grid-template-columns: 30px repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(8, 44px); margin-right: 20px; font-size: var(--text-xs); overflow: hidden; }
+.home-cal-d { grid-row: 1; display: grid; justify-items: center; align-content: center; gap: 2px; padding: 5px 4px; line-height: 1.35; color: var(--ink); background: var(--surface); font-weight: 500; }
+.home-cal-d:nth-child(2) { border-top-left-radius: var(--radius-lg); }
+.home-cal-d:nth-child(8) { border-top-right-radius: var(--radius-lg); }
+.home-cal-d small { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 11px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.home-cal-d.is-today small { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
 .home-cal .home-ev { position: relative; }
 .home-cal-now { align-self: start; height: 2px; margin-top: 3px; background: var(--danger); position: relative; z-index: 1; }
-.home-cal-h { grid-column: 1; padding: 2px 6px; color: var(--ink-3); font-size: 11px; border-top: 1px solid var(--line); text-align: right; }
-.home-ev { margin: 2px 3px; padding: 4px 6px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
-.home-ev.is-task { background: var(--bg); border: 1.5px dashed var(--accent); color: var(--link); }
+.home-cal-h { grid-column: 1; padding: 2px 6px; color: var(--ink-3); font-size: 11px; border-top: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+/* Events tinted in their hue, tasks on the stronger tint. */
+.home-ev { margin: 2px 3px; padding: 4px 6px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--hue-event) 22%, var(--bg)); overflow: hidden; }
+@supports not (color: color-mix(in srgb, red, red)) { .home-ev { background: var(--surface-2); } }
+.home-ev.is-task { background: var(--surface-2); color: var(--ink); }
 .home-ev.is-now { background: var(--accent); color: var(--accent-ink); }
 .home-doc { flex: 1; min-width: 0; padding: 26px 30px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
 .home-doc[hidden] { display: none; }
@@ -339,55 +348,33 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-ext[hidden] { display: none; }
 .home-app .home-ext > * { max-width: 712px; margin-inline: auto; }
 .home-ext-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px !important; }
-.home-ext-h b { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.home-ext-h b { font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; }
 .home-ext .home-app-label { padding-top: 18px; }
 .home-rows { display: grid; }
-.home-rows button { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 40px; padding: 6px 8px; margin: 0 -8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-size: 14px; color: var(--ink); }
+.home-rows button { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 40px; padding: 6px 8px; margin: 0 -8px; border: 0; border-radius: var(--radius); background: none; text-align: left; font-size: var(--text-base); color: var(--ink); }
 .home-rows b { flex: none; font-weight: 500; }
 .home-rows small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink-3); }
 .home-row-end { margin-left: auto; flex: none; font-size: 13px; color: var(--ink-3); }
-@media (hover: hover) { .home-rows button:hover { background: var(--state-hover, var(--surface)); } }
-.home-av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 11px; font-weight: 600; background: var(--accent-soft); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .home-rows button:hover { background: var(--state-hover); } }
+.home-av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 11px; font-weight: 600; background: var(--surface-2); color: var(--ink); }
 .home-av.is-big { width: 56px; height: 56px; font-size: 20px; }
 .home-ext-back { display: flex; align-items: center; gap: 4px; width: 100%; padding: 0; margin-bottom: 12px; border: 0; background: none; font-size: 13px; color: var(--ink-3); }
 .home-ext-back::before { content: "‹"; font-size: 16px; line-height: 1; }
 .home-rec-h { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .home-rec-h p { flex: 1; min-width: 0; display: grid; }
-.home-rec-h b { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+.home-rec-h b { font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
 .home-rec-h small { font-size: 14px; color: var(--ink-3); }
 .home-rec-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-.home-rec-actions .home-abtn { height: 30px; padding: 0 10px; font-size: 13px; }
-.home-sq { display: grid; place-items: center; width: 30px; height: 30px; color: var(--ink-3); }
-.home-sq:last-child { border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); }
+/* Ghost circles beside the grey Edit key. */
+.home-sq { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--ink-3); }
 .home-sq svg { width: 15px; height: 15px; }
-.home-ext-tabs { display: flex; gap: 2px; margin-bottom: 12px !important; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
-.home-ext-tabs span { padding: 8px 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; }
-.home-ext-tabs .is-on { color: var(--ink); font-weight: 600; border-bottom-color: var(--link); }
-.home-ext dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 20px; font-size: 14px; }
+/* The extension kit's tabs (.ext-tabs): pressed-key labels with no underline. */
+.home-ext-tabs { display: flex; gap: 4px; margin-bottom: 12px !important; font-size: var(--text-base); color: var(--ink-2); }
+.home-ext-tabs span { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: var(--radius); font-weight: 500; }
+.home-ext-tabs .is-on { color: var(--key-pressed-ink); background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.home-ext dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 20px; font-size: var(--text-base); }
 .home-ext dt { color: var(--ink-3); }
 .home-ext dd { margin: 0; overflow-wrap: anywhere; }
-
-/* The copies of the app use the theme's tokens. In the Default light theme
-   site.css puts the page's paper colours on :root, so the copies take the
-   app's own light theme from here. The values are application.css :root's;
-   script/home-sync-check.mjs compares them. */
-body.site:has(> .home) {
-  --t-bg: var(--bg); --t-surface: var(--surface); --t-surface-2: var(--surface-2); --t-line: var(--line); --t-line-strong: var(--line-strong);
-  --t-ink: var(--ink); --t-ink-2: var(--ink-2); --t-ink-3: var(--ink-3); --t-link: var(--link);
-  --t-accent: var(--accent); --t-accent-ink: var(--accent-ink); --t-accent-soft: var(--accent-soft);
-}
-:root[data-theme="light"]:is(:not([data-site-theme]), [data-site-theme="light"]) body.site:has(> .home) {
-  --t-bg: #faf7f2; --t-surface: #f3efe8; --t-surface-2: #ebe6de; --t-line: #ddd5c9; --t-line-strong: #737d8f;
-  --t-ink: #0a1633; --t-ink-2: #45536b; --t-ink-3: #5a6578; --t-link: #a8470f;
-  --t-accent: #c4520f; --t-accent-ink: #ffffff; --t-accent-soft: #dfe5ef;
-}
-@media (prefers-color-scheme: light) {
-  :root[data-theme="system"]:is(:not([data-site-theme]), [data-site-theme="system"]) body.site:has(> .home) {
-    --t-bg: #faf7f2; --t-surface: #f3efe8; --t-surface-2: #ebe6de; --t-line: #ddd5c9; --t-line-strong: #737d8f;
-    --t-ink: #0a1633; --t-ink-2: #45536b; --t-ink-3: #5a6578; --t-link: #a8470f;
-    --t-accent: #c4520f; --t-accent-ink: #ffffff; --t-accent-soft: #dfe5ef;
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .home-tilt { transform: none; }
@@ -395,14 +382,15 @@ body.site:has(> .home) {
 }
 
 @media (max-width: 1100px) {
-  /* Narrow, the screens are a row of labelled tabs over the content. */
+  /* Narrow, the screens are a row of labelled tabs on the case over the
+     screen's module, which runs to the window's edges. */
   .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 600px; }
-  .home-win .home-app-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
+  .home-win .home-app-side { padding: 6px 8px; }
   .home-col { width: auto; }
-  .home-col::after { display: none; }
   .home-head, .home-col-end, .home-col-sep, .home-col-btn.is-nav, .home-panel, .home-tabs { display: none; }
+  .home-main { margin: 0 var(--gutter); }
   .home-side-nav { flex-direction: row; padding: 0; overflow-x: auto; scrollbar-width: none; }
-  .home-win .home-side-nav button { display: flex; align-items: center; gap: 8px; width: auto; flex: none; padding: 0 10px; color: var(--ink-2); font-size: 14px; }
+  .home-win .home-side-nav button { display: flex; align-items: center; gap: 8px; width: auto; height: 36px; flex: none; padding: 0 12px; border-radius: var(--radius); font-size: var(--text-base); }
   .home-win .home-side-nav .home-narrow { display: flex; }
   .home-hero .note { display: none; }
   .home-side-nav .home-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }

@@ -8,7 +8,6 @@ aquamarine.ui.style(`
 .recipe-bar > .ext-toggle { margin-left: auto; }
 .recipe-fact { white-space: nowrap; }
 .recipe-scaler { display: inline-flex; align-items: center; gap: 4px; }
-.recipe-scaler .btn.small { min-width: var(--btn-h-sm); padding: 0; justify-content: center; }
 .recipe-scaler input[type="number"] { width: calc(4ch + 14px); min-height: var(--btn-h-sm); padding: 0 6px; text-align: center; appearance: textfield; -moz-appearance: textfield; }
 .recipe-scaler input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .recipe-scaler span { margin: 0 4px; }
@@ -18,16 +17,13 @@ aquamarine.ui.style(`
 .recipe-thumb { flex: none; width: 48px; height: 48px; overflow: hidden; border-radius: var(--radius); background: var(--surface-2); }
 .recipe-thumb img { width: 48px; height: 48px; object-fit: cover; border-radius: 0; }
 .recipe-body { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 32px; align-items: start; }
-.recipe-body > section > h2 { margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .recipe-ingredients { position: sticky; top: 16px; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-body { grid-template-columns: 1fr; gap: 20px; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-ingredients { position: static; }
-.recipe-checks { list-style: none; margin: 0; padding: 0; font-size: var(--text-base); }
-.recipe-checks label, .recipe-step-text { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
-.recipe-checks li { padding: 5px 0; border-bottom: 1px solid var(--line); }
-.recipe-checks input, .recipe-step-text input { flex: none; margin: 0; accent-color: var(--accent); translate: 0 2px; }
-.recipe-checks label:has(:checked), .recipe-steps > li:has(.recipe-step-text :checked) { color: var(--ink-3); }
-.recipe-checks label:has(:checked) > span { text-decoration: line-through; }
+.recipe-checks { margin: 0; }
+.recipe-step-text { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.recipe-step-text input { flex: none; margin: 0; translate: 0 2px; }
+.recipe-steps > li:has(.recipe-step-text :checked) { color: var(--ink-3); }
 .recipe-steps { padding-left: 22px; margin: 0; list-style: decimal; }
 .recipe-steps > li { margin-bottom: 16px; padding-left: 4px; }
 .recipe-steps > li::marker { color: var(--ink-3); font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -43,24 +39,22 @@ aquamarine.ui.style(`
 .recipe-name-row > .ext-photo-field { flex: none; margin: 0; }
 .recipe-parsed { margin: -4px 0 0; font-size: var(--text-xs); }
 .recipe-edit-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.recipe-edit-step { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .recipe-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.recipe-edit-head h3 { margin: 0; font-size: var(--text-sm); color: var(--ink-2); }
+.recipe-edit-head > .ext-subhead { margin: 0; }
 .recipe-edit-tools { display: flex; gap: 2px; }
-.recipe-step-tool { width: var(--btn-h-sm); padding: 0; justify-content: center; color: var(--ink-3); }
 .ext-row > .recipe-instruction { flex: 4 1 260px; }
 .ext-row > .recipe-minutes { flex: 0 0 90px; }
 .ext-row > .recipe-import-go { align-self: flex-end; }
 .recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .recipe-uses legend { float: left; margin-right: 4px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); }
 .recipe-use { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--ink); cursor: pointer; }
-.recipe-use input { margin: 0; accent-color: var(--accent); }
-.recipe-table { border: 1px solid var(--line-strong); font-size: var(--text-base); }
-.recipe-table td { border: 1px solid var(--line); padding: 6px 10px; vertical-align: middle; }
-.recipe-table .recipe-ingredient { background: var(--bg); min-width: 12em; }
-.recipe-table .recipe-step { background: var(--surface); font-weight: 500; text-align: center; min-width: 7em; }
+.recipe-use input { margin: 0; }
+.recipe-table { border-collapse: separate; border-spacing: 2px; margin: -2px; font-size: var(--text-base); }
+.recipe-table td { padding: 6px 10px; border-radius: var(--radius-sm); vertical-align: middle; }
+.recipe-table .recipe-ingredient { background: var(--surface); min-width: 12em; }
+.recipe-table .recipe-step { background: var(--surface-2); font-weight: 500; text-align: center; min-width: 7em; }
 .recipe-table .recipe-step .muted { display: block; font-weight: 400; font-size: var(--text-xs); }
-.recipe-table .recipe-note td { background: var(--surface-2); font-weight: 500; }
+.recipe-table .recipe-note td { background: var(--key-pressed); font-weight: 500; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-table { font-size: var(--text-xs); }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-table td { padding: 4px 6px; }
 :is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
@@ -243,10 +237,10 @@ function stepsView(recipe, scale) {
   const all = steps.flatMap((s) => s.ingredients || []);
   const groups = CATEGORIES.map(([id, label]) => [id, label, all.filter((i) => categoryOf(i) === id)]).filter(([, , items]) => items.length);
   const list = all.length
-    ? `<section class="recipe-ingredients"><h2>Ingredients</h2>${groups.map(([id, label, items]) =>
-        `<h3 class="${dot(id)}">${escape(label)}</h3><ul class="recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
+    ? `<section class="recipe-ingredients"><h2 class="ext-subhead">Ingredients</h2>${groups.map(([id, label, items]) =>
+        `<h3 class="${dot(id)}">${escape(label)}</h3><ul class="ext-checklist recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
     : "";
-  const method = `<section class="recipe-method"><h2>Method</h2><ol class="recipe-steps">${steps.map((step) => {
+  const method = `<section class="recipe-method"><h2 class="ext-subhead">Method</h2><ol class="recipe-steps">${steps.map((step) => {
     const ings = (step.ingredients || []).map((i) => `<li class="${dot(categoryOf(i))}">${ingredientText(i, scale)}</li>`).join("");
     return `<li><label class="recipe-step-text"><input type="checkbox" aria-label="Done"><span>${stepText(step)}</span></label>${ings ? `<ul class="ext-chips">${ings}</ul>` : ""}</li>`;
   }).join("")}</ol></section>`;
@@ -329,9 +323,9 @@ function recipePage(record) {
   const step = servings >= 2 ? 1 : 0.5;
   const scaler = base
     ? `<span class="recipe-scaler" role="group" aria-label="Servings">` +
-        `<button type="button" class="btn small" data-action="servings" data-value="${Math.max(0.5, servings - step)}" aria-label="Fewer"${servings <= 0.5 ? " disabled" : ""}>−</button>` +
+        `<button type="button" class="btn-quiet small ext-icon-btn" data-action="servings" data-value="${Math.max(0.5, servings - step)}" aria-label="Fewer"${servings <= 0.5 ? " disabled" : ""}>−</button>` +
         `<input type="number" min="0.25" step="any" value="${escape(servings)}" data-action="servings" aria-label="Servings" size="3">` +
-        `<button type="button" class="btn small" data-action="servings" data-value="${servings + step}" aria-label="More">+</button>` +
+        `<button type="button" class="btn-quiet small ext-icon-btn" data-action="servings" data-value="${servings + step}" aria-label="More">+</button>` +
         `<span>${escape(d.servings_unit || "servings")}</span>` +
         `${servings !== base ? `<button type="button" class="ext-link" data-action="servings" data-value="${escape(base)}">Reset</button>` : ""}` +
       `</span>`
@@ -419,9 +413,9 @@ function shortText(text, n = 40) {
 function stepFieldset(step, i, steps, inputs) {
   const earlier = steps.slice(0, i).map((s, j) =>
     `<label class="recipe-use"><input type="checkbox" name="step_uses_${i}[]" value="${j}"${inputs[i].includes(j) ? " checked" : ""}><span>${j + 1}. ${escape(shortText(s.instruction))}</span></label>`).join("");
-  const button = (op, glyph, aria) => `<button class="btn-quiet small recipe-step-tool" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}" title="${aria}">${glyph}</button>`;
-  return `<li class="recipe-edit-step">` +
-    `<div class="recipe-edit-head"><h3>Step ${i + 1}</h3><span class="recipe-edit-tools">` +
+  const button = (op, glyph, aria) => `<button class="btn-quiet small ext-icon-btn" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}" title="${aria}">${glyph}</button>`;
+  return `<li class="ext-card recipe-edit-step">` +
+    `<div class="recipe-edit-head"><h3 class="ext-subhead">Step ${i + 1}</h3><span class="recipe-edit-tools">` +
       (i > 0 ? button("up", "↑", "Move up") : "") +
       (i < steps.length - 1 ? button("down", "↓", "Move down") : "") +
       button("remove", `<span class="ext-icon" data-icon="x"></span>`, "Remove") +

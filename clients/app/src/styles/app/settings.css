@@ -1,0 +1,243 @@
+/* Settings */
+.page.settings { display: block; --page-max: 872px; }
+.settings-body { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 32px; align-items: start; }
+.settings-tabs { display: flex; flex-direction: column; gap: 0; position: sticky; top: 0; }
+.settings-tabs button { text-align: left; border: 0; background: none; padding: 5px 10px; border-radius: var(--radius); font-size: var(--text-base); color: var(--ink-2); cursor: pointer; }
+/* Hover only darkens the text, so it never reads as a second selected section. */
+@media (hover: hover) and (pointer: fine) { .settings-tabs button:hover { color: var(--ink); } }
+.settings-tabs button[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.settings-tab-group { display: flex; flex-direction: column; gap: 0; }
+.settings-tab-group + .settings-tab-group { margin-top: 10px; }
+.settings-tab-heading { padding: 4px 10px 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
+.settings-panel > .group:first-child { margin-top: 0; }
+/* With the section list beside it, the page fills its pane and only the
+   section scrolls; the list scrolls by itself only when the pane is too
+   short for it. The "Settings" heading stays for screen readers, so the
+   section's title lines up with the top of the list. */
+.widget-body.screen:has(> .page.settings > .settings-body) { overflow: hidden; scrollbar-gutter: auto; }
+.page.settings:has(> .settings-body) { --page-max: none; display: flex; flex-direction: column; height: 100%; padding-bottom: 0; }
+.page.settings > header:has(+ .settings-body) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+.page.settings > .settings-body { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.settings-body > .settings-tabs { align-self: start; max-height: 100%; overflow-y: auto; padding-bottom: 16px; }
+/* Subpage links reach 8px past the content edge for their hover fill; the
+   padding gives them room so the scroller never scrolls sideways. */
+.settings-body > .settings-panel { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 8px 48px; margin-inline: -8px; }
+/* A plain fieldset draws no box, so its children take the width. */
+.settings-body > .settings-panel > *, .settings-body > .settings-panel > fieldset.plain > * { max-width: 680px; }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-body { grid-template-columns: 1fr; gap: 16px; }
+:is([data-tile="compact"], [data-tile="medium"]) .page.settings > .settings-body { grid-template-rows: auto minmax(0, 1fr); }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-body > .settings-tabs { padding-bottom: 0; }
+/* One line per group: its heading in a fixed column, then its tabs. */
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tabs { position: static; }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tab-group { position: relative; flex-direction: row; flex-wrap: wrap; padding-left: 80px; }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tab-group + .settings-tab-group { margin-top: 0; }
+/* Absolute, so tabs that wrap line up under the first tab rather than the heading. */
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tab-heading { position: absolute; left: 0; top: 0; padding: 0; line-height: 33px; }
+/* One scrolling row rather than several wrapped ones above the settings.
+   Width alone decides this: a short but wide tile keeps the column, which
+   scrolls with the page instead of sticking past the bottom edge. */
+[data-tile-short] .settings-tabs { position: static; }
+[data-tile="compact"] .settings-tabs { flex-direction: row; align-items: center; overflow-x: auto; }
+[data-tile="compact"] .settings-tab-group { display: contents; }
+[data-tile="compact"] .settings-tab-heading { position: static; flex: none; padding: 0 4px 0 12px; line-height: normal; }
+[data-tile="compact"] .settings-tab-group:first-child .settings-tab-heading { padding-left: 0; }
+[data-tile="compact"] .settings-tabs button { flex: none; }
+/* The section list and back link that replace the tabs on phones and in compact tiles. */
+.settings .settings-list { position: static; display: flex; flex-flow: column nowrap; gap: 20px; }
+.settings-list-heading { margin: 0 0 6px; padding: 0 12px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
+.settings-list ul { list-style: none; margin: 0; padding: 0; border-radius: var(--radius-lg); background: var(--surface); overflow: hidden; }
+.settings-list li + li { border-top: 1px solid var(--line); }
+.settings .settings-list-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; color: var(--ink); font-size: var(--text-base); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .settings-list-row:hover { background: var(--state-hover); } }
+.settings-list-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.settings-list-row .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-list-row > svg { flex: none; color: var(--ink-3); }
+/* On phones the sections are a plain list: dividers between rows, no box. */
+:root[data-phone="on"] .settings .settings-list { gap: 12px; }
+:root[data-phone="on"] .settings-list ul { border-radius: 0; background: none; }
+:root[data-phone="on"] .settings-list-heading, :root[data-phone="on"] .settings .settings-list-row { padding-inline: 0; }
+.page > header.settings-section-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+.settings-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-left: -10px; padding: 0 10px 0 4px; border-radius: var(--radius); color: var(--accent-text); font-size: var(--text-base); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { .settings-back:hover { background: var(--state-hover); } }
+.settings-back:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* The kit switch's control also carries Tailwind's `group` class. */
+.settings .group:not(:where(input + .group)) { margin-top: 24px; }
+.settings .about .version { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-2); }
+.settings .about .version, .failure-log { user-select: text; -webkit-user-select: text; }
+.failure-log { list-style: none; margin: 8px 0 0; padding: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--ink-2); max-height: 320px; overflow: auto; overflow-wrap: anywhere; }
+.failure-log li { padding: 2px 0; }
+.failure-log .at, .failure-log .id { color: var(--ink-3); }
+.failure-log strong { color: var(--danger); font-weight: 500; }
+.failure-log li:has(> details) { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.failure-log details { min-width: 0; flex: 1; }
+.failure-log summary { cursor: pointer; }
+.failure-log pre { margin: 4px 0 8px; white-space: pre-wrap; color: var(--ink-3); }
+
+/* Theme editor */
+.settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
+.settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }
+.settings .token-scheme { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }.settings .token-field .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--ink-2); }
+.settings .token-field input[type="color"] { grid-column: 2; width: 28px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: none; cursor: pointer; }
+.settings .token-field input[type="text"] { grid-column: 3; width: 100%; height: 28px; min-height: 0; font-family: var(--font-mono); font-size: var(--text-xs); padding: 3px 6px; }
+.settings .row.block > .segment, .settings .row.block > .link { align-self: flex-start; }
+.preset-group + .preset-group { margin-top: 12px; }
+.preset-group-label { display: block; margin-bottom: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.preset-grid.variants { margin-top: 12px; }
+.preset { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; font-size: var(--text-sm); text-align: left; cursor: pointer; background: var(--p-bg, var(--bg)); color: var(--p-ink, var(--ink)); border: 1px solid var(--p-line, var(--line)); border-radius: var(--radius); }
+.preset[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); font-weight: 600; }
+.preset[aria-pressed="true"]::after { content: "✓"; margin-left: auto; color: var(--p-ink, var(--ink)); }
+.preset:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* A theme drawn small: its case, a module, a grey key and the accent key. */
+.theme-swatch { display: inline-flex; flex: none; gap: 3px; padding: 3px; background: var(--sw-case); border-radius: 6px; }
+.theme-swatch::before { content: ""; width: 8px; border-radius: 3px; background: var(--sw-module); }
+.theme-swatch i { width: 10px; height: 12px; border-radius: 3px; background: var(--sw-key); box-shadow: inset 0 -2px 0 var(--sw-ledge); }
+.theme-swatch i + i { background: var(--sw-accent); box-shadow: inset 0 -2px 0 var(--sw-accent-ledge); }
+.settings .row.block > .row { justify-content: flex-start; flex-wrap: wrap; }
+.settings .token-field .clear { grid-column: 4; width: 20px; height: 20px; border: 0; background: none; border-radius: var(--radius-sm); color: var(--ink-3); cursor: pointer; padding: 0; line-height: 1; }
+@media (hover: hover) and (pointer: fine) { .settings .token-field button.clear:hover { background: var(--state-hover); color: var(--ink); } }
+.settings .theme-sample { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
+.settings .theme-sample .preview-page { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; padding: 14px; background: var(--bg); color: var(--ink); }
+.settings .theme-sample .preview-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 12px; background: var(--surface); border-radius: var(--radius-lg); font-size: var(--text-base); }
+.settings .theme-sample .btn-primary { display: inline-block; padding: 4px 12px 6px; border-radius: var(--radius-key); background: var(--accent); color: var(--accent-ink); box-shadow: inset 0 calc(-1 * var(--ledge-w)) 0 var(--accent-ledge); font-size: var(--text-sm); }
+.settings .theme-sample .preview-raised { align-self: stretch; display: flex; align-items: center; padding: 12px; background: var(--surface-2); border-radius: var(--radius-lg); font-size: var(--text-sm); color: var(--ink-2); }
+.settings .group h2 { font-size: var(--text-base); color: var(--ink); margin: 0 0 6px; font-weight: 600; }
+.settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 5px 0; flex-wrap: nowrap; }
+/* The one separator rule: a line between two rows of a group, never above
+   the first or under the last. An add button or pager after the rows is not
+   a row, and an empty or loading line is not a list row either.
+   script/divider-check.mjs checks the rendered pages against it. */
+.settings :is(.group, .group > fieldset) > .row:not(.add, .empty, .loading) + .row:not(.add, .empty, .loading),
+.settings .group > fieldset:has(> .row:last-child) + .row:not(.add, .empty, .loading) { border-top: 1px solid var(--line); }
+.settings .row .row { border: 0; padding: 0; min-height: 0; justify-content: flex-end; }
+.settings .row label, .settings .row .form-title { font-size: var(--text-base); }
+/* The row's own name, not a checkbox's or a field's label inside it. */
+.settings .row > div:first-child > label { font-weight: 500; }
+.settings .row.loading { color: var(--ink-3); font-size: var(--text-base); opacity: 0; animation: settings-loading 1ms 250ms forwards; }
+@keyframes settings-loading { to { opacity: 1; } }
+.settings .group h2.spaced { margin-top: 16px; }
+.settings .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+.settings .group-head h2 { margin: 0; }
+.settings .group h3 { font-size: var(--text-sm); color: var(--ink-2); margin: 14px 0 2px; font-weight: 600; }
+/* A label and a one-line hint fit the 48px row. */
+.settings .row .hint { font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); line-height: 1.25; }
+.settings .row:not(.block) > div:first-child > label { line-height: 1.35; }
+.settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.settings .row select { min-width: 140px; }
+/* .ext-toggle is the extension name for the same control (docs/extensions/guide.md). */
+/* No track: separate labels, and the chosen one is a pressed key with a
+   3:1 edge so it differs from its neighbours. */
+:is(.segment, .ext-toggle) { display: inline-flex; flex-wrap: wrap; gap: var(--segment-gap); padding: var(--segment-pad); }
+:is(.segment, .ext-toggle) button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; min-width: 32px; border: 1px solid transparent; border-radius: var(--radius); background: none; padding: var(--segment-item-pad); font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); cursor: pointer; white-space: nowrap; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { :is(.segment, .ext-toggle) button:not(:disabled, [aria-pressed="true"]):hover { background: var(--state-hover); color: var(--ink); } }
+:is(.segment, .ext-toggle) button[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+:is(.segment, .ext-toggle) button:disabled { color: var(--ink-3); cursor: default; }
+
+/* Kit: ui/stepper.tsx and ui/progress.tsx. */
+.stepper { display: inline-flex; align-items: center; gap: 2px; }
+.meter { --meter-h: 4px; height: var(--meter-h); border-radius: calc(var(--meter-h) / 2); background: var(--surface-2); overflow: hidden; }
+.meter-fill { display: block; height: 100%; background: var(--ink-2); transform-origin: left; transition: transform 300ms var(--ease-out); }
+.meter-fill.ok { background: var(--ok); }
+.meter-fill.warn { background: var(--warn); }
+.meter-fill.over { background: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .meter-fill { transition: none; } }
+[data-motion="off"] .meter-fill { transition: none; }
+.settings .swatches:not(.theme-swatch) { display: flex; gap: 6px; }
+.settings .row > select, .settings .row > input { width: auto; }
+/* One control column: a text field, alone or in a form with its buttons,
+   takes the same width, so their left edges line up down the page. */
+.settings { --settings-control: 22rem; }
+.settings .row > input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]),
+.settings .row:not(.block) > form.row { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
+.settings .row:not(.block) > form.row { flex-wrap: nowrap; }
+.settings .row:not(.block) > form.row > input { flex: 1; width: auto; min-width: 0; }
+.settings .row:not(.block) > :is(select, .segment, .tz-trigger) { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
+.settings .row:not(.block) > .segment > button { flex: 1; }
+/* Beside a control-column control, the control shrinks before the label does,
+   so a short label never breaks inside a word. The label wraps past half the row. */
+.settings .row:not(.block):has(> :where(select, .segment, .tz-trigger, form.row, input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]))) > div:first-child { flex-shrink: 0; max-width: 50%; }
+/* As tall as the selects and fields beside it. */
+.settings .row:not(.block) > .segment { min-height: var(--btn-h); }
+.settings .row.block { flex-direction: column; align-items: stretch; }
+.settings .secret { display: flex; align-items: flex-start; gap: 8px; }
+.settings .secret .token { flex: 1; min-width: 0; }
+.settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
+/* Prose, so it reads in the body font and grows with what is written. */
+.settings textarea.css-editor { width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; tab-size: 2; field-sizing: content; min-height: 6lh; max-height: 30lh; resize: vertical; }
+.settings textarea.css-editor + .row-warning:empty { display: none; }
+.settings .row.block textarea.instructions { font-family: inherit; font-size: var(--text-sm); line-height: 1.5; field-sizing: content; min-height: 4lh; max-height: 24lh; resize: vertical; }
+.settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.settings .checks { justify-content: flex-end; }
+.settings .checks label, .onboarding .checks label { display: flex; align-items: center; gap: 4px; font-size: var(--text-sm); }
+.checks.letters { flex-wrap: nowrap; gap: 4px; }
+.checks.letters label { position: relative; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--line-strong); border-radius: 50%; color: var(--ink-2); cursor: pointer; }
+.checks.letters input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.checks.letters label:has(input:checked) { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 600; }
+.checks.letters label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .checks.letters label { width: 40px; height: 40px; } }
+.settings input[type="number"] { width: 72px; }
+.settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--text-sm); }
+.settings .unit input { color: var(--ink); }
+.settings .settings-title { font-size: var(--text-2xl); font-weight: 600; letter-spacing: -0.01em; color: var(--ink); margin: 0 0 16px; }
+.settings .settings-title + .group, .settings .settings-title + fieldset.plain > .group:first-child, .settings-subpage > :first-child, .settings-subpage > :first-child > .group:first-child { margin-top: 0; }
+.settings .row.add { border: 0; min-height: 0; padding: 8px 0 0; justify-content: flex-start; }
+/* ui/add-row.tsx: the field and Add, the fields that follow from it, and an
+   error line that is always there so an error moves nothing. */
+.add-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.settings .row.add-row { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
+.add-row-line { display: flex; align-items: center; gap: 8px; }
+.add-row-line > input { flex: 1 1 auto; min-width: 0; width: auto; }
+.add-row-line > button { flex: none; min-width: 64px; }
+.add-row-details { display: flex; flex-direction: column; gap: 10px; }
+.add-row-error { min-height: calc(var(--text-xs) * 1.5); margin-top: -4px; font-size: var(--text-xs); line-height: 1.5; color: var(--danger); }
+/* A borderless button alone on a row: its text lines up with the labels above. */
+.settings .row > .edge:only-child { margin-left: calc(-1 * var(--btn-pad-sm)); }
+.settings .workflow-examples .row { justify-content: flex-start; gap: 8px; }
+.settings .row.empty { color: var(--ink-3); font-size: var(--text-base); }
+.settings .row .more { padding: 0 6px; }
+/* Several yes/no choices on one settings line. */
+.settings .row:has(> .check-list) { align-items: flex-start; padding-block: 10px; }
+.settings .row .row { gap: 8px; }
+.settings .check-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.settings .check-list .hint { max-width: 36ch; padding-left: 22px; }
+.settings .webhook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; margin-block: 8px; }
+.settings .webhook-events .label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.settings .webhook-events label { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.settings .check-list .check:has(.sub) { align-items: flex-start; }
+.settings .check-list .check:has(.sub) input { margin-top: 3px; }
+.settings .check-list .check .sub { display: block; color: var(--ink-3); font-size: var(--text-sm); }
+.settings label.check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
+.settings label.check:has(input:disabled) { color: var(--ink-3); cursor: default; }
+/* Rank: section title, group heading, row label, hint. Groups are set apart
+   by space, not boxes. */
+.settings .switch-cell { display: inline-flex; align-items: center; flex: none; }
+.settings .group-hint { margin: -2px 0 4px; font-size: var(--text-sm); color: var(--ink-3); }
+.settings .row .hint { max-width: 60ch; }
+.settings .row .hint.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.settings .settings-title { display: flex; align-items: center; gap: 4px; min-height: 32px; }
+.settings .settings-crumb { border: 0; background: none; padding: 2px 6px; margin-left: -6px; border-radius: var(--radius); font: inherit; color: var(--ink-2); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .settings .settings-crumb:hover { background: var(--state-hover); color: var(--ink); } }
+.settings .settings-crumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.settings .settings-crumb-sep { flex: none; color: var(--ink-3); }
+/* A subpage's title names it, so its first group's heading would repeat it. */
+.settings-subpage > .group:first-child > h2:first-child,
+.settings-subpage > fieldset > .group:first-child > h2:first-child { display: none; }
+.settings :is(button, a).row.subpage-link { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); text-align: left; text-decoration: none; cursor: pointer; }
+.settings .group > .row:not(.add, .empty, .loading) + :is(button,a).row.subpage-link { border-top: 1px solid var(--line); }
+/* The row reaches 8px past the group on each side for its hover fill; its
+   separator stops at the group's edges, as other rows' do. */
+.settings :is(.group, .group > fieldset) > .row:not(.add, .empty, .loading) + :is(button, a).row.subpage-link,
+.settings .group > fieldset:has(> .row:last-child) + :is(button, a).row.subpage-link {
+  border-top-color: transparent;
+  background-image: linear-gradient(var(--line), var(--line));
+  background-position: 8px 0;
+  background-size: calc(100% - 16px) 1px;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+@media (hover: hover) and (pointer: fine) { .settings :is(button, a).row.subpage-link:hover { background-color: var(--state-hover); } }
+.settings :is(button, a).row.subpage-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.settings .subpage-link > svg { flex: none; color: var(--ink-3); }
+.settings .pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
+.settings .pager-range { margin-right: 6px; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+

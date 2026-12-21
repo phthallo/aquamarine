@@ -1,11 +1,12 @@
 /* Today's Needs you tab (screens/needs_you.tsx). Decisions first, by agent;
-   status last, in the periphery. Cards are quiet: a hairline and the
-   surface, no accent fill. The page's one filled button is the focused
+   status last, in the periphery. Cards are quiet: a tint, no accent
+   fill. The page's one filled button is the focused
    card's accept. */
 .needs { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 /* The count the Needs you tab's dot stands for. */
 .needs-lede { margin: 0 0 -8px; font-size: var(--text-sm); color: var(--ink-2); }
-.needs-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.needs-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+:root[data-eink="on"] .needs-card { border-color: var(--line); }
 .needs-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .needs-card.needs-small { flex-direction: row; align-items: center; gap: 6px; min-height: 44px; padding: 4px 4px 4px 14px; }
 .needs-text { flex: 1; min-width: 0; font-size: var(--text-base); overflow: hidden; text-overflow: ellipsis; }

@@ -55,8 +55,8 @@ describe("calendar placement", () => {
   });
 
   it("shows only the lanes a column has room for, at 48 px or wider, and puts the rest of a cluster behind a +N at the first hidden block's start", () => {
-    // Lanes: a column's width less the "+N" strip, in blocks of 48 px and a 4 px gap, from 1 to 3.
-    expect([60, 130, 160, 200, 1000].map(lanesThatFit)).toEqual([1, 1, 2, 3, 3]);
+    // Lanes: a column's width less the "+N" strip, in blocks of 48 px and a 4 px gap, from 0 to 3.
+    expect([60, 100, 130, 160, 200, 1000].map(lanesThatFit)).toEqual([0, 1, 1, 2, 3, 3]);
     const five = ["a", "b", "c", "d", "e"].map((id, i) => timed(id, at(9, i * 10), at(11)));
     const { placed, more } = fitLanes([...five, timed("late", at(13), at(14))], 3);
     expect(placed.map((p) => [p.item, p.lane, p.lanes, !!p.capped])).toEqual([["a", 0, 3, true], ["b", 1, 3, true], ["c", 2, 3, true], ["late", 0, 1, false]]);
@@ -68,7 +68,9 @@ describe("calendar placement", () => {
   it.each([
     // [column width, overlapping blocks, shown, behind "+N"]
     [1000, 3, 3, 0], [1000, 4, 3, 1], [1000, 5, 3, 2], [1000, 6, 3, 3], [1000, 7, 3, 4],
-    [60, 1, 1, 0], [60, 2, 1, 1], [60, 3, 1, 2], [60, 4, 1, 3], [60, 5, 1, 4]
+    [100, 1, 1, 0], [100, 2, 1, 1], [100, 3, 1, 2], [100, 4, 1, 3], [100, 5, 1, 4],
+    // Too narrow for a block beside "+N": a lone block still shows, an overlap is all behind "+N".
+    [60, 1, 1, 0], [60, 2, 0, 2], [60, 5, 0, 5]
   ])("in a %i px column, %i overlapping blocks show %i and count only the other %i behind +N", (width, count, shown, hidden) => {
     const blocks = Array.from({ length: count }, (_, i) => timed(`b${i}`, at(10, i * 5), at(12)));
     const { placed, more } = fitLanes(blocks, lanesThatFit(width));
@@ -80,7 +82,7 @@ describe("calendar placement", () => {
   it("counts a scheduled task in an overlap of three events as the one hidden block", () => {
     const blocks = [timed("A", at(10), at(11)), timed("B", at(10, 30), at(11, 30)), timed("C", at(10, 30), at(12)), timed("task", at(10, 30), at(11))];
     expect(fitLanes(blocks, lanesThatFit(1000)).more.map((m) => m.hidden.map((b) => b.item))).toEqual([["task"]]);
-    expect(fitLanes(blocks, lanesThatFit(60)).more.map((m) => m.hidden.map((b) => b.item))).toEqual([["B", "C", "task"]]);
+    expect(fitLanes(blocks, lanesThatFit(100)).more.map((m) => m.hidden.map((b) => b.item))).toEqual([["B", "C", "task"]]);
   });
 
   it("places the current time only inside the rows shown", () => {

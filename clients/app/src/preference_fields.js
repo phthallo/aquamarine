@@ -20,7 +20,7 @@ export const PREFERENCE_GROUPS = [
       { key: "accent", label: "Accent", type: "accent", options: ACCENTS },
       { key: "font", label: "Font", type: "segment", options: [["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]] },
       { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
-      { key: "panels", label: "Panels", type: "segment", options: [["flush", "Flush"], ["rounded", "Rounded"]], hint: "Phones always show Flush." },
+      { key: "panels", label: "Panels", type: "segment", options: [["rounded", "Rounded"], ["flush", "Flush"]], hint: "Phones always run edge to edge." },
       { key: "widget_placement", label: "Widgets", type: "segment", options: [["panes", "Separate panes"], ["inside", "Inside the main panel"]] },
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["calendar", "Calendar"], ["tasks", "Lists"], ["pages", "Notes"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },

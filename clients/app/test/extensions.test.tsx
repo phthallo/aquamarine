@@ -1862,8 +1862,8 @@ describe("the aquamarine object", () => {
     const { themes, ...rest } = store.preferences;
     expect(rest).toEqual((({ themes: _, ...r }) => r)(before));
     expect(themes).toEqual({
-      Mine: { look: { theme: "light", accent: "orange", font: "sans", density: "comfortable", panels: "flush" }, tokens: {}, css: "", style: "" },
-      Harbour: { look: { theme: "dark", accent: "teal", font: "sans", density: "comfortable", panels: "flush" }, tokens: { dark: { bg: "#101820" } }, css: "", style: "" }
+      Mine: { look: { theme: "light", accent: "orange", font: "sans", density: "comfortable", panels: "rounded" }, tokens: {}, css: "", style: "" },
+      Harbour: { look: { theme: "dark", accent: "teal", font: "sans", density: "comfortable", panels: "rounded" }, tokens: { dark: { bg: "#101820" } }, css: "", style: "" }
     });
     await expect(host.runCommand("probe", "save")).rejects.toThrow(/already named "Harbour"/);
     await host.runCommand("probe", "replace");

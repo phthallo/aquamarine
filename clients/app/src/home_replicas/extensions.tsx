@@ -39,23 +39,23 @@ function Recipe() {
         <span class="recipe-fact"><span class="muted">Prep</span> 10 min</span>
         <span class="recipe-fact"><span class="muted">Cook</span> 25 min</span>
         <span class="recipe-scaler" role="group" aria-label="Servings">
-          <button type="button" class="btn small" aria-label="Fewer">−</button>
+          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="Fewer">−</button>
           <input type="number" value={six() ? 6 : 4} aria-label="Servings" size="3" readOnly />
-          <button type="button" class="btn small" aria-label="More">+</button>
+          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="More">+</button>
           <span>servings</span>
         </span>
         <div class="ext-toggle" role="group" aria-label="Layout"><button aria-pressed="true">Steps</button><button aria-pressed="false">Table</button></div>
       </div>
       <div class="recipe-body">
         <section class="recipe-ingredients">
-          <h2>Ingredients</h2>
+          <h2 class="ext-subhead">Ingredients</h2>
           {INGREDIENTS.map((g) => <>
             <h3 class={`ext-dot ext-hue-${g.hue}`}>{g.group}</h3>
-            <ul class="recipe-checks">{g.items.map((i) => <li><label><input type="checkbox" /><span>{text(i)}</span></label></li>)}</ul>
+            <ul class="ext-checklist recipe-checks">{g.items.map((i) => <li><label><input type="checkbox" /><span>{text(i)}</span></label></li>)}</ul>
           </>)}
         </section>
         <section class="recipe-method">
-          <h2>Method</h2>
+          <h2 class="ext-subhead">Method</h2>
           <ol class="recipe-steps">
             <li><label class="recipe-step-text"><input type="checkbox" aria-label="Done" /><span>Soften the onion. 8 min</span></label><ul class="ext-chips">{chip("green", ONION)}</ul></li>
             <li><label class="recipe-step-text"><input type="checkbox" aria-label="Done" /><span>Add the tomatoes and cumin, then simmer. 10 min</span></label><ul class="ext-chips">{chip("green", TOMATOES)}{chip("orange", CUMIN)}</ul></li>

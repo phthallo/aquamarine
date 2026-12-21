@@ -1,0 +1,240 @@
+/* Shell */
+/* Fixed, so it takes no cell in the grid; above the window until focused. */
+.skip-link {
+  position: fixed; top: 8px; left: 8px; z-index: 100; padding: 6px 12px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-md);
+  font-size: var(--text-sm); font-weight: 500; text-decoration: none;
+  transform: translateY(calc(-100% - 16px));
+}
+.skip-link:focus-visible { transform: none; }
+/* The desktop: the header row (app_head.css) across the top, then the
+   sidebar beside the content, today's tray and the AI bar, then the status
+   bar across the bottom. */
+.app {
+  display: grid;
+  grid-template-columns: var(--sidebar) 1fr;
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+  height: 100%;
+  /* Keys: the window is the case, and the header, the icon column and the
+     footer sit on it. The panes are modules on the case. */
+  background: var(--case);
+  --gap: var(--gutter);
+  --panel-radius: var(--radius-module);
+  /* What shows around a pane held over the window (a full pane, writing mode). */
+  --frame: var(--case);
+  /* screens/sidebar.tsx keeps the same width. */
+  --icon-col: 56px;
+  /* The column's 44px icons leave some of the gutter on their right; the
+     Notes panel takes the rest as its left margin. */
+  --panel-gap: max(0px, var(--gap) - (var(--icon-col) - 44px) / 2);
+  /* From the icon column's edge to New note's label: the margin, the
+     panel's border and the actions row's padding, then New note's 8px
+     padding, 14px icon and 6px gap. The header's path starts there. */
+  --panel-text: calc(var(--panel-gap) + 1px + var(--space) + 28px);
+}
+/* Case regions read --case-* directly. Only the ring and the hover wash are
+   re-set, and anything that floats out of them takes the module's back. */
+:is(.app > .app-head, .side-rail, .app > .status, .app > .mobile-bar, .bottom-nav) { --focus: var(--case-ink); --state-hover: var(--case-fill); }
+:is(.head-results, .head-field:focus-within, [data-menu-sheet], [role="menu"], [role="dialog"], [role="listbox"], .tip, [role="tooltip"]) { --focus: var(--focus-module); --state-hover: var(--state-hover-module); }
+.side-landmark { display: contents; }
+.app .side { grid-row: 2 / 5; grid-column: 1; }
+.app > .content { grid-row: 2; grid-column: 2; }
+.app > .today-tray { grid-row: 3; grid-column: 2; }
+.app > .ai-bar { grid-row: 4; grid-column: 2; }
+.app > .status {
+  grid-row: 5;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--foot);
+  padding: 0 8px;
+  background: var(--case);
+  font-size: var(--text-xs);
+  color: var(--case-ink-3);
+}
+.app > .status .spacer { flex: 1; }
+.app > .status button, .app > .status a {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px;
+  border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) { .app > .status button:hover, .app > .status a:hover { background: var(--case-fill); color: var(--case-ink); } }
+.app > .status a[aria-current="page"] { color: var(--case-ink); }
+.app > .status :is(.running, .update, .ai-working) { color: var(--case-ink); }
+.app > .status .sync.error { color: var(--case-danger); }
+.app > .status .sync { min-width: 0; }
+.app > .status .sync .reason { min-width: 0; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app > .status .sync.offline { color: var(--case-warn); }
+.app > .status .spin { animation: spin 1s linear infinite; }
+.app > .status .update .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--case-accent); }
+.app .side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  overflow: clip;
+  min-width: 0;
+}
+/* Desktop: the icon column on the case, the Notes panel a module beside it. */
+.app .side.rail { background: none; }
+/* clip, not hidden, here and on the panels inside: scrollIntoView and focus
+   scroll a hidden box, which slid the tab strip and sidebar out of view. */
+.app > .content {
+  overflow: clip;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--gap) 0 0;
+  background: none;
+}
+.app:has(> .side-landmark > .side.panel-closed) > .content { padding-left: var(--panel-gap); }
+.app:has(> .side-landmark > .side.panel-closed) > :is(.ai-bar, .today-tray:not(.docked)) { margin-left: var(--panel-gap); }
+/* Today's tray and the AI bar are modules on the case too. */
+.app > :is(.ai-bar, .today-tray:not(.docked)) { margin: var(--gap) var(--gap) 0 0; border: 1px solid transparent; border-radius: var(--panel-radius); background: var(--bg); }
+
+/* Rounded panels (the default): every pane is a module, with the case
+   showing in the gutter between them. The leaf is not clipped, because the
+   widget tray drops out of the tab strip; its body is. */
+.tiles { --split-gap: var(--gap); --divider-hit: max(5px, var(--gap)); background: none; }
+.divider { border-radius: var(--panel-radius); }
+.leaf { border: 1px solid transparent; border-radius: var(--panel-radius); }
+:is(.workspace .tabs, .leaf-head) { border-radius: calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px) 0 0; }
+.leaf-body { overflow: clip; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
+/* Flush: the same case, header and footer, but the panes form one module
+   with hairlines between them. */
+[data-panels="flush"] .tiles { --split-gap: 1px; --divider-hit: 5px; background: var(--line); border-radius: var(--panel-radius); overflow: clip; }
+[data-panels="flush"] .leaf { border: 0; border-radius: 0; }
+[data-panels="flush"] :is(.workspace .tabs, .leaf-head, .leaf-body) { border-radius: 0; }
+[data-panels="flush"] .divider { border-radius: 0; }
+/* In the phone layout a screen runs edge to edge: no modules, as a gutter
+   and corners cost a 360px screen about 22px a side. */
+:root[data-phone="on"] .app { --gap: 0px; --panel-radius: 0px; }
+:root[data-phone="on"] .app > .content { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); background: var(--bg); }
+:root[data-phone="on"] :is(.leaf, .workspace.inside > *) { border: 0; }
+:root[data-phone="on"] .app > :is(.ai-bar, .today-tray) { margin: 0; border: 0; border-radius: 0; }
+:root[data-phone="on"] :is(.page, .page.wide) { padding: 12px 16px 24px; }
+:root[data-phone="on"] .mobile-bar .pane-title { font-size: var(--text-lg); }
+:root[data-phone="on"][data-eink="on"] :is(.page, .page.wide) { padding-bottom: 16px; }
+
+/* Workspace: a tree of splits around the main view. Every leaf and divider
+   is a child of one .tiles box, placed by the rectangle workspace.tsx
+   computes from the tree, so a drop that reshapes the tree never moves a
+   leaf to another parent element. The box's background shows in the
+   --split-gap between leaves. */
+.content > .workspace { display: flex; height: 100%; min-height: 0; }
+.content > .workspace > * { flex: 1; min-width: 0; min-height: 0; }
+.tiles { position: relative; min-width: 0; min-height: 0; }
+.tiles > .panes { display: contents; }
+.panes > .leaf { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); box-sizing: border-box; }
+.tiles > .divider { position: absolute; margin: 0; }
+.tiles > .divider.v { top: var(--y); height: var(--h); left: calc(var(--x) - (var(--divider-hit) - var(--split-gap)) / 2); width: var(--divider-hit); }
+.tiles > .divider.h { left: var(--x); width: var(--w); top: calc(var(--y) - (var(--divider-hit) - var(--split-gap)) / 2); height: var(--divider-hit); }
+/* Sticky bars inside a pane paint --pane-bg so they match a theme that
+   recolours .leaf-body. */
+.leaf { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+/* `pane`: the pane's own width, for queries that must not depend on whether
+   the scroller inside counts its scrollbar gutter (Firefox counts it). */
+.leaf-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; container: pane / inline-size; }
+/* The shared .main rule pads and caps the Rails layout; screens pad themselves here. */
+.workspace .main { flex: 1; overflow-y: auto; min-width: 0; min-height: 0; container-type: size; padding: 0; max-width: none; }
+/* A screen laid out under the one on show until it has painted (swapScreen).
+   Covered, not hidden: a hidden cross-origin frame is not drawn at all, so it
+   would show blank for a moment once uncovered. */
+.workspace .main > .screen-staged { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.workspace .main > .screen-covering { position: relative; z-index: 1; min-height: 100%; background: var(--bg); }
+/* A tab that draws within 300 ms shows with no Loading line before it. */
+.ext-loading { animation: ext-loading-late 0s 300ms backwards; }
+@keyframes ext-loading-late { from { visibility: hidden; } }
+:is([data-tile="compact"], [data-tile="medium"]) .doc { padding: 32px 20px 0; }
+:is([data-tile="compact"], [data-tile="medium"]) .doc .toolbar { flex-wrap: wrap; }
+/* Too narrow for one row: the edit time and the note's actions, then the
+   mode switch on a row of its own, instead of a wrap wherever it falls. */
+[data-tile="compact"] .doc .toolbar .add-property-label { display: none; }
+[data-tile="compact"] .doc .toolbar .page-actions { order: 1; padding-left: 0; margin-left: 0; border-left: 0; }
+[data-tile="compact"] .doc .toolbar:has(.mode)::after { content: ""; order: 2; flex-basis: 100%; }
+[data-tile="compact"] .doc .toolbar :is(.mode, .writing-toggle) { order: 3; }
+/* The tab strip sits on the module; space, not a rule, parts it from the screen. */
+.workspace .tabs { display: flex; align-items: center; gap: 2px; height: var(--bar); box-sizing: border-box; padding: 0 6px; background: var(--bg); min-width: 0; position: relative; }
+.workspace .tabs .tab-list { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.workspace .tabs .spacer { flex: 1; }
+.workspace .tabs .icon-btn { min-width: 24px; min-height: 24px; }
+.workspace .tabs .sidebar-toggle { flex: none; color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .workspace .tabs .sidebar-toggle:hover { color: var(--ink); } }
+/* A touch drag starts after a long press (dnd.ts), so a swipe scrolls. */
+.tab, .wtab { touch-action: pan-x; -webkit-touch-callout: none; }
+.side nav a { touch-action: pan-y; -webkit-touch-callout: none; }
+.widget-tile { touch-action: none; }
+.tab-item, .wtab-item { position: relative; display: inline-flex; min-width: 0; }
+/* Tabs take their title's width and shrink only once the strip is full, down
+   to a readable floor; past that the list scrolls. */
+.tab-list .tab-item { flex: 0 1 auto; min-width: 84px; }
+.tab-list .tab-item > .tab { flex: 1; justify-content: flex-start; }
+/* The right padding is the close button's slot, kept empty while it is
+   hidden so the label never moves. */
+.tab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 200px; height: 30px; box-sizing: border-box; padding: 0 28px 0 12px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
+.tab .label { overflow: hidden; text-overflow: ellipsis; }
+.tab-item .close, .wtab-item .close { position: absolute; top: 50%; right: 0; translate: 0 -50%; display: inline-flex; width: 20px; height: 20px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: none; color: var(--ink-3); font: inherit; font-weight: 400; cursor: pointer; visibility: hidden; }
+.tab-item .close { right: 4px; }
+.tab-item:hover .close, .tab-item:focus-within .close, .tab[aria-selected="true"] + .close { visibility: visible; }
+@media (hover: hover) and (pointer: fine) {
+  .tab-item .close:hover, .wtab-item .close:hover { background: var(--state-hover); color: var(--ink); }
+  .tab:hover { color: var(--ink); }
+  .tab-item:hover .tab:not([aria-selected="true"]) { background: var(--state-hover); }
+}
+/* The open tab is a pressed key: the darker cap and a 3:1 edge. */
+.tab[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+/* A widget leaf: its widgets as tabs in the header, the active one below. */
+.leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: var(--bar); box-sizing: border-box; font-size: 13px; font-weight: 500; color: var(--ink-2); background: var(--bg); }
+.leaf-head .wtabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
+.leaf-tools { display: flex; align-items: center; gap: 2px; flex: none; }
+/* Under 200 px the header's buttons fold into one ··· button, so the
+   widget's title keeps the row (workspace.tsx LeafActions). */
+.leaf-head { container: leaf-head / inline-size; }
+.leaf-actions { position: relative; display: flex; align-items: center; flex: none; }
+.leaf-actions-list { display: flex; align-items: center; gap: 2px; }
+.leaf-actions .leaf-more { display: none; color: var(--ink-3); }
+@container leaf-head (width < 200px) {
+  .leaf-actions .leaf-more { display: inline-flex; }
+  .leaf-actions .leaf-actions-list { display: none; position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .leaf-actions.open .leaf-actions-list { display: flex; }
+}
+.leaf-tools:empty { display: none; }
+.leaf-tools .icon-btn { color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .leaf-tools .icon-btn:hover { color: var(--ink); } }
+.wtab { display: inline-flex; align-items: center; align-self: center; gap: 4px; min-width: 0; max-width: 100%; height: 30px; padding: 0 26px 0 8px; border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; cursor: grab; white-space: nowrap; }
+.wtab .title { overflow: hidden; text-overflow: ellipsis; }
+.leaf:not(.many) .wtab { padding-right: 6px; }
+.wtab-item:hover .close, .leaf-head:focus-within .close { visibility: visible; }
+.leaf-head .full-toggle { flex: none; color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .leaf-head .full-toggle:hover { color: var(--ink); } }
+.leaf-head .leaf-close { flex: none; color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) {
+  .leaf-head .leaf-close { opacity: 0; }
+  .leaf:hover .leaf-close, .leaf-head .leaf-close:focus-visible, .leaf-actions.open .leaf-close { opacity: 1; }
+  .leaf-head .leaf-close:hover { color: var(--ink); }
+}
+/* One pane over the whole window, until the toggle or Esc turns it off. */
+.workspace .leaf.full { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }
+.workspace.narrow .full-toggle { display: none; }
+.leaf.many .wtab { color: var(--ink-3); }
+.leaf.many .wtab[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (hover: hover) and (pointer: fine) { .leaf.many .wtab:hover { color: var(--ink); } }
+.wtab:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.widget-body { padding: 8px 12px; font-size: var(--text-sm); overflow: auto; min-height: 0; flex: 1; }
+.widget-body .empty { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink-3); padding: 4px 0; font-size: var(--text-sm); }
+.widget-body:not(.screen) .empty a { padding: 0; color: var(--accent-text); }
+/* A tile's empty line sits in the middle of the room left under the widget's
+   other content, not pinned to the top of a tall tile. A widget with a fixed
+   set of rows (This week, Calendar, Counts) instead lets the rows grow to a
+   capped height with `.fill-rows`; a list keeps its rows at the top. */
+[data-tile] > .widget-body:is(:has(> .empty), :has(> .fill-rows)) { display: flex; flex-direction: column; }
+/* An empty line under a section heading ("Linked from 0 / None") stays with it. */
+[data-tile] > .widget-body:not(:has(> .widget-heading)) > .empty { margin-block: auto; justify-content: center; text-align: center; }
+/* The grid takes the room left and no more: its automatic height already
+   counts the grown rows, which would push a short tile into scrolling. Rows
+   taller than the room overflow it and the body scrolls. */
+[data-tile] > .widget-body > .fill-rows { flex: 1 0 0; min-height: 0; align-content: start; }
+/* A whole screen in a pane: its own page padding, scaled down, in place of the widget's. */
+.widget-body.screen { padding: 0; font-size: inherit; container-type: size; scrollbar-gutter: stable; }
+.widget-body.screen > .page { padding: 16px 16px 48px; }
+.widget-body.screen > .page > header h1 { font-size: var(--text-xl); }

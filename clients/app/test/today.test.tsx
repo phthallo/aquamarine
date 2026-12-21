@@ -299,7 +299,7 @@ describe("today timeline", () => {
   // A 360px phone with rounded panels leaves a 338px pane, which is the whole
   // screen: the compact tile must not hide its tray or rows there.
   it("hides rows only in a compact tile outside the phone layout", () => {
-    const hidden = declarations(readFileSync(join(repoRoot, "clients/app/src/styles/app.css"), "utf8"))
+    const hidden = declarations(readFileSync(join(repoRoot, "clients/app/src/styles/app/today.css"), "utf8"))
       .filter(({ selector, declaration }) => /@container pane \(width < 341px\)/.test(selector) && /^display\s*:\s*none/.test(declaration));
     expect(hidden.some(({ selector }) => selector.includes(".today-tray"))).toBe(true);
     expect(hidden.filter(({ selector }) => !/@media[^{]*min-width: 768px/.test(selector)).map((d) => d.selector)).toEqual([]);

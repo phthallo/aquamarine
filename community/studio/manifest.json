@@ -1,7 +1,7 @@
 {
   "id": "studio",
   "name": "Studio",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minAppVersion": "0.1.9",
   "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
   "capture": "A reference image, palette, commission, planned post or character the user mentions: add it with the studio_*_add tools, or change one with the matching update tool. A palette's colours are #rrggbb hex codes.",

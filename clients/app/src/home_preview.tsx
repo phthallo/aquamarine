@@ -3,6 +3,8 @@ import type { JSX } from "solid-js";
 import base from "./styles/application.css?inline";
 import app from "./styles/app.css?inline";
 import kit from "./styles/ui.css?inline";
+// Today's rows import this themselves, which reaches the page, not a shadow root.
+import related from "./styles/related.css?inline";
 import { SAMPLE_DAY, TodayPreview } from "./ui/today_preview";
 import { mountScreen } from "./home_replicas/screens";
 
@@ -23,8 +25,8 @@ function appCss() {
   // (--radius-lg: var(--radius-lg)). In the app the base stylesheet's value
   // wins; on the host that line is a cycle, so these take the page's value.
   const cycles = [...new Set([...kit.matchAll(/--([\w-]+):\s*var\(--\1\)/g)].map((m) => `--${m[1]}: inherit;`))].join(" ");
-  const host = ":host { display: block; height: 100%; font-family: var(--app-font, var(--font)); font-size: 15px; line-height: 1.5; color: var(--ink); text-align: left; font-feature-settings: \"kern\" 1, \"liga\" 1, \"tnum\" 1; " + cycles + " }";
-  css = [base, app.replace(/:root\b/g, ":host"), kit.replace(/:root\b/g, ":host"), host].join("\n");
+  const host = ":host { display: block; height: 100%; font-family: var(--app-font, var(--font)); font-size: 15px; line-height: 1.5; color: var(--ink); text-align: left; font-feature-settings: \"kern\" 1, \"liga\" 1; " + cycles + " }";
+  css = [base, app.replace(/:root\b/g, ":host"), kit.replace(/:root\b/g, ":host"), related, host].join("\n");
   // Browsers ignore @property in a shadow root, and Tailwind's utilities
   // read their defaults (such as --tw-border-style) from it. Registering
   // only declares those --tw-* properties for the page.

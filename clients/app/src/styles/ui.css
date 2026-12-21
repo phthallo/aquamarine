@@ -37,8 +37,8 @@
   --muted-foreground: var(--ink-2);
   --accent-ui: var(--state-hover);
   --accent-ui-foreground: var(--ink);
-  --selected: var(--accent-soft);
-  --selected-foreground: var(--ink);
+  --selected: var(--key-pressed);
+  --selected-foreground: var(--key-pressed-ink);
   --destructive: var(--danger);
   --destructive-foreground: var(--danger-ink);
   --success: var(--ok-bg);
@@ -51,6 +51,9 @@
   --input: var(--line-strong);
   --ring: var(--focus);
 }
+/* Dark menus and popovers lift one step off the module. */
+[data-theme="dark"] { --popover: var(--surface); }
+@media (prefers-color-scheme: dark) { [data-theme="system"] { --popover: var(--surface); } }
 
 @theme {
   --color-background: var(--background);
@@ -67,7 +70,8 @@
   --color-muted-foreground: var(--muted-foreground);
   /* The design system's --accent is the brand colour; solid-ui's "accent" is
      the neutral hover wash, the same as the stylesheets' --state-hover.
-     "selected" is the accent tint for selected and pressed states only. */
+     "selected" is the pressed key's darker cap, for selected and pressed
+     states only. */
   --color-accent: var(--accent-ui);
   --color-accent-foreground: var(--accent-ui-foreground);
   --color-selected: var(--selected);

@@ -5,6 +5,7 @@ import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Segmented } from "~/ui/segmented";
 import { IconButton } from "~/ui/icon-button";
+import { ThemeSwatch } from "~/ui/theme-swatch";
 import { attempt, notice } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
@@ -21,6 +22,9 @@ const GROUPS = [
   { label: "Styles", families: families.filter((f) => f.presets.some(isStyle)) }
 ];
 
+// Each tile is drawn in its preset's own colours. A preset with one scheme
+// (Paper and Mono are light only) stays in that scheme under any theme, since
+// that is what picking it gives; Default and the families follow the scheme in use.
 export function PresetButton(props: { preset: Preset; label: string; pressed: boolean; onClick: () => void }) {
   const t = () => swatchColors(props.preset);
   return (
@@ -28,9 +32,9 @@ export function PresetButton(props: { preset: Preset; label: string; pressed: bo
       type="button"
       class="preset"
       aria-pressed={props.pressed}
-      style={{ "--p-bg": t().bg, "--p-surface": t().surface, "--p-line": t().line, "--p-ink": t().ink, "--p-accent": t().accent }}
+      style={{ "--p-bg": t().bg, "--p-line": t().line, "--p-ink": t().ink }}
       onClick={() => props.onClick()}
-    ><span class="swatches" aria-hidden="true"><i /><i /><i /></span>{props.label}</button>
+    ><ThemeSwatch class="swatches" colors={t()} />{props.label}</button>
   );
 }
 
@@ -169,7 +173,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
   return (
     <>
       <Show when={props.part === "presets"}>
-        <Row label="Preset" hint="Styles also change borders and shadows. Font, density, panels and custom CSS are kept." block>
+        <Row label="Preset" hint="Styles also change the font or the frame colour. Font, density, panels and custom CSS are kept." block>
           <For each={GROUPS}>{(g) => (
             <div class="preset-group">
               <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>

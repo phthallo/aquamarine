@@ -1,0 +1,82 @@
+/* A settings row for the separator rule, with its editor opening under it. */
+.settings .row.tag-row { display: block; min-height: 0; padding: 0; }
+.tag-open { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tag-open:hover .tag-name { text-decoration: underline; }
+.tag-open .tag-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tag-row .tag-open .hint { font-size: var(--text-sm); color: var(--ink-3); line-height: inherit; }
+.tag-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.tag-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 12px 20px; }
+.tag-edit input[type="text"] { width: auto; flex: 1 1 160px; }
+.token-group { margin-top: 8px; }
+.token-group > summary { padding: 6px 0; cursor: pointer; font-size: var(--text-sm); color: var(--ink-3); }
+.history-day { margin: 14px 0 2px; font-size: var(--text-xs); font-weight: 500; color: var(--ink-3); }
+/* Lines between two conversations of a day, with an open thread counting as part of its row. */
+.history-row { display: flex; align-items: center; gap: 8px; }
+:is(.history-row, .ai-history .ai-history-thread) + .history-row { border-top: 1px solid var(--line); }
+.history-open { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.history-open:hover .history-prompt { text-decoration: underline; }
+.history-open .history-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-open .hint { font-size: var(--text-sm); color: var(--ink-3); }
+.ai-actions { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.ai-actions li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); }
+.ai-actions li .summary { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.ai-actions li[data-status="rejected"] .summary, .ai-actions li[data-status="undone"] .summary { color: var(--ink-3); text-decoration: line-through; }
+.ai-args { flex-basis: 100%; font-size: var(--text-sm); }
+.ai-args summary { cursor: pointer; color: var(--ink-3); }
+.ai-args dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; }
+.ai-args dt { color: var(--ink-3); }
+.ai-args dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
+.ai-form select, .ai-form input { max-width: 100%; }
+.ai-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px 12px; }
+.ai-fields .field { margin: 0; min-width: 0; }
+.ai-fields .field > :is(input, select) { width: 100%; }
+.ai-fields .field.wide { grid-column: 1 / -1; }
+.ai-form .form-actions { margin-top: 0; }
+.ai-form > .field { margin: 0; }
+.ai-form > .checks { justify-content: flex-start; }
+.ai-form .field > label.label { font-size: var(--text-sm); }
+.ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
+.ai-run-limits { margin: -4px 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
+.ai-run-limits .link { font-size: inherit; }
+.workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
+.workflows .row .row.key-status { justify-content: space-between; }
+.workflows :is(label.check, .hint).sub { padding-left: 22px; }
+/* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */
+.wf-blocks, .wf-section { display: flex; flex-direction: column; gap: 6px; }
+.wf-blocks { gap: 14px; align-self: stretch; }
+.wf-section > .label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.wf-list { display: flex; flex-direction: column; }
+.wf-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 44px 12px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+.wf-card > .wf-remove { position: absolute; top: 4px; right: 4px; }
+/* A group holds tinted cards, so it is drawn by a line rather than a tint. */
+.wf-group { border-color: var(--line); background: none; padding-right: 12px; }
+.wf-group-head { min-height: 28px; display: flex; align-items: center; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.wf-group .wf-adds { margin-left: -6px; }
+.wf-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px 10px; }
+/* A condition's value (a long tag or folder name) takes half the card, not a third. */
+.wf-fields.wf-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.wf-fields .field { margin: 0; min-width: 0; }
+.wf-card :is(input, select):disabled { color: var(--ink-3); cursor: not-allowed; }
+.wf-fields .field > :is(input, select) { width: 100%; }
+.wf-fields .field input[type="number"] { width: 80px; }
+/* A start's "Start" select is as wide as its longest option, so no kind is cut off. */
+.wf-fields.wf-start { display: flex; flex-wrap: wrap; }
+.wf-start > .field { flex: 1 1 150px; }
+.wf-start > .field:first-child { flex: 0 1 auto; max-width: 100%; }
+.wf-start > .field:first-child > select { width: auto; max-width: 100%; }
+/* "Conditions that must hold" is wider than one column on a phone. */
+.wf-match .field { grid-column: 1 / -1; justify-self: start; min-width: 150px; }
+.wf-unit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.wf-card .checks { justify-content: flex-start; }
+.wf-card .hint { overflow-wrap: anywhere; }
+.wf-join { align-self: flex-start; margin-left: 12px; padding: 2px 0 2px 14px; border-left: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); }
+.wf-adds, .wf-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+.wf-adds { margin-left: -10px; }
+.wf-empty .quiet, .wf-adds .quiet { font-size: var(--text-sm); color: var(--ink-3); }
+.wf-adds .quiet { margin-left: 6px; }
+/* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
+:is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
+.workflows .row:has(> .row) > div:first-child { min-width: 0; }
+.workflows .row:has(> .row) > .row { flex-shrink: 0; }
+.ai-tools { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: var(--text-sm); }
+

@@ -129,7 +129,9 @@ describe("settings rows", () => {
       .flatMap((file) => declarations(readFileSync(file, "utf8")))
       .filter(({ declaration }) => /^text-decoration\s*:\s*underline\b/.test(declaration))
       .flatMap(({ selector }) => selectors(selector))
-      .filter((s) => !/:hover|:focus/.test(s));
+      // A pseudo-element selector such as ::highlight() never matches an
+      // element, and jsdom's matches() throws on it.
+      .filter((s) => !/:hover|:focus|::/.test(s));
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();

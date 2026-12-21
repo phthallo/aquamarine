@@ -43,7 +43,7 @@ const SwitchControl = <T extends ValidComponent = "input">(
       />
       <SwitchPrimitive.Control
         class={cn(
-          "group inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-input transition-[color,background-color,box-shadow] data-[size=sm]:h-5 data-[size=sm]:w-9 data-[disabled]:cursor-not-allowed data-[checked]:bg-primary data-[disabled]:opacity-50",
+          "group inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-md border-2 border-transparent bg-input transition-[color,background-color,box-shadow] data-[size=sm]:h-5 data-[size=sm]:w-9 data-[disabled]:cursor-default data-[checked]:bg-primary data-[disabled]:bg-(--key) data-[disabled]:data-[checked]:bg-(--key-pressed)",
           local.class
         )}
         data-size={local.size ?? "md"}
@@ -64,7 +64,7 @@ const SwitchThumb = <T extends ValidComponent = "div">(
   return (
     <SwitchPrimitive.Thumb
       class={cn(
-        "pointer-events-none block size-5 translate-x-0 rounded-full bg-background shadow-sm ring-0 transition-transform data-[checked]:translate-x-5 group-data-[size=sm]:size-4 group-data-[size=sm]:data-[checked]:translate-x-4",
+        "pointer-events-none block size-5 translate-x-0 rounded-sm bg-background ring-0 transition-transform group-data-[disabled]:bg-(--ink-3) data-[checked]:translate-x-5 group-data-[size=sm]:size-4 group-data-[size=sm]:data-[checked]:translate-x-4",
         local.class
       )}
       {...others}

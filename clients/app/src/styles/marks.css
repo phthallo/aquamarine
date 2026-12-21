@@ -24,7 +24,7 @@
 ::highlight(mark-added-workflow) { text-decoration: underline dotted var(--mark-workflow) 1.5px; text-underline-offset: 3px; }
 ::highlight(mark-added-mcp) { text-decoration: underline dotted var(--mark-mcp) 1.5px; text-underline-offset: 3px; }
 
-.mark-pop { position: fixed; left: 0; top: 0; z-index: var(--z-popover); box-sizing: border-box; width: 248px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); font-size: var(--text-sm); color: var(--ink); }
+.mark-pop { position: fixed; left: 0; top: 0; z-index: var(--z-popover); box-sizing: border-box; width: 248px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow); font-size: var(--text-sm); color: var(--ink); }
 .mark-pop-head { display: flex; align-items: center; gap: 6px; }
 .mark-pop-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark-pop-time { flex: none; font-size: var(--text-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }

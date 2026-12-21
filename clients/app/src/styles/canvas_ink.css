@@ -32,10 +32,10 @@
   gap: 4px;
   max-width: calc(100% - 2 * var(--space));
   padding: 2px 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  box-shadow: var(--shadow);
 }
 @media (pointer: coarse) {
   .canvas-ink-tools { padding: 2px 6px; gap: 6px; }

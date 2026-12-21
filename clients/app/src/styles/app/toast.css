@@ -1,0 +1,47 @@
+/* The status toast from notify.ts. Keyed on its id: page tree rows also carry `.note`. */
+#note {
+  position: fixed;
+  /* The text wraps and its buttons stay together at the end of the line. */
+  display: flex;
+  align-items: center;
+  left: 50%;
+  /* --note-lift (notify.ts) clears a bar or dialog along the bottom. */
+  bottom: calc(24px + var(--note-lift, 0px));
+  transform: translateX(-50%);
+  background: var(--tip-bg);
+  color: var(--tip-ink);
+  /* The action buttons sit on the tip colour, so their ring is its ink. */
+  --focus: var(--tip-ink);
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow);
+  /* Popovers share this layer and draw over the note: notify.ts puts it first in the body. */
+  z-index: var(--z-popover);
+  max-width: 80vw;
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), display 150ms allow-discrete;
+  @starting-style { opacity: 0; transform: translate(-50%, 8px); }
+}
+#note.error { background: var(--danger); color: var(--danger-ink); }
+#note.warning { background: var(--warn-bg); color: var(--warn); border: 1px solid currentColor; }
+#note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
+/* Phones: a strip along the top edge that pushes the app, the first-run
+   steps and full-screen sheets down by its height (--note-h, from
+   notify.ts), so it never covers an input, the bottom bar, a step's
+   actions, the keyboard or the toolbar docked above it. A centred dialog
+   gives up that height at the top. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  #note { top: 0; bottom: auto; left: 0; right: 0; width: auto; max-width: none; transform: none; padding: calc(8px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); border-radius: 0; box-shadow: none; @starting-style { opacity: 0; transform: none; } }
+  #note[hidden] { transform: none; }
+  #app { box-sizing: border-box; padding-top: var(--note-h, 0px); }
+  :root [data-dialog]:not([data-fullscreen]) { max-height: min(85dvh, calc(100dvh - 2 * var(--note-h, 0px))); }
+  :root [data-fullscreen] { top: var(--note-h, 0px); height: calc(100dvh - var(--note-h, 0px)); max-height: calc(100dvh - var(--note-h, 0px)); }
+}
+
+.form-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.form-actions .end { margin-left: auto; }
+.form-actions .danger { color: var(--danger); }
+.muted { color: var(--ink-3); }
+.kbd { font-family: var(--font-mono); font-size: var(--text-2xs); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 5px; color: var(--ink-3); }
+

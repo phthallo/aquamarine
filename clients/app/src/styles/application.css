@@ -12,16 +12,41 @@
   --dusk-3: #ebae7e;
   --dusk-4: #e66c27;
   --dusk-gradient: linear-gradient(180deg, var(--dusk-0) 0%, var(--dusk-1) 45%, var(--dusk-2) 68%, var(--dusk-3) 84%, var(--dusk-4) 100%);
-  --bg: #faf7f2;
-  --surface: #f3efe8;
-  --surface-2: #ebe6de;
-  --line: #ddd5c9;
-  /* Input and checkbox edges: at least 3:1 on every surface. */
-  --line-strong: #737d8f;
-  --ink: #0a1633;
-  --ink-2: #45536b;
-  --ink-3: #5a6578;
+  /* Keys: a case (the header, the icon column, the footer and the phone
+     bars) holds rounded modules. theme.ts keysTokens() derives every value
+     below from a preset's nine colours; these are the Default's. */
+  --bg: #f7f7f5;
+  --surface: #eeeeeb;
+  --surface-2: #e2e2de;
+  --line: #d9d9d5;
+  /* Input and checkbox edges, and the edge of a selected control: at least
+     3:1 on the module, a tint and a pressed key. */
+  --line-strong: #75787e;
+  --ink: #1c1d20;
+  --ink-2: #4a4d53;
+  --ink-3: #5d6067;
+  --case: #33353a;
+  --case-ink: #f1f1ee;
+  --case-ink-3: #bec1c6;
+  --case-line: #7d8087;
+  --case-fill: #4a4d53;
+  --case-key: #515357;
+  --case-ledge: #1a1b1d;
+  --case-accent: #c96225;
+  --case-danger: #d38a8d;
+  --case-warn: #b59964;
+  /* A key is a cap with a ledge one tone darker along its bottom. */
+  --key: #e6e6e2;
+  --ledge: #cbccc7;
+  --ledge-w: 2px;
+  --key-pressed: #e2e2de;
+  --key-pressed-ink: #1c1d20;
+  --now-bg: #ffffff;
+  --field: #ffffff;
+  --tip-bg: #33353a;
+  --tip-ink: #f1f1ee;
   --danger: #b4232c;
+  --danger-ledge: #68141a;
   --danger-ink: #ffffff;
   --danger-bg: #fbe6e4;
   --ok: #1b6e45;
@@ -54,19 +79,27 @@
      4.5:1 with white or navy text, so fills use a deeper orange. */
   --accent: #c4520f;
   --accent-ink: #ffffff;
+  --accent-ledge: #93390a;
   /* Orange text: the current item, small labels. */
-  --accent-text: #a8470f;
+  --accent-text: #a3450e;
   /* Selection and hover washes are navy, so orange stays for the one
      thing on screen that needs attention. */
   --accent-soft: #dfe5ef;
   --select-tint: #4a78d0;
   --link: var(--accent-text);
   --focus: #1e3d6e;
+  /* Case regions set --focus and --state-hover to their own; floating
+     surfaces opened from them take these back (app/shell.css). */
+  --focus-module: #1e3d6e;
   accent-color: var(--accent);
-  --radius: 6px;
-  --radius-sm: calc(var(--radius) - 2px);
-  --radius-lg: 10px;
-  --radius-xl: calc(var(--radius-lg) + 4px);
+  /* Radius scale: chips 6, fields and tabs 8, keys 10, cards and menus 14,
+     modules 18, dialogs 22. A preset's radius moves the first four. */
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-key: 10px;
+  --radius-lg: 14px;
+  --radius-module: 18px;
+  --radius-xl: 22px;
   /* Type scale. src/ui uses the same names through Tailwind's text-* utilities. */
   --text-2xs: 11px;
   --text-xs: 12px;
@@ -77,8 +110,8 @@
   --text-xl: 18px;
   --text-2xl: 20px;
   --text-3xl: 22px;
-  --text-page-title: 26px;
-  --text-display: 32px;
+  --text-page-title: 22px;
+  --text-display: 34px;
   --text-display-lg: 48px;
   /* Stacking. --z-raised orders siblings inside one component; the rest
      order whole layers of the window. */
@@ -100,15 +133,18 @@
   --row: 40px;
   /* The tab strip, every pane header and the sidebar's header row, so the
      lines under them meet. */
-  --bar: 36px;
-  /* The desktop's header row: the path, search and sync. */
+  --bar: 40px;
+  /* The desktop's header row: the path and search, on the case. */
   --head: 44px;
-  /* The only sizes a style preset may change (theme_styles.ts); a preset
-     sets none of the layout properties themselves. */
+  /* The desktop's status footer, on the case. */
+  --foot: 30px;
+  /* The case between modules. */
+  --gutter: 8px;
   --check-size: 20px;
-  --segment-gap: 0px;
+  /* Segments are separate keys with no track behind them. */
+  --segment-gap: 4px;
   --segment-pad: 0px;
-  --segment-item-pad: 4px 10px;
+  --segment-item-pad: 0 12px;
   --heading-rule-gap: 0px;
   /* One row of a list in a pane widget, with --text-sm text. */
   --row-widget: 32px;
@@ -118,25 +154,27 @@
   --btn-h: 36px;
   --btn-h-sm: 30px;
   --btn-h-lg: 40px;
-  --btn-pad: 14px;
-  --btn-pad-sm: 10px;
+  --btn-pad: 16px;
+  --btn-pad-sm: 12px;
   --btn-text: 14px;
   --btn-text-sm: 13px;
   --btn-weight: 500;
   --sidebar: 220px;
-  --shadow: 0 1px 2px rgba(10, 22, 51, 0.08), 0 4px 16px rgba(10, 22, 51, 0.07);
+  /* Only floating surfaces (menus, popovers, dialogs, the toast) cast one. */
+  --shadow: 0 1px 2px rgb(20 21 24 / 0.08), 0 16px 40px rgb(20 21 24 / 0.18);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   /* Hover is ink laid over whatever the element stands on, so it reads the
      same on the page, the sidebar and cards. Elements with an opaque fill
      mix the ink into it instead (see .btn:hover). */
   --state-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --state-hover-module: color-mix(in srgb, var(--ink) 6%, transparent);
   /* The keyboard-highlighted option in pickers, the palette and menus. */
   --option-active: var(--state-hover);
   --scroll-thumb: color-mix(in srgb, var(--ink-3) 35%, transparent);
   --scroll-thumb-hover: color-mix(in srgb, var(--ink-3) 60%, transparent);
   /* Behind dialogs and the drawer; the dark themes set a darker one. */
-  --scrim: rgb(10 22 51 / 0.4);
+  --scrim: rgb(10 12 16 / 0.4);
   /* Height of the on-screen keyboard, set by ui/keyboard-inset.ts. */
   --kb-inset: 0px;
   color-scheme: light;
@@ -157,16 +195,39 @@
   --t-state: 70ms;
 }
 
+/* The dark Default, written twice: here and for the system theme below. */
 [data-theme="dark"] {
-  --bg: #15181f;
-  --surface: #1b1f27;
-  --surface-2: #232833;
-  --line: #323846;
-  --line-strong: #6e778a;
-  --ink: #f4ede4;
-  --ink-2: #b8bdc7;
-  --ink-3: #9ba1ad;
+  --bg: #1c1e21;
+  --surface: #24262a;
+  --surface-2: #2e3035;
+  --line: #34373c;
+  --line-strong: #8b8f97;
+  --ink: #ececea;
+  --ink-2: #c1c3c8;
+  --ink-3: #a6a9b0;
+  /* The darkest layer, 1.15:1 under the module. */
+  --case: #0e0e10;
+  --case-ink: #ececea;
+  --case-ink-3: #a3a6ad;
+  --case-line: #6b6e75;
+  --case-fill: #2f3237;
+  --case-key: #323233;
+  --case-ledge: #070708;
+  --case-accent: #c4520f;
+  --case-danger: #f08a90;
+  --case-warn: #e8b85a;
+  --key: #33363b;
+  --ledge: #25272b;
+  --key-pressed: #3a3d42;
+  --key-pressed-ink: #ececea;
+  --now-bg: #26292d;
+  --field: #24262a;
+  --tip-bg: #ececea;
+  --tip-ink: #1c1e21;
+  --accent-ledge: #6a2a06;
+  --accent-text: #ef9f6a;
   --danger: #f08a90;
+  --danger-ledge: #8b5054;
   /* 7.4:1 on --danger; white is 2.3:1. */
   --danger-ink: #15181f;
   --danger-bg: #382427;
@@ -174,7 +235,7 @@
   --ok-bg: #1b2f28;
   --warn: #e8b85a;
   --warn-bg: #322a1d;
-  --shadow: 0 1px 2px rgba(4, 6, 10, 0.45), 0 6px 20px rgba(4, 6, 10, 0.4);
+  --shadow: 0 2px 4px rgb(0 0 0 / 0.4), 0 20px 48px rgb(0 0 0 / 0.6);
   /* Neutral, so the default orange accent's selection wash is not blue. */
   --select-tint: #8a93a6;
   --scrim: rgb(0 0 0 / 0.6);
@@ -188,22 +249,43 @@
 
 @media (prefers-color-scheme: dark) {
   [data-theme="system"] {
-    --bg: #15181f;
-    --surface: #1b1f27;
-    --surface-2: #232833;
-    --line: #323846;
-    --line-strong: #6e778a;
-    --ink: #f4ede4;
-    --ink-2: #b8bdc7;
-    --ink-3: #9ba1ad;
+    --bg: #1c1e21;
+    --surface: #24262a;
+    --surface-2: #2e3035;
+    --line: #34373c;
+    --line-strong: #8b8f97;
+    --ink: #ececea;
+    --ink-2: #c1c3c8;
+    --ink-3: #a6a9b0;
+    --case: #0e0e10;
+    --case-ink: #ececea;
+    --case-ink-3: #a3a6ad;
+    --case-line: #6b6e75;
+    --case-fill: #2f3237;
+    --case-key: #323233;
+    --case-ledge: #070708;
+    --case-accent: #c4520f;
+    --case-danger: #f08a90;
+    --case-warn: #e8b85a;
+    --key: #33363b;
+    --ledge: #25272b;
+    --key-pressed: #3a3d42;
+    --key-pressed-ink: #ececea;
+    --now-bg: #26292d;
+    --field: #24262a;
+    --tip-bg: #ececea;
+    --tip-ink: #1c1e21;
+    --accent-ledge: #6a2a06;
+    --accent-text: #ef9f6a;
     --danger: #f08a90;
+    --danger-ledge: #8b5054;
     --danger-ink: #15181f;
     --danger-bg: #382427;
     --ok: #7ccf9c;
     --ok-bg: #1b2f28;
     --warn: #e8b85a;
     --warn-bg: #322a1d;
-    --shadow: 0 1px 2px rgba(4, 6, 10, 0.45), 0 6px 20px rgba(4, 6, 10, 0.4);
+    --shadow: 0 2px 4px rgb(0 0 0 / 0.4), 0 20px 48px rgb(0 0 0 / 0.6);
     --select-tint: #8a93a6;
     --scrim: rgb(0 0 0 / 0.6);
     --hue-event: var(--hue-blue-dark);
@@ -217,29 +299,32 @@
 
 /* The other accents are dark enough for white button text, and tint
    selection with their own hue. Accent text on light backgrounds is the
-   accent darkened toward --ink until it keeps 4.5:1 on --surface-2. On dark
-   backgrounds links use a lighter mix to keep 4.5:1. Theme tokens that set
-   their own accent also set --link to it (theme.ts).
+   accent darkened toward --ink until it keeps 4.5:1 on --surface-2 and the
+   Now card. On dark backgrounds links use a lighter mix to keep 4.5:1.
+   Theme tokens that set their own accent also set --link to it (theme.ts).
+   The ledge is the hue with 42% black.
    The logo tile is the brand gradient for orange and the plain accent
    otherwise, so presets and the other accents tint it.
    Accent fills keep the light hue in dark themes, so white text stays on
    them; gray is darker than the gray swatch for the same reason. */
-[data-accent="blue"] { --accent: var(--hue-blue); --accent-soft: #e6ecfb; --accent-text: var(--accent); }
-[data-accent="teal"] { --accent: var(--hue-teal); --accent-soft: #dff2f2; --accent-text: #0e6f76; }
-[data-accent="green"] { --accent: var(--hue-green); --accent-soft: #e2f1e6; --accent-text: #297544; }
-[data-accent="amber"] { --accent: var(--hue-amber); --accent-soft: #f9ecd7; --accent-text: #94580b; }
-[data-accent="rose"] { --accent: var(--hue-rose); --accent-soft: #fae4ea; --accent-text: #b63858; }
-[data-accent="violet"] { --accent: var(--hue-violet); --accent-soft: #ebe5fa; --accent-text: var(--accent); }
-[data-accent="gray"] { --accent: #4e4e49; --accent-soft: #e7e7e4; --accent-text: var(--accent); }
+[data-accent="blue"] { --accent: var(--hue-blue); --accent-soft: #e6ecfb; --accent-text: #2e5cc9; --accent-ledge: #1b3779; }
+[data-accent="teal"] { --accent: var(--hue-teal); --accent-soft: #dff2f2; --accent-text: #0e6f76; --accent-ledge: #094a4b; }
+[data-accent="green"] { --accent: var(--hue-green); --accent-soft: #e2f1e6; --accent-text: #2a7141; --accent-ledge: #194728; }
+[data-accent="amber"] { --accent: var(--hue-amber); --accent-soft: #f9ecd7; --accent-text: #90560b; --accent-ledge: #5f3704; }
+[data-accent="rose"] { --accent: var(--hue-rose); --accent-soft: #fae4ea; --accent-text: #b23855; --accent-ledge: #6f2234; }
+[data-accent="violet"] { --accent: var(--hue-violet); --accent-soft: #ebe5fa; --accent-text: var(--accent); --accent-ledge: #392775; }
+[data-accent="gray"] { --accent: #4e4e49; --accent-soft: #e7e7e4; --accent-text: var(--accent); --accent-ledge: #2d2d2a; }
 /* One attribute each, so the dark --link mix below still wins. */
 [data-accent="blue"], [data-accent="teal"], [data-accent="green"], [data-accent="amber"],
 [data-accent="rose"], [data-accent="violet"], [data-accent="gray"] {
   --accent-ink: #ffffff; --select-tint: var(--accent); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);
 }
 
-[data-theme="dark"] { --accent-soft: color-mix(in srgb, var(--select-tint) 22%, var(--bg)); --accent-text: color-mix(in srgb, var(--accent) 50%, #fff); --link: var(--accent-text); --focus: var(--link); }
+[data-theme="dark"] { --accent-soft: color-mix(in srgb, var(--select-tint) 22%, var(--bg)); --link: var(--accent-text); --focus: var(--link); --focus-module: var(--link); }
+[data-theme="dark"]:not([data-accent="orange"]) { --accent-text: color-mix(in srgb, var(--accent) 50%, #fff); }
 @media (prefers-color-scheme: dark) {
-  [data-theme="system"] { --accent-soft: color-mix(in srgb, var(--select-tint) 22%, var(--bg)); --accent-text: color-mix(in srgb, var(--accent) 50%, #fff); --link: var(--accent-text); --focus: var(--link); }
+  [data-theme="system"] { --accent-soft: color-mix(in srgb, var(--select-tint) 22%, var(--bg)); --link: var(--accent-text); --focus: var(--link); --focus-module: var(--link); }
+  [data-theme="system"]:not([data-accent="orange"]) { --accent-text: color-mix(in srgb, var(--accent) 50%, #fff); }
 }
 
 /* The app icon (logo_tag, ui/logo.tsx, logo.ts). The tile is the element's
@@ -270,9 +355,10 @@
    that would otherwise fall back to transparent, and the tokens' mixes, which
    the server's pages read from this file without the app's build step. */
 @supports not (color: color-mix(in srgb, red, red)) {
-  :root { --state-hover: transparent; --scroll-thumb: var(--line-strong); --scroll-thumb-hover: var(--ink-3); }
-  [data-theme="dark"] { --accent-soft: var(--bg); --accent-text: #fff; }
-  @media (prefers-color-scheme: dark) { [data-theme="system"] { --accent-soft: var(--bg); --accent-text: #fff; } }
+  :root { --state-hover: transparent; --state-hover-module: transparent; --scroll-thumb: var(--line-strong); --scroll-thumb-hover: var(--ink-3); }
+  [data-theme="dark"] { --accent-soft: var(--bg); }
+  [data-theme="dark"]:not([data-accent="orange"]) { --accent-text: #fff; }
+  @media (prefers-color-scheme: dark) { [data-theme="system"] { --accent-soft: var(--bg); } [data-theme="system"]:not([data-accent="orange"]) { --accent-text: #fff; } }
   .c-gray { --c-ink: #5b5b57; } .c-blue { --c-ink: #2851b1; } .c-teal { --c-ink: #0d6c6f; } .c-green { --c-ink: #25683b; }
   .c-amber { --c-ink: #8b5106; } .c-rose { --c-ink: #a2314d; } .c-violet { --c-ink: #5339ab; }
 }
@@ -314,8 +400,10 @@ body {
   font-size: var(--text-md);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "kern" 1, "liga" 1, "tnum" 1;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
+/* Figures line up only where they form columns. */
+:is(time, .count, .when, .num, td.num) { font-variant-numeric: tabular-nums; }
 h1, h2, h3, h4 { margin: 0; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
 h1 { font-size: var(--text-3xl); font-weight: 600; }
 h2 { font-size: var(--text-lg); font-weight: 600; }
@@ -333,7 +421,8 @@ input, select, textarea { font: inherit; }
   /* The date's shown text sits over its hidden input, beside the tag and category fields. */
   .doc .props-editor .date-shown > span { font-size: 16px; }
 }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
+/* The outline follows the element's own corners, so a circle stays a circle. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* A menu holds focus while none of its items is highlighted; the highlighted item shows where focus is. */
 [role=menu]:focus-visible { outline: none; }
 ::placeholder { color: var(--ink-3); }
@@ -346,7 +435,6 @@ kbd {
   font-size: var(--text-xs);
   padding: 1px 5px;
   border: 1px solid var(--line-strong);
-  border-bottom-width: 2px;
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
@@ -396,30 +484,46 @@ details[open] > summary::before { content: "▾ "; }
   padding: 0 var(--btn-pad);
   font-size: var(--btn-text);
   font-weight: var(--btn-weight);
-  border-radius: var(--radius);
-  border: 1px solid var(--line-strong);
-  background: var(--bg);
+  border-radius: var(--radius-key);
+  /* Transparent, so forced colours still draw an edge. */
+  border: 1px solid transparent;
+  background: var(--key);
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
   text-decoration: none;
   line-height: 1;
-  transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out), transform var(--t-state) var(--ease-out);
+  transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out), box-shadow var(--t-state) var(--ease-out);
 }
-.btn:active, .btn-primary:active, .btn-danger:active, .btn-quiet:active, .icon-btn:active { transform: scale(0.97); }
-@media (hover: hover) and (pointer: fine) { .btn:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); text-decoration: none; } }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-@media (hover: hover) and (pointer: fine) { .btn-primary:hover { filter: brightness(1.08); text-decoration: none; } }
-.btn-danger { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
-@media (hover: hover) and (pointer: fine) { .btn-danger:hover { filter: brightness(1.08); text-decoration: none; } }
+/* A key is a cap on a ledge one tone darker; the label sits above the
+   ledge. .ui-key is the kit's Button (ui/button.tsx); its colours come from
+   Tailwind utilities, which these unlayered rules override for the states. */
+:is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm]) { padding-bottom: var(--ledge-w); box-shadow: inset 0 calc(-1 * var(--ledge-w)) 0 var(--key-ledge, var(--ledge)); }
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-danger { background: var(--danger); color: var(--danger-ink); }
+:is(.btn-primary, .ui-key-accent) { --key-ledge: var(--accent-ledge); }
+:is(.btn-danger, .ui-key-danger) { --key-ledge: var(--danger-ledge); }
+@media (hover: hover) and (pointer: fine) {
+  .btn:not(.btn-quiet, .btn-primary, .btn-danger, :disabled, [aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--key)); text-decoration: none; }
+  :is(.btn-primary, .btn-danger):not(:disabled):hover { filter: brightness(1.08); text-decoration: none; }
+}
+/* Pressed: the key sinks. The ledge goes and the label drops 1px. */
+:is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm], :disabled):active { box-shadow: none; translate: 0 1px; }
+:is(.btn:not(.btn-quiet, .btn-primary, .btn-danger), .ui-key:not(.ui-key-accent, .ui-key-danger)):not(:disabled):active { background: var(--key-pressed); color: var(--key-pressed-ink); }
+:is(.btn-primary, .ui-key-accent):not(:disabled):active { background: color-mix(in srgb, var(--accent-ledge) 30%, var(--accent)); }
+/* Latched: the darker cap with a 3:1 edge, so it differs from its neighbours. */
+:is(.btn, .btn-quiet, .ui-key)[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root[data-motion="off"] :is(.btn, .btn-primary, .btn-danger, .ui-key):active { translate: none; }
 /* A dialog asks before this runs, and the dialog's button is the filled one. */
-.btn-danger[data-confirm] { background: transparent; border-color: transparent; color: var(--danger); }
+.btn-danger[data-confirm] { background: transparent; color: var(--danger); box-shadow: none; }
 @media (hover: hover) and (pointer: fine) { .btn-danger[data-confirm]:hover { filter: none; background: var(--state-hover); } }
-.btn-quiet { border-color: transparent; background: transparent; color: var(--ink); }
+.btn-quiet { background: transparent; color: var(--ink-2); box-shadow: none; }
 @media (hover: hover) and (pointer: fine) { .btn-quiet:hover { background: var(--state-hover); color: var(--ink); text-decoration: none; } }
-.btn.small, .btn-primary.small, .btn-danger.small, .btn-quiet.small { min-height: var(--btn-h-sm); padding: 0 var(--btn-pad-sm); font-size: var(--btn-text-sm); }
-.btn.big, .btn-primary.big, .btn-danger.big, .btn-quiet.big { min-height: 52px; padding: 0 22px; font-size: var(--text-lg); }
-.btn[disabled], .btn-primary[disabled] { opacity: 0.5; cursor: default; }
+.btn.small, .btn-primary.small, .btn-danger.small, .btn-quiet.small { min-height: var(--btn-h-sm); padding-inline: var(--btn-pad-sm); font-size: var(--btn-text-sm); }
+.btn.big, .btn-primary.big, .btn-danger.big, .btn-quiet.big { min-height: 52px; padding-inline: 22px; font-size: var(--text-lg); }
+/* Disabled: the cap stays, the ledge goes, the label dims. An accent key turns grey. */
+:is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm]):disabled { background: var(--key); color: var(--ink-3); box-shadow: none; padding-bottom: 0; cursor: default; filter: none; }
+.btn-quiet:disabled { color: var(--ink-3); cursor: default; }
 /* Text actions: Button variant="link" in src/ui and the extension kit.
    Community extensions write .ext-link and .ext-link.danger. */
 :is(.link, .ext-link) { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; text-underline-offset: 2px; }
@@ -428,7 +532,9 @@ details[open] > summary::before { content: "▾ "; }
 @media (hover: hover) and (pointer: fine) { .link[data-tone="quiet"]:hover { color: var(--ink); } }
 :is(.link[data-tone="danger"], .ext-link.danger) { color: var(--danger); }
 .link[data-tone="warn"] { color: var(--warn); }
-.icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color var(--t-state) var(--ease-out), transform var(--t-state) var(--ease-out); }
+.icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: 50%; display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color var(--t-state) var(--ease-out); }
+.icon-btn:not(:disabled):active { background: var(--key-pressed); }
+.icon-btn[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 @media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--state-hover); color: var(--ink); } }
 .icon-btn:disabled { opacity: 0.5; cursor: default; }
 .icon-btn:disabled:hover { background: none; color: var(--ink-2); }
@@ -456,11 +562,16 @@ details[open] > summary::before { content: "▾ "; }
   .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
     border: 1px solid var(--line-strong);
     border-radius: var(--radius);
-    background: var(--bg);
+    background: var(--field);
   }
   input:user-invalid { border-color: var(--danger); }
 }
+/* Focus touches only the border (and a ring the border's colour), so a
+   borderless field shows nothing. */
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); }
+@layer fields {
+  :is(.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea):focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+}
 textarea { min-height: 96px; padding-block: 6px; resize: vertical; line-height: 1.5; }
 /* One chevron for native selects, .tz-trigger and the extension toolkit's
    .ext-select-button. A native select keeps its keyboard and screen reader
@@ -481,7 +592,7 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 .choices { display: flex; gap: 6px; flex-wrap: wrap; }
 .choices label { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; min-height: 34px; }
 .choices input { position: absolute; opacity: 0; }
-.choices label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.choices label:has(input:checked) { border-color: var(--line-strong); background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; }
 .choices label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .swatches label { width: 34px; padding: 0; justify-content: center; }
 .swatches .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--c); }
@@ -499,7 +610,7 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 @media (hover: hover) and (pointer: fine) { .check-btn:hover { border-color: var(--accent); color: var(--accent-text); } }
 .check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-sm); background: var(--key); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 /* A name too long for the chip ends in an ellipsis. */
 .chip > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
@@ -514,9 +625,9 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 button.chip { border: 0; font-family: inherit; cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) {
   button.chip:hover { color: var(--ink); }
-  button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
+  button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--key)); }
 }
-.chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); }
+.chip[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip:has(> .chip-remove) { gap: 2px; padding-right: 4px; }
 .chip-remove { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); } }
@@ -555,8 +666,12 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   .vfilter input[type="search"] { grid-column: 1 / -1; max-width: none; }
   .vfilter input[type="date"] { width: 100%; }
 }
-.vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .vcard:hover { border-color: var(--line-strong); } }
+/* A card is a tint on the module; inside a tinted column it takes the
+   module's ground instead, so it never sits as a tint in a tint. */
+.vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); background: var(--surface); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }
+.vcol .vcard { background: var(--bg); }
+:root[data-eink="on"] .vcard { border-color: var(--line); }
+@media (hover: hover) and (pointer: fine) { .vcard:hover { background: var(--surface-2); } }
 .vcard[data-lift] { cursor: grab; }
 .vcard .check-btn { margin-top: 2px; }
 .vcard .vbody { min-width: 0; flex: 1; }
@@ -588,22 +703,33 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard.compact .check-btn { width: 14px; height: 14px; font-size: calc(var(--text-2xs) - 2px); margin-top: 3px; }
 .vcard.compact .vtitle { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .vlist .vgroup { margin-bottom: 20px; display: flex; flex-direction: column; gap: calc(var(--space) - 2px); }
-/* The list reads as rows: a line between tasks, the title with its details
-   on a quiet line under it. */
+/* The list reads as rows, the title with its details on a quiet line under
+   it: plain rows in a compact tile or a widget, ruled apart on a phone. */
 .view-list .vlist .vgroup { gap: 0; }
 /* Off-screen rows skip layout and paint; 52px is a two-line row's usual height. */
 .view-list .vlist .vcard { content-visibility: auto; contain-intrinsic-size: auto 52px; }
-.view-list .vlist .vcard { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 8px 2px; align-items: baseline; }
+.view-list .vlist .vcard { border: 0; border-radius: var(--radius); background: none; padding: 8px 2px; align-items: baseline; }
+:root[data-phone="on"] .view-list .vlist .vcard { border-bottom: 1px solid var(--line); border-radius: 0; }
 /* The dots between parts space them, so no flex gap is added. */
 .view-list .vlist .vcard .vmeta.meta-line { margin-top: 2px; gap: 2px 0; }
-@media (hover: hover) and (pointer: fine) { .view-list .vlist .vcard:hover { border-color: var(--line); background: var(--state-hover); } }
+@media (hover: hover) and (pointer: fine) { .view-list .vlist .vcard:hover { background: var(--state-hover); } }
+/* Lists in a medium or full pane: each day's rows are one tinted block,
+   2px of module between rows, the block's outer corners rounder than the
+   inner ones. Selected rows keep the selection tint (selection.css). */
+:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup { gap: 2px; }
+:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup > h2 { margin-bottom: 6px; }
+:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vcard { padding: 8px 12px; border-radius: 6px; }
+:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vcard:not([data-selected]) { background: var(--surface); }
+:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup > h2 + .vcard { border-top-left-radius: var(--radius-lg); border-top-right-radius: var(--radius-lg); }
+:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup > .vcard:not(:has(~ .vcard)) { border-bottom-left-radius: var(--radius-lg); border-bottom-right-radius: var(--radius-lg); }
+@media (hover: hover) and (pointer: fine) { :where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vcard:not([data-selected]):hover { background: var(--surface-2); } }
 .view-list .vlist .vmore { align-self: flex-start; margin: -12px 0 20px; }
 /* "Show N more" under a group's rows, in line with the titles. */
 .view-list .vlist .vgroup > .vmore { margin: 6px 0 0 calc(var(--check-size) + var(--space) + 4px); }
-.vlist .vgroup > h2, .vcol > h2 { font-size: var(--text-sm); color: var(--ink-2); font-weight: 500; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
-.vcol > h2 b { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 3px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.vlist .vgroup > h2, .vcol > h2 { font-size: var(--text-base); color: var(--ink); font-weight: 600; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.vcol > h2 b { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; font-variant-numeric: tabular-nums; }
 .vcol > h2 small { color: var(--ink-3); font-weight: 400; margin-left: 6px; }
-.view .count { color: var(--ink-3); font-weight: 400; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.view .count { color: var(--ink-3); font-weight: 400; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100cqh - 230px); overflow-x: auto; }
 .vboard.days { grid-template-columns: repeat(var(--cols, 7), minmax(118px, 1fr)); }
 .vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
@@ -635,7 +761,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vmatrix .vcol:nth-child(2) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .vnav { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
 .vnav .range { margin-left: 8px; font-weight: 500; }
-.vcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--line); gap: 1px; }
+.vcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-radius: var(--radius-lg); overflow: hidden; background: var(--line); gap: 1px; }
 .vcal-head { background: var(--surface); padding: 6px; font-size: var(--text-xs); color: var(--ink-2); text-align: center; }
 .vcal-day { background: var(--bg); min-height: 96px; padding: 4px; display: flex; flex-direction: column; gap: 3px; }
 .vcal-day .n { display: grid; place-items: center; align-self: flex-start; min-width: 20px; height: 20px; padding: 0 3px; border-radius: 999px; font-size: var(--text-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -659,7 +785,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* Calendar */
 .week { display: grid; grid-template-columns: 48px repeat(7, 1fr); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 .week .head { padding: 6px 4px; font-size: var(--text-sm); text-align: center; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
-.week .head small { display: grid; place-items: center; min-width: 22px; height: 22px; width: fit-content; margin: 2px auto 0; padding: 0 3px; border-radius: 999px; color: var(--ink-3); font-size: var(--text-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
+.week .head small { display: grid; place-items: center; width: 22px; height: 22px; margin: 2px auto 0; padding: 0; border-radius: 50%; line-height: 1; color: var(--ink-3); font-size: var(--text-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .week .gutter { font-size: var(--text-2xs); color: var(--ink-3); text-align: right; padding: 0 4px; font-variant-numeric: tabular-nums; }
 .week .col { position: relative; border-left: 1px solid var(--line); cursor: cell; user-select: none; }
 .week .hour { height: 48px; border-top: 1px solid var(--line); }
@@ -719,7 +845,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .doc .save-state { font-size: var(--text-xs); color: var(--ink-3); min-height: 18px; }
 .prose { max-width: 72ch; line-height: 1.65; }
 .prose h1 { font-size: var(--text-page-title); margin: 24px 0 8px; }
-.prose h2 { font-size: var(--text-2xl); margin: 20px 0 6px; padding-bottom: var(--heading-rule-gap); }
+.prose h2 { font-size: var(--text-xl); font-weight: 600; line-height: 1.3; margin: 20px 0 6px; padding-bottom: var(--heading-rule-gap); }
 .prose h3 { font-size: var(--text-lg); margin: 16px 0 4px; }
 .prose p { margin: 0 0 12px; }
 .prose ul { list-style: disc; padding-left: 22px; margin: 0 0 12px; }
@@ -737,9 +863,13 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .prose del { color: var(--ink-3); }
 .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
-.prose table { border-collapse: collapse; margin: 0 0 12px; font-size: var(--text-base); display: block; overflow-x: auto; }
-.prose th, .prose td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
-.prose th { background: var(--surface); font-weight: 600; }
+/* A table is one tint with the module's ground showing as 2px lines between
+   rows; e-ink has no tint, so it keeps ruled cells. */
+.prose table { border-collapse: collapse; margin: 0 0 12px; font-size: var(--text-base); display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-radius: var(--radius-lg); background: var(--surface); }
+.prose th, .prose td { border: 0; padding: 8px 12px; text-align: left; vertical-align: top; }
+.prose :is(thead tr, tbody tr:not(:last-child)) > :is(th, td) { border-bottom: 2px solid var(--bg); }
+.prose th { font-weight: 500; }
+:root[data-eink="on"] .prose :is(th, td) { border: 1px solid var(--line); }
 /* A callout's type sets its colour, background and icon. The icons are
    Lucide's, drawn as masks so that they take the type's colour. */
 .prose .callout {
@@ -822,7 +952,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .token { font-family: var(--font-mono); font-size: var(--text-sm); background: var(--surface); padding: 8px 10px; border-radius: var(--radius); word-break: break-all; user-select: all; }
 
 /* Dialogs and palette */
-dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); color: var(--ink); padding: 20px; width: min(520px, 92vw); box-shadow: var(--shadow); }
+dialog { border: 1px solid transparent; border-radius: var(--radius-xl); background: var(--bg); color: var(--ink); padding: 24px; width: min(520px, 92vw); box-shadow: var(--shadow); }
 .palette { width: min(600px, 92vw); padding: 0; margin-top: 10vh; }
 .palette input { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; min-height: 48px; font-size: var(--text-lg); padding: 0 16px; }
 .palette input:focus { outline: none; }
@@ -967,7 +1097,23 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
 .presence-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dot, var(--accent)); box-shadow: 0 0 0 2px var(--dot-ring, var(--surface-2)); }
 :root[data-eink="on"] .presence-dot { --dot: var(--ink); }
 /* ui/tip.ts */
-.tip { position: fixed; z-index: var(--z-toast); max-width: 240px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); color: var(--ink); font-size: var(--text-xs); line-height: 1.4; }
+.tip { position: fixed; z-index: var(--z-toast); max-width: 240px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--tip-bg); box-shadow: var(--shadow); color: var(--tip-ink); font-size: var(--text-xs); font-weight: 400; line-height: 1.4; }
+.tip kbd { background: transparent; border-color: currentColor; color: currentColor; }
+
+/* Forced colours drop fills and shadows, so keys, modules and floating
+   surfaces keep a transparent border that turns into a system edge, and
+   selected controls take the system highlight. */
+@media (forced-colors: active) {
+  :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]) { background: Highlight; color: HighlightText; }
+  :focus-visible { outline-color: Highlight; }
+  .presence-dot, .update .dot, .update-dot::before { background: CanvasText; }
+}
+/* More contrast: grey keys and modules get a real edge and quiet text
+   becomes secondary text. */
+@media (prefers-contrast: more) {
+  :root { --ink-3: var(--ink-2); --case-ink-3: var(--case-ink); }
+  :is(.btn:not(.btn-quiet, .btn-primary, .btn-danger), .leaf, .module) { border-color: var(--line-strong); }
+}
 
 
 /* Near-zero rather than none, so animationend still fires for components
@@ -982,9 +1128,10 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
 .ext-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; align-items: start; }
 .ext-board-col { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 12px; min-width: 0; }
 .ext-board-col > h2 { font-size: var(--text-sm); color: var(--ink-2); font-weight: 500; margin: 0 0 4px; }
-.ext-board-col .ext-rows > li { border-bottom: 0; }
+.ext-board-col .ext-rows > li + li { border-top: 0; }
 .ext-gallery { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
-.ext-gallery button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); cursor: pointer; overflow-wrap: anywhere; }
-.ext-gallery button:hover { border-color: var(--line-strong); }
+/* Tiles are tints; the transparent border shows in forced colours. */
+.ext-gallery button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 44px; padding: 10px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; overflow-wrap: anywhere; }
+@media (hover: hover) and (pointer: fine) { .ext-gallery button:hover { background: var(--surface-2); } }
 .ext-gallery button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ext-gallery .ext-image img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); }

@@ -1,0 +1,104 @@
+/* Content pages. --page-max caps the header and the content alike, so the
+   header's actions end where the content does; a full-bleed screen (.wide)
+   sets it to none. */
+:root { --reading-max: 712px; }
+.page { --page-max: var(--reading-max); padding: 32px 24px 96px; }
+:where(.page > *) { max-width: var(--page-max); }
+/* An extension view draws its header inside its frame, which gets this
+   stylesheet too, so the cap moves down to the frame's content. */
+.page.ext-view { --page-max: none; }
+/* Left-aligned at the page inset like .page > *; wide fills the pane like .page.wide. */
+:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot), .ext-wide .ext-html > .ext-reading, .ext-wide .ext-html:has(> .ext-reading) > header) { max-width: var(--reading-max); }
+.ext-view-body.ext-wide { container: ext-view / inline-size; }
+/* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
+.page.wide { --page-max: none; padding-bottom: 40px; }
+.page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding-bottom: var(--heading-rule-gap); }
+.page > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
+.page > header .sub { color: var(--ink-2); font-size: var(--text-md); }
+.page > header .actions { display: flex; gap: 6px; align-items: center; }
+.page > header .vselect { min-height: 28px; padding-block: 0; padding-left: 6px; font-size: var(--text-sm); width: auto; }
+.page > header .btn.icon { padding: 0 6px; display: inline-flex; align-items: center; }
+
+.section { margin-bottom: calc(var(--space) * 4); margin-top: 28px; }
+.section > h2 {
+  font-size: var(--text-base);
+  color: var(--ink);
+  margin: 0 0 6px;
+  padding-bottom: var(--heading-rule-gap);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.section > h2 .count { font-weight: 400; color: var(--ink-3); font-size: var(--text-sm); }
+
+.empty { color: var(--ink-3); font-size: var(--text-base); padding: 10px 0; }
+
+/* Task rows. The hover tint reaches 8px past the column on each side; the
+   divider stays within the column, so it lines up with the text above. */
+.task { --row-rule: linear-gradient(var(--line), var(--line)) no-repeat 8px 100% / calc(100% - 16px) 1px; display: flex; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 8px; margin: 0 -8px; border-radius: var(--radius); background: var(--row-rule); cursor: default; }
+.task, .routine-pill, .page-row { transition: background-color var(--t-state) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .task:hover { background-color: var(--state-hover); } }
+/* Rows the arrow keys move between; see ROW in keys.ts. */
+:is(.task, .project-row, .routine-row, .notif, .page-row, .routine-pill, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.task .time { width: 58px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.task .check-btn { flex-shrink: 0; }
+.task .body { flex: 1; min-width: 0; }
+/* A task's title is the button that opens it; the row's click handler does the opening. */
+.open-task { width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.task .title { display: block; color: var(--ink); min-width: 0; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task.done .title { color: var(--ink-3); text-decoration: line-through; }
+.task .meta { font-size: var(--text-xs); color: var(--ink-3); display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.draft-error { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; font-size: var(--text-xs); color: var(--danger); cursor: default; }
+.draft-error > span { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.tl-row > .draft-error { grid-column: 3 / -1; }
+:is(.tl-gap-task, .tl-left-row) > .draft-error:last-child { flex: 1 1 100%; min-width: 0; }
+.tl-left-row:has(> .draft-error) { flex-wrap: wrap; }
+/* Try again and Discard get 44px tap areas that reach 12px past their text;
+   the gap keeps those clear of the Now card's buttons below. */
+@media (pointer: coarse) { .tl-now > .draft-error { margin-bottom: 8px; } }
+.draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
+/* Scrolled to, it clears the sticky word count below it. */
+.upload-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; scroll-margin-bottom: 48px; font-size: var(--text-sm); color: var(--ink-3); }
+.upload-summary.failed > span:first-child { color: var(--danger); }
+.upload-summary .upload-actions { display: inline-flex; gap: 8px; align-items: center; }
+@media (pointer: coarse) { .upload-summary button { min-height: 44px; } }
+/* One box around the name and reason, which wraps inside it. */
+.rich .wikilink[data-embed][data-upload] { display: inline-block; max-width: 100%; vertical-align: top; white-space: normal; }
+.rich .wikilink[data-embed] > .embed-status { margin-left: 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.rich .wikilink[data-embed][data-upload="sending"] > .embed-status::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: embed-spin 0.8s linear infinite; }
+@keyframes embed-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rich .wikilink[data-embed][data-upload="sending"] > .embed-status::before { animation: none; } }
+[data-motion="off"] .rich .wikilink[data-embed][data-upload="sending"] > .embed-status::before { animation: none; }
+.rich .wikilink[data-embed][data-upload="failed"] { outline: 1.5px dashed var(--danger); outline-offset: 2px; }
+.rich .wikilink[data-embed][data-upload="failed"] > .embed-status { color: var(--danger); }
+.prose img.attachment-image { display: block; max-width: 100%; height: auto; margin: 0 0 12px; border-radius: var(--radius); }
+.attachment-link { cursor: pointer; margin-inline-end: 0.25em; white-space: nowrap; }
+.attachment-link::before { content: ""; display: inline-block; width: 1em; height: 1em; margin-inline-end: 0.25em; vertical-align: -0.15em; background: currentColor; -webkit-mask: var(--file-icon) center / contain no-repeat; mask: var(--file-icon) center / contain no-repeat; --file-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E"); }
+.attachment-link .attachment-size { color: var(--ink-3); }
+.attachment-link + .attachment-link, .attachment-link + br + .attachment-link { margin-inline-start: 0.25em; }
+/* A tall photo fits on screen; `|300` still sets the width. */
+img.attachment-image { max-width: 100%; max-height: 70vh; object-fit: contain; }
+img.attachment-image:not([width]) { width: auto; }
+.rich .wikilink[data-embed] > img.attachment-image { display: block; margin: 0; }
+/* An image in an aligned block, read as rendered Markdown. */
+.prose [align="center"] img.attachment-image { margin-inline: auto; }
+.prose [align="right"] img.attachment-image { margin-inline: auto 0; }
+/* A selected image in the editor: a handle on each side and a menu above it. */
+.rich .image-frame { position: relative; display: inline-block; vertical-align: top; max-width: 100%; line-height: 0; }
+.rich .image-frame > img { max-width: 100%; height: auto; }
+.rich .image-frame.resizing { user-select: none; }
+.image-handle { display: none; position: absolute; top: 50%; width: 6px; height: 36px; translate: -50% -50%; border: 1px solid var(--ink-3); border-radius: 3px; background: var(--surface); box-shadow: var(--shadow); cursor: ew-resize; touch-action: none; }
+.image-handle[data-side="right"] { left: 100%; }
+.image-handle::before { content: ""; position: absolute; inset: -6px -10px; }
+@media (pointer: coarse) { .image-handle::before { inset: -5px -20px; } }
+.ProseMirror-selectednode > .image-handle { display: block; }
+.image-menu { position: absolute; bottom: calc(100% + 6px); left: 50%; translate: -50% 0; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--popover); border: 1px solid transparent; border-radius: var(--radius-lg); box-shadow: var(--shadow); font: var(--text-sm)/1.4 var(--font); white-space: nowrap; }
+.image-menu .sep { width: 1px; height: 18px; margin: 0 2px; background: var(--line); }
+.image-menu .btn-quiet { height: 28px; padding: 0 8px; font-size: var(--text-sm); }
+@media (pointer: coarse) { .image-menu :is(.icon-btn, .btn-quiet) { min-width: 44px; height: 44px; } }
+.task .flag { color: var(--warn); font-size: var(--text-xs); }
+.task.overdue .due { color: var(--ink); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.dot[class*=" c-"] { background: var(--c, var(--ink-3)); }
+

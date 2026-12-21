@@ -13,18 +13,18 @@
     "name": "Recipes",
     "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
     "author": "Aquamarine",
-    "version": "1.16.0",
+    "version": "1.16.1",
     "url": "recipes/",
-    "sha256": "bdf8cb45fe3a988ad8f75c9217bac0430e30d6d0188b5abf992ac0811386089c"
+    "sha256": "e6393301614d23eac9a0e67d0e60b329845dbf9d830015fb1824128a2cded413"
   },
   {
     "id": "people",
     "name": "People",
     "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.16.0",
+    "version": "2.16.1",
     "url": "people/",
-    "sha256": "ba2f61927f7cedc85adad2fa530a45df76b46b3e930105eea4a8b48536188977"
+    "sha256": "479fb91359ed9c9ec38ca28c16c3786b2d2348a2835acdbc3c677bbdceb4c3ae"
   },
   {
     "id": "personal",
@@ -67,27 +67,27 @@
     "name": "Flashcards",
     "description": "Flashcards from your notes: a line written as question :: answer, or with cloze deletions such as {{c1::answer}}, becomes a card reviewed on a spaced schedule (FSRS). Also takes cards pasted from an Anki text export.",
     "author": "Aquamarine",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "url": "flashcards/",
-    "sha256": "81ad781211628428027fb762345e6c4a382acbb4a9711701b9691f8870892a9a"
+    "sha256": "75f8de94b4d28a196b638b6ea6f829b5a799a4ea558415d094254056c82cf451"
   },
   {
     "id": "citations",
     "name": "References",
     "description": "A References tab for the papers, books and pages you cite: look one up by DOI, ISBN or address, cite it in a note with cite: or ~, see which notes cite it, and export BibTeX.",
     "author": "Aquamarine",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "url": "citations/",
-    "sha256": "cb22e91fe724930ccf2d94908f1fced919d0fc30bae69d1cccf1a3d2a998a087"
+    "sha256": "d5b33a4b011d61e275bc2bd3e8c266293964128fcc85c85f66fb6834097a94e5"
   },
   {
     "id": "studio",
     "name": "Studio",
     "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
     "author": "Aquamarine",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "url": "studio/",
-    "sha256": "4e85cdf8afffb7a9e2adf199f21e9377348869bc1560976b6bbef088e98e019f"
+    "sha256": "2d00570743137b57efd74ac1f2f2cdb04d1db7cf5c407d7064e3a873c6d7ff76"
   },
   {
     "id": "trackers",

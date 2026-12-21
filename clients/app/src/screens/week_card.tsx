@@ -41,7 +41,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
         {/* The one header: the week shown, which goes back to this week when it is another. */}
         <Stepper unit="week" disabled={!data()} onStep={(d) => setAnchor(d < 0 ? data()!.week.previous : data()!.week.next)}>
           <Button size="sm" variant="ghost" disabled={anchor() === undefined} title={anchor() === undefined ? undefined : "Back to this week"} onClick={() => setAnchor(undefined)}>
-            {anchor() === undefined || !data() ? "This week" : `Week of ${fmtDayMonth(localDay(data()!.week.start))}`}
+            <span>{anchor() === undefined || !data() ? "This week" : `Week of ${fmtDayMonth(localDay(data()!.week.start))}`}</span>
           </Button>
         </Stepper>
       </div>

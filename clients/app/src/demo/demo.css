@@ -6,16 +6,26 @@
   display: flex; align-items: center; gap: 12px; flex: none;
   min-height: 44px; padding: 4px max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
   padding-top: max(4px, env(safe-area-inset-top));
-  background: var(--bar); color: var(--ink); border-bottom: 1px solid var(--line);
+  background: var(--case); color: var(--case-ink);
+  --focus: var(--case-ink); --state-hover: var(--case-fill);
 }
 .demo-name { font-weight: 600; }
+/* The bar is part of the case, so its keys are case keys and its ghost
+   buttons case text; the accent key keeps its colours. */
+.demo-bar [data-variant="outline"] { background: var(--case-key); color: var(--case-ink); --key-ledge: var(--case-ledge); }
+.demo-bar [data-variant="ghost"] { color: var(--case-ink-3); }
+@media (hover: hover) and (pointer: fine) {
+  .demo-bar [data-variant="outline"]:hover { background: color-mix(in srgb, var(--case-ink) 8%, var(--case-key)); }
+  .demo-bar [data-variant="ghost"]:hover { background: var(--case-fill); color: var(--case-ink); }
+}
 .demo-actions { display: flex; align-items: center; gap: 4px; flex: 1; justify-content: flex-end; min-width: 0; }
-.demo-body { position: relative; display: flex; flex: 1; min-height: 0; }
+.demo-body { position: relative; display: flex; flex: 1; min-height: 0; background: var(--case); }
 .demo-app { flex: 1; min-width: 0; min-height: 0; position: relative; }
 .demo-answer {
   display: flex; flex-direction: column; gap: 12px; flex: none;
   width: min(380px, 40%); min-height: 0; padding: 12px 16px;
-  background: var(--bg); color: var(--ink); border-left: 1px solid var(--line);
+  margin: 0 var(--gutter) var(--gutter) 0; border-radius: var(--radius-module);
+  background: var(--bg); color: var(--ink);
 }
 .demo-answer > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .demo-answer h2 { margin: 0; font-size: 1rem; font-weight: 600; }
@@ -32,8 +42,8 @@
 @media (max-width: 767.98px) {
   .demo-answer {
     position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%;
-    z-index: var(--z-fixed, 30); border-left: 0; border-top: 1px solid var(--line);
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 0.12);
+    z-index: var(--z-fixed, 30); margin: 0;
+    border-radius: var(--radius-module) var(--radius-module) 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 0.12);
     padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }

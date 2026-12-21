@@ -14,21 +14,21 @@ export function useMenuSheet(title: () => string | undefined) {
 
 // Shared by the dropdown and context menus, their submenus and the overflow menu.
 export const menuSurface =
-  "z-(--z-popover) min-w-40 max-w-[calc(100vw_-_16px)] max-h-[70vh] overflow-x-hidden overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
+  "z-(--z-popover) min-w-40 max-w-[calc(100vw_-_16px)] max-h-[70vh] overflow-x-hidden overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-lg border border-transparent bg-popover p-1.5 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
 
 // Spacing follows the density tokens: 32px rows at comfortable, 24px at
 // compact, and at least 44px to touch.
 const ROW = "min-h-[calc(var(--row)_-_8px)] pointer-coarse:min-h-11 gap-(--space) px-(--space) py-[calc(var(--space)_-_2px)]"
 
 const ITEM =
-  `relative flex cursor-default select-none items-center ${ROW} rounded-sm text-sm outline-none focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50`
+  `relative flex cursor-default select-none items-center ${ROW} rounded-md text-sm outline-none focus:bg-(--option-active) focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-(--ink-3)`
 
 const DANGER = "text-[color:var(--danger)] focus:text-[color:var(--danger)]"
 
 export const menuItem = (danger: boolean | undefined, extra?: string) => cn(ITEM, danger && DANGER, extra)
 
 export const menuSubTrigger =
-  `flex cursor-default select-none items-center ${ROW} rounded-sm text-sm outline-none focus:bg-(--option-active) data-[expanded]:bg-(--option-active)`
+  `flex cursor-default select-none items-center ${ROW} rounded-md text-sm outline-none focus:bg-(--option-active) data-[expanded]:bg-(--option-active)`
 
 // A submenu beside its trigger, flipping to the other side and sliding up
 // when it doesn't fit. On phones it drops below its trigger at the menu's

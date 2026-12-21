@@ -23,8 +23,9 @@
 }
 
 /* "AI model (optional)": two choices as cards. */
-.onb-card { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
-.onb-card.on { border-color: var(--ink-2); }
+/* Tints; the chosen one is a pressed cap with a 3:1 edge. */
+.onb-card { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; }
+.onb-card.on { background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .onb-card:has(> .onb-card-pick) { display: flex; flex-direction: column; gap: 0; cursor: default; }
 .onb-card-pick { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; cursor: pointer; }
 .onb-card input[type="radio"] { margin: 3px 0 0; accent-color: var(--ink); }
@@ -36,9 +37,9 @@
 
 /* The four questions, one per screen, and the drafted first tasks. */
 .onb-dots { display: flex; gap: 6px; list-style: none; margin: 0 0 20px; padding: 0; }
-.onb-dots li { width: 22px; height: 4px; border-radius: var(--radius-sm); background: var(--line); }
-.onb-dots li.on { background: var(--ink-2); }
-.onb-dots li[aria-current="step"] { background: var(--accent); }
+.onb-dots li { width: 22px; height: 4px; border-radius: 2px; background: var(--surface-2); }
+.onb-dots li.on { background: var(--ink-3); }
+.onb-dots li[aria-current="step"] { background: var(--ink); }
 .onb-said { margin: 0 0 8px; padding-left: 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 /* Beside the band every step's heading sits at one height under the step
    bar, with the dots and the echoed answer in the room kept above it, and
@@ -50,14 +51,17 @@
   .gate.with-band .onboarding > .stack { flex: 1 0 auto; }
   .gate.with-band .onboarding > .stack > .gate-actions { margin-top: auto; padding-top: 24px; }
 }
-.onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
-.onb-answer:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
-.onb-draft.added { border-style: solid; }
+.onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--field); color: var(--ink); font: inherit; }
+/* As the kit's fields: the edge turns accent, with no outline. */
+.onb-answer:focus-visible { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); }
+.onb-draft.added { border-color: transparent; background: var(--surface); }
 .onb-draft span { min-width: 0; overflow-wrap: anywhere; }
 .onb-draft small { display: block; color: var(--ink-3); font-size: var(--text-xs); }
 
-.person-picture { position: relative; width: min(100%, 420px); min-width: 0; display: flex; flex-direction: column; gap: 22px; padding: 24px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow); color: var(--ink); }
+/* The edge keeps the picture apart from the band in dark mode and from the
+   page on narrow windows, where the band's art is hidden. */
+.person-picture { position: relative; width: min(100%, 420px); min-width: 0; display: flex; flex-direction: column; gap: 22px; padding: 24px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius-module); color: var(--ink); }
 .pp-me { display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: 34px; }
 .pp-me b { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-size: var(--text-md); }
 .pp-me.ghost b { background: transparent; border: 1.5px dashed var(--line-strong); }

@@ -7,10 +7,10 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="app_background">#FFFAF7F2</color>
-    <color name="app_background_dark">#FF15181F</color>
+    <color name="app_background">#FFF7F7F5</color>
+    <color name="app_background_dark">#FF1C1E21</color>
     <!-- The home-screen widget, from the app's bg, ink and ink-2 tokens; values-night has the dark ones. -->
-    <color name="widget_background">#FFFAF7F2</color>
-    <color name="widget_ink">#FF0A1633</color>
-    <color name="widget_ink_2">#FF45536B</color>
+    <color name="widget_background">#FFF7F7F5</color>
+    <color name="widget_ink">#FF1C1D20</color>
+    <color name="widget_ink_2">#FF4A4D53</color>
 </resources>

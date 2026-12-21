@@ -128,6 +128,7 @@
     "ext-facts-list", "ext-facts-aligned", "ext-dot",
     "ext-hue-gray", "ext-hue-blue", "ext-hue-teal", "ext-hue-green", "ext-hue-amber", "ext-hue-orange", "ext-hue-rose", "ext-hue-violet",
     "ext-link", "ext-summary", "ext-figures", "ext-figure", "chip",
+    "ext-card", "ext-subhead", "ext-mono", "ext-code", "ext-checklist", "ext-icon-btn",
     "ext-form", "ext-field", "ext-field-error", "ext-row", "ext-form-section", "ext-photo-field", "ext-check", "ext-toggle",
     "ext-inline", "ext-search", "ext-foot", "ext-needs-choice", "ext-inline-field", "ext-repeat", "ext-more", "ext-more-items",
     "btn", "btn-primary", "btn-danger", "btn-quiet", "small", "muted", "empty", "sr-only", "actions", "form-actions", "section", "count", "ext-reading", "ext-icon"

@@ -153,11 +153,10 @@ const BASE_CSS = `
 .studio-strip .studio-swatch { width: 16px; height: 16px; border-radius: 0; }
 .studio-strip .studio-swatch:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .studio-strip .studio-swatch:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
-.studio-hex { font-family: var(--font-mono, monospace); font-size: var(--text-sm); color: var(--ink-2); }
+.studio-hex { color: var(--ink-2); }
 .studio-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 16px; }
 .studio-nav .ext-tabs { flex: 999 1 auto; min-width: 0; margin: 0; }
 .studio-nav .ext-toggle { flex: none; margin-left: auto; }
-.studio-css { overflow-x: auto; padding: 12px; border-radius: var(--radius); background: var(--surface-2); font-family: var(--font-mono, monospace); font-size: var(--text-sm); white-space: pre; }
 `;
 const shownHexes = new Set();
 let sheetSize = -1;
@@ -177,10 +176,10 @@ function flushSwatches() {
 const strip = (record) => html`<span class="studio-strip" aria-hidden="true">${colours(record).slice(0, 8).map((c) => html`<span class="${swatchClass(c.hex)}"></span>`)}</span>${colours(record).length} colours`;
 
 function paletteDetail(record) {
-  const swatches = html`<ul class="studio-swatches">${colours(record).map((c) => html`<li><span class="${swatchClass(c.hex)}"></span>${c.name ? html`<strong>${c.name}</strong>` : ""}<span class="studio-hex">${c.hex}</span></li>`)}</ul>`;
+  const swatches = html`<ul class="studio-swatches">${colours(record).map((c) => html`<li><span class="${swatchClass(c.hex)}"></span>${c.name ? html`<strong>${c.name}</strong>` : ""}<span class="ext-mono studio-hex">${c.hex}</span></li>`)}</ul>`;
   const notes = record.data.notes ? html`<p>${record.data.notes}</p>` : "";
   const tags = (record.tags || []).length ? html`<p>${record.tags.map((t) => aquamarine.ui.tag(t))}</p>` : "";
-  return html`${swatches}${tags}${notes}${aquamarine.ui.section("CSS", html`<pre class="studio-css">${cssOf(record)}</pre>`)}`;
+  return html`${swatches}${tags}${notes}${aquamarine.ui.section("CSS", html`<pre class="ext-code">${cssOf(record)}</pre>`)}`;
 }
 
 // Commissions and posts -----------------------------------------------------

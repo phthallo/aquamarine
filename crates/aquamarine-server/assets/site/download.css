@@ -13,7 +13,7 @@
 .dl-btns > .note svg { left: -88px; top: 4px; width: 80px; height: 28px; transform: scaleX(-1); }
 .dl-note a, .dl-meta a { text-decoration: underline; }
 
-.dl-also { display: grid; gap: 12px; padding: 16px 18px; font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.dl-also { display: grid; gap: 12px; padding: 16px 18px; font-size: 15px; background: var(--surface); border-radius: var(--radius-lg); }
 .dl-also h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .dl-also-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .dl-caveat { margin: -6px 0 0; font-size: 13px; color: var(--ink-3); text-wrap: pretty; }

@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const prefs = { theme: "dark", accent: "rose", theme_tokens: { dark: { bg: "#101010" } }, theme_style: "spotify", custom_css: "body { color: red }" };
+const prefs = { theme: "dark", accent: "rose", theme_tokens: { dark: { bg: "#101010" } }, theme_style: "tui", custom_css: "body { color: red }" };
 
 // The custom properties the e-ink sheet sets on the root.
 function einkTokens(): Record<string, string> {

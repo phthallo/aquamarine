@@ -1,6 +1,7 @@
-import { createSignal } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
 import type { ValuesSpec } from "./ai_values";
 
 // The server's limits.
@@ -26,14 +27,16 @@ export function askValuesSpec(current: ValuesSpec | null, goalOnly: boolean): Pr
           <DialogTitle>{goalOnly ? "Goal for this note" : "Values on each line"}</DialogTitle>
           <DialogDescription>The AI estimates a value for each line. Values you confirm are added up.</DialogDescription>
           <form class="stack" onSubmit={(e) => { e.preventDefault(); save(); }}>
-            <label class="stack" hidden={goalOnly}>
-              <span>What to estimate</span>
-              <input type="text" autocomplete="off" maxLength={MAX_PROMPT} placeholder="caffeine in mg" autofocus={!goalOnly} value={prompt()} onInput={(e) => setPrompt(e.currentTarget.value)} />
-            </label>
-            <label class="stack">
-              <span>Goal (optional)</span>
-              <input type="text" autocomplete="off" maxLength={MAX_GOAL} placeholder="400 mg a day" autofocus={goalOnly} value={goal()} onInput={(e) => setGoal(e.currentTarget.value)} />
-            </label>
+            <Show when={!goalOnly}>
+              <TextField class="field" value={prompt()} onChange={setPrompt}>
+                <TextFieldLabel>What to estimate</TextFieldLabel>
+                <TextFieldInput autocomplete="off" maxLength={MAX_PROMPT} placeholder="caffeine in mg" autofocus />
+              </TextField>
+            </Show>
+            <TextField class="field" value={goal()} onChange={setGoal}>
+              <TextFieldLabel>Goal (optional)</TextFieldLabel>
+              <TextFieldInput autocomplete="off" maxLength={MAX_GOAL} placeholder="400 mg a day" autofocus={goalOnly} />
+            </TextField>
             <div class="form-actions">
               <Button type="submit" disabled={!ready()}>Save</Button>
               <Button variant="outline" onClick={() => close(null)}>Cancel</Button>

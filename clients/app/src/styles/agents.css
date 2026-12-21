@@ -7,12 +7,14 @@
 .agents-budget, .agents-pause { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--text-sm); }
 .agents-budget input { width: 4.5em; }
 .agents-group h2 { margin: 20px 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
-.agents-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+/* Lines only between two rows. */
+.agents-list { list-style: none; margin: 0; padding: 0; }
+.agents-list > * + * { border-top: 1px solid var(--line); }
 .agents-row {
   display: grid; grid-template-columns: minmax(11rem, 1fr) max-content 8rem 6.5rem; gap: 16px; align-items: center;
-  padding: 10px 0; border-bottom: 1px solid var(--line);
+  padding: 10px 0;
 }
-.agents-pack { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.agents-pack { display: flex; align-items: center; gap: 16px; padding: 10px 0; }
 .agents-pack .agents-who { flex: 1; }
 .agents-pack .agents-watch { padding-left: 0; }
 .agents-pack-name { font-weight: 600; }

@@ -1,26 +1,29 @@
 /* The desktop's header row (shell.tsx): the logo and path on the left, the
-   search field centred in the window. With rounded panels it sits on the
-   window's frame, where only --ink and --ink-2 keep AA contrast. */
+   search field centred in the window. It sits on the case and reads the
+   --case-* tokens (shell.css). */
 .app > .app-head {
-  --field: clamp(240px, 30vw, 380px);
+  --head-field-w: clamp(240px, 30vw, 380px);
   grid-row: 1;
   grid-column: 1 / -1;
   display: grid;
-  /* Half the window less half the field, minus the 16px left padding and the
-     26px logo column; 100% is the window less the header's 26px of padding. */
-  grid-template-columns: auto minmax(0, calc((100% + 26px) / 2 - var(--field) / 2 - 16px - 26px)) var(--field) minmax(0, 1fr);
+  /* The logo's cell is the icon column under it. The path's cell runs to
+     the field, centred in the window: half the window less half the field
+     and the logo's cell, where 100% is the window less the 10px padding. */
+  grid-template-columns: var(--icon-col) minmax(0, calc((100% + 10px) / 2 - var(--head-field-w) / 2 - var(--icon-col))) var(--head-field-w) minmax(0, 1fr);
   align-items: center;
   box-sizing: border-box;
   height: var(--head);
   min-width: 0;
-  padding: 0 10px 0 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--ink-2);
+  padding: 0 10px 0 0;
+  background: var(--case);
+  color: var(--case-ink-3);
   font-size: var(--text-sm);
 }
-[data-panels="rounded"] .app > .app-head { border-bottom: 0; background: none; }
-.app-head-logo { display: flex; margin-right: 8px; }
+.app-head-logo { display: flex; justify-content: center; }
+/* The workspace name starts over New note's label, less the switcher's 6px
+   padding. With the Notes panel closed it sits 8px after the 18px logo. */
+.app-head .path-crumbs { margin-left: calc(var(--panel-text) - 6px); }
+.app:has(> .side-landmark > .side.panel-closed) > .app-head .path-crumbs { margin-left: calc(8px - (var(--icon-col) - 18px) / 2); }
 .app-head :is(button, a):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* The path: workspace / folders / file name. */
@@ -28,44 +31,50 @@
 .path-crumbs > span { display: flex; flex: none; align-items: center; min-width: 0; }
 .path-crumbs > .crumb-file { flex: 0 1 auto; }
 .path-crumbs > .crumb-file-full { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
-.crumb-sep { padding: 0 2px; color: var(--ink-2); }
+.crumb-sep { padding: 0 2px; color: var(--case-ink-3); }
 .path-crumbs .crumb {
   display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 24ch; height: 28px; padding: 0 6px;
-  border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-2); font: inherit; cursor: pointer;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--case-ink-3); font: inherit; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.path-crumbs .crumb.current { max-width: 100%; color: var(--ink); }
-.path-crumbs .crumb.current > svg { flex: none; color: var(--ink-2); }
+.path-crumbs .crumb.current { max-width: 100%; color: var(--case-ink); }
+.path-crumbs .crumb.current > svg { flex: none; color: var(--case-ink-3); }
 .crumb-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .app-head .workspace {
   position: relative; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 24ch; height: 28px; padding: 0 6px;
-  border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--case-ink); font: inherit; font-weight: 500; cursor: pointer;
 }
 .app-head .workspace .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-head .workspace .caret { flex: none; color: var(--ink-2); }
+.app-head .workspace .caret { flex: none; color: var(--case-ink-3); }
 @media (hover: hover) and (pointer: fine) {
-  .app-head :is(.crumb, .workspace):hover { background: var(--state-hover); color: var(--ink); }
+  .app-head :is(.crumb, .workspace):hover { background: var(--case-fill); color: var(--case-ink); }
 }
 
-/* The field, and its results dropping under it. */
+/* The field, and its results dropping under it. On the case it is an
+   outline; open, it turns into a field with an accent ring. */
 .head-search { position: relative; min-width: 0; }
-.head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink-3); cursor: text; }
-.head-field:focus-within { border-color: var(--focus); }
+.head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--case-line); border-radius: var(--radius); background: transparent; color: var(--case-ink-3); cursor: text; }
+.head-search:not(.phone) .head-field input { color: var(--case-ink); }
+.head-search:not(.phone) .head-field input::placeholder { color: var(--case-ink-3); }
+.head-field:focus-within, .head-search:has(.head-results) .head-field { border-color: transparent; background: var(--field); color: var(--ink-3); box-shadow: 0 0 0 2px var(--case-accent); }
+.head-search .head-field:focus-within input { color: var(--ink); }
+.head-search .head-field:focus-within input::placeholder { color: var(--ink-3); }
 .head-search .head-field input { flex: 1; width: auto; min-width: 0; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; color: var(--ink); font: inherit; font-size: var(--text-sm); }
 .head-search .head-field input::placeholder { color: var(--ink-3); opacity: 1; }
 .head-search .head-field input::-webkit-search-cancel-button { display: none; }
-.head-field kbd { flex: none; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-3); font: var(--text-xs) / 16px var(--font-sans); }
-.head-results { position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-popover); box-sizing: border-box; width: max(100%, 440px); margin: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); }
+.head-field kbd { flex: none; padding: 0 4px; border: 1px solid var(--case-line); border-radius: var(--radius-sm); background: none; color: var(--case-ink-3); font: var(--text-xs) / 16px var(--font-sans); }
+.head-field:focus-within kbd { border-color: var(--line-strong); color: var(--ink-3); }
+.head-results { position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-popover); box-sizing: border-box; width: max(100%, 440px); margin: 0; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover, var(--bg)); color: var(--ink); box-shadow: var(--shadow); }
 .head-results > ul { max-height: min(60vh, 520px); }
 
 /* Phones: the top bar turns into the field with Cancel; the results fill
    the screen under it. */
 .mobile-bar.searching { gap: 4px; padding-left: max(8px, env(safe-area-inset-left)); }
 .head-search.phone { display: flex; flex: 1; align-items: center; gap: 4px; position: static; }
-.head-search.phone .head-field { flex: 1; height: 40px; padding: 0 12px; background: var(--surface); border-color: var(--focus); }
-.head-search.phone .head-field input { font-size: var(--text-base); }
-.head-search.phone .head-cancel { flex: none; min-height: 44px; color: var(--ink-2); }
-.head-search.phone .head-results { position: fixed; top: calc(48px + env(safe-area-inset-top)); right: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: auto; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-y: auto; overscroll-behavior: contain; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+.head-search.phone .head-field { flex: 1; height: 40px; padding: 0 12px; border-color: transparent; background: var(--field); color: var(--ink-3); box-shadow: 0 0 0 2px var(--case-accent); }
+.head-search.phone .head-field input { font-size: var(--text-base); color: var(--ink); }
+.head-search.phone .head-cancel { flex: none; min-height: 44px; color: var(--case-ink); }
+.head-search.phone .head-results { position: fixed; top: calc(52px + env(safe-area-inset-top)); right: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: auto; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-y: auto; overscroll-behavior: contain; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
 .head-search.phone .head-results > ul { max-height: none; }
 .head-search.phone .head-results li[role="option"] { min-height: 44px; box-sizing: border-box; }
 

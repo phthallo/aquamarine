@@ -22,12 +22,16 @@ const AdaptiveButton = (props: AdaptiveButtonProps) => {
   let el: HTMLButtonElement | undefined
   const size = useTileSize(() => el)
   const iconOnly = () => atMost(size(), local.iconOnly ?? "compact")
+  // Folded, a grey key becomes a ghost circle and a pressed one keeps the
+  // ghost variant's 1px pressed edge. The accent key stays a key: it is the
+  // screen's main action (spec 2.18).
+  const ghost = () => iconOnly() && local.variant !== "default"
   return (
     <Button
       ref={el}
-      variant={local.variant ?? "outline"}
+      variant={ghost() ? "ghost" : local.variant ?? "outline"}
       size={local.size ?? "sm"}
-      class={cn("adaptive-btn", iconOnly() && "icon-only", local.class)}
+      class={cn("adaptive-btn", iconOnly() && "icon-only", ghost() && "rounded-full", local.class)}
       aria-label={iconOnly() ? local.label : undefined}
       title={local.title ?? (iconOnly() ? local.label : undefined)}
       {...others}

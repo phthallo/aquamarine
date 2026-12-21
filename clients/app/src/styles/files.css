@@ -64,7 +64,8 @@ body:has(.file-view) #note { pointer-events: auto; }
   position: relative;
   flex: none;
   background: var(--bg);
-  box-shadow: var(--shadow);
+  /* An edge, not a shadow: the page sits in the view, it doesn't float. */
+  box-shadow: 0 0 0 1px var(--line);
 }
 .pdf-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pdf-marks { position: absolute; inset: 0; pointer-events: none; }
@@ -81,9 +82,9 @@ body:has(.file-view) #note { pointer-events: auto; }
   z-index: 2;
   transform: translate(-50%, calc(-100% - 6px));
   padding: 4px;
-  background: var(--bg);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
+  background: var(--popover);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
 .pdf-page-count {
@@ -107,9 +108,10 @@ body:has(.file-view) #note { pointer-events: auto; }
   border-left: 1px solid var(--line);
   background: var(--bg);
 }
-.pdf-highlights ul { margin: 0; padding: 4px 0; list-style: none; }
-.pdf-highlights li { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 0; }
-.pdf-highlights li[data-picked] { background: var(--surface-2); }
+.pdf-highlights ul { margin: 0; padding: 6px; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.pdf-highlights li { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 0; border-radius: var(--radius); }
+/* The chosen highlight among the others: a pressed cap with a 3:1 edge. */
+.pdf-highlights li[data-picked] { background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .pdf-highlight-row {
   flex: 1 1 auto;
   min-width: 0;
@@ -127,7 +129,9 @@ body:has(.file-view) #note { pointer-events: auto; }
 .pdf-highlight-quote { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--text-sm); line-height: 1.45; }
 .pdf-highlight-page { font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .pdf-highlights-empty { margin: 16px; color: var(--ink-3); font-size: var(--text-sm); }
-@media (hover: hover) and (pointer: fine) { .pdf-highlight-row:not(:disabled):hover { background: var(--surface-2); } }
+@media (hover: hover) and (pointer: fine) { .pdf-highlights li:not([data-picked]) > .pdf-highlight-row:not(:disabled):hover { background: var(--state-hover); } }
+.pdf-highlight-row { border-radius: var(--radius); }
+.pdf-highlight-row:focus-visible { outline-offset: -2px; }
 
 /* Narrow: the list covers the pages from the side until it is closed. */
 @media (max-width: 719.98px) {
@@ -140,6 +144,7 @@ body:has(.file-view) #note { pointer-events: auto; }
 :root[data-eink="on"] .pdf-mark { background: none; mix-blend-mode: normal; border-bottom: 3px solid var(--ink); border-radius: 0; }
 :root[data-eink="on"] .pdf-mark[data-picked] { outline: 2px solid var(--ink); }
 :root[data-eink="on"] :is(.pdf-select-bar, .pdf-highlights) { box-shadow: none; }
+:root[data-eink="on"] .pdf-select-bar { border-color: var(--ink); }
 :root[data-eink="on"] .pdf-text ::selection { background: var(--ink); color: var(--bg); }
 
 /* A file's history. */

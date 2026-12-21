@@ -50,6 +50,8 @@ export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>
 
 // As lanes, with at most `max` lanes in a cluster. A cluster that needs more
 // shows its first `max` lanes, and the blocks of the others go in `more`.
+// With `max` 0 every block of an overlap goes in `more`; a block that
+// overlaps nothing is always drawn.
 export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT): { placed: Placed<T>[]; more: More<T>[] } {
   const drawnMs = (least / hourHeight) * 3600000;
   const result: Placed<T>[] = [];
@@ -58,7 +60,7 @@ export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HE
   let laneEnds: number[] = [];
   const flush = () => {
     const count = laneEnds.length;
-    if (count > max) {
+    if (count > Math.max(1, max)) {
       for (const { timed, lane } of cluster) if (lane < max) result.push({ ...timed, lane, lanes: max, capped: true });
       const hidden = cluster.filter((c) => c.lane >= max).map((c) => c.timed);
       more.push({ start: hidden[0].start, hidden });
@@ -94,9 +96,10 @@ export const MORE_STRIP = 30;
 const MIN_LANE = 48;
 const MAX_LANES = 3;
 
-// How many blocks side by side fit a day column `width` pixels wide.
+// How many blocks side by side fit a day column `width` pixels wide beside
+// the "+N" strip. 0 when not even one does: an overlap then shows only "+N".
 export function lanesThatFit(width: number): number {
-  return Math.max(1, Math.min(MAX_LANES, Math.floor((width - MORE_STRIP) / (MIN_LANE + 4))));
+  return Math.max(0, Math.min(MAX_LANES, Math.floor((width - MORE_STRIP) / (MIN_LANE + 4))));
 }
 
 // Pixel box of one placed block in a column whose first row is `firstHour`.

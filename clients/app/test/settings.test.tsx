@@ -592,7 +592,7 @@ describe("settings", () => {
     await new Promise((r) => setTimeout(r, 450));
     const [filename, bytes] = vi.mocked(saveFile).mock.calls.at(-1)!;
     expect(filename).toBe("Night.theme.json");
-    expect(JSON.parse(new TextDecoder().decode(bytes)).look).toEqual({ theme: "dark", accent: "orange", font: "mono", density: "comfortable", panels: "flush" });
+    expect(JSON.parse(new TextDecoder().decode(bytes)).look).toEqual({ theme: "dark", accent: "orange", font: "mono", density: "comfortable", panels: "rounded" });
 
     const picker = el.querySelector<HTMLInputElement>('input[type="file"]')!;
     const pick = async (name: string, prefs: Record<string, unknown>) => {

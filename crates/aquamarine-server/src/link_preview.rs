@@ -154,9 +154,9 @@ static COLOURS: LazyLock<Colours> = LazyLock::new(|| {
             .unwrap_or_else(|| fallback.to_string())
     };
     Colours {
-        bg: token("--bg", "#faf7f2"),
-        ink: token("--ink", "#0a1633"),
-        ink2: token("--ink-2", "#45536b"),
+        bg: token("--bg", "#f7f7f5"),
+        ink: token("--ink", "#1c1d20"),
+        ink2: token("--ink-2", "#4a4d53"),
     }
 });
 

@@ -282,12 +282,8 @@ function detailPage(r) {
 function bibtexPage(records, back) {
   const text = records.map(bibtex).join("\n\n");
   return html`${aquamarine.ui.back(back)}<header><h1>BibTeX</h1></header>` +
-    (records.length ? html`<textarea class="citation-bibtex" readonly rows="16" aria-label="BibTeX" spellcheck="false">${text}</textarea>` : aquamarine.ui.empty("No references yet"));
+    (records.length ? html`<textarea class="ext-code" readonly rows="16" aria-label="BibTeX" spellcheck="false">${text}</textarea>` : aquamarine.ui.empty("No references yet"));
 }
-
-aquamarine.ui.style(`
-.citation-bibtex { width: 100%; font-family: var(--font-mono, monospace); font-size: var(--text-sm); }
-`);
 
 function formFor(path, values, { title, back }) {
   const errors = problems.get(path) || {};

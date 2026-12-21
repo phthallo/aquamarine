@@ -9,7 +9,7 @@
 import { COLOR_MIX, withoutColorMix } from "./color_mix_fallback";
 import { einkLook, motionOff } from "./eink";
 import { applyFavicon } from "./logo";
-import { CLAUDE_CSS, DISCORD_CSS, MACOS_CSS, RETRO_CSS, SPOTIFY_CSS, TUI_CSS, githubCss, slackCss } from "./theme_styles";
+import { RETRO_CSS, TUI_CSS } from "./theme_styles";
 
 export type Scheme = "light" | "dark";
 export type Tokens = Record<string, string>;
@@ -19,7 +19,7 @@ export interface Token { key: string; label: string; kind: "color" | "length" }
 
 // Every variable the editor exposes. The key is the variable name without
 // its dashes; the design system derives the rest (--ink-3, --line-strong,
-// --accent-soft, --radius-lg) from these.
+// the case, keys and ledges, the radius scale) from these.
 export const TOKENS: Token[] = [
   { key: "bg", label: "Background", kind: "color" },
   { key: "surface", label: "Surface", kind: "color" },
@@ -31,9 +31,12 @@ export const TOKENS: Token[] = [
   { key: "accent-ink", label: "Text on accent", kind: "color" },
   { key: "radius", label: "Corner radius", kind: "length" }
 ];
+// Tokens a preset or theme file may carry that the editor doesn't show: the
+// case colour of a preset whose frame is its identity (Aubergine).
+const HIDDEN_TOKENS: Token[] = [{ key: "case", label: "Frame", kind: "color" }];
 
 export const LOOK_KEYS = ["theme", "accent", "font", "density", "panels"] as const;
-export const LOOK_DEFAULTS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush" };
+export const LOOK_DEFAULTS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "rounded" };
 
 export interface Look { theme: string; accent: string; font: string; density: string; panels: string }
 
@@ -50,14 +53,19 @@ export interface Preset { id: string; name: string; base: "light" | "dark" | "sy
 // The default scheme's own colours (application.css `:root` and
 // `[data-theme="dark"]`, with the orange accent presets keep), so a preset's
 // swatch shows its theme and not the one in use.
-const DEFAULT_COLORS: Record<Scheme, Tokens> = {
-  light: { bg: "#faf7f2", surface: "#f3efe8", line: "#ddd5c9", ink: "#0a1633", accent: "#c4520f" },
-  dark: { bg: "#15181f", surface: "#1b1f27", line: "#323846", ink: "#f4ede4", accent: "#c4520f" }
+export const DEFAULT_COLORS: Record<Scheme, Tokens> = {
+  light: { bg: "#f7f7f5", surface: "#eeeeeb", "surface-2": "#e2e2de", line: "#d9d9d5", ink: "#1c1d20", "ink-2": "#4a4d53", accent: "#c4520f", "accent-ink": "#ffffff", case: "#33353a" },
+  dark: { bg: "#1c1e21", surface: "#24262a", "surface-2": "#2e3035", line: "#34373c", ink: "#ececea", "ink-2": "#c1c3c8", accent: "#c4520f", "accent-ink": "#ffffff", case: "#0e0e10" }
 };
-export const swatchColors = (p: Preset): Tokens => ({ ...DEFAULT_COLORS[activeScheme(p.base)], ...p.tokens });
+// A preset's swatch shows its case, module and key colours.
+export const swatchColors = (p: Preset): Tokens => {
+  const scheme = activeScheme(p.base);
+  return keysTokens(schemeBase(p.tokens, scheme), scheme);
+};
 
-// Pickers show presets with CSS apart from the plain colour schemes.
-export const isStyle = (p: Preset) => !!p.css;
+// Pickers show presets that bring a font or a frame colour apart from the
+// plain colour schemes.
+export const isStyle = (p: Preset) => !!p.css || !!p.tokens.case;
 
 export const PRESETS: Preset[] = [
   { id: "default", name: "Default", family: "Default", variant: "System", base: "system", tokens: {} },
@@ -81,38 +89,29 @@ export const PRESETS: Preset[] = [
   { id: "everforest-light-soft", name: "Everforest Light Soft", family: "Everforest", variant: "Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#374247", "ink-2": "#56636a", accent: "#556200", "accent-ink": "#f3ead3" } },
   { id: "nord", name: "Nord", family: "Nord", variant: "Dark", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#b6bcc7", accent: "#88c0d0", "accent-ink": "#2e3440" } },
   { id: "nord-light", name: "Nord Light", family: "Nord", variant: "Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } },
-  { id: "green-on-black", name: "Green on black", base: "dark", css: SPOTIFY_CSS, tokens: { bg: "#121212", surface: "#181818", "surface-2": "#282828", line: "#2a2a2a", ink: "#ffffff", "ink-2": "#b3b3b3", accent: "#1db954", "accent-ink": "#000000", radius: "8px" } },
-  { id: "indigo", name: "Indigo", family: "Indigo", variant: "Dark", base: "dark", css: DISCORD_CSS, tokens: { bg: "#313338", surface: "#2b2d31", "surface-2": "#1e1f22", line: "#3f4147", ink: "#f2f3f5", "ink-2": "#b5bac1", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "indigo-light", name: "Indigo Light", family: "Indigo", variant: "Light", base: "light", css: DISCORD_CSS, tokens: { bg: "#ffffff", surface: "#f2f3f5", "surface-2": "#e3e5e8", line: "#e1e2e4", ink: "#060607", "ink-2": "#4e5058", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "aubergine", name: "Aubergine", family: "Aubergine", variant: "Light", base: "light", css: slackCss("#3f0e40"), tokens: { bg: "#ffffff", surface: "#f8f8f8", "surface-2": "#efefef", line: "#dddddd", ink: "#1d1c1d", "ink-2": "#616061", accent: "#007a5a", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "aubergine-dark", name: "Aubergine Dark", family: "Aubergine", variant: "Dark", base: "dark", css: slackCss("#19171d"), tokens: { bg: "#1a1d21", surface: "#222529", "surface-2": "#2c2d30", line: "#35373b", ink: "#d1d2d3", "ink-2": "#ababad", accent: "#1d9bd1", "accent-ink": "#1a1d21", radius: "8px" } },
-  { id: "slate", name: "Slate", family: "Slate", variant: "Light", base: "light", css: githubCss("#fd8c73", "#0969da"), tokens: { bg: "#ffffff", surface: "#f6f8fa", "surface-2": "#eff2f5", line: "#d1d9e0", ink: "#1f2328", "ink-2": "#59636e", accent: "#1f883d", "accent-ink": "#ffffff", radius: "6px" } },
-  { id: "slate-dark", name: "Slate Dark", family: "Slate", variant: "Dark", base: "dark", css: githubCss("#f78166", "#4493f8"), tokens: { bg: "#0d1117", surface: "#151b23", "surface-2": "#010409", line: "#3d444d", ink: "#f0f6fc", "ink-2": "#9198a1", accent: "#238636", "accent-ink": "#ffffff", radius: "6px" } },
-  { id: "graphite", name: "Graphite", family: "Graphite", variant: "Light", base: "light", css: MACOS_CSS, tokens: { bg: "#ffffff", surface: "#f5f5f7", "surface-2": "#e8e8ed", line: "#e0e0e5", ink: "#1d1d1f", "ink-2": "#636366", accent: "#0066d6", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "graphite-dark", name: "Graphite Dark", family: "Graphite", variant: "Dark", base: "dark", css: MACOS_CSS, tokens: { bg: "#1e1e1e", surface: "#2a2a2a", "surface-2": "#323232", line: "#3d3d3d", ink: "#f5f5f7", "ink-2": "#a1a1a6", accent: "#0071e3", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "clay", name: "Clay", family: "Clay", variant: "Light", base: "light", css: CLAUDE_CSS, tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#b4573a", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "clay-dark", name: "Clay Dark", family: "Clay", variant: "Dark", base: "dark", css: CLAUDE_CSS, tokens: { bg: "#262624", surface: "#30302e", "surface-2": "#1f1e1d", line: "#3e3e38", ink: "#faf9f5", "ink-2": "#c2c0b6", accent: "#d97757", "accent-ink": "#1f1e1d", radius: "8px" } },
+  { id: "green-on-black", name: "Green on black", base: "dark", tokens: { bg: "#121212", surface: "#181818", "surface-2": "#282828", line: "#2a2a2a", ink: "#ffffff", "ink-2": "#b3b3b3", accent: "#1db954", "accent-ink": "#000000", radius: "8px" } },
+  { id: "indigo", name: "Indigo", family: "Indigo", variant: "Dark", base: "dark", tokens: { bg: "#313338", surface: "#2b2d31", "surface-2": "#1e1f22", line: "#3f4147", ink: "#f2f3f5", "ink-2": "#b5bac1", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "indigo-light", name: "Indigo Light", family: "Indigo", variant: "Light", base: "light", tokens: { bg: "#ffffff", surface: "#f2f3f5", "surface-2": "#e3e5e8", line: "#e1e2e4", ink: "#060607", "ink-2": "#4e5058", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "aubergine", name: "Aubergine", family: "Aubergine", variant: "Light", base: "light", tokens: { case: "#3f0e40", bg: "#ffffff", surface: "#f8f8f8", "surface-2": "#efefef", line: "#dddddd", ink: "#1d1c1d", "ink-2": "#616061", accent: "#007a5a", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "aubergine-dark", name: "Aubergine Dark", family: "Aubergine", variant: "Dark", base: "dark", tokens: { case: "#19171d", bg: "#1a1d21", surface: "#222529", "surface-2": "#2c2d30", line: "#35373b", ink: "#d1d2d3", "ink-2": "#ababad", accent: "#1d9bd1", "accent-ink": "#1a1d21", radius: "8px" } },
+  { id: "slate", name: "Slate", family: "Slate", variant: "Light", base: "light", tokens: { bg: "#ffffff", surface: "#f6f8fa", "surface-2": "#eff2f5", line: "#d1d9e0", ink: "#1f2328", "ink-2": "#59636e", accent: "#1f883d", "accent-ink": "#ffffff", radius: "6px" } },
+  { id: "slate-dark", name: "Slate Dark", family: "Slate", variant: "Dark", base: "dark", tokens: { bg: "#0d1117", surface: "#151b23", "surface-2": "#010409", line: "#3d444d", ink: "#f0f6fc", "ink-2": "#9198a1", accent: "#238636", "accent-ink": "#ffffff", radius: "6px" } },
+  { id: "graphite", name: "Graphite", family: "Graphite", variant: "Light", base: "light", tokens: { bg: "#ffffff", surface: "#f5f5f7", "surface-2": "#e8e8ed", line: "#e0e0e5", ink: "#1d1d1f", "ink-2": "#636366", accent: "#0066d6", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "graphite-dark", name: "Graphite Dark", family: "Graphite", variant: "Dark", base: "dark", tokens: { bg: "#1e1e1e", surface: "#2a2a2a", "surface-2": "#323232", line: "#3d3d3d", ink: "#f5f5f7", "ink-2": "#a1a1a6", accent: "#0071e3", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "clay", name: "Clay", family: "Clay", variant: "Light", base: "light", tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#b4573a", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "clay-dark", name: "Clay Dark", family: "Clay", variant: "Dark", base: "dark", tokens: { bg: "#262624", surface: "#30302e", "surface-2": "#1f1e1d", line: "#3e3e38", ink: "#faf9f5", "ink-2": "#c2c0b6", accent: "#d97757", "accent-ink": "#1f1e1d", radius: "8px" } },
   { id: "tui", name: "TUI", base: "dark", css: TUI_CSS, tokens: { bg: "#0c0c0c", surface: "#161616", "surface-2": "#0c0c0c", line: "#3a3a3a", ink: "#d0d0d0", "ink-2": "#8a8a8a", accent: "#5fd75f", "accent-ink": "#0c0c0c", radius: "0px" } },
   { id: "retro", name: "Retro", base: "light", css: RETRO_CSS, tokens: { bg: "#ffffff", surface: "#d4d0c8", "surface-2": "#c0c0c0", line: "#808080", ink: "#000000", "ink-2": "#404040", accent: "#000080", "accent-ink": "#ffffff", radius: "0px" } }
 ];
 
-// Ids the presets had when they were named after other products, so a
-// stored `theme_style` keeps its look.
-const RENAMED_STYLES: Record<string, string> = {
-  spotify: "green-on-black", discord: "indigo", "discord-light": "indigo-light", slack: "aubergine", "slack-dark": "aubergine-dark",
-  github: "slate", "github-dark": "slate-dark", macos: "graphite", "macos-dark": "graphite-dark", claude: "clay", "claude-dark": "clay-dark"
-};
-const styleId = (style: unknown) => (typeof style === "string" && Object.hasOwn(RENAMED_STYLES, style) ? RENAMED_STYLES[style] : style);
-
 // The CSS of the preset a `theme_style` preference names, if it has any.
 export function presetCss(style: unknown): string {
-  const id = styleId(style);
-  return PRESETS.find((p) => p.id === id)?.css || "";
+  return PRESETS.find((p) => p.id === style)?.css || "";
 }
 
 // A `theme_style` that names a preset with CSS, or "".
 function cleanStyle(style: unknown): string {
-  return presetCss(style) ? String(styleId(style)) : "";
+  return presetCss(style) ? String(style) : "";
 }
 
 const COLOR = /^(#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab|lab|lch|color|color-mix)\([^;{}]*\)|[a-z]+)$/i;
@@ -121,7 +120,7 @@ const LENGTH = /^\d+(\.\d+)?(px|rem|em)$/;
 const FETCHES = /url|image|\\|["']/i;
 
 export function validToken(key: string, value: string) {
-  const token = TOKENS.find((t) => t.key === key);
+  const token = TOKENS.find((t) => t.key === key) || HIDDEN_TOKENS.find((t) => t.key === key);
   if (!token) return false;
   return token.kind === "color" ? COLOR.test(value) && !FETCHES.test(value) : LENGTH.test(value);
 }
@@ -161,12 +160,14 @@ export function mixHex(a: string, b: string, p: number): string {
   return "#" + x.map((v, i) => Math.round(v * p + y[i] * (1 - p)).toString(16).padStart(2, "0")).join("");
 }
 
+// WCAG 2 relative luminance of a hex colour.
+function lum(hex: string): number {
+  const [r, g, bl] = rgb(hex).map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+}
+
 // WCAG 2 contrast ratio between two hex colours.
 export function contrast(a: string, b: string): number {
-  const lum = (hex: string) => {
-    const [r, g, bl] = rgb(hex).map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
-  };
   const [hi, lo] = [lum(a), lum(b)].sort((m, n) => n - m);
   return (hi + 0.05) / (lo + 0.05);
 }
@@ -197,12 +198,14 @@ export function cssProblem(css: string): string | null {
 
 // `fg`, moved toward `toward` until it reaches `min` against every colour in `on`.
 function readable(fg: string, toward: string, on: string[], min: number): string {
-  for (let p = 1; p > 0; p -= 0.05) {
+  for (let p = 1; p > 0; p -= 0.02) {
     const c = mixHex(fg, toward, p);
     if (on.every((bg) => contrast(c, bg) >= min)) return c;
   }
   return toward;
 }
+
+const lighter = (a: string, b: string) => (lum(a) > lum(b) ? a : b);
 
 // The stock status colours and their tints in application.css, which a
 // preset keeps unless its grounds make them unreadable.
@@ -211,42 +214,124 @@ const STATUS = {
   dark: { danger: ["#f08a90", "#382427"], ok: ["#7ccf9c", "#1b2f28"], warn: ["#e8b85a", "#322a1d"] }
 };
 
-// The declarations for one scheme's overrides, with the derived variables
-// the design system would otherwise compute from the stock values. When the
-// colours they depend on are hex, the derived text and status colours are
-// adjusted to keep 4.5:1 on `bg`, `surface` and `surface-2`, and the strong
-// border 3:1 on `bg` and `surface`.
-export function declarations(tokens: Tokens): string {
+// A scheme's colours with `tokens` laid over the Default's. The Default's
+// case stays only while the ground and text are its own.
+export function schemeBase(tokens: Tokens, scheme: Scheme): Tokens {
+  const { case: frame, ...base } = DEFAULT_COLORS[scheme];
+  const ownCase = !("bg" in tokens) && !("ink" in tokens) ? { case: frame } : {};
+  return { ...base, ...ownCase, ...tokens };
+}
+
+// The Keys tokens for a scheme's colours, all hex. Light: modules are the
+// background and the case is the text colour deepened until the background
+// reads at 8:1 on it. Dark: the case is the background with 55% black, and a
+// module too close to it is lifted toward the text until they are 1.15:1
+// apart. Text, edges and focus are then raised to WCAG AA on every ground
+// they sit on.
+// The theme picker derives every preset's tokens on each render, so results
+// are kept per input. Custom colours add a new input on every picker move,
+// so the cache starts over past a cap.
+const keysCache = new Map<string, Tokens>();
+export function keysTokens(t: Tokens, scheme: Scheme): Tokens {
+  const key = scheme + JSON.stringify(t);
+  let out = keysCache.get(key);
+  if (!out) {
+    if (keysCache.size >= 128) keysCache.clear();
+    keysCache.set(key, (out = deriveKeys(t, scheme)));
+  }
+  return { ...out };
+}
+
+function deriveKeys(t: Tokens, scheme: Scheme): Tokens {
+  const dark = scheme === "dark";
+  const ink = t.ink;
+  let module = t.bg;
+  let frame: string;
+  if (!dark) {
+    const deep = mixHex(ink, t.bg, 0.86);
+    frame = t.case || deep;
+    for (let k = 1; !t.case && contrast(t.bg, frame) < 8 && k < 40; k++) frame = mixHex(deep, "#000000", 1 - 0.03 * k);
+  } else {
+    frame = t.case || mixHex(t.bg, "#000000", 0.55);
+    for (let k = 1; contrast(module, frame) < 1.15 && k < 40; k++) module = mixHex(ink, t.bg, 0.01 * k);
+  }
+  // Some dark presets put their surface below the background, where a tint
+  // would sink, so dark tints mix the text in instead.
+  const surface = dark ? mixHex(ink, module, 0.055) : t.surface;
+  const surface2 = dark ? mixHex(ink, module, 0.1) : t["surface-2"];
+  const nowBg = dark ? mixHex(ink, module, 0.07) : lighter(mixHex("#ffffff", module, 0.7), module);
+  const grounds = [module, surface, surface2, nowBg];
+  const key = dark ? mixHex(ink, module, 0.15) : mixHex(ink, lighter(module, surface), 0.085);
+  const pressed = dark ? mixHex(ink, module, 0.16) : surface2;
+  // Chips are keys with secondary text and quiet counts on them.
+  const ink2 = readable(t["ink-2"], ink, [...grounds, key, pressed], 4.5);
+  const ink3 = readable(mixHex(ink2, module, 0.9), ink2, [...grounds, key, pressed], 4.5);
+  const caseInk = dark ? ink : readable(t.bg, "#ffffff", [frame], 7);
+  const caseFill = mixHex(caseInk, frame, 0.15);
+  const accent = t.accent;
+  const accentText = readable(accent, ink, grounds, 4.5);
+  const stock = dark ? STATUS.dark : STATUS.light;
+  const status = Object.fromEntries(Object.entries(stock).map(([name, [fg, tint]]) => [name, readable(fg, ink, [...grounds, tint], 4.5)]));
+  const focus = dark ? accentText : readable(mixHex(ink, "#1e3d6e", 0.3), ink, [module, surface, key], 3);
+  return {
+    bg: module, surface, "surface-2": surface2, line: t.line, ink, "ink-2": ink2, "ink-3": ink3,
+    accent, "accent-ink": readable(t["accent-ink"], lum(accent) > 0.2 ? "#000000" : "#ffffff", [accent], 4.5),
+    "accent-text": accentText, link: accentText, "accent-ledge": mixHex(accent, "#000000", 0.58),
+    "line-strong": readable(mixHex(t.line, ink, 0.4), ink, [module, surface, pressed], 3),
+    focus, "focus-module": focus,
+    danger: status.danger, ok: status.ok, warn: status.warn, "danger-ledge": mixHex(status.danger, "#000000", 0.58),
+    case: frame, "case-ink": caseInk, "case-fill": caseFill,
+    "case-ink-3": readable(mixHex(caseInk, frame, 0.68), caseInk, [frame, caseFill], 4.5),
+    "case-line": readable(mixHex(caseInk, frame, 0.42), caseInk, [frame], 3),
+    "case-key": mixHex(caseInk, frame, 0.16), "case-ledge": mixHex(frame, "#000000", 0.5),
+    "case-accent": readable(accent, caseInk, [frame], 3),
+    "case-danger": readable(status.danger, caseInk, [frame], 4.5), "case-warn": readable(status.warn, caseInk, [frame], 4.5),
+    key, ledge: dark ? mixHex(key, "#000000", 0.62) : mixHex(ink, lighter(module, surface), 0.2),
+    "key-pressed": pressed, "key-pressed-ink": ink, "now-bg": nowBg,
+    field: dark ? surface : lighter("#ffffff", module),
+    "tip-bg": dark ? ink : frame, "tip-ink": dark ? module : caseInk
+  };
+}
+
+// A preset's corner radius r sets the small steps of the scale; modules (18)
+// and dialogs (22) keep theirs in every preset.
+function radiusLines(r: string): string[] {
+  const zero = parseFloat(r) === 0;
+  return [
+    `--radius-sm: max(calc(${r} - 2px), 0px);`,
+    `--radius-key: ${zero ? "0px" : `calc(${r} + 2px)`};`,
+    `--radius-lg: ${zero ? "0px" : `calc(${r} + 6px)`};`
+  ];
+}
+
+// The declarations for one scheme's overrides, with every variable the
+// design system derives from them. When the colours are hex, keysTokens()
+// computes the derived set with its contrast floors; otherwise the mixes are
+// left to the browser, and Chrome 109 falls back through withoutColorMix().
+export function declarations(tokens: Tokens, scheme?: Scheme): string {
+  const s = scheme ?? (HEX.test(tokens.bg || "") && contrast(tokens.bg, "#000000") < contrast(tokens.bg, "#ffffff") ? "dark" : "light");
   const lines = Object.entries(tokens).map(([key, value]) => `--${key}: ${value};`);
-  const hex = (...keys: string[]) => keys.every((k) => HEX.test(tokens[k] || ""));
-  const grounds = ["bg", "surface", "surface-2"].filter((k) => hex(k)).map((k) => tokens[k]);
-  const readableOnGrounds = hex("ink", "bg", "surface");
+  const { radius: _radius, ...base } = schemeBase(tokens, s);
+  if (Object.values(base).every((v) => HEX.test(v))) {
+    const derived = keysTokens(base, s);
+    for (const [key, value] of Object.entries(derived)) if (tokens[key] !== value) lines.push(`--${key}: ${value};`);
+  } else {
+    lines.push(
+      `--line-strong: color-mix(in srgb, var(--line) 60%, var(--ink));`,
+      `--ink-3: color-mix(in srgb, var(--ink-2) 90%, var(--bg));`,
+      `--link: var(--accent); --accent-text: var(--accent);`,
+      `--accent-ledge: color-mix(in srgb, var(--accent) 58%, #000000);`,
+      `--key: color-mix(in srgb, var(--ink) ${s === "dark" ? 15 : 8.5}%, var(--bg));`,
+      `--ledge: color-mix(in srgb, var(--ink) 20%, var(--bg));`,
+      `--key-pressed: var(--surface-2); --key-pressed-ink: var(--ink);`
+    );
+  }
   if (tokens.accent) {
-    const link = readableOnGrounds && hex("accent") ? readable(tokens.accent, tokens.ink, grounds, 4.5) : tokens.accent;
-    lines.push(`--focus: ${link};`);
-    lines.push(`--link: ${link};`);
-    lines.push(`--accent-text: ${link};`);
     lines.push(`--accent-soft: color-mix(in srgb, ${tokens.accent} 18%, var(--bg));`);
     lines.push(`--logo-bg: var(--accent);`);
     lines.push(`--logo-ink: var(--accent-ink);`);
   }
-  if (tokens.line) {
-    const strong = readableOnGrounds && hex("line") ? readable(mixHex(tokens.line, tokens.ink, 0.6), tokens.ink, [tokens.bg, tokens.surface], 3) : `color-mix(in srgb, ${tokens.line} 60%, var(--ink))`;
-    lines.push(`--line-strong: ${strong};`);
-  }
-  if (tokens["ink-2"]) {
-    let ink3 = `color-mix(in srgb, ${tokens["ink-2"]} 90%, var(--bg))`;
-    if (readableOnGrounds && hex("ink-2")) {
-      const faded = mixHex(tokens["ink-2"], tokens.bg, 0.9);
-      ink3 = readable(faded, tokens["ink-2"], grounds, 4.5);
-    }
-    lines.push(`--ink-3: ${ink3};`);
-  }
-  if (readableOnGrounds) {
-    const stock = contrast(tokens.bg, "#000000") > contrast(tokens.bg, "#ffffff") ? STATUS.light : STATUS.dark;
-    for (const [name, [fg, tint]] of Object.entries(stock)) lines.push(`--${name}: ${readable(fg, tokens.ink, [...grounds, tint], 4.5)};`);
-  }
-  if (tokens.radius) lines.push(`--radius-lg: calc(${tokens.radius} + 4px);`);
+  if (tokens.radius) lines.push(...radiusLines(tokens.radius));
   return lines.join(" ");
 }
 
@@ -256,11 +341,11 @@ export function declarations(tokens: Tokens): string {
 export function tokenCss(tokens: SchemeTokens): string {
   const parts: string[] = [];
   if (tokens.light) {
-    const d = declarations(tokens.light);
+    const d = declarations(tokens.light, "light");
     parts.push(`:root[data-theme="light"], :root[data-theme="system"] { ${d} }`);
   }
   if (tokens.dark) {
-    const d = declarations(tokens.dark);
+    const d = declarations(tokens.dark, "dark");
     parts.push(`:root[data-theme="dark"] { ${d} }`);
     parts.push(`@media (prefers-color-scheme: dark) { :root[data-theme="system"] { ${d} } }`);
   }

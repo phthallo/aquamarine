@@ -1,0 +1,85 @@
+/* Topbar layout, shared by every screen header: title and date controls on
+   the left; view controls (outlined) on the right, then a divider, quiet
+   secondary actions, the More menu and the one filled primary action. */
+:is(.page > header, .ext-html > header) .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
+/* At 260px or narrower the pane's tab names the screen, and the actions close up to fit. */
+@container (max-width: 260px) {
+  .page > header:has(.overflow-menu) > h1 { display: none; }
+  .page > header:has(.overflow-menu) > .actions { gap: 2px; margin-left: auto; }
+  .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 2px; padding-left: 4px; }
+  /* The calendar shows one day here, dated in the grid's head, so its title
+     goes too, and its actions wrap onto more rows rather than run past the tile. */
+  .page.calendar-page > header > .title-group { display: none; }
+  [data-tile] .page.calendar-page > header:has(.overflow-menu) > .actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; row-gap: 4px; }
+  .page.calendar-page > header .actions > .overflow-menu { padding-left: 0; border-left: 0; }
+  /* Three 44px buttons fill a 170px tile, so the divider goes. */
+  @media (pointer: coarse) {
+    .page > header:has(.overflow-menu) > .actions { gap: 0; }
+    .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 0; padding-left: 0; border-left: 0; }
+    .page > header:has(.overflow-menu) > .actions button { min-width: 44px; }
+  }
+}
+.page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
+.calendar-page > header .today-btn { margin-inline: 2px; }
+.view-picker .chev { color: var(--ink-3); margin-left: -2px; }
+/* On the corner, so setting the first filter does not widen the button and move the header actions. */
+.filter-btn { position: relative; }
+.filter-btn .badge { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 600; line-height: 17px; text-align: center; }
+[data-tile="compact"] .filter-btn .label { display: none; }
+/* Icon-only there, so a ghost with no cap or ledge, like the … beside them.
+   A set filter keeps its cap and count. :root outranks the kit's utilities. */
+:root [data-tile="compact"] .page > header .actions :is(.view-picker, .filter-btn:not(.on)) { border-color: transparent; background-color: transparent; box-shadow: none; padding-bottom: 0; }
+.split-btn { display: inline-flex; }
+.split-btn > :first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.split-btn > .split-more { width: 1.75rem; padding-inline: 0; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: inset 1px 0 0 color-mix(in srgb, var(--primary-foreground) 35%, transparent); }
+.split-icon-btn { display: inline-flex; flex: none; align-items: center; }
+.split-icon-btn > .split-icon-more { min-width: 24px; padding-inline: 0; }
+/* Labelled: the text button and its chevron fill the row as one control. */
+.split-icon-btn.labelled { flex: 1 1 auto; min-width: 0; }
+.split-icon-text { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 6px; padding-inline: 8px; font: inherit; font-size: var(--text-sm); }
+.split-icon-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split-icon-btn.labelled > .split-icon-text { border-start-end-radius: 0; border-end-end-radius: 0; }
+.split-icon-btn.labelled > .split-icon-more { border-start-start-radius: 0; border-end-start-radius: 0; }
+.segment.icon-segment button { display: inline-flex; align-items: center; padding: 4px 8px; }
+.doc .toolbar .page-actions { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
+/* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML
+   carries every state; these rules pick what shows for the pane. */
+.ext-overflow { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.ext-adaptive { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+/* Too narrow for the label, it stays on one line and ends in an ellipsis; the title has all of it. */
+.ext-adaptive > .ext-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-icon { display: inline-flex; }
+.ext-icon:empty { display: none; }
+/* details: ui.list's "Show more" is a button.ext-more. */
+details.ext-more { position: relative; display: none; }
+details.ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
+details.ext-more > summary::-webkit-details-marker { display: none; }
+details.ext-more > summary::before, details.ext-more[open] > summary::before { content: none; }
+.ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; white-space: nowrap; cursor: pointer; }
+.ext-more-items > button:focus-visible { background: var(--state-hover); }
+@media (hover: hover) and (pointer: fine) { .ext-more-items > button:hover { background: var(--state-hover); } }
+[data-tile="compact"] .ext-overflow > [data-collapse],
+[data-tile="medium"] .ext-overflow > [data-collapse="medium"] { display: none; }
+[data-tile="compact"] .ext-more-items > button,
+[data-tile="medium"] .ext-more-items > [data-collapse="medium"] { display: flex; }
+[data-tile="compact"] .ext-overflow > .ext-more,
+[data-tile="medium"] .ext-overflow:has(> [data-collapse="medium"]) > .ext-more { display: inline-block; }
+.ext-overflow > [data-collapse="always"] { display: none; }
+.ext-more-items > [data-collapse="always"] { display: flex; }
+.ext-overflow:has(> [data-collapse="always"]) > .ext-more { display: inline-block; }
+/* An extension's item with no icon in the app's own menu. */
+.menu-icon-slot { display: inline-block; flex: none; width: 14px; height: 14px; }
+/* Every item keeps a 14px icon slot so labels line up, as in the app's menus. */
+.ext-more-items > button > .ext-icon { display: inline-flex; flex: none; width: 14px; color: var(--ink-2); }
+.ext-more-items > button.ext-danger, .ext-more-items > button.ext-danger > .ext-icon { color: var(--danger); }
+/* ui.rowMenu: the ⋯ at the end of a list row, shown on hover or focus where there is a pointer. */
+li:has(> .ext-row-menu) { position: relative; }
+li:has(> .ext-row-menu > details[open]) { z-index: 1; }
+.ext-row-menu { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
+.ext-row-menu > details.ext-more { display: inline-block; }
+/* The :has() sits on the button, not on the li: an li:has() with the button
+   after it slowed typing in a long note by about 40%, as every list item
+   in the editor was checked again on each keystroke. */
+li[data-record] > button[data-go]:first-child:has(~ .ext-row-menu) { padding-right: calc(var(--btn-h-sm) + 16px); }
