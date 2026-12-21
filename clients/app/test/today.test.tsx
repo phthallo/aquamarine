@@ -6,6 +6,7 @@ import { todayScreen } from "../src/screens/today";
 import type { Nav } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
 import { watchFocus } from "../src/focus_return";
+import { undoLast } from "../src/notify";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { declarations, repoRoot } from "./css_rules";
@@ -109,6 +110,35 @@ describe("today timeline", () => {
     screen.el.querySelector<HTMLButtonElement>(".tl-fold")!.click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Send invoice"));
     screen.dispose!();
+  });
+
+  it("asks how long a finished task took, saves one tap with Undo, skips, and stays quiet with the preference off", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 15, 0));
+    const finished = (id: string, title: string, hour: number) =>
+      ({ id, title, status: "done", completed_at: new Date(2026, 10, 3, hour).toISOString(), estimated_minutes: 60, duration_minutes: 60, tags: [] });
+    const tasks = [finished("t1", "Write the report", 11), finished("t2", "Call the bank", 12)];
+    const { server, screen } = await mount({ preferences: { work_start: "09:00", work_end: "17:00" }, tasks });
+    const saved = (id: string) => server.state.tasks.find((t: { id: string }) => t.id === id).actual_minutes;
+
+    button(screen.el, "How long, 2 tasks").click();
+    await vi.waitFor(() => expect(document.querySelector(".q-pop .q-title")?.textContent).toBe("Call the bank"));
+    expect(document.querySelector(".q-pop .tl-meta")?.textContent).toBe("How long did it take? You planned 1 h.");
+    expect(screen.el.querySelector(".q-link")?.textContent).toBe("How long?");
+    button(document.querySelector(".q-pop")!, "2×").click();
+    await vi.waitFor(() => expect(saved("t2")).toBe(120));
+    await vi.waitFor(() => expect(document.querySelector(".q-pop .q-title")?.textContent).toBe("Write the report"));
+    button(document.querySelector(".q-pop")!, "Skip").click();
+    await vi.waitFor(() => expect(button(screen.el, "How long, 1 task")).toBeUndefined());
+    expect(saved("t1")).toBeUndefined();
+    await undoLast();
+    await vi.waitFor(() => expect(saved("t2")).toBeNull());
+    screen.dispose!();
+    document.body.innerHTML = "";
+
+    const off = await mount({ preferences: { work_start: "09:00", work_end: "17:00", ask_task_actuals: false }, tasks: [finished("t3", "Book trains", 11)] });
+    expect(off.screen.el.querySelector(".q-link")).toBeNull();
+    off.screen.dispose!();
   });
 
   it("shows the member's own tasks and unassigned ones, never another member's", async () => {

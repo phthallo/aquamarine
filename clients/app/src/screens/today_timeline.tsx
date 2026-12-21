@@ -31,7 +31,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { RelatedStrip } from "./related_strip";
-import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
+import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tookTasks, tooLateForLater, type Question, type Row } from "../today_timeline";
+import { nearestDuration } from "../task_choices";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
 
@@ -164,14 +165,45 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   );
 }
 
-// The questions as a link beside the date: overdue tasks, then one task
-// with no date that has waited too long, paged one at a time.
+// The "How long did it take?" answers, as fractions of the planned length.
+const TOOK_FACTORS: [string, number][] = [["½×", 0.5], ["1×", 1], ["2×", 2], ["3×", 3]];
+
+// Tasks asked "How long did it take?" today, answered or skipped, kept in
+// storage until the day ends like `laterToday`.
+function tookAsked(store: Store, today: () => string) {
+  const key = `took_asked:${store.accountId}`;
+  const load = (): { date: string; ids: string[] } | null => { try { return JSON.parse(store.read(key) || "null"); } catch { return null; } };
+  const [state, setState] = createSignal(load());
+  const ids = () => { const s = state(); return s && s.date === today() ? s.ids : []; };
+  return {
+    ids,
+    add: (id: string) => {
+      const next = { date: today(), ids: [...ids(), id] };
+      setState(next);
+      store.write(key, JSON.stringify(next));
+    }
+  };
+}
+
+// The questions as a link beside the date: overdue tasks, finished tasks
+// to ask the time taken of, then one task with no date that has waited too
+// long, paged one at a time.
 function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: ReadonlySet<string>; dismiss: (id: string) => void }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   const [index, setIndex] = createSignal(0);
   const today = () => store().today!.date;
-  const list = createMemo(() => questions(props.overdue, unscheduledTasks(store(), today()), Date.now(), props.dismissed));
+  const asked = tookAsked(props.store, today);
+  const took = createMemo(() => {
+    if (store().preferences.ask_task_actuals === false) return [];
+    const focus = new Map<string, number>();
+    for (const s of store().focusSessions.values()) {
+      if (s.task_id && s.ended_at) focus.set(s.task_id, (focus.get(s.task_id) || 0) + (Date.parse(s.ended_at) - Date.parse(s.started_at)) / 60_000);
+    }
+    const tz = store().pref("timezone") || undefined;
+    return tookTasks(dayTasks(store()), focus, instant(today(), 0, 0, tz).getTime(), asked.ids());
+  });
+  const list = createMemo(() => questions(props.overdue, unscheduledTasks(store(), today()), Date.now(), props.dismissed, took()));
   // Two or more slipped tasks are offered Replan as one, above the questions.
   const slipped = createMemo(() => (store(), slippedTasks(props.store).length));
   const replan = () => slipped() >= 2;
@@ -201,14 +233,31 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
     if (list().length === 0) setOpen(false);
     deleteNote(`Deleted ${task.title || "task"}`, props.store.holdDelete("task", task.id));
   }
-  const asked = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today())}` : `has had no date for ${q.weeks} weeks`;
+  // A time-taken answer or Skip is kept for the day and counts toward its
+  // limit; Undo of a saved time does not ask again.
+  function tookAnswer(minutes: number | null) {
+    const task = current()!.task;
+    asked.add(task.id);
+    if (list().length === 0) setOpen(false);
+    if (minutes == null) return;
+    void (async () => {
+      if (await attempt(() => props.store.updateTask(task.id, { actual_minutes: minutes }))) {
+        undoNote(`Took ${fmtMinutes(minutes)}`, () => props.store.updateTask(task.id, { actual_minutes: null }), () => props.store.updateTask(task.id, { actual_minutes: minutes }));
+      }
+    })();
+  }
+  const meta = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today())}`
+    : q.kind === "took" ? `How long did it take? You planned ${fmtMinutes(q.planned)}.` : `has had no date for ${q.weeks} weeks`;
   const late = () => list().filter((q) => q.kind === "overdue").length;
+  const onlyTook = () => list().length > 0 && list().every((q) => q.kind === "took");
+  const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
   // The number shows in the tooltip, the name and the popover's pager.
   const words = () => {
     const n = late();
     if (!list().length) return `Overdue, ${slipped()} tasks slipped`;
-    if (!n) return "To decide, 1 task";
-    return `Overdue, ${n} ${n === 1 ? "task" : "tasks"}${list().length > n ? " and 1 to decide" : ""}`;
+    if (onlyTook()) return `How long, ${tasks(list().length)}`;
+    if (!n) return `To decide, ${tasks(list().length)}`;
+    return `Overdue, ${tasks(n)}${list().length > n ? ` and ${list().length - n} to decide` : ""}`;
   };
   function startReplan() {
     setOpen(false);
@@ -218,8 +267,9 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
   return (
     <Show when={list().length || replan()}>
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
-        <PopoverTrigger as={Button} variant="link" size="sm" tone="warn" class="q-link" aria-label={words()} ref={(el: HTMLElement) => tip(el, words, "bottom-start")}>
-          <span class="presence-dot" aria-hidden="true" />{late() || !list().length || replan() ? "Overdue" : "To decide"}
+        <PopoverTrigger as={Button} variant="link" size="sm" tone={onlyTook() && !replan() ? "quiet" : "warn"} class="q-link" aria-label={words()} ref={(el: HTMLElement) => tip(el, words, "bottom-start")}>
+          <Show when={!onlyTook() || replan()}><span class="presence-dot" aria-hidden="true" /></Show>
+          {late() || !list().length || replan() ? "Overdue" : onlyTook() ? "How long?" : "To decide"}
         </PopoverTrigger>
         <PopoverContent class="q-pop w-[340px]" trapFocus>
           <Show when={replan()}>
@@ -236,8 +286,8 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
                 </Stepper>
               </Show>
               <b class="q-title">{q().task.title}</b>
-              <span class="tl-meta">{asked(q())}</span>
-              <span class="tl-actions">
+              <span class="tl-meta">{meta(q())}</span>
+              <Show when={q().kind === "took" ? q() as Extract<Question, { kind: "took" }> : null} fallback={<span class="tl-actions">
                 <Show when={q().kind === "overdue"} fallback={<>
                   <Button variant="outline" size="sm" onClick={() => answer((t) => setDue(t, endOfWeek(today()), "Due this week"))}>This week</Button>
                   <Button variant="outline" size="sm" onClick={() => answer(someday)}>Someday</Button>
@@ -246,7 +296,15 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
                   <Button variant="outline" size="sm" onClick={() => answer((t) => setDue(t, tomorrow(), "Due tomorrow"))}>Tomorrow</Button>
                 </Show>
                 <Button variant="danger-quiet" size="sm" onClick={remove}>Delete</Button>
-              </span>
+              </span>}>{(t) => (
+                <span class="tl-actions">
+                  <For each={TOOK_FACTORS}>{([label, factor]) => {
+                    const minutes = () => nearestDuration(t().planned * factor);
+                    return <Button variant="outline" size="sm" ref={(el: HTMLElement) => tip(el, () => fmtMinutes(minutes()), "bottom")} onClick={() => tookAnswer(minutes())}>{label}</Button>;
+                  }}</For>
+                  <Button variant="ghost" size="sm" onClick={() => tookAnswer(null)}>Skip</Button>
+                </span>
+              )}</Show>
             </>
           )}</Show>
         </PopoverContent>

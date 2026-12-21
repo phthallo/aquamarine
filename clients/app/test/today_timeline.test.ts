@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline, endOfWeek, focusMinutes, nextQuestion, pastDay, questions, tooLateForLater, type TimelineInput } from "../src/today_timeline";
+import { buildTimeline, endOfWeek, focusMinutes, nextQuestion, pastDay, questions, tookTasks, tooLateForLater, type TimelineInput } from "../src/today_timeline";
 import { blockMinutes } from "../src/store";
 import type { CalendarEvent, Task } from "../src/types";
 
@@ -146,6 +146,26 @@ describe("today question", () => {
     const ids = (dismissed: string[]) => questions([task("a"), task("b")], [stale], now, new Set(dismissed)).map((q) => q.task.id);
     expect(ids([])).toEqual(["a", "b", "stale"]);
     expect(ids(["a", "stale"])).toEqual(["b"]);
+  });
+
+  it("asks the time taken of today's finished tasks with a set length and little focus time, newest first, three a day", () => {
+    const dayStart = Date.parse("2026-11-03T00:00:00Z");
+    const done = (id: string, hour: number, extra: Partial<Task> = {}) =>
+      task(id, { status: "done", completed_at: `2026-11-03T${String(hour).padStart(2, "0")}:00:00Z`, estimated_minutes: 60, ...extra });
+    const tasks = [
+      done("a", 9), done("b", 10), done("c", 11), done("d", 8),
+      done("yesterday", 9, { completed_at: "2026-11-02T20:00:00Z" }),
+      done("no-length", 9, { estimated_minutes: null }),
+      done("answered", 9, { actual_minutes: 45 }),
+      done("focused", 9)
+    ];
+    const focus = new Map([["focused", 30], ["a", 29]]);
+    const ids = (asked: string[]) => tookTasks(tasks, focus, dayStart, asked).map((t) => t.id);
+    expect(ids([])).toEqual(["c", "b", "a"]);
+    expect(ids(["c", "b"])).toEqual(["a"]);
+    expect(ids(["c", "b", "a"])).toEqual([]);
+    expect(questions([task("late")], [], now, new Set(), tookTasks(tasks, focus, dayStart, [])).map((q) => `${q.kind} ${q.task.id}`))
+      .toEqual(["overdue late", "took c", "took b", "took a"]);
   });
 });
 

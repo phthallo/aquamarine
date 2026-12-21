@@ -216,17 +216,38 @@ export function pastDay(input: { events: CalendarEvent[]; scheduled: Task[]; don
   return rows.sort((a, b) => a.at - b.at);
 }
 
-// The questions to page through: every overdue task, then the task with no
-// deadline that has waited longest past the stale limit.
-export function questions(overdue: Task[], unscheduled: Task[], now: number, dismissed: ReadonlySet<string>): Question[] {
+// The questions to page through: every overdue task, then the finished
+// tasks to ask the time taken of, then the task with no deadline that has
+// waited longest past the stale limit.
+export function questions(overdue: Task[], unscheduled: Task[], now: number, dismissed: ReadonlySet<string>, took: Task[] = []): Question[] {
   const out: Question[] = overdue.filter((t) => !dismissed.has(t.id)).map((task) => ({ kind: "overdue", task }));
+  for (const task of took) if (!dismissed.has(task.id)) out.push({ kind: "took", task, planned: task.estimated_minutes! });
   const stale = nextQuestion([], unscheduled, now, dismissed);
   if (stale) out.push(stale);
   return out;
 }
 
+// At most this many "How long did it take?" questions a day.
+export const TOOK_PER_DAY = 3;
+
+// The tasks finished since `dayStart` to ask the time taken of, newest
+// first: ones with a length the person set and no time taken, whose focus
+// sessions cover under half of that length. `asked` holds today's answered
+// and skipped ids; they count toward the day's limit.
+export function tookTasks(done: Task[], focus: ReadonlyMap<string, number>, dayStart: number, asked: readonly string[]): Task[] {
+  const room = TOOK_PER_DAY - asked.length;
+  if (room <= 0) return [];
+  return done
+    .filter((t) => t.status === "done" && t.completed_at && Date.parse(t.completed_at) >= dayStart
+      && (t.estimated_minutes ?? 0) > 0 && t.actual_minutes == null && !asked.includes(t.id)
+      && (focus.get(t.id) ?? 0) < t.estimated_minutes! / 2)
+    .sort((a, b) => b.completed_at!.localeCompare(a.completed_at!))
+    .slice(0, room);
+}
+
 export type Question =
   | { kind: "overdue"; task: Task }
+  | { kind: "took"; task: Task; planned: number }
   | { kind: "stale"; task: Task; weeks: number };
 
 // One thing to ask at a time: an overdue task, else the task with no
