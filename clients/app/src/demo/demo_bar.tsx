@@ -105,7 +105,7 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
     props.backend.reset()
     props.session.removeItem(OFFERED)
     location.hash = ""
-    location.reload()
+    void props.backend.written().then(() => location.reload())
   }
 
   // The bar holds all three questions only where they fit beside the rest.

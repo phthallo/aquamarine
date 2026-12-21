@@ -19,12 +19,19 @@ import { watchErrors } from "../diagnostics";
 import { watchKeyboardInset } from "../ui/keyboard-inset";
 import { DemoBackend } from "./backend";
 import { DemoShell } from "./demo_bar";
-import { prefixedStorage } from "./storage";
+import { openDemoStorage, prefixedStorage } from "./storage";
+import { storageOutbox } from "../outbox_db";
+import { keepDeviceKeysInMemory } from "../device_key";
 
+const local = await openDemoStorage();
+// What the app keeps in localStorage by name (open folders, views, recent
+// items) goes to the demo's storage too, so the demo never changes the
+// real app's.
+Object.defineProperty(window, "localStorage", { value: local, configurable: true });
+keepDeviceKeysInMemory();
 watchErrors();
 fitViewport();
 watchKeyboardInset();
-const local = prefixedStorage(window.localStorage);
 const session = prefixedStorage(window.sessionStorage);
 const backend = new DemoBackend(local);
 // As web_boot.js signs the web app in. The address is never fetched: the
@@ -39,7 +46,9 @@ if (local.getItem("account") !== backend.account) {
   local.setItem("cursor", "0");
   local.setItem("account", backend.account);
 }
-const store = await Store.open(local, { fetch: backend.fetch, session, account: backend.account, deviceName: "Demo" });
+// Unsent writes stay with the rest of the demo's storage, never in the
+// real app's outbox database.
+const store = await Store.open(local, { fetch: backend.fetch, session, account: backend.account, deviceName: "Demo", outbox: storageOutbox(local) });
 store.vault = new Vault(store, null);
 store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
 startEink(false);

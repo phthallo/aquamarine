@@ -1,5 +1,6 @@
 import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, Task } from "../types";
 import { isoDate } from "../format";
+import type { OutboxDb } from "../outbox_db";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
 import { occurrencesIn } from "../recurrence";
 import { derivedFields, linkTargets } from "../markdown";
@@ -170,6 +171,8 @@ export interface StoreOptions {
   // A window beside the desktop app's main one (the launcher): it takes
   // over no outbox but its own, as a second copy of the app does.
   ownOutbox?: boolean;
+  // Where unsent writes are kept, in place of the app's IndexedDB outbox.
+  outbox?: OutboxDb;
 }
 
 // Text kept in the snapshot sealed with the workspace's key for pages or

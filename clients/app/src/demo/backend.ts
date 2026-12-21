@@ -142,9 +142,9 @@ const overlaps = (event: CalendarEvent, date: string) => ymd(new Date(event.star
 
 export class DemoBackend extends EventTarget {
   state: DemoState;
-  private storage: Storage;
+  private storage: Storage & { written?(): Promise<void> };
 
-  constructor(storage: Storage, today = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  constructor(storage: Storage & { written?(): Promise<void> }, today = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
     super();
     this.storage = storage;
     let kept: DemoState | null = null;
@@ -157,11 +157,16 @@ export class DemoBackend extends EventTarget {
   // The workspace's id, which changes when the demo starts over.
   get account() { return `${DEMO_ACCOUNT}-${this.state.epoch}`; }
 
-  // Back to the starter sets, dated from today.
+  // Back to the starter sets, dated from today. The app's copy of the old
+  // workspace and its unsent writes go with it.
   reset(today = new Date()) {
+    this.storage.clear();
     this.state = seededState(today, String(this.state.preferences.timezone || "UTC"));
     this.save();
   }
+
+  // Resolves once the workspace is kept, for a reload to find it.
+  written() { return this.storage.written?.() ?? Promise.resolve(); }
 
   get writes() { return this.state.writes; }
 

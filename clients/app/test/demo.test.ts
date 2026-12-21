@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DemoBackend, NOT_IN_DEMO } from "../src/demo/backend";
 import { FIXTURES, playable } from "../src/demo/fixtures";
-import { prefixedStorage } from "../src/demo/storage";
+import { openDemoStorage, prefixedStorage, type Backing } from "../src/demo/storage";
 
 const API = "http://localhost/demo/api/v1";
 
@@ -14,18 +14,74 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// The demo's IndexedDB database, as a reload finds it.
+function memoryBacking() {
+  const kept = new Map<string, string>();
+  const backing: Backing = {
+    async load() { return [...kept]; },
+    async write(changes) { for (const [k, v] of changes) { if (v == null) kept.delete(k); else kept.set(k, v); } }
+  };
+  return { kept, backing };
+}
+
+// A page load of demo.html: its storage, read in full, and the stand-in.
+async function load(backing: Backing) {
+  const storage = await openDemoStorage(backing, localStorage);
+  return { storage, backend: new DemoBackend(storage) };
+}
+
 describe("the demo", () => {
-  it("leaves a signed-in session's storage alone, start over included", async () => {
+  // The owner's browser: signed in to the real app on the same origin, with
+  // localStorage nearly full and keys an earlier demo left behind.
+  it("seeds its own workspace beside a signed-in session and an earlier demo's keys", async () => {
     localStorage.setItem("server", "https://example.test");
     localStorage.setItem("token", "real-token");
     localStorage.setItem("account", "real-account");
-    const before = { ...localStorage };
-    const demo = prefixedStorage(localStorage);
-    const backend = new DemoBackend(demo);
+    localStorage.setItem("snapshot:https://example.test|real-account", "{}");
+    const real = { ...localStorage };
+    localStorage.setItem("aquamarine_demo:account", "demo-workspace");
+    localStorage.setItem("aquamarine_demo:token", "demo");
+    localStorage.setItem("aquamarine_demo:needs_profile", "false");
+    localStorage.setItem("aquamarine_demo:demo_state", JSON.stringify({ version: 1, pages: [], tasks: [], events: [], projects: [], changes: [], cursor: 0, preferences: {}, writes: 0 }));
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("exceeded the quota", "QuotaExceededError"); });
+    const { kept, backing } = memoryBacking();
+
+    const { backend } = await load(backing);
+    expect(backend.state.pages.some((p) => p.title === "Driftwood Hack")).toBe(true);
+    expect((await call(backend, "GET", "/me")).status).toBe(200);
     await call(backend, "POST", "/tasks", { title: "Pack the extension leads" });
-    demo.setItem("token", "demo");
-    demo.clear();
-    expect({ ...localStorage }).toEqual(before);
+    await backend.written();
+
+    expect(full).not.toHaveBeenCalled();
+    expect({ ...localStorage }).toEqual(real);
+    expect(kept.has("demo_state")).toBe(true);
+  });
+
+  it("keeps the workspace across a reload, and starts over with a new one", async () => {
+    const { kept, backing } = memoryBacking();
+    const first = await load(backing);
+    await call(first.backend, "POST", "/tasks", { title: "Pack the extension leads" });
+    first.storage.setItem("snapshot:demo", "{}");
+    await first.backend.written();
+
+    const again = await load(backing);
+    expect(again.backend.account).toBe(first.backend.account);
+    expect(again.backend.state.tasks.some((t) => t.title === "Pack the extension leads")).toBe(true);
+
+    again.backend.reset();
+    await again.backend.written();
+    expect([...kept.keys()]).toEqual(["demo_state"]);
+    const fresh = await load(backing);
+    expect(fresh.backend.account).not.toBe(first.backend.account);
+    expect(fresh.backend.state.tasks.some((t) => t.title === "Pack the extension leads")).toBe(false);
+    expect(fresh.backend.state.pages.some((p) => p.title === "Driftwood Hack")).toBe(true);
+  });
+
+  it("runs for the tab when its database cannot be read", async () => {
+    const { backend } = await load({ load: () => Promise.reject(new Error("blocked")), write: () => Promise.reject(new Error("blocked")) });
+    expect(backend.state.pages.length).toBeGreaterThan(0);
+    await call(backend, "POST", "/tasks", { title: "Pack the extension leads" });
+    await backend.written();
   });
 
   it("sends nothing over the network and refuses writes it doesn't know", async () => {

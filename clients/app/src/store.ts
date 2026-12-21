@@ -17,11 +17,11 @@ export { CONFLICT_COPY, QUIET_CHANGE, FOCUS_MINUTES, CRASH_NOTICE_ID, isRoutineN
 // flushes in order; a write the server could not be reached for waits for
 // the next sync. The server's record wins once it answers.
 export class Store extends StoreSearch {
-  constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app", session = memoryStorage(), account }: StoreOptions = {}) {
+  constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app", session = memoryStorage(), account, outbox }: StoreOptions = {}) {
     super();
     this.storage = storage;
     this._session = session;
-    this._outboxDb = outboxDb(storage);
+    this._outboxDb = outbox ?? outboxDb(storage);
     // Extensions' requests go through it too, so every write is counted.
     this.fetchFn = ((input, init) => {
       if (init?.method && init.method !== "GET") this.writesSent++;

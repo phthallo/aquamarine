@@ -160,8 +160,13 @@ export class DeviceKeys {
   }
 }
 
+// The demo, on the same origin as the web app, must never read or add to
+// the browser's real device key.
+let memoryOnly = false;
+export function keepDeviceKeysInMemory() { memoryOnly = true; }
+
 export function deviceKeys(): DeviceKeys {
-  const browser = typeof indexedDB === "undefined" ? memoryStore() : indexedDbStore();
+  const browser = memoryOnly || typeof indexedDB === "undefined" ? memoryStore() : indexedDbStore();
   // The desktop's Rust side falls back to a file itself when the system has
   // no keychain, so the key never moves into the webview.
   return new DeviceKeys(inTauri() ? [keychainStore()] : [browser]);

@@ -2,7 +2,7 @@
 
 ## Summary
 
-`/demo` opens the real web app with no account and no server behind it. A signed-out visitor reaches it from the home page's "Try the demo" ([public site](../external/public-site-and-docs.md)). The person sees a workspace named "Demo" that already holds two sample sets: a 24-hour hackathon ("Driftwood Hack") and a term of coursework (two courses, "BIO 214 Marine Ecology" and "CS 220 Data Structures"). Every screen, editor and setting works on that data. Nothing leaves the browser: the app's requests go to a stand-in for the API (`clients/app/src/demo/backend.ts`) that keeps the workspace in `localStorage`, under keys that start with `aquamarine_demo:`, so a real session in the same browser is never read or changed.
+`/demo` opens the real web app with no account and no server behind it. A signed-out visitor reaches it from the home page's "Try the demo" ([public site](../external/public-site-and-docs.md)). The person sees a workspace named "Demo" that already holds two sample sets: a 24-hour hackathon ("Driftwood Hack") and a term of coursework (two courses, "BIO 214 Marine Ecology" and "CS 220 Data Structures"). Every screen, editor and setting works on that data. Nothing leaves the browser: the app's requests go to a stand-in for the API (`clients/app/src/demo/backend.ts`) that keeps the workspace in an IndexedDB database of its own, `aquamarine_demo`. The demo uses no `localStorage`: what the app keeps there by name (open folders, views) goes to the same database, its unsent writes stay there rather than in the app's outbox database, and its device key is held in memory. A real session in the same browser, including a nearly full `localStorage`, is never read or changed. Keys an older demo left in `localStorage` (starting `aquamarine_demo:`) are deleted on load.
 
 A bar across the top holds "Demo", three scripted questions, "Start over" and the filled button "Keep using it". The questions are "Plan my hackathon week", "Turn this lecture note into tasks" and "What's waiting for me?". The model is not called: each question replays a fixture, a recorded reply and a list of proposed changes, through the same proposal rows the [AI bar](../ai/ai-bar.md) uses.
 
@@ -54,7 +54,8 @@ The panel's "Close" (×), or Escape inside the panel, stops a reply that is stil
 
 ## Edge cases
 
-- Storage full: the workspace keeps working in that tab and is lost on reload.
+- IndexedDB blocked or full: the workspace keeps working in that tab and is lost on reload.
+- "Start over" deletes everything in the demo's database, then seeds it again.
 - Two demo tabs: each keeps its own copy and the last one to write wins on the next load.
 - A stored workspace from an older demo version is replaced by a fresh one.
 - The replies are fixed text written for the day the sets were seeded ("Driftwood Hack is in 9 days"). On a later visit to a kept workspace they no longer match the dates until "Start over".
