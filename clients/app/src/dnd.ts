@@ -74,14 +74,9 @@ const THRESHOLD = 5;
 
 const targets = new Map<Element, DropHandlers>();
 let drag: Drag | null = null;
-// A drag just ended. The browser fires a click after its pointerup on the
-// nearest element holding both ends of the drag (the card, or the list or
-// column it moved within), which must not open the card or add a task.
-let swallow = false;
-const swallowClick = () => {
-  swallow = true;
-  nextTask(() => { swallow = false; });
-};
+// The element a drag just started from: the click the browser fires on it
+// after pointerup must not open or activate it.
+let swallow: Element | null = null;
 
 // The hold for fingers and pens, edge scrolling, resting and haptics, kept
 // out of the startup bundle. A touch screen loads it at once; elsewhere the
@@ -243,10 +238,13 @@ export function pointAt(target: { el: Element; handlers: DropHandlers } | null, 
 // Drops the keyboard drag where it points; false when it points nowhere.
 export function dropAt(spot: Spot | null) {
   if (!drag) return false;
-  const { target, payload } = drag;
+  const { target, payload, source } = drag;
   const dropped = !!(target && spot);
   if (dropped) target!.handlers.drop(payload, new MouseEvent("pointerup", { clientX: spot!.x, clientY: spot!.y }));
-  swallowClick();
+  if (source) {
+    swallow = source;
+    nextTask(() => { if (swallow === source) swallow = null; });
+  }
   end();
   return dropped;
 }
@@ -314,18 +312,8 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
   loadKit();
 }
 
-// The pointer is still down, so the click after its release is swallowed too.
 function escape(e: KeyboardEvent) {
-  if (e.key !== "Escape" || !drag) return;
-  const win = drag.doc.defaultView!;
-  const up = () => {
-    win.removeEventListener("pointerup", up, true);
-    win.removeEventListener("pointercancel", up, true);
-    swallowClick();
-  };
-  win.addEventListener("pointerup", up, true);
-  win.addEventListener("pointercancel", up, true);
-  end();
+  if (e.key === "Escape") end();
 }
 
 // A system gesture on the drag's pointer, or a second finger, puts it back.
@@ -378,8 +366,11 @@ export function track(e: MouseEvent) {
 
 function finish(e: MouseEvent) {
   if (!drag || foreign(e)) return;
-  const { target, payload, touch } = drag;
-  swallowClick();
+  const { target, payload, source, touch } = drag;
+  if (source) {
+    swallow = source;
+    nextTask(() => { if (swallow === source) swallow = null; });
+  }
   if (target) {
     target.handlers.drop(payload, e);
     if (touch) kit?.bump();
@@ -410,6 +401,6 @@ export function end() {
 }
 
 document.addEventListener("click", (e) => {
-  if (swallow) { e.stopPropagation(); e.preventDefault(); }
-  swallow = false;
+  if (swallow && swallow.contains(e.target as Node)) { e.stopPropagation(); e.preventDefault(); }
+  swallow = null;
 }, true);
