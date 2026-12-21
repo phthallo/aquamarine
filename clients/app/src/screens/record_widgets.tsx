@@ -1,6 +1,6 @@
-import { createEffect, createMemo, For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { useStore } from "../solid";
-import type { Page, Task } from "../types";
+import type { Task } from "../types";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { dayLabel, isoDate } from "../format";
@@ -9,40 +9,7 @@ import { tagChipClass, taskDay } from "../views/task_views";
 import { CheckButton } from "~/ui/check-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { atLeast } from "~/ui/responsive";
-import { ensureBody, OpenButton, type WidgetProps } from "./widgets";
-
-export function NoteWidget(props: WidgetProps) {
-  const store = useStore(props.store);
-  const page = () => (store().pages.get(props.config.page_id!) as Page | undefined) || null;
-  const linkTarget = createMemo(() => store().linkResolver());
-  createEffect(() => ensureBody(props.store, page()));
-  function click(e: MouseEvent) {
-    const link = (e.target as HTMLElement).closest("a");
-    if (link?.dataset.attachment != null) {
-      e.preventDefault();
-      void props.store.attachments.download(link.dataset.attachment);
-      return;
-    }
-    if (!link || link.dataset.wiki == null) return;
-    e.preventDefault();
-    const target = store().linkTarget(link.dataset.wiki) as Page | null;
-    target ? props.nav.page(target.id) : props.nav.newPage(link.dataset.wiki);
-  }
-  return (
-    <WidgetBody>
-      <Show when={page()} fallback={<WidgetEmpty text="Note deleted" />}>{(p) => (
-        <>
-          <Show when={p().body != null} fallback={<WidgetEmpty text="Loading" />}>
-            <Show when={p().body!.trim()} fallback={<WidgetEmpty text="Empty note" />}>
-              <div class="prose" innerHTML={render(p().body!, { exists: (t) => linkTarget()(t) != null, attachment: store().attachments.lookup })} onClick={click} />
-            </Show>
-          </Show>
-          <OpenButton head={props.head} label="Open note" onOpen={() => props.nav.page(p().id)} />
-        </>
-      )}</Show>
-    </WidgetBody>
-  );
-}
+import { OpenButton, type WidgetProps } from "./widgets";
 
 // The task's title as the widget's heading, with its date and tags under it;
 // a medium or full tile adds its notes and subtasks. The tab says "Task",

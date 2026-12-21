@@ -35,8 +35,8 @@ const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) =>
 const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.ActivityWidget })));
 const NeedsWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.NeedsWidget })));
 const WorkingWidget = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingWidget })));
+const NoteWidget = lazy(() => import("./screen_widget").then((m) => ({ default: m.NoteWidget })));
 // Markdown rendering (DOMPurify) stays out of the startup scripts.
-const NoteWidget = lazy(() => import("./record_widgets").then((m) => ({ default: m.NoteWidget })));
 const TaskWidget = lazy(() => import("./record_widgets").then((m) => ({ default: m.TaskWidget })));
 
 // What the active tab shows, for widgets that follow the open note.
@@ -106,7 +106,7 @@ export function WidgetIcon(props: { def: WidgetDef }) {
 export function widgetTitle(store: Store, widget: Widget) {
   const def = widgetByKind(widget.kind);
   if (!def) return widget.kind;
-  if (def.needs === "page") return store.pages.get(widget.page_id!)?.title || def.name;
+  if (def.needs === "page") { const page = store.pages.get(store.serverId(widget.page_id!)); return page?.title ? noteTitle(page) : def.name; }
   if (def.needs === "routine") return store.routines.get(widget.routine_id!)?.name || def.name;
   if (widget.kind === "saved-view" && widget.view_id) return (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[widget.view_id]?.name || "Saved view";
   return def.name;
@@ -182,7 +182,7 @@ export function OpenButton(props: { head: () => HTMLElement | undefined; label: 
 
 // Loads the page body once so the outline and links can read it. The
 // store's change event re-runs whatever reads the page.
-export function ensureBody(store: Store, page: Page | null) {
+function ensureBody(store: Store, page: Page | null) {
   if (!page || page.body != null || page.loading) return;
   page.loading = true;
   attempt(() => store.loadPage(page.id));
