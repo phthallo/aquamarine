@@ -97,7 +97,10 @@ json_top_level='
   { print }'
 
 bump Cargo.toml 1 "$toml_section" -v section='[workspace.package]'
-bump Cargo.lock 5 "$lock_entries" -v names='^name = "aquamarine-(contract|core|runner|server|wasm)"$'
+# Every crate under crates/ takes the workspace version.
+crates=(crates/aquamarine-*)
+crate_names=$(printf '%s\n' "${crates[@]#crates/aquamarine-}" | paste -sd'|' -)
+bump Cargo.lock "${#crates[@]}" "$lock_entries" -v names="^name = \"aquamarine-($crate_names)\"\$"
 bump clients/app/src-tauri/Cargo.toml 1 "$toml_section" -v section='[package]'
 bump clients/app/src-tauri/Cargo.lock 1 "$lock_entries" -v names='^name = "aquamarine"$'
 bump clients/app/package.json 1 "$json_top_level"
