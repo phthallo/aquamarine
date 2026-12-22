@@ -9,7 +9,7 @@ export interface WorkflowVersion { id: string; replaced_at: string; settings: Re
 
 // Keys of an answered workflow that are its state, as the server leaves them out.
 const STATE = new Set([
-  "id", "level", "enabled", "auto_since", "warning", "next_run_at", "failures", "may_loop", "last_run", "waiting", "device_context",
+  "id", "level", "enabled", "auto_since", "warning", "next_run_at", "failures", "may_loop", "last_run", "waiting", "week", "device_context",
   "waiting_for_device", "due", "writers", "full_access_clients", "full_access_integrations", "key", "conditions_gone",
   "proposed_by", "proposed_saves", "proposed_fetches", "extension"
 ]);

@@ -13,6 +13,7 @@ use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
@@ -232,6 +233,8 @@ pub(super) async fn answer(conn: &mut PgConnection, id: Uuid, zone: Tz) -> Resul
 
 /// Runs of a workflow per page.
 pub(crate) const RUNS_PAGE: i64 = 10;
+/// Runs of all of a member's workflows per page.
+const MEMBER_RUNS_PAGE: i64 = 30;
 
 /// A workflow's latest try (`workflow_tries`), as a run of a conversation is
 /// answered; tries are left out of [`of_workflow`].
@@ -271,12 +274,93 @@ pub(crate) async fn of_workflow(
     .bind(before)
     .fetch_all(&mut *conn)
     .await?;
+    of_rows(conn, &rows, zone).await
+}
+
+/// Which of a member's workflow runs [`of_member`] answers.
+pub(crate) struct RunFilter<'a> {
+    pub(crate) before: Option<Uuid>,
+    pub(crate) workflow: Option<Uuid>,
+    /// A [`RunStatus`], or `review` for a run with changes still to review.
+    pub(crate) result: Option<&'a str>,
+    pub(crate) days: Option<i32>,
+    /// Part of the workflow's name.
+    pub(crate) q: Option<&'a str>,
+}
+
+impl RunFilter<'_> {
+    /// Whether `text` is a value of `result`.
+    pub(crate) fn is_result(text: &str) -> bool {
+        text == "review" || RunStatus::parse(text).is_some()
+    }
+}
+
+/// A page of the runs of every workflow of member `user` in workspace
+/// `account`, newest first, each as [`of_workflow`] answers it with its
+/// `workflow`, `{id, name}`.
+pub(crate) async fn of_member(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    filter: &RunFilter<'_>,
+    zone: Tz,
+) -> Result<Vec<Value>, ApiError> {
+    let columns = COLUMNS
+        .split(", ")
+        .map(|column| format!("r.{column}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rows = sqlx::query(&format!(
+        "SELECT {columns}, r.started_by, r.usage, w.id AS workflow_id, \
+         w.name AS workflow_name \
+         FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+         WHERE w.account_id = $1 AND w.user_id = $2 AND NOT r.context ? 'replay' \
+         AND ($3::uuid IS NULL OR (r.created_at, r.id) < \
+           (SELECT b.created_at, b.id FROM ai_runs b WHERE b.id = $3 AND b.user_id = $2)) \
+         AND ($4::uuid IS NULL OR w.id = $4) \
+         AND ($5::text IS NULL OR r.status = $5 OR ($5 = 'review' AND EXISTS \
+           (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed' \
+            AND NOT {}))) \
+         AND ($6::timestamp IS NULL OR r.created_at >= $6) \
+         AND ($7::text IS NULL OR position(lower($7) IN lower(w.name)) > 0) \
+         ORDER BY r.created_at DESC, r.id DESC LIMIT {MEMBER_RUNS_PAGE}",
+        super::agent::auto_apply_sql()
+    ))
+    .bind(account)
+    .bind(user)
+    .bind(filter.before)
+    .bind(filter.workflow)
+    .bind(filter.result)
+    .bind(
+        filter
+            .days
+            .map(|days| time::now() - TimeDelta::days(i64::from(days))),
+    )
+    .bind(filter.q)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = of_rows(conn, &rows, zone).await?;
+    for (json, row) in out.iter_mut().zip(&rows) {
+        json["workflow"] = json!({
+            "id": row.try_get::<Uuid, _>("workflow_id")?,
+            "name": row.try_get::<String, _>("workflow_name")?,
+        });
+    }
+    Ok(out)
+}
+
+/// The workflow runs `rows`, [`COLUMNS`] with `started_by` and `usage`.
+async fn of_rows(
+    conn: &mut PgConnection,
+    rows: &[PgRow],
+    zone: Tz,
+) -> Result<Vec<Value>, ApiError> {
     let runs = rows
         .iter()
         .map(AiRun::from_row)
         .collect::<Result<Vec<_>, _>>()?;
     let mut out = with_actions(conn, &runs, zone).await?;
-    for ((json, run), row) in out.iter_mut().zip(&runs).zip(&rows) {
+    for ((json, run), row) in out.iter_mut().zip(&runs).zip(rows) {
         json["keyed"] = json!(run.context.get("keyed").and_then(params::boolean) == Some(true));
         // The scopes a run sent outside input, or started by a limited
         // client's changes, was limited to; null otherwise.

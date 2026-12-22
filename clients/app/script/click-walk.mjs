@@ -186,7 +186,7 @@ const installPeople = (context, url, seeded) => installExtension(context, url, s
 
 // Every screen but a note, at its short address. A note's body keeps the
 // reading measure.
-const SCREENS = ["today", "tasks", "calendar", "pages", "routines", "focus", "settings", "server-stats", "activity", "workflows", "agents", "search", "view", "tag/errand"];
+const SCREENS = ["today", "tasks", "calendar", "pages", "routines", "focus", "settings", "server-stats", "activity", "workflows", "workflows?tab=agents", "search", "view", "tag/errand"];
 
 // Every screen in SCREENS and every bundled extension's tab fills a wide
 // pane as Calendar does. In a built-in screen, each block of the page that

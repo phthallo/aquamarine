@@ -1,0 +1,119 @@
+// What the tabs of Workflows and agents share: how a run reads, and the
+// level and filter menus.
+import { For, type JSX } from "solid-js";
+import { ArrowLeft, ChevronDown, X } from "lucide-solid";
+import { IconButton } from "~/ui/icon-button";
+import type { Store } from "../../store";
+import type { AiRun, Workflow } from "../../types";
+import { Button } from "~/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { dayLabel, fmtDay, fmtTime } from "../../format";
+import { dayOf } from "../../zone";
+import { LEVEL_NOTES, levelName, LEVELS, type Level } from "../../workflow_levels";
+import type { useLoad } from "../settings/row";
+
+export type Loaded<T> = ReturnType<typeof useLoad<T>>;
+
+export type PageTab = "workflows" | "agents" | "runs" | "ready-made";
+
+export const usesModel = (w: { steps?: { kind: string }[] | null | undefined; tool?: string | null | undefined }) => (w.steps?.length ? w.steps.some((s) => s.kind === "ai") : !w.tool);
+
+// "today at 07:00", on the workspace's clock.
+export const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
+
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// The time for a run of today, else its day.
+export function shortWhen(iso: string, timeFormat?: string, tz?: string) {
+  const [day, today] = [dayOf(new Date(iso), tz), dayOf(new Date(), tz)];
+  return day === today ? fmtTime(iso, timeFormat, tz) : dayLabel(day, today);
+}
+
+// How a run stands, in a word or two, and whether its row starts open.
+export function runState(store: Store, r: AiRun): { text: string; tone?: "warn" | "error"; open?: boolean } {
+  if (r.status === "running") return { text: "Running" };
+  if (r.status === "cancelled") return { text: "Stopped" };
+  if (r.status === "failed" && r.retrying) return { text: "Failed, retries in 5 min", tone: "warn", open: true };
+  const latest = r.actions.map((a) => store.ai.latest(a));
+  if (r.status === "failed" || latest.some((a) => a.status === "failed")) return { text: "Failed", tone: "error", open: true };
+  const waiting = latest.filter((a) => a.status === "proposed" && !a.auto_apply).length;
+  if (waiting) return { text: `${waiting} to review`, tone: "warn", open: true };
+  if (latest.some((a) => a.status === "proposed")) return { text: "Waiting for a device" };
+  const applied = latest.filter((a) => a.status === "applied").length;
+  if (applied) return { text: `${applied} ${applied === 1 ? "change" : "changes"} made` };
+  if (latest.length) return { text: latest.every((a) => a.status === "undone") ? "Undone" : "Dismissed" };
+  return { text: r.reply ? "Done" : "No changes" };
+}
+
+// A workflow's level as quiet text that opens the four levels.
+export function LevelMenu(props: { name: string; level: Level; disabled?: (level: Level) => string | undefined; onLevel: (level: Level) => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="workflows-pick" aria-label={`Changes for ${props.name}: ${levelName(props.level)}`}>
+        {levelName(props.level)}<ChevronDown size={14} aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent sheet={`Changes for ${props.name}`}>
+        <DropdownMenuRadioGroup value={props.level} onChange={(next: string) => { if (next !== props.level) props.onLevel(next as Level); }}>
+          <For each={LEVELS}>{([level, label]) => (
+            <DropdownMenuRadioItem value={level} closeOnSelect disabled={!!props.disabled?.(level)} title={props.disabled?.(level)}>
+              <span class="flex flex-col">{label}<span class="text-xs text-muted-foreground">{LEVEL_NOTES[level]}</span></span>
+            </DropdownMenuRadioItem>
+          )}</For>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// One filter of a list: its name while it shows everything (`all` with
+// `showAll`), else the choice. "" is no filter.
+export function FilterMenu(props: { label: string; all: string; showAll?: boolean; options: readonly (readonly [string, string])[]; value: string; onChange: (value: string) => void }) {
+  const chosen = () => props.options.find(([value]) => value === props.value)?.[1] ?? (props.showAll ? props.all : undefined);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="workflows-pick" aria-label={chosen() ? `${props.label}: ${chosen()}` : props.label}>
+        {chosen() ?? props.label}<ChevronDown size={14} aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent sheet={props.label}>
+        <DropdownMenuRadioGroup value={props.value} onChange={props.onChange}>
+          <DropdownMenuRadioItem value="" closeOnSelect>{props.all}</DropdownMenuRadioItem>
+          <For each={props.options}>{([value, label]) => <DropdownMenuRadioItem value={value} closeOnSelect>{label}</DropdownMenuRadioItem>}</For>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function SearchBox(props: { label: string; value: string; onInput: (text: string) => void }) {
+  return (
+    <input type="search" class="search-box" placeholder="Search" aria-label={props.label} autocomplete="off" maxlength="200"
+      value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} />
+  );
+}
+
+// A saved view's table, with this page's columns.
+export function Table(props: { label?: string; labelledBy?: string; children: JSX.Element }) {
+  return (
+    <div class="ext-table">
+      <table class="gview-table workflows-table" aria-label={props.label} aria-labelledby={props.labelledBy}>{props.children}</table>
+    </div>
+  );
+}
+
+// The open record beside its list. In a narrow tile or on a phone it takes
+// the whole page, with the close button as a back arrow on the left.
+export function Pane(props: { id: string; title: string; onClose: () => void; actions?: JSX.Element; children: JSX.Element }) {
+  return (
+    // `settings`: the forms in it are drawn by styles/app/settings.css.
+    <aside class="workflow-pane settings" aria-labelledby={props.id} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.onClose(); } }}>
+      <header class="workflow-pane-head">
+        <h2 id={props.id} tabIndex={-1}>{props.title}</h2>
+        {props.actions}
+        <IconButton label="Close" size="sm" class="workflow-pane-close" onClick={() => props.onClose()}>
+          <ArrowLeft size={18} class="workflow-pane-back" aria-hidden="true" /><X size={16} class="workflow-pane-x" aria-hidden="true" />
+        </IconButton>
+      </header>
+      {props.children}
+    </aside>
+  );
+}

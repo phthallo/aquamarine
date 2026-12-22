@@ -4,7 +4,7 @@
 
 The Reviewer is a standing agent that looks at another agent's set of proposed changes when its run ends, before [Needs you](../today/needs-you.md) shows the set or a notification says it waits. It holds a set back when the set is stale or repeats one that already waits, and it can show a set inside an older one when the two do the same job. It never accepts or dismisses a change. Every hold is one click from Needs you and has an Undo in [Activity](../shell/activity.md).
 
-A member has at most one Reviewer. It is installed from the standing agents in `community/agents/standing/reviewer.json` and appears on the [Agents screen](agents-screen.md) like any agent, with a tier. It starts on Auto.
+A member has at most one Reviewer. It is installed from the standing agents in `community/agents/standing/reviewer.json` and appears on the [Agents tab](../workflows.md#the-agents-tab) like any agent, with one workflow. That workflow's level is the Reviewer's level, and it starts on Auto.
 
 The checks in the first pass use no AI and run with AI off. Only the overlap check calls a model.
 
@@ -38,7 +38,7 @@ It happens only when all of these hold:
 
 - The run reached done. Failed runs, replays and retries are not reviewed.
 - The run belongs to one of the member's agents. A run of the Reviewer's own is never reviewed, and neither is a run of an agent on Suggest.
-- The member has a Reviewer that is not Off. With no stored tier, the Reviewer's workflows decide: all disabled or none is Off, any enabled one that saves is Auto, otherwise Ask.
+- The member has a Reviewer that is not Off. When the Reviewer has several workflows, one on Auto decides, then the oldest one that isn't Off. With none it is Off.
 - The run left changes waiting. A change an agent saved without asking, a change waiting for the edit etiquette, and a change from a remote MCP server are not part of the set.
 - The run has no review yet.
 
@@ -77,9 +77,9 @@ On a merge, the newer set is held and shows inside the older set's card. The car
 
 With AI off, overlapping sets stay as they are.
 
-### The tier
+### The level
 
-| Tier | What the Reviewer does |
+| Level | What the Reviewer does |
 |---|---|
 | Auto | Holds stale and repeated sets and merges overlapping ones. Each is its own saved change with Undo. |
 | Ask | Holds nothing. A card the rule pass found something about shows "Reviewer: <reason>". |
@@ -90,9 +90,9 @@ On Ask and Suggest the finding is stored with no hold, and the overlap check doe
 
 ### Finishing
 
-On Auto each hold is the Reviewer's own applied change (`needs_hold`), filed under a run of its first workflow. In Activity it shows as the Reviewer's with Undo, and on the Agents screen it counts in the Reviewer's done, undone and kept share like any change of an agent.
+On Auto each hold is the Reviewer's own applied change (`needs_hold`), filed under a run of its first workflow. In Activity it shows as the Reviewer's with Undo, and on the Agents tab it counts in the Reviewer's done, undone and kept share like any change of an agent.
 
-"Restore" on a held card and "Undo" in Activity do the same: they delete the hold. The set waits in Needs you again and counts again. Putting a set back does not lower the Reviewer's tier, unlike undoing a change an Auto agent saved without asking ([agents screen](agents-screen.md#what-moves-a-tier)).
+"Restore" on a held card and "Undo" in Activity do the same: they delete the hold. The set waits in Needs you again and counts again. Putting a set back does not lower the Reviewer's level, unlike undoing a change a workflow on Auto saved without asking ([workflows](../workflows.md#what-moves-a-level)).
 
 The Reviewer never accepts or dismisses a change. A held set is decided by the member after "Restore", with the card's usual buttons ("Add" or "Accept all", and "Dismiss"). On a card that shows a merged set, the accept button and "Dismiss" decide the changes of both sets, and "Restore" on the card's "Includes <agent>'s change." line separates the merged set into its own card again.
 
@@ -102,16 +102,15 @@ The Reviewer never accepts or dismisses a change. A held set is decided by the m
 - A group shows 3 sets, then "+N more". At the foot of the group, in the same row, a quiet line reads "Reviewer held back N" with a link button "Show" that turns into "Hide". It has no badge and no pill.
 - A held card says why: "Already waiting from Sorter." with "Restore" beside it, then the usual card.
 - A merged set shows inside the older set's card, never in the held list.
-- A Suggest agent's sets no longer show as cards. They show only as [change marks](change-marks.md).
-- The server's `GET /needs` count, the app's Needs you count and the notification leave held sets out. The Agents screen's "waiting" count and the weekly report still count them.
+- The sets of a workflow on Suggest don't show as cards. They show only as [change marks](change-marks.md).
+- The server's `GET /needs` count, the app's Needs you count and the notification leave held sets out. The Agents tab's "waiting" count and the weekly report still count them.
 
 ## Installing it
 
 - `POST /settings/agents` with `slug: "reviewer"` and a name. A member has one agent for each slug, so a second answers 422 "You already have this agent". An agent made with a slug gets no assigned-tasks workflow.
-- The pack's workflow, "Review waiting changes", through `POST /workflows` with `agent_id`.
-- `PUT /agents/{id}/tiers` with `auto`.
+- The pack's workflow, "Review waiting changes", through `POST /workflows` with `agent_id` and `level: "auto"`.
 
-The workflow has no starts. It saves, runs on the server and has no tool. The Reviewer's reviews do not run through it: they happen as other agents' runs end. The workflow exists so the Reviewer's changes have a place in Activity and on the Agents screen.
+The workflow has no starts. It saves, runs on the server and has no tool. The Reviewer's reviews do not run through it: they happen as other agents' runs end. The workflow exists so the Reviewer's changes have a place in Activity and on the Agents tab, and so the Reviewer has a level.
 
 ## Why Auto is the default
 
@@ -125,7 +124,7 @@ Standing agents start on Ask. The Reviewer starts on Auto, for these reasons:
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Tier | Auto holds and merges. Ask and Suggest add a reason line only. Off does nothing. | Changing the tier affects later runs. Holds already made stay held. |
+| Level | Auto holds and merges. Ask and Suggest add a reason line only. Off does nothing. | Changing the level affects later runs. Holds already made stay held. |
 | AI off for the member | The rule pass runs and the overlap check is skipped. | No effect. |
 | Background work paused | The overlap check does not run. | No effect. |
 | Encrypted workspace | The rule pass runs. Reasons name the kind, not the title. The overlap check does not run. | No effect. |
@@ -174,7 +173,7 @@ Standing agents start on Ask. The Reviewer starts on Auto, for these reasons:
 
 **Notifications and webhooks.** A held set is left out of the "N changes to review" notification, and a run whose whole set is held sends none. A set put back sends no notification now.
 
-**Preferences.** AI on or off, background work paused, the model, and the Reviewer's tier.
+**Preferences.** AI on or off, background work paused, the model, and the Reviewer's level.
 
 ## Edge cases
 
@@ -197,14 +196,13 @@ A was picked. B's box reads as one more card and competes with the cards that ne
 
 ## Open questions and verification
 
-- The overlap model call's token use is not recorded on the Agents screen's cost.
+- The overlap model call's token use is not in the cost on the Agents tab.
 - A held duplicate stays held if the set it repeats is later dismissed. Nothing releases it.
 - `GET /needs` items leave merged sets out of the older set's listed actions. The app reads proposals from `GET /ai/actions`, so the card is right in the app.
 - Nothing re-reviews a set after "Restore".
 - If the review fails with a database error, the error is logged and the whole step is rolled back, including the notification for that run. Not confirmed in the product.
-- A Reviewer with no workflow files its holds under no workflow, so they may not count on the Agents screen. Not confirmed.
 - Not covered by a listed test: the "Hide" button, the narrow layout, a merge through a real model, and the daily limit.
-- Tests: `crates/aquamarine-server/src/routes/ai/reviewer.rs` unit tests (same, overlap and apart sets, the tier, the merge reason); contract case `reviewer/holds-repeated-and-stale-sets` in `crates/aquamarine-contract/tests/cases/reviewer.rs`; `clients/app/test/needs_you.test.tsx` "Needs you with agents and the Reviewer".
+- Tests: `crates/aquamarine-server/src/routes/ai/reviewer.rs` unit tests (same, overlap and apart sets, the merge reason); contract case `reviewer/holds-repeated-and-stale-sets` in `crates/aquamarine-contract/tests/cases/reviewer.rs`; `clients/app/test/needs_you.test.tsx` "Needs you with agents and the Reviewer".
 - Main code: `crates/aquamarine-server/src/routes/ai/reviewer.rs`, `routes/needs.rs` (`waiting_sql`), `routes/workflows.rs` (`ended`, `count_and_notify`), `routes/members.rs` (`create_agent`), migration `20261219200000_create_review_holds.sql`, `clients/app/src/needs.ts`, `clients/app/src/screens/needs_you.tsx`, `community/agents/standing/reviewer.json`.
 
 Drafted from the code on 2026-12-20. Not yet checked in the running product.

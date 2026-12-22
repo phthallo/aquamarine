@@ -1,6 +1,6 @@
 # Agents working together
 
-This document covers how a member's agents work together: Handoffs, Self-tuning and Ask in place. For one agent's tier, share and report, see the [agents screen](agents-screen.md).
+This document covers how a member's agents work together: Handoffs, Self-tuning and Ask in place. For the list of agents, the levels of their workflows and the weekly report, see [workflows and agents](../workflows.md#the-agents-tab).
 
 ## Handoffs
 
@@ -8,7 +8,7 @@ This document covers how a member's agents work together: Handoffs, Self-tuning 
 
 A handoff lets one agent give a task to another of the same member's agents, with a written plan. The receiving agent starts working on the task at once. Only a run of an agent's workflow can hand a task on. The member's own assistant and MCP clients do not get the tool.
 
-The handoff is a change with a receipt in [Activity](../shell/activity.md) and follows the handing agent's tier. A change an agent makes never starts a workflow, so the handoff is the only way one agent's work starts another's.
+The handoff is a change with a receipt in [Activity](../shell/activity.md) and follows the level of the workflow that hands the task on. A change an agent makes never starts a workflow, so the handoff is the only way one agent's work starts another's.
 
 ### The simple case
 
@@ -37,9 +37,9 @@ The handoff is refused, and nothing changes, when the receiving agent:
 - A chain whose runs keep failing stops at the workflow's own failure pause. 3 failed runs in a row pause it.
 - From an agent's run, `tasks_update` or `tasks_create` naming another agent as assignee is refused: "To give a task to another agent, use tasks_hand_off with a plan."
 
-#### The tier
+#### The level
 
-The handoff follows the handing agent's [tier](agents-screen.md#what-moves-a-tier).
+The handoff follows the [level](../workflows.md#what-moves-a-level) of the workflow that hands the task on.
 
 | Tier | What happens |
 |---|---|
@@ -66,7 +66,7 @@ A handoff writes no notifications of its own.
 
 ### Summary
 
-Self-tuning is a team agent the member installs from the agents gallery. When the member keeps dismissing one workflow's changes, it proposes new instructions for that workflow. The proposal always waits in Needs you, whatever Self-tuning's tier, and the Auto offer never covers it.
+Self-tuning is a team agent the member installs from the agents gallery. When the member keeps dismissing one workflow's changes, it proposes new instructions for that workflow. The proposal always waits in Needs you, whatever its workflow's level, and the Auto offer never covers it.
 
 ### The simple case
 
@@ -82,7 +82,7 @@ Dismissing a change checks the workflow whose run made it. A tuning is queued wh
 - the workflow has instructions only: not a fixed tool or steps, not an extension's workflow, not a proposal, and not Self-tuning's own;
 - no tuning proposal for the workflow is waiting, and none was made in the last 14 days. Only dismissals after the last tuning count.
 
-The job does nothing when the member has no Self-tuning agent, when its tier is Off, or when background work is paused.
+The job does nothing when the member has no Self-tuning agent, when its workflow is Off, or when background work is paused.
 
 #### What it proposes
 
@@ -127,7 +127,7 @@ The app sends `POST /agents/{id}/asks {page_id, block_from, block_to, ask}`. `bl
 
 The agent's first instructions workflow starts, the way "Run now" starts it: also when it is paused, and outside its clock conditions. The run is told the note's title and id, the selected lines and the member's words, and is asked to answer only with `notes_replace_line` (rewrite one of the lines) or `notes_insert_after` (add text below one of them).
 
-Whatever the agent's tier, every change the run makes waits as a proposal, and none of them shows in Needs you. The Reviewer does not hold them back. When the run ends, it sends no notification, and a failed ask doesn't count toward the workflow's failure pause. Dismissing an ask's change doesn't count toward Self-tuning. The run counts in the agent's week on the agents screen like any other.
+Whatever the workflow's level, every change the run makes waits as a proposal, and none of them shows in Needs you. The Reviewer does not hold them back. When the run ends, it sends no notification, and a failed ask doesn't count toward the workflow's failure pause. Dismissing an ask's change doesn't count toward Self-tuning. The run counts in the agent's week on the Agents tab like any other.
 
 #### The answer
 
@@ -166,11 +166,11 @@ Where notes are end-to-end encrypted, the server can't read the selection. Runni
 
 ### MCP
 
-An MCP client sees the member's agents with `agents_list`: each one's id, name, kind, tier and `can_ask`. `can_ask` is true for an agent with a workflow that has the start "An outside client asks". That is a different list from the `@` list of ask in place.
+An MCP client sees the member's agents with `agents_list`: each one's id, name, kind, `level` and `can_ask`. `level` is the level its workflows share, and null when they differ. `can_ask` is true for an agent with a workflow that has the start "An outside client asks". That is a different list from the `@` list of ask in place.
 
 `ask_agent {agent, input}` needs `run:workflows`, which the member ticks at sign-in. It starts the agent's first workflow with that start, as `workflows_run` would: `input` is data for the run, not instructions, a workflow that runs one tool takes none, and the workflow runs at most once in 5 minutes and 24 times in 24 hours. It answers `run_id`. Until the member allows the client for that workflow, the run reaches only what the client's scopes reach and its changes wait for the member, even on Auto. An agent with no such workflow, another member's agent and an id that is no agent all get the same refusal, so a client can't tell them apart. An extension's token and a token that carries keys are refused.
 
-No MCP tool changes an agent's tier or accepts a change. Neither tool is offered to the app's own runs, so an agent can't ask another agent this way.
+No MCP tool changes a workflow's level or accepts a change. Neither tool is offered to the app's own runs, so an agent can't ask another agent this way.
 
 ### Share what I'm working on
 

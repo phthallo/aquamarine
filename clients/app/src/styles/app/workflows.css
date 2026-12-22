@@ -74,7 +74,7 @@
 .wf-adds { margin-left: -10px; }
 .wf-empty .quiet, .wf-adds .quiet { font-size: var(--text-sm); color: var(--ink-3); }
 .wf-adds .quiet { margin-left: 6px; }
-/* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
+/* The key copy's buttons stay at the end of its row; a long hint wraps beside them. */
 :is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
 .workflows .row:has(> .row) > div:first-child { min-width: 0; }
 .workflows .row:has(> .row) > .row { flex-shrink: 0; }

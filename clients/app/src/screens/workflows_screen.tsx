@@ -1,21 +1,171 @@
-// The Workflows screen (plan W1): the member's workflows, those proposed to
-// them and those extensions set up, with one open in a side sheet for its
-// form or its runs. Loaded on first visit (routes.ts).
-import { mountScreen } from "../solid";
+// Workflows and agents: the member's workflows, the agents they can run
+// with, every run, and the ready-made workflows to add. Loaded on first
+// visit (routes.ts).
+import { createMemo, createSignal, Show } from "solid-js";
+import { Pause, Play, Plus } from "lucide-solid";
+import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import { ModelsPanel } from "./settings/ai";
+import type { AiSettings } from "../types";
+import { attempt } from "../notify";
+import { AGENT_LIMIT, fetchAgentList } from "../agents";
+import { AdaptiveButton } from "~/ui/adaptive-button";
+import { Button } from "~/ui/button";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { Segmented } from "~/ui/segmented";
+import { LoadState } from "./load_state";
+import { MoreMenu, NEEDS_AI, useLoad } from "./settings/row";
+import { Workflows } from "./settings/workflows";
+import { AgentsTab } from "./workflows/agents_tab";
+import { PacksTab } from "./workflows/packs_tab";
+import { RunsTab } from "./workflows/runs_tab";
+import type { PageTab } from "./workflows/shared";
+import "../styles/saved_views.css";
 import "../styles/workflows_screen.css";
 
-// `query`: `workflow=<id>` opens that workflow; `automate=<task|note>:<id>`
-// opens a new one that starts when that record changes; `draft=<json>`
+const TABS = [["workflows", "Workflows"], ["agents", "Agents"], ["runs", "Runs"], ["ready-made", "Ready-made"]] as const;
+const BUDGET = "interruption_budget";
+const BUDGET_DEFAULT = 3;
+const BUDGET_MAX = 20;
+const PAUSED = "background_paused";
+
+const tabOf = (params: URLSearchParams): PageTab =>
+  TABS.find(([id]) => id === params.get("tab"))?.[0] ?? (params.has("agent") ? "agents" : "workflows");
+
+interface Links { workflow?: string | undefined; agent?: string | undefined; automate?: string | undefined; draft?: string | undefined }
+
+function askBudget(budget: number): Promise<number | null> {
+  return openDialog<number | null>((close) => {
+    let input!: HTMLInputElement;
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
+        <DialogContent class="confirm" closeButton={false}>
+          <DialogTitle>Interruptions a day</DialogTitle>
+          <form class="stack" onSubmit={(e) => { e.preventDefault(); close(Number(input.value)); }}>
+            <input ref={input} type="number" aria-label="Interruptions a day" required min="0" max={BUDGET_MAX} step="1" value={budget} autofocus />
+            <div class="form-actions">
+              <Button type="submit">Save</Button>
+              <Button variant="outline" onClick={() => close(null)}>Cancel</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+}
+
+function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageTab) => void; links: Links }) {
+  const store = useStore(props.store);
+  const settings = useLoad<AiSettings>(() => props.store.api.aiSettings());
+  const agents = useLoad(() => fetchAgentList(props.store.api));
+  const workflows = useLoad(() => props.store.api.workflows());
+  const reload = () => Promise.all([agents.load(), workflows.load()]);
+
+  let addWorkflow: (() => void) | undefined;
+  let openWorkflow: ((id: string, run?: string) => void) | undefined;
+  let addAgent: (() => void) | undefined;
+  const newAgent = () => { props.setTab("agents"); addAgent?.(); };
+  const showWorkflow = (id: string, run?: string) => { props.setTab("workflows"); openWorkflow?.(id, run); };
+
+  const prefs = () => store().preferences as Record<string, unknown>;
+  const budget = () => Number(prefs()[BUDGET] ?? BUDGET_DEFAULT);
+  const paused = () => prefs()[PAUSED] === true;
+  const save = (name: string, value: unknown) => attempt(() => props.store.updatePreferences({ [name]: value }));
+  async function changeBudget() {
+    const next = await askBudget(budget());
+    if (next !== null && next !== budget()) await save(BUDGET, next);
+  }
+  const report = () => agents.value()?.weeklyReport;
+  const agentsOff = () => (!settings.value()?.ai_enabled ? NEEDS_AI
+    : (agents.value()?.workspaceCount ?? 0) >= AGENT_LIMIT ? `${AGENT_LIMIT} agents is the most a workspace can have.` : undefined);
+
+  return (
+    <>
+      <header>
+        <h1 class="repeats-bar">Workflows and agents</h1>
+        <div class="actions">
+          <Show when={PAUSED in prefs()}>
+            <AdaptiveButton label={paused() ? "Resume all" : "Pause all"} icon={paused() ? Play : Pause} variant={paused() ? "outline" : "ghost"} onClick={() => void save(PAUSED, !paused())} />
+          </Show>
+          <Show when={props.tab === "agents"} fallback={
+            <AdaptiveButton label="New workflow" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !workflows.value()} onClick={() => { props.setTab("workflows"); addWorkflow?.(); }} />
+          }>
+            <AdaptiveButton label="New agent" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !agents.value() || !!agentsOff()} title={agentsOff()} onClick={newAgent} />
+          </Show>
+          <MoreMenu label="More" actions={[
+            { label: `Interruptions a day: ${budget()}`, run: () => void changeBudget() },
+            { label: "Weekly report", run: () => props.nav.go(`page/${report()}`), disabled: !report(), title: report() ? undefined : "No report yet" },
+            { label: "Import", run: () => void import("./settings/workflow_history").then((m) => m.importWorkflows(props.store, workflows.load)) }
+          ]} />
+        </div>
+      </header>
+      <Segmented class="workflows-tabs" label="Workflows and agents" options={TABS} value={props.tab} onChange={props.setTab} />
+      <Show when={paused()}>
+        <div class="workflows-paused">
+          <span role="status">All paused</span>
+          {/* In a narrow tile the header's button is only an icon. */}
+          <Button variant="link" onClick={() => void save(PAUSED, false)}>Resume all</Button>
+        </div>
+      </Show>
+      {/* Hidden rather than removed, so a form being filled in is kept. */}
+      <div hidden={props.tab !== "workflows"} class="workflows-tab">
+        <Show when={settings.value()} fallback={<LoadState error={settings.error()} retry={() => void settings.load()} />}>{(s) => (
+          <Workflows store={props.store} workflows={workflows} agents={agents.value()?.agents ?? []}
+            defaultModel={s().providers.find((p) => p.selected)?.name} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search}
+            triggers={s().workflow_triggers} blocks={s().workflow_blocks} focus={props.links.workflow} automate={props.links.automate} draft={props.links.draft}
+            bindAdd={(add) => { addWorkflow = add; }} bindOpen={(open) => { openWorkflow = open; }} onNewAgent={agentsOff() ? undefined : newAgent} />
+        )}</Show>
+      </div>
+      <div hidden={props.tab !== "agents"} class="workflows-tab">
+        <Show when={settings.value()} fallback={<LoadState error={settings.error()} retry={() => void settings.load()} />}>{(s) => (
+          <AgentsTab store={props.store} list={agents} providers={s().providers} focus={props.links.agent} bindAdd={(add) => { addAgent = add; }}
+            onWorkflow={showWorkflow} onPage={(id) => props.nav.go(`page/${id}`)} onChanged={reload} />
+        )}</Show>
+      </div>
+      <Show when={props.tab === "runs"}>
+        <div class="workflows-tab"><RunsTab store={props.store} workflows={workflows.value() ?? []} onOpen={showWorkflow} onChanged={() => void workflows.load()} /></div>
+      </Show>
+      <Show when={props.tab === "ready-made"}>
+        <div class="workflows-tab"><PacksTab store={props.store} list={agents} onChanged={reload} /></div>
+      </Show>
+    </>
+  );
+}
+
+// `query`: `tab=agents`, `runs` or `ready-made` is the tab shown;
+// `workflow=<id>` and `agent=<id>` open that one; `automate=<task|note>:<id>`
+// opens a new workflow that starts when that record changes; `draft=<json>`
 // opens a new one filled from the composer's Workflow reading.
 export function workflowsScreen(store: Store, nav: Nav, query: string): Screen {
   const params = new URLSearchParams(query);
-  const workflow = params.get("workflow") || undefined;
-  const automate = params.get("automate") || undefined;
-  const draft = params.get("draft") || undefined;
+  const link = (name: string) => params.get(name) || undefined;
+  const links: Links = { workflow: link("workflow"), agent: link("agent"), automate: link("automate"), draft: link("draft") };
   // A reload or a saved tab must not fill a new form again.
-  if (automate || draft) nav.replace("workflows");
-  return mountScreen(() => <ModelsPanel store={store} part="workflows" workflow={workflow} automate={automate} draft={draft} />, "page workflows-screen");
+  if (links.automate || links.draft) nav.replace("workflows");
+  const [tab, setTab] = createSignal<PageTab>(tabOf(params));
+  const screen = mountScreen(() => {
+    const live = useStore(store);
+    // A workspace switch reads everything again, without the first one's links.
+    const workspace = createMemo(() => `${live().generation}`);
+    const first = workspace();
+    return (
+      <Show when={workspace()} keyed>{(generation) => (
+        <Page store={store} nav={nav} tab={tab()} links={generation === first ? links : {}} setTab={(next) => {
+          if (tab() === next) return;
+          setTab(next);
+          // In the main view the address follows the tab, so it can be linked
+          // to and gone back to; `show` below answers for it.
+          if (screen.el.closest(".main-leaf")) location.hash = next === "workflows" ? "/workflows" : `/workflows?tab=${next}`;
+        }} />
+      )}</Show>
+    );
+  }, "page workflows-screen");
+  const show = (route: string) => {
+    const [path, search = ""] = route.split("?");
+    const asked = new URLSearchParams(search);
+    if (path !== "workflows" || [...asked.keys()].some((k) => k !== "tab")) return false;
+    setTab(tabOf(asked));
+    return true;
+  };
+  return { ...screen, show };
 }

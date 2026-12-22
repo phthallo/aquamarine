@@ -2,7 +2,7 @@
 
 ## Summary
 
-People pages (`community/agents/people/people-pages.json`) reads the member's notes for people in People and proposes when they last talked. It needs no model, so it runs with AI off. Its tier is Ask: each entry waits in Needs you.
+People pages (`community/agents/people/people-pages.json`) reads the member's notes for people in People and proposes when they last talked. It needs no model, so it runs with AI off. It starts on Ask: each entry waits in Needs you.
 
 | Agent | Starts | Tier | Needs AI |
 |---|---|---|---|

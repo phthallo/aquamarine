@@ -21,7 +21,7 @@ The allowlist and the token live only in `runner.json`, which has mode 0600. The
 
 ## The code_change tool
 
-In a device run this runner claims, the run gets one more tool, `code_change`, when coding is on and the run may both read and change tasks (`tasks_get` and `tasks_update`), so that every pull request leaves a change on the task. The tool takes `task_id` and `repo`, and `repo` must be one of the allowlisted repositories. To give an agent this tool, set its "assigned tasks" workflow ([agents](../workflows.md#agents)) to run on a device.
+In a device run this runner claims, the run gets one more tool, `code_change`, when coding is on and the run may both read and change tasks (`tasks_get` and `tasks_update`), so that every pull request leaves a change on the task. The tool takes `task_id` and `repo`, and `repo` must be one of the allowlisted repositories. To give an agent this tool, set its "assigned tasks" workflow ([workflows](../workflows.md#tasks-assigned-to-an-agent)) to run on a device.
 
 The job reads only the task's title and notes. It never sees the notes the run decrypted, so their text cannot reach GitHub or the task in plain form.
 
@@ -46,7 +46,7 @@ It answers fixed fields only: `url`, `state` (open, closed or merged), `draft`, 
 5. Reads the task again through the run. When the run was stopped or failed in the meantime, the job ends here and pushes nothing.
 6. Pushes the commit to a new branch `aquamarine/task-<id>-<time>`. It never pushes to the default branch or force-pushes.
 7. Opens a draft pull request into the default branch. The title is the task's title and the body is the loop's summary.
-8. Adds "Draft PR: <address>" and the summary to the end of the task's notes as read in step 5, through the run's own `tasks_update`. The server records it like any change the run makes, so it waits for review under "Ask me first" and can be undone.
+8. Adds "Draft PR: <address>" and the summary to the end of the task's notes as read in step 5, through the run's own `tasks_update`. The server records it like any change the run makes, so it waits for review on "Suggest" and "Ask" and can be undone.
 
 A job that changed nothing opens no pull request and says so. A job that fails, including one that reaches the loop's 10 rounds or its time limit, pushes nothing. The loop is told both limits. A task too long to read in one tool result (20,000 characters with its subtasks) is refused, so its notes are never rewritten from a part of them.
 
@@ -61,7 +61,7 @@ The job runs inside one run and does not use [sessions](../workflows.md#sessions
 
 ## Design choice: review
 
-`code_change` is answered on the runner, so the server's toolbox, its rules for runs that read outside text, and "Ask me first" do not apply to it. Two options were weighed:
+`code_change` is answered on the runner, so the server's toolbox, its rules for runs that read outside text, and the workflow's level do not apply to it. Two options were weighed:
 
 1. **Wait for the member before pushing, as a waiting change does.** The server has no kind of waiting change for this, and the job's checkout would have to outlive the run.
 2. **The pull request is the review (picked).** It opens as a draft, so nobody is asked to review it until the member marks it ready. Nothing reaches the default branch until someone merges it on GitHub, and the summary on the task still goes through the server's review.

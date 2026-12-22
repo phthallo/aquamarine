@@ -4,12 +4,12 @@
 
 Two standing agents in `community/agents/studio/` work on the Studio extension's library: a palette for each new reference image, and new images offered to the moodboards that share their tag. Each one is a workflow whose tool step is a rule pass (`ai/workspace/studio_agents.rs`). They need no model, so they run with AI off and send nothing to a provider. A pass records each change with the workspace's own tools, so the changes wait in Needs you as one set per run, each with Undo. The passes are offered only to workflow tool steps; the in-app AI and MCP clients never see them.
 
-| Agent | Starts | Tier | Needs AI |
+| Agent | Starts | Level | Needs AI |
 |---|---|---|---|
 | Image palettes | Every hour | Ask | No |
 | Moodboard offers | Every hour | Ask | No |
 
-The plan's row for these agents (G39) names no tier, so each starts on Ask. The Agents screen changes the tier.
+The plan's row for these agents (G39) names no level, so each starts on Ask.
 
 A change an agent proposed before is never proposed again, whatever became of it, so a dismissed palette, tag or card stays dismissed. The passes compare against the agent's earlier changes (`ai_actions`) and keep no state of their own.
 

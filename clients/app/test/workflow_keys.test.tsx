@@ -21,6 +21,8 @@ const notesKey = (expires_at: string, expired = false) => ({
 const brave = { kind: "brave", base_url: null, endpoint: "https://api.search.brave.com/res/v1/web/search", key_set: true, key_hint: "abcd" };
 
 const rowOf = (el: ParentNode, text: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === text)!;
+// The whole of what a workflow's "Starts" cell says in short.
+const startsOf = (el: ParentNode, name: string) => [...el.querySelectorAll<HTMLElement>(".workflows-row")].find((r) => button(r, name))!.querySelector<HTMLElement>(".workflows-starts")!.title;
 const button = (el: ParentNode, text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
 const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
 
@@ -122,7 +124,7 @@ describe("a workflow's key to encrypted data", () => {
     }]);
     expect(sent("POST", "/workflows")[0]).toMatchObject({ name: "Morning news", fetches: false, remote_server_ids: [] });
     expect(sent("PUT", "/workflows/w1/key")).toEqual([await command.mock.results[0].value]);
-    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toMatch(/ · reads encrypted Notes until \d+ \w{3} \d{4}$/);
+    expect(startsOf(el, "Morning news")).toMatch(/ · reads encrypted Notes until \d+ \w{3} \d{4}$/);
   });
 
   it("offers search and save after reading under their parents, off at first, and sends both with the grant", async () => {
@@ -182,6 +184,8 @@ describe("a workflow's key to encrypted data", () => {
 
     button(el, "Cancel").click();
     await wait();
+    button(document.querySelector<HTMLElement>(".confirm")!, "Discard").click();
+    await wait();
     button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Morning news");
@@ -197,13 +201,10 @@ describe("a workflow's key to encrypted data", () => {
     const key = notesKey("2027-01-06T11:00:00.000+11:00");
     const run = { id: "r1", conversation_id: "r1", prompt: "", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", keyed: true };
     const { el, box, section, edit } = await open({ desktop: true, workflows: [{ ...saved, id: "w1", name: "Morning news", key }], workflowRuns: { w1: [run, { ...run, id: "r2", keyed: false }] } });
-    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it · reads encrypted Notes until 6 Jan 2027");
-
-    button(rowOf(el, "Morning news"), "Runs").click();
-    await wait();
-    expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((p) => p.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · read encrypted Notes", ""]);
+    expect(startsOf(el, "Morning news")).toBe("Only when you run it · reads encrypted Notes until 6 Jan 2027");
 
     await edit("Morning news");
+    expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((p) => p.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · read encrypted Notes", ""]);
     expect(section()!.textContent).toContain("Reads encrypted Notes until 6 Jan 2027");
     // Until Renew, the choices stay closed; fetching and remote servers stay off.
     expect(box("Notes")).toBeNull();
@@ -245,12 +246,12 @@ describe("a workflow's key to encrypted data", () => {
     await answer("Turn off");
     expect(sent("DELETE", "/workflows/w1/key")).toHaveLength(1);
     expect(section()!.textContent).not.toContain("Reads encrypted Notes");
-    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it");
+    expect(startsOf(el, "Morning news")).toBe("Only when you run it");
   });
 
   it("renews an expired copy with the same dialog and sends the grant with the edit", async () => {
     const { el, box, section, edit, submit, sent, command } = await open({ desktop: true, workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2026-12-01T11:00:00.000+11:00", true) }] });
-    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it · access to encrypted Notes ended 1 Dec 2026");
+    expect(startsOf(el, "Morning news")).toBe("Only when you run it · access to encrypted Notes ended 1 Dec 2026");
     await edit("Morning news");
     expect(section()!.textContent).toContain("Access to encrypted Notes ended 1 Dec 2026");
     button(section()!, "Renew").click();
@@ -259,7 +260,7 @@ describe("a workflow's key to encrypted data", () => {
     await submit();
     expect(command).toHaveBeenCalledTimes(1);
     expect(sent("PATCH", "/workflows/w1")).toEqual([expect.objectContaining({ instructions: saved.instructions, key: await command.mock.results[0].value })]);
-    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toMatch(/reads encrypted Notes until/);
+    expect(startsOf(el, "Morning news")).toMatch(/reads encrypted Notes until/);
   });
 
   it("says before saving that an edit of the instructions removes the copy, and the server then drops it", async () => {
@@ -270,7 +271,7 @@ describe("a workflow's key to encrypted data", () => {
     expect(form().textContent).toContain("Saving removes the server's copy of the key, because the instructions or Changes setting changed. Renew to keep it.");
     await submit();
     expect(sent("PATCH", "/workflows/w1")[0].key).toBeUndefined();
-    expect(rowOf(el, "Morning news").querySelector(".hint")!.textContent).toBe("Only when you run it");
+    expect(startsOf(el, "Morning news")).toBe("Only when you run it");
   });
 
   it("on Renew of a key this desktop does not hold, warns that saving removes the copy and asks nothing", async () => {
@@ -316,7 +317,7 @@ describe("a workflow's key to encrypted data", () => {
     })]);
     expect(sent("PUT", "/workflows/w1/key")).toHaveLength(1);
     // The server also runs it now, so the row does not say it runs only when the app is open.
-    expect(rowOf(el, "Diary").querySelector(".hint")!.textContent).toMatch(/^Only when you run it · reads encrypted Notes until \d+ \w{3} \d{4}$/);
+    expect(startsOf(el, "Diary")).toMatch(/^Only when you run it · reads encrypted Notes until \d+ \w{3} \d{4}$/);
 
     // An edit that needs a new copy asks nothing once the switch is off, and the copy goes.
     setFallback(store, CORE, "pages", false);
@@ -373,7 +374,7 @@ describe("a workflow's key to encrypted data", () => {
 
   it("in the browser says a device workflow runs on the member's devices until a desktop app gives the server a key", async () => {
     const { el } = await open({ workflows: [{ ...saved, id: "w1", name: "Diary", runs_on: "device" }] });
-    expect(rowOf(el, "Diary").querySelector(".hint")!.textContent).toBe("Only when you run it. Runs on your devices until your desktop app is next open.");
+    expect(startsOf(el, "Diary")).toBe("Only when you run it. Runs on your devices until your desktop app is next open.");
   });
 
   it("turns off running workflows on the server for a collection: asks, then deletes the copies this member may remove", async () => {

@@ -1,12 +1,57 @@
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { createResource, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { Agent, Members } from "../../types";
+import type { Agent, AiProvider, Members } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt, errorText, holdDelete } from "../../notify";
 import { AddForm, Field, FormActions, MoreMenu, Row } from "./row";
 
 const NAME_LIMIT = 40;
 const INSTRUCTIONS_LIMIT = 4000;
+
+// An agent's name, model and instructions. `agent` null makes a new one.
+// The form is filled once, so the caller keys it by the agent. `unsaved` gets
+// the check for edits that a close would lose.
+export function AgentForm(props: { store: Store; agent: Agent | null; providers: Pick<AiProvider, "id" | "name">[]; unsaved?: (check: () => boolean) => void; onSaved: (list: Members) => void; onCancel: () => void }) {
+  const [name, setName] = createSignal(props.agent?.name ?? "");
+  const [provider, setProvider] = createSignal(props.agent?.provider_id ?? "");
+  const [instructions, setInstructions] = createSignal(props.agent?.instructions ?? "");
+  const [problem, setProblem] = createSignal<string | null>(null);
+  const state = () => JSON.stringify([name(), provider(), instructions()]);
+  const filled = untrack(state);
+  props.unsaved?.(() => state() !== filled);
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    const api = props.store.api;
+    const attrs = { name: name().trim(), instructions: instructions().trim() || null, provider_id: provider() || null };
+    try {
+      props.onSaved(props.agent ? await api.updateAgent(props.agent.user_id, attrs) : await api.createAgent(attrs));
+    } catch (err) {
+      setProblem(errorText(err));
+    }
+  }
+
+  return (
+    <form class="row block ai-form" onSubmit={save} noValidate>
+      <div class="ai-fields">
+        <Field label="Name">
+          <input type="text" required maxLength={NAME_LIMIT} placeholder="Scout" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+        </Field>
+        <Field label="Model">
+          <select value={provider()} onChange={(e) => setProvider(e.currentTarget.value)}>
+            <option value="">Your default model</option>
+            <For each={props.providers}>{(p) => <option value={p.id} selected={p.id === provider()}>{p.name}</option>}</For>
+          </select>
+        </Field>
+        <Field label="Instructions">
+          <textarea class="instructions" rows={4} maxLength={INSTRUCTIONS_LIMIT} placeholder="Find flights under $300 and list them in the task's notes." value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
+        </Field>
+      </div>
+      <Show when={problem()}><p class="form-error" role="alert">{problem()}</p></Show>
+      <FormActions submit={props.agent ? "Save" : "Add agent"} onCancel={props.onCancel} />
+    </form>
+  );
+}
 
 // A workspace's agents: a member makes one with a name, a model of their
 // own and instructions, then assigns it tasks. Only its maker changes it;
@@ -15,37 +60,16 @@ export default function Agents(props: { store: Store; agents: Agent[]; manager: 
   const api = () => props.store.api;
   const aiOn = () => !!props.store.me?.user.ai_enabled;
   const [settings] = createResource(aiOn, () => api().aiSettings().catch(() => null));
-  const providers = () => settings()?.providers ?? [];
   const [hidden, setHidden] = createSignal<string[]>([]);
   const shown = () => props.agents.filter((a) => !hidden().includes(a.user_id));
 
   // The form adds an agent, or edits `editing` when set.
   const [open, setOpen] = createSignal(false);
   const [editing, setEditing] = createSignal<Agent | null>(null);
-  const [name, setName] = createSignal("");
-  const [provider, setProvider] = createSignal("");
-  const [instructions, setInstructions] = createSignal("");
-  const [problem, setProblem] = createSignal<string | null>(null);
 
   function edit(a: Agent | null) {
     setEditing(a);
-    setName(a?.name ?? "");
-    setProvider(a?.provider_id ?? "");
-    setInstructions(a?.instructions ?? "");
-    setProblem(null);
     setOpen(true);
-  }
-
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
-    const attrs = { name: name().trim(), instructions: instructions().trim() || null, provider_id: provider() || null };
-    try {
-      const was = editing();
-      props.onList(was ? await api().updateAgent(was.user_id, attrs) : await api().createAgent(attrs));
-      setOpen(false);
-    } catch (err) {
-      setProblem(errorText(err));
-    }
   }
 
   // Held until the Undo window ends; leaving the screen sends it at once.
@@ -83,24 +107,10 @@ export default function Agents(props: { store: Store; agents: Agent[]; manager: 
         )}</For>
         <Show when={aiOn()}>
           <AddForm label="Add agent" open={open()} onOpen={() => edit(null)}>
-            <form class="row block ai-form" onSubmit={save} noValidate>
-              <div class="ai-fields">
-                <Field label="Name">
-                  <input type="text" required maxLength={NAME_LIMIT} placeholder="Scout" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-                </Field>
-                <Field label="Model">
-                  <select value={provider()} onChange={(e) => setProvider(e.currentTarget.value)}>
-                    <option value="">Your default model</option>
-                    <For each={providers()}>{(p) => <option value={p.id} selected={p.id === provider()}>{p.name}</option>}</For>
-                  </select>
-                </Field>
-                <Field label="Instructions">
-                  <textarea class="instructions" rows={4} maxLength={INSTRUCTIONS_LIMIT} placeholder="Find flights under $300 and list them in the task's notes." value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
-                </Field>
-              </div>
-              <Show when={problem()}><p class="form-error" role="alert">{problem()}</p></Show>
-              <FormActions submit={editing() ? "Save" : "Add agent"} onCancel={() => setOpen(false)} />
-            </form>
+            <Show when={editing()?.user_id ?? "new"} keyed>{(_edited) => (
+              <AgentForm store={props.store} agent={editing()} providers={settings()?.providers ?? []}
+                onSaved={(list) => { props.onList(list); setOpen(false); }} onCancel={() => setOpen(false)} />
+            )}</Show>
           </AddForm>
         </Show>
       </div>

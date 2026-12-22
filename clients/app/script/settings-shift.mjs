@@ -30,7 +30,7 @@ const [width, height] = (args.includes("--size") ? args[args.indexOf("--size") +
 const ROUTES = [
   "general", "appearance", "appearance/saved-themes", "workday", "behaviour",
   "models-and-tools/models", "models-and-tools/web-search", "models-and-tools/mcp-servers", "models-and-tools/search-answers",
-  "workflows", "history", "workspace", "tags", "integrations", "integrations/webhooks", "integrations/slack", "integrations/linear", "extensions", "data",
+  "history", "workspace", "tags", "integrations", "integrations/webhooks", "integrations/slack", "integrations/linear", "extensions", "data",
   "sign-in-and-devices", "sign-in-and-devices/mcp-clients", "encryption", "about", "about/diagnostics"
 ];
 

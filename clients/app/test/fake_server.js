@@ -1091,8 +1091,9 @@ export function fakeServer(options = {}) {
       if (run?.status === "running") run.status = "cancelled";
       return json(run || { id: cancelled[1], status: workflow.last_run.status, actions: [] });
     }
-    // Undoes a workflow run's applied change. An action's `undo_refused` is
-    // the server's 409, such as for a note edited since.
+    // Undoes a workflow run's applied change, which moves a workflow on Auto
+    // to Ask. An action's `undo_refused` is the server's 409, such as for a
+    // note edited since.
     const undone = method === "POST" && path.match(/^\/ai\/actions\/([^/]+)\/undo$/);
     if (undone) {
       const action = Object.values(state.workflowRuns).flat().flatMap((r) => r.actions || []).find((a) => a.id === undone[1]);
@@ -1100,11 +1101,14 @@ export function fakeServer(options = {}) {
       if (action.status !== "applied" || !action.undoable) return json({ error: "This change cannot be undone.", action }, 409);
       if (action.undo_refused) return json({ error: action.undo_refused, action }, 409);
       Object.assign(action, { status: "undone", undoable: false });
+      const owner = state.workflows.find((w) => (state.workflowRuns[w.id] || []).some((r) => r.actions?.includes(action)));
+      if (owner?.level === "auto") owner.level = "ask";
       return json(action);
     }
     // Workflows. A run ends at once, and no next start is worked out.
-    // `waiting_for_device` counts, across its runs, the changes a device applies by itself.
-    const waitingForDevice = (/** @type {any} */ w) => (state.workflowRuns[w.id] || []).flatMap((r) => r.actions || []).filter((a) => a.auto_apply && a.status === "proposed").length;
+    // Across a workflow's runs, `waiting_for_device` counts the changes a device applies by itself and `waiting` the others.
+    const proposedBy = (/** @type {any} */ w) => (state.workflowRuns[w.id] || []).flatMap((r) => r.actions || []).filter((a) => a.status === "proposed");
+    const waitingForDevice = (/** @type {any} */ w) => proposedBy(w).filter((a) => a.auto_apply).length;
     const tagNames = () => [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || []);
     // The places of the conditions whose tag, project or folder is gone (`workflow_conditions::gone`).
     const conditionsGone = (/** @type {any} */ w) => {
@@ -1126,7 +1130,7 @@ export function fakeServer(options = {}) {
       }
       return { ...w.last_run, changed: [...notes].map(([note_id, created]) => ({ note_id, created })), undoable: applied.some((/** @type {any} */ a) => a.undoable) };
     };
-    const answer = (/** @type {any} */ w) => ({ ...w, level: levelOf(w), last_run: lastRun(w), conditions_gone: conditionsGone(w) });
+    const answer = (/** @type {any} */ w) => ({ waiting: proposedBy(w).filter((a) => !a.auto_apply).length, ...w, level: levelOf(w), last_run: lastRun(w), conditions_gone: conditionsGone(w) });
     // As the server stores it: Off pauses, and keeps the level to resume at.
     const leveled = (/** @type {any} */ { level, ...attrs }) => (level === undefined ? attrs : level === "off" ? { ...attrs, enabled: false } : { enabled: true, ...attrs, level });
     // Sets a workflow's `full_access_clients` and its writers' `full_access`.
@@ -1332,6 +1336,13 @@ export function fakeServer(options = {}) {
         return json({ run_id: "r-try" }, 201);
       }
       return json(state.workflowTries[tryMatch[1]] ?? null);
+    }
+    // Every workflow's runs, newest first, each naming its workflow.
+    if (path === "/workflows/runs" && method === "GET") {
+      const [q, id] = ["q", "workflow"].map((name) => u.searchParams.get(name) || "");
+      return json(state.workflows.filter((w) => (!id || w.id === id) && w.name.toLowerCase().includes(q.toLowerCase()))
+        .flatMap((w) => (state.workflowRuns[w.id] || []).map((/** @type {any} */ r) => ({ ...r, workflow: { id: w.id, name: w.name } })))
+        .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 30));
     }
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {

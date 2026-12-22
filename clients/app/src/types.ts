@@ -886,10 +886,10 @@ export interface AiAction {
   // The device token's name when an MCP client made the change.
   client: string | null;
   created_at: string;
-  // A "Save at once" workflow run proposed it for an encrypted note: a
+  // A run of a workflow on Auto proposed it for an encrypted note: a
   // device that holds the notes key applies it without asking.
   auto_apply?: boolean;
-  // Set when a "Save at once" run's change was held for a decision because
+  // Set when the change of a run on Auto was held for a decision because
   // the run had read encrypted data and the change is not encrypted.
   wait_reason?: string | null;
   // The workflow whose run made the change; left out for any other run.
@@ -1075,6 +1075,8 @@ export interface AiRun {
   retrying?: boolean;
   // The failed run this one retries.
   retry_of?: string | null;
+  // Only in the runs of every workflow (`allWorkflowRuns`).
+  workflow?: { id: string; name: string };
   // Only in the answer to starting a run with a local model: this device
   // calls the model and drives the run.
   device_loop?: DeviceLoopOffer;
@@ -1257,7 +1259,7 @@ export interface Workflow extends WorkflowAttrs {
   // The copies of collection keys the server holds for this workflow; an
   // older server leaves it out.
   key?: WorkflowKey | null;
-  // "Save at once" writes to encrypted notes that wait for one of the
+  // Writes on Auto to encrypted notes that wait for one of the
   // member's devices; a server that does not count them leaves it out.
   waiting_for_device?: number;
   // A device workflow whose time has come, waiting for an open app.
@@ -1267,6 +1269,9 @@ export interface Workflow extends WorkflowAttrs {
   extension?: { id: string; key: string; name: string | null; purpose: string | null } | null;
   // The changes of all its runs that still wait for the member.
   waiting?: number;
+  // The last 7 days of its changes. `kept`: percent of the decided ones,
+  // null with none decided.
+  week?: { done: number; dismissed: number; kept: number | null };
   // What a device sends beside the changed notes when it runs this
   // extension workflow; null for any other workflow.
   device_context?: DeviceContextReach | null;
@@ -1404,7 +1409,7 @@ export interface WorkflowKey {
   expired: boolean;
   web_search: boolean;
   // Lift the per-run rule: after reading encrypted data a run may still
-  // search the web, or in "Save at once" still save without asking.
+  // search the web, or on Auto still save without asking.
   search_after_read: boolean;
   save_after_read: boolean;
   provider_host: string;

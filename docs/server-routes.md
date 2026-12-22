@@ -601,8 +601,9 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 - [x] POST /api/v1/settings/import
 - [x] GET /api/v1/agents (new in Rust: the member's own agents, paged with
   `after`. Every page has `workspace_count`, the agents of every member,
-  which `POST /api/v1/settings/agents` limits to 10. Case:
-  `agents/workspace-count`)
+  which `POST /api/v1/settings/agents` limits to 10, and
+  `weekly_report_page_id`, the note of the member's latest weekly report, or
+  null. Case: `agents/workspace-count`)
 
 Every address that is not a member yet gets a pending invitation and an
 `InvitationMailer.invite` job (unit 25), people with a profile included;
@@ -2237,7 +2238,7 @@ and `ai/workflows-encrypted-cleanup`).
 There the assistant is offered `notes_create` and `notes_append` only, and
 the server never applies either, in any mode: the change stays `proposed`. An
 action answers `auto_apply: true` only when it is a `notes_create` or
-`notes_append` that a workflow run with "Save at once" made in a workspace
+`notes_append` that a run of a workflow on "Auto" made in a workspace
 whose notes are end-to-end encrypted. Every other action answers false, in
 any workspace. `GET /ai/actions?auto_apply=1` lists the
 member's waiting ones, oldest first, and `ended` does not count them as
@@ -2334,13 +2335,13 @@ marker is performed as a fixed step, and it saves or asks as its context says:
 a run queued for a workflow that is then given a tool in place of its
 instructions still goes to the model, a run whose workflow has lost its tool
 since fails ("This workflow was changed to follow instructions before the run
-began. Run it again."), and a switch between "Save at once" and "Ask me first"
+began. Run it again."), and a switch between "Auto" and "Ask"
 after the start does not change the run. The job reads the tool, the arguments
 and the servers from the workflow's row, without a lock, and checks the tool
 and arguments again: a tool that is gone, or that no longer takes the
 arguments, fails the run with that reason and leaves no change. Otherwise the
-run leaves one change. In "Ask me first" it waits as a proposal. In "Save at
-once" it is applied under the change's own row lock. Of the workspace's and
+run leaves one change. On "Suggest" and "Ask" it waits as a proposal. On
+"Auto" it is applied under the change's own row lock. Of the workspace's and
 its extensions' tools, only one whose name ends in `_delete`, `notes_archive`,
 `projects_archive`, `notes_publish` and `notes_unpublish` still wait; another
 service's tool runs whatever its name. So a fixed step saves at once five
@@ -2357,10 +2358,11 @@ logged with origin `agent`, so it starts no workflow.
 - [x] GET /api/v1/workflows (an extension's workflow carries `device_context`: `{ extension, notes, people, collections }`, where `collections` lists the `[extension_id, collection]` pairs its tools reach, the only collections a key copy for it wraps)
 - [x] GET /api/v1/workflows/tools
 - [x] GET /api/v1/workflows/writers
-- [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also in "Save at once"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
+- [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also on "Auto"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
 - [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
 - [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
+- [x] GET /api/v1/workflows/runs (new in Rust: the runs of all the member's workflows; case `agents/runs-of-every-workflow`)
 - [x] GET /api/v1/workflows/:id/runs (tries are left out)
 - [x] POST /api/v1/workflows/:id/try (`{ on: "last_week" }` or `{ on: "record", record: "Task" | "Page" | "CalendarEvent", id }`; answers 201 `{ run_id }`; see "Workflow tries" below; case `ai/workflows-try`)
 - [x] GET /api/v1/workflows/:id/try (the latest try as a run is answered, or null)
@@ -2463,7 +2465,7 @@ allows it and the search provider is still the one the copy was given with
 has read encrypted data for the rest of the run: `web_search` answers "This
 run has read encrypted data, so it can no longer search the web. Search
 before reading encrypted records." and is no longer offered, and a change
-outside encrypted collections that "Save at once" would save waits for the
+outside encrypted collections that "Auto" would save waits for the
 member instead, and the reply ends "Waits for you: this run read encrypted
 data."; `notes_create` and `notes_append` that a device seals are still
 saved by the app. The held change's `wait_reason` (action JSON, column added

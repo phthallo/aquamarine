@@ -72,7 +72,7 @@ describe("a clicked system notification", () => {
 });
 
 describe("a workflow_review notification", () => {
-  it("opens Workflows on the workflow's runs, with the change to review", async () => {
+  it("opens the page on the workflow's runs, with the change to review", async () => {
     const nav = { go: vi.fn(), task: vi.fn() };
     expect(follow(nav, "/a1/settings/ai?workflow=w2")).toBe(true);
     const route: string = nav.go.mock.calls[0][0];
@@ -96,7 +96,7 @@ describe("a workflow_review notification", () => {
     const thread = el.querySelector<HTMLElement>(".ai-history-thread")!;
     expect(thread.querySelector(".summary")!.textContent).toBe("Add task “Call the bank”");
     expect([...thread.querySelectorAll("button:not(.workflow-try button)")].map((b) => b.textContent)).toEqual(["Add task", "Dismiss"]);
-    expect(el.querySelectorAll("button[aria-expanded=true]")).toHaveLength(1);
+    expect([...el.querySelectorAll("tr[aria-current=true] .gview-open")].map((b) => b.textContent)).toEqual(["Inbox"]);
     expect(server.state.requests.some((r) => r.path === "/workflows/w1/runs")).toBe(false);
     store.stop();
   });
@@ -134,9 +134,9 @@ describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, pau
     document.body.append(el);
     await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
     expect(el.querySelector(".ai-history-thread .ai-reply")!.textContent).toContain("Sorted one task.");
-    const row = [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === "Sort")!;
-    if (hint) expect(row.querySelector(".hint")!.textContent).toContain(hint);
-    expect(row.querySelector("button[aria-expanded=true]")).not.toBeNull();
+    const row = el.querySelector<HTMLElement>("tr[aria-current=true]")!;
+    expect(row.querySelector(".gview-open")!.textContent).toBe("Sort");
+    if (hint) expect(row.textContent).toContain(hint);
     store.stop();
   });
 });

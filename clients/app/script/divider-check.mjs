@@ -43,7 +43,7 @@ if (shotsAt) mkdirSync(shotsAt, { recursive: true });
 // Kept in step with SETTINGS_GROUPS and SUBPAGES in src/screens.
 const SECTIONS = {
   general: [], appearance: ["colours", "saved-themes", "custom-css"], workday: [],
-  behaviour: [], "models-and-tools": ["models", "decision-model", "web-search", "mcp-servers", "search-answers"], workflows: [], history: [],
+  behaviour: [], "models-and-tools": ["models", "decision-model", "web-search", "mcp-servers", "search-answers"], history: [],
   workspace: [], tags: [], integrations: ["webhooks", "slack", "google_calendar", "todoist", "linear", "notion", "atlassian"], extensions: [], data: [],
   "sign-in-and-devices": ["mcp-clients"], encryption: [], about: ["diagnostics"]
 };

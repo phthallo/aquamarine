@@ -4,12 +4,12 @@
 
 Two standing agents in `community/agents/dev/` follow the draft pull requests that the coding runner opens for tasks ([code changes on a runner](../ai/coding-on-runners.md)). The runner adds a "Draft PR: <address>" line to a task's notes, and these agents work from that line.
 
-| Agent | Runs on | Starts | Tier | Needs AI |
+| Agent | Runs on | Starts | Level | Needs AI |
 |---|---|---|---|---|
 | Dev log | Server | Every hour | Ask | No |
 | Pull requests | A runner with coding on | Every hour | Ask | Yes |
 
-The plan's row (G39) names no tier, so each starts on Ask: every change is a proposal the member accepts or dismisses in Needs you. The Agents screen changes the tier.
+The plan's row (G39) names no level, so each starts on Ask: every change is a proposal the member accepts or dismisses in Needs you.
 
 ## Dev log
 

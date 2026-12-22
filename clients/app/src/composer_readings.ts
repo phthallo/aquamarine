@@ -123,7 +123,7 @@ function startText(store: Store, s: WorkflowReading["start"]) {
   return s.run_at ? `${days} at ${store.clock(instant(store.today?.date ?? "2000-01-01", ...(s.run_at.split(":").map(Number) as [number, number]), store.timezone).toISOString())}` : days;
 }
 
-// The query that opens the Workflows screen's form filled from a reading.
+// The query that opens the form for a new workflow filled from a reading.
 export const workflowDraftQuery = (w: WorkflowReading) => `workflows?draft=${encodeURIComponent(JSON.stringify({ start: w.start, instructions: capital(w.instructions) }))}`;
 
 // The fields of each task the task reading makes.

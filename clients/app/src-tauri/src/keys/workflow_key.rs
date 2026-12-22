@@ -118,7 +118,7 @@ impl Grant {
             return Err("searching after reading needs web search".into());
         }
         if request.save_after_read && !request.saves {
-            return Err("saving after reading needs Save at once".into());
+            return Err("saving after reading needs Auto".into());
         }
         Ok(Grant {
             workflow_name,
@@ -281,9 +281,9 @@ fn compose(names: &[String], grant: &Grant) -> (String, String) {
     if grant.saves && grant.save_after_read {
         lines.push(format!("After it has read encrypted data, {saves_word} tasks, events and other unencrypted records without asking. Text planted in a note, a calendar event or a web page could then make it copy text from your {plurals} into them, and those records are sent on to your synced calendars, webhooks, report emails and connected apps. You are notified each time it does. A change to a published note still asks you first."));
     } else if grant.saves {
-        lines.push(format!("Once a run has read encrypted data, what it saves outside encrypted {titles} waits for you, also in \"Save at once\". Before that it saves as any workflow does. A change to a published note always asks you first."));
+        lines.push(format!("Once a run has read encrypted data, what it saves outside encrypted {titles} waits for you, also in \"Auto\". Before that it saves as any workflow does. A change to a published note always asks you first."));
     } else {
-        lines.push(format!("In \"Ask me first\" {this_s} changes outside encrypted notes wait for you to accept them."));
+        lines.push(format!("In \"Suggest\" and \"Ask\" {this_s} changes outside encrypted notes wait for you to accept them."));
     }
     let removed = if grant.shared { ", an owner or admin removes it, you stop being an owner or admin or leave the workspace" } else { "" };
     let search_pause = if grant.search_host.is_some() { ", and changing your search provider stops its web search until you confirm again" } else { "" };
@@ -430,7 +430,7 @@ mod tests {
 • What a run writes to encrypted notes waits on the server without encryption, for at most 30 days, until one of your devices saves it or you decide.\n\
 • This workflow can't search the web.\n\
 • This workflow can't fetch web pages or use remote servers.\n\
-• In \"Ask me first\" this workflow's changes outside encrypted notes wait for you to accept them.\n\
+• In \"Suggest\" and \"Ask\" this workflow's changes outside encrypted notes wait for you to accept them.\n\
 • It ends on 6 January 2027 at 03:12 UTC, or sooner if you turn it off, the workflow is deleted, its instructions or Changes setting are edited without confirming again, it is changed to run one tool, you turn AI off, your account key is reset, or Notes moves to a new key. Changing your AI model's address, its API key or the model stops its runs until you confirm again.\n\
 • Turning it off deletes the server's copy. A backup of the server made before then still holds it, and moving Notes to a new key makes that copy useless.\n\
 • To stop this for all workflows, turn off \"Run workflows while my devices are off\" under Notes in Settings > Encryption.\n\n\
@@ -454,7 +454,7 @@ If you did not ask for this, cancel."
             "during these workflows' runs.",
             "• These workflows can't search the web.\n",
             // One of them saves at once, and this line is true of both settings.
-            "what it saves outside encrypted Notes waits for you, also in \"Save at once\".",
+            "what it saves outside encrypted Notes waits for you, also in \"Auto\".",
             "• Each copy ends on 6 January 2027 at 03:12 UTC, or sooner if you turn it off, its workflow is deleted,",
             "• Turning one off deletes the server's copy.",
         ] {
@@ -483,14 +483,14 @@ If you did not ask for this, cancel."
         for line in [
             "• This workflow may search the web only before it has read encrypted data in a run. A search is sent to your search provider at api.search.brave.com. After reading, it can no longer search.\n",
             "• This workflow can't fetch web pages or use remote servers.\n",
-            "• Once a run has read encrypted data, what it saves outside encrypted Notes waits for you, also in \"Save at once\". Before that it saves as any workflow does. A change to a published note always asks you first.\n",
+            "• Once a run has read encrypted data, what it saves outside encrypted Notes waits for you, also in \"Auto\". Before that it saves as any workflow does. A change to a published note always asks you first.\n",
             "stops its runs until you confirm again, and changing your search provider stops its web search until you confirm again.\n",
             "not only the notes this workflow opens. That includes other members' notes. They are told.\n",
             "or sooner if you turn it off, an owner or admin removes it, you stop being an owner or admin or leave the workspace, the workflow is deleted,",
         ] {
             assert!(body.contains(line), "missing {line:?} in {body}");
         }
-        for gone in ["can't search the web", "Ask me first", "can contain text from your", "without asking", "notified"] {
+        for gone in ["can't search the web", "In \"Suggest\"", "can contain text from your", "without asking", "notified"] {
             assert!(!body.contains(gone), "{gone:?} in {body}");
         }
     }
@@ -584,6 +584,6 @@ If you did not ask for this, cancel."
         assert_eq!(refused(|r| r.web_search = true).as_deref(), Some("set up web search first"));
         assert_eq!(refused(|r| r.search_host = Some("ignored.example".into())), None);
         assert_eq!(refused(|r| r.search_after_read = true).as_deref(), Some("searching after reading needs web search"));
-        assert_eq!(refused(|r| r.save_after_read = true).as_deref(), Some("saving after reading needs Save at once"));
+        assert_eq!(refused(|r| r.save_after_read = true).as_deref(), Some("saving after reading needs Auto"));
     }
 }

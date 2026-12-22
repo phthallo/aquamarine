@@ -56,9 +56,11 @@ function saved(store: Store): Saved {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Saved : {};
 }
 
-// Saved extension routes may be in the old long form (ext/people/people).
+// Saved extension routes may be in the old long form (ext/people/people),
+// and Agents may be saved from when it had its own entry.
 function list(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((v) => typeof v === "string").map((r) => (r.startsWith("ext/") ? canonicalExtRoute(r) : r)) : [];
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((v) => typeof v === "string").map((r) => (r.startsWith("ext/") ? canonicalExtRoute(r) : r === "agents" ? "workflows" : r)))];
 }
 
 function save(store: Store, change: Saved) {

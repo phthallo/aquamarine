@@ -2,7 +2,7 @@
 
 ## Summary
 
-Five standing agents in `community/agents/research/` look things up for the member. Each one is a workflow the Agents screen installs, on the tier its file names. They write only into notes: a draft under a question, a section in an event's note, a note per watched site, a proposed outline and tasks, and a weekly digest. What a web page says is outside text: it is cleaned, labelled, and never treated as instructions.
+Five standing agents in `community/agents/research/` look things up for the member. Each one is a workflow added from the "Ready-made" tab, on the level its file names. They write only into notes: a draft under a question, a section in an event's note, a note per watched site, a proposed outline and tasks, and a weekly digest. What a web page says is outside text: it is cleaned, labelled, and never treated as instructions.
 
 | Agent | Starts | Tier | Needs AI |
 |---|---|---|---|
@@ -53,7 +53,7 @@ A failed read keeps the page as it was and counts towards `failures`; a good rea
 
 ## Kickoff
 
-When a person makes a note tagged `project`, or adds the tag to a note, the AI reads it (the `tag {tag: "project", added: true}` condition: a later edit that adds no tag starts nothing) and stops if it already has a "Kickoff" heading. Otherwise it appends a "Kickoff" section with an outline of at most 6 headings and links to up to 5 earlier notes on the subject, and proposes 3 to 5 starter tasks. It starts only from notes; projects made in the Projects screen do not start it. On the Ask tier every change waits for the member.
+When a person makes a note tagged `project`, or adds the tag to a note, the AI reads it (the `tag {tag: "project", added: true}` condition: a later edit that adds no tag starts nothing) and stops if it already has a "Kickoff" heading. Otherwise it appends a "Kickoff" section with an outline of at most 6 headings and links to up to 5 earlier notes on the subject, and proposes 3 to 5 starter tasks. It starts only from notes; projects made in the Projects screen do not start it. On Ask every change waits for the member.
 
 ## Reading digest
 

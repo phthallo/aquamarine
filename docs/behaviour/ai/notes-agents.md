@@ -2,7 +2,7 @@
 
 ## Summary
 
-Six standing agents look after notes without a model: the link gardener, the contradiction check, the distiller, template spotting, the merge finder, and homes and tags. Each is a workflow whose one tool is a rule pass, so it runs with "Use AI" off, and no note text reaches an AI provider. A pass reads the notes the server can read and proposes changes in its run's change set. What it proposes shows as a suggestion mark in the note's margin ([change marks](change-marks.md)) or as a card in [Needs you](../today/needs-you.md), depending on the kind of change and the agent's tier ([agents screen](agents-screen.md)).
+Six standing agents look after notes without a model: the link gardener, the contradiction check, the distiller, template spotting, the merge finder, and homes and tags. Each is a workflow whose one tool is a rule pass, so it runs with "Use AI" off, and no note text reaches an AI provider. A pass reads the notes the server can read and proposes changes in its run's change set. What it proposes shows as a suggestion mark in the note's margin ([change marks](change-marks.md)) or as a card in [Needs you](../today/needs-you.md), depending on the kind of change and the workflow's level ([workflows](../workflows.md#what-moves-a-level)).
 
 The packs are in `community/agents/notes/` and listed in `community/agents/index.json`. Installing a pack as an agent is not part of this work.
 
@@ -17,7 +17,7 @@ The packs are in `community/agents/notes/` and listed in `community/agents/index
 | Merge finder | `merge-finder` | Daily at 03:00 | Ask | Two notes, or two open tasks, merged into one | Needs you |
 | Homes and tags | `homes-and-tags` | Sundays at 17:30 | Ask | A folder and links for a note with neither, and near-duplicate tags merged | Needs you |
 
-The plan gives template spotting the Suggest tier. Suggest keeps proposals out of Needs you and shows them only as marks on the note they change, and a new template changes no note, so the pack starts on Ask so that the offer can be seen.
+The plan puts template spotting on Suggest. Suggest keeps proposals out of Needs you and shows them only as marks on the note they change, and a new template changes no note, so the pack starts on Ask so that the offer can be seen.
 
 ## The link gardener
 
@@ -25,7 +25,7 @@ Each run reads the notes changed since its last run (the last day, on the first 
 
 - **What it links.** The first plain-text mention of each other note's title or alias. Daily notes, templates, drafts, archived notes and the note itself are not targets. A name shorter than 3 characters is never linked.
 - **Exact.** The title or alias as written, with its case, as a whole word, where no other note has the same name. The line is saved at once as a link, `[[Venue options]]`, unless the member set the agent to Ask or Suggest. With the workspace's link style set to Markdown, the link is `[Venue options](Folder/Venue%20options.md)`.
-- **Near.** A different case, a plural ("Budgets" for "Budget"), one letter off for a name of 5 letters or more with the same first letter ("Caterng" for "Catering"), or a name two notes share. A one-word name needs a capital, so "the budget" is not "Budget". The line waits as a suggestion mark at every tier. Its popover reads the reason ("Close to “Catering”"), what it would do ("Link “Caterng” to Catering"), "Link" and "Ignore".
+- **Near.** A different case, a plural ("Budgets" for "Budget"), one letter off for a name of 5 letters or more with the same first letter ("Caterng" for "Catering"), or a name two notes share. A one-word name needs a capital, so "the budget" is not "Budget". The line waits as a suggestion mark at every level. Its popover reads the reason ("Close to “Catering”"), what it would do ("Link “Caterng” to Catering"), "Link" and "Ignore".
 - **Never** inside code, quotes, headings, frontmatter, links, web addresses or tags, nor in an indented line or a line the note holds twice.
 - **Limits.** At most 10 links a note in 24 hours, and one link per line in a run. A link it proposed once for a note is never proposed again for that note, whether it was saved, undone, ignored, removed by the member or still waits.
 
@@ -95,7 +95,7 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 
 **Change marks.** Line suggestions are hollow rings on the line they name. The popover and the sheet use the agent's words: "Link" or "Update line", "Ignore", and the notices "Linked", "Updated", "Ignored".
 
-**Needs you.** A change marked margin-only (near links and line updates) never shows there. The other proposals follow the agent's tier.
+**Needs you.** A change marked margin-only (near links and line updates) never shows there. The other proposals follow the workflow's level.
 
 **Encryption.** The server cannot read sealed notes, so it skips them. The same rules are in `aquamarine-core` and exported by the wasm build, so that a device can run them later. Running the passes on a device is not built yet.
 

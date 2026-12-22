@@ -1,33 +1,30 @@
-import { batch, createEffect, createMemo, createResource, createSignal, For, lazy, on, onCleanup, Show, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import type { AiAction, AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { moreOf, MoreSteps, readMore, type MoreStep } from "./workflow_steps";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
-import { attempt, deleteNote, errorText, notice, undoWindow } from "../../notify";
-import { fmtDay, fmtTime, noteTitle } from "../../format";
-import { dayOf } from "../../zone";
+import { attempt, deleteNote, errorText, notice } from "../../notify";
+import { noteTitle } from "../../format";
 import { notesSealed } from "../../suggest_setting";
 import { CORE, keysFor } from "../../collection_keys";
 import { KeyError, type WorkflowKeyGrant } from "../../account_keys";
 import { AiRunView } from "../ai_bar";
 import { WorkflowTry } from "./workflow_try";
-import { Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, useLoad } from "./row";
-import { Pref } from "./prefs";
-import { IconButton } from "~/ui/icon-button";
-import { X } from "lucide-solid";
+import { Field, FormActions, LoadState, MoreMenu, NEEDS_AI, type MenuAction } from "./row";
+import { EmptyState } from "~/ui/empty-state";
+import { capital, dayAndTime, FilterMenu, LevelMenu, Pane, runState, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
+import { lowKept, type Agent } from "../../agents";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
-import { confirm } from "../confirm";
+import { confirm, unsavedGuard } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
-import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
+import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, startsPhrase, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
-import { levelHint, LEVELS, type Level } from "../../workflow_levels";
+import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, type Level } from "../../workflow_levels";
 import { Segmented } from "~/ui/segmented";
-
-const WorkflowHistory = lazy(() => import("./workflow_history"));
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -47,8 +44,27 @@ const EXAMPLES: Example[] = [
 const DEVICE_REPLY = "Waiting for one of your devices";
 const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
 
-// "today at 07:00", on the workspace's clock.
-const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
+const failed = (w: Workflow) => !w.enabled && w.failures >= FAILURES_TO_PAUSE;
+
+// Why the server paused it, when it did.
+function pausedWhy(w: Workflow) {
+  const loop = !w.enabled && w.may_loop?.client;
+  if (loop) return `Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`;
+  return failed(w) ? `Paused after ${w.failures.toLocaleString()} failures` : null;
+}
+
+// What stops it from running or needs a change of its settings.
+function problemsOf(w: Workflow, names: Names, needsAi: boolean) {
+  const missing = (w.starts ?? []).find((s) => s.missing);
+  return [
+    needsAi && w.enabled && "Use AI is off",
+    missing && (names.records?.some((r) => r.extension_id === missing.extension_id) ? "a start's collection is gone" : "a start's extension is no longer installed"),
+    w.conditions_gone?.length && "a condition names something that was deleted",
+    w.warning?.message.replace(/\.$/, "")
+  ].filter((p): p is string => !!p);
+}
+
+const waitingText = (n: number) => `${n.toLocaleString()} ${n === 1 ? "change" : "changes"} to review`;
 
 // When the workflow starts, how its last run went, then its next start. The
 // days and times are on the workspace's clock, as `run_at` is. `needsAi`: the
@@ -76,10 +92,9 @@ export function confirmPause(w: Workflow) {
 
 function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string): string[] {
   const run = w.last_run;
-  const loop = !w.enabled && w.may_loop?.client;
   const key = w.key && keyHint(w.key, tz).replace(/^./, (c) => c.toLowerCase());
-  if (loop) return [`Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`];
-  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return [`Paused after ${w.failures.toLocaleString()} failures`, key].filter((p): p is string => !!p);
+  const why = pausedWhy(w);
+  if (why) return [why, !w.may_loop?.client && key].filter((p): p is string => !!p);
   const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
   // How the last run went: one that needs the member, or just when it ran.
@@ -88,18 +103,14 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
     : run.status === "running" ? "running"
     : run.status === "failed" ? `failed ${at()}`
     : run.status === "cancelled" ? `stopped ${at()}`
-    : run.waiting ? `${run.waiting.toLocaleString()} ${run.waiting === 1 ? "change" : "changes"} to review`
+    : w.waiting ? waitingText(w.waiting)
     : null;
   const ran = w.enabled && run && !status ? `ran ${at()}` : null;
   const starts = w.starts ?? [];
   // A start that is due stays in `next_run_at` until the server's job takes it.
   const upcoming = w.enabled && starts.length > 0 && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
-  const aiOff = needsAi && w.enabled ? "Use AI is off" : null;
-  const missing = starts.find((s) => s.missing);
-  const gone = missing && (names.records?.some((r) => r.extension_id === missing.extension_id) ? "a start's collection is gone" : "a start's extension is no longer installed");
-  // What needs the member goes first, so the two-line clamp never hides it.
-  const deleted = w.conditions_gone?.length ? "a condition names something that was deleted" : null;
-  const first = [status, aiOff, gone, deleted, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
+  const aiOff = needsAi && w.enabled;
+  const first = [status, ...problemsOf(w, names, needsAi)].filter((p): p is string => !!p);
   const blocks = blocksHint({ ...w, starts }, names, timeFormat);
   if (first.length) {
     first[0] = first[0].charAt(0).toUpperCase() + first[0].slice(1);
@@ -127,27 +138,59 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
 
 // The member's own workflows: jobs that start at a time, on an interval, on
 // a change or by hand, and run with nobody watching. `focus`: the workflow
-// whose runs open once the list has loaded. `triggers`: the kinds of start
-// the server accepts; an older server names none and accepts only "manual".
+// that opens at its runs once the list has loaded. `triggers`: the kinds of
+// start the server accepts; one that names none accepts only "manual".
 // `automate`: "task:<id>" or "note:<id>", to open a new workflow that starts
 // when that record, or the project or folder it is in, changes. `draft`:
 // `{ start, instructions }` as JSON, the composer's Workflow reading.
-export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[] | undefined; blocks?: WorkflowBlocks | undefined; focus?: string | undefined; automate?: string | undefined; draft?: string | undefined }) {
+// `bindAdd` gives the page the function its "New workflow" button calls, and
+// `bindOpen` the one that opens a workflow named on another tab, at the
+// changes that wait in `run` when it is given.
+export function Workflows(props: {
+  store: Store; workflows: Loaded<Workflow[]>; agents: Agent[]; defaultModel?: string | undefined; bindAdd: (add: () => void) => void; bindOpen: (open: (id: string, run?: string) => void) => void; onNewAgent?: (() => void) | undefined;
+  enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[] | undefined; blocks?: WorkflowBlocks | undefined; focus?: string | undefined; automate?: string | undefined; draft?: string | undefined;
+}) {
   const api = () => props.store.api;
   const store = useStore(props.store);
-  const { value: loaded, setValue: setList, error, load } = useLoad(() => api().workflows());
+  const { value: loaded, setValue: setList, error, load } = props.workflows;
   const [sealed, setSealed] = createSignal(false);
   void notesSealed(props.store).then(setSealed);
 
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
   const list = () => (loaded() ?? []).filter((w) => !hidden().has(w.id));
+  const [q, setQ] = createSignal("");
+  const [withFilter, setWithFilter] = createSignal("");
+  const [levelFilter, setLevelFilter] = createSignal("");
+  const filtered = () => !!(q().trim() || withFilter() || levelFilter());
+  const agentName = (id: string | null | undefined) => props.agents.find((a) => a.id === id)?.name;
+  // What "Runs with" says of a workflow, as the filter's value and its words.
+  const runsWithOf = (w: Workflow): [string, string] => {
+    if (!usesModel(w)) return ["none", "No AI"];
+    const agent = agentName(w.agent_id);
+    return agent ? [w.agent_id!, agent] : ["default", "Default model"];
+  };
+  const matches = (w: Workflow) =>
+    (!q().trim() || `${w.name} ${runsWithOf(w)[1]}`.toLowerCase().includes(q().trim().toLowerCase()))
+    && (!withFilter() || runsWithOf(w)[0] === withFilter())
+    && (!levelFilter() || w.level === levelFilter());
   // Rows are kept by id, so a list read again leaves an open menu open.
-  const ids = () => loaded() && list().filter((w) => !w.extension && !w.proposed_by).map((w) => w.id);
-  const extensionIds = () => list().filter((w) => w.extension).map((w) => w.id);
-  const proposalIds = () => list().filter((w) => w.proposed_by && !w.extension).map((w) => w.id);
-  const grouped = () => extensionIds().length > 0 || proposalIds().length > 0;
+  const proposed = (w: Workflow) => !!w.proposed_by && !w.extension;
+  const proposalIds = () => list().filter(proposed).map((w) => w.id);
+  // Proposals first: each waits for the member. The one under review is in
+  // the form, not also in the list.
+  const rowIds = () => {
+    const shown = list().filter(matches);
+    return [...shown.filter((w) => proposed(w) && w.id !== reviewedId()), ...shown.filter((w) => !proposed(w))].map((w) => w.id);
+  };
   const byId = (id: string) => list().find((w) => w.id === id);
   const replace = (w: Workflow) => setList((loaded() ?? []).map((x) => (x.id === w.id ? w : x)));
+  // An answer that may come while its form is open and unchanged.
+  const changed = (w: Workflow) => {
+    replace(w);
+    const shown = editing();
+    if (shown?.id !== w.id) return;
+    keepClean(() => { if (level() === shown.level) setLevel(w.level); setEditing(w); });
+  };
 
   const [open, setOpen] = createSignal<string | null>(null);
   const [runs, setRuns] = createSignal<AiRun[]>([]);
@@ -162,9 +205,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   async function showRuns(id: string) {
     let loaded: AiRun[] = [];
     if (!(await attempt(async () => { loaded = await api().workflowRuns(id); }))) return;
-    // Together, so nothing reads one workflow's id with another's runs. The
-    // sheet shows one thing: the runs take the place of an open form.
-    batch(() => { setAdding(false); setEditing(null); setRuns(loaded); setOpen(id); setOlder(loaded.length === RUNS_PAGE); });
+    if (editing()?.id !== id) return;
+    // Together, so nothing reads one workflow's id with another's runs.
+    batch(() => { setRuns(loaded); setOpen(id); setOlder(loaded.length === RUNS_PAGE); });
     if (!sessionAsked && runs().some((r) => r.ran_on?.kind === "device")) {
       sessionAsked = true;
       void api().devices().then((list) => setThisSession(list.find((d) => d.current)?.id ?? null), () => {});
@@ -200,9 +243,25 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const timer = setInterval(refresh, RUNNING_POLL_MS);
     onCleanup(() => clearInterval(timer));
   });
-  // A change accepted or dismissed below changes its row's count.
-  const waiting = createMemo(() => runs().flatMap((r) => r.actions).filter((a) => store().ai.latest(a).status === "proposed").length);
+  // A change accepted or dismissed below changes its row's count, and an Undo
+  // moves a workflow on Auto to Ask.
+  const count = (status: AiAction["status"]) => runs().flatMap((r) => r.actions).filter((a) => store().ai.latest(a).status === status).length;
+  const waiting = createMemo(() => count("proposed"));
+  const undone = createMemo(() => count("undone"));
   createEffect(on(waiting, (now, before) => { if (before !== undefined && now < before) void refresh(); }));
+  createEffect(on(undone, (now, before) => { if (before !== undefined && now > before) void refresh(); }));
+  // A run that started or ended since the list was read shows below first.
+  const newest = createMemo(() => { const r = runs()[0]; return r && `${r.id} ${r.status}`; });
+  createEffect(on(newest, (now) => {
+    const id = open();
+    const last = id ? byId(id)?.last_run : undefined;
+    if (now && now !== (last && `${last.id} ${last.status}`)) void refresh();
+  }));
+  // The open form follows a level that changed outside it.
+  createEffect(on(() => current()?.level, () => {
+    const w = current();
+    if (w && w.level !== editing()?.level) changed(w);
+  }, { defer: true }));
   // With nothing left to review, its "changes to review" notification is done.
   createEffect(on([open, waiting], ([id, now]) => {
     if (!id || now > 0) return;
@@ -215,13 +274,35 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const id = props.focus;
     if (focused || !id || !byId(id)) return;
     focused = true;
-    // A proposal has no runs: its notification opens the review.
-    if (byId(id)!.proposed_by) return untrack(() => edit(byId(id)!));
-    void showRuns(id).then(() => requestAnimationFrame(() => rows.get(id)?.scrollIntoView?.({ block: "center" })));
+    // A link to a workflow is about its runs; a proposal has none.
+    void untrack(() => edit(byId(id)!)).then(() => landOnRuns());
   });
+  // Scrolls to the open workflow's runs, with focus on `run`, else on the
+  // newest whose changes wait. Loads older runs until that one shows.
+  async function landOnRuns(run?: string) {
+    const id = open();
+    const wanted = (r: AiRun) => (run ? r.id === run : r.actions.some((a) => { const now = store().ai.latest(a); return now.status === "proposed" && !now.auto_apply; }));
+    const exists = !!run || (!!id && !!byId(id)?.waiting);
+    while (exists && id && open() === id && older() && !runs().some(wanted)) {
+      const had = runs().length;
+      await showOlder(id);
+      if (runs().length === had) break;
+    }
+    requestAnimationFrame(() => {
+      if (!runs().length) return;
+      document.getElementById("workflow-runs")?.scrollIntoView?.({ block: "start" });
+      const row = group.querySelectorAll<HTMLElement>(".run-row")[runs().findIndex(wanted)];
+      row?.scrollIntoView?.({ block: "nearest" });
+      row?.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+    });
+  }
 
   const [adding, setAdding] = createSignal(false);
   const [editing, setEditing] = createSignal<Workflow | null>(null);
+  // The workflow a new one is filled from, by Duplicate.
+  const [copied, setCopied] = createSignal<Workflow | null>(null);
+  // The agent it runs with; "" is the member's default model.
+  const [agent, setAgent] = createSignal("");
   const [name, setName] = createSignal("");
   const [draft, setDraft] = createBlocksDraft();
   const [instructions, setInstructions] = createSignal("");
@@ -282,8 +363,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // The saved arguments for the saved tool, the schema's defaults for another.
   function chooseTool(name: string) {
     const chosen = tools()?.find((t) => t.name === name);
-    const first = editing()?.steps?.[0];
-    const saved = editing()?.tool === name ? editing()!.tool_arguments : first?.kind === "tool" && first.tool === name ? first.arguments : null;
+    const from = editing() ?? copied();
+    const first = from?.steps?.[0];
+    const saved = from?.tool === name ? from.tool_arguments : first?.kind === "tool" && first.tool === name ? first.arguments : null;
     batch(() => {
       setToolName(name);
       setValues(chosen ? toolValues(chosen, saved) : {});
@@ -299,12 +381,32 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     void attempt(async () => {
       const list = await api().workflowTools();
       if (!current) return;
-      setTools(list);
-      chooseTool(toolName());
-      const steps = untrack(editing)?.steps;
-      if (steps && steps.length > 1) setMore(moreOf(steps, list));
+      keepClean(() => {
+        setTools(list);
+        chooseTool(toolName());
+        const steps = untrack(() => editing() ?? copied())?.steps;
+        if (steps && steps.length > 1) setMore(moreOf(steps, list));
+      });
     });
   });
+
+  // What the form holds, to tell whether the member changed it since it was filled.
+  const formState = () => JSON.stringify([
+    name(), startsOf(draft), conditionsOf(draft), agent(), instructions(), fixed(), toolName(), values(), more(), fetches(), servers(), level(), device(),
+    [...fullAccess()], [...fullIntegrations()], chosenKeys() && [...chosenKeys()!], keyDays(), keySearch(), searchAfter(), saveAfter()
+  ]);
+  const [filled, setFilled] = createSignal("");
+  const unsaved = () => formOpen() && formState() !== filled();
+  // Runs `change`, which fills the form without the member, so it isn't an edit.
+  function keepClean(change: () => void) {
+    const edited = untrack(unsaved);
+    batch(() => {
+      change();
+      if (!edited) setFilled(untrack(formState));
+    });
+  }
+  // Runs `go`, which fills the form again or closes it, asking first when it holds an edit.
+  const leave = (go: () => unknown) => void unsavedGuard(go, unsaved).dismiss();
 
   function fill(w: Workflow | null) {
     batch(() => {
@@ -313,7 +415,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       const first = w?.steps && w.steps.length > 1 ? w.steps[0] : null;
       setFixed(first ? first.kind === "tool" : !!w?.tool);
       setMore(moreOf(first ? w!.steps : null, tools()));
-      setName(w?.name ?? ""); setDraft(draftOf(w));
+      setName(w?.name ?? ""); setDraft(draftOf(w)); setAgent(w?.agent_id ?? "");
       // A proposal comes on Ask, with "Fetch web pages" off and no remote
       // servers, whatever the client asked for.
       setInstructions(first?.kind === "ai" ? first.instructions : w?.instructions ?? ""); setFetches(!w?.proposed_by && (w?.fetches ?? false));
@@ -324,28 +426,54 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setChosenKeys(null); setKeyDays(FALLBACK_DAYS); setKeySearch(false); setRenewing(false);
       setSearchAfter(false); setSaveAfter(!w?.proposed_by && !!w?.save_after_read);
       chooseTool(first?.kind === "tool" ? first.tool : w?.tool ?? "");
+      setFilled(untrack(formState));
     });
   }
   let group!: HTMLDivElement;
   const focusName = () => requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
+  // The heading, so a phone doesn't open its keyboard over the workflow.
+  const focusTitle = () => requestAnimationFrame(() => document.getElementById("workflow-pane-title")?.focus());
   // What the last save refused, shown under its card until the next edit.
   const [invalid, setInvalid] = createSignal<BlocksProblem | null>(null);
   // Closing the form puts focus back where it was opened from.
   function reset() {
     const edited = editing()?.id;
-    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); setInvalid(null); });
-    // A proposal's row has its Review button in place of the menu.
-    requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") ?? rows.get(edited)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".workflows-head button"))?.focus());
+    batch(() => { setAdding(false); setEditing(null); setCopied(null); setOpen(null); setRuns([]); setTools(null); fill(null); setInvalid(null); });
+    requestAnimationFrame(() => (edited ? rowButton(edited) : newButton())?.focus());
   }
+  const rowButton = (id: string) => rows.get(id)?.querySelector<HTMLElement>("button");
+  // The page's "New workflow", where focus goes when there is no row for it.
+  const newButton = () => group.closest(".page")?.querySelector<HTMLElement>(".workflows-new");
   function add() {
     // With AI off a workflow can only run one tool.
-    batch(() => { setOpen(null); setEditing(null); fill(null); setFixed(!props.enabled); setAdding(true); });
+    batch(() => { setOpen(null); setEditing(null); setCopied(null); fill(null); setAdding(true); });
+    keepClean(() => setFixed(!props.enabled));
     readKeys();
     focusName();
   }
+  // One that is open already keeps its form as it is.
+  function openRow(w: Workflow) {
+    if (editing()?.id !== w.id) leave(() => edit(w));
+  }
+  function review(w: Workflow, run?: string) {
+    if (editing()?.id === w.id) void refresh().then(() => landOnRuns(run));
+    else leave(() => edit(w).then(() => landOnRuns(run)));
+  }
+  props.bindAdd(() => leave(add));
+  props.bindOpen((id, run) => {
+    const w = byId(id);
+    if (!w) return;
+    if (run) return review(w, run);
+    if (editing()?.id === id) focusTitle();
+    openRow(w);
+  });
+  function duplicate(w: Workflow) {
+    add();
+    batch(() => { setCopied(w); fill({ ...w, name: `${w.name.slice(0, 75)} copy`, full_access_clients: [], full_access_integrations: [] }); });
+  }
   function startFrom(example: Example) {
     add();
-    batch(() => {
+    keepClean(() => {
       setName(example.name);
       setInstructions(example.instructions);
       setDraft(draftOf({ starts: example.starts, conditions: null }));
@@ -365,7 +493,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       const start: WorkflowStart = { kind: "change", days: null, run_at: null, every_hours: null, on_record: task ? "Task" : "Page", on_action: "updated" };
       const narrow = task?.project_id ? { kind: "task_project", project_id: task.project_id } : page?.parent_id ? { kind: "note_folder", page_id: page.parent_id } : null;
       add();
-      batch(() => {
+      keepClean(() => {
         setName((task ? task.title : noteTitle(page!)).slice(0, 80));
         setDraft(draftOf({ starts: [start], conditions: narrow ? { clock: [], match: "all", items: [narrow] } : null }));
       });
@@ -395,10 +523,11 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       });
     });
   });
-  function edit(w: Workflow) {
-    batch(() => { setOpen(null); setAdding(false); setEditing(w); fill(w); });
+  async function edit(w: Workflow) {
+    batch(() => { setOpen(null); setRuns([]); setAdding(false); setCopied(null); setTools(null); setEditing(w); fill(w); });
     readKeys();
-    focusName();
+    focusTitle();
+    if (!w.proposed_by) await showRuns(w.id);
   }
   const toggled = (set: ReadonlySet<string>, value: string, on: boolean) => new Set([...set].filter((x) => x !== value).concat(on ? [value] : []));
 
@@ -422,6 +551,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     return {
       name: name().trim(), level: level(),
       ...what,
+      ...(!editing() && agent() && usesAi() && { agent_id: agent() }),
       starts: startsOf(draft), conditions: conditionsOf(draft),
       runs_on: deviceOffered() && device() ? "device" : "server",
       // Off keeps the choice for when it is resumed.
@@ -455,6 +585,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     // An unchanged level isn't sent, so an edit doesn't undo a level set
     // elsewhere or resume a workflow the server has paused since.
     if (current && !reviewing() && level() === current.level) delete sent.level;
+    if (current && !current.extension && agent() !== (current.agent_id ?? "")) sent.agent_id = agent() || null;
     // The list replaces the server's, so it goes only when a tick changed.
     const before = new Set(current?.full_access_clients ?? []);
     if (trustOffered() && (before.size !== fullAccess().size || [...fullAccess()].some((id) => !before.has(id)))) sent.full_access_clients = [...fullAccess()];
@@ -576,9 +707,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     if (id && await attempt(() => api().cancelAiRun(id))) notice({ text: `Stopped ${w.name}` });
     await refresh();
   }
-  const setEnabled = (w: Workflow, enabled: boolean) => attempt(async () => replace(await api().updateWorkflow(w.id, { enabled })));
-  async function pause(w: Workflow) {
-    if (!w.extension || await confirmPause(w)) await setEnabled(w, false);
+  const resume = (w: Workflow) => attempt(async () => changed(await api().updateWorkflow(w.id, { enabled: true })));
+  async function changeLevel(w: Workflow, next: Level) {
+    if (w.extension && next === "off" && !(await confirmPause(w))) return;
+    await attempt(() => moveToLevel(api(), w, next, changed));
   }
 
   // The row goes at once and the DELETE is sent when the Undo window ends,
@@ -587,7 +719,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     // An Auto workflow's writes to encrypted notes still waiting for a device go with the workflow.
     const waitingWrites = w.waiting_for_device ?? (open() === w.id ? runs().flatMap((r) => r.actions).filter((a) => a.auto_apply && store().ai.latest(a).status === "proposed").length : 0);
     if (editing()?.id === w.id) reset();
-    if (open() === w.id) setOpen(null);
     const show = () => setHidden(toggled(hidden(), w.id, false));
     const hold = props.store.holdWorkflowDelete(w.id);
     held.add(hold.end);
@@ -601,7 +732,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const proposals = proposalIds();
     const after = w.proposed_by ? proposals[proposals.indexOf(w.id) + 1] ?? proposals[proposals.indexOf(w.id) - 1] : undefined;
     setHidden(toggled(hidden(), w.id, true));
-    if (w.proposed_by) requestAnimationFrame(() => (after ? rows.get(after)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".workflows-head button"))?.focus());
+    if (w.proposed_by) requestAnimationFrame(() => (after ? rowButton(after) : newButton())?.focus());
     const discarded = !waitingWrites ? ""
       : waitingWrites === 1 ? " Its change waiting for one of your devices is discarded."
       : ` Its ${waitingWrites.toLocaleString()} changes waiting for one of your devices are discarded.`;
@@ -725,9 +856,21 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const keyedRun = (w: Workflow) => `read encrypted ${w.key ? keyLabels(w.key) : "data"}`;
   // With AI off, only a workflow that already has instructions keeps them.
   const instructionsOff = () => !props.enabled && !editing()?.instructions;
-  // A workflow that runs one tool needs no AI.
-  const needsAi = (w: Workflow) => (props.enabled || w.tool ? {} : { disabled: true, title: NEEDS_AI });
-  const failed = (w: Workflow) => !w.enabled && w.failures >= FAILURES_TO_PAUSE;
+  // Set while AI is off for a workflow that uses a model.
+  const needsAi = (w: Workflow) => (props.enabled || !usesModel(w) ? {} : { disabled: true, title: NEEDS_AI });
+  // A run uses the saved workflow, not the open form's edits.
+  const needsSave = (w: Workflow) => (unsaved() ? { disabled: true, title: "Save your edits first" } : needsAi(w));
+  // Tasks are handed to an agent through this workflow, so it stays with it.
+  const takesTasks = () => !!editing()?.agent_id && JSON.stringify(editing()!.conditions ?? null).includes('"task_assignee"');
+  const runsWith = () => (allTools() ? "none" : agent());
+  function chooseRunsWith(select: HTMLSelectElement) {
+    const next = select.value;
+    if (next === "new") { select.value = runsWith(); return props.onNewAgent?.(); }
+    batch(() => {
+      if (next !== "none") setAgent(next);
+      if ((next === "none") !== allTools()) setFixed(next === "none");
+    });
+  }
   // The workspace's own tools, then each remote server's under its name.
   const toolGroups = () => {
     const groups = new Map<string, WorkflowTool[]>();
@@ -739,7 +882,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
-    return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "retry", usageText(r)].filter(Boolean).join(" · ");
+    return [capital(text), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "retry", usageText(r)].filter(Boolean).join(" · ");
   };
   // "1,240 tokens, about 0.02" from the member's prices per million tokens.
   const usageText = (r: AiRun) => {
@@ -751,21 +894,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const cost = Number.isFinite(pi) || Number.isFinite(po) ? ((Number.isFinite(pi) ? pi * input : 0) + (Number.isFinite(po) ? po * output : 0)) / 1e6 : null;
     const tokens = `${(input + output).toLocaleString()} tokens`;
     return cost === null ? tokens : `${tokens}, about ${cost < 0.01 ? "<0.01" : cost.toFixed(2)}`;
-  };
-  // How a run stands, in a word or two, and whether its row starts open.
-  const runState = (r: AiRun): { text: string; tone?: "warn" | "error"; open?: boolean } => {
-    if (r.status === "running") return { text: "Running" };
-    if (r.status === "cancelled") return { text: "Stopped" };
-    if (r.status === "failed" && r.retrying) return { text: "Failed, retries in 5 min", tone: "warn", open: true };
-    const latest = r.actions.map((a) => store().ai.latest(a));
-    if (r.status === "failed" || latest.some((a) => a.status === "failed")) return { text: "Failed", tone: "error", open: true };
-    const waiting = latest.filter((a) => a.status === "proposed" && !a.auto_apply).length;
-    if (waiting) return { text: `${waiting} to review`, tone: "warn", open: true };
-    if (latest.some((a) => a.status === "proposed")) return { text: "Waiting for a device" };
-    const applied = latest.filter((a) => a.status === "applied").length;
-    if (applied) return { text: `${applied} ${applied === 1 ? "change" : "changes"} made` };
-    if (latest.length) return { text: latest.every((a) => a.status === "undone") ? "Undone" : "Dismissed" };
-    return { text: r.reply ? "Done" : "No changes" };
   };
   // Whose access a run held to its starter's scopes ran with, after the
   // reply, and the way to give that starter full access: a client of the
@@ -820,59 +948,102 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const toolHint = () => (tools() && toolName() && !tool() ? "This tool is no longer available." : tool()?.description);
   const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 
-  // A proposal can't run until it is reviewed, so its row offers only that.
-  const proposalRow = (id: string) => (
-    <Show when={byId(id)}>{(w) => (
-      <Row label={w().name} clamp hint={`Proposed by ${w().proposed_by} · not running`} ref={(el) => rows.set(id, el)}>
-        <Button size="sm" variant="outline" onClick={() => edit(w())}>Review</Button>
-      </Row>
-    )}</Show>
+  const running = (w: Workflow) => w.last_run?.status === "running";
+  const aiOff = (w: Workflow) => !props.enabled && usesModel(w);
+  const hintOf = (w: Workflow) => (w.extension ? extensionHint : workflowHint)(w, names, aiOff(w), store().timeFormat, store().timezone, waits(w));
+  // What the row says under the name, when something needs the member.
+  const attention = (w: Workflow) => {
+    if (proposed(w)) return `Proposed by ${w.proposed_by}`;
+    const why = pausedWhy(w);
+    const parts = why ? [why] : [
+      ...problemsOf(w, names, aiOff(w)),
+      ...(waitingForDevice(w) ? [DEVICE_REPLY] : [])
+    ];
+    return parts.map(capital).join(". ");
+  };
+  const toReview = (w: Workflow) => (!proposed(w) && w.waiting) || 0;
+  const startsText = (w: Workflow) => startsPhrase(w.starts ?? [], store().timeFormat, names.records);
+  const lastRun = (w: Workflow) => {
+    const run = w.last_run;
+    if (!run) return "";
+    if (run.status === "running") return "Running";
+    const when = shortWhen(run.at, store().timeFormat, store().timezone);
+    return run.status === "failed" ? `Failed ${when}` : run.status === "cancelled" ? `Stopped ${when}` : when;
+  };
+  // A failed run's text opens the workflow at that run.
+  const failed = (w: Workflow) => w.last_run?.status === "failed";
+  const lastRunText = (w: () => Workflow) => (
+    <Show when={failed(w())} fallback={lastRun(w())}>
+      <Button variant="link" data-tone="danger" class="workflows-failed" aria-label={`${lastRun(w())}, ${w().name}`} onClick={() => review(w(), w().last_run!.id)}>{lastRun(w())}</Button>
+    </Show>
   );
-
+  const history = () => import("./workflow_history");
   // An extension's workflow has no Delete: it goes when the extension is uninstalled.
+  const actionsOf = (w: Workflow): (MenuAction | false)[] => [
+    !w.enabled && { label: "Resume", run: () => void resume(w), ...needsAi(w) },
+    !w.extension && { label: "Duplicate", run: () => leave(() => duplicate(w)) },
+    !w.extension && { label: "History", run: () => void history().then((m) => m.openWorkflowHistory(props.store, w, changed)) },
+    !w.extension && { label: "Export", run: () => void history().then((m) => m.exportWorkflow(w)) },
+    !w.extension && { label: "Delete", run: () => remove(w) }
+  ];
+
   const workflowRow = (id: string) => (
     <Show when={byId(id)}>{(w) => (
-      <>
-        <Row label={w().name} clamp hint={(w().extension ? extensionHint : workflowHint)(w(), names, !props.enabled && !w().tool, store().timeFormat, store().timezone, waits(w()))} ref={(el) => rows.set(id, el)}>
-          <div class="row">
-            {/* A workflow that failures paused offers one button, Resume; the
-                rest of its actions are in the menu. */}
-            <Show when={!failed(w())} fallback={
-              <Button size="sm" variant="outline" onClick={() => setEnabled(w(), true)} {...needsAi(w())}>Resume</Button>
-            }>
-              <Show when={w().last_run?.status === "running"} fallback={
-                <Button size="sm" variant="outline" onClick={() => run(w())} {...needsAi(w())}>Run now</Button>
-              }>
-                <Button size="sm" variant="outline" onClick={() => stop(w())}>Stop</Button>
-              </Show>
-              {/* The changes waiting for review are in the runs list. */}
-              <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>
-                {w().enabled && w().last_run?.waiting && open() !== id ? "Review" : "Runs"}
-              </Button>
-            </Show>
+      <tr ref={(el) => rows.set(id, el)} class="workflows-row" classList={{ off: !w().enabled && !proposed(w()) }} aria-current={editing()?.id === id ? "true" : undefined}
+        onClick={(e) => { if (!(e.target as Element).closest("button, a, [role=menu], [role=dialog]")) openRow(w()); }}>
+        <td class="workflows-name">
+          <button type="button" class="gview-open" onClick={() => openRow(w())}>{w().name}</button>
+          <Show when={w().extension}>{(ext) => <span class="hint">From {ext().name ?? ext().id}</span>}</Show>
+          <span class="hint workflows-under">
+            <Show when={running(w()) || failed(w())}>{lastRunText(w)} · </Show>{startsText(w())}
+          </span>
+          <Show when={toReview(w())}>{(n) => (
+            <Button variant="link" class="workflows-review" aria-label={`${waitingText(n())}, ${w().name}`} onClick={() => review(w())}>{waitingText(n())}</Button>
+          )}</Show>
+          <Show when={attention(w())}>{(text) => <span class="hint workflows-attention">{text()}</span>}</Show>
+          <Show when={w().week && lowKept(w().week!) && (w().level === "ask" || w().level === "auto")}>
+            <span class="hint workflows-attention">{w().week!.kept}% kept <Button variant="link" onClick={() => void changeLevel(w(), "suggest")}>Lower to Suggest</Button></span>
+          </Show>
+        </td>
+        <td class="workflows-starts" title={hintOf(w())}>{startsText(w())}</td>
+        <td class="workflows-with">{runsWithOf(w())[1]}</td>
+        <Show when={!proposed(w())} fallback={
+          <td class="workflows-level" colSpan={3}><Button size="sm" variant="outline" onClick={() => openRow(w())}>Review</Button></td>
+        }>
+          <td class="workflows-level">
+            <LevelMenu name={w().name} level={w().level} onLevel={(next) => void changeLevel(w(), next)}
+              disabled={(next) => (next !== "off" && !w().enabled ? needsAi(w()).title : undefined)} />
+          </td>
+          <td class="num workflows-last">{lastRunText(w)}</td>
+          <td class="workflows-more">
             <MoreMenu label={`${w().name} actions`} actions={[
-              { label: "Edit", run: () => edit(w()) },
-              failed(w()) && { label: "Runs", run: () => showRuns(id) },
-              failed(w()) && { label: "Run now", run: () => run(w()), ...needsAi(w()) },
-              w().enabled
-                ? { label: "Pause", run: () => pause(w()) }
-                : !failed(w()) && { label: "Resume", run: () => setEnabled(w(), true), ...needsAi(w()) },
-              !w().extension && { label: "Delete", run: () => remove(w()) }
+              running(w()) ? { label: "Stop", run: () => void stop(w()) } : { label: "Run now", run: () => void run(w()), ...needsAi(w()) },
+              { label: "Edit", run: () => openRow(w()) },
+              ...actionsOf(w())
             ]} />
-          </div>
-        </Row>
-      </>
+          </td>
+        </Show>
+      </tr>
     )}</Show>
   );
 
-  // One workflow's runs, newest first, in the sheet.
+  // When it next starts, its key copy and where it runs.
+  const facts = (w: Workflow) => {
+    const next = w.enabled && w.starts?.length && !running(w) && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now()
+      && `Next ${dayAndTime(w.next_run_at, store().timeFormat, store().timezone)}`;
+    return [next, w.key && keyHint(w.key, store().timezone), !waitingForDevice(w) && deviceSentence(w, waits(w))]
+      .filter((p): p is string => !!p).map((p) => p.replace(/\.$/, "")).join(". ");
+  };
+
+  // The open workflow's runs, newest first, under its form.
   const runsView = (w: Workflow) => (
-    <div class="ai-history-thread">
-      <Show when={!w.extension && !w.proposed_by}><WorkflowHistory store={props.store} workflow={w} saved={replace} /></Show>
-      <Show when={w.runs_on !== "device" && !w.proposed_by}><WorkflowTry store={props.store} workflow={w} /></Show>
+    <section class="ai-history-thread workflow-runs" aria-labelledby="workflow-runs">
+      <h3 id="workflow-runs">Runs</h3>
+      <Show when={facts(w)}>{(text) => <p class="hint">{text()}</p>}</Show>
+      <Show when={w.runs_on !== "device"}><WorkflowTry store={props.store} workflow={w} /></Show>
       <Show when={waitingForDevice(w)}><p class="hint">{DEVICE_REPLY}</p></Show>
       <For each={runs()} fallback={<Show when={!waitingForDevice(w)}><p class="muted">No runs yet</p></Show>}>{(r) => {
-        const state = () => runState(r);
+        const state = () => runState(store(), r);
         return (
           // Opened once, so a row stays open while its last change is decided.
           <details class="run-row" open={untrack(() => !!state().open)}>
@@ -887,60 +1058,66 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <Show when={older()}>
         <Button variant="link" class="run-older" onClick={() => void showOlder(w.id)}>Older runs</Button>
       </Show>
-    </div>
+    </section>
   );
   const formOpen = () => adding() || editing() != null;
-  const shownRuns = () => (formOpen() ? undefined : byId(open() ?? ""));
-  const sheetTitle = () => {
+  // The open workflow as the list has it: the form keeps the copy it was filled from.
+  const current = () => (editing() && !reviewing() ? byId(editing()!.id) : undefined);
+  const paneTitle = () => {
     const w = editing();
-    if (w) return reviewing() ? `Review ${w.name}` : w.name;
-    if (adding()) return "New workflow";
-    return shownRuns()?.name ?? "Workflow";
+    return !w ? "New workflow" : reviewing() ? `Review ${w.name}` : w.name;
   };
-  function closeSheet() {
-    if (formOpen()) reset();
-    else setOpen(null);
-  }
+  // Only what the list holds: each agent used, the default model and "No AI".
+  const withOptions = () => {
+    const used = new Map(list().map(runsWithOf));
+    const first = (["default", "none"] as const).filter((v) => used.has(v)).map((v): [string, string] => [v, used.get(v)!]);
+    return [...first, ...[...used].filter(([v]) => v !== "default" && v !== "none").sort(([, a], [, b]) => a.localeCompare(b))];
+  };
 
   return (
     <div class="workflows" ref={group}>
-      <header class="workflows-head">
-        <h1 class="repeats-bar">Workflows</h1>
-        <div class="workflows-pause">
-          <label for="pref-background_paused">Pause all</label>
-          <Pref store={props.store} name="background_paused" label="Pause all background work" />
-        </div>
-        <Show when={loaded()}><Button onClick={add}>New workflow</Button></Show>
-        {/* After "New workflow", which a closed form gives the focus back to. */}
-        <Show when={loaded()}><Button variant="outline" onClick={() => void import("./workflow_history").then((m) => m.importWorkflows(props.store, load))}>Import</Button></Show>
-      </header>
-      <Show when={grouped()}><h3>Yours</h3></Show>
-      <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
-      <Show when={props.enabled && ids()?.length === 0 && !adding() && editing() == null}>
-        <div class="workflow-examples">
-          <div class="row">
-            <For each={EXAMPLES}>{(e) => <Button size="sm" variant="outline" onClick={() => startFrom(e)}>{e.name}</Button>}</For>
-          </div>
-        </div>
-      </Show>
-      {/* The proposal under review is in the form, not also in the list. */}
-      <Show when={proposalIds().filter((id) => id !== reviewedId()).length}>
-        <h3>Proposed</h3>
-        <For each={proposalIds().filter((id) => id !== reviewedId())}>{proposalRow}</For>
-      </Show>
-      <Show when={extensionIds().length}>
-        <h3>Set up by extensions</h3>
-        <For each={extensionIds()}>{workflowRow}</For>
-      </Show>
-      {/* A workflow added to a list that failed to load would show as the only one. */}
+      <div class="workflows-list">
+        <Show when={loaded()} fallback={<LoadState error={error()} retry={load} />}>
+          <Show when={list().length} fallback={
+            <EmptyState size="line" title="No workflows yet" action={
+              <Show when={props.enabled && !formOpen()}>
+                <div class="workflow-examples">
+                  <For each={EXAMPLES}>{(e) => <Button size="sm" variant="outline" onClick={() => startFrom(e)}>{e.name}</Button>}</For>
+                </div>
+              </Show>
+            } />
+          }>
+            <Show when={!formOpen()}>
+              <div class="workflows-filters">
+                <SearchBox label="Search workflows" value={q()} onInput={setQ} />
+                <FilterMenu label="Runs with" all="Any" options={withOptions()} value={withFilter()} onChange={setWithFilter} />
+                <FilterMenu label="Changes" all="Any" options={LEVELS} value={levelFilter()} onChange={setLevelFilter} />
+              </div>
+            </Show>
+            <Show when={rowIds().length} fallback={<Show when={filtered()}><EmptyState size="line" title="No workflows match" /></Show>}>
+              <Table label="Workflows">
+                <thead><tr>
+                  <th scope="col">Name</th><th scope="col" class="workflows-starts">Starts</th><th scope="col" class="workflows-with">Runs with</th>
+                  <th scope="col" class="workflows-level">Changes</th><th scope="col" class="num workflows-last">Last run</th><th scope="col" class="workflows-more"><span class="sr-only">Actions</span></th>
+                </tr></thead>
+                <tbody><For each={rowIds()}>{workflowRow}</For></tbody>
+              </Table>
+            </Show>
+          </Show>
+        </Show>
+      </div>
       {/* A pane of the screen, beside the list or over it in a narrow tile, rather than an overlay. */}
-      <Show when={formOpen() || shownRuns()}>
-      <aside class="workflow-pane" aria-labelledby="workflow-pane-title" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); closeSheet(); } }}>
-        <header class="workflow-pane-head">
-          <h2 id="workflow-pane-title">{sheetTitle()}</h2>
-          <IconButton label="Close" size="sm" onClick={closeSheet}><X size={16} aria-hidden="true" /></IconButton>
-        </header>
-        <Show when={formOpen()} fallback={<Show when={shownRuns()}>{(w) => runsView(w())}</Show>}>
+      <Show when={formOpen()}>
+      <Pane id="workflow-pane-title" title={paneTitle()} onClose={() => leave(reset)} actions={
+        <Show when={current()}>{(w) => (
+          <>
+            <Show when={running(w())} fallback={<Button size="sm" variant="outline" onClick={() => void run(w())} {...needsSave(w())}>Run now</Button>}>
+              <Button size="sm" variant="outline" onClick={() => void stop(w())}>Stop</Button>
+            </Show>
+            <MoreMenu label={`${w().name} actions`} actions={actionsOf(w())} />
+          </>
+        )}</Show>
+      }>
         <form class="row block ai-form" onSubmit={save} onInput={() => setInvalid(null)} onChange={() => setInvalid(null)}>
           <Show when={!owned()}>
             <div class="ai-fields">
@@ -981,6 +1158,16 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <Show when={tool()}>{(t) => <ToolFields tool={t()} values={values()} onChange={(key, value) => setValues({ ...values(), [key]: value })} />}</Show>
           </Show>
           <MoreSteps steps={more()} setSteps={setMore} tools={tools()} aiOff={!props.enabled} />
+          <div class="ai-fields">
+            <Field label="Runs with">
+              <select value={runsWith()} disabled={takesTasks()} onChange={(e) => chooseRunsWith(e.currentTarget)}>
+                <option value="" selected={runsWith() === ""} disabled={instructionsOff()}>{props.defaultModel ? `Default model (${props.defaultModel})` : "Default model"}</option>
+                <For each={props.agents}>{(a) => <option value={a.id} selected={runsWith() === a.id} disabled={instructionsOff()}>{a.name}</option>}</For>
+                <option value="none" selected={runsWith() === "none"} disabled={more().some((s) => s.kind !== "tool")}>No AI</option>
+                <Show when={props.onNewAgent}><option value="new">New agent…</option></Show>
+              </select>
+            </Field>
+          </div>
           <Show when={deviceOffered()}>
             <div class="check-list">
               <label class="check"><input type="checkbox" checked={device()} aria-describedby="workflow-device-hint" onChange={(e) => setDevice(e.currentTarget.checked)} />Run on this device when the app is open</label>
@@ -1071,7 +1258,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <Segmented labelledBy="workflow-changes" options={reviewing() ? LEVELS.slice(1) : LEVELS} value={level()}
               onChange={(next) => batch(() => { setLevel(next); if (next !== "auto") setSaveAfter(false); })} />
             <div class="check-list">
-              <div class="hint">{levelHint(level())}</div>
+              <div class="hint">{levelHint(level())}<Show when={level() === "auto" && editing() && autoSinceText(editing()!, store().timezone)}>{(since) => <> {since()}.</>}</Show></div>
               <Show when={reviewing() && editing()!.proposed_saves}><div class="hint">{editing()!.proposed_by} asked for Auto</div></Show>
               <Show when={afterReadOffered()} fallback={
                 <Show when={granting() && saves()}>
@@ -1113,17 +1300,17 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               Saving removes the server's copy of the key, because {more().length ? "this workflow would have more than one step" : fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!noKey() && grants() && offered().length ? " Renew to keep it." : ""}
             </div>
           </Show>
-          <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />}>
+          <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={() => leave(reset)} />}>
             <Show when={!turnsOn()}><div class="hint">Paused while Use AI is off.</div></Show>
             <div class="form-actions">
               <Button size="sm" type="submit">{turnsOn() ? "Save and turn on" : "Save"}</Button>
-              <Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button>
+              <Button size="sm" variant="outline" type="button" onClick={() => leave(reset)}>Cancel</Button>
               <Button size="sm" variant="danger-quiet" type="button" onClick={() => remove(editing()!)}>Discard</Button>
             </div>
           </Show>
         </form>
-        </Show>
-      </aside>
+        <Show when={current()}>{(w) => runsView(w())}</Show>
+      </Pane>
       </Show>
     </div>
   );

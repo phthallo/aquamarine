@@ -407,7 +407,6 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/ai-bar | drafted |
 | ai/proposed-actions | drafted |
 | ai/change-marks | drafted |
-| ai/agents-screen | drafted |
 | ai/reviewer | drafted |
 | ai/notes-agents | drafted |
 | ai/drafts | drafted |
