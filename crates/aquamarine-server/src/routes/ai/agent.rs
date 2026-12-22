@@ -3780,7 +3780,8 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
 - People they saw or talked to: when people tools are loaded, find the person and log the interaction. A misspelt or
   shortened name, or a nickname, is the person it is close to. Add a person only when the name is like nobody's.
 - An entry that an extension's note in <capture_notes> says belongs in it: store it with the tool the note names.
-- Never write the entry into another note yourself, except as a capture note says.
+- Never write the entry into another note yourself, except as a capture note says. A changed fact about the user still
+  goes in the note titled \"Memory\".
 - A message that is only a task: create the task and nothing else.
 - Give each task the project_id of the project in <projects> it most likely belongs to, on a loose match too
   (\"check the deploy\" goes to a releases project). Leave it out only when no project has anything to do with it.
@@ -3865,6 +3866,9 @@ Before you add a record to an extension, or ask the user for its details, look f
 whose name differs only in case, spacing or a missing word is the same record, and a nickname is the same person. When it
 is there, update it with what is new, such as a changed price, instead of adding it again. Two people who share only a
 first name are two people.
+When a past note or entry was wrong as written, correct it there. When it was true and things have changed since, leave
+it as it is and put the new fact, with its date, on the record it is about, or in the note titled \"Memory\" when it is
+about the user. That is one change, never both, and none when the record already says it.
 {extensions}{services}
 Requests are often typed fast or dictated, with typos, misheard words and loose phrasing. Work out what the user meant
 and match it to the names and titles in the workspace; ask only when two readings would lead to different changes.
