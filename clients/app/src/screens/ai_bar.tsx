@@ -11,7 +11,7 @@ import { plainText } from "../markdown";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, groupLabel, isDraftAction, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, isDraftAction, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
@@ -281,15 +281,16 @@ function repeatedNames(names: string[]) {
 
 type GroupProps = { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean };
 
-// A run's changes without the ones an extension's page already shows among
-// its entries. For the ones on another tab of that page, a button to them,
-// which closes a card that could cover them (`leave`).
+// A run's changes, unless an extension's page already shows all of them among
+// its entries. When it shows only some, the card still lists every one, so
+// that its count and buttons cover the whole set. For the ones on another tab
+// of that page, a button to them, which closes a card that could cover them
+// (`leave`).
 function RunGroup(props: GroupProps & { leave?: (() => void) | undefined }) {
   const store = useStore(props.store);
-  const rest = createMemo(() => {
+  const onPage = createMemo(() => {
     const shown = new Set(placedViews(props.store).flatMap((v) => [...v.rows, ...v.tabs]));
-    const actions = props.group.actions.filter((a) => !shown.has(a.id));
-    return actions.length === props.group.actions.length ? props.group : { ...props.group, label: groupLabel(actions), actions };
+    return props.group.actions.every((a) => shown.has(a.id));
   });
   const away = () => props.group.actions.filter((a) => store().ai.latest(a).status === "proposed" && placedViews(props.store).some((v) => v.tabs.has(a.id)));
   const show = () => {
@@ -300,7 +301,7 @@ function RunGroup(props: GroupProps & { leave?: (() => void) | undefined }) {
   };
   return (
     <>
-      <Show when={rest().actions.length}><GroupRow {...props} group={rest()} /></Show>
+      <Show when={!onPage()}><GroupRow {...props} /></Show>
       <Show when={away().length}><Button class="ai-show-entry" variant="outline" size="sm" onClick={show}>{away().length === 1 ? "Show the entry" : "Show the entries"}</Button></Show>
     </>
   );
