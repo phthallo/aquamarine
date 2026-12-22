@@ -19,9 +19,10 @@ import { OpenButton, WidgetMenu, type WidgetProps } from "./widgets";
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
 const TaskViewsMenuItems = lazy(() => import("./views").then((m) => ({ default: m.TaskViewsMenuItems })));
 
-// The least tile a Lists view fits: a board's columns need a full one, the
-// month a medium one (script/widget-sweep.mjs).
-const LEAST_TILE: Record<string, TileSize> = { kanban: "full", planner: "full", grid: "full", skyline: "full", stream: "full", workload: "full", calendar: "medium" };
+// The least tile a Lists view fits: the boards with more than four columns
+// need a full one, the month a medium one. Kanban and Matrix fit any tile
+// (styles/application.css, `board`).
+const LEAST_TILE: Record<string, TileSize> = { planner: "full", grid: "full", skyline: "full", stream: "full", workload: "full", calendar: "medium" };
 
 // The widget's settings: the format, its filter and, in a shared workspace,
 // whose tasks. Kept in the widget's config, so each Task list keeps its own

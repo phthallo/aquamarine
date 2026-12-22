@@ -28,7 +28,8 @@ import { IconButton } from "~/ui/icon-button";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { isClosed } from "../task_status";
-import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
+import { atLeast, COARSE, rowsThatFit, useBox, useMedia, type TileSize } from "~/ui/responsive";
+import { monthLayout } from "./month_fit";
 
 // The Task list, with the Lists screen's views, loads on first use.
 const TasksWidget = lazy(() => import("./task_list_widget").then((m) => ({ default: m.TasksWidget })));
@@ -405,13 +406,12 @@ function MonthCalendar(props: WidgetProps) {
     }
     return byDay;
   });
-  const wide = () => props.size() === "full";
-  // Beside the grid in a medium tile: the items from today on, in this month.
-  const coming = () => {
+  // The items from today on, in this month.
+  const coming = createMemo(() => {
     const from = today() > monthRange(month())[0] ? today() : monthRange(month())[0];
     return [...items().entries()].filter(([d]) => d >= from && d.slice(0, 7) === month()).sort(([a], [b]) => a.localeCompare(b))
-      .flatMap(([d, list]) => list.map((item) => ({ day: d, ...item }))).slice(0, 8);
-  };
+      .flatMap(([d, list]) => list.map((item) => ({ day: d, ...item }))).slice(0, 30);
+  });
   const dayName = (ymd: string) => { const [y, m, d] = ymd.split("-").map(Number); return `${fmtWeekday(new Date(y, m - 1, d))} ${d}`; };
   const openDay = (ymd: string) => props.nav.open("calendar", { filter: { date: ymd } });
   const cells = () => {
@@ -424,13 +424,11 @@ function MonthCalendar(props: WidgetProps) {
     return out;
   };
   const names = () => (weekStart() === 0 ? ["S", "M", "T", "W", "T", "F", "S"] : ["M", "T", "W", "T", "F", "S", "S"]);
-  // Two digits need about 24 px a column at the usual size and 18 px at the
-  // smallest; narrower, the month becomes one week as a column of days.
-  let monthEl: HTMLDivElement | undefined;
-  const box = useBox(() => monthEl);
-  const column = () => box().width / 7;
-  const small = () => box().width > 0 && column() < 24;
-  const strip = () => box().width > 0 && column() < 18;
+  let roomEl: HTMLDivElement | undefined;
+  const room = useBox(() => roomEl);
+  const coarse = useMedia(COARSE);
+  const layout = createMemo(() => monthLayout({ ...room(), weeks: cells().length / 7, items: coming().length, full: props.size() === "full", touch: coarse() }));
+  const oneWeek = () => layout().shape !== "month";
   // The week holding today in this month, else the month's first week.
   const week = () => {
     const from = today().slice(0, 7) === month() ? today() : `${month()}-01`;
@@ -438,7 +436,7 @@ function MonthCalendar(props: WidgetProps) {
     const start = addDays(from, -((new Date(y, m - 1, d).getDay() - weekStart() + 7) % 7));
     return Array.from({ length: 7 }, (_, i) => addDays(start, i));
   };
-  const dayButton = (ymd: string, label?: string) => (
+  const dayButton = (ymd: string, label?: () => string | false) => (
     <button
       class={[ymd === today() ? "today" : "", items().has(ymd) ? "busy" : ""].join(" ").trim()}
       aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
@@ -446,51 +444,56 @@ function MonthCalendar(props: WidgetProps) {
       {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
       data-ref={`day:${ymd}`}
     >
-      <Show when={label}><span class="dow">{label}</span></Show>
+      <Show when={label?.()}>{(name) => <span class="dow">{name()}</span>}</Show>
       <span class="n">{Number(ymd.slice(8))}</span>
-      <Show when={wide() && items().get(ymd)}>{(list) => (
-        <span class="cal-items" aria-hidden="true">
-          <For each={list().slice(0, 3)}>{(item) => <span class="cal-item">{item.title}</span>}</For>
-          <Show when={list().length > 3}><span class="cal-more">+{list().length - 3}</span></Show>
-        </span>
-      )}</Show>
+      <Show when={layout().lines > 0 && items().get(ymd)}>{(list) => {
+        const named = () => (list().length > layout().lines ? layout().lines - 1 : list().length);
+        return (
+          <span class="cal-items" aria-hidden="true">
+            <For each={list().slice(0, named())}>{(item) => <span class="cal-item">{item.title}</span>}</For>
+            <Show when={list().length > named()}><span class="cal-more">+{list().length - named()}</span></Show>
+          </span>
+        );
+      }}</Show>
     </button>
   );
   return (
     <WidgetBody class="cal-widget">
       <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
-      <div class="cal-month" ref={monthEl} classList={{ "cal-small": small() }}>
-        <div class="cal-head">
-          <span class="cal-title">{fmtMonth(first())} {first().getFullYear()}</span>
-          <Stepper unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
-            {/* The strip already shows today's week; the arrows need the room. */}
-            <Show when={!strip() || month() !== today().slice(0, 7)}>
-              <Button size="sm" variant="ghost" class="cal-today" onClick={() => setMonth(today().slice(0, 7))}>
-                <CalendarCheck size={14} aria-hidden="true" /><span>Today</span>
-              </Button>
-            </Show>
-          </Stepper>
-        </div>
-        <Show when={strip()} fallback={
+      <div class="cal-head">
+        <span class="cal-title">{fmtMonth(first())} {first().getFullYear()}</span>
+        <Stepper unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
+          {/* One week already shows today; the arrows need the room. */}
+          <Show when={!oneWeek() || month() !== today().slice(0, 7)}>
+            <Button size="sm" variant="ghost" class="cal-today" onClick={() => setMonth(today().slice(0, 7))}>
+              <CalendarCheck size={14} aria-hidden="true" /><span>Today</span>
+            </Button>
+          </Show>
+        </Stepper>
+      </div>
+      <div class="cal-month" ref={roomEl} data-agenda={layout().agenda}
+        classList={{ "cal-small": layout().small, "cal-dots": layout().dots, "cal-full": layout().lines > 0 }}
+        style={{ "--cal-row": `${layout().row}px`, "--cal-number": `${layout().number}px`, "--cal-gap": `${layout().gap}px` }}>
+        <Show when={oneWeek()} fallback={
           <div class="cal-grid">
-            <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>
+            <Show when={layout().weekdays}><For each={names()}>{(n) => <span class="dow">{n}</span>}</For></Show>
             <For each={cells()}>{(ymd) => <Show when={ymd} fallback={<span />}>{(day) => dayButton(day())}</Show>}</For>
           </div>
         }>
-          <div class="cal-strip">
-            <For each={week()}>{(ymd, i) => dayButton(ymd, names()[i()])}</For>
+          <div class={layout().shape === "strip" ? "cal-strip" : "cal-grid"}>
+            <For each={week()}>{(ymd, i) => dayButton(ymd, () => layout().weekdays && names()[i()])}</For>
           </div>
         </Show>
+        <Show when={layout().agenda !== "none"}>
+          <ul class="cal-agenda">
+            <For each={coming()}>{(item) => (
+              <li><button type="button" onClick={() => openDay(item.day)}>
+                <span class="day">{dayName(item.day)}</span><span class="title">{item.title}</span><Show when={item.time}><span class="time">{item.time}</span></Show>
+              </button></li>
+            )}</For>
+          </ul>
+        </Show>
       </div>
-      <Show when={props.size() === "medium" && coming().length}>
-        <ul class="cal-agenda">
-          <For each={coming()}>{(item) => (
-            <li><button type="button" onClick={() => openDay(item.day)}>
-              <span class="day">{dayName(item.day)}</span><span class="title">{item.title}</span><Show when={item.time}><span class="time">{item.time}</span></Show>
-            </button></li>
-          )}</For>
-        </ul>
-      </Show>
     </WidgetBody>
   );
 }

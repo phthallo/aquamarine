@@ -441,16 +441,16 @@ describe("task list widget", () => {
 
   it("marks List in use in a tile too small for the board picked, names the board as needing more room, and keeps List when picked", async () => {
     const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
-    const { container, head, saved, done } = await mountWidget("tasks", { tasks }, { detailed: true, view: "kanban" }, "medium");
+    const { container, head, saved, done } = await mountWidget("tasks", { tasks }, { detailed: true, view: "planner" }, "medium");
     await vi.waitFor(() => expect(container.querySelector(".compact-views")?.textContent).toContain("Dig"));
-    expect(container.querySelector(".view-kanban")).toBeNull();
+    expect(container.querySelector(".view-planner")).toBeNull();
     const labels = await openSettings(head);
-    expect(labels).toContain("Kanban (needs more room)");
+    expect(labels).toContain("Planner (needs more room)");
     const checked = () => [...document.querySelectorAll<HTMLElement>("[role=menuitemradio][aria-checked=true]")].map((el) => el.textContent!.trim());
     expect(checked()).toEqual(["List"]);
     await pickSetting("List");
     expect(saved).toMatchObject({ detailed: true, view: "list" });
-    expect(await openSettings(head)).toContain("Kanban");
+    expect(await openSettings(head)).toContain("Planner");
     expect(checked()).toEqual(["List"]);
     done();
   });
