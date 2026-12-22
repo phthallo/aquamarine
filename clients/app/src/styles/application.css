@@ -619,7 +619,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .chip-remove { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); } }
 .entry-flash { background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: var(--radius); }
-.prio { font-size: var(--text-xs); color: var(--warn); letter-spacing: -1px; }
+.prio { font-size: var(--text-xs); color: var(--warn); letter-spacing: -1px; white-space: nowrap; }
 .prio.p3 { color: var(--danger); }
 
 /* Today */
@@ -763,27 +763,59 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   .vboard { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 46cqw; min-height: 0; padding-bottom: 6px; }
   .vboard.days { grid-template-columns: none; grid-auto-columns: 30cqw; }
 }
-/* The Matrix in a Task list tile, sized by the tile: the boxes share its
-   height, and a short tile drops the empty boxes' placeholders and puts the
-   boxes in one row where it is wide enough, so every heading and add button
-   stays in view. */
-.widget-body:has(> .compact-views .vmatrix) { display: flex; flex-direction: column; container-type: size; }
-:is(.widget-body > .compact-views, .compact-views .view-matrix):has(.vmatrix) { flex: 1 0 auto; display: flex; flex-direction: column; }
-.compact-views .vmatrix { flex: 1 0 auto; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(min-content, 1fr); }
-.compact-views .vmatrix > .vcol { min-height: 0; max-height: none; }
-@container (min-width: 360px) { .compact-views .vmatrix { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container (max-height: 240px) {
-  .compact-views .vmatrix > .vcol { padding-bottom: 4px; }
-  .compact-views .vmatrix > .vcol .vcards { min-height: 0; }
-  .compact-views .vmatrix .vnone { display: none; }
-}
-@container (max-height: 240px) and (min-width: 240px) { .compact-views .vmatrix { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container (max-height: 240px) and (min-width: 560px) { .compact-views .vmatrix { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .vcol > h2 > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* After the medium widths, so a compact card inside a medium pane wins. */
 [data-tile="compact"] {
   .vboard { grid-auto-columns: 78cqw; }
   .vboard.days { grid-auto-columns: 44cqw; }
+}
+/* A board in a tile fits it: the boxes share the room under the filters,
+   sized by that room (`board`), and each box's cards scroll. The width and
+   height choose the columns, so every heading and add button is in view. */
+.widget-body:has(> .compact-views :is(.vboard, .vmatrix)), .compact-views:has(:is(.vboard, .vmatrix)) { display: flex; flex-direction: column; }
+.widget-body > .compact-views:has(:is(.vboard, .vmatrix)) { flex: 1 0 auto; }
+.compact-views > :not(.view) { flex: none; }
+.compact-views .view:has(> :is(.vboard, .vmatrix)) { flex: 1 0 0; min-height: 120px; display: flex; flex-direction: column; container: board / size; }
+.compact-views .view > .vnav { flex: none; margin-bottom: 6px; }
+.compact-views .view > :is(.vboard, .vmatrix) { flex: 1 1 0; min-height: 0; gap: 8px; padding: 0; overflow: visible; grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); }
+.compact-views :is(.vboard, .vmatrix) > .vcol { min-height: 0; max-height: none; }
+.compact-views :is(.vboard, .vmatrix) > .vcol .vcards { min-height: 0; }
+@container board (width < 300px) {
+  .compact-views .view > :is(.vboard, .vmatrix) { display: flex; flex-direction: column; }
+  .compact-views :is(.vboard, .vmatrix) > .vcol { flex: 1 1 0; }
+  .compact-views .vboard > .vcol.folded { flex: none; }
+}
+@container board (width >= 300px) {
+  .compact-views .view > :is(.vboard, .vmatrix) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container board (width >= 300px) and (height >= 200px) {
+  /* A folded column is only its heading, so the first column takes its room. */
+  .compact-views .view > .vboard:has(> .folded) { grid-template-rows: repeat(2, minmax(0, 1fr)) auto; }
+  .compact-views .vboard:has(> .folded) > .vcol:first-child { grid-row: 1 / 4; }
+}
+@container board (width >= 560px) {
+  .compact-views .view > .vboard { display: flex; }
+  .compact-views .vboard > .vcol { flex: 1 1 0; }
+  .compact-views .vboard > .vcol.folded { flex: none; }
+}
+@container board (width >= 560px) and (height < 240px) {
+  .compact-views .view > .vmatrix { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+/* Boxes too short for two lines under a heading: cards of one line. */
+@container board (height < 340px) {
+  .compact-views :is(.vboard, .vmatrix) > .vcol { padding: 4px 6px; }
+  .compact-views :is(.vboard, .vmatrix) > .vcol > h2 { padding: 0 2px 2px; }
+  .compact-views :is(.vboard, .vmatrix) .vcards { gap: 2px; }
+  .compact-views :is(.vboard, .vmatrix) .vcard { align-items: center; padding: 2px 6px; gap: 6px; border-radius: var(--radius); }
+  .compact-views :is(.vboard, .vmatrix) .vcard .vtitle { font-size: var(--text-sm); }
+  .compact-views :is(.vboard, .vmatrix) .vcard .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compact-views :is(.vboard, .vmatrix) .vcard .check-btn { margin-top: 0; }
+  .compact-views :is(.vboard, .vmatrix) :is(.vmeta, .vextra, .vnone) { display: none; }
+}
+/* Too small for a card: the headings and their counts. */
+@container board ((width < 300px) and (height < 270px)) or ((width < 560px) and (height < 130px)) {
+  .compact-views :is(.vboard, .vmatrix) .vcards { display: none; }
+  .compact-views :is(.vboard, .vmatrix) > .vcol { justify-content: center; }
 }
 
 /* Calendar */

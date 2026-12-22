@@ -643,7 +643,7 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
       <CheckButton done={done()} wontDo={isWontDo(task())} label={task().title} onCheck={(e) => { e.stopPropagation(); ctx().onToggle?.(task(), e.detail > 0); }} />
       <div class="vbody">
         <button type="button" class="vtitle open-task">
-          {task().title}
+          <span class="vtext">{task().title}</span>
           <Show when={priority() >= 2}><span class={priority() === 3 ? "prio p3" : "prio"}>{"!".repeat(priority() - 1)}</span></Show>
         </button>
         <Show when={line()} fallback={<Show when={meta().length}><div class="vmeta">{meta()}</div></Show>}>
