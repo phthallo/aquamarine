@@ -169,7 +169,7 @@ return `<header><h1>Reading list</h1><div class="actions">${create}</div></heade
   to "New organisation", is plain and comes before it.
 - The empty state is only its line ("No books yet"). It has no create
   button of its own; its one button, if any, is another way on, such as
-  Clear filters.
+  the Clear of a search that matches nothing.
 - A record page's create action, such as "New assessment" on a course,
   goes in [ui.recordHeader](#uirecordheader)'s actions.
 
@@ -328,10 +328,14 @@ async function render() {
 }
 ```
 
-- `text(item)` returns the strings search matches; by default every string in `item.data`.
+- `text(item)` returns the strings search matches, without regard to case or accents. The default is every string in `item.data`, which includes record links and stored option values, so return only what a person can see.
 - Each sort is `{ id, label, key(item), desc }`. The first is the default, and items without a key go last.
 - Each filter is `{ id, label, all, options, match(item, value) }`. `options` is a list of strings or `{ value, label }`, or a function of every item that returns one.
-- `apply(items)` returns `{ items, total, active, toolbar, more }`: the matching items in order (only the first pages with `pageSize`), how many matched, whether a search or filter is set, the toolbar, and the "Show more" button (empty when everything is shown).
+- `apply(items, { count })` returns `{ items, total, active, toolbar, more }`: the matching items in order (only the first pages with `pageSize`), how many matched, whether a search or filter is set, the toolbar, and the "Show more" button (empty when everything is shown). Give `count`, how many records the collection holds, when `items` leaves some out, such as archived ones.
+- The toolbar decides what it shows, so put it directly under the header with no condition of your own. It is empty for an empty collection. The search box shows from the first record. The sort and filter menus show from ten records, and with fewer while one is in use. A Clear button shows beside them while a filter is set, and not for search text alone, so the list stays in place as the person types.
+- The list follows as the person types, and the search box keeps focus and the caret. The render runs on each pause in typing, so leave slow work out of it.
+- Keyboard focus stays on the control that was used after a sort, a filter or "Show more", and goes to the search box after Clear. The app reads out the number of results to a screen reader.
+- When nothing matches, show one line with the clear button: `aquamarine.ui.empty("Nothing matches", { label: "Clear", action: list.clearAction })`.
 - `list.search`, `list.sort` and `list.filter(id)` read the current state. A button with `data-action` set to `list.clearAction` clears the search and filters.
 
 ## ui.table
@@ -569,7 +573,10 @@ whole form to that action 300 ms after typing pauses, with `op` set to the
 attribute's value. Keep what the form holds as a draft and draw the page
 again from it, such as the ingredients a recipe step reads. Nothing is
 saved. The field being typed in keeps its text and caret through the
-render.
+render. An input method finishes its word first. Sending the form cancels a
+send that is still waiting. In a `ui.list`, the list's Clear button cancels a
+waiting search. Any other button, or a changed menu, runs its own action
+first and the waiting search is sent right after it.
 
 ## ui.undo
 
@@ -1053,9 +1060,10 @@ Mark the entries in `html` so that a row lands in its place:
 - `data-group` on each section with a heading and a list: `upcoming`, a year
   such as `2026`, or `undated`. The app adds a missing section.
 
-Without groups the rows are listed at the end of the slot, so an empty `html`
-works on a page that shows no entries. For a tab that has nowhere to show them,
-pass `at`, the path of the tab that does: that tab gets a dot.
+Without groups, new entries go by date into the list that holds the dated ones.
+With no dated entries the rows are listed at the end of the slot, so an empty
+`html` works on a page that shows no entries. For a tab that has nowhere to show
+them, pass `at`, the path of the tab that does: that tab gets a dot.
 
 The words come from the collection's schema: `x-labels` on the `kind` field
 names each value ("Met up"), and `x-nouns` gives the word on the button where it
