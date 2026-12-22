@@ -4,7 +4,7 @@
 
 A **collection** is one kind of record that an extension keeps, such as people or recipes. The Collections screen lists every collection whose extension gives it a `listing` in its manifest ([extension API](../../extensions/api.md)). It shows a tile for each collection, the records changed most recently, and one search with one set of filters over all of them. The app has no list of its own: a new extension with a listing appears here without a change to the app.
 
-The screen has the route `collections`. It is reached from the "Collections" link in the [sidebar](../shell/sidebar.md), which is there when an extension has a listing, from the More sheet on a phone, from the "Collections" row in the [command palette](../shell/command-palette.md) or by its address. The view that a listing names has no sidebar link of its own until the user shows it. The screen works in the desktop app and the web app, in a narrow window and for any role.
+The screen has the route `collections`. When an extension has a listing, it is reached from the "Collections" link in the [sidebar](../shell/sidebar.md), from the More sheet on a phone and from the "Collections" row in the [command palette](../shell/command-palette.md). Its address always opens it. The view that a listing names has no sidebar link of its own until the user shows it. The screen works in the desktop app and the web app, in a narrow window and for any role.
 
 ## The simple case
 
@@ -33,7 +33,7 @@ The first 50 rows are then read, newest change first across all collections. "Lo
 
 - **A row.** The collection's icon, the record's title or "Untitled", the collection's name, and the day the record last changed ("Today", "Yesterday" or a date) in the workspace's time zone. With one collection chosen, the middle column shows the listing's subtitle field instead. On a phone this column is a second line under the title, and a record with an empty subtitle has one line.
 - **New.** With one collection that has a form for a new record, the button reads "New film" and opens it. With several, "New" opens a menu with one entry for each; once one of them is chosen in the Collection filter, the button names that one and opens its form. With none, there is no button. While the extensions start, "New" is disabled whenever there is a tile.
-- **No collections.** The screen says "No collections yet", with the link "Add extensions" for members who can manage the workspace.
+- **No collections.** The screen says "No collections yet", with the link "Add extensions" for members who can manage the workspace. The demo, which starts no extensions, has no link.
 
 ### Ending at once
 

@@ -8,7 +8,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { collectionKey, defaultPick, fieldOf, merged, narrowing, type Collection, type Found } from "../collections";
-import { ARRIVING_MS, hostFor } from "../extensions/hosts";
+import { ARRIVING_MS, hostFor, startsNoExtensions } from "../extensions/hosts";
 import { keptViews } from "../extensions/kept_views";
 import type { ViewEntry } from "../extensions/host";
 import { keysFor } from "../collection_keys";
@@ -142,7 +142,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
   onCleanup(() => clearTimeout(waiting));
   const starting = createMemo(() => {
     const h = host();
-    if (waited()) return false;
+    if (waited() || startsNoExtensions(props.store)) return false;
     if (!h?.loaded) return true;
     const known = new Set([...tiles().map((t) => t.extensionId), ...Object.keys(store().preferences.extensions ?? {})]);
     return [...known].some((id) => h.arriving(id));
@@ -301,7 +301,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
         </div>
       </header>
       <Show when={tiles().length || starting()} fallback={
-        <EmptyState size="line" title="No collections yet" action={<Show when={store().manager}><a class="link" href="#/settings/extensions">Add extensions</a></Show>} />
+        <EmptyState size="line" title="No collections yet" action={<Show when={store().manager && !startsNoExtensions(props.store)}><a class="link" href="#/settings/extensions">Add extensions</a></Show>} />
       }>
         <div class="collections-find">
           <div class="collections-search">

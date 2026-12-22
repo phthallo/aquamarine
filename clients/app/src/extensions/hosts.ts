@@ -11,6 +11,12 @@ const WAITING = new WeakMap<object, ((host: ExtensionHost) => void)[]>();
 // says Loading before the extension counts as off or not installed.
 export const ARRIVING_MS = 15000;
 
+// Stores of a page that starts no extensions, such as the demo's, so nothing
+// waits for them.
+const NEVER = new WeakSet<object>();
+export const startNoExtensions = (store: object) => { NEVER.add(store); };
+export const startsNoExtensions = (store: object) => NEVER.has(store);
+
 export function hostFor(store: object): ExtensionHost | null {
   return HOSTS.get(store) || null;
 }
