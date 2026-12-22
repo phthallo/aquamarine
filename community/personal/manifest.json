@@ -1,7 +1,7 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "minAppVersion": "0.1.0",
   "description": "Your notes tagged personal, grouped by their category into themes, years and projects, under the first paragraph of your memory note.",
   "capture": "Entries on how the user feels, sees themselves, their health or mood. Add each with notes_append, as a list item under a heading for the month, to the theme page it fits, such as Health. When none fits, notes_create one whose body starts with the frontmatter tags: [personal] and category: theme.",

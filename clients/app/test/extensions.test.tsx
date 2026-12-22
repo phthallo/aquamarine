@@ -1544,7 +1544,7 @@ describe("the aquamarine object", () => {
       await settle();
       await settle();
       expect(asked(store, host)).toEqual([]);
-      expect(await host.renderView("personal", "personal", "")).not.toContain("Questions");
+      expect(await host.renderView("personal", "personal", "")).not.toContain("about you");
     });
 
     it("carries on from what another device asked, and asks nothing before this one syncs", async () => {
@@ -1589,12 +1589,12 @@ describe("the aquamarine object", () => {
       };
       const fields = (el: Element) => [...el.querySelectorAll(".ext-writing")].map((f) => [f.querySelector("label")!.textContent, f.querySelector("textarea")!.value]);
       const memory = () => server.state.pages.find((p: { title: string }) => p.title === "Memory")?.body;
-      const side = async () => {
+      const link = async () => {
         const el = document.createElement("div");
         el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
-        return [...el.querySelectorAll(".personal-side h2")].map((h) => h.textContent);
+        return el.querySelector('.personal-side [data-go="questions"]')?.textContent;
       };
-      await vi.waitFor(async () => expect(await side()).toContain("Questions 12"));
+      await vi.waitFor(async () => expect(await link()).toBe("Answer 12 questions about you"));
       // The tab moves the top-level memory note, from before the "System" folder, into it.
       const folders = () => server.state.pages.filter((p: { kind: string; title: string }) => p.kind === "folder" && p.title === "System");
       await vi.waitFor(() => expect(folders().map((f: { id: string }) => f.id)).toEqual([server.state.pages.find((p: { id: string }) => p.id === uuid(1))!.parent_id]));
@@ -1609,13 +1609,13 @@ describe("the aquamarine object", () => {
       await host.viewAction("personal", "personal", "answer_question", { answer_food: "Vegetarian" }, "questions");
       expect(memory()).toBe("I like tea.\n\n## Where I live\n\nLeeds\n\n## Food\n\nVegetarian\n");
       expect(fields(await page())[1]).toEqual(["What city or town do you live in?", "Leeds"]);
-      expect(await side()).toContain("Questions 10");
+      expect(await link()).toBe("Answer 10 questions about you");
 
       // Saving again replaces the answer; clearing a field takes its section out.
       await host.viewAction("personal", "personal", "answer_question", { answer_home: "Leeds, near the canal" }, "questions");
       await host.viewAction("personal", "personal", "answer_question", { answer_food: "" }, "questions");
       expect(memory()).toBe("I like tea.\n\n## Where I live\n\nLeeds, near the canal\n");
-      expect(await side()).toContain("Questions 11");
+      expect(await link()).toBe("Answer 11 questions about you");
       expect(folders()).toHaveLength(1);
     });
 
@@ -3346,6 +3346,14 @@ describe("extension tabs", () => {
     await vi.waitFor(() => expect(store.extensionRecordsVersion).toBeGreaterThan(version));
     expect(rows(await render())[0]).toEqual(["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
     expect(texts(await render("compact"), ".personal-main section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
+
+    // Search looks in titles and first paragraphs, and leaves the memory note out.
+    const search = async (query: string) => { await host.viewAction("personal", "personal", "list:personal:search", { query, op: "search" }, ""); return render(); };
+    const found = await search("MARCH");
+    expect(rows(found)).toEqual([["Themes 1", [["health", "Doctor in March."]]]]);
+    expect(found.querySelector("header + .ext-toolbar input")!.getAttribute("aria-label")).toBe("Search personal notes");
+    expect(found.querySelector(".personal-memory")).toBeNull();
+    expect(texts(await search("groceries"), ".personal-main")).toEqual(["Nothing matchesClear"]);
   });
 
   it("lists what people are to the person on the Personal index while its scope option reaches People", async () => {
@@ -3360,7 +3368,7 @@ describe("extension tabs", () => {
     const close = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
-      return [...el.querySelectorAll(".personal-close li")].map((li) => `${li.querySelector(".ext-avatar")!.textContent} ${li.querySelector(".personal-person > span:last-child")!.textContent} ${li.querySelector(".muted")!.textContent}`);
+      return [...el.querySelectorAll('li:has(> [data-action="open_person"])')].map((li) => `${li.querySelector(".ext-avatar")!.textContent} ${li.querySelector("strong")!.textContent} ${li.querySelector(".muted")!.textContent}`);
     };
     expect(await host.call("personal", "people.closeness", [])).toEqual([{ id: "p1", name: "Priya", label: "sister" }]);
     expect(await close()).toEqual(["P Priya sister"]);
