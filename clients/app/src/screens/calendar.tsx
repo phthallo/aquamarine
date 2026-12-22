@@ -43,7 +43,7 @@ import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { COARSE, atMost, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
-import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
+import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
@@ -491,7 +491,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     observer.observe(gutter);
     onCleanup(() => observer.disconnect());
   };
-  const items = createMemo(() => (data()?.days || []).map((day) => ({ day, timed: timed(day) })));
+  type DayItems = { day: CalendarDay; timed: Timed<Item>[] };
+  const items = createMemo<DayItems[]>((last) => (data()?.days || []).map((next) => {
+    const before = last.find((c) => c.day.date === next.date)?.day;
+    const day = { ...next, events: reuse(before?.events, next.events), due: reuse(before?.due, next.due) };
+    return { day, timed: timed(day) };
+  }), []);
   const [now, setNow] = createSignal(new Date());
   const clock = setInterval(() => setNow(new Date()), 30000);
   onCleanup(() => clearInterval(clock));
@@ -548,9 +553,16 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const maxLanes = () => (width() ? lanesThatFit((width() - GUTTER) / Math.max(1, dates().length)) : Infinity);
   const coarse = useMedia(COARSE);
   const least = () => (coarse() ? TOUCH_BLOCK : undefined);
-  const fitted = createMemo(() => new Map(items().map((c) => [c.day.date, fitLanes(c.timed, maxLanes(), hourHeight(), least())])));
+  type Fitted = ReturnType<typeof fitLanes<Item>>;
+  const fitted = createMemo<Map<string, Fitted>>((last) => new Map(items().map((c) => {
+    const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least());
+    const before = last.get(c.day.date);
+    const hidden = before?.more.flatMap((m) => m.hidden);
+    return [c.day.date, { placed: reuse(before?.placed, placed), more: more.map((m) => ({ ...m, hidden: reuse(hidden, m.hidden) })) }];
+  })), new Map());
   const blocksOf = (ymd: string) => fitted().get(ymd)?.placed ?? [];
   const moreOf = (ymd: string) => fitted().get(ymd)?.more ?? [];
+  const moreAt = (ymd: string, start: number) => moreOf(ymd).find((m) => m.start.getTime() === start);
   const firstHour = () => shownHours()[0] ?? 8;
   const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
@@ -1001,7 +1013,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             <div class="gutter" />
             <For each={dates()}>{(date) => {
               const events = () => dayOf(date)?.events.filter((e) => e.all_day) ?? [];
-              const proposals = () => proposedOn(date).filter((p) => p.event.all_day);
+              const proposals = createMemo<ReturnType<typeof proposedOn>>((last) => reuse(last, proposedOn(date).filter((p) => p.event.all_day)), []);
               const due = () => dayOf(date)?.due ?? [];
               const total = () => events().length + proposals().length + due().length;
               // Events, then proposals, then due tasks take the shown slots.
@@ -1140,7 +1152,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                     </button>
                   );
                 })()}</For>
-                <For each={moreOf(date)}>{(more) => <MoreBlocks more={more} date={date} top={style({ ...more.hidden[0], start: more.start, lane: 0, lanes: 1 }).top} />}</For>
+                {/* Keyed by start time, so an open list stays open when its entries change. */}
+                <For each={moreOf(date).map((m) => m.start.getTime())}>{(start) => (
+                  <Show when={moreAt(date, start)}>{(more) => <MoreBlocks more={more()} date={date} top={style({ ...more().hidden[0], start: more().start, lane: 0, lanes: 1 }).top} />}</Show>
+                )}</For>
               </div>
             )}</For>
             <Show when={inkOn()}>
