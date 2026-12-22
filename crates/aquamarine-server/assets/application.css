@@ -30,6 +30,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* The ring follows the element's own corners. */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 ::placeholder { color: var(--ink-3); }
+:where(input, textarea):focus-visible::placeholder { color: color-mix(in srgb, var(--ink) 40%, var(--ink-2)); }
 small, .muted { color: var(--ink-2); }
 .hint { color: var(--ink-3); font-size: 13px; }
 .page-stats { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 24px; }
@@ -246,16 +247,16 @@ input[type="text"], input[type="email"], input[type="password"], input[type="num
   width: 100%;
   min-height: var(--btn-h);
   padding: 6px 10px;
-  /* No frame: an ink wash with a bottom hairline, as in the app. */
+  /* A flat fill with nothing drawn round it, as in the app. */
   border: 1px solid transparent;
-  border-bottom-color: var(--line-strong);
-  border-radius: var(--radius) var(--radius) 0 0;
-  background-color: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: var(--radius);
+  background-color: var(--field-fill);
 }
-/* Focus touches only the border and a ring in its colour, as in the app. */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { background-color: var(--field-fill-on); }
+/* As in the app, controls with no caret keep the focus ring. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="date"], [type="time"], [type="datetime-local"]), textarea):focus-visible { outline: none; }
 textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
-input:user-invalid { border-bottom-color: var(--danger); }
+:is(input:user-invalid, [aria-invalid="true"]) { --field-fill: var(--field-fill-bad); --field-fill-on: var(--field-fill-bad-on); }
 select { appearance: auto; }
 .inline-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .inline-form input { flex: 1 1 200px; }

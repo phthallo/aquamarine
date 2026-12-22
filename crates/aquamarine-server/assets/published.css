@@ -151,10 +151,8 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .published-field { display: flex; flex-direction: column; gap: 4px; }
 .published-field label { font-size: 13px; color: var(--ink-2); }
-.published-field :is(input, textarea, select) { font: inherit; min-height: 44px; box-sizing: border-box; padding: 8px 10px; color: inherit; background: color-mix(in srgb, var(--ink) 5%, transparent); border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; }
+.published-field :is(input, textarea, select) { font: inherit; min-height: 44px; box-sizing: border-box; padding: 8px 10px; color: inherit; background: var(--field-fill); border: 1px solid transparent; border-radius: var(--radius); }
 .published-field textarea { resize: vertical; }
-.published-field :is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus-visible { outline: none; border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
-.published-field [aria-invalid="true"] { border-bottom-color: var(--danger); }
 .published-check label { flex-direction: row; display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: inherit; color: inherit; cursor: pointer; }
 .published-check input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .published-form-error { margin: 4px 0 0; font-size: 13px; color: var(--danger); }
@@ -187,9 +185,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-lock h1 { font-size: var(--text-3xl); font-weight: 600; letter-spacing: -0.01em; margin: 0 0 20px; }
 .published-lock form { display: flex; flex-direction: column; gap: 8px; }
 .published-lock label { font-size: 13px; color: var(--ink-3); }
-.published-lock input { font: inherit; padding: 8px 10px; color: inherit; background: color-mix(in srgb, var(--ink) 5%, transparent); border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; }
-.published-lock input:focus-visible { outline: none; border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
-.published-lock input[aria-invalid="true"] { border-bottom-color: var(--danger); }
+.published-lock input { font: inherit; padding: 8px 10px; color: inherit; }
 .published-lock-error { margin: 0; font-size: 13px; color: var(--danger); }
 .published-lock button { margin-top: 8px; min-height: var(--btn-h); font: inherit; font-weight: 500; padding: 0 12px; color: var(--accent-ink); background: var(--accent); border: 1px solid transparent; border-radius: var(--radius-key); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .published-lock button:hover { filter: brightness(1.08); } }

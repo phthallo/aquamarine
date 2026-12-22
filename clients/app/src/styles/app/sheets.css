@@ -70,8 +70,8 @@
 
 /* Tag and category pickers */
 .pick { position: relative; }
-.pick .box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: var(--btn-h); padding: 4px 6px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); cursor: text; transition: border-color var(--t-state) var(--ease-out); }
-.pick .box:focus-within { border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
+.pick .box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: var(--btn-h); padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--field-fill); cursor: text; transition: background-color var(--t-state) var(--ease-out); }
+.pick .box:focus-within { background: var(--field-fill-on); }
 .pick .box input { flex: 1 1 48px; min-width: 48px; min-height: 26px; padding: 0 4px; border: 0; background: none; }
 .pick .box input:focus { outline: none; box-shadow: none; }
 .pick .chip .chip-open { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
@@ -108,12 +108,12 @@
 .color-pick button:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
 
 /* Task and event sheets: an icon column, then controls that only show a
-   border on hover and focus. */
+   fill on hover and focus. */
 .sheet form.stack { gap: 4px; }
 .sheet .field { margin: 0; }
 .sheet .field.title, .sheet .make-task, .sheet .form-actions { margin-left: 36px; }
-.sheet .field.title input { min-height: 44px; padding: 4px 11px; font-size: var(--text-3xl); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
-.sheet .field.title input:focus { outline: none; border-bottom-color: var(--accent); }
+.sheet .field.title input { min-height: 44px; padding: 4px 10px; font-size: var(--text-3xl); background: none; }
+.sheet .field.title input:focus { background: var(--field-fill-on); }
 .sheet .field.title > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Lined up with the title's text, past the input's own padding. */
 .sheet .make-task { align-self: flex-start; margin-bottom: 4px; padding-left: 11px; font-size: var(--text-sm); }
@@ -131,10 +131,11 @@
 .erow .field.shown > label { padding-left: 11px; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .erow :is(input[type="date"], input[type="datetime-local"]) { width: auto; min-width: 0; max-width: 100%; }
 .erow :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-fields-wrapper { color: inherit; }
-.erow :is(input:not([type="checkbox"]), select, textarea), .erow .pick .box { border-color: transparent; background-color: transparent; transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out); }
+.erow :is(input:not([type="checkbox"]), select, textarea), .erow .pick .box { background-color: transparent; transition: background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .erow :is(input:not([type="checkbox"]), select, textarea):hover, .erow .pick .box:hover { background-color: var(--state-hover); } }
-.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { border-color: transparent; border-bottom-color: var(--accent); background-color: var(--bg); box-shadow: inset 0 -1px 0 var(--accent); }
-.erow .pick .box input:is(:hover, :focus) { border-color: transparent; background: none; }
+.erow .field :is(input:user-invalid, [aria-invalid="true"]) { background-color: var(--field-fill); }
+.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { background-color: var(--field-fill-on); }
+.erow .pick .box input:is(:hover, :focus) { background: none; }
 .erow select { width: auto; max-width: 100%; cursor: pointer; }
 .erow textarea { min-height: 36px; resize: none; overflow: hidden; }
 .erow .check { padding-left: 11px; white-space: nowrap; }
@@ -142,12 +143,12 @@
 .erow .range input { padding-right: 6px; }
 /* An event's date as text over the browser's date input, which stays
    invisible and only opens the picker. */
-.when-date { display: inline-grid; align-items: center; min-height: 36px; border: 1px solid transparent; border-radius: var(--radius); transition: background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out); }
+.when-date { display: inline-grid; align-items: center; min-height: 36px; border: 1px solid transparent; border-radius: var(--radius); transition: background-color var(--t-state) var(--ease-out); }
 .when-date > * { grid-area: 1 / 1; }
 .when-date > span { padding: 0 10px; white-space: nowrap; pointer-events: none; }
 .erow .when-date input { width: 0; min-width: 100%; min-height: 34px; padding: 0; opacity: 0; cursor: pointer; }
-.when-date:focus-within { border-bottom-color: var(--accent); background-color: var(--bg); box-shadow: inset 0 -1px 0 var(--accent); }
-.erow .when-date input, .erow .when-date input:focus { border-color: transparent; background: none; box-shadow: none; }
+.when-date:focus-within { background-color: var(--field-fill-on); }
+.erow .when-date input, .erow .when-date input:focus { background: none; }
 /* Reached by keyboard, or where the picker cannot open, the input shows for typing. */
 .erow .when-date:is(.typing, :has(input:focus-visible)) input { opacity: 1; padding: 0 10px; }
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
@@ -183,8 +184,8 @@
 .task-editor .te-title { display: flex; align-items: flex-start; gap: 8px; }
 .task-editor .te-title .check-btn { flex: none; margin-top: 14px; }
 .task-editor .field.title { flex: 1; min-width: 0; margin: 0 32px 0 0; }
-.task-editor .field.title textarea { display: block; width: 100%; min-height: 44px; padding: 4px 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font: inherit; font-size: var(--text-3xl); line-height: 1.25; color: var(--ink); resize: none; overflow: hidden; overflow-wrap: anywhere; }
-.task-editor .field.title textarea:focus { outline: none; border-bottom-color: var(--accent); }
+.task-editor .field.title textarea { display: block; width: 100%; min-height: 44px; padding: 4px 7px; background: none; font: inherit; font-size: var(--text-3xl); line-height: 1.25; color: var(--ink); resize: none; overflow: hidden; overflow-wrap: anywhere; }
+.task-editor .field.title textarea:focus { background: var(--field-fill-on); }
 /* What a rename read from the title: filled fields with ×, offers with Use. */
 .task-editor .te-read { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 32px 0 8px; }
 .task-editor .te-suggest { margin: 4px 32px 0 8px; }
@@ -198,15 +199,15 @@
 .task-editor[data-fullscreen] .field.title { margin-right: 0; }
 .task-editor .save-as { padding-left: 8px; }
 .task-editor :is(.notes, .subtasks-field) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.task-editor .notes textarea { min-height: 52px; padding: 6px 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--text-md); line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
-.task-editor .notes textarea:focus { outline: none; box-shadow: inset 0 -2px 0 var(--accent); }
+.task-editor .notes textarea { min-height: 52px; padding: 5px 7px; background: none; font: inherit; font-size: var(--text-md); line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
+.task-editor .notes textarea:focus { background: var(--field-fill-on); }
 .task-editor .subtasks-field { padding: 0 8px; }
 .task-editor .subtasks { list-style: none; margin: 0; padding: 0; }
 .task-editor .subtasks li { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: var(--text-base); }
 .task-editor .subtasks li > input { flex: none; width: 16px; height: 16px; margin: 0; }
 .task-editor .subtasks li.done :is(span, .subtask-title) { color: var(--ink-3); text-decoration: line-through; }
-.task-editor .subtasks .subtask-title { flex: 1; min-width: 0; padding: 4px 0; border: 0; background: none; font: inherit; color: var(--ink); }
-.task-editor .subtasks .subtask-title:focus { outline: none; box-shadow: 0 1px 0 var(--accent); }
+.task-editor .subtasks .subtask-title { flex: 1; min-width: 0; margin-inline: -6px; padding: 4px 6px; border: 0; background: none; font: inherit; color: var(--ink); }
+.task-editor .subtasks .subtask-title:focus { background: var(--field-fill-on); }
 .task-editor .subtask-note { margin: 0; min-height: 32px; display: flex; align-items: center; font-size: var(--text-sm); }
 .task-editor .subtasks li button { margin-left: auto; }
 @media (hover: hover) {
@@ -215,8 +216,8 @@
 }
 .task-editor .subtask-add { display: flex; align-items: center; gap: 10px; min-height: 32px; color: var(--ink-3); }
 .task-editor .subtask-add svg { flex: none; width: 16px; height: 16px; }
-.task-editor .subtask-add input { flex: 1; min-width: 0; padding: 4px 0; border: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); }
-.task-editor .subtask-add input:focus { outline: none; }
+.task-editor .subtask-add input { flex: 1; min-width: 0; margin-inline: -6px; padding: 4px 6px; border: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); }
+.task-editor .subtask-add input:focus { background: var(--field-fill-on); }
 .task-editor .subtask-add:focus-within { color: var(--accent-text); }
 .task-editor .priority select option { color: var(--ink); }
 :is(.task-editor, .event-editor) .te-add { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 6px 0 0 39px; }

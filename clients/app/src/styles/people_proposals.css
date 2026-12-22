@@ -12,7 +12,7 @@
 @media (hover: hover) and (pointer: fine) { .pp-text:hover { background: var(--state-hover); } }
 :is(.pp-text, .pp-restore, .pp-same, .pp-person):focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
 .pp-fixed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
-.pp-field input { height: 30px; margin-left: -6px; padding: 0 6px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); font-size: inherit; }
+.pp-field input { height: 30px; margin-left: -6px; padding: 0 6px; border-radius: var(--radius-sm); color: var(--ink); font-size: inherit; }
 .pp-same { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .pp-row .pp-drop, .pp-links .pp-drop { color: var(--ink-3); }
 .pp-links { margin-top: 2px; color: var(--ink-2); font-size: var(--text-xs); }
