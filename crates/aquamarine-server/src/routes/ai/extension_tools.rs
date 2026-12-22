@@ -1,6 +1,8 @@
 //! The tools installed extensions declare (`McpWorkspace.extension_tools`
 //! and `run_extension`), their summary line (`Ai::Summary.extension`), and
 //! what `Ai::Executor` keeps to undo them.
+use std::collections::HashMap;
+
 use axum::http::StatusCode;
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -8,6 +10,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::executor::Failure;
+use super::record_changes;
 use super::toolbox::{Tool, quoted};
 use super::workspace::{self, Reply, SealedEvent};
 use crate::changes::Changes;
@@ -474,7 +477,8 @@ pub(super) async fn update_sealed(
 
 /// `Ai::Summary.extension`: the record's name or title when it names
 /// one, or who and what a People interaction is about, else the first name,
-/// title or text the tool was given.
+/// title or text the tool was given. An update names the record and what
+/// changes in it (`record_changes`).
 pub(super) async fn summary(
     conn: &mut PgConnection,
     account: Uuid,
@@ -483,6 +487,9 @@ pub(super) async fn summary(
     declared: &Declared,
     args: &Map<String, Value>,
 ) -> Result<String, ApiError> {
+    if declared.updates() {
+        return update_summary(conn, account, zone, declared, args).await;
+    }
     let truthy = |v: &&Value| !matches!(v, Value::Null | Value::Bool(false));
     let mut label: Option<Value> = None;
     let mut data = Value::Object(args.clone());
@@ -534,6 +541,74 @@ pub(super) async fn summary(
         declared.tool_name().replace('_', " ")
     );
     Ok(text.chars().take(300).collect())
+}
+
+/// The summary of an update: the record, then each field that changes with
+/// its new value. An end-to-end encrypted record's says neither.
+async fn update_summary(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    declared: &Declared,
+    args: &Map<String, Value>,
+) -> Result<String, ApiError> {
+    if declared.encrypted() {
+        return Ok(declared.sealed_summary());
+    }
+    let records = records_of(conn, account, zone, None, declared).await?;
+    let id = args.get("id").map(params::to_s);
+    let (mut before, saved_tags) =
+        match extension_records::find(conn, &records, id.as_deref()).await {
+            Ok(record) if record.sealed() => return Ok(declared.sealed_summary()),
+            Ok(record) => {
+                let data = record.payload(&records)?;
+                (data.as_object().cloned().unwrap_or_default(), record.tags)
+            }
+            Err(error) if error.status().as_u16() == 404 => (Map::new(), Vec::new()),
+            Err(error) => return Err(error),
+        };
+    let people: Vec<_> = if declared.install.extension_id == "people" {
+        workspace::task_agents::people(conn, account).await?
+    } else {
+        Vec::new()
+    };
+    let names: HashMap<String, String> = people
+        .into_iter()
+        .filter_map(|person| Some((person.id, person.names.into_iter().next()?)))
+        .collect();
+    let text = |key: &str| {
+        let text = before.get(key)?.as_str()?;
+        (!params::blank(text)).then(|| text.to_string())
+    };
+    let mut name = text("name").or_else(|| text("title"));
+    if name.is_none() && declared.collection() == "interactions" && !names.is_empty() {
+        // Who and when. Its own words would leave no room for the change.
+        let about = json!({ "date": before.get("date"), "person_ids": before.get("person_ids") });
+        name = workspace::people_pages::interaction_label(conn, account, &about).await?;
+    }
+    let name = name
+        .or_else(|| names.get(before.get("person_id")?.as_str()?).cloned())
+        .or_else(|| text("front"))
+        .or_else(|| text("reason"));
+
+    let mut args = args.clone();
+    if let Some(tags) = args.get_mut("tags") {
+        *tags = json!(tag_names(tags));
+        before.insert("tags".into(), json!(saved_tags));
+    }
+    let schema = declared.install.schema_for(&records.collection);
+    let words = record_changes::Words {
+        fields: schema.map_or(&Value::Null, |schema| &schema["properties"]),
+        names: &names,
+        zone,
+    };
+    let line = record_changes::line(name.as_deref(), &before, &args, &words);
+    Ok(format!(
+        "{}: {} {}",
+        declared.install.name,
+        declared.tool_name().replace('_', " "),
+        quoted(&line)
+    ))
 }
 
 /// `extension_snapshot`: a record's data before an update or delete. A

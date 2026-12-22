@@ -2,7 +2,7 @@
 import { describe, it, expect, onTestFinished } from "vitest";
 import { render } from "solid-js/web";
 import { ChangeSet } from "../src/ui/change-set";
-import { countLabel, kindSummary } from "../src/ai_session";
+import { countLabel, kindSummary, summaryText } from "../src/ai_session";
 import type { AiAction } from "../src/types";
 
 const task = (id: string, title: string) => ({ id, run_id: "r1", tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title }, status: "proposed" }) as unknown as AiAction;
@@ -33,5 +33,14 @@ describe("ChangeSet", () => {
     expect(words("Study: courses add “Biology”", 2)).toEqual(["2 courses", "Added 2 courses"]);
     expect(words("Organisations and places: add “Corner cafe”", 1)).toEqual(["1 record", "Added a record"]);
     expect(words("People: add (end-to-end encrypted record)", 2)).toEqual(["2 people", "Added 2 people"]);
+  });
+
+  // It read "People: update interaction “…”".
+  it("says an extension's change as a sentence, and keeps a summary it has no words for", () => {
+    const text = (summary: string, more = {}) => summaryText({ id: "x", tool: "x_tool", summary, arguments: {}, status: "proposed", ...more } as unknown as AiAction);
+    expect(text("People: update interaction “Priya Raman, 22 Dec: date to 21 Dec”")).toBe("Change interaction “Priya Raman, 22 Dec: date to 21 Dec”");
+    expect(text("Study: courses add “Biology: an introduction”")).toBe("Add course “Biology: an introduction”");
+    for (const kept of ["Organisations and places: update “Corner cafe: phone”", "People: update (end-to-end encrypted record)"]) expect(text(kept)).toBe(kept);
+    expect(text("Linear: update issue “Login”", { remote: true })).toBe("Linear: update issue “Login”");
   });
 });

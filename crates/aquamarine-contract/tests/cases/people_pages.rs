@@ -13,6 +13,7 @@ pub const CASES: &[Case] = &[
     case("people-pages/logged-once", logged_once),
     case("people-pages/waits-once", waits_once),
     case("people-pages/corrected-once", corrected_once),
+    case("people-pages/update-summary", update_summary),
     case("people-pages/accepted-once", accepted_once),
 ];
 
@@ -529,6 +530,59 @@ fn corrected_once(env: &Env) -> Outcome {
     refused.same("/results/0/is_error", json!(true))?;
     if proposed(&ws)? != waiting {
         return Err(format!("another workflow left {:?}", proposed(&ws)?));
+    }
+    Ok(())
+}
+
+/// An update that waits names its record and what changes in it, with the
+/// life event that a shorter list would lose.
+fn update_summary(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let day = |date: &str| {
+        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .map(|day| day.format("%-d %b").to_string())
+            .map_err(|e| e.to_string())
+    };
+    let maya = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Maya Chen", "life_events": [
+            { "label": "Moved to Leeds", "date": "2019-03-01" },
+            { "label": "New job", "date": "2020-05-02" },
+        ] } }),
+    )?;
+    let ben = person(&ws, "Ben Okafor")?;
+    let lunch = ws.create(
+        INTERACTIONS,
+        json!({ "data": talk(&maya, "meal", "Lunch") }),
+    )?;
+    let run = device_run(&ws, &talks_workflow(&ws, false)?)?;
+    let cases = [
+        (
+            "people_update_interaction",
+            json!({ "id": lunch, "person_ids": [maya, ben], "kind": "meal", "summary": "Dinner" }),
+            format!(
+                "People: update interaction “Maya Chen, {}: Ben Okafor added to people, summary to Dinner”",
+                day("2026-12-18")?
+            ),
+        ),
+        (
+            "people_update",
+            json!({ "id": maya, "life_events": [{ "label": "New job", "date": "2020-05-02" }] }),
+            "People: update “Maya Chen: Moved to Leeds removed from life events”".to_string(),
+        ),
+    ];
+    for (tool, arguments, want) in cases {
+        call(&ws, &run, tool, arguments)?;
+        let summary: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT summary FROM ai_actions WHERE account_id = $1 AND tool = $2 AND status = 'proposed'",
+            )
+            .bind(ws.account_id)
+            .bind(tool),
+        )?;
+        if summary != want {
+            return Err(format!("{tool} reads {summary:?}, not {want:?}"));
+        }
     }
     Ok(())
 }
