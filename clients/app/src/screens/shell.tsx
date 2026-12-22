@@ -24,7 +24,7 @@ import { IconButton } from "~/ui/icon-button";
 import { tip } from "~/ui/tip";
 import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
-import { NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
+import { COARSE, NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
 import { attempt, notice, redoLast, skipTask, undoLast } from "../notify";
 import { isClosed } from "../task_status";
@@ -511,7 +511,8 @@ export function Shell(props: { store: Store }) {
   // PHONE_BAR_TIGHT drops Forward so the title fits. The Nomad keeps both.
   const installed = !!window.matchMedia?.("(display-mode: standalone)").matches;
   const historyUsed = () => inTauri() || installed || eink();
-  const historyShown = () => eink() || (historyUsed() && !narrow());
+  const coarse = useMedia(COARSE);
+  const historyShown = () => eink() || (historyUsed() && !(narrow() && coarse()));
   // Loading starts the numbering again, so after a sign-in Back stops there.
   let historyModule: Promise<typeof import("../ui/history-buttons")> | undefined;
   const loadHistory = () => (historyModule ??= import("../ui/history-buttons").then((m) => {

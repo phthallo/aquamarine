@@ -37,7 +37,7 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 ### While extended
 
 - The sidebar's side-resizer is hidden.
-- The top bar holds, in order: the menu button ("Open sidebar"), the shown screen's name, the notifications bell, the search button ("Search and commands") and the More button. Each button is 44 px square. The workspace button is only in the drawer. Back and Forward are in the bar only in e-ink mode; elsewhere the phone's own Back steps through the history.
+- The top bar holds, in order: the menu button ("Open sidebar"), the shown screen's name, the notifications bell, the search button ("Search and commands") and the More button. Each button is 44 px square. The workspace button is only in the drawer. In the desktop app and the installed web app, a narrow window without a touch screen has Back and Forward first in the bar, and below 600 px only Back. E-ink mode has them too. On other phones the system's own Back steps through the history.
 - An open note is named "Notes" in the bar; the note's title is its page's own heading. A page heading that only repeats the bar's name (such as "Today" on today's timeline, or an extension view's name) is kept for screen readers but not shown. A heading that adds to it, such as a date range or a settings section, is shown smaller.
 - The content has no panel frame: no gap, border or rounded corners around it. List rows are at least 44 px tall.
 - The bottom bar holds Today, Lists, Capture, Calendar and Notes. Capture docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)).
