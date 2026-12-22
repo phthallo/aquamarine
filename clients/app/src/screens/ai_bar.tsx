@@ -18,6 +18,7 @@ import { Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
+import { useBox } from "~/ui/responsive";
 import { todayDate } from "./tasks";
 import type { RefKey } from "../ai_refs";
 import { screenContext } from "../screen_context";
@@ -321,17 +322,21 @@ function GroupRow(props: GroupProps) {
   // side of the group: the group is then one link to those rows instead of
   // a second copy of them and their buttons.
   const [inPlace, setInPlace] = createSignal<"above" | "below" | null>(null);
-  let groupEl: HTMLDivElement | undefined;
+  const [groupEl, setGroupEl] = createSignal<HTMLDivElement>();
+  const box = useBox(groupEl);
+  // Not in a folded card, whose side is worked out once it opens.
+  const drawn = createMemo(() => box().height > 0);
   const measure = (waiting: AiAction[]) => {
     const content = document.querySelector(".content");
     // The answer card sits inside the page under the composer, so its own
     // copies of the rows are left out.
     const rows = content && waiting.length ? waiting.map((a) => [...content.querySelectorAll(`[data-ai-action="${a.id}"]`)].find((r) => !r.closest("[data-ai-ui]"))) : [];
     if (!rows.length || rows.some((r) => !r)) return setInPlace(null);
-    const row = rows[0]!.getBoundingClientRect(), own = groupEl?.getBoundingClientRect();
-    setInPlace(own && row.top + row.height / 2 < own.top + own.height / 2 ? "above" : "below");
+    const row = rows[0]!.getBoundingClientRect(), own = groupEl()?.getBoundingClientRect();
+    if (!own?.height) return setInPlace((side) => side ?? "below");
+    setInPlace(row.top + row.height / 2 < own.top + own.height / 2 ? "above" : "below");
   };
-  createEffect(on([props.route, proposed], ([, waiting]) => {
+  createEffect(on([props.route, proposed, drawn], ([, waiting]) => {
     let frame = requestAnimationFrame(() => measure(waiting));
     const again = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => measure(waiting)); };
     document.addEventListener("scroll", again, true);
@@ -346,13 +351,13 @@ function GroupRow(props: GroupProps) {
     <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()} tick={tick} />
   );
   return (
-    <div class="ai-group" ref={groupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
+    <div class="ai-group" ref={setGroupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
       <Show when={inPlace()}>{(where) => (
         <div class="ai-group-head">
           <button type="button" class="link ai-link ai-to-rows" onClick={() => revealOnScreen(proposed()[0])}>
             {countLabel(proposed())} {where() === "above" ? "above ↑" : "below ↓"}
           </button>
-          <Show when={applied().length}><span class="ai-applied">· {applied().length} {pastOfAll(applied())}</span></Show>
+          <Show when={applied().length}><span class="ai-applied">{applied().length} {pastOfAll(applied())}</span></Show>
         </div>
       )}</Show>
       <Show when={!inPlace() && props.group.actions.length > 1}>
@@ -603,10 +608,10 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
           <div class="ai-question">
-            <p>{q().text}</p>
+            <p>{proseDates(q().text)}</p>
             <Show when={props.latest}>
-              <div class="ai-next" role="group" aria-label={q().text}>
-                <For each={q().options}>{(option) => <Chip size="md" class="ai-chip" onClick={() => props.send(option)}>{option}</Chip>}</For>
+              <div class="ai-next" role="group" aria-label={proseDates(q().text)}>
+                <For each={q().options}>{(option) => <Chip size="md" class="ai-chip" onClick={() => props.send(option)}>{proseDates(option)}</Chip>}</For>
                 <Chip size="md" class="ai-chip other" onClick={props.other}>Other</Chip>
               </div>
             </Show>

@@ -68,7 +68,19 @@ const MAX_WIRES = 8;
 // How far the pointer moves before a press on a knob counts as a drag.
 const DRAG_START = 5;
 const KNOB_HINT_KEY = "aquamarine.ai-knob-hint-shown";
-const NUDGE = 24;
+// Between two cards, and between a card and what it steps past.
+const STEP = 8;
+// Under the cards: the folded pill.
+const PILL_ROOM = 80;
+const MIN_CARD_HEIGHT = 200;
+const HEAD_HEIGHT = 30;
+// Makes a spot over something a card is about the last choice.
+const COVERS = 10_000;
+// The same for the calendar's row of days, which is covered before a target is.
+const COVERS_DAYS = COVERS / 4;
+// How much further up counts than sideways for a folded card's head, so that
+// it goes left along the bottom before it goes to the top.
+const HEAD_CLIMB = 4;
 const FLASH_MS = 300;
 // The `data-ref` kind of the records each tool family changes.
 const RECORD_KIND: Record<string, string> = { tasks: "task", events: "event", notes: "page" };
@@ -77,6 +89,54 @@ const PILL_PLACE = ["--ai-pill-bottom", "--ai-pill-right", "--ai-pill-width"];
 
 type Box = { x: number; y: number; w: number; h: number };
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const boxOf = (r: DOMRect): Box => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+type Area = { left: number; top: number; right: number; bottom: number };
+type Size = { w: number; h: number; stack: number };
+type Soft = Box & { cost: number };
+
+// The spot nearest `at` where a card fits in `area` clear of `taken`, and off
+// the `soft` boxes if it can be. Such a spot always touches the edge of
+// something, so only those are tried. `stack` is how far the earlier
+// messages reach above the card.
+function freeSpot(at: { x: number; y: number }, { w, h, stack }: Size, area: Area, taken: Box[], soft: Soft[], climb = 0) {
+  const xs = new Set([Math.min(Math.max(at.x, area.left), area.right - w), area.left, area.right - w]);
+  const ys = new Set([Math.min(Math.max(at.y, area.top + stack), area.bottom - h), area.top + stack, area.bottom - h]);
+  for (const b of [...taken, ...soft]) {
+    xs.add(b.x - STEP - w).add(b.x + b.w + STEP);
+    ys.add(b.y - STEP - h).add(b.y + b.h + STEP + stack);
+  }
+  let best: { x: number; y: number; covers: boolean } | undefined;
+  let cost = Infinity;
+  for (const x of xs) for (const y of ys) {
+    if (x < area.left || x + w > area.right || y - stack < area.top || y + h > area.bottom) continue;
+    const away = climb ? Math.abs(x - at.x) + climb * Math.abs(y - at.y) : Math.hypot(x - at.x, y - at.y);
+    if (away >= cost) continue;
+    const box = { x, y: y - stack, w, h: h + stack };
+    if (taken.some((b) => overlaps(b, box))) continue;
+    const over = soft.reduce((sum, b) => (overlaps(b, box) ? sum + b.cost : sum), 0);
+    if (away + over < cost) { best = { x, y, covers: over >= COVERS }; cost = away + over; }
+  }
+  return best;
+}
+
+// What a card must not cover: an open change-mark popover (note_marks.tsx),
+// the page's title row, Today's tabs, the bar that adds all proposed changes
+// and the write box. `days` is the calendar's row of days, which it covers only
+// when there is no other spot.
+function pageBoxes(vh: number) {
+  const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
+  const heads = new Set([...document.querySelectorAll(".content h1")].filter((h) => !h.closest(".prose")).map((h) => h.closest(".content header") ?? h));
+  const titles = [...heads, ...document.querySelectorAll(".content .today-tabs, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
+  const composer = [...document.querySelectorAll(".today-tray .composer")].map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
+  const days = [...document.querySelectorAll(".content .calendar-page .week")].flatMap((week) => {
+    const row = week.querySelector(":scope > .head")?.getBoundingClientRect();
+    const { left, width } = week.getBoundingClientRect();
+    return row?.height ? [{ x: left, y: row.top, w: width, h: row.height, cost: COVERS_DAYS }] : [];
+  });
+  return { pop: pop?.width ? [{ x: pop.left - EDGE, y: pop.top - EDGE, w: pop.width + 2 * EDGE, h: pop.height + 2 * EDGE }] : [], titles, composer, days };
+}
+
+type View = "folded" | undefined;
 
 export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => string; register: Register; onExpand: (thread: string) => void; chatOpen: boolean }) {
   const store = useStore(props.store);
@@ -91,6 +151,19 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // Where each card was last put, and what it was last pointed at.
   const placed = new Map<string, { x: number; y: number }>();
   const found = new Map<string, { key: string; els: Element[] }>();
+  // Where each card settled beside its targets, kept until there are more of
+  // them or the window changes, so accepting a change doesn't move the card.
+  // `el` is the target it scrolls with, last seen at `left`, `top`.
+  const settled = new Map<string, { x: number; y: number; key: string; count: number; el: Element; left: number; top: number }>();
+  // Each card's size while open, to tell whether a folded one fits again.
+  const full = new Map<string, Size>();
+  // Each card's size while folded, which depends on its title and on touch.
+  const heads = new Map<string, Size>();
+  // The screen each thread was asked on.
+  const homes = new Map<string, string>();
+  const [views, setViews] = createSignal<Record<string, View>>({}, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  // The thread from another screen opened on this one.
+  const [opened, setOpened] = signalPer(props.route, "");
   const shown = () => ai().threads.filter(hasContent);
   let pill: HTMLTextAreaElement | undefined;
   let wires!: SVGSVGElement;
@@ -191,14 +264,26 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     return out;
   };
 
-  // Beside the targets, never over the sidebar, whose right edge is `minX`.
-  function place(rects: DOMRect[], w: number, vw: number, minX: number) {
+  // Beside the targets, else below them, else above.
+  function place(rects: DOMRect[], w: number, h: number, area: Area) {
     const u = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
     let x = u.right + CARD_GAP, y = u.top - 8;
-    if (x + w > vw - EDGE) x = u.left - CARD_GAP - w;
-    if (x < minX) { x = Math.max(u.left, minX); y = u.bottom + CARD_GAP / 2; }
+    if (x + w > area.right) x = u.left - CARD_GAP - w;
+    if (x < area.left) {
+      x = Math.max(u.left, area.left);
+      y = u.bottom + CARD_GAP / 2;
+      if (y + h > area.bottom) { x = u.right - w; y = u.top - CARD_GAP / 2 - h; }
+    }
     return { x, y };
   }
+
+  // Whether the thread's own screen is showing, in any pane.
+  const isHome = (t: Thread) => {
+    const home = homes.get(t.id) ?? (t.route || props.route());
+    homes.set(t.id, home);
+    return sameRoute(props.store, props.route(), home)
+      || [...document.querySelectorAll<HTMLElement>(".leaf[data-route]")].some((leaf) => leaf.offsetWidth && sameRoute(props.store, leaf.dataset.route!, home));
+  };
 
   const curve = (x1: number, y1: number, x2: number, y2: number) => {
     const k = Math.max(30, Math.abs(x2 - x1) / 2), s = x2 >= x1 ? 1 : -1;
@@ -216,65 +301,109 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       raf = requestAnimationFrame(frame);
     }
   }
-  function layout() {
+  function layout(again = false) {
     const vw = window.innerWidth, vh = window.innerHeight;
     const threads = shown();
+    const away = threads.filter((t) => !isHome(t));
+    for (const t of away) settled.delete(t.id);
+    const active = props.store.ai.thread;
     const measured = threads.flatMap((t) => {
       const el = cards.get(t.id);
       if (!el) return [];
-      const targets = targetsOf(t);
+      if (el.dataset.folded === undefined) full.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: el.querySelector<HTMLElement>(".ai-card-stack")?.offsetHeight || 0 });
+      else heads.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: 0 });
+      const targets = away.includes(t) ? [] : targetsOf(t);
       const lines = targets.map((e) => ({ el: e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
-      const rects = lines.map((l) => l.r);
-      const stack = el.querySelector<HTMLElement>(".ai-card-stack")?.offsetHeight || 0;
-      return [{ t, el, targets, lines, rects, w: el.offsetWidth, h: el.offsetHeight, stack }];
+      const size = full.get(t.id) ?? { w: el.offsetWidth, h: el.offsetHeight, stack: 0 };
+      return [{ t, el, targets, lines, rects: lines.map((l) => l.r), ...size, pin: away.includes(t) ? undefined : moved.get(t.id), x: 0, y: 0 }];
     });
 
-    // Cards with nothing to point at yet stack upward from the pill.
     const bar = pill?.isConnected ? pill.closest(".ai-pill-ask")?.getBoundingClientRect() : undefined;
     const side = document.querySelector(".side")?.getBoundingClientRect();
-    const minX = side && side.width && side.right > 0 && side.right < vw / 2 ? side.right + EDGE : EDGE;
-    let stackTop = bar ? bar.top - CARD_GAP / 2 : 0;
+    const head = document.querySelector(".app-head")?.getBoundingClientRect();
+    const { pop, titles, composer, days } = pageBoxes(vh);
+    const area: Area = {
+      left: side && side.width && side.right > 0 && side.right < vw / 2 ? side.right + EDGE : EDGE,
+      top: Math.max(EDGE, head && head.width && head.bottom < vh / 2 ? head.bottom + STEP : 0),
+      right: vw - EDGE,
+      bottom: vh - PILL_ROOM
+    };
+    // A card is never taller than the room between the title and a write box
+    // that runs across the page, so it can sit clear of both.
+    const low = composer.filter((b) => b.w > vw / 2).map((b) => b.y - STEP);
+    const room = Math.max(MIN_CARD_HEIGHT, Math.min(area.bottom, ...low) - Math.max(area.top, ...titles.map((b) => b.y + b.h + STEP)));
+
+    // The spot a card asks for: where it was dragged, under the search field,
+    // beside its targets, or by the pill when it is folded, those scrolled away
+    // or there are none yet. One whose targets went stays where it was.
+    const wanted = (m: (typeof measured)[number], w: number, h: number, shut: boolean) => {
+      const { t, rects } = m;
+      if (m.pin) return m.pin;
+      if (!shut && rects.length && hung.has(t.id)) return { x: rects[0]!.left, y: rects[0]!.bottom + 6 };
+      if (!shut && rects.length) return beside(m, h, area, `${vw} ${vh} ${area.left}`);
+      const last = shut || away.includes(t) || m.targets.length ? undefined : placed.get(t.id);
+      return last ?? (bar ? { x: bar.left + bar.width / 2 - w / 2, y: bar.top - CARD_GAP / 2 - h } : { x: area.right - w, y: area.bottom - h });
+    };
+    // A card being dragged keeps the spot under the pointer and the others
+    // step aside. Then the oldest go first, so a new card doesn't move them.
+    const dragged = [...moved.keys()].reverse();
+    const order = [...dragged.flatMap((id) => measured.filter((m) => m.pin && m.t.id === id)), ...measured.filter((m) => !m.pin && hung.has(m.t.id)), ...measured.filter((m) => !m.pin && !hung.has(m.t.id))];
+    const folded = new Set(order.filter((m) => away.includes(m.t) && opened() !== m.t.id));
+    // An extension's whole page is a target too, and can't be stepped past.
+    const frames = placedViews(props.store).map((v) => v.frame);
+    // Above the title are the page's tabs and toolbar.
+    const top = Math.max(area.top, ...titles.map((b) => b.y + b.h));
+    const toolbar: Soft = { x: 0, y: 0, w: vw, h: top, cost: COVERS };
+    // Folded cards count too, so that folding one doesn't leave its record free
+    // to be covered.
+    const targets = order.flatMap((o) => o.lines.filter((l) => !frames.some((f) => f === l.el)).map((l): Soft => ({ ...boxOf(l.r), cost: COVERS })));
+    // Whether no card covers another, the page's own controls or a target.
+    const arrange = () => {
+      const taken: Box[] = [];
+      let fits = true;
+      // Folded ones take what is left, so a head in the middle of the page
+      // doesn't fold another card.
+      for (const m of [...order.filter((o) => !folded.has(o)), ...order.filter((o) => folded.has(o))]) {
+        const shut = folded.has(m);
+        const size: Size = shut ? heads.get(m.t.id) ?? { w: m.w, h: HEAD_HEIGHT, stack: 0 } : m;
+        const { w, h, stack } = size;
+        const own = !m.pin && (shut || !(hung.has(m.t.id) && m.rects.length));
+        const at = wanted(m, w, h, shut);
+        const within = own ? area : { ...area, left: EDGE, top: EDGE };
+        const free = (others: Box[]) => freeSpot(at, size, within, [...others, ...(m.pin ? [] : pop), ...(own ? [...titles, ...composer] : [])], own ? [...targets, ...days, ...(shut ? [toolbar] : [])] : [], shut ? HEAD_CLIMB : 0);
+        const spot = free(taken);
+        // Folding the others doesn't help when the card in use covers a target even alone.
+        if (!spot || (!shut && spot.covers && !(m.t === active && free([])?.covers))) fits = false;
+        m.x = Math.round(spot?.x ?? Math.min(Math.max(at.x, within.left), within.right - w));
+        m.y = Math.round(spot?.y ?? Math.max(Math.min(at.y, within.bottom - h), within.top + stack));
+        taken.push({ x: m.x - STEP / 2, y: m.y - stack - STEP / 2, w: w + STEP, h: h + stack + STEP });
+      }
+      return fits;
+    };
+    // With no room for all of them, the oldest fold to their heads. The one in
+    // use never does.
+    while (!arrange()) {
+      const oldest = [...order.filter((m) => !m.pin), ...order.filter((m) => m.pin)].find((m) => m.t !== active && !folded.has(m));
+      if (!oldest) break;
+      folded.add(oldest);
+    }
 
     let d = "", dashed = "", dots = "";
-    let free = 0;
-    // An open change-mark popover (note_marks.tsx) keeps its place; cards
-    // step past it, and a line to a block with a mark ends at the mark.
-    const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
-    const boxes: Box[] = pop?.width ? [{ x: pop.left - EDGE, y: pop.top - EDGE, w: pop.width + 2 * EDGE, h: pop.height + 2 * EDGE }] : [];
+    // A line to a block with a change mark ends at the mark.
     const markDots = [...document.querySelectorAll(".mark-dot")].map((e) => e.getBoundingClientRect());
     const byId = new Map<string, Box>();
     for (const m of measured) {
-      const { t, w, h, rects } = m;
-      const pin = moved.get(t.id);
-      // A card whose targets scrolled away waits by the pill, where its link
-      // leads back to them; one whose targets went stays where it was.
-      const hangs = hung.has(t.id) && rects.length > 0;
-      let pos = pin || (hangs ? { x: rects[0]!.left, y: rects[0]!.bottom + 6 } : rects.length ? place(rects, w, vw, minX) : m.targets.length ? undefined : placed.get(t.id));
-      if (!pos && bar) {
-        // The pill sits in the corner, so the card is kept on screen.
-        pos = { x: Math.max(16, Math.min(bar.left + bar.width / 2 - w / 2, vw - w - 16)), y: stackTop - h };
-        stackTop = pos.y - m.stack - CARD_GAP / 2;
-      }
-      if (!pos) { pos = { x: vw - w - 24 - free * 18, y: vh - h - 96 - free * 18 }; free++; }
-      const top = EDGE + m.stack, bottom = vh - h - 64;
-      let x = Math.round(Math.min(Math.max(pos.x, pin ? EDGE : minX), vw - w - EDGE));
-      let y = Math.round(Math.min(Math.max(pos.y, top), bottom));
-      // Two cards about the same thing step down rather than cover each other.
-      if (!pin) for (let n = 0; n < 20 && boxes.some((b) => overlaps(b, { x, y: y - m.stack, w, h: h + m.stack })); n++) {
-        y += NUDGE;
-        if (y > bottom) { y = top; x = Math.max(EDGE, x - NUDGE); }
-      }
-      if (!pin && rects.length) placed.set(t.id, { x, y });
-      const box = { x, y: y - m.stack, w, h: h + m.stack };
-      boxes.push(box);
-      byId.set(t.id, { x, y, w, h });
+      const { t, w, x, y } = m;
+      if (!m.pin && !folded.has(m) && m.rects.length) placed.set(t.id, { x, y });
+      if (!folded.has(m)) byId.set(t.id, { x, y, w, h: m.h });
       const transform = `translate(${x}px, ${y}px)`;
       if (m.el.style.transform !== transform) m.el.style.transform = transform;
-      const away = !m.targets.length && !!t.route && !sameRoute(props.store, t.route, props.route()) && !!(t.anchor || anchors.has(t.id));
-      if (m.el.hasAttribute("data-away") !== away) m.el.toggleAttribute("data-away", away);
+      const height = `${Math.round(room - m.stack)}px`;
+      if (m.el.style.getPropertyValue("--ai-card-room") !== height) m.el.style.setProperty("--ai-card-room", height);
+      if (m.el.hasAttribute("data-away") !== away.includes(t)) m.el.toggleAttribute("data-away", away.includes(t));
       // An extension's page that shows the changes among its entries gets no line.
-      if (!hangs) for (const { el, r } of m.lines) {
-        if (placedViews(props.store).some((v) => v.frame === el)) continue;
+      if (!hung.has(t.id) && !folded.has(m)) for (const { el, r } of m.lines) {
+        if (frames.some((f) => f === el)) continue;
         const right = r.left + r.width / 2 > x + w / 2;
         const x1 = right ? x + w : x, y1 = y + 18;
         const mark = right ? undefined : markDots.find((m) => m.left >= r.right && m.left - r.right < 48 && m.top + m.height / 2 >= r.top && m.top + m.height / 2 <= r.bottom);
@@ -288,7 +417,79 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       if (child && parent) dashed += curve(parent.x + parent.w, parent.y + parent.h / 2, child.x, child.y + 18);
     }
     draw(d, dashed, dots);
+    const before = views();
+    setViews(Object.fromEntries(measured.map((m) => [m.t.id, folded.has(m) ? "folded" : undefined])) as Record<string, View>);
+    // A card that just folded or opened has its new size only now.
+    if (!again && views() !== before) return layout(true);
+    keepFocus();
   }
+
+  // Beside the targets, as worked out when they were first drawn. After that
+  // the card only follows them as the page scrolls.
+  function beside(m: { t: Thread; w: number; targets: Element[]; lines: { el: Element; r: DOMRect }[]; rects: DOMRect[] }, h: number, area: Area, key: string) {
+    const kept = settled.get(m.t.id);
+    const count = m.targets.length;
+    if (kept?.el.isConnected) {
+      const r = kept.el.getBoundingClientRect();
+      if (r.width) {
+        kept.x += r.left - kept.left;
+        kept.y += r.top - kept.top;
+        [kept.left, kept.top] = [r.left, r.top];
+      }
+    } else if (kept) {
+      // An accepted change's preview gave way to the record it made.
+      kept.el = m.lines[0]!.el;
+      [kept.left, kept.top] = [m.rects[0]!.left, m.rects[0]!.top];
+    }
+    if (kept && kept.key === key && kept.count >= count && !m.rects.some((r) => overlaps(boxOf(r), { x: kept.x, y: kept.y, w: m.w, h }))) return kept;
+    const at = place(m.rects, m.w, h, area);
+    settled.set(m.t.id, { ...at, key, count, el: m.lines[0]!.el, left: m.rects[0]!.left, top: m.rects[0]!.top });
+    return at;
+  }
+
+  // Focus was on a card's button that its own click removed or disabled, such
+  // as Accept. It goes to the card's field, so what is typed next goes there
+  // and not to the page's shortcuts.
+  let inCard: { id: string; el: Element } | null = null;
+  function keepFocus() {
+    if (!inCard) return;
+    const at = document.activeElement;
+    if (at && at !== document.body) {
+      if (!at.closest(".ai-card")) inCard = null;
+      return;
+    }
+    const { id, el } = inCard;
+    inCard = null;
+    if (!el.isConnected || el.matches(":disabled")) cards.get(id)?.querySelector("textarea")?.focus({ preventScroll: true });
+  }
+
+  // Escape with nothing focused closes the open card, as it does from inside
+  // one, unless a handler of the page took the key.
+  let wasLoose = false;
+  const escapeCard = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !wasLoose) return;
+    const open = shown().filter((t) => !views()[t.id] && cards.has(t.id));
+    const t = open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
+    if (!t) return;
+    const card = cards.get(t.id)!;
+    if (card.querySelector("textarea")?.value.trim()) card.focus();
+    else props.store.ai.close(t.id);
+  };
+  // Added again on each press, so that it runs after the window listeners
+  // that a screen added since.
+  const armEscape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    const at = document.activeElement;
+    wasLoose = (!at || at === document.body) && !document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])");
+    removeEventListener("keydown", escapeCard);
+    addEventListener("keydown", escapeCard);
+  };
+  addEventListener("keydown", armEscape, true);
+  onCleanup(() => {
+    removeEventListener("keydown", armEscape, true);
+    removeEventListener("keydown", escapeCard);
+  });
+
   function draw(d: string, dashed: string, dots: string) {
     const [line, branch, dot] = wires.children as unknown as SVGPathElement[];
     if (drawn.d !== d) line.setAttribute("d", (drawn.d = d));
@@ -306,7 +507,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // what was kept about it.
   const forget = (id: string) => {
     if (ai().find(id)) return;
-    for (const m of [cards, moved, anchors, placed, found, wordsOf, hung]) m.delete(id);
+    for (const m of [cards, moved, anchors, placed, found, wordsOf, hung, settled, full, heads, homes]) m.delete(id);
   };
 
   // The thing under the pointer, skipping AI surfaces and lines.
@@ -418,7 +619,14 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
   function close(t: Thread) {
     props.store.ai.close(t.id);
-    pill?.focus();
+    // Where a page has a write box, that is its ask field.
+    (document.querySelector<HTMLElement>(".today-tray[data-today] .composer textarea") ?? pill)?.focus();
+  }
+  // Opens a folded card where it is.
+  function unfold(t: Thread) {
+    setOpened(t.id);
+    props.store.ai.focus(t.id);
+    layout();
   }
 
   function askFrom(text: string, field: Element) {
@@ -440,7 +648,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       <For each={shown()}>{(t) => <Card store={props.store} nav={props.nav} route={props.route} thread={t}
         ref={(el) => cards.set(t.id, el)}
         forget={() => forget(t.id)}
-        drag={(x, y) => moved.set(t.id, { x, y })}
+        view={() => views()[t.id]}
+        unfold={() => unfold(t)}
+        focused={(el) => (inCard = { id: t.id, el })}
+        drag={(x, y) => { moved.delete(t.id); moved.set(t.id, { x, y }); }}
         unpin={() => moved.delete(t.id)}
         branch={(e) => startBranch(e, t.id)}
         branchHere={() => branchHere(t.id)}
@@ -464,25 +675,22 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   );
 }
 
-function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
+function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; unfold: () => void; focused: (el: Element) => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
   const store = useStore(props.store);
   const t = props.thread;
   let input!: HTMLTextAreaElement;
   let section!: HTMLElement;
   const [historyOpen, setHistoryOpen] = createSignal(false);
-  // Folded to its head while another screen is open, so it doesn't cover
-  // that screen's controls. It opens again back on its own screen, or when
-  // it takes focus.
-  const home = t.route || props.route();
-  const [opened, setOpened] = signalPer(props.route, false);
-  const folded = () => !sameRoute(props.store, props.route(), home) && !opened();
+  // Folded to its head on another screen, so it doesn't cover that screen's
+  // controls, and on its own when there is no room for it.
+  const folded = () => props.view() === "folded";
   onCleanup(props.forget);
   // Earlier messages show as edges stacked behind the card, newest nearest.
   const stacked = () => (store(), t.runs.slice(0, -1).reverse().slice(0, STACK_SHOWN));
   const send = (text: string) => props.store.ai.ask(text, screenContext(props.route()), t.id);
   const title = () => (store(), t.label || t.runs[0]?.prompt || "Ask AI");
   function grab(e: PointerEvent) {
-    if (e.button !== 0 || (e.target as Element).closest("button")) return;
+    if (e.button !== 0 || folded() || (e.target as Element).closest("button")) return;
     const card = e.currentTarget as HTMLElement;
     const box = card.parentElement!.getBoundingClientRect();
     const dx = e.clientX - box.left, dy = e.clientY - box.top;
@@ -501,7 +709,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
   return (
     <section class="ai-card ai-convo" data-ai-ui data-folded={folded() || undefined} aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
-      onFocusIn={() => { setOpened(true); props.store.ai.focus(t.id); }}
+      onFocusIn={(e) => { props.focused(e.target as Element); if (!folded()) props.store.ai.focus(t.id); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
       <Show when={stacked().length && !historyOpen()}>
         <div class="ai-card-stack">
@@ -510,11 +718,11 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
           )}</For>
         </div>
       </Show>
-      <header class="ai-card-head" onPointerDown={grab} onDblClick={props.unpin} title="Drag to move. Double-click to put it back beside what it is about.">
+      <header class="ai-card-head" onPointerDown={grab} onDblClick={() => { if (!folded()) props.unpin(); }} title={folded() ? undefined : "Drag to move. Double-click to put it back beside what it is about."}>
         {/* Only what the card is about; its prompts already show below and behind it. */}
         <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} · ${t.label}` : t.label || (folded() ? title() : ""))}</span>
         <Show when={folded()}>
-          <IconButton class="x" label="Show the conversation" onClick={() => setOpened(true)}><ChevronUp size={14} /></IconButton>
+          <IconButton class="x" label="Show the conversation" onClick={props.unfold}><ChevronUp size={14} /></IconButton>
         </Show>
         {/* The app has no tooltip component; this one shows on hover and on keyboard focus. */}
         <Show when={t.others?.length ? t.others : undefined}>{(others) => (

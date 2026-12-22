@@ -39,6 +39,7 @@ describe("proseDates", () => {
     ["Moved on 2026-11-21.", "Moved on 21 Nov."],
     ["From 2025-12-30 to 2026-01-02", "From 30 Dec 2025 to 2 Jan"],
     ["Run `ls 2026-11-21` first, then 2026-11-21", "Run `ls 2026-11-21` first, then 21 Nov"],
+    ["2026-11-21: exam, and 2026-11-21:09", "21 Nov: exam, and 2026-11-21:09"],
     ["See notes/2026-11-21 and 2026-11-21.md", "See notes/2026-11-21 and 2026-11-21.md"],
     ["Stamp 2026-11-21T09:00 and 12026-11-21", "Stamp 2026-11-21T09:00 and 12026-11-21"],
     ["Not a day: 2026-13-01", "Not a day: 2026-13-01"]

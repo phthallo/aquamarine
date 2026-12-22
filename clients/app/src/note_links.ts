@@ -146,7 +146,7 @@ export function mergeDateWords(before: string, title: string): { before: string;
 
 // A bare day in running text, "2026-11-21", not part of a path, a file
 // name, a time or a longer number.
-const PROSE_DAY = /(?<![\p{L}\p{N}_/.:-])\d{4}-\d{2}-\d{2}(?![\p{L}\p{N}_/:-]|\.[\p{L}\p{N}])/gu;
+const PROSE_DAY = /(?<![\p{L}\p{N}_/.:-])\d{4}-\d{2}-\d{2}(?![\p{L}\p{N}_/-]|[.:][\p{L}\p{N}])/gu;
 
 function datesIn(text: string) {
   return text.replace(PROSE_DAY, (ymd) => { const day = titleDay(ymd); return day ? fmtDayLabel(day) : ymd; });

@@ -6,6 +6,7 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { keysFor } from "../src/collection_keys";
 import { preload } from "./preload";
+import { isoDate } from "../src/format";
 // The app loads its screens with a dynamic import.
 beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages"));
 
@@ -202,6 +203,129 @@ describe("the AI beside what it is about, on a wide window", () => {
       rect.mockRestore();
       width.mockRestore();
     }
+  });
+
+  it("cards keep clear of each other, the page's title and Today's write box, and the oldest folds when there is no room", async () => {
+    const cards = () => [...document.querySelectorAll<HTMLElement>(".ai-card")];
+    let openHeight: (card: HTMLElement) => number = () => 220;
+    const tall = (card: HTMLElement) => (card.hasAttribute("data-folded") ? 30 : openHeight(card));
+    const at = (card: HTMLElement) => {
+      const [x, y] = card.style.transform.match(/-?\d+/g)!.map(Number) as [number, number];
+      return new DOMRect(x, y, 300, tall(card));
+    };
+    const title = new DOMRect(0, 60, 700, 60), composer = new DOMRect(0, 420, 700, 60);
+    let row = new DOMRect();
+    // A card's changes sit near its bottom, and have no size while it is folded.
+    const group = (el: HTMLElement) => {
+      const card = el.closest<HTMLElement>(".ai-card");
+      return !card || card.hasAttribute("data-folded") ? new DOMRect() : new DOMRect(at(card).x, at(card).y + 180, 300, 20);
+    };
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.matches(".tl-row.ai-pending")) return row;
+      if (this.matches(".ai-group")) return group(this);
+      return this.matches(".tl-head") ? title : this.matches(".composer") && this.closest(".today-tray") ? composer : new DOMRect();
+    });
+    // jsdom has no layout, so the test says when the changes' size may have changed.
+    const sizes = new Map<Element, () => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      changed: () => void;
+      constructor(changed: () => void) { this.changed = changed; }
+      observe(el: Element) { if (el.matches(".ai-group")) sizes.set(el, this.changed); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const resized = async () => {
+      for (const changed of sizes.values()) changed();
+      await wait(50);
+    };
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? 300 : 0; });
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? tall(this) : 0; });
+    vi.stubGlobal("innerWidth", 700);
+    vi.stubGlobal("innerHeight", 524);
+    try {
+      const { store, ai } = await open("today", { today: isoDate(new Date()) }, [], { actions: [] });
+      const ask = async (question: string) => {
+        const thread = store.ai.branch({ anchor: ".today-tray .composer", route: "today" });
+        await store.ai.ask(question, { screen: "today" }, thread.id);
+        await vi.waitFor(() => expect(thread.busy).toBe(false), 5000);
+        await wait(100);
+      };
+      const apart = (...others: DOMRect[]) => {
+        const boxes = [title, composer, ...others, ...cards().map(at)];
+        return boxes.every((a, i) => boxes.slice(i + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+      };
+      await ask("what first");
+      await ask("and then");
+      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false]);
+      expect(apart()).toBe(true);
+
+      // Only the last answer proposes a change.
+      ai.propose({ ...addTask, arguments: { ...addTask.arguments, scheduled_at: new Date().toISOString() } });
+      await ask("and after that");
+      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([true, false, false]);
+      expect(apart()).toBe(true);
+
+      button(cards()[0]!, "Show the conversation").click();
+      await wait(50);
+      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, true, false]);
+      expect(apart()).toBe(true);
+
+      // The proposed change comes into view, with room for one card beside it.
+      row = new DOMRect(400, 250, 250, 30);
+      fireEvent.scroll(document);
+      await wait(50);
+      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, true, true]);
+      expect(apart(row)).toBe(true);
+      fireEvent.scroll(document);
+      await wait(50);
+
+      // A wider window has room for all of them, and the change is above its card's link.
+      vi.stubGlobal("innerWidth", 1400);
+      await wait(50);
+      await resized();
+      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false, false]);
+      expect(apart(row)).toBe(true);
+      expect(cards()[2]!.querySelector(".ai-to-rows")!.textContent).toBe("1 task above ↑");
+
+      // The card in use is too tall to clear a change across the page, and
+      // folding the others would not help.
+      openHeight = (card) => (card === cards()[0] ? 220 : 90);
+      row = new DOMRect(0, 220, 1400, 30);
+      fireEvent.scroll(document);
+      await wait(50);
+      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false, false]);
+      store.stop();
+    } finally {
+      vi.unstubAllGlobals();
+      for (const spy of [rect, width, height]) spy.mockRestore();
+    }
+  });
+
+  it("after a card's change is added the cursor is in the card's field, and Escape closes the card, also with nothing focused", async () => {
+    const { store } = await open("settings");
+    const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    type(pill, "call the dentist");
+    const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+    const add = await vi.waitFor(() => button(card, "Add task") ?? Promise.reject(new Error("no button")));
+    add.focus();
+    add.click();
+    await vi.waitFor(() => expect(button(card, "Undo")).toBeTruthy());
+    await vi.waitFor(() => expect(document.activeElement).toBe(card.querySelector("textarea")));
+
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+    store.stop();
+  });
+
+  it("Ctrl+J on Today asks from its write box, so the pill never opens over the timeline", async () => {
+    const { store } = await open("today");
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    const box = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    expect(document.activeElement).toBe(box);
+    expect(box.placeholder.startsWith("Ask")).toBe(true);
+    store.stop();
   });
 
   it("Enter held or pressed twice in the pill sends once, and each pill message starts its own conversation", async () => {
