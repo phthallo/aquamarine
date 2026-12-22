@@ -65,14 +65,13 @@ describe("a system notification in the desktop app", () => {
     await vi.waitFor(() => expect(calls).toEqual(["plugin:window|show", "plugin:window|unminimize", "plugin:window|set_focus"]));
   });
 
-  it("does nothing when clicked with nowhere to go", async () => {
-    await systemNotify("Call Orpheus", undefined, "/tasks/t1");
+  it("only brings the window back when clicked with nowhere to go", async () => {
     await systemNotify("Digest", "Two notifications", null);
 
     calls = [];
-    listener!.onmessage({ actionId: "tap", inputValue: null, notification: sent[1] });
-    await new Promise((done) => setTimeout(done, 0));
-    expect([opened, calls]).toEqual([[], []]);
+    listener!.onmessage({ actionId: "tap", inputValue: null, notification: sent[0] });
+    await vi.waitFor(() => expect(calls).toEqual(["plugin:window|show", "plugin:window|unminimize", "plugin:window|set_focus"]));
+    expect(opened).toEqual([]);
   });
 
   it("still shows when clicks can't be listened for, and listens again with the next", async () => {
@@ -85,4 +84,21 @@ describe("a system notification in the desktop app", () => {
     listener!.onmessage({ actionId: "tap", inputValue: null, notification: sent[1] });
     expect(opened).toEqual(["/tasks/t2"]);
   });
+});
+
+it.each([["/a1/tasks/t1", ["/a1/tasks/t1"]], [null, []]])("a system notification in a browser focuses the tab when clicked, and opens %s", async (path, opens) => {
+  vi.stubGlobal("__TAURI_INTERNALS__", undefined);
+  const shown: { onclick?: () => void; close: () => void }[] = [];
+  vi.stubGlobal("Notification", class {
+    static permission = "granted";
+    close = vi.fn();
+    constructor() { shown.push(this); }
+  });
+  const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+  await systemNotify("Digest", "Two notifications", path);
+  shown[0].onclick?.();
+  expect(focus).toHaveBeenCalledTimes(1);
+  expect(shown[0].close).toHaveBeenCalledTimes(1);
+  expect(opened).toEqual(opens);
+  focus.mockRestore();
 });

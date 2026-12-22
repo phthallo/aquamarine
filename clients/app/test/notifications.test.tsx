@@ -30,6 +30,9 @@ describe("follow", () => {
     // A member_joined notification: the members list, to set a role.
     expect(follow(nav, "/a1/settings/workspace")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("settings/workspace");
+    // A workflow's "Notify me".
+    expect(follow(nav, "/a1/activity")).toBe(true);
+    expect(nav.go).toHaveBeenLastCalledWith("activity");
     expect(follow(nav, "/a1/pages/p1")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("page/p1");
     expect(follow(nav, "/a1/tasks/t1")).toBe(true);

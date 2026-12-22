@@ -63,16 +63,15 @@ function listenForClicks() {
       // Typed as the notification's options, but the plugin sends the action
       // with the notification inside it.
       const { actionId, notification } = event as { actionId?: string; notification?: { extra?: Record<string, unknown> } };
-      const path = notification?.extra?.path;
-      if (actionId === "tap" && typeof path === "string") void openFromDesktop(path).catch(() => {});
+      if (actionId === "tap") void openFromDesktop(notification?.extra?.path).catch(() => {});
     });
   })().catch(() => { clicks = null; });
 }
 
 // The window may be hidden in the tray or minimized, and on Linux focusing
 // it does nothing while it is either.
-async function openFromDesktop(path: string) {
-  window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
+async function openFromDesktop(path: unknown) {
+  if (typeof path === "string") window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
   const main = getCurrentWindow();
   await main.show();
@@ -81,23 +80,24 @@ async function openFromDesktop(path: string) {
 }
 
 // Shows a system notification when leave was given; nothing otherwise.
-// Clicking it opens `path`. `id` is the notification record's.
+// Clicking it brings the app to the front and opens `path`. `id` is the
+// notification record's.
 export async function systemNotify(title: string, body?: string, path?: string | null, id?: string) {
   // DevicePush.kt shows it as it shows a push.
   if (window.aquamarinePush) return window.aquamarinePush.postMessage(JSON.stringify({ do: "show", id, title, body, path }));
   if (inTauri()) {
     const { isPermissionGranted, sendNotification } = await import("@tauri-apps/plugin-notification");
     if (!(await isPermissionGranted())) return;
-    if (path && !inTauriMobile()) await listenForClicks();
+    if (!inTauriMobile()) await listenForClicks();
     sendNotification({ title, ...(body !== undefined && { body }), ...(path && { extra: { path } }) });
     return;
   }
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   const shown = new Notification(title, body === undefined ? {} : { body });
-  if (path) shown.onclick = () => {
+  shown.onclick = () => {
     window.focus();
     shown.close();
-    window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
+    if (path) window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
   };
 }
 
