@@ -53,7 +53,7 @@ The Needs you line shows only if something needed the member when the card was d
 
 ## Collapse
 
-The collapse button keeps the card collapsed on this device for this time away. The next time away (a new `away_since`) opens it again. Collapsed, the card shows only the "Since" line with its totals: "Since 07:26 · 6 changes · 3 held". Changes count the writers' changes and those waiting for a device; held counts the held notifications.
+The collapse button keeps the card collapsed on this device for this time away. The next time away (a new `away_since`) opens it again. Collapsed, the card shows only the "Since" line with its totals: "Since 07:26, 6 changes, 3 held". Changes count the writers' changes and those waiting for a device; held counts the held notifications.
 
 In a window narrower than 600 px the card starts collapsed for each time away, so the Now card stays on the first screen. Opening it there is kept the same way.
 

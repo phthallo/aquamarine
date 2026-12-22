@@ -74,7 +74,7 @@ describe("Welcome back", () => {
       }]
     });
     await vi.waitFor(() => expect(lines()).toHaveLength(1));
-    expect(lines()[0]).toBe("Reviewer held back 2 change sets · showed 1 change setActivity");
+    expect(lines()[0]).toBe("Reviewer held back 2 change sets, showed 1 change setActivity");
   });
 
   it("names the note a one-line edit was made in, not the line", async () => {
@@ -117,7 +117,7 @@ describe("Welcome back", () => {
         receipt("c:1", { kind: "workflow", name: "Lecture recap" }, [item("p3", "COMP2310")])
       ]
     });
-    await vi.waitFor(() => expect(el.querySelector(".wb-tally")?.textContent).toBe(" · 4 changes · 3 held"));
+    await vi.waitFor(() => expect(el.querySelector(".wb-tally")?.textContent).toBe(", 4 changes, 3 held"));
     expect(lines()).toHaveLength(0);
     el.querySelector<HTMLButtonElement>(".wb-head button")!.click();
     expect(lines()).toHaveLength(4);

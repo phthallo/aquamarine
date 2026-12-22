@@ -88,7 +88,7 @@ Routes, for the member's own full session only:
 
 `tasks_best_hours` finds the member's best 2 hours of the day from the last 28 days, on the workspace's clock. Each half hour scores the minutes of the member's focus sessions in it, plus 15 for each task finished in it (theirs or no one's). The 2 hours with the highest score win, the earliest on a tie. A session left running counts for at most 3 hours. Sessions with no member, from before sessions recorded one, count as the member's in a workspace of one. With fewer than 8 sessions and done tasks, or all of them on fewer than 3 days, the member has no best hours, and any found before are cleared.
 
-Today's timeline shows them while they are ahead or running: a line at their start, "Best hours · until 11:00", and the timeline's line turns green from there to the last row that starts before they end. The home page's Today shows a sample band. Nothing is changed or proposed, and the scheduler does not use them yet.
+Today's timeline shows them while they are ahead or running: a line at their start, "Best hours, until 11:00", and the timeline's line turns green from there to the last row that starts before they end. The home page's Today shows a sample band. Nothing is changed or proposed, and the scheduler does not use them yet.
 
 - `GET /best_hours`: `{best_hours: {start: "09:00", end: "11:00"}}`, or `{best_hours: null}` before any are found. For the member's own full session only.
 

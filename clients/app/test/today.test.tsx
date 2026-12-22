@@ -107,7 +107,7 @@ describe("today timeline", () => {
     button(screen.el, "Done").click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done"));
     // Done rows fold into one line before the rest of the day.
-    await vi.waitFor(() => expect(screen.el.querySelector(".tl-fold")?.textContent).toBe("Earlier · 1 of 1 done"));
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-fold")?.textContent).toBe("Earlier, 1 of 1 done"));
     screen.el.querySelector<HTMLButtonElement>(".tl-fold")!.click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Send invoice"));
     screen.dispose!();
@@ -231,7 +231,7 @@ describe("today timeline", () => {
     });
 
     expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Draft the methods section");
-    for (const sel of [".tl-until", ".tl-now-when"]) expect(screen.el.querySelector(sel)?.textContent).toMatch(/^Missed · was (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
+    for (const sel of [".tl-until", ".tl-now-when"]) expect(screen.el.querySelector(sel)?.textContent).toMatch(/^Missed, was (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
     expect(screen.el.querySelector(".tl-now")?.getAttribute("aria-label")).toMatch(/^Missed, was (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
     expect([...screen.el.querySelectorAll(".tl > li")].map((li) => li.classList.contains("now") ? "now" : li.classList.contains("tl-earlier") ? "earlier" : "other").slice(0, 2)).toEqual(["now", "earlier"]);
 

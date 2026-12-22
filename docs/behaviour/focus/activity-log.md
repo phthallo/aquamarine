@@ -43,7 +43,7 @@ Spans older than 30 days are deleted at start-up and once a day. The open span i
 
 ### Today
 
-On today's timeline, the first row is "On this computer · <total>" at the time of the first span today, when at least one app had a minute or more. It reads again every minute. Clicking it opens the apps, most time first; apps under a minute are left out. With titles kept, each app lists its three longest titles under it. Other days show no activity line.
+On today's timeline, the first row is "On this computer, <total>" at the time of the first span today, when at least one app had a minute or more. It reads again every minute. Clicking it opens the apps, most time first; apps under a minute are left out. With titles kept, each app lists its three longest titles under it. Other days show no activity line.
 
 ### Focus sessions
 
