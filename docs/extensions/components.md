@@ -42,10 +42,12 @@ Text and lists:
 
 | Class | Use |
 |---|---|
-| `ext-lede` | The paragraph under a view's title. |
+| `ext-lede` | A paragraph of the person's own text on a record page, such as its notes. |
 | `ext-notice` | A status line after a change, such as "Saved". `ext-notice-quiet` is the neutral version. Give it `role="status"`. |
 | `ext-empty` | An empty state: one line with no full stop and at most one `btn`, which is never a create action (see [Create actions](#create-actions)). Centred on its own, and a quiet line under the heading inside a `section`. Draw it with `ui.empty(text, { label, go })` or `{ label, action, value }`. |
-| `ext-aside` | Quiet text at the end of a row, such as a date or count. |
+| `ext-aside` | Quiet text at the end of a row, such as a date or count. A `strong` in it, with a `span` after it, makes two lines, such as an amount over its date. |
+| `ext-lead` | An icon at the start of a row, in the space an avatar would take: `<span class="ext-lead" data-icon="map-pin"></span>`. |
+| `ext-wrap` | On the `strong` of an `ext-item-text`: the title takes up to two lines instead of one. For titles that are sentences, such as a paper's. |
 | `ext-clamp` | Cuts text to one line. |
 | `ext-back` | The link back, above a page's title. Draw it with `ui.back({ label, go })`, which also goes back on Escape. |
 | `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. `ext-rows-no-dividers` leaves out the lines between rows, for short lists under a heading. |
@@ -59,6 +61,9 @@ Text and lists:
 | `ext-card` | A tint that groups one thing, such as a step being edited or a flashcard. Don't put a border on it, and don't put another tint inside it: group inside it with space or a 1px `var(--line)`. |
 | `ext-subhead` | A small heading inside a view, such as "Ingredients" above a list. |
 | `ext-checklist` | A `ul` of `li > label > input[type=checkbox] + span` rows. A checked row is struck through. `ui.checklist` draws one. |
+| `ext-quote` | A `p` of text the page is about, such as a citation, a little larger than the text around it. Put Copy in its section's `action`, with [`copy`](#uioverflowmenu). |
+| `ext-split` | Two columns, `ext-main` and `ext-side`, which become one in a narrow pane. See [Two columns](#two-columns). |
+| `ext-gallery` | A grid of cards: a `ul` of `li > button[data-go]`. `ext-gallery-covers` drops the box and shows larger pictures. See [Galleries](#galleries). |
 | `ext-code` | Code or other text kept as written, on a tint. Works on a `pre` or a read-only `textarea`. |
 | `ext-mono` | Text in the monospace font, such as a hex colour. |
 | `ext-icon-btn` | With `btn-quiet small`, an icon-only button drawn as a round icon. Give it an `aria-label`. |
@@ -101,6 +106,48 @@ outer margins, a `max-width` or centring on your view's outer elements
 in [ui.style](#uistyle). `node script/widget-sweep.mjs insets` (in
 `clients/app`) fails when a tab's content starts or ends anywhere a
 built-in page's doesn't.
+
+### Two columns
+
+A record page can put what it is about in a wide column and its facts in a
+narrow one:
+
+```js
+html`<div class="ext-split">
+  <div class="ext-main">${notes}${linkedFrom}</div>
+  <aside class="ext-side" aria-label="Details">${facts}</aside>
+</div>`
+```
+
+When the view is 760px wide or less there is one column, with `ext-main`
+first. The view's own width decides, not the window's. Two classes change
+the order in one column:
+
+- `ext-split-facts-first`, beside `ext-split`, puts `ext-side` on top. Use
+  it where the facts are what people open the page for, such as a place's
+  address.
+- `ext-side-first`, on one `ext-side` written before `ext-main`, puts only
+  that block on top, such as a person's phone number. The rest of the facts
+  go in a second `ext-side` after `ext-main`.
+
+`ext-split-even`, beside `ext-split`, makes two equal columns out of the
+two `section`s inside it, with no `ext-main` or `ext-side`.
+
+### Galleries
+
+```js
+html`<ul class="ext-gallery ext-gallery-covers">
+  <li data-record="recipes/${recipe.id}"><button type="button" data-go="${recipe.id}">
+    ${photo ? aquamarine.ui.image(photo) : html`<span class="ext-gallery-blank" data-icon="chef-hat"></span>`}
+    <strong>${recipe.data.name}</strong><span class="muted">35 min</span>
+  </button></li>
+</ul>`
+```
+
+`ext-gallery` alone is the grid of cards that `ui.crud` draws. With
+`ext-gallery-covers` each card is its picture with the title and one
+`muted` line under it, two to a row in a compact pane. `ext-gallery-blank`
+holds the place of a missing picture with an icon.
 
 ## Create actions
 
@@ -464,6 +511,8 @@ aquamarine.ui.section("Gift ideas", list, { count: gifts.length, action: { label
 
 A heading with an optional count and at most one control at the end of
 its row: a quiet `action`, or a `toggle` for something that is on or off.
+The action can also be a `go` path or `copy: text`, as in
+[ui.overflowMenu](#uioverflowmenu).
 
 ```js
 aquamarine.ui.section("Daily update", status, { toggle: { on: false, label: "Turn on", action: "turn_on", confirm: "Turn on the daily update?", body: "Once a day, sends the notes you changed to your AI model." } });
@@ -582,9 +631,11 @@ A tab shown in a compact tile beside other panes hides the `h1` of its
 actions stay, at the end. On a phone the top bar names the tab, so the
 same `h1` is kept only for screen readers and the actions move to the
 end. A record's header ([ui.recordHeader](#uirecordheader)) keeps its
-title. The frame's root has `data-phone="on"` on a phone, for your own
+title, and in a compact pane its actions move up to the back link's row.
+The frame's root has `data-phone="on"` on a phone, for your own
 phone rules. In a compact pane the [ui.list](#uilist) search box takes its
-own row and the filter and sort menus share the row under it.
+own row and the filter and sort menus share the row under it. A medium
+pane does the same once there are three menus.
 
 On a touch screen every control the builders draw takes a tap at least
 44px each way, and the app does the same for your own markup that uses
@@ -613,7 +664,9 @@ aquamarine.ui.overflowMenu([
 ```
 
 Each action has a `label` and exactly one of `action`, `go`, `command`,
-`export` or `ask: true`. Views use `action` and `go`; widgets use `command`.
+`export`, `copy` or `ask: true`. Views use `action` and `go`; widgets use `command`.
+In a view, `copy: text` copies that text and the app says "Copied"; the
+extension needs no action of its own for it.
 In a view, `export: "<collection>"` saves one of the extension's own
 collections as a CSV file, made by the app on this device: `id`, the
 collection's declared fields, any other field, then `workspace_tags`,
@@ -666,7 +719,8 @@ page puts in its More menu:
 
 Put it last in an `<li data-record="<collection>/<id>">` whose first child is
 the row's `data-go` button. The ⋯ shows while the pointer is over the row
-or the row has focus, and always on touch screens.
+or the row has focus, in the place of the row's `ext-aside`. On touch
+screens and in the e-ink look it always shows, beside the aside.
 
 Right-clicking the row opens the app's own menu with Open (the row's
 `data-go`), then these items, then Extension settings. A row without a
@@ -964,8 +1018,10 @@ for a "Linked from" section: notes, tasks, calendar events, and records of
 extensions whose manifest declares `links` (see
 [Link records](guide.md#7-link-records)). The app
 fills the list in, so the extension needs no scope and never sees what
-links the record. `empty` is the text shown when nothing does. To get the notes
-into your own code, use `notes.mentioning(recordId)` with `read:notes`.
+links the record. `empty` is the text shown when nothing does; with
+`empty: ""` the `section` around the list is left out instead, heading and
+all. To get the notes into your own code, use `notes.mentioning(recordId)`
+with `read:notes`.
 
 `noteAction: { action, label }` adds a button labelled `label` to each
 note's row. Clicking it sends `action` with `value` set to JSON of that

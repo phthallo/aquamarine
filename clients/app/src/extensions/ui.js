@@ -44,6 +44,7 @@ const CRUD = "crud";
 // The ways ui.crud can show its records, with the tab label of each.
 const CRUD_VIEWS = { list: "List", table: "Table", board: "Board", gallery: "Gallery" };
 const UNDO = "undo";
+const COPY = "copy";
 // How many toasts' Undo can still run; an older one has left the screen.
 const UNDO_KEPT = 20;
 
@@ -394,14 +395,15 @@ export function confirmButton({ label, action, value, message, body, confirm, da
 const SIZES = ["compact", "medium"];
 
 // What a button does: run a view action, open a view path, run a command
-// (the one a widget can use), or with `ask: true` ask the app's AI about the
-// record marked by the closest `data-record` around the button. `key` makes
-// it a keyboard shortcut.
+// (the one a widget can use), copy the text in `copy`, or with `ask: true`
+// ask the app's AI about the record marked by the closest `data-record`
+// around the button. `key` makes it a keyboard shortcut.
 function doing(a, { key = true } = {}) {
   if (!a || typeof a.label !== "string" || !a.label) throw new Error("a button needs a label");
-  const ways = [a.action, a.go, a.command, a.export].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
-  if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command, export or ask`);
-  return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-export", a.export) + attr("data-ask", a.ask === true)
+  const ways = [a.action, a.go, a.command, a.export, a.copy].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
+  if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command, export, copy or ask`);
+  const copies = typeof a.copy === "string";
+  return attr("data-action", copies ? `${COPY}::text` : a.action) + attr("data-value", copies ? a.copy : a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-export", a.export) + attr("data-ask", a.ask === true)
     + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm)
     + (a.confirm ? attr("data-confirm-body", a.body) + attr("data-confirm-label", a.label) + attr("data-confirm-danger", a.danger === true) : "");
 }
@@ -495,7 +497,7 @@ export function avatar({ image: handle, name } = {}, { size = "large" } = {}) {
 function backLink(back) {
   if (!back) return "";
   if (typeof back.label !== "string") throw new Error("back needs a label and the path it goes to");
-  return html`<button type="button" class="ext-back" data-go="${back.go ?? ""}" data-key="Escape">${back.label}</button>`;
+  return html`<button type="button" class="ext-back" data-go="${back.go ?? ""}" data-key="Escape"><span>${back.label}</span></button>`;
 }
 
 // What a list or page shows with nothing in it, with at most one way on,
@@ -799,6 +801,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     if (kind === TABLE && tables.has(id)) return { handled: true, value: tables.get(id).act(what, data || {}) };
     if (kind === CRUD && cruds.has(id)) return { handled: true, value: cruds.get(id)(what, data || {}, ctx || {}) };
     if (kind === UNDO && what === "run") return { handled: true, value: runUndo(id) };
+    if (kind === COPY && what === "text") return { handled: true, value: call("clipboard.write", [String((data && data.value) ?? "")]) };
     return { handled: false };
   }
 

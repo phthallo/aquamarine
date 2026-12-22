@@ -12,7 +12,7 @@
 .ext-html > header .actions { display: flex; gap: 6px; align-items: center; }
 .ext-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--ok-bg); color: var(--ok); font-size: var(--text-base); }
 .ext-notice-quiet { background: var(--surface-2); color: var(--ink-2); }
-.ext-lede { color: var(--ink-2); margin: 0 0 12px; max-width: 65ch; }
+.ext-lede { color: var(--ink); margin: 0 0 12px; max-width: 65ch; }
 /* Category colours: a hue class sets --hue, lighter in dark themes, and
    ext-dot draws it as a dot before the element's text. --hue is for fills
    only: light orange and teal are under 4.5:1 as text on --bg. */
@@ -41,11 +41,13 @@
 .ext-toolbar select { flex: 0 0 auto; width: auto; }
 /* An extension tab in a compact pane drops its page title, as Lists does,
    since the pane's header names it; its actions stay at the end. The search
-   takes its own row and the filter menus share the one under it. */
+   takes its own row and the filter menus share the one under it, as they do
+   in a medium pane once there are three. */
 [data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) { margin-bottom: 12px; }
 [data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > h1 { display: none; }
 [data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > .actions { margin-left: auto; }
-[data-tile="compact"] .ext-toolbar .ext-search { flex-basis: 100%; }
+[data-tile="compact"] .ext-toolbar .ext-search,
+[data-tile="medium"] .ext-toolbar:has(.ext-select ~ .ext-select ~ .ext-select) .ext-search { flex-basis: 100%; }
 [data-tile="compact"] .ext-toolbar select { flex: 1 1 0; min-width: 0; }
 
 .ext-rows { list-style: none; margin: 0; padding: 0; }
@@ -60,6 +62,41 @@
 .ext-rows.static > li { justify-content: space-between; padding: 8px 0; }
 .ext-rows.static > li > span { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .ext-rows.static strong { font-weight: 500; }
+.ext-rows + .ext-link { margin-top: 8px; }
+
+/* Two columns: what the page is about, and its facts. The view's own width
+   decides when they stack, so a wide pane beside a sidebar works too. */
+.ext-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); gap: 24px 48px; align-items: start; }
+.ext-split > * { min-width: 0; }
+/* As specific as a class, to outrank a section margin of the extension's own. */
+.ext-split > :is(.ext-main, .ext-side) > :is(.section, *):first-child { margin-top: 0; }
+/* One height, so the first headings line up when only one has a button. */
+.ext-split > * > .ext-section:first-child > .ext-section-head { min-height: 28px; }
+.ext-side .ext-facts-aligned { grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr); }
+.ext-side .ext-tag-chips { margin: 8px 0 0; }
+.ext-split-even { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 20px; }
+.ext-split-even > .section { margin: 0 0 8px; }
+/* A side block that comes before the main column once they stack. */
+.ext-split:has(> .ext-side-first) { grid-template-rows: auto 1fr; }
+.ext-split:has(> .ext-side-first) > .ext-main { grid-column: 1; grid-row: 1 / span 2; }
+.ext-split > .ext-side-first { grid-column: 2; }
+.ext-side-first > .section { margin-bottom: 0; }
+@container ext-view (max-width: 760px) {
+  .ext-split, .ext-split-even { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .ext-split-facts-first > .ext-side { order: -1; }
+  .ext-split:has(> .ext-side-first) { grid-template-rows: none; }
+  .ext-split:has(> .ext-side-first) > .ext-main, .ext-split > .ext-side-first { grid-column: 1; grid-row: auto; }
+}
+
+/* A gallery of pictures with their titles under them, in no box. */
+.ext-gallery-covers { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 24px 20px; }
+[data-tile="compact"] .ext-gallery-covers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 12px; }
+.ext-gallery-covers button[data-go] { gap: 2px; padding: 0; border: 0; background: none; }
+.ext-gallery-covers button[data-go] > strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; }
+.ext-gallery-covers button[data-go] > .muted { font-size: var(--text-sm); }
+.ext-gallery-covers :is(.ext-image, .ext-gallery-blank) { margin-bottom: 8px; }
+.ext-gallery-blank { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: var(--radius); background: var(--surface); color: var(--ink-3); }
+.ext-gallery-blank svg { width: 28px; height: 28px; }
 
 .ext-list { margin: 0; padding-left: 20px; line-height: 1.7; list-style: disc; }
 .ext-chips { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -72,9 +109,12 @@
 .ext-facts-aligned dd:has(> .btn-quiet) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
 .ext-facts-aligned dd > .btn-quiet { margin: -4px 0 -4px auto; }
 .ext-facts-aligned + p { margin-top: 8px; }
+/* A value holding a link is 44px tall on touch, so the ones beside it are too. */
+@media (pointer: coarse) { .ext-facts-list:has(> dd > :is(.ext-link, .ext-ref, a, button)) > dd { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.3em; min-height: 44px; } }
 .ext-inline { display: inline-flex; align-items: center; gap: 6px; }
 .ext-inline input[type="number"] { width: 72px; min-height: 28px; }
 .ext-pre { white-space: pre-wrap; margin: 0; max-width: 65ch; }
+.ext-quote { margin: 0 0 4px; font-size: var(--text-lg); line-height: 1.5; max-width: 65ch; }
 /* A tint that groups one thing, such as a step being edited or a card
    being studied. Nothing inside it takes another tint. */
 .ext-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
@@ -106,6 +146,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 /* Shared by both community extensions. */
 .ext-back { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; margin-bottom: 12px; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; }
 .ext-back::before { content: "‹"; font-size: var(--text-lg); line-height: 1; }
+.ext-back > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .ext-back:hover { color: var(--ink); } }
 .ext-empty { padding: 40px 0; text-align: center; color: var(--ink-2); }
 .ext-empty p { margin: 0 auto 14px; max-width: 42ch; }
@@ -115,6 +156,12 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .section .ext-empty p { margin: 0 0 8px; max-width: 65ch; }
 .section .ext-empty p:last-child { margin-bottom: 0; }
 .ext-aside { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Two lines at a row's end, such as an amount over its date. */
+.ext-aside > strong { display: block; color: var(--ink); font-size: var(--text-base); font-weight: 500; text-align: right; }
+.ext-aside > strong + span { display: block; text-align: right; }
+/* An icon at a row's start, the size of an avatar. */
+.ext-lead { flex: none; display: grid; place-items: center; width: 32px; height: 32px; color: var(--ink-3); }
+.ext-lead svg { width: 18px; height: 18px; }
 .ext-tags { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .ext-tags + .ext-aside { margin-left: 8px; }
 [data-tile="compact"] .ext-tags > :nth-child(n + 2) { display: none; }
@@ -123,6 +170,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-rows > li > button.ext-item { align-items: center; min-width: 0; }
 .ext-item-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .ext-item-text > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-item-text > strong.ext-wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
 .ext-clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .ext-avatar { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--key); color: var(--ink); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.02em; }
 .ext-avatar.small { width: 26px; height: 26px; font-size: var(--text-2xs); }
@@ -165,6 +213,16 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-record-title > h1 { overflow-wrap: anywhere; }
 .ext-record-title > p { margin: 2px 0 0; font-size: var(--text-base); }
 .ext-record-head > .actions { flex: none; }
+/* In a compact pane the actions sit on the back link's row, so the title has
+   the whole width. The link keeps clear of three icons, or of a text button. */
+@container ext-view (min-width: 320px) {
+  [data-tile="compact"] .ext-back + .ext-record-head { position: relative; }
+  [data-tile="compact"] .ext-back + .ext-record-head > .actions { position: absolute; right: 0; bottom: 100%; }
+  [data-tile="compact"] .ext-back:has(+ .ext-record-head > .actions) { max-width: calc(100% - 150px); }
+  [data-tile="compact"] .ext-back:has(+ .ext-record-head > .actions .btn:not(.ext-adaptive, .ext-more-button, [data-collapse])) { max-width: calc(100% - 240px); }
+  /* A text button's outline reaches the title when it is 44px tall. */
+  @media (pointer: coarse) { [data-tile="compact"] .ext-back + .ext-record-head:has(> .actions .btn:not(.ext-adaptive, .ext-more-button, [data-collapse])) { padding-top: 8px; } }
+}
 /* Icon toggles (a star, a pin) say their state with a filled icon in the
    accent text colour, not a pressed cap. */
 .btn-quiet.ext-toggle-icon { width: var(--btn-h-sm); padding: 0; justify-content: center; border-radius: 50%; color: var(--ink-3); }
@@ -178,6 +236,8 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 .ext-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; }
 .section > .ext-section-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
 .section > .ext-section-head .count { font-weight: 400; color: var(--ink-3); }
+/* ui.mentions with an empty `empty` takes its heading away with it. */
+.section:has(> .ext-mentions > .ext-empty:empty) { display: none; }
 .ext-inline-form > .actions { display: flex; justify-content: flex-end; gap: 6px; }
 /* Save sits at the right end in every extension form, as in a form page's header. */
 .ext-form > .form-actions { justify-content: flex-end; }
@@ -299,9 +359,9 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-select-list { right: auto; min-width: 100%; width: max-content; max-width: min(360px, 90vw); }
 .ext-select-list li[data-chosen] { font-weight: 600; }
-.ext-row > .ext-field:has(.ext-select) { flex: 1 0 auto; }
 .ext-toolbar .ext-select { flex: 0 0 auto; width: auto; min-width: 0; }
-[data-tile="compact"] .ext-toolbar .ext-select { flex: 1 1 0; }
+[data-tile="compact"] .ext-toolbar .ext-select,
+[data-tile="medium"] .ext-toolbar:has(.ext-select ~ .ext-select ~ .ext-select) .ext-select { flex: 1 1 0; }
 .ext-tag-input:focus-within { background: var(--field-fill-on); }
 .ext-tag-input .ext-chips { margin: 0; }
 .ext-tag-input .ext-chips > li { display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; color: var(--ink); }
