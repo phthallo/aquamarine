@@ -257,8 +257,22 @@ export function DayTray(props: {
     const top = entry ? log.scrollTop + entry.getBoundingClientRect().top - log.getBoundingClientRect().top : Infinity;
     log.scrollTop = Math.min(log.scrollHeight, top);
   };
-  createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(toNewest)));
+  // A memo, so other changes to the store leave the scroll where it is.
+  const newest = createMemo(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length].join(" "));
+  createEffect(on(newest, () => queueMicrotask(toNewest)));
   let tray!: HTMLElement;
+  // The strip over the end of the entries while the box holds words. Its
+  // height is the extra room the entries can scroll by (today.css).
+  const [strip, setStrip] = createSignal<HTMLElement>();
+  createEffect(() => {
+    const el = strip();
+    if (!el) return;
+    const size = () => tray.style.setProperty("--reading-height", `${el.offsetHeight}px`);
+    size();
+    const observer = new ResizeObserver(size);
+    observer.observe(el);
+    onCleanup(() => { observer.disconnect(); tray.style.removeProperty("--reading-height"); });
+  });
   // Docked, the tray hands focus back to what had it before it opened.
   let before: Element | null = null;
   onMount(() => {
@@ -411,20 +425,19 @@ export function DayTray(props: {
         </Show>
         <Composer placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
           ref={(el) => (input = el)} onSend={(text) => answering()?.send(text) ?? run(text)} onChange={change} onTab={cycle}
-          below={<Show when={!answering()}>
-            {/* Kept while the box is empty, so the chips appearing move nothing. */}
-            <div class="composer-chips">
-              <Show when={read()}>{(r) => (
+          reading={<Show when={read()}>{(r) => (
+            <div class="tray-reading" ref={(el) => { setStrip(el); onCleanup(() => setStrip(undefined)); }}>
+              <div class="composer-chips">
                 <ReadingChips readings={r().list} value={reading()} onChange={setPicked} onRun={() => input.form?.requestSubmit()} />
-              )}</Show>
-              <Show when={lengthless()}>{(title) => (
-                <TrayLength store={props.store} title={title()} value={useLength()} onPick={(m) => { setUseLength(m); input.focus(); }} />
+                <Show when={lengthless()}>{(title) => (
+                  <TrayLength store={props.store} title={title()} value={useLength()} onPick={(m) => { setUseLength(m); input.focus(); }} />
+                )}</Show>
+              </div>
+              <Show when={shown()?.preview}>{(p) => (
+                <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show></p>
               )}</Show>
             </div>
-            <Show when={shown()?.preview}>{(p) => (
-              <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show></p>
-            )}</Show>
-          </Show>}
+          )}</Show>}
           onEscape={landed() ? () => setLanded(null) : asking() || answerShown() ? () => { setAskMode(false); setAnswerShown(false); } : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
           context={answering() && (<>
             <p>{answering()!.question}</p>
@@ -439,7 +452,7 @@ export function DayTray(props: {
           </>} />
       </Show>
       <Show when={landed()}>
-        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={() => setLanded(null)} avoid={() => input?.closest(".composer") ?? undefined} />
+        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={() => setLanded(null)} avoid={() => strip() ?? input?.closest(".composer") ?? undefined} />
       </Show>
     </section>
   );

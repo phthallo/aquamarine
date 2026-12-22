@@ -5,4 +5,5 @@
 .reading-chip { background: var(--uc-chip-bg, var(--key)); color: var(--uc-chip-ink, var(--ink-2)); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .reading-chip[aria-checked="true"] { background: var(--uc-chip-on-bg, var(--key-pressed)); color: var(--uc-chip-on-ink, var(--key-pressed-ink)); }
 .reading-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (pointer: coarse) { .reading-chip { min-height: 44px; padding-inline: 12px; } }
+/* Three classes, to win over .chip[data-size="md"]. */
+@media (pointer: coarse) { .reading-chips > .chip.reading-chip { min-height: 44px; padding-inline: 12px; } }

@@ -5,7 +5,7 @@ import { fmtMinutes } from "../format";
 import { estimateMinutes } from "../views/task_meta";
 import { Chip } from "../ui/chip";
 
-// The length done tasks like a new one took, offered under the Today
+// The length done tasks like a new one took, offered above the Today
 // composer. Loaded on its own to keep the estimate code out of startup.
 export default function TrayLength(props: { store: Store; title: string; value: number | null; onPick: (minutes: number | null) => void }) {
   const store = useStore(props.store);

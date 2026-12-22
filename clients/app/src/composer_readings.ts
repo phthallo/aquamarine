@@ -16,7 +16,7 @@ export interface ComposerReading {
   id: ReadingId;
   // The chip: "Task · Fri 15:00".
   label: string;
-  // The line under the chips naming what will be made, and its fields.
+  // The line above the chips naming what will be made, and its fields.
   preview: { head: string; parts: string[] } | null;
 }
 

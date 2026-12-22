@@ -332,22 +332,41 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
     .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
   }
 }
-/* One line at a fixed height whether or not it holds chips, so typing
-   moves nothing; it scrolls sideways when it runs out of room. The side and
-   bottom padding keep the chips' focus outline inside the scroller. */
-.composer > .composer-chips { display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: calc(26px + 12px); padding: 8px 4px 4px; overflow-x: auto; scrollbar-width: none; }
+/* How the box's words will be read, in a strip over what is above the box,
+   so typing moves neither. The chips are next to the box, so the preview
+   above them can come and go without moving them. */
+.today-tray .composer { position: relative; }
+.tray-reading { position: absolute; inset: auto 0 100%; display: flex; flex-direction: column-reverse; background: var(--pane-bg, var(--bg)); }
+/* Room to scroll the end of the entries, or of the AI's answer, clear of the
+   strip, which a control that takes focus also scrolls clear of. The negative
+   margin keeps the room out of the box's own height. Without overflow-anchor,
+   Chrome scrolls them as the strip comes and goes. */
+.today-tray > :is(.tray-log, .ai-answer) { overflow-anchor: none; scroll-padding-bottom: var(--reading-height, 0px); }
+.today-tray > :is(.tray-log, .ai-answer)::after { content: ""; display: block; flex: none; height: var(--reading-height, 0px); margin-bottom: calc(-1 * var(--reading-height, 0px)); }
+.tray-log::after { margin-top: -4px; }
+/* One line, which scrolls sideways when it runs out of room. The padding
+   keeps the chips' focus outline inside the scroller. */
+.composer-chips { display: flex; align-items: center; gap: 6px; padding: 4px 4px 8px; overflow-x: auto; scrollbar-width: none; }
 .composer-chips > * { flex: none; }
 .composer-chips > .reading-chips { flex-wrap: nowrap; }
-@media (pointer: coarse) { .composer > .composer-chips { min-height: calc(44px + 12px); } }
-[data-tile-short] .today-timeline > .today-tray:not(:focus-within) .composer-chips { display: none; }
-.tray-preview { display: flex; flex-direction: column; gap: 2px; margin: 8px 4px 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+@media (pointer: coarse) { .tray-reading > .composer-chips > .chip { min-height: 44px; padding-inline: 12px; } }
+/* A short tile's one line shows its entry and the strip only while in use.
+   Hidden this way the strip keeps its size, which the sheet stops above. */
+[data-tile-short] .today-timeline > .today-tray:not(:focus-within) .tray-reading { visibility: hidden; }
+/* Nor over a control with the keyboard focus that cannot scroll clear of it. */
+:is(.today-tray:has(> .tray-more:focus-visible), [data-tile-short] .today-timeline > .today-tray:has(> .tray-log :focus-visible)) .tray-reading { visibility: hidden; }
+[data-tile-short] .today-timeline > .today-tray > .tray-log::after { content: none; }
+.tray-preview { display: flex; flex-direction: column; gap: 2px; margin: 4px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview > strong { color: var(--ink); font-weight: 600; }
 /* ui/composer.tsx */
 /* One box: tools, text and Send sit inside it on the last line, with the
    same 6px inset all round. */
 .composer { --send: 32px; --composer-inset: 6px; display: flex; flex-direction: column; }
-.composer-box { display: flex; align-items: flex-end; gap: 4px; padding: var(--composer-inset); border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius-key) var(--radius-key) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); cursor: text; }
-.composer-box:focus-within { border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
+.composer-box { display: flex; align-items: flex-end; gap: 4px; padding: var(--composer-inset); border: 1px solid transparent; border-radius: var(--radius-key); background: color-mix(in srgb, var(--ink) var(--composer-fill, 7%), transparent); cursor: text; }
+.composer-box:focus-within { --composer-fill: 12%; }
+/* Sixteen greys barely show the tint, so the box keeps a rule under it. */
+:root[data-eink="on"] .composer:not(.ai-pill-ask) .composer-box { border-bottom-color: var(--line-strong); border-radius: var(--radius-key) var(--radius-key) 0 0; }
+:root[data-eink="on"] .composer:not(.ai-pill-ask) .composer-box:focus-within { box-shadow: inset 0 -1px 0 var(--accent); }
 .composer-context { display: flex; align-items: flex-start; gap: 4px; padding-bottom: 4px; font-size: var(--text-sm); color: var(--ink-2); }
 .composer-context > p { flex: 1; min-width: 0; margin: 0; padding-top: 4px; overflow-wrap: anywhere; }
 .composer textarea { flex: 1; min-width: 0; min-height: var(--send); max-height: 40vh; resize: none; border: 0; background: none; font: inherit; line-height: 20px; color: var(--ink); padding: 6px 4px; field-sizing: content; }

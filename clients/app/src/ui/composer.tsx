@@ -37,8 +37,9 @@ export function Composer(props: {
   end?: JSX.Element
   // A line above the box, such as the question being answered.
   context?: JSX.Element
-  // Under the box, such as how its words will be read.
-  below?: JSX.Element
+  // How the box's words will be read. It follows the box in the Tab order,
+  // wherever its styles place it.
+  reading?: JSX.Element
   // Tab in the box, with `back` for Shift+Tab. Answers true when it used
   // the key, which then does not move focus.
   onTab?: ((back: boolean) => boolean) | undefined
@@ -130,7 +131,7 @@ export function Composer(props: {
           <button type="button" class="composer-send composer-talk" aria-label="Talk" title="Talk" onClick={() => record()()}><Mic size={18} aria-hidden="true" /></button>
         )}</Show>
       </div>
-      {props.below}
+      {props.reading}
     </form>
   )
 }

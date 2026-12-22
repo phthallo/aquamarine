@@ -1532,7 +1532,7 @@ export class ExtensionHost extends EventTarget {
       .map((r) => ({ extensionId: ext.manifest.id, extensionName: ext.manifest.name, keyword: r.keyword, name: r.name })));
   }
 
-  // The line under the chips for a reading, or null when it has none or
+  // The line above the chips for a reading, or null when it has none or
   // takes longer than READING_PREVIEW_MS. The extension gets the text after
   // the keyword, and only when the text starts with it.
   async previewReading(reading: ExtensionReading, text: string): Promise<{ head: string; parts: string[] } | null> {
