@@ -24,11 +24,11 @@ pub fn router() -> Router<AppState> {
         .route("/presence/away", get(away))
 }
 
-/// `GET /presence/away`: what waited for the member since `away_since`,
-/// for the welcome-back card on Today: notifications kept from them, by
-/// reason ([`notifications::held_since`]), and the changes their workflows
-/// saved that wait for one of their devices to encrypt them, and with AI on
-/// the Daily brief agent's line from its newest run since then. Empty
+/// `GET /presence/away`: what waited for the member since `away_since`:
+/// notifications kept from them, by reason ([`notifications::held_since`]),
+/// the changes their workflows saved that wait for one of their devices to
+/// encrypt them, and with AI on the Daily brief agent's line from its newest
+/// run since then, which Activity shows for "While you were away". Empty
 /// while they have not been away. Others' changes come from
 /// `/activity?away=1`.
 async fn away(

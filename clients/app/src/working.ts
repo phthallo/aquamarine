@@ -1,15 +1,15 @@
 // The member's AI work in progress, from `GET /working`: running assistant
 // and workflow runs, and sessions waiting for their next run, with the last
-// few runs that ended. Today's Working now rows, the widget and the badges
-// on records read one shared copy, fetched while any of them shows. Loaded
-// with the first of them.
+// few runs that ended. The Working now widget and the badges on records read
+// one shared copy, fetched while the widget or Today shows. Loaded with the
+// first of them.
 import { createSignal } from "solid-js";
 import type { Store } from "./store";
 import type { BrowserTask, RanOn } from "./types";
 import { ApiError } from "./api";
 import { refreshNeeds } from "./needs";
 import { setWorkingOn } from "./views/task_meta";
-import { takeEarly } from "./today_early";
+
 export interface WorkItem {
   kind: "run" | "workflow" | "session" | "waiting";
   // A run's id; a waiting session's workflow id.
@@ -100,7 +100,7 @@ function publish(items: WorkItem[]) {
 async function refreshWorking(store: Store) {
   const generation = store.generation;
   try {
-    const page = await (takeEarly<Page>(store, "/working") ?? store.api.get<Page>("/working", { limit: "50" }));
+    const page = await store.api.get<Page>("/working", { limit: "50" });
     if (store.stale(generation)) return false;
     setState({ store, generation, status: "loaded", count: page.count, items: page.items, next: page.next, finished: page.finished ?? [] });
     publish(page.items);
@@ -152,22 +152,19 @@ const visible = () => document.visibilityState === "visible";
 
 // One request at a time. A change told of during one may be missing from its
 // answer, so another follows it.
-async function tick(early?: Store) {
+async function tick() {
   clearTimeout(timer);
   askAgain = true;
   if (asking) return;
   asking = true;
   let ok = true;
-  for (let store: Store | null | undefined = watched ?? early; askAgain && store; store = watched) {
+  while (askAgain && watched) {
     askAgain = false;
-    ok = await refreshWorking(store);
+    ok = await refreshWorking(watched);
   }
   asking = false;
   arm(ok);
 }
-
-// Reads the rows before anything shows them.
-export const readWorking = (store: Store) => tick(store);
 
 function arm(ok = true) {
   clearTimeout(timer);
@@ -191,9 +188,6 @@ function runChanged(id: string | null) {
 function onVisible() {
   if (visible()) void tick();
 }
-
-// Whether the rows are already kept fresh, so that a new watcher asks nothing.
-export const watchingWorking = (store: Store) => watched === store;
 
 // Returns the stop.
 export function watchWorking(store: Store): () => void {

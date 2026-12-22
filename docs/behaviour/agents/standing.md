@@ -7,7 +7,7 @@ Five standing agents in `community/agents/standing/` do routine work for the mem
 | Agent | Kind | Starts | Changes |
 |---|---|---|---|
 | Inbox sorter | tasks | Daily at 07:00, and when the member goes away | Moves inbox tasks to a project and sets a due day it reads from the task |
-| Daily brief | notes | When the member comes back | None: its reply is the welcome-back card's first line |
+| Daily brief | notes | When the member comes back | None: its reply shows in Activity while "While you were away" is on |
 | Meeting prep | people | 15 minutes before an event starts; 5 minutes after it ends | A "Prep" section in the event's note; a "Recap" section and proposed follow-up tasks |
 | Clip summariser | research | A note is made | A "Summary" section at the top of a note in Clippings |
 | Deadline watcher | tasks | Daily at 08:00 | A scheduled time for each task due in the next 3 days that has none |
@@ -22,11 +22,11 @@ The tab and what "Add" does there are in [workflows](../workflows.md#the-ready-m
 
 ## Daily brief
 
-The workflow starts when the member comes back. Its reply is one line of at most 120 characters naming the thing that matters most now. `GET /presence/away` answers the first line of the newest finished run's reply since the member went away as `brief`, cut to 200 characters, while the member has AI on. The [welcome-back card](../today/welcome-back.md) shows it above the writers' lines.
+The workflow starts when the member comes back. Its reply is one line of at most 120 characters naming the thing that matters most now. `GET /presence/away` answers the first line of the newest finished run's reply since the member went away as `brief`, cut to 200 characters, while the member has AI on. [Activity](../shell/activity.md) shows it above the list while "While you were away" is on. The run's reply is also in the [Working now](../today/working-now.md) widget's "Recently finished".
 
 ## Encrypted notes
 
-A standing agent reads what its workflow reads. Where notes are end-to-end encrypted, its run goes where any workflow's does: on the member's device when one is open, on their runner, with the key copy they gave the server, or it waits until one of those is there ([background runs](../workflows.md)). Changes a waiting run saves later are counted on the welcome-back card. The Daily brief is told to say how many records wait instead of guessing at them.
+A standing agent reads what its workflow reads. Where notes are end-to-end encrypted, its run goes where any workflow's does: on the member's device when one is open, on their runner, with the key copy they gave the server, or it waits until one of those is there ([background runs](../workflows.md)). The Daily brief is told to say how many records wait instead of guessing at them.
 
 ## Offering Auto
 
@@ -55,7 +55,7 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 - `crates/aquamarine-server/src/routes/agents.rs`: `the_index_matches_each_standing_agent_pack`.
 - `crates/aquamarine-contract/tests/cases/presence.rs`: `presence/away-lists-held-notifications` (the brief line with AI on and off).
 - `clients/app/test/workflows_and_agents.test.tsx`: "adds a ready-made workflow with its agent, at Ask, and marks it added".
-- `clients/app/test/welcome_back.test.tsx`: "puts the Daily brief line above the writers' lines, and shows the card for it alone".
+- `clients/app/test/activity.test.tsx`: "shows the Daily brief line above the changes made while you were away".
 - `crates/aquamarine-contract/tests/cases/agents.rs`: `agents/auto-offer` (the trigger, the 24 hours of Undo, the 60 quiet days, Undo of the offer, the one notice of the first run on Auto, and workflows that publish, fetch or send out). `ai/workflows-run-now` keeps a saving run's `events_delete` waiting.
 - `crates/aquamarine-server/src/routes/ai/auto_offer.rs`: `a_set_counts_once_its_undo_has_run_out`.
 - `clients/app/test/needs_you.test.tsx`: "shows the offer of Auto in its agent's group with Turn on Auto, and a dismissed one points to its workflow".

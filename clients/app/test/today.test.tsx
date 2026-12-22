@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { todayScreen } from "../src/screens/today";
@@ -28,6 +28,7 @@ async function mount(options: Record<string, unknown> = {}, storage = signedIn()
   const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn() };
   const screen = todayScreen(store, nav as unknown as Nav);
   document.body.append(screen.el);
+  onTestFinished(() => screen.dispose!());
   await wait();
   return { server, store, screen, nav };
 }
@@ -81,6 +82,20 @@ describe("today timeline", () => {
     expect(strip(screen.el.querySelector("[data-ref='event:e2']"))).toEqual([]);
     screen.el.querySelector<HTMLButtonElement>(".tl-now .related-link")!.click();
     expect((nav as unknown as { page: ReturnType<typeof vi.fn> }).page).toHaveBeenCalledWith("p1");
+  });
+
+  it("marks the task a run is on while Today shows, and stops asking about runs once it closes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+    const { screen, store } = await mount({
+      preferences: { work_start: "09:00", work_end: "17:00" },
+      tasks: [{ id: "t1", title: "Venue walkthrough", status: "planned", due_on: "2026-11-03", duration_minutes: 15, tags: [] }],
+      working: [{ kind: "run", id: "r1", writer: { kind: "agent", name: "Scout" }, title: "Venue walkthrough", at: new Date().toISOString(), target: { kind: "task", id: "t1" }, ran_on: { kind: "server" }, steps: [], step_count: 0 }]
+    });
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-now")?.textContent).toContain("Scout is on it"));
+    expect(store.workWatch).not.toBeNull();
+    screen.dispose!();
+    expect(store.workWatch).toBeNull();
   });
 
   it("leads with one task, suggests others for the free time and asks about a forgotten one", async () => {

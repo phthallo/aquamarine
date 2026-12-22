@@ -100,7 +100,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Needs you.** Today's second tab, beside "Timeline": one card for each thing that waits for the member to decide (proposed changes, questions, people to add, tasks found in the journal, entries to file). Its count shows on the tab, beside "Today" in the sidebar, in the tray's link and in the widget. See [needs you](today/needs-you.md).
 
-**Working now.** A section above Today's timeline, shown only while something runs: the member's running AI runs and waiting workflow sessions, each with its latest steps and a "Stop" button. See [working now](today/working-now.md).
+**Working now.** A widget with the member's running AI runs and waiting workflow sessions, each with its latest step and a "Stop" button, and the last runs that ended. See [working now](today/working-now.md).
 
 **Widget.** A small view placed in a pane or on the Today dashboard: table of contents, links, tags, calendar, task list, a note, a task, a routine, counts, recent pages, or an extension's widget.
 

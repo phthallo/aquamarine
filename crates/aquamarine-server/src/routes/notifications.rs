@@ -830,7 +830,7 @@ pub(crate) async fn held_since(
     Ok(held)
 }
 
-/// Every hold reason, in the order the welcome-back card lists them.
+/// Every hold reason, in the order `GET /presence/away` lists them.
 pub(crate) const HOLD_REASONS: &[&str] = &[QUIET, DIGEST, FOCUS, MEETING, "budget"];
 
 /// A hold's reason while the member is in a focus session or a meeting.

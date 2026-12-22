@@ -209,8 +209,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 
 - today/today-dashboard.md: the Today cards and arranging them, and the Timeline and Needs you tabs.
 - today/needs-you.md: Today's Needs you tab, what counts as waiting, each card, its keys, and where the count shows.
-- today/working-now.md: the section above Today's timeline that lists running AI runs and waiting workflow sessions, with "Stop".
-- today/welcome-back.md: the card above Today's timeline after time away: others' changes by writer, held notifications, changes waiting for a device and Needs you.
+- today/working-now.md: the widget that lists running AI runs and waiting workflow sessions, with "Stop", and the last runs that ended.
 - today/week-report.md: the report view and the report email's content.
 
 ### Routines and focus

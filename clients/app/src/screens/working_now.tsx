@@ -1,7 +1,7 @@
-// Working now: the AI work in progress, as rows on Today above the
-// timeline, in a widget, which also lists the last runs that ended, and in
-// a sheet listing all of it. Loaded when Today or the widget first shows.
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
+// Working now: the AI work in progress and the last runs that ended, in a
+// widget and in a sheet listing all of it. Loaded when the widget first
+// shows.
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -11,18 +11,13 @@ import { fmtMinutes, fmtRelative, fmtTime } from "../format";
 import { plainText } from "../markdown";
 import { setTodayTab } from "../needs";
 import { attempt } from "../notify";
-import { isStopping, moreWorking, stopWork, watchingWorking, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
+import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
 import { FinishedRow, WorkList, WorkRow } from "~/ui/work-row";
 import { Sheet } from "~/ui/sheet";
 import { Button } from "~/ui/button";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
-import { TILE_WIDTHS, useBox } from "~/ui/responsive";
+import { useBox } from "~/ui/responsive";
 import { OpenButton, type WidgetProps } from "./widgets";
-
-// Rows Today shows before "+N more" (plan U, Volume).
-const TODAY_ROWS = 3;
-// Step lines a row on Today lists; the full list shows more.
-const TODAY_STEPS = 3;
 
 const writerHue = (kind: WorkItem["writer"]["kind"]) => (kind === "workflow" ? "var(--mark-workflow)" : "var(--mark-agent)");
 
@@ -190,51 +185,6 @@ function AllSheet(props: { store: Store; nav: Nav; open: boolean; onClose: () =>
         </section>
       </Show>
     </Sheet>
-  );
-}
-
-// Above Today's timeline: nothing while nothing runs. With `onLate`, what the
-// first answer adds after the timeline is drawn stays out until `opened`, so
-// the timeline doesn't move, and `onLate` is told how many rows that is.
-export function WorkingNow(props: { store: Store; nav: Nav; drawn?: boolean; opened?: boolean; onLate?: ((count: number) => void) | undefined }) {
-  const store = useStore(props.store);
-  const all = () => (store(), working(props.store));
-  const before = untrack(all);
-  const drawn = untrack(() => !!props.drawn);
-  // A widget showing the rows already has the first answer.
-  const answered = watchingWorking(props.store);
-  const late = createMemo<ReadonlySet<string> | null>((ids) => {
-    if (ids || !props.onLate) return ids;
-    const now = all();
-    if (now.status !== "loaded" || (now === before && !drawn && !answered)) return null;
-    const shown = new Set(drawn ? [] : before.items.map((i) => i.id));
-    return new Set(now.items.map((i) => i.id).filter((id) => !shown.has(id)));
-  }, null);
-  const rows = createMemo(() => (props.opened ? all().items : all().items.filter((i) => !late()?.has(i.id))));
-  createEffect(() => props.onLate?.(all().items.length - rows().length));
-  onCleanup(() => props.onLate?.(0));
-  onCleanup(watchWorking(props.store));
-  const [open, setOpen] = createSignal(false);
-  const [root, setRoot] = createSignal<HTMLElement>();
-  const box = useBox(root);
-  // As narrow as a compact tile: a phone, or Today in a narrow pane.
-  const compact = () => box().width > 0 && box().width < TILE_WIDTHS.compact;
-  const extra = () => all().count - Math.min(rows().length, TODAY_ROWS);
-  return (
-    <>
-      <Show when={rows().length}>
-        <section class="working-now" aria-labelledby="working-now-head" ref={setRoot}>
-          <h2 id="working-now-head" class="working-now-head">Working now</h2>
-          <div aria-live="polite">
-            <List store={props.store} nav={props.nav} items={rows().slice(0, TODAY_ROWS)} compact={compact()} steps={TODAY_STEPS} />
-          </div>
-          <Show when={extra() > 0}>
-            <Button variant="ghost" size="sm" class="working-now-more" onClick={() => setOpen(true)}>+{extra()} more</Button>
-          </Show>
-        </section>
-      </Show>
-      <AllSheet store={props.store} nav={props.nav} open={open()} onClose={() => setOpen(false)} />
-    </>
   );
 }
 

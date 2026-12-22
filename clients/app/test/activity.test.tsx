@@ -84,6 +84,40 @@ describe("Activity", () => {
     expect(asked().slice(1)).toEqual(["?writer=ai&limit=50", "?writer=ai&q=bank&limit=50", "?writer=ai&q=bank&limit=50&away=1"]);
   });
 
+  it("shows the Daily brief line above the changes made while you were away", async () => {
+    const { server, rows, el } = await open([note(2)]);
+    server.state.away = { away_since: at(180), held: [], waiting_for_device: 0, brief: "Venue call at 10:00; 2 changes wait for you." };
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    const brief = () => el.querySelector(".activity-brief")?.textContent;
+    expect(brief()).toBeUndefined();
+    const chip = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "While you were away")!;
+    chip.click();
+    await vi.waitFor(() => expect(brief()).toBe("Venue call at 10:00; 2 changes wait for you."));
+    chip.click();
+    await vi.waitFor(() => expect(brief()).toBeUndefined());
+  });
+
+  it("says what the Reviewer did with other agents' sets, and names the note of a one-line edit, not the line", async () => {
+    const receipt = (id: string, name: string, actions: [tool: string, summary: string][]): Receipt => ({
+      id, at: at(1), writer: { kind: "agent", name, extension_id: null }, count: actions.length, items: [],
+      actions: actions.map(([tool, summary], i) => ({ id: `${id}-${i}`, run_id: id, tool, status: "applied", summary, arguments: {} }) as never)
+    });
+    const { rows } = await open([
+      receipt("a:r1", "Reviewer", [
+        ["needs_hold", "Held back Merge finder's changes: Already waiting from Stuck detector."],
+        ["needs_hold", "Showed Inbox sorter's changes with Stuck detector's: Both move the due date of Venue walkthrough."],
+        ["needs_hold", "Held back Deadline watcher's changes: “Sponsor packets” changed after Deadline watcher proposed this."]
+      ]),
+      receipt("a:r2", "Distiller", [["notes_replace_line", "Edit “Spring hackathon”: “Venue: Northside Hall”"]]),
+      receipt("a:r3", "Question queue", [["notes_insert_after", "Add to “Spring hackathon”: “Which hall?”"]])
+    ]);
+    await vi.waitFor(() => expect(rows().map(words)).toEqual([
+      "Reviewer Held back 2 change sets · showed 1 change set",
+      "Distiller Edited a line in Spring hackathon",
+      "Question queue Added a line to Spring hackathon"
+    ]));
+  });
+
   it("undoes a task the person added by deleting it, and the row loses its Undo", async () => {
     const { rows, store } = await open([added]);
     await vi.waitFor(() => expect(buttons(rows()[0])).toEqual(["Undo"]));

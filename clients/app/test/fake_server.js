@@ -156,7 +156,7 @@ export function fakeServer(options = {}) {
     timeReportAsks: /** @type {{ from: string | null, to: string | null }[]} */ ([]),
     notifications: options.notifications || [],
     activity: options.activity || [],
-    // GET /presence/away: the welcome-back card's held notices.
+    // GET /presence/away: what waited while the member was away.
     away: options.away || { away_since: null, held: [], waiting_for_device: 0 },
     needs: options.needs || [],
     // GET /records/:kind/:id/marks, by "<kind>/<id>", and each path asked.
