@@ -1293,7 +1293,8 @@ impl Calls<'_> {
                 }
                 results.push(result(&call.id, told, false));
             } else if call.name == JOURNAL_NOTE && capture {
-                let (block, told) = blocks::journal(&call.input);
+                let (block, told) =
+                    blocks::journal(&mut conn, ws, &call.input, &run.prompt).await?;
                 if let Some(block) = block {
                     blocks::keep(self.shown, block);
                 }
@@ -3636,8 +3637,9 @@ This conversation is capture: the user texts you about their day, the way they'd
 
 const CAPTURE_RULES: &str = " Make only the changes their words support, once each.
 - The app writes each message into the Journal section of today's daily note, word for word. Never write it yourself.
-  Call journal_note only for something worth adding under it, such as [[links]] to the people, events and notes it
-  mentions.
+  When it mentions people, events or notes from a tool or <destinations>, call journal_note once with links: the words exactly
+  as they typed them, typos and short names included, and the record's id. Don't link an event you just made from it.
+  Use its text only for a fact the message does not say, never to list links.
 - A message that only asks you for something (\"help me plan my week\", \"what's on tomorrow?\") isn't about their day:
   call not_journal so it leaves the note. Anything they did, felt, thought or planned stays, even beside a request.
 - Something they did or will do at a time: look for a matching event first and update it, or else create one.

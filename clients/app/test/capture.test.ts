@@ -121,6 +121,80 @@ describe("capture chat conversations", () => {
   }, 20_000);
 });
 
+describe("capture chat entries whose words the AI links", () => {
+  const AQ = { id: "aq", kind: "page", title: "Aquamarine (Arrayah residency)", body: "", updated_at: "2026-11-01T10:00:00Z" };
+  const twin = { ...IDEAS, id: "n2" };
+  const standup = { id: "e1", title: "Daily standup", starts_at: "2026-11-02T10:00:00Z", ends_at: "2026-11-02T10:30:00Z", all_day: false };
+  const link = (words: string, record: string) => ({ words, record });
+
+  it("turns the words into links, and Undo restores them as typed and keeps the AI's note", async () => {
+    const { store, body } = await chat([{ type: "journal", text: "The residency ends on Friday.", links: [
+      link("aquamarine", "aquamarine/note-aq"), link("standup", "aquamarine/event-e1"),
+      // Its title opens another note, this is the entry's own note, and this one is gone.
+      link("ideas", "aquamarine/note-n2"), link("more", "aquamarine/note-p1"), link("bit", "aquamarine/note-gone")
+    ] }], [], { pages: [AQ, FOLDER, IDEAS, twin], events: [standup] });
+    await store.captureChat.send("worked on aquamarine ideas a bit more after standup");
+    await store.flush();
+    const [message] = store.captureChat.messages;
+    const box = "\n\n> [!ai] Added by AI\n> The residency ends on Friday.";
+    const stamp = `**${stampOf(message.sent)}** `;
+    const linked = `${stamp}worked on [[Aquamarine (Arrayah residency)|aquamarine]] ideas a bit more after [standup](aquamarine:aquamarine/event-e1)${box}`;
+    expect(body()).toBe(`## Journal\n\n${linked}\n`);
+    expect(message).toMatchObject({ written: linked, linked: { names: ["Aquamarine (Arrayah residency)", "Daily standup"] } });
+
+    await store.captureChat.unlink(message.id);
+    await store.flush();
+    expect(body()).toBe(`## Journal\n\n${stamp}worked on aquamarine ideas a bit more after standup${box}\n`);
+    await store.captureChat.unjournal(message.id);
+    await store.flush();
+    expect(body()).toBe("## Journal\n");
+    store.stop();
+  });
+
+  it.each([
+    ["a request", "find my aquamarine notes", [{ type: "not_journal" }]],
+    ["a lone checkbox line", "- [ ] email the aquamarine team", []]
+  ])("still takes %s out of the note when the AI only linked it", async (_, text, blocks) => {
+    const { store, body } = await chat([...blocks, { type: "journal", links: [link("aquamarine", "aquamarine/note-aq")] }], [], { pages: [AQ] });
+    await store.captureChat.send(text);
+    await store.flush();
+    expect(body()).not.toContain("aquamarine");
+    store.stop();
+  });
+
+  it("links nothing with Links set to Off", async () => {
+    localStorage.clear();
+    const { store, body } = await chat([{ type: "journal", links: [link("aquamarine", "aquamarine/note-aq")] }], [], { pages: [AQ] });
+    saveAutonomy(store, "link", "off");
+    await store.captureChat.send("worked on aquamarine");
+    await store.flush();
+    expect(body()).toMatch(/\*\* worked on aquamarine\n$/);
+    store.stop();
+    localStorage.clear();
+  });
+
+  it("changes nothing in an entry edited since", async () => {
+    const { store, body, ai } = await chat([{ type: "journal", links: [link("aquamarine", "aquamarine/note-aq")] }], [], { pages: [AQ] });
+    // The person edits the entry while the AI reads it.
+    const fetch = ai.fetch;
+    const edited = () => store.pages.get("p1")!.body!.replace("a bit more", "all day");
+    let done = false;
+    store.api.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!done && init.method === "POST" && String(input).endsWith("/ai/runs")) {
+        done = true;
+        await store.updatePage("p1", { body: edited() });
+      }
+      return fetch(input, init);
+    };
+    await store.captureChat.send("worked on aquamarine a bit more");
+    await store.flush();
+    expect(done).toBe(true);
+    expect(body()).toMatch(/\*\* worked on aquamarine all day\n$/);
+    expect(store.captureChat.messages[0].linked).toBeFalsy();
+    store.stop();
+  });
+});
+
 describe("capture chat messages the AI reads as requests", () => {
   it("leaves a request out of today's note, and Keep puts it back at the time it was sent", async () => {
     const { store, body } = await chat([{ type: "not_journal" }]);

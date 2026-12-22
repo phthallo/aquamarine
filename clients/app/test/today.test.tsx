@@ -509,8 +509,9 @@ describe("today timeline", () => {
       { id: "x2", tool: "people_log_interaction", summary: "People: log interaction “2026-12-18”", arguments: { date: "2026-12-18", kind: "meal" }, auto_apply: true, undoable: false }
     ], { blocks: [
       { type: "text", text: "Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack." },
-      { type: "journal", text: "Dinner with [[Shurui]] at the noodle place" }
+      { type: "journal", text: "Dinner with [[Shurui]] at the noodle place", links: [{ words: "noodle place", record: "aquamarine/note-noodles" }] }
     ] });
+    server.state.pages.push({ id: "noodles", kind: "page", title: "Noodle House", body: "", updated_at: "2026-11-01T10:00:00Z" });
     // The server saved both before the run ended.
     for (const id of ["x1", "x2"]) await ai.fetch(`https://s/api/v1/ai/actions/${id}/apply`, { method: "POST" });
     server.me.user.ai_enabled = true;
@@ -528,6 +529,12 @@ describe("today timeline", () => {
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
     await vi.waitFor(() => expect(fold()?.textContent).toBe(`Reply to ${time()}: 2 changes`));
     expect([screen.el.querySelector(".tray-said")!.textContent, fold().getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual([words, "false", null]);
+    // The linked words read as typed, and the line that names their note takes the links back.
+    const line = () => screen.el.querySelector(".tray-filed");
+    expect(line()!.textContent).toBe("Linked to Noodle HouseUndo");
+    button(line()!, "Undo").click();
+    await vi.waitFor(() => expect(line()).toBeNull());
+    expect(screen.el.querySelector(".tray-said")!.textContent).toBe(words);
 
     fold().click();
     const reply = () => screen.el.querySelector(".tray-reply")!;

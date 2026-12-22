@@ -72,7 +72,7 @@ async function bodyOf(store: Store, id: string) {
   return (await store.loadPage(id)).body ?? null;
 }
 
-const pageOf = (store: Store, id: string | null) => (id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined);
+export const pageOf = (store: Store, id: string | null) => (id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined);
 
 function recipesFolder(store: Store): Page | undefined {
   return [...store.pages.values()].find((p) => p.kind === "folder" && !p.parent_id && !p.archived_at && p.title.trim().toLowerCase() === RECIPES_FOLDER.toLowerCase());

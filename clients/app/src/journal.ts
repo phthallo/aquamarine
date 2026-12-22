@@ -38,6 +38,10 @@ export function entryAnchor(entry: string): string | null {
   return entry.match(STAMP)?.[1] ?? null;
 }
 
+export function stampLength(entry: string) {
+  return entry.match(STAMP)?.[0].length ?? 0;
+}
+
 // The entries in the Journal section: each one's stamp and words, up to a
 // blank line. What the AI added under an entry is left out.
 export function journalEntries(body: string): { anchor: string; text: string }[] {
@@ -96,13 +100,11 @@ export function withJournalEntry(body: string, entry: string): string {
   return [...lines.slice(0, last), "", entry, ...(after.length ? ["", ...after] : [""])].join("\n");
 }
 
-// The body with `entry` followed by `addition`, or null when the entry is
-// no longer there as written.
-export function withAddition(body: string, entry: string, addition: string): string | null {
+// The body with `next` in place of `entry`, or null when the entry is no
+// longer there as written.
+export function withEntryReplaced(body: string, entry: string, next: string): string | null {
   const at = blockAt(body, entry);
-  if (at < 0) return null;
-  const end = at + entry.length;
-  return `${body.slice(0, end)}\n\n${addition}${body.slice(end)}`;
+  return at < 0 ? null : body.slice(0, at) + next + body.slice(at + entry.length);
 }
 
 // The body without `entry` and the blank line before it, or null when it is

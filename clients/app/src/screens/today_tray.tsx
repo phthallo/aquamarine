@@ -19,6 +19,7 @@ import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { ReadingChips } from "../ui/reading-chips";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
+import { linkWords } from "../journal_links";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { composerReadings, eventAttrs, readTasks, taskAttrs, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
 import { clock } from "../onboarding_plan";
@@ -114,7 +115,7 @@ export function DayTray(props: {
   const replyOf = (m: CaptureMessage | undefined) => {
     const run = m?.run;
     if (!run) return null;
-    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && !(b.type === "text" && !b.text.trim());
+    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && !(b.type === "text" && !b.text.trim()) && !(b.type === "journal" && !b.text);
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };
@@ -516,7 +517,7 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
 }
 
 // The note keeps the words as typed; the tray leaves out a leading bullet
-// or task box.
+// or task box, and shows a link as its words.
 const LIST_MARKER = /^[-*+]\s+(?:\[[ xX]\]\s+)?/;
 
 // Whether an entry's reply shows under it, and the line that stands for it
@@ -555,7 +556,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: s
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
-      <p class="tray-said">{props.text.replace(LIST_MARKER, "")}</p>
+      <p class="tray-said">{linkWords(props.text.replace(LIST_MARKER, ""))}</p>
       <span class="tray-meta">
         <Show when={made()}>
           <Show when={props.tasks?.length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>
@@ -581,6 +582,12 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: s
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
         <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>
+        <Show when={m()?.linked}>{(linked) => (
+          <span class="tray-filed">
+            <span class="tray-filed-where" title={linked().names.join(", ")}>Linked to {linked().names.join(", ")}</span>
+            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.captureChat.unlink(m()!.id, (id) => props.nav.page(id)))}>Undo</Button>
+          </span>
+        )}</Show>
         <Show when={m()?.written && !m()?.filed}>
           {/* The tip shows on hover, focus and click; iOS doesn't focus a tapped button. */}
           <span class="tray-saved" classList={{ open: tip() }}>

@@ -2,6 +2,9 @@
 //! looked up (`show_records`) and follow-up buttons (`suggest_actions`).
 //! A run stores the ones the model asked for; [`answer`] puts them in order
 //! around the reply and the run's proposed changes.
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -17,6 +20,8 @@ pub(super) const JOURNAL_NOTE: &str = "journal_note";
 pub(super) const NOT_JOURNAL: &str = "not_journal";
 pub(super) const SUGGEST_FILING: &str = "suggest_filing";
 const JOURNAL_LIMIT: usize = 600;
+const JOURNAL_LINKS_LIMIT: usize = 10;
+const JOURNAL_WORDS_LIMIT: usize = 120;
 const FILING_TITLE_LIMIT: usize = 60;
 const FILING_REASON_LIMIT: usize = 200;
 const FILING_KINDS: &[&str] = &["note", "append", "project", "recipe"];
@@ -257,34 +262,150 @@ pub(super) fn not_journal_definition() -> Value {
 pub(super) fn journal_definition() -> Value {
     json!({
         "name": JOURNAL_NOTE,
-        "description": "Add a short note of your own under the user's journal entry for this message in today's daily note, marked as added by AI. The app already writes their message there word for word, so never repeat it. Use it only for something worth keeping: links to the people, events or notes the message mentions as [[Title]], or a fact you looked up.",
+        "description": "Link words of the user's journal entry for this message in today's daily note, or add a short note under it. The app already writes their message there word for word, so never repeat it. links: the people, events and notes the entry mentions; the entry's own words become the link. text: only a fact you looked up that the entry does not say, shown under it as added by AI. Never list links in text.",
         "input_schema": {
             "type": "object",
             "properties": {
+                "links": {
+                    "type": "array",
+                    "maxItems": JOURNAL_LINKS_LIMIT,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "words": { "type": "string", "maxLength": JOURNAL_WORDS_LIMIT, "description": "The words of the entry that name the record, copied exactly, typos included" },
+                            "id": { "type": "string", "description": "The id of the person, event or note, from a tool or from <destinations>" },
+                        },
+                        "required": ["words", "id"],
+                    },
+                },
                 "text": { "type": "string", "maxLength": JOURNAL_LIMIT, "description": "Markdown, one to three short lines" },
             },
-            "required": ["text"],
         },
     })
 }
 
-/// A `journal_note` call as a block, and what the model is told.
-pub(super) fn journal(input: &Value) -> (Option<Value>, String) {
-    let text: String = input
-        .get("text")
-        .map(params::to_s)
-        .unwrap_or_default()
-        .trim()
+/// A `journal_note` call as a block, and what the model is told. A link
+/// names its record as `<extension>/<record id>` and never by title: the
+/// block is stored in plain, and an encrypted title is not readable here.
+pub(super) async fn journal(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    input: &Value,
+    entry: &str,
+) -> Result<(Option<Value>, String), ApiError> {
+    let entry = folded(entry);
+    let mut links: Vec<Value> = Vec::new();
+    let mut told: Vec<String> = Vec::new();
+    for link in array(input.get("links")).iter().take(JOURNAL_LINKS_LIMIT) {
+        let words = squished(link.get("words"), JOURNAL_WORDS_LIMIT);
+        if !stands_in(&entry, &folded(&words)) {
+            told.push(format!("Not linked: \"{words}\" is not in the message."));
+            continue;
+        }
+        let id = link.get("id").map(params::to_s).unwrap_or_default();
+        match record_ref(conn, ws, &id).await? {
+            Some(record) => links.push(json!({ "words": words, "record": record })),
+            None => told.push(format!(
+                "Not linked: {id} is not an id of a person, event or note in this workspace."
+            )),
+        }
+    }
+    let sent = input.get("text").map(params::to_s).unwrap_or_default();
+    let text: String = without_link_lists(&sent)
         .chars()
         .take(JOURNAL_LIMIT)
         .collect();
-    if text.is_empty() {
-        return (None, "Nothing to add: the text was empty.".into());
+    if text.is_empty() && !sent.trim().is_empty() {
+        told.push("The text only listed links, so it was not added. Use links for them.".into());
     }
-    (
-        Some(json!({ "type": "journal", "text": text })),
-        "Added under the user's journal entry. Don't add it again.".into(),
+    if links.is_empty() && text.is_empty() {
+        told.insert(0, "Nothing was added.".into());
+        return Ok((None, told.join(" ")));
+    }
+    told.insert(
+        0,
+        "Added to the user's journal entry. Don't add it again.".into(),
+    );
+    let mut block = json!({ "type": "journal" });
+    if !text.is_empty() {
+        block["text"] = json!(text);
+    }
+    if !links.is_empty() {
+        block["links"] = json!(links);
+    }
+    Ok((Some(block), told.join(" ")))
+}
+
+/// The workspace's note, event or extension record with the id `sent`, which
+/// may come as a reference such as `aquamarine/note-<id>`.
+async fn record_ref(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    sent: &str,
+) -> Result<Option<String>, ApiError> {
+    let sent = sent.trim();
+    let Some(id) = sent
+        .len()
+        .checked_sub(36)
+        .and_then(|at| sent.get(at..))
+        .and_then(|id| Uuid::parse_str(id).ok())
+    else {
+        return Ok(None);
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT 'aquamarine/note-' || id FROM pages \
+         WHERE account_id = $1 AND id = $2 AND archived_at IS NULL AND kind = 'page' \
+         UNION ALL SELECT 'aquamarine/event-' || id FROM calendar_events \
+         WHERE account_id = $1 AND id = $2 \
+         UNION ALL SELECT extension_id || '/' || id FROM extension_records \
+         WHERE account_id = $1 AND id = $2 LIMIT 1",
     )
+    .bind(ws.account_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// Text to compare words by: lower case, single spaces, straight quotes.
+fn folded(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201c}', '\u{201d}'], "\"")
+}
+
+/// Whether `words` are in `text` as whole words, both folded.
+fn stands_in(text: &str, words: &str) -> bool {
+    !words.is_empty()
+        && text.match_indices(words).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + words.len()..].chars().next();
+            ![before, after]
+                .into_iter()
+                .flatten()
+                .any(char::is_alphanumeric)
+        })
+}
+
+/// Lines that hold links and no other words, such as "Linked: [[Sam]]", are
+/// left out.
+fn without_link_lists(text: &str) -> String {
+    static LINK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[\[[^\]\n]*\]\]|\[[^\]\n]*\]\([^)\n]*\)").unwrap());
+    static LISTING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\A(?:link(?:s|ed)?|relat(?:ed|es)|see|also|to|with|and|mention(?:s|ed)?|people|person|notes?|events?|[^\p{L}\p{N}])*\z",
+        )
+        .unwrap()
+    });
+    text.lines()
+        .filter(|line| !(LINK.is_match(line) && LISTING.is_match(&LINK.replace_all(line, " "))))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
 }
 
 /// Offered only in capture runs whose filing is not off. The app files the
@@ -540,19 +661,42 @@ pub(super) fn link(url: &str, text: &str) -> Option<Value> {
 }
 
 /// Keeps the newest `suggest_actions`, at most `LISTS_LIMIT` lists, the
-/// newest filing of each journal entry and one card for each link.
-pub(super) fn keep(stored: &mut Vec<Value>, block: Value) {
-    if block["type"] == json!("link") {
+/// newest filing of each journal entry, one card for each link, and one
+/// journal block with the newest text and the first link of the same words.
+pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
+    if block["type"] == json!("journal") {
+        let earlier = stored
+            .iter()
+            .position(|b| b["type"] == block["type"])
+            .map_or(Value::Null, |at| stored.remove(at));
+        if block["text"].is_null() && !earlier["text"].is_null() {
+            block["text"] = earlier["text"].clone();
+        }
+        let mut seen = Vec::new();
+        let links: Vec<Value> = [&earlier["links"], &block["links"]]
+            .into_iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter(|l| {
+                let words = folded(l["words"].as_str().unwrap_or_default());
+                let new = !seen.contains(&words);
+                seen.push(words);
+                new
+            })
+            .take(JOURNAL_LINKS_LIMIT)
+            .cloned()
+            .collect();
+        if !links.is_empty() {
+            block["links"] = json!(links);
+        }
+    } else if block["type"] == json!("link") {
         stored.retain(|b| b["type"] != block["type"] || b["url"] != block["url"]);
     } else if block["type"] == json!("filing") {
         stored.retain(|b| b["type"] != block["type"] || b["anchor"] != block["anchor"]);
         if stored.iter().filter(|b| b["type"] == block["type"]).count() >= FILINGS_LIMIT {
             return;
         }
-    } else if block["type"] == json!("actions")
-        || block["type"] == json!("journal")
-        || block["type"] == json!(NOT_JOURNAL)
-    {
+    } else if block["type"] == json!("actions") || block["type"] == json!(NOT_JOURNAL) {
         stored.retain(|b| b["type"] != block["type"]);
     } else if stored
         .iter()
@@ -616,6 +760,42 @@ mod tests {
         );
         assert!(told.starts_with("Shown as 3 buttons"));
         assert_eq!(actions(&json!({ "actions": "nope" })).0, None);
+    }
+
+    #[test]
+    fn journal_text_that_only_lists_links_is_dropped() {
+        for (text, kept) in [
+            ("Linked: [[Aquamarine (Arrayah residency)]]", ""),
+            ("[[Sam]], [[Lee|lee]] and [[Trip]]", ""),
+            ("- Related notes: [Trip](Plans/Trip.md)", ""),
+            (
+                "Linked: [[Sam]]\nThe park closes at 6 pm.",
+                "The park closes at 6 pm.",
+            ),
+            (
+                "Dinner with [[Shurui]] at the noodle place",
+                "Dinner with [[Shurui]] at the noodle place",
+            ),
+            ("See also the notes", "See also the notes"),
+        ] {
+            assert_eq!(without_link_lists(text), kept, "{text}");
+        }
+    }
+
+    #[test]
+    fn link_words_stand_in_the_entry_as_whole_words() {
+        let entry = folded("Saw  Sam’s dog,\nsame park as aquamarnie");
+        for (words, found) in [
+            ("sam's dog", true),
+            ("SAM", true),
+            ("dog, same", true),
+            ("aquamarnie", true),
+            ("aquamarine", false),
+            ("sa", false),
+            ("", false),
+        ] {
+            assert_eq!(stands_in(&entry, &folded(words)), found, "{words}");
+        }
     }
 
     #[test]
