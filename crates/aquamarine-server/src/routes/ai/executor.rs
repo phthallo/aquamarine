@@ -85,12 +85,25 @@ pub(super) async fn apply(
 }
 
 /// A task made after this change was proposed, by hand, by a note
-/// suggestion or by another waiting change, may have its title now.
+/// suggestion or by another waiting change, may have its title now. An
+/// interaction logged since may be the one this change logs.
 async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Result<(), Failure> {
-    if action.tool != "tasks_create" || action.remote() {
+    if action.remote() {
         return Ok(());
     }
-    let Some(args) = action.arguments.as_object() else {
+    if let Some((_, logged)) =
+        workspace::people_pages::logged_twin(conn, ws.account_id, &action.tool, &action.arguments)
+            .await?
+    {
+        return Err(Failure::Refused(format!(
+            "People already has this one: {logged}."
+        )));
+    }
+    let Some(args) = action
+        .arguments
+        .as_object()
+        .filter(|_| action.tool == "tasks_create")
+    else {
         return Ok(());
     };
     match crate::routes::tasks::open_twin(conn, ws.account_id, args).await? {

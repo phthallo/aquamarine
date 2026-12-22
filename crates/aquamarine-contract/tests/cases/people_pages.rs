@@ -10,6 +10,9 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("people-pages/proposes-once", proposes_once),
     case("people-pages/sealed-skipped", sealed_skipped),
+    case("people-pages/logged-once", logged_once),
+    case("people-pages/waits-once", waits_once),
+    case("people-pages/accepted-once", accepted_once),
 ];
 
 fn uuid(text: &str) -> Result<Uuid, String> {
@@ -303,6 +306,217 @@ fn sealed_skipped(env: &Env) -> Outcome {
     let found = proposed(&ws)?;
     if found.len() != 1 || for_person(&found, &maya).is_none() {
         return Err(format!("proposed {found:?}"));
+    }
+    Ok(())
+}
+
+const LOG: &str = "people_log_interaction";
+const INTERACTIONS: &str = "/extensions/people/records/interactions";
+
+fn with_model(env: &Env) -> Result<Workspace<'_>, String> {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+        .ok()?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "api_key": "sk-x" }),
+    )?;
+    Ok(ws)
+}
+
+fn talk(who: &str, kind: &str, summary: &str) -> Value {
+    json!({ "person_ids": [who], "date": "2026-12-18", "kind": kind, "summary": summary })
+}
+
+fn talks_workflow(ws: &Workspace, saves: bool) -> Result<String, String> {
+    ws.create(
+        "/workflows",
+        json!({ "name": "Log talks", "instructions": "Log my talks.", "runs_on": "device", "saves": saves }),
+    )
+}
+
+/// Starts a run whose tool calls the test sends, as a device does.
+fn device_run(ws: &Workspace, workflow: &str) -> Result<String, String> {
+    let started = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "loop": "device" }),
+    )?;
+    started.status(201)?;
+    let run = started.at("/run_id").as_str();
+    Ok(run.ok_or("the answer has no run_id")?.to_string())
+}
+
+/// What the run is told about one tool call.
+fn call(ws: &Workspace, run: &str, name: &str, arguments: Value) -> Result<String, String> {
+    let answered = ws.post(
+        &format!("/ai/runs/{run}/tool_calls"),
+        json!({ "calls": [{ "id": "a", "name": name, "arguments": arguments }] }),
+    )?;
+    answered.status(200)?;
+    answered.same("/results/0/is_error", json!(false))?;
+    let told = answered.at("/results/0/content").as_str();
+    Ok(told.unwrap_or_default().to_string())
+}
+
+fn logged(env: &Env, ws: &Workspace) -> Result<i64, String> {
+    env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM extension_records WHERE account_id = $1 \
+             AND extension_id = 'people' AND collection = 'interactions'",
+        )
+        .bind(ws.account_id),
+    )
+}
+
+/// A run that logs an interaction of a kind its person already has that
+/// day is told which one that is and changes nothing, unless both have a
+/// time and the times differ. Another kind or person is logged. The one
+/// already there can be corrected, and deleting it waits for the member in
+/// a run that saves at once.
+fn logged_once(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let maya = person(&ws, "Maya Chen")?;
+    let sam = person(&ws, "Sam Ito")?;
+    let dinner = ws.create(
+        INTERACTIONS,
+        json!({ "data": talk(&maya, "meal", "Dinner at the harbour") }),
+    )?;
+    let run = device_run(&ws, &talks_workflow(&ws, true)?)?;
+    let call = |name: &str, arguments: Value| call(&ws, &run, name, arguments);
+    let count = || logged(env, &ws);
+
+    let mut later = talk(&maya, "meal", "Supper after the show");
+    later["time"] = json!("21:30");
+    for again in [
+        talk(&maya, "meal", "Dinner near the harbour"),
+        later.clone(),
+    ] {
+        let told = call(LOG, again)?;
+        if !told.contains(&dinner) || !told.contains("Dinner at the harbour") {
+            return Err(format!("the repeat was answered {told:?}"));
+        }
+    }
+    if count()? != 1 {
+        return Err(format!("{} interactions after the repeats", count()?));
+    }
+
+    call(LOG, talk(&maya, "call", "Lift home"))?;
+    call(LOG, talk(&sam, "meal", "Lunch"))?;
+    call(
+        "people_update_interaction",
+        json!({ "id": dinner, "time": "18:00" }),
+    )?;
+    ws.get(&format!("{INTERACTIONS}/{dinner}"))?
+        .same("/data/time", json!("18:00"))?;
+    call(LOG, later)?;
+    if count()? != 4 {
+        return Err(format!("{} interactions, not 4", count()?));
+    }
+
+    call("people_delete_interaction", json!({ "id": dinner }))?;
+    let delete: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT status || ' ' || summary FROM ai_actions \
+             WHERE ai_run_id = $1 AND tool = 'people_delete_interaction'",
+        )
+        .bind(uuid(&run)?),
+    )?;
+    if delete != "proposed People: delete interaction “Maya Chen, 18 Dec: Dinner at the harbour”"
+        || count()? != 4
+    {
+        return Err(format!("the delete was recorded as {delete:?}"));
+    }
+    let step = ws.create(
+        "/workflows",
+        json!({ "name": "Drop dinner", "instructions": null, "saves": true,
+            "tool": "people_delete_interaction", "tool_arguments": { "id": dinner } }),
+    )?;
+    self::run(&ws, &step)?;
+    if count()? != 4 {
+        return Err("a workflow's own step deleted the dinner without asking".into());
+    }
+    Ok(())
+}
+
+/// A talk that waits for the member is not proposed again by another
+/// workflow, and one the same workflow proposes again replaces it. It can't
+/// be accepted once the member logged the talk by hand.
+fn waits_once(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let maya = person(&ws, "Maya Chen")?;
+    let first = talks_workflow(&ws, false)?;
+    let run = device_run(&ws, &first)?;
+    call(&ws, &run, LOG, talk(&maya, "meal", "Lunch"))?;
+    ws.post(
+        &format!("/ai/runs/{run}/finish"),
+        json!({ "reply": "Done" }),
+    )?
+    .status(200)?;
+
+    let other = device_run(&ws, &talks_workflow(&ws, false)?)?;
+    let told = call(&ws, &other, LOG, talk(&maya, "meal", "Had lunch"))?;
+    let waiting = proposed(&ws)?;
+    if !told.contains("already waits") || waiting.len() != 1 || waiting[0].2["summary"] != "Lunch" {
+        return Err(format!(
+            "another run was told {told:?}, waiting: {waiting:?}"
+        ));
+    }
+
+    let again = device_run(&ws, &first)?;
+    call(
+        &ws,
+        &again,
+        LOG,
+        talk(&maya, "meal", "Lunch, pottery class"),
+    )?;
+    let waiting = proposed(&ws)?;
+    if waiting.len() != 1
+        || waiting[0].1 != "People: log interaction “Maya Chen, 18 Dec: Lunch, pottery class”"
+    {
+        return Err(format!("after the second run, waiting: {waiting:?}"));
+    }
+
+    ws.create(
+        INTERACTIONS,
+        json!({ "data": talk(&maya, "meal", "Lunch by the river") }),
+    )?;
+    ws.post(&format!("/ai/actions/{}/apply", waiting[0].0), json!({}))?
+        .refused(409, "People already has this one: “Lunch by the river”.")?;
+    Ok(())
+}
+
+/// Of two waiting proposals of one talk accepted together, the first is
+/// logged and the second is refused and still waits.
+fn accepted_once(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let maya = person(&ws, "Maya Chen")?;
+    let run = device_run(&ws, &talks_workflow(&ws, false)?)?;
+    call(&ws, &run, LOG, talk(&maya, "meal", "Lunch"))?;
+    // Two runs that propose at the same moment don't see each other.
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) \
+             SELECT ai_run_id, user_id, account_id, tool, arguments, summary, \
+             created_at + interval '1 second', updated_at FROM ai_actions WHERE ai_run_id = $1",
+        )
+        .bind(uuid(&run)?),
+    )?;
+    let ids: Vec<String> = proposed(&ws)?.into_iter().map(|(id, _, _)| id).collect();
+    let answer = ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": ids, "decision": "accept", "together": true }),
+    )?;
+    answer.ok()?;
+    let mut statuses: Vec<i64> = answer.body["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["status"].as_i64())
+        .collect();
+    statuses.sort_unstable();
+    if statuses != [200, 409] || logged(env, &ws)? != 1 || proposed(&ws)?.len() != 1 {
+        return Err(format!("accepting both answered {}", answer.body));
     }
     Ok(())
 }

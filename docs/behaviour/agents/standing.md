@@ -34,7 +34,7 @@ An agent the member has on Ask, and whose changes the member keeps accepting, is
 
 **When.** The member accepted every change in 5 change sets of the agent, each from a different run, in the last 14 days. A set counts once its 24 hours of Undo have passed with every change still applied, so the offer comes a day after the fifth accept at the earliest. No change of the agent may have been dismissed or undone in those 14 days. Sets from asks in place, from replays, and changes the agent saved itself don't count. With AI off the offer still comes: it reaches no model.
 
-**Never offered.** An agent whose tools may reach other people or delete a record stays on Ask; the member can still move it in Settings, Agents. The tools are judged as the workspace declares them: another service's tools, fetching web pages and publishing a note send something out, and a tool named `*_delete` deletes. An agent is never offered when:
+**Never offered.** An agent whose tools may reach other people or delete a record stays on Ask; the member can still move it in Settings, Agents. The tools are judged as the workspace declares them: another service's tools, fetching web pages and publishing a note send something out, and a tool named `*_delete` or an extension's tool with the action `delete` deletes. An agent is never offered when:
 
 - one of its workflows has a remote server or fetches web pages;
 - a tool step of its workflows is such a tool, or is another service's;

@@ -33,6 +33,7 @@ use super::providers::{
 };
 use super::runs::RunStatus;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
+use super::workspace::people_pages::WaitingTwin;
 use super::{actions, ask, executor, extension_tools, fixed_step, servers, workspace};
 use crate::auth::Account;
 use crate::params;
@@ -347,8 +348,7 @@ fn drafts(context: &Map<String, Value>) -> bool {
 /// Changes a capture run saves at once. The rest can't be undone, or lose
 /// something, so they wait for the user.
 fn saves_at_once(tool: &toolbox::Tool) -> bool {
-    let name = tool.action_tool();
-    tool.server.is_none() && !name.ends_with("_delete") && !WAITS.contains(&name.as_str())
+    tool.server.is_none() && !tool.deletes() && !WAITS.contains(&tool.name.as_str())
 }
 
 /// SQL for whether the notes of the workspace `account` (a column) are
@@ -2690,6 +2690,43 @@ async fn handle(
             false,
         ));
     }
+    // The same talk again: People has it, or it waits for the member.
+    const SEPARATE: &str = "If this was a separate one, both need a `time`, and the times differ.";
+    let action_tool = tool.action_tool();
+    let data = Value::Object(args.clone());
+    if let Some((id, logged)) =
+        workspace::people_pages::logged_twin(conn, run.account_id, &action_tool, &data).await?
+    {
+        return Ok(result(
+            &call.id,
+            format!(
+                "Interaction {id}, {logged}, logs this already. Nothing changed. To correct it, \
+                 update that one instead. {SEPARATE}"
+            ),
+            false,
+        ));
+    }
+    let twins = match workspace::people_pages::waiting_twin(
+        conn,
+        (run.account_id, run.user_id),
+        (run.id, run.conversation_id, run.workflow_id),
+        &action_tool,
+        &data,
+    )
+    .await?
+    {
+        WaitingTwin::Replace(ids) => ids,
+        WaitingTwin::Keep(summary) => {
+            return Ok(result(
+                &call.id,
+                format!(
+                    "The change {summary} already waits for the user to accept it. Nothing \
+                     changed; don't make it again. {SEPARATE}"
+                ),
+                false,
+            ));
+        }
+    };
     if on_device
         && !merges_when_applied(tool)
         && let (Some(record), Some(read)) = (
@@ -2731,11 +2768,13 @@ async fn handle(
     // still waiting from earlier in the conversation, or from an earlier run
     // of the same workflow, is replaced by this one; a new one of the same
     // title is replaced in this run too, so the set never lists one record
-    // twice.
-    let same = match tool.action_tool().as_str() {
+    // twice. So are the earlier proposals of the same talk (`twins`).
+    let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
+    let same = match action_tool.as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
         "projects_create" => Some(("name", args.get("name"))),
-        name if name.ends_with("_update") => Some(("id", args.get("id"))),
+        name if updates || name.ends_with("_update") => Some(("id", args.get("id"))),
+        _ if !twins.is_empty() => Some(("id", Some(&Value::Null))),
         _ => None,
     };
     let mut replaced: Vec<String> = Vec::new();
@@ -2751,14 +2790,14 @@ async fn handle(
         let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
             "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
              WHERE status = 'proposed' AND user_id = $1 AND tool = $2 \
-             AND (arguments -> $3 = $4 \
+             AND (id = ANY($10) OR arguments -> $3 = $4 \
                OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}')))) \
              AND ai_run_id IN (SELECT id FROM ai_runs WHERE conversation_id = $6 OR workflow_id = $9) \
              AND (ai_run_id <> $7 OR $8) \
              RETURNING id, summary"
         ))
         .bind(run.user_id)
-        .bind(tool.action_tool())
+        .bind(&action_tool)
         .bind(key)
         .bind(value)
         .bind(now)
@@ -2766,6 +2805,7 @@ async fn handle(
         .bind(run.id)
         .bind(key != "id")
         .bind(run.workflow_id)
+        .bind(&twins)
         .fetch_all(&mut *conn)
         .await?;
         let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();

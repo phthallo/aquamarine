@@ -45,7 +45,7 @@ The day a note was edited is never used. An older note without a day proposes no
 
 The interaction links the note (`aquamarine/note-<id>`) and has the topic as its summary.
 
-It proposes at most one interaction for a person each day, and at most 10 a run. It proposes nothing when People already has an interaction with that person on that day. Each proposal is recorded in `people_mention_lines` by person and day. A proposal dated by a meeting or by the day the note was created is also recorded by note and person. A dismissed proposal therefore never comes back for that day, whether from a later run, an edit to the note, or another note on the same day. A line for another day in the same note is still proposed.
+It proposes at most one interaction for a person each day, and at most 10 a run. It proposes nothing when People already has an interaction with that person on that day, or when one waits for the member. A wrong entry on another day doesn't stop it from proposing the right one. How the assistant avoids repeats, and corrects an entry, is in [proposed actions](../ai/proposed-actions.md). Each proposal is recorded in `people_mention_lines` by person and day. A proposal dated by a meeting or by the day the note was created is also recorded by note and person. A dismissed proposal therefore never comes back for that day, whether from a later run, an edit to the note, or another note on the same day. A line for another day in the same note is still proposed.
 
 ## Needs you
 

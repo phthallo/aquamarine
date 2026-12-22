@@ -32,7 +32,7 @@ const WAITS: &[&str] = &[
 /// workflow saves at once. Another service's tool never does: the server
 /// cannot tell what it changes, and the member chose it by name.
 fn waits(tool: &Tool) -> bool {
-    tool.server.is_none() && (tool.name.ends_with("_delete") || WAITS.contains(&tool.name.as_str()))
+    tool.server.is_none() && (tool.deletes() || WAITS.contains(&tool.name.as_str()))
 }
 
 /// What the form calls a tool of the workspace.
