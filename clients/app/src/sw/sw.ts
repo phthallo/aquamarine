@@ -3,6 +3,7 @@
 // from what the app keeps in the browser. The desktop and Android apps ship
 // their files and never register it.
 import { CACHE_PREFIX, asset, dropOtherCaches, kindOf, page, type Deps } from "./strategy";
+import { openClicked, shownFor, type Windows } from "./notify";
 
 declare const __APP_COMMIT__: string;
 declare const __APP_BUILT_AT__: string;
@@ -12,11 +13,16 @@ declare const __PRECACHE__: string[];
 interface ExtendableEvent { waitUntil(p: Promise<unknown>): void }
 interface FetchEvent extends ExtendableEvent { request: Request; respondWith(r: Promise<Response>): void }
 interface MessageEvent { data: unknown }
+interface PushEvent extends ExtendableEvent { data: { json(): unknown } | null }
+interface NotificationEvent extends ExtendableEvent { notification: Notification }
 interface Worker {
   location: Location;
   caches: CacheStorage;
-  clients: { claim(): Promise<void> };
+  clients: Windows & { claim(): Promise<void> };
+  registration: ServiceWorkerRegistration;
   skipWaiting(): Promise<void>;
+  addEventListener(type: "push", fn: (e: PushEvent) => void): void;
+  addEventListener(type: "notificationclick", fn: (e: NotificationEvent) => void): void;
   addEventListener(type: "install" | "activate", fn: (e: ExtendableEvent) => void): void;
   addEventListener(type: "fetch", fn: (e: FetchEvent) => void): void;
   addEventListener(type: "message", fn: (e: MessageEvent) => void): void;
@@ -38,6 +44,16 @@ sw.addEventListener("activate", (e) => {
 
 sw.addEventListener("message", (e) => {
   if ((e.data as { type?: string } | null)?.type === "skip-waiting") void sw.skipWaiting();
+});
+
+sw.addEventListener("push", (e) => {
+  const { title, options } = shownFor(e.data);
+  e.waitUntil(sw.registration.showNotification(title, options));
+});
+
+sw.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(openClicked((e.notification.data as { path?: unknown } | null)?.path, sw.clients, sw.location.origin));
 });
 
 sw.addEventListener("fetch", (e) => {

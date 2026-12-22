@@ -9,6 +9,7 @@ import { clientKind, inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
 import { watchReminders } from "./reminder_alerts";
+import { watchPush } from "./push_state";
 import { notice } from "./notify";
 import { startEink } from "./eink_auto";
 import { saveOnClose } from "./save_on_close";
@@ -163,6 +164,7 @@ async function bootApp(store: Store) {
   render(() => <App store={store} />, document.getElementById("app")!);
   if (!inTauri()) showFlash();
   afterFirstLists(store, () => {
+    watchPush(store);
     void startExtensions(store);
     whenIdle(() => { void preloadEditor(store); preloadPanels(store); });
   });

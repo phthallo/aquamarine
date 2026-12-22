@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { adoptPathRoute, flashToasts, followAccountPath, pathAccount, showFlash } from "../src/web_boot";
+import { adoptPathRoute, flashToasts, followAccountPath, pathAccount, showFlash, takeNotificationPath } from "../src/web_boot";
 import { Store } from "../src/store";
 import { memoryStorage } from "./fake_server.js";
 
@@ -36,6 +36,13 @@ describe("web boot", () => {
     expect(location.pathname + location.search + location.hash).toBe("/a3/app?x=1#/today");
   });
 
+  it("takes a clicked notification's path out of the address once", () => {
+    history.replaceState(null, "", "/a1/app?x=1&notification=%2Fa1%2Fsettings%2Fai%3Fworkflow%3Dw1#/today");
+    expect(takeNotificationPath()).toBe("/a1/settings/ai?workflow=w1");
+    expect(location.pathname + location.search + location.hash).toBe("/a1/app?x=1#/today");
+    expect(takeNotificationPath()).toBeNull();
+  });
+
   it("reads notice and alert flash as toasts and drops anything else", () => {
     expect(flashToasts([
       { kind: "notice", message: "Slack connected." },
@@ -61,18 +68,19 @@ describe("web boot", () => {
         server: "https://s", token: "old", account: "a1", session_mark: "m",
         "snapshot:https://s|a1": "{}", "cursor:https://s|a1": "5", "refreshed_at:https://s|a1": "1", "link_index:https://s|a1": "{}",
         "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}", "outbox:https://s|a1|?|tab-y-1": "{}",
-        held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" })
+        held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }),
+        alerts_off: "true", push_account: "a1"
       };
       for (const [k, v] of Object.entries(before)) localStorage.setItem(k, v);
       new Function(script.replace("__BOOT__", JSON.stringify({ server: "https://s", token: "new", account: "a2", person })))();
       return Object.fromEntries(Object.keys(localStorage).sort().map((k) => [k, localStorage.getItem(k)]));
     };
     const kept = {
-      server: "https://s", token: "new", account: "a2", cursor: "0", needs_profile: "false",
+      server: "https://s", token: "new", account: "a2", cursor: "0", needs_profile: "false", alerts_off: "true",
       "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}"
     };
 
-    it("keeps the unsent writes, whose they are, and the held-writes notice for the same person", () => {
+    it("keeps the unsent writes, whose they are, that notifications are off here, and the held-writes notice for the same person", () => {
       expect(signIn("u1")).toEqual({ ...kept, "outbox:https://s|a1|?|tab-y-1": "{}", held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }) });
     });
 

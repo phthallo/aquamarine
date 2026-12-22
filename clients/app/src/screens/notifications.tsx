@@ -16,6 +16,7 @@ import { restoreTier, setTier } from "../agents";
 import { fetchActivity } from "../activity";
 import { dayLabel, fmtRelative, parseTime } from "../format";
 import { dayOf } from "../zone";
+import { confirmLeave } from "./confirm";
 import { ReceiptLine } from "./receipts";
 
 // Kinds whose notifications of one workflow fold into one row.
@@ -41,6 +42,26 @@ export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | unde
   const open = target(path);
   open?.(nav);
   return !!open;
+}
+
+// Opens the path of a system notification that was clicked. It can come from
+// the page's address, which anyone can write, so it opens only a workspace
+// the person is in. A task may not have reached this device yet.
+export async function followClicked(store: Store, nav: Pick<Nav, "go" | "task">, path: string) {
+  const account = /^\/([^/]+)\//.exec(path)?.[1];
+  if (!account || !target(path)) return;
+  if (account !== store.accountId) {
+    if (!store.accounts.some((a) => a.id === account) || !(await confirmLeave(store, "Switch"))) return;
+    await store.switchWorkspace(account);
+  }
+  const task = /^\/[^/]+\/tasks\/([^/]+)$/.exec(path)?.[1];
+  if (task && !store.tasks.has(task)) {
+    await store.idle();
+    if (!store.tasks.has(task)) await store.sync();
+    if (store.accountId !== account) return;
+    if (!store.tasks.has(task) && (store.offline || store.error)) return nav.go("tasks");
+  }
+  follow(nav, path);
 }
 
 // The starter is a client of the member's (`client` holds its id) or a

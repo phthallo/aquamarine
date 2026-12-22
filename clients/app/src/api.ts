@@ -289,6 +289,11 @@ export class Api {
     return (await this.post<SignInResult | null>(`/session/${provider}/web/token`, { code })) || { status: "pending" };
   }
   signOut() { return this.delete("/session"); }
+  // The server's web push key, null while it has push off.
+  async pushKey() { return (await this.get<{ public_key: string | null }>("/push/key")).public_key; }
+  // One subscription per session, for this workspace; it replaces the last.
+  savePushSubscription(subscription: PushSubscriptionJSON) { return this.put("/push/subscription", subscription); }
+  deletePushSubscription() { return this.delete("/push/subscription"); }
   createProfile(name: string, timezone: string, workspace = "") { return this.post<SignInResult>("/profile", { name, timezone, workspace }); }
   createWorkspace(name: string, timezone: string) { return this.post<Me["accounts"][number]>("/accounts", { name, timezone }); }
   // The owner or an admin renames a workspace.

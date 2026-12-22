@@ -45,6 +45,7 @@ import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, OPEN_NOTIFICATION, openExternal, reloadApp } from "../platform";
+import { takeNotificationPath } from "../web_boot";
 import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { TagMenu } from "./tag_menu";
@@ -993,10 +994,13 @@ export function Shell(props: { store: Store }) {
   function closePopups() { setNotifOpen(false); setDrawer(false); setMoreOpen(false); setPhoneSearch(false); }
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
-  // A system notification the member clicked (reminder_alerts.ts).
-  const openPath = (e: Event) => void import("./notifications").then((m) => m.follow(popNav, (e as CustomEvent<string>).detail));
-  window.addEventListener(OPEN_NOTIFICATION, openPath);
-  onCleanup(() => window.removeEventListener(OPEN_NOTIFICATION, openPath));
+  // A system notification the member clicked (reminder_alerts.ts, sw/notify.ts).
+  const openPath = (path: string) => void import("./notifications").then((m) => m.followClicked(s, popNav, path));
+  const onNotification = (e: Event) => openPath((e as CustomEvent<string>).detail);
+  window.addEventListener(OPEN_NOTIFICATION, onNotification);
+  onCleanup(() => window.removeEventListener(OPEN_NOTIFICATION, onNotification));
+  const clicked = takeNotificationPath();
+  if (clicked) openPath(clicked);
 
   const checkVersion = () => { if (document.visibilityState === "visible") checkServerVersion(s); };
   checkVersion();

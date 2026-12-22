@@ -7,6 +7,7 @@
 import type { Store } from "./store";
 import type { Notification } from "./types";
 import { systemNotify } from "./platform";
+import { syncStaysQuiet } from "./push_state";
 
 export const TASK_REMINDER = "task_reminder";
 // `workflow_review`: a workflow run's changes wait in Needs you.
@@ -34,6 +35,7 @@ export function watchReminders(store: Store, notify = systemNotify) {
     const due = dueAlerts(store.notifications.values(), new Set(shown));
     if (!due.length) return;
     store.write(shownKey(account), JSON.stringify([...shown, ...due.map((n) => n.id)].slice(-KEPT)));
+    if (syncStaysQuiet(store, account)) return;
     for (const n of due) void notify(n.title, n.body || undefined, n.path).catch(() => {});
   };
   store.subscribe(check);

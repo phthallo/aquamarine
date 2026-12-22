@@ -5,6 +5,7 @@ import { forgetKeyAnswers, forgetKeys } from "../collection_keys";
 import { forgetLinkIndex } from "../link_index";
 import { inTauri } from "../platform";
 import { forgetOfflinePages } from "../offline_shell";
+import { PUSH_ACCOUNT } from "../push_state";
 import { clearNote, clearUndo } from "../notify";
 import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
 import { StoreSaved } from "./saved";
@@ -514,8 +515,11 @@ export abstract class StoreSession extends StoreSaved {
       const api = this.api;
       const server = this.server;
       await this.leave("signout");
+      // Another tab's newer session keeps its own.
+      const pushed = this.sessionCurrent && this.read(PUSH_ACCOUNT) != null;
       this.dropSession();
       this.changed();
+      if (pushed) await within(import("../push").then((m) => m.unsubscribe(this.store, api)), HOLD_WAIT);
       try {
         await api.signOut();
       } catch {
