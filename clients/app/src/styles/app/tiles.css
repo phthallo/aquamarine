@@ -32,7 +32,7 @@
 .zone-dialog .zone { width: 100%; }
 .form-error { color: var(--danger); font-size: var(--text-sm); margin: 0; }
 .form-error a { color: inherit; text-decoration: underline; }
-.event-editor .zone { min-height: 28px; padding: 0 6px; font-size: var(--text-sm); width: auto; max-width: 14em; }
+.event-editor .zone { min-height: 28px; padding-block: 0; padding-left: 6px; font-size: var(--text-sm); width: auto; max-width: 14em; }
 .erow .field.repeat-every { flex-direction: row; align-items: center; gap: 4px; }
 .erow .field.repeat-every input { width: 48px; padding-right: 2px; }
 .erow .field.repeat-every .muted { font-size: var(--text-sm); }
