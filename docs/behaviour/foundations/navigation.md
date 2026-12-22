@@ -129,7 +129,7 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 
 **Other devices and members.** The layout is the member's own preference: a layout change reaches the member's other devices signed in to the workspace, not other members' ([preferences](../settings/preferences.md)).
 
-**History and undo.** In the web app, Back and Forward move through routes in the current tab. There is no other navigation history.
+**History and undo.** Back and Forward buttons move through the routes opened in this window, in the web app and the desktop app. They sit beside the sidebar button, and first in the top bar of a narrow window without a touch screen. In a browser they follow the same history as the browser's own Back and Forward, and Back is off on the first screen after opening the app, signing in or switching workspace. There is no other navigation history.
 
 **Containers.** Each workspace has its own layout and its own saved active tab.
 

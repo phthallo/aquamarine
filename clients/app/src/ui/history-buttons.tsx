@@ -3,21 +3,9 @@ import { ArrowLeft, ArrowRight } from "lucide-solid"
 import { IconButton, type IconButtonSize } from "./icon-button"
 import { canGoBack, canGoForward, pushRoute, restartHistory, watchHistory } from "../history_nav"
 import { confirm } from "../screens/confirm"
-import css from "../styles/history_buttons.css?inline"
-
-// Added here rather than imported as a file, which would put one more chunk
-// name in the shell's startup code. Added on first render, not at import:
-// android.ts imports this module for closeLayer, and tests import it without
-// a document.
-let styled = false
-function addStyle() {
-  if (styled || typeof document === "undefined") return
-  styled = true
-  document.head.append(Object.assign(document.createElement("style"), { textContent: css }))
-}
 
 // Back and Forward, from these buttons, the desktop keys and mouse buttons,
-// and Android's Back (android.ts). Loaded only where they show. A step first
+// and Android's Back (android.ts). Loaded after the shell starts. A step first
 // closes what is open on top, and asks before it drops an extension form's
 // changes.
 
@@ -66,10 +54,8 @@ let mac = false
 const backKeys = () => (mac ? "⌘[" : "Alt+Left")
 const forwardKeys = () => (mac ? "⌘]" : "Alt+Right")
 
-// For the apps and e-ink mode, where there is no browser toolbar.
 // `backOnly` leaves Forward to its keys, where the bar has no room for it.
 export function HistoryButtons(props: { size: IconButtonSize; backOnly?: boolean }) {
-  addStyle()
   const icon = () => (props.size === "touch" ? 18 : 16)
   return (
     <div class="history-buttons" role="group" aria-label="History">

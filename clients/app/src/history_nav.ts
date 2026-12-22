@@ -21,7 +21,10 @@ function save() {
 }
 
 // Gives the current entry its place. A new entry drops what Forward reached.
+// The browser's own Back can go past `start`; a screen opened from there
+// replaces the entries after it, so Back starts again from that screen.
 function mark(next: number, isNew = true) {
+  if (isNew && pos() < start()) setStart(pos());
   history.replaceState({ ...(history.state ?? {}), aqPos: next }, "");
   setPos(next);
   if (isNew) { setTop(next); save(); }
