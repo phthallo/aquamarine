@@ -6,6 +6,7 @@ import * as today from "./today";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
+  collections: "Collections",
   focus: "Focus", search: "Search", "server-stats": "Server stats", activity: "Activity", workflows: "Workflows and agents"
 };
 
@@ -27,6 +28,7 @@ const LOAD = {
   calendar: () => import("./calendar"),
   pages: () => import("./pages"),
   search: () => import("./search"),
+  collections: () => import("./collections"),
   views: () => import("./views"),
   tag: () => import("./tag"),
   savedView: () => import("../views/generic/screen"),
@@ -41,6 +43,7 @@ const LOAD = {
 
 // The module behind each top-level route, for preloading.
 const ROUTE_MODULES: Record<string, keyof typeof LOAD> = {
+  collections: "collections",
   today: "today", calendar: "calendar", pages: "pages", page: "pages", search: "search", tasks: "views", tag: "tag",
   routines: "routines", focus: "focus", settings: "settings", "server-stats": "serverStats", ext: "extensionView",
   view: "savedView", activity: "activity", workflows: "workflows"
@@ -86,6 +89,7 @@ export function lazyScreen(load: () => Promise<Screen>): Screen {
 
 type Build = (store: Store, nav: Nav) => Screen;
 const SCREENS: Record<string, Build> = {
+  collections: (store, nav) => lazyScreen(async () => (await LOAD.collections()).collectionsScreen(store, nav)),
   today: (store, nav) => lazyScreen(async () => (await LOAD.today()).todayScreen(store, nav)),
   calendar: (store, nav) => lazyScreen(async () => (await LOAD.calendar()).calendarScreen(store, nav)),
   pages: (store, nav) => lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav)),

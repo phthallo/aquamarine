@@ -2,7 +2,7 @@ import { createSignal, onCleanup, Show } from "solid-js";
 import { Button } from "~/ui/button";
 
 // A load that finishes sooner than this never shows "Loading".
-const LOADING_DELAY = 300;
+export const LOADING_DELAY = 300;
 
 // What a screen shows until its data arrives, or with a way to retry when
 // the load failed.

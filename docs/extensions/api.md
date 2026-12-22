@@ -286,9 +286,9 @@ is enabled. Records are scoped to the workspace. The person can encrypt a
 collection end to end. The extension's code does not change, because the app
 seals and opens the records on the device.
 
-A collection may have a `listing` beside its `schema`, which describes it for
-the app's Collections screen. That screen is not in the app yet: for now
-the app only checks and keeps the listing.
+A collection may have a `listing` beside its `schema`, which puts it on the
+app's Collections screen: a tile, its records in Recent and in the screen's
+search, its filters, and an entry under New.
 
 | Key | Required | Meaning |
 | --- | --- | --- |
@@ -297,7 +297,7 @@ the app only checks and keeps the listing.
 | `view` | yes | The id of the registered view the collection opens in. It must open a record at the record's id. Each listing needs its own view |
 | `title` | yes | The text field that names a record |
 | `subtitle` | no | A second field to show with it |
-| `filters` | no | At most 3 fields to filter by, each a boolean or one with an `enum`. A boolean that is not set counts as false |
+| `filters` | no | At most 3 fields to filter by, each a boolean or one with an `enum`. A boolean that is not set counts as false. With a boolean field named `archived` here, the screen leaves archived records out until the person picks another value |
 | `new` | no | The path in `view` of the form for a new record |
 
 The app refuses a manifest whose listing lacks a required key or names a

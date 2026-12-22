@@ -2783,7 +2783,7 @@ const HANDLERS: Record<string, Handler> = {
     const onDevice = async (keys: CollectionKeys) => search(await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name))), narrow);
     const extId = ext.manifest.id;
     const collection = String(name);
-    const keys = await this.collectionKeys(ext, name);
+    let keys = await this.collectionKeys(ext, name);
     // Answered from this device's copy while a write to the collection is
     // queued, so the view shows it, and while the server cannot be reached.
     const waiting = this.recordsWaiting(extId, collection);
@@ -2794,6 +2794,14 @@ const HANDLERS: Record<string, Handler> = {
     };
     if (await this.listsBehindCopy(ext, collection, keys)) return fromCopy();
     try {
+      // The words of a search may go to the server only once it is known that
+      // it can read the collection. Until then this device's copy answers, or
+      // the loading error does.
+      const known = keysFor(this.store);
+      if (!keys && (narrow.query || narrow.filter) && (known.stateUnknown || known.encrypted(extId, collection))) {
+        await known.ready(true);
+        if (known.encrypted(extId, collection)) keys = known;
+      }
       if (keys) {
         const rows = await keys.readAll(ext.api, extId, collection);
         await this.records.took(extId, collection, rows, true, waiting);

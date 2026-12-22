@@ -15,14 +15,15 @@ import { ExtensionHost, ScopeError, manifestChanges } from "../src/extensions/ho
 import { keysFor, CORE } from "../src/collection_keys";
 import { Sealing } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
-import { person, identityKey, identityIndex, grant, encryptPages } from "./account_key_fixture";
+import { person, identityKey, identityIndex, grant, encryptPages, encryptRecords as encryptedNotes } from "./account_key_fixture";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { newFromTemplate } from "../src/screens/templates";
 import { preload } from "./preload";
 import { importAll } from "./import_all";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { ARRIVING_MS, extensionViewScreen, sanitizeView, viewNotice } from "../src/extensions/view";
+import { extensionViewScreen, sanitizeView, viewNotice } from "../src/extensions/view";
+import { ARRIVING_MS } from "../src/extensions/hosts";
 import { viewRoute } from "../src/screens/routes";
 import { clearUndo, undoLast } from "../src/notify";
 import { pageScreen } from "../src/screens/pages";
@@ -2362,32 +2363,6 @@ describe("extension records while the server cannot be reached", () => {
 
 describe("end-to-end encrypted collections", () => {
   const NOTES = { collections: { notes: { schema: { type: "object" } } } };
-
-  // Plays a desktop that set up the account key, approved this browser and
-  // encrypted the probe's notes, which hold `rows`. The person then
-  // confirms the approval here. Another extension's collection in place of
-  // the probe's notes with `extension` and `collection`.
-  async function encryptedNotes(server: ReturnType<typeof fakeServer>, store: Store, rows: Record<string, unknown>[], extension = "probe", collection = "notes") {
-    const keys = keysFor(store);
-    await keys.ready(true, true);
-    const me = await person();
-    const key = await identityKey(me, 1);
-    const collectionKey = cc.randomBytes(32);
-    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
-    server.state.grants.push(await grant("a1", extension, collection, collectionKey, key, me, key.id));
-    server.state.encrypted[extension] = { [collection]: 1 };
-    const ids: string[] = [];
-    for (const data of rows) {
-      const id = crypto.randomUUID();
-      const ciphertext = await cc.encrypt(collectionKey, JSON.stringify(data), cc.recordAad("a1", extension, collection, id, 1));
-      server.state.records.push({ id, extension_id: extension, collection, ciphertext, key_version: 1 });
-      ids.push(id);
-    }
-    await keys.ready(true);
-    expect(keys.status?.state).toBe("confirm");
-    await keys.trustApproval();
-    return ids;
-  }
 
   it("never keeps a render of an encrypted collection's tab", async () => {
     const { server, store } = await community("recipes");
