@@ -40,9 +40,9 @@
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.8.0",
+    "version": "1.9.0",
     "url": "subscriptions/",
-    "sha256": "4a14e34c01f282252dd07a4094a5be6735dc8be0a82a12d9fe46501c27fd512b"
+    "sha256": "6570e31e5782dce56dcd2869b4c4154bd8d656726025c7206ce58979b93ab9c6"
   },
   {
     "id": "highlights",
