@@ -39,6 +39,9 @@ import type { IndexEntry } from "./manifest";
 // the view shows among its entries.
 const PLACING_MS = 2000;
 
+// What the search field of a `ui.list` sends.
+const LIST_SEARCH = /^list:[^:]+:search$/;
+
 // Attributes the frame reads as names, paths or text, never as a URL.
 // DOMPurify drops an allowed attribute whose value looks like a URL with an
 // unknown scheme, which took "list:books:more" and a question with a colon.
@@ -47,7 +50,7 @@ const DATA_ATTR = [
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points", "data-axis",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-history", "data-marks", "data-marks-kind", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
   "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key",
-  "data-suggestions", "data-entry", "data-entry-date", "data-group"
+  "data-suggestions", "data-entry", "data-entry-date", "data-group", "data-results"
 ];
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -426,17 +429,30 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     viewNotice(t, undo ? () => act(undo.action, { value: undo.value }) : null, viewGone);
   }
 
+  // The latest list search sent while another action ran; it runs when that
+  // one ends. Any other action sent then is dropped, so none runs twice.
+  let nextSearch: { name: string; data: Record<string, unknown>; path: string } | null = null;
+  onCleanup(() => { nextSearch = null; });
+
   // True when done. A form's failure answers its message, which the frame
   // shows by the form's Save; any other failure shows above the view.
   async function act(name: string, data: Record<string, unknown>, form = false): Promise<boolean | string> {
     const h = host();
-    if (!h || busy()) return false;
+    if (!h) return false;
+    if (busy()) {
+      if (!LIST_SEARCH.test(name)) return false;
+      nextSearch = { name, data, path: props.path };
+      return true;
+    }
     setBusy(true);
     try {
       const version = props.store.extensionRecordsVersion;
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
       if (next.toast) toast(next.toast);
-      if (next.path !== props.path) goTo(next.path, { replace: true });
+      if (next.path !== props.path) {
+        nextSearch = null;
+        goTo(next.path, { replace: true });
+      }
       // An action that wrote records has started the next render already.
       else if (version === props.store.extensionRecordsVersion) load();
       return true;
@@ -446,6 +462,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       return false;
     } finally {
       setBusy(false);
+      const search = nextSearch;
+      nextSearch = null;
+      if (search && search.path === props.path) void act(search.name, search.data);
     }
   }
 

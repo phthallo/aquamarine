@@ -162,13 +162,15 @@ export function suggestionRows(root, port, own, show) {
     var found = groups.find((g) => g.dataset.group === item.group);
     if (found) return found;
     var like = groups[0];
-    var made = like.cloneNode(false);
-    made.removeAttribute("id");
+    // The whole section, because its heading can be inside a heading row.
+    var made = like.cloneNode(true);
+    for (var node of [made, ...made.querySelectorAll("[id]")]) node.removeAttribute("id");
     made.dataset.group = item.group;
-    var heading = like.querySelector("h1, h2, h3, h4, h5, h6");
-    if (heading) { var title = heading.cloneNode(false); title.removeAttribute("id"); title.textContent = item.heading; made.append(title); }
-    var list = like.querySelector("ul, ol");
-    made.append(list ? list.cloneNode(false) : el("ul"));
+    var heading = made.querySelector("h1, h2, h3, h4, h5, h6");
+    if (heading) heading.textContent = item.heading;
+    var list = made.querySelector("ul, ol");
+    if (list) list.replaceChildren();
+    else made.append(el("ul"));
     var after = groups.find((g) => rank(g.dataset.group) < rank(item.group));
     if (after) after.before(made);
     else groups[groups.length - 1].after(made);
@@ -186,7 +188,8 @@ export function suggestionRows(root, port, own, show) {
       }
       return;
     }
-    var list = groupFor(slot, item)?.querySelector("ul, ol");
+    var group = groupFor(slot, item);
+    var list = group ? group.querySelector("ul, ol") : slot.querySelector("li[data-entry-date]:not([data-suggested])")?.parentElement;
     if (!list) {
       list = slot.querySelector(":scope > ul[data-suggested]");
       if (!list) {
@@ -199,7 +202,7 @@ export function suggestionRows(root, port, own, show) {
       list.append(row.li);
       return;
     }
-    var later = item.group === "upcoming" ? (d) => d > item.date : (d) => d < item.date;
+    var later = group && item.group === "upcoming" ? (d) => d > item.date : (d) => d < item.date;
     var next = [...list.children].find((e) => e.dataset.entryDate != null && later(e.dataset.entryDate));
     if (next) next.before(row.li);
     else list.append(row.li);

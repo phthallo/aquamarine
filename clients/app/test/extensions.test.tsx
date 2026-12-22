@@ -4076,6 +4076,12 @@ describe("extension tabs", () => {
     expect(await titles()).toHaveLength(4);
     await act("list:books:search", { query: "filler 555" }, "");
     expect(await titles()).toEqual(["Filler 555"]);
+    // Latin accents don't count; a mark that makes another letter does.
+    for (const name of ["José", "мой", "が"]) server.state.records.push({ id: `mark-${name}`, extension_id: "probe", collection: "books", data: { name } });
+    for (const [query, found] of [["jose", ["José"]], ["мои", []], ["мой", ["мой"]], ["か", []], ["が", ["が"]]] as [string, string[]][]) {
+      await act("list:books:search", { query }, "");
+      expect([query, await titles()]).toEqual([query, found]);
+    }
     await act("list:books:clear", {}, "");
 
     // Delete asks nothing: the toast's Undo is the way back.
@@ -4472,7 +4478,165 @@ describe("extension tabs", () => {
     await settle();
     expect(frame.el.querySelector(".read")!.textContent).toBe("½ cup flour");
     expect([lines().value, lines().selectionStart, frame.el.ownerDocument.activeElement === lines()]).toEqual(["1/2 cup flour, sifted", 5, true]);
+
+    // A key typed just before a render still reaches the view after it.
+    lines().value = "1/2 cup rye";
+    lines().dispatchEvent(new Event("input", { bubbles: true }));
+    frame.post({ t: "render", html: sanitizeView(form("½ cup flour", "½ cup flour")) });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(acted.slice(1)).toEqual([["save", { recipe_name: "Bread", lines: "1/2 cup rye", op: "preview" }]]);
     frame.destroy();
+  });
+
+  describe("a list's search field in the frame", () => {
+    const LIST = (rows: string) => `<form data-action="list:b:search"><input type="search" name="query" data-refresh="search"></form><input name="plain"><button type="button" data-action="list:b:clear">Clear</button><button type="button" data-action="list:b:more">Show more</button><p class="rows">${rows}</p>`;
+    async function searching() {
+      const frame = inlineFrame("view");
+      document.body.append(frame.el);
+      const acted: string[][] = [];
+      connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action, data) => acted.push([action, String(data.query ?? "")]) });
+      const draw = async (rows: string, path = "") => { frame.post({ t: "render", html: sanitizeView(LIST(rows)), path }); await settle(); };
+      await draw("all");
+      const field = () => frame.el.querySelector<HTMLInputElement>("input[name=query]")!;
+      const type = (text: string) => { field().value = text; field().dispatchEvent(new Event("input", { bubbles: true })); };
+      const compose = (type: string) => field().dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+      field().focus();
+      return { frame, acted, draw, field, type, compose, rows: () => frame.el.querySelector(".rows")!.textContent };
+    }
+    const pause = () => new Promise((r) => setTimeout(r, 350));
+
+    it("waits for an input method to finish a word before it sends the search or redraws the field", async () => {
+      const s = await searching();
+      const field = s.field();
+      s.compose("compositionstart");
+      s.type("にほ");
+      await s.draw("changed");
+      await pause();
+      expect([s.acted, s.field() === field, s.rows()]).toEqual([[], true, "all"]);
+
+      s.type("日本");
+      s.compose("compositionend");
+      await pause();
+      expect([s.acted, s.rows(), s.field().value]).toEqual([[["list:b:search", "日本"]], "changed", "日本"]);
+
+      // Another page is drawn at once: its field is not the one in use.
+      s.compose("compositionstart");
+      await s.draw("other page", "p1");
+      expect(s.rows()).toBe("other page");
+      s.frame.destroy();
+    });
+
+    // Leaving the field ends the word, and browsers differ in whether they say so first.
+    it.each([[true], [false]])("sends a word that leaving the field ended, in place of the render that waited (compositionend: %s)", async (ends) => {
+      const s = await searching();
+      s.compose("compositionstart");
+      s.type("日本");
+      await s.draw("changed");
+      if (ends) s.compose("compositionend");
+      s.field().blur();
+      await pause();
+      expect([s.acted, s.rows(), s.field().value]).toEqual([[["list:b:search", "日本"]], "all", "日本"]);
+
+      // A field that sends nothing gets the render that waited.
+      const plain = s.frame.el.querySelector<HTMLInputElement>("input[name=plain]")!;
+      plain.focus();
+      plain.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      await s.draw("later");
+      expect(s.rows()).toBe("all");
+      plain.blur();
+      await settle();
+      expect([s.acted.length, s.rows()]).toEqual([1, "later"]);
+      s.frame.destroy();
+    });
+
+    it("runs another button's action first, then sends the search it was about to send", async () => {
+      const s = await searching();
+      s.type("ann");
+      // The render keeps the text in a new field.
+      await s.draw("changed");
+      const more = s.frame.el.querySelector<HTMLButtonElement>("[data-action='list:b:more']")!;
+      more.focus();
+      more.click();
+      await s.draw("more");
+      await pause();
+      expect(s.acted).toEqual([["list:b:more", ""], ["list:b:search", "ann"]]);
+      s.frame.destroy();
+    });
+
+    it("drops the search it was about to send when Clear is pressed or the form is sent", async () => {
+      const s = await searching();
+      s.type("dune");
+      s.frame.el.querySelector<HTMLButtonElement>("[data-action='list:b:clear']")!.click();
+      await pause();
+      expect(s.acted).toEqual([["list:b:clear", ""]]);
+
+      s.type("emma");
+      s.field().form!.requestSubmit();
+      await pause();
+      expect(s.acted.slice(1)).toEqual([["list:b:search", "emma"]]);
+      s.frame.destroy();
+    });
+  });
+
+  it("puts focus on the same control of the next row when a row goes, or of the last one left", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: () => {} });
+    const row = (id: string) => `<li data-record="books/${id}"><button type="button" data-action="star" data-value="${id}">Star</button><details class="ext-more"><summary aria-label="More actions"></summary><div class="ext-more-items"><button type="button" data-action="archive" data-value="${id}">Archive</button></div></details></li>`;
+    const draw = async (ids: string[]) => { frame.post({ t: "render", html: sanitizeView(`<ul>${ids.map(row).join("")}</ul>`), path: "" }); await settle(); };
+    const focused = () => { const el = document.activeElement as HTMLElement; return [el.tagName, el.closest<HTMLElement>("[data-record]")?.dataset.record]; };
+    const archive = (id: string) => {
+      const menu = frame.el.querySelector<HTMLDetailsElement>(`[data-record="books/${id}"] details`)!;
+      menu.open = true;
+      const item = menu.querySelector<HTMLElement>(".ext-more-items button")!;
+      item.focus();
+      item.click();
+    };
+    await draw(["a", "b", "c"]);
+    archive("a");
+    await draw(["a", "b", "c"]);
+    expect(focused()).toEqual(["SUMMARY", "books/a"]);
+    archive("a");
+    await draw(["b", "c"]);
+    expect(focused()).toEqual(["SUMMARY", "books/b"]);
+    frame.el.querySelector<HTMLElement>("[data-action=star][data-value=c]")!.focus();
+    await draw(["b"]);
+    expect(focused()).toEqual(["BUTTON", "books/b"]);
+    frame.destroy();
+  });
+
+  it("runs the latest search typed while another action was running, and no other action", async () => {
+    const { host, store } = await running(`
+      const list = aquamarine.ui.list({ id: "b", text: (b) => [b] });
+      let presses = 0;
+      aquamarine.views.register({ id: "books", name: "Books", render: () => {
+        const { items, toolbar } = list.apply(["Dune", "Dubliners", "Emma"]);
+        return aquamarine.ui.html\`\${toolbar}<p class="rows">\${items.join(", ")}</p><p class="presses">\${presses}</p><button data-action="slow">Slow</button><button data-action="press">Press</button>\`;
+      }, action: (name) => { if (name === "press") presses++; } });
+    `);
+    host.makeFrame = inlineFrame;
+    let finish = () => {};
+    const slow = new Promise<void>((done) => { finish = done; });
+    const viewAction = host.viewAction.bind(host);
+    host.viewAction = async (...args) => { if (args[2] === "slow") await slow; return viewAction(...args); };
+    const screen = extensionViewScreen(store, { go: () => {} } as unknown as Nav, viewRoute("probe", "books"));
+    document.body.append(screen.el);
+    const button = (action: string) => screen.el.querySelector<HTMLButtonElement>(`button[data-action=${action}]`)!;
+    await vi.waitFor(() => expect(button("slow")).not.toBeNull());
+    button("slow").click();
+    await settle();
+    button("press").click();
+    for (const typed of ["du", "dune"]) {
+      const field = screen.el.querySelector<HTMLInputElement>("input[name=query]")!;
+      field.value = typed;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    finish();
+    await vi.waitFor(() => expect(screen.el.querySelector(".rows")!.textContent).toBe("Dune"));
+    expect(screen.el.querySelector(".presses")!.textContent).toBe("0");
+    screen.dispose?.();
+    screen.el.remove();
   });
 
   it("fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", async () => {

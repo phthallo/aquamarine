@@ -186,7 +186,12 @@ function watchCharts(root) {
 function enhanceMenus(root) {
   root.querySelectorAll("details.ext-more").forEach((menu) => {
     var close = () => { menu.open = false; };
-    menu.addEventListener("click", (e) => { if (e.target.closest(".ext-more-items button")) close(); });
+    menu.addEventListener("click", (e) => {
+      if (!e.target.closest(".ext-more-items button")) return;
+      // Before it closes: the browser drops focus from a hidden item.
+      if (menu.contains(menu.ownerDocument.activeElement)) menu.querySelector("summary").focus({ preventScroll: true });
+      close();
+    });
     // WebKit does not focus a clicked button: without this the press blurs the
     // menu, the focusout below closes it, and the click lands on nothing.
     menu.querySelector(".ext-more-items")?.addEventListener("mousedown", (e) => e.preventDefault());
@@ -990,13 +995,14 @@ export function runFrame(root, port, keys, own) {
     if (!el || !root.contains(el) || !el.name || !(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|email|url|tel|number|)$/.test(el.type)))) return null;
     var form = el.form?.dataset.action ?? null;
     var same = [...root.querySelectorAll("[name]")].filter((f) => f.name === el.name && (f.form?.dataset.action ?? null) === form);
-    return { tag: el.tagName, name: el.name, form, index: same.indexOf(el), value: el.value, edited: el.value !== el.defaultValue, start: el.selectionStart, end: el.selectionEnd };
+    return { el, tag: el.tagName, name: el.name, form, index: same.indexOf(el), value: el.value, edited: el.value !== el.defaultValue, start: el.selectionStart, end: el.selectionEnd };
   };
   var restore = (was) => {
     if (!was) return;
     var same = [...root.querySelectorAll("[name]")].filter((f) => f.name === was.name && (f.form?.dataset.action ?? null) === was.form);
     var el = same[was.index];
     if (!el || el.tagName !== was.tag) return;
+    if (refreshing === was.el) refreshing = el.matches("[data-refresh]") ? el : null;
     el.focus();
     if (was.edited) {
       // A value set by script may not count as an edit for `change`, which
@@ -1008,6 +1014,45 @@ export function runFrame(root, port, keys, own) {
     }
     try { if (was.start != null) el.setSelectionRange(was.start, was.end); } catch { /* number inputs have no selection */ }
   };
+
+  // A render of the same page puts focus back on the button or menu that had
+  // it. After "Show more" focus goes to the first new row, and after a
+  // list's Clear to its search field, except on touch, where that would open
+  // the keyboard. When the row is gone, the same control of the next row
+  // takes focus, or of the row before when it was the last.
+  var stops = () => [...root.querySelectorAll("button, summary, input:not([type=hidden]), textarea")].filter((el) => !el.closest(".ext-more-items"));
+  // What a control does (`kind`) and the record it does it to (`id`).
+  var controlOf = (el) => {
+    if (el.matches("details.ext-more > summary")) return { kind: `menu:${el.getAttribute("aria-label")}`, id: record(el)?.dataset.record, action: "" };
+    var s = el.matches(".ext-select-button") ? el.closest(".ext-select").querySelector("select") : el;
+    if (!s.dataset.action && !s.dataset.refresh) return null;
+    return { kind: JSON.stringify([s.dataset.action, s.name, s.form?.dataset.action]), id: s.dataset.value, action: s.dataset.action || "" };
+  };
+  var controlInUse = () => {
+    var el = doc.activeElement;
+    if (!el || el === root || !root.contains(el)) return null;
+    // An item of a ⋯ menu stands for the menu, which closes when it is pressed.
+    el = el.closest("details.ext-more")?.querySelector("summary") || el;
+    var was = controlOf(el);
+    var all = stops();
+    return was && { ...was, at: all.indexOf(el), nth: all.filter((b) => controlOf(b)?.kind === was.kind).indexOf(el) };
+  };
+  var restoreControl = (was) => {
+    var all = stops();
+    var same = all.filter((b) => controlOf(b)?.kind === was.kind);
+    var el = /^list:[^:]+:more$/.test(was.action) ? all[was.at] : same.find((b) => controlOf(b).id === was.id);
+    if (!el && was.id) el = all.find((b) => controlOf(b)?.id === was.id) || same[Math.min(was.nth, same.length - 1)];
+    if (!el && /^list:[^:]+:clear$/.test(was.action) && !doc.defaultView.matchMedia?.("(pointer: coarse)").matches) {
+      el = [...root.querySelectorAll(".ext-search input")].find((i) => i.form?.dataset.action === was.action.replace(/clear$/, "search"));
+    }
+    // Nothing inside a closed details can take focus.
+    (el?.closest("details:not([open])")?.querySelector("summary") || el)?.focus({ preventScroll: true });
+  };
+  // Outside the redrawn HTML, so a screen reader hears it change.
+  var status = doc.createElement("div");
+  status.className = "ext-sr";
+  status.setAttribute("role", "status");
+  root.before(status);
 
   // Forms marked data-guard (ui.formPage, ui.inlineForm): Ctrl+Enter saves,
   // and leaving a changed one asks first. Save is always enabled: a press
@@ -1054,6 +1099,48 @@ export function runFrame(root, port, keys, own) {
   // reads from the field. The render keeps the field and its caret.
   var REFRESH_MS = 300;
   var refreshTimer = null;
+  // The field whose form waits to be sent.
+  var refreshing = null;
+  // True while an input method builds a word in a field. The form isn't sent
+  // and `held`, the latest render of the page, waits, since either would
+  // break the word. Android keyboards build every word this way, so there the
+  // view follows the typing as it does without one.
+  var composing = false;
+  var held = null;
+  var android = /Android/.test(doc.defaultView.navigator.userAgent);
+  var cancelRefresh = () => { clearTimeout(refreshTimer); refreshing = null; };
+  var sendRefresh = () => {
+    var input = refreshing;
+    cancelRefresh();
+    if (!root.contains(input) || !input.form?.dataset.action) return;
+    port.post({ t: "act", action: input.form.dataset.action, data: { ...fields(input.form, null), op: input.dataset.refresh } });
+  };
+  var refreshSoon = (input) => {
+    if (!input.matches?.("[data-refresh]") || !input.form?.dataset.action) return;
+    cancelRefresh();
+    if (composing) return;
+    refreshing = input;
+    refreshTimer = setTimeout(sendRefresh, REFRESH_MS);
+  };
+  // Sends a list search that still waits, since the render that answers
+  // another action would replace the field. It goes after that action: the
+  // view keeps a search sent while it is busy, and drops anything else.
+  var sendSearch = () => {
+    if (/^list:[^:]+:search$/.test(refreshing?.form?.dataset.action)) sendRefresh();
+  };
+  var composed = (e) => {
+    if (!composing) return;
+    composing = false;
+    refreshSoon(e.target);
+    // After the browser's own handling of the event, which needs the field.
+    setTimeout(() => {
+      if (!held) return;
+      // The held render has the field's old text, which only a field still in
+      // use gets back. The view draws again to answer what is sent here.
+      if (refreshing && refreshing !== doc.activeElement) { held = null; sendRefresh(); }
+      else draw(held);
+    }, 0);
+  };
   var timers = new Map();
   var queued = [];
   var inFlight = null;
@@ -1117,9 +1204,10 @@ export function runFrame(root, port, keys, own) {
 
   var formFor = (action) => [...root.querySelectorAll("form[data-action]")].find((f) => f.dataset.action === action) || null;
 
-  var render = (html) => {
+  var render = (html, samePage) => {
     observer?.disconnect();
     var was = fieldInUse();
+    var control = samePage && !was && !submitted ? controlInUse() : null;
     suggested.hold();
     root.innerHTML = html;
     restore(was);
@@ -1130,9 +1218,9 @@ export function runFrame(root, port, keys, own) {
     if (submitted) {
       submitted = false;
       var bad = root.querySelector(".ext-field.invalid, .ext-field-error");
-      var control = bad && (bad.matches(".ext-field") ? bad : bad.closest(".ext-field, fieldset") || bad.parentElement)?.querySelector("input:not([type=hidden]), textarea, select, button");
-      control?.focus();
-      if (control) control.scrollIntoView?.({ block: "center" });
+      var wrong = bad && (bad.matches(".ext-field") ? bad : bad.closest(".ext-field, fieldset") || bad.parentElement)?.querySelector("input:not([type=hidden]), textarea, select, button");
+      wrong?.focus();
+      if (wrong) wrong.scrollIntoView?.({ block: "center" });
       // Only the form's own message: it sits by Save, which may be off screen.
       else showBox(root.querySelector("form .ext-error"));
     }
@@ -1140,6 +1228,9 @@ export function runFrame(root, port, keys, own) {
     drawCharts(root);
     enhanceMenus(root);
     enhancePickers(root, suggest);
+    if (control) restoreControl(control);
+    var results = root.querySelector("[data-results]")?.dataset.results || "";
+    if (status.textContent !== results) status.textContent = results;
     enhancePhotoInputs(root);
     enhanceReorder(root, (action, order) => port.post({ t: "act", action, data: { order } }));
     // After the pickers, which move field names onto hidden inputs.
@@ -1190,15 +1281,22 @@ export function runFrame(root, port, keys, own) {
     saving = null;
   }
 
+  function draw(m) {
+    var path = typeof m.path === "string" ? m.path : null;
+    var samePage = path === shownPath;
+    if (samePage && composing && fieldInUse()) { held = m; return; }
+    composing = false;
+    held = null;
+    saving = null;
+    shownPath = path;
+    if (failed && failed.path !== shownPath) failed = null;
+    render(String(m.html), samePage);
+    ink.measure();
+  }
+
   port.onMessage((m) => {
     if (!m || typeof m !== "object") return;
-    if (m.t === "render") {
-      saving = null;
-      shownPath = typeof m.path === "string" ? m.path : null;
-      if (failed && failed.path !== shownPath) failed = null;
-      render(String(m.html));
-      ink.measure();
-    }
+    if (m.t === "render") draw(m);
     else if (m.t === "ink" || m.t === "ink-paths") ink.message(m);
     else if (m.t === "idle") { idle(m.error); autosaveDone(true); }
     else if (m.t === "style") { style(m); measure(); }
@@ -1280,7 +1378,11 @@ export function runFrame(root, port, keys, own) {
     // A submit button inside a form reaches the view through the submit event.
     if (button && !(button.type === "submit" && button.form)) {
       e.preventDefault();
-      port.post({ t: "act", action: button.dataset.action, data: { value: button.dataset.value ?? button.value }, confirm: confirmOf(button) });
+      var action = button.dataset.action;
+      // A list's Clear empties its search, so what was typed must not follow it.
+      if (/^list:[^:]+:clear$/.test(action) && refreshing?.form?.dataset.action === action.replace(/clear$/, "search")) cancelRefresh();
+      port.post({ t: "act", action, data: { value: button.dataset.value ?? button.value }, confirm: confirmOf(button) });
+      sendSearch();
       return;
     }
     // A picker's own buttons, such as a chip's remove, change the form.
@@ -1297,14 +1399,15 @@ export function runFrame(root, port, keys, own) {
       clearTimeout(timers.get(input.name));
       timers.set(input.name, setTimeout(() => autosave(input.name, false), AUTOSAVE_MS));
     }
-    if (input.matches?.("[data-refresh]") && input.form?.dataset.action) {
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => {
-        if (!root.contains(input)) return;
-        port.post({ t: "act", action: input.form.dataset.action, data: { ...fields(input.form, null), op: input.dataset.refresh } });
-      }, REFRESH_MS);
-    }
+    refreshSoon(input);
   });
+  root.addEventListener("compositionstart", (e) => {
+    if (android) return;
+    composing = true;
+    if (e.target.matches?.("[data-refresh]")) cancelRefresh();
+  });
+  root.addEventListener("compositionend", composed);
+  root.addEventListener("focusout", composed);
   root.addEventListener("focusout", (e) => {
     if (e.target.matches?.("[data-autosave]")) autosave(e.target.name, false);
   });
@@ -1315,6 +1418,7 @@ export function runFrame(root, port, keys, own) {
     var data = { value: input.type === "checkbox" ? input.checked : input.value };
     if (input.dataset.value != null) data.item = input.dataset.value;
     port.post({ t: "act", action: input.dataset.action, data });
+    sendSearch();
   });
   root.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1324,6 +1428,7 @@ export function runFrame(root, port, keys, own) {
     // first takes focus; nothing is sent. Pressing an add or remove button
     // (a submitter with a value) sends the form as it is.
     if (!e.submitter?.value && !showProblems(form)) return;
+    cancelRefresh();
     submitted = true;
     failed = null;
     sent = form;

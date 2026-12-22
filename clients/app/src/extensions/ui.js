@@ -48,6 +48,10 @@ const COPY = "copy";
 // How many toasts' Undo can still run; an older one has left the screen.
 const UNDO_KEPT = 20;
 
+// A list shows its sort and filter menus from this many records. Fewer fit on
+// one screen, where search alone is enough.
+const MENUS_FROM = 10;
+
 // records.list answers at most PAGE records, and a collection holds at most
 // MAX_RECORDS (ExtensionRecord::LIST_LIMIT and MAX_PER_COLLECTION).
 const PAGE = 500;
@@ -633,6 +637,10 @@ export function chart({ type = "bar", data, label = "", format }) {
 
 // Lists ------------------------------------------------------------------------
 
+// Text as search compares it: lower case, without Latin accents. Marks of
+// other scripts stay, since they change the letter.
+const folded = (value) => String(value ?? "").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFC").toLowerCase();
+
 // A search box, sort menu and filter menus for a list of records. The state
 // lives in the extension for as long as it runs, like any module variable.
 function createList(def) {
@@ -676,34 +684,45 @@ function createList(def) {
     };
   }
 
-  function apply(items) {
+  // `count` is how many records the collection holds, when `items` is only
+  // some of them.
+  function apply(items, { count } = {}) {
     const all = Array.isArray(items) ? items : [];
-    const needle = state.search.toLowerCase();
+    const needle = folded(state.search);
     let out = all.filter((item) => filters.every((f) => !state.filters[f.id] || f.match(item, state.filters[f.id])));
-    if (needle) out = out.filter((item) => text(item).some((t) => String(t ?? "").toLowerCase().includes(needle)));
+    if (needle) out = out.filter((item) => text(item).some((t) => folded(t).includes(needle)));
     const sort = sorts.find((s) => s.id === state.sort);
     if (sort) out = out.slice().sort(compare(sort));
-    const active = !!needle || Object.keys(state.filters).length > 0;
+    const filtered = Object.keys(state.filters).length > 0;
+    const active = !!needle || filtered;
     const total = out.length;
     const shown = pageSize ? out.slice(0, state.pages * pageSize) : out;
     const left = total - shown.length;
     const more = left > 0 ? html`<button type="button" class="btn ext-more" data-action="${action("more")}">Show ${Math.min(left, pageSize)} more of ${left}</button>` : new Html("");
-    return { items: shown, total, active, toolbar: toolbar(all, active), more };
+    return { items: shown, total, active, toolbar: toolbar(all, count ?? all.length, filtered, total), more };
   }
 
-  function toolbar(all, active) {
+  function toolbar(all, count, filtered, total) {
+    if (!count) return new Html("");
     const placeholder = def.placeholder || "Search";
     const select = (what, label, options, current) =>
       html`<select data-action="${action(what)}" aria-label="${label}">${options.map((o) => html`<option value="${o.value}"${raw(attr("selected", String(o.value) === current))}>${o.label}</option>`)}</select>`;
-    const filterMenus = filters.map((f) => {
+    const menusInUse = filtered || (sorts.length > 0 && state.sort !== sorts[0].id);
+    const menus = count >= MENUS_FROM || menusInUse;
+    const filterMenus = !menus ? "" : filters.map((f) => {
       const options = typeof f.options === "function" ? f.options(all) : f.options || [];
       if (!options.length && !state.filters[f.id]) return "";
       const list = options.map((o) => (typeof o === "string" ? { value: o, label: o } : o));
       return select(`filter-${f.id}`, f.label || f.id, [{ value: "", label: f.all || `Any ${String(f.label || f.id).toLowerCase()}` }, ...list], state.filters[f.id] || "");
     });
-    const sortMenu = sorts.length > 1 ? select("sort", "Sort by", sorts.map((s) => ({ value: s.id, label: s.label || s.id })), state.sort) : "";
-    const clear = active ? html`<button type="button" class="btn small" data-action="${action("clear")}">Clear</button>` : "";
-    return html`<div class="ext-toolbar"><form class="ext-search" data-action="${action("search")}" role="search"><input type="search" name="query" value="${state.search}" placeholder="${placeholder}" aria-label="${placeholder}"></form>${filterMenus}${sortMenu}${clear}</div>`;
+    const sortMenu = menus && sorts.length > 1 ? select("sort", "Sort by", sorts.map((s) => ({ value: s.id, label: s.label || s.id })), state.sort) : "";
+    // Only for a filter: a button that came and went with the search text
+    // would move the list on a phone. With no matches, the line that says so
+    // has the Clear button.
+    const clear = filtered && total ? html`<button type="button" class="btn small" data-action="${action("clear")}">Clear</button>` : "";
+    // Read out by the frame as the list changes.
+    const results = state.search || filtered ? `${total || "No"} result${total === 1 ? "" : "s"}` : null;
+    return html`<div class="ext-toolbar"${raw(attr("data-results", results))}><form class="ext-search" data-action="${action("search")}" role="search"><input type="search" name="query" data-refresh="search" value="${state.search}" placeholder="${placeholder}" aria-label="${placeholder}"></form>${filterMenus}${sortMenu}${clear}</div>`;
   }
 
   const api = Object.freeze({
@@ -927,7 +946,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       if (!records.length) return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`)}`;
       const switcher = kinds.length > 1 && def.switcher !== false ? tabs(kinds.map((k) => ({ label: CRUD_VIEWS[k], go: pathOf(k) })), pathOf(kind), { label: "Show as" }) : "";
       if (!total) {
-        return html`${head}${switcher}${toolbar}${emptyState("Nothing matches these filters", { label: "Clear filters", action: control.clearAction })}`;
+        return html`${head}${switcher}${toolbar}${emptyState("Nothing matches", { label: "Clear", action: control.clearAction })}`;
       }
       return html`${head}${switcher}${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body(kind, items)}${more}`;
     }
