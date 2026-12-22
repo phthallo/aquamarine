@@ -511,8 +511,11 @@ async function walk(context, url, seeded, doubleClick) {
     await page.locator(".tray .widget-tile", { hasText: "This week" }).click();
   }
   // The button is in the pane's title bar, which opens while the pointer
-  // rests on the pane's top edge.
-  const openBar = () => page.locator(".leaf[data-kind='week'] > .leaf-head").hover({ position: { x: 40, y: 3 } });
+  // rests on the chevron in the middle of the pane's top edge.
+  const openBar = async () => {
+    const head = page.locator(".leaf[data-kind='week'] > .leaf-head");
+    await head.hover({ position: { x: (await head.boundingBox()).width / 2, y: 3 } });
+  };
   await clickControl("Today's \"Open calendar\"", "#/today", openCalendar, "#/calendar", openBar);
 
   // A new tab, then a click back on the tab that was open at #/search.

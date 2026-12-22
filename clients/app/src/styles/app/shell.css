@@ -236,14 +236,14 @@
   .leaf:is(:hover, :focus-within) .leaf-actions, .leaf-actions.open, .leaf-actions:has([aria-expanded="true"]), [data-eink="on"] .leaf-actions { opacity: 1; }
 
   /* .over (workspace.tsx): the bar of a pane with one widget lies over the
-     widget. Closed, it is clipped to the strip along the pane's top edge,
-     which is the widget's own padding, so the pointer reaches everything
-     below; clip-path also limits what elementsFromPoint finds for a drop.
-     Resting on the strip opens the bar. */
+     widget. Closed, it is clipped to the chevron in the middle of the pane's
+     top edge: a full-width strip opened on the way to the buttons in a
+     widget's top row and covered them. clip-path also limits what
+     elementsFromPoint finds for a drop. Resting on the chevron opens it. */
   :root:not([data-eink="on"]) .leaf-head.over {
     --shown: 0; --shield: visible; --wait: 150ms;
     position: absolute; inset: 0 0 auto; z-index: calc(var(--z-sticky) + 1); background: transparent;
-    clip-path: inset(0 0 calc(100% - 8px) 0);
+    clip-path: inset(0 calc(50% - 24px) calc(100% - 8px));
     transition: clip-path 0s calc(var(--wait) + var(--t-state)), background-color var(--t-state) var(--ease-out) var(--wait);
   }
   /* With 1px between panes the divider's hit area reaches 2px into each, so
@@ -260,7 +260,7 @@
   /* Keeps a press on the closed or closing bar off its unseen buttons. The
      title stays free, so a drag can start before the bar has opened. */
   .leaf-head.over > .leaf-actions::before { content: ""; position: absolute; inset: 0; z-index: 1; visibility: var(--shield, hidden); transition: visibility 0s var(--wait, 0s); }
-  /* The chevron that marks the strip while the pointer is on the pane. */
+  /* The chevron, seen while the pointer is on the pane. */
   .leaf-head.over::after { content: ""; position: absolute; top: 0; left: calc(50% - 3px); width: 6px; height: 6px; box-sizing: border-box; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; rotate: 45deg; pointer-events: none; opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
   .leaf:hover > .leaf-head.over::after { opacity: calc(1 - var(--shown, 1)); }
 }
