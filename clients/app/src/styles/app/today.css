@@ -389,4 +389,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .composer-send { width: 44px; height: 44px; padding: 6px; }
   .composer textarea { min-height: 44px; padding-block: 12px; }
 }
+/* E-ink: 48px targets, over eink.ts's 56px icon buttons, and one line of
+   text as tall as they are. */
+:root[data-eink="on"] .composer { --send: 48px; --composer-inset: 4px; }
+:root[data-eink="on"] .composer .composer-tools > .icon-btn { min-width: 48px !important; min-height: 48px !important; }
+:root[data-eink="on"] .composer-send { width: 48px; height: 48px; padding: 6px; }
+:root[data-eink="on"] .composer textarea { min-height: 48px; padding-block: 14px; }
+:root[data-eink="on"] .today-timeline > .today-tray { padding-bottom: calc(12px + var(--kb-inset)); }
 

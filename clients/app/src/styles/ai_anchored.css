@@ -33,6 +33,11 @@ body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) textarea { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
 .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) :is(.ai-with, .ai-knob, .composer-send) { display: none; }
 .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-tools > svg { margin: 0; }
+/* E-ink: a 48px target, level with the page bar, whose Next button stops
+   before it (--ai-pill-room, styles/notes.css). */
+:root[data-eink="on"] body:has(.ai-pill-ask) { --ai-pill-room: 56px; }
+:root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { bottom: calc(var(--foot) + 13px); }
+:root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))), :root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-box { width: 48px; height: 48px; }
 /* Today's write box and a canvas's top bar hold the ask entry, so the
    folded button is not drawn over them. Its field stays focusable for Mod+J
    and their Ask buttons, and opens above any bar under it. */
