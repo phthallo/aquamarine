@@ -119,7 +119,7 @@ export class PreviewStore extends EventTarget {
   tasks = new Map<string, Task>();
   pages = new Map<string, Page>();
   focusSessions = new Map<string, never>();
-  ai = { proposals: [], threads: [] };
+  ai = { proposals: [], replies: [], threads: [] };
   // Needs you reads these; the preview never switches workspace.
   generation = 0;
   stale(_generation: number) { return false; }
