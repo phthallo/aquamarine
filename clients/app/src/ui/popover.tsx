@@ -1,5 +1,5 @@
 import type { Component, ValidComponent } from "solid-js"
-import { splitProps } from "solid-js"
+import { createSignal, onCleanup, splitProps } from "solid-js"
 
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 import * as PopoverPrimitive from "@kobalte/core/popover"
@@ -76,4 +76,51 @@ const PopoverContent = <T extends ValidComponent = "div">(
   )
 }
 
-export { Popover, PopoverTrigger, PopoverContent }
+// A popover that also shows while a mouse rests on its trigger or on it.
+// Spread `root`, `trigger` and `content` onto the three parts. Shown by
+// hovering, it leaves the focus where it is. A click, a tap or the keyboard
+// moves the focus into it, and it stays until closed the same way or with Escape.
+function createHoverPopover() {
+  const [open, setOpen] = createSignal(false)
+  let pinned = false
+  let pressing = false
+  let returnFocus = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(timer))
+  const mouse = (e: PointerEvent, on: boolean) => {
+    if (e.pointerType !== "mouse" || pinned) return
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      returnFocus = false
+      setOpen(on)
+    }, on ? 0 : 150)
+  }
+  const onOpenChange = (next: boolean) => {
+    clearTimeout(timer)
+    const click = pressing
+    pressing = false
+    // A click on a popover opened by hovering keeps it open.
+    if (!next && click && !pinned) {
+      pinned = true
+      return
+    }
+    returnFocus = pinned
+    pinned = next
+    setOpen(next)
+  }
+  const hover = {
+    onPointerEnter: (e: PointerEvent) => mouse(e, true),
+    onPointerLeave: (e: PointerEvent) => mouse(e, false),
+  }
+  return {
+    root: { get open() { return open() }, onOpenChange },
+    trigger: { ...hover, onPointerDown: () => { pressing = true } },
+    content: {
+      ...hover,
+      onOpenAutoFocus: (e: Event) => { if (!pinned) e.preventDefault() },
+      onCloseAutoFocus: (e: Event) => { if (!returnFocus) e.preventDefault() },
+    },
+  }
+}
+
+export { Popover, PopoverTrigger, PopoverContent, createHoverPopover }

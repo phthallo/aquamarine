@@ -1,11 +1,11 @@
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { createResource, For, Show } from "solid-js";
 import { Info } from "lucide-solid";
 import type { Store } from "../../store";
 import { keysFor, type CollectionKeys } from "../../collection_keys";
 import type { WorkflowKey, WorkflowKeyEntry, WorkflowKeyHolder } from "../../types";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { attempt } from "../../notify";
 import { fmtDayMonth } from "../../format";
@@ -85,39 +85,14 @@ export const FALLBACK_NOTICE = `While your devices are off, the server can run y
 // What the info button next to the switch says. `hosts`: where runs send
 // what they read, from the workflows' copies and the workspace's AI model.
 export function FallbackInfo(props: { hosts: string[] }) {
-  const [open, setOpen] = createSignal(false);
-  // Opened by a click, a tap or the keyboard: it stays until closed the same way or with Escape.
-  let pinned = false;
-  let pressing = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(timer));
-  const hover = (on: boolean) => {
-    if (pinned) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => setOpen(on), on ? 0 : 150);
-  };
-  const mouse = (e: PointerEvent, on: boolean) => { if (e.pointerType === "mouse") hover(on); };
-  function change(next: boolean) {
-    clearTimeout(timer);
-    const click = pressing;
-    pressing = false;
-    // A click on a popover opened by hovering keeps it open.
-    if (!next && click && !pinned) {
-      pinned = true;
-      return;
-    }
-    pinned = next;
-    setOpen(next);
-  }
+  const info = createHoverPopover();
   const host = () => (props.hosts.length ? ` at ${listed(props.hosts)}` : "");
   return (
-    <Popover open={open()} onOpenChange={change} placement="bottom-start">
-      <PopoverTrigger as={IconButton} size="sm" label="About running workflows while your devices are off" title=""
-        onPointerDown={() => (pressing = true)} onPointerEnter={(e: PointerEvent) => mouse(e, true)} onPointerLeave={(e: PointerEvent) => mouse(e, false)}>
+    <Popover {...info.root} placement="bottom-start">
+      <PopoverTrigger as={IconButton} size="sm" label="About running workflows while your devices are off" title="" {...info.trigger}>
         <Info size={14} aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverContent class="fallback-info w-96" onOpenAutoFocus={(e: Event) => { if (!pinned) e.preventDefault(); }}
-        onPointerEnter={(e: PointerEvent) => mouse(e, true)} onPointerLeave={(e: PointerEvent) => mouse(e, false)}>
+      <PopoverContent class="fallback-info w-96" {...info.content}>
         <p>When none of your devices or runners is online, workflows run on the server instead. While this is on, the server stores:</p>
         <ul class="list-disc pl-5">
           <li>A copy of this collection's key, which anyone who controls the server can use to read every record here, other members' too. Backups made in that time keep it.</li>
