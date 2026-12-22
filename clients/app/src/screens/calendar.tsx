@@ -43,7 +43,7 @@ import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { COARSE, atMost, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
-import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Timed } from "../calendar";
+import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
@@ -571,7 +571,13 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
         <PopoverTrigger as="button" type="button" class="block-more" style={{ top: p.top, width: maxLanes() ? `${MORE_STRIP - 4}px` : "calc(100% - 4px)" }} aria-label={`${p.more.hidden.length} more at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>+{p.more.hidden.length}</PopoverTrigger>
         <PopoverContent class="allday-list" arrowKeys aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>
           <h3>{fmtDate(localDay(p.date))}</h3>
-          <For each={p.more.hidden}>{(block) => (
+          <For each={p.more.hidden}>{(block) => block.item.kind === "event" && block.item.action ? (
+            <div class="block proposed ai-pending" {...marks(block.item.action)}>
+              <span class="n">{titleOf(block.item)}</span>
+              <span class="t">{timeOf(block.start)}</span>
+              <Decide store={props.store} action={block.item.action} icons />
+            </div>
+          ) : (
             <button type="button" class={`block ${block.item.kind === "task" ? "task" : "event"}`} onClick={() => { setOpened(false); open(block.item); }}>
               <span class="n">{titleOf(block.item)}</span>
               <span class="t">{timeOf(block.start)}</span>
@@ -579,6 +585,29 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           )}</For>
         </PopoverContent>
       </Popover>
+    );
+  };
+  // A proposed event: Add and Dismiss show on it under the pointer or the
+  // focus, and a press on it opens them at full size with the whole title.
+  // The open one is kept by id: a sync draws every block again.
+  const [deciding, setDeciding] = createSignal<string | null>(null);
+  const ProposedEvent = (p: { block: Placed<Item>; event: CalendarEvent; action: AiAction }) => {
+    const title = () => p.event.title || "Untitled";
+    return (
+      <div class={`block proposed ai-pending${short(p.block) ? " short" : ""}`} style={blockBox(p.block)} title={`Proposed: ${title()}, ${timeOf(p.block.start)}`} {...marks(p.action)}>
+        <Popover open={deciding() === p.action.id} onOpenChange={(on) => setDeciding(on ? p.action.id : null)} placement="bottom-start">
+          <PopoverTrigger as="button" type="button" class="open" aria-label={`Proposed: ${title()}, ${timeOf(p.block.start)}`}>
+            <span class="n">{title()}</span>
+            <span class="t">{timeOf(p.block.start)}</span>
+          </PopoverTrigger>
+          <PopoverContent class="proposed-event" arrowKeys aria-label={title()}>
+            <p class="n">{title()}</p>
+            <p class="t">{timeOf(p.block.start)} – {timeOf(p.block.end)}</p>
+            <Decide store={props.store} action={p.action} />
+          </PopoverContent>
+        </Popover>
+        <Decide store={props.store} action={p.action} icons />
+      </div>
     );
   };
   // Pressing on a column's empty space and dragging selects the quarter hours
@@ -901,8 +930,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       )}</Show>
       <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={error()}><LoadState error={error()} retry={reload} /></Show>
-        <Show when={proposed().length > 1 || store().ai.bulks.get("calendar")}>
-          <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} />
+        <Show when={proposed().length > (eink() ? 0 : 1) || store().ai.bulks.get("calendar")}>
+          <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} list />
         </Show>
         <div class="week-wrap">
           <div
@@ -1004,11 +1033,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
                 <For each={blocksOf(date)}>{(block) => block.item.kind === "event" && block.item.action ? (
-                  <div class={`block proposed ai-pending${short(block) ? " short" : ""}`} style={blockBox(block)} title={`Proposed: ${block.item.event.title}, ${timeOf(block.start)}`} {...marks(block.item.action)}>
-                    <span class="n">{block.item.event.title}</span>
-                    <span class="t">{timeOf(block.start)}</span>
-                    <Decide store={props.store} action={block.item.action} icons />
-                  </div>
+                  <ProposedEvent block={block} event={block.item.event} action={block.item.action} />
                 ) : block.item.kind === "proposed" ? (() => {
                   const p = block.item.placement;
                   const off = () => dropped().has(p.id);
