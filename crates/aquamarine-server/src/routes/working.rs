@@ -1,6 +1,7 @@
 //! `GET /working`: the member's AI work in progress, newest first: their
 //! assistant runs and workflow runs still going, and sessions waiting a
-//! minute for their next run. `POST /working/:id/stop` stops one.
+//! minute for their next run, with the last few runs that ended.
+//! `POST /working/:id/stop` stops one.
 //!
 //! A row names its record only by kind and id, and its steps by the
 //! summaries of the changes the run has made, which hold no sealed text.
@@ -11,13 +12,14 @@ use axum::{Json, Router};
 use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{agent, browser};
+use super::needs;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, time};
@@ -43,6 +45,9 @@ const STEPS: i64 = 20;
 /// A run not written to for this long has stopped, as `/ai/runs` counts it.
 const STALE_MINUTES: i64 = 15;
 const TITLE_CHARS: usize = 120;
+/// The ended runs listed, none that ended longer ago than this.
+const FINISHED: i64 = 10;
+const FINISHED_DAYS: i64 = 7;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -57,7 +62,15 @@ fn cursor(text: &str) -> Option<(NaiveDateTime, Uuid)> {
     Some((at, Uuid::parse_str(id).ok()?))
 }
 
-/// The first line of an assistant run's prompt, cut to a row's width.
+fn writer_of(agent: Option<&str>, workflow: Option<&str>) -> Value {
+    match (agent, workflow) {
+        (Some(name), _) => json!({ "kind": "agent", "name": name }),
+        (None, Some(name)) => json!({ "kind": "workflow", "name": name }),
+        (None, None) => json!({ "kind": "ai", "name": null }),
+    }
+}
+
+/// The first line of a run's prompt, reply or error, cut to a row's width.
 fn title_of(prompt: &str) -> String {
     let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let line = line.trim();
@@ -69,9 +82,16 @@ fn title_of(prompt: &str) -> String {
     }
 }
 
-/// The record a run works on: the task or note it was asked about, or the
-/// first task or note whose change started a workflow run.
+/// The record a run works on: the note the member asked in, the task another
+/// agent handed on, the task or note it was asked about, or the first task
+/// or note whose change started a workflow run.
 fn target_of(context: &Value, prompt: &str, workflow: bool) -> Value {
+    if let Some(asked) = InPlace::of(context) {
+        return json!({ "kind": "note", "id": asked.page_id.to_string() });
+    }
+    if let Some(handoff) = HandOff::of(context) {
+        return json!({ "kind": "task", "id": handoff.task.to_string() });
+    }
     if !workflow {
         let first = |key: &str| {
             context[key]
@@ -205,11 +225,7 @@ async fn index(
         let agent: Option<String> = row.try_get("agent")?;
         let prompt: String = row.try_get("prompt")?;
         let context: Value = row.try_get("context")?;
-        let writer = match (&agent, &workflow) {
-            (Some(name), _) => json!({ "kind": "agent", "name": name }),
-            (None, Some(name)) => json!({ "kind": "workflow", "name": name }),
-            (None, None) => json!({ "kind": "ai", "name": null }),
-        };
+        let writer = writer_of(agent.as_deref(), workflow.as_deref());
         let title = match &workflow {
             Some(name) => name.clone(),
             None => title_of(&prompt),
@@ -223,18 +239,13 @@ async fn index(
             "target": target_of(&context, &prompt, workflow.is_some()),
             "ran_on": context.get("ran_on").cloned().unwrap_or(Value::Null),
         });
-        // A run another agent's handoff started works on the handed task
-        // and names who handed it on, with the shared plan note.
+        // A run another agent's handoff started names who handed the task
+        // on, with the shared plan note.
         if let Some(handoff) = HandOff::of(&context) {
-            item["target"] = json!({ "kind": "task", "id": handoff.task.to_string() });
             item["handed_by"] = json!({
                 "name": handoff.from,
                 "plan_id": handoff.plan_id.map(|p| p.to_string()),
             });
-        }
-        // An ask in place works on the note the member asked in.
-        if let Some(asked) = InPlace::of(&context) {
-            item["target"] = json!({ "kind": "note", "id": asked.page_id.to_string() });
         }
         if kind == "session" || kind == "waiting" {
             item["run_number"] = json!(row.try_get::<i64, _>("number")?);
@@ -261,9 +272,72 @@ async fn index(
     let next = more
         .then(|| last.map(|(at, id)| format!("{}_{id}", at.and_utc().timestamp_micros())))
         .flatten();
-    Ok(Json(
-        json!({ "count": count, "items": items, "next": next }),
+    let mut body = json!({ "count": count, "items": items, "next": next });
+    if after.is_none() {
+        body["finished"] = finished(&mut conn, &ctx).await?;
+    }
+    Ok(Json(body))
+}
+
+/// The member's last runs that ended, the latest first: one per
+/// conversation or session. Left out are tries, booking requests, failed
+/// runs that a second run took over, and rows that only record changes
+/// (those of the Reviewer, tuning and task splits), which are made `done`
+/// and never ran.
+async fn finished(
+    conn: &mut PgConnection,
+    ctx: &Ctx<WorkingController>,
+) -> Result<Value, ApiError> {
+    let waiting = needs::waiting_sql();
+    let rows = sqlx::query(&format!(
+        "SELECT f.*, w.name AS workflow, ag.name AS agent, \
+           (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = f.id \
+             AND a.status = 'applied') AS made, \
+           (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = f.id \
+             AND {waiting}) AS waiting \
+         FROM (SELECT DISTINCT ON (coalesce(r.session_id, r.conversation_id)) \
+             r.id, r.workflow_id, r.prompt, r.context, r.status, r.reply, r.error, r.updated_at AS at \
+           FROM ai_runs r WHERE r.account_id = $1 AND r.user_id = $2 \
+             AND r.status <> 'running' AND r.updated_at > $3 \
+             AND NOT r.context ?| array['replay', 'retried', $4] \
+             AND NOT (r.status = 'done' AND r.updated_at = r.created_at) \
+           ORDER BY coalesce(r.session_id, r.conversation_id), r.updated_at DESC, r.id DESC) f \
+         LEFT JOIN workflows w ON w.id = f.workflow_id \
+         LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
+         ORDER BY f.at DESC, f.id DESC LIMIT {FINISHED}"
     ))
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(time::now() - TimeDelta::days(FINISHED_DAYS))
+    .bind(crate::public_form::booking::RUN_KEY)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut list = Vec::new();
+    for row in &rows {
+        let workflow: Option<String> = row.try_get("workflow")?;
+        let agent: Option<String> = row.try_get("agent")?;
+        let status: String = row.try_get("status")?;
+        let prompt: String = row.try_get("prompt")?;
+        // The error of a failed run, or the reply's first line.
+        let text: Option<String> =
+            row.try_get(if status == "failed" { "error" } else { "reply" })?;
+        list.push(json!({
+            "id": row.try_get::<Uuid, _>("id")?.to_string(),
+            "writer": writer_of(agent.as_deref(), workflow.as_deref()),
+            "title": match &workflow {
+                Some(name) => name.clone(),
+                None => title_of(&prompt),
+            },
+            "status": if status == "cancelled" { "stopped" } else { status.as_str() },
+            "at": time::json(row.try_get("at")?, ctx.zone),
+            "target": target_of(&row.try_get("context")?, &prompt, workflow.is_some()),
+            "workflow_id": row.try_get::<Option<Uuid>, _>("workflow_id")?.map(|id| id.to_string()),
+            "made": row.try_get::<i64, _>("made")?,
+            "waiting": row.try_get::<i64, _>("waiting")?,
+            "summary": title_of(text.as_deref().unwrap_or("")),
+        }));
+    }
+    Ok(json!(list))
 }
 
 /// Stops a running run, the session it belongs to with it, or a session

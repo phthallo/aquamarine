@@ -425,7 +425,7 @@ export class DemoBackend extends EventTarget {
         // them, so these are always empty rather than refused, which would
         // put an error where the screen's list goes.
         case "/needs": return json({ items: [] });
-        case "/working": return json({ count: 0, items: [], next: null });
+        case "/working": return json({ count: 0, items: [], next: null, finished: [] });
         case "/presence/away": return json({ away_since: null, held: [], waiting_for_device: 0, brief: null });
         case "/best_hours": return json({ best_hours: null });
         case "/stuck_tasks": return json({ stuck: [] });

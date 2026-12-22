@@ -294,8 +294,13 @@ export const onDevice = (w: Workflow) => w.runs_on === "device";
 // the server start the run, which reads only what it can open itself.
 export async function startWorkflowRun(store: Store, w: Workflow) {
   const sealed = await notesSealed(store);
-  if (!onDevice(w) || (sealed && !store.holdsNotesKey) || !(modelFree(w) || (await providerUsable(store)))) return (await store.api.runWorkflow(w.id)).run_id;
-  return (await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, w.device_context)).run_id;
+  const onServer = !onDevice(w) || (sealed && !store.holdsNotesKey) || !(modelFree(w) || (await providerUsable(store)));
+  const { run_id } = onServer
+    ? await store.api.runWorkflow(w.id)
+    : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, w.device_context);
+  // For when no stream is open to tell of it.
+  store.workWatch?.changed();
+  return run_id;
 }
 
 let checking = false;

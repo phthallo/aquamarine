@@ -1,7 +1,8 @@
 // The member's AI work in progress, from `GET /working`: running assistant
-// and workflow runs, and sessions waiting for their next run. Today's
-// Working now rows, the widget and the badges on records read one shared
-// copy, fetched while any of them shows. Loaded with the first of them.
+// and workflow runs, and sessions waiting for their next run, with the last
+// few runs that ended. Today's Working now rows, the widget and the badges
+// on records read one shared copy, fetched while any of them shows. Loaded
+// with the first of them.
 import { createSignal } from "solid-js";
 import type { Store } from "./store";
 import type { RanOn } from "./types";
@@ -26,24 +27,55 @@ export interface WorkItem {
   step_count: number;
 }
 
-interface Page { count: number; items: WorkItem[]; next: string | null }
+// A run that ended.
+export interface FinishedItem {
+  id: string;
+  writer: WorkItem["writer"];
+  title: string;
+  status: "done" | "failed" | "stopped";
+  at: string;
+  target: WorkItem["target"];
+  workflow_id: string | null;
+  // The changes it made, and those waiting for a review.
+  made: number;
+  waiting: number;
+  // The first line of its reply, or of a failed run's error.
+  summary: string;
+}
 
-// Polled this often while something runs, and this often while nothing does.
+// Only the first page has `finished`, and not from an older server.
+interface Page { count: number; items: WorkItem[]; next: string | null; finished?: FinishedItem[] }
+
+// While no stream tells of changes: asked this often while something runs,
+// and this often while nothing does.
 const BUSY_MS = 4000;
 const IDLE_MS = 30_000;
+// Changes told of within this time are read with one request.
+const GROUP_MS = 300;
 
-const [state, setState] = createSignal<{ generation: number; count: number; items: WorkItem[]; next: string | null }>({ generation: -1, count: 0, items: [], next: null });
+interface State {
+  store: Store | null;
+  generation: number;
+  // `failed`: no answer yet, and the last request for one failed.
+  status: "waiting" | "failed" | "loaded";
+  count: number;
+  items: WorkItem[];
+  next: string | null;
+  finished: FinishedItem[];
+}
+const NONE: State = { store: null, generation: -1, status: "waiting", count: 0, items: [], next: null, finished: [] };
+const [state, setState] = createSignal(NONE);
 const [stopping, setStopping] = createSignal<ReadonlySet<string>>(new Set());
 
 export function working(store: Store) {
   const s = state();
-  return store.stale(s.generation) ? { count: 0, items: [] as WorkItem[], next: null } : s;
+  return s.store !== store || store.stale(s.generation) ? NONE : s;
 }
 
 export const isStopping = (id: string) => stopping().has(id);
 
 // The writer's name as a row shows it.
-export function writerName(item: WorkItem) {
+export function writerName(item: Pick<WorkItem, "writer">) {
   return item.writer.name || "AI";
 }
 
@@ -53,15 +85,19 @@ function publish(items: WorkItem[]) {
   setWorkingOn(on);
 }
 
-export async function refreshWorking(store: Store) {
+// Answers whether the rows are now the server's. Offline or for a scoped
+// session, the last ones stay.
+async function refreshWorking(store: Store) {
   const generation = store.generation;
   try {
     const page = await store.api.get<Page>("/working", { limit: "50" });
-    if (store.stale(generation)) return;
-    setState({ generation, count: page.count, items: page.items, next: page.next });
+    if (store.stale(generation)) return false;
+    setState({ store, generation, status: "loaded", count: page.count, items: page.items, next: page.next, finished: page.finished ?? [] });
     publish(page.items);
+    return true;
   } catch {
-    // Offline or a scoped session: the last rows stay.
+    if (!store.stale(generation) && working(store).status !== "loaded") setState({ ...NONE, store, generation, status: "failed" });
+    return false;
   }
 }
 
@@ -70,7 +106,8 @@ export async function moreWorking(store: Store) {
   const s = state();
   if (!s.next || store.stale(s.generation)) return;
   const page = await store.api.get<Page>("/working", { limit: "50", after: s.next });
-  if (store.stale(s.generation)) return;
+  // The rows were asked again meanwhile, so this page may not follow them.
+  if (state() !== s || store.stale(s.generation)) return;
   setState({ ...s, count: page.count, items: [...s.items, ...page.items], next: page.next });
 }
 
@@ -92,23 +129,56 @@ export async function stopWork(store: Store, item: WorkItem) {
   }
 }
 
-// Keeps the rows fresh while a caller shows them. Returns the stop.
+// Keeps the rows fresh while a caller shows them: asked again when the live
+// stream tells of a change, and on a timer while no stream does.
 let watchers = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let grouped: ReturnType<typeof setTimeout> | undefined;
 let watched: Store | null = null;
+let asking = false;
+let askAgain = false;
+
+const visible = () => document.visibilityState === "visible";
+
+// One request at a time. A change told of during one may be missing from its
+// answer, so another follows it.
 async function tick() {
   clearTimeout(timer);
-  timer = undefined;
-  if (!watched) return;
-  await refreshWorking(watched);
-  if (watched && !timer && document.visibilityState === "visible") timer = setTimeout(tick, state().items.length ? BUSY_MS : IDLE_MS);
+  askAgain = true;
+  if (asking) return;
+  asking = true;
+  let ok = true;
+  while (askAgain && watched) {
+    askAgain = false;
+    ok = await refreshWorking(watched);
+  }
+  asking = false;
+  arm(ok);
 }
+
+function arm(ok = true) {
+  clearTimeout(timer);
+  if (!watched || !visible() || (ok && watched.live.tellsWorking)) return;
+  timer = setTimeout(tick, state().items.length ? BUSY_MS : IDLE_MS);
+}
+
+function changed() {
+  if (grouped || !visible()) return;
+  grouped = setTimeout(() => {
+    grouped = undefined;
+    void tick();
+  }, GROUP_MS);
+}
+
 function onVisible() {
-  if (document.visibilityState === "visible") void tick();
+  if (visible()) void tick();
 }
+
+// Returns the stop.
 export function watchWorking(store: Store): () => void {
   watchers++;
   watched = store;
+  store.workWatch = { changed, down: arm };
   if (watchers === 1) {
     document.addEventListener("visibilitychange", onVisible);
     void tick();
@@ -117,7 +187,9 @@ export function watchWorking(store: Store): () => void {
     if (--watchers > 0) return;
     document.removeEventListener("visibilitychange", onVisible);
     clearTimeout(timer);
-    timer = undefined;
+    clearTimeout(grouped);
+    grouped = undefined;
+    if (watched) watched.workWatch = null;
     watched = null;
   };
 }

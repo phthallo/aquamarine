@@ -329,7 +329,7 @@
           ],
           "path": "/live",
           "scope": "any_read",
-          "description": "A server-sent event stream that says when to read `/changes` again. It opens with `ready`, then sends `changes` with the newest `cursor` and the record `types` a token may read, never their contents, and `missed` when notices may have been lost. A full token whose owner has AI on also gets `run` events with new reply text of the person's AI runs. A `:` comment comes every 15 seconds, and the stream ends after 5 minutes: open it again. A session holds at most 4 streams (`429`), and the server a few hundred (`503`)."
+          "description": "A server-sent event stream that says when to read `/changes` again. It opens with `ready`, then sends `changes` with the newest `cursor` and the record `types` a token may read, never their contents, and `missed` when notices may have been lost. A full token whose owner has AI on also gets `run` events with new reply text of the person's AI runs. A full token also gets `working`, with no contents, when what `/working` answers changed; `ready` is `{working}`, whether this stream sends it. A `:` comment comes every 15 seconds, and the stream ends after 5 minutes: open it again. A session holds at most 4 streams (`429`), and the server a few hundred (`503`)."
         }
       ]
     },
@@ -1241,7 +1241,7 @@
           ],
           "path": "/working",
           "scope": "full",
-          "description": "What runs for the person now, for Working now: `{count, items, next}`, newest first, where an item is `{kind, id, writer {kind, name}, title, at, target, ran_on, run_number, next_at, steps, step_count}`. `kind` is `run`, `workflow` or `session` for an AI run updated in the last 15 minutes, or `waiting` for a workflow session waiting for its next run at `next_at`. `steps` are the latest 20 change summaries, oldest first. Query: `after` (the last answer's `next`) and `limit`. A full session only."
+          "description": "What runs for the person now, for Working now: `{count, items, next}`, newest first, where an item is `{kind, id, writer {kind, name}, title, at, target, ran_on, run_number, next_at, steps, step_count}`. `kind` is `run`, `workflow` or `session` for an AI run updated in the last 15 minutes, or `waiting` for a workflow session waiting for its next run at `next_at`. `steps` are the latest 20 change summaries, oldest first. The first page also has `finished`, up to 10 runs that ended in the last 7 days, the latest first: `{id, writer, title, status, at, target, workflow_id, made, waiting, summary}`, with `status` `done`, `failed` or `stopped`, `made` and `waiting` the changes it made and those waiting for a review, and `summary` the first line of its error or reply. Query: `after` (the last answer's `next`) and `limit`. A full session only."
         },
         {
           "verbs": [

@@ -5,6 +5,8 @@
   --uc-work-bg: var(--bg);
   --uc-work-edge: var(--line);
   --uc-dot: 8px;
+  /* Where the title starts, past the dot. */
+  --uc-work-text: calc(var(--uc-dot) + 8px);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -24,46 +26,79 @@
   min-width: 0;
 }
 .uc-work-head { display: flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; }
-.uc-work-head > .uc-dot { flex: none; }
-.uc-work-what { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.uc-work-sep, .uc-work-meta { color: var(--ink-2); }
-.uc-work-meta { flex: none; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.uc-work-head > .uc-dot { flex: none; width: var(--uc-dot); height: var(--uc-dot); border-radius: 50%; background: var(--uc-work-hue, var(--accent)); }
+.uc-work-what { flex: 1; min-width: 0; margin: 0; display: flex; gap: 2px 8px; }
+.uc-work-what > b { flex: none; max-width: 50%; }
+.uc-work-what > :is(b, .uc-work-title) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uc-work-title { color: var(--ink); }
+/* One line: a fact with no room for it is left out, not cut. */
+.uc-work-meta { flex: 0 1 auto; display: flex; flex-wrap: wrap; column-gap: 12px; min-width: 0; height: 1lh; overflow: hidden; font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.uc-work-meta > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uc-work-meta > .uc-work-by { max-width: 50%; }
+.uc-work-head > .uc-work-meta { flex: none; max-width: 50%; }
 .uc-work-open { border: 0; padding: 0; background: none; font: inherit; cursor: pointer; text-align: left; }
 @media (hover: hover) and (pointer: fine) { .uc-work-open:hover { text-decoration: underline; } }
 .uc-work-stop { flex: none; }
-.uc-work-from { margin: 0; font-size: var(--text-xs); color: var(--ink-2); }
+.uc-work-stop[aria-disabled="true"] { color: var(--ink-3); cursor: default; }
+.uc-work-from { display: flex; align-items: center; gap: 12px; margin: 0; padding-left: var(--uc-work-text); font-size: var(--text-xs); color: var(--ink-2); }
 .uc-work-from .uc-work-open { color: var(--link); }
-.uc-work-earlier { margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
-.uc-work-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); color: var(--ink-2); }
+.uc-work-earlier { margin: 0; padding-left: var(--uc-work-text); font-size: var(--text-xs); color: var(--ink-3); }
+.uc-work-steps { margin: 0; padding-left: var(--uc-work-text); display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); color: var(--ink-2); }
 .uc-work-steps > li { overflow-wrap: anywhere; }
 .uc-work-steps > li[aria-current="step"] { color: var(--ink); font-weight: 600; }
 
-/* The bar has no end: a short segment moves along it while the run goes. */
-.uc-work-bar { position: relative; overflow: hidden; }
+/* Compact: the title over the time and the writer, no steps. */
+.uc-work.compact .uc-work-what { flex-direction: column; }
+.uc-work.compact .uc-work-title { max-width: 100%; font-weight: 600; }
+
+/* Runs that ended (FinishedRow): two quiet lines. The widget counts the rows
+   that fit by --uc-ended-row, so both lines stay on one line each. */
+.working-widget, .uc-work-ended-list { --uc-ended-row: 44px; }
+.uc-work-ended-list { list-style: none; margin: 0; padding: 0; }
+.uc-work-ended { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: baseline; column-gap: 12px; width: 100%; height: var(--uc-ended-row); padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm); line-height: 1.35; color: var(--ink-2); text-align: left; cursor: pointer; }
+.uc-work-ended-title { color: var(--ink); }
+.uc-work-ended-title, .uc-work-result > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uc-work-when { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.uc-work-result { grid-column: 1 / -1; display: flex; gap: 12px; min-width: 0; font-size: var(--text-xs); }
+.uc-work-result > :not(.uc-work-outcome) { flex: none; max-width: 50%; }
+.uc-work-outcome { min-width: 0; }
+.uc-work-outcome.review { color: var(--ink); font-weight: 600; }
+.uc-work-outcome.failed { color: var(--danger); font-weight: 600; }
+@media (hover: hover) and (pointer: fine) { .uc-work-ended:hover .uc-work-ended-title { text-decoration: underline; } }
+
+/* The bar has no end: a short segment moves along it while the run goes.
+   A still one would read as a share done, so without motion the word
+   "Running" shows in its place. */
+.uc-work-bar { display: none; position: relative; overflow: hidden; }
 .uc-work-bar > .meter-fill { position: absolute; inset: 0 auto 0 0; width: 30%; background: var(--uc-work-hue, var(--accent)); transform: none; }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="off"], [data-eink="on"]) .uc-work-bar > .meter-fill { animation: uc-work-move 1.6s var(--ease-out, ease) infinite; }
-}
+:root:not([data-motion="off"], [data-eink="on"]) .uc-work-bar { display: block; }
+:root:not([data-motion="off"], [data-eink="on"]) .uc-work-bar > .meter-fill { animation: uc-work-move 1.6s var(--ease-out, ease) infinite; }
+:root:not([data-motion="off"], [data-eink="on"]) .uc-work-running { display: none; }
 @keyframes uc-work-move { from { left: -30%; } to { left: 100%; } }
 
 /* Working now on Today (screens/working_now.tsx), above the timeline. */
 .working-now { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; }
 .working-now-head { margin: 0; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
-.working-now-more { align-self: flex-start; }
-.working-widget { display: flex; flex-direction: column; gap: 8px; }
-
-/* Compact: writer and time over the title, no steps. */
-.uc-work.compact .uc-work-head { align-items: flex-start; }
-.uc-work.compact .uc-work-head > .uc-dot { margin-top: 6px; }
-.uc-work.compact .uc-work-what { display: flex; flex-direction: column; white-space: normal; }
-.uc-work.compact .uc-work-meta { font-size: var(--text-xs); }
-.uc-work.compact .uc-work-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A ghost button's text lines up with the rows' edge. */
+.working-now-more { align-self: flex-start; margin-left: calc(-1 * var(--btn-pad-sm)); }
+.working-ended-head > button { margin-right: calc(-1 * var(--btn-pad-sm)); }
+.working-widget, .working-widget-running { display: flex; flex-direction: column; gap: 8px; }
+.working-widget-running[hidden] { display: none; }
+/* A compact tile has room for more rows without it. */
+.working-widget-running .uc-work.compact .uc-work-from { display: none; }
+.working-ended-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--btn-h-sm); }
+.working-ended-head > .widget-heading { margin: 0; }
+.working-sheet .uc-work-list:not(:empty) + section { margin-top: 12px; }
 
 @media (pointer: coarse) {
-  .uc-work-stop { min-height: 44px; min-width: 44px; }
+  .uc-work-stop { min-width: 44px; }
+  /* The whole first line opens the record, beside Stop. */
+  .uc-work-head { position: relative; min-height: 44px; }
+  .uc-work-head .uc-work-open::after { content: ""; position: absolute; inset: 0; }
+  .uc-work-stop { position: relative; z-index: 1; }
+  .uc-work-from .uc-work-open { min-width: 44px; min-height: 44px; }
 }
 
-/* E-ink: no motion, the bar a solid line, weight and borders for emphasis. */
+/* E-ink: borders for emphasis, taller rows for a finger. */
 :root[data-eink="on"] .uc-work { border-color: var(--ink); }
-:root[data-eink="on"] .uc-work-bar > .meter-fill { width: 100%; background: var(--ink); }
+:root[data-eink="on"] :is(.working-widget, .uc-work-ended-list) { --uc-ended-row: 56px; }

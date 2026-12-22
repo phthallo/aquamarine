@@ -37,8 +37,13 @@ export abstract class StoreSync extends StoreSession {
     up: () => {
       this.syncSoon();
       this.ai.heard();
+      this.workWatch?.changed();
     },
-    down: () => this.ai.heard(),
+    down: () => {
+      this.ai.heard();
+      this.workWatch?.down();
+    },
+    working: () => this.workWatch?.changed(),
     changes: (cursor) => {
       if (cursor > this.cursor) this.syncSoon();
     },
@@ -51,11 +56,14 @@ export abstract class StoreSync extends StoreSession {
       this.syncSoon();
       this.ai.heard();
       this.needsChanged();
+      this.workWatch?.changed();
     }
     // Reminders come over the stream, so the desktop app keeps it while its
     // window is hidden. The launcher window and a second running copy don't:
     // the first copy's main window shows the reminders.
   }, () => desktopKeys() && !this._secondCopy);
+  // Set by working.ts, which loads later, while something shows its rows.
+  workWatch: { changed(): void; down(): void } | null = null;
   private needsAsked = false;
 
   // Proposals and `GET /needs` asked again, once for a burst of run ends.

@@ -7,6 +7,7 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("working/running-runs-with-steps-and-target", running),
+    case("working/last-finished-runs", finished),
     case("working/stop-ends-a-run-and-its-session", stop),
 ];
 
@@ -112,6 +113,128 @@ fn running(env: &Env) -> Outcome {
         Body::None,
     )?
     .refused(403, "this token cannot use working")?;
+    Ok(())
+}
+
+/// The runs that ended, the latest first, one per conversation, with what
+/// each left; none that are only records of changes or stand for another.
+fn finished(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let ended = |prompt: &str, context: Value, workflow, status: &str, minutes: i32| {
+        let id = run(&ws, prompt, context, workflow)?;
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_runs SET status = $2, created_at = now() AT TIME ZONE 'UTC' - interval '1 day', \
+                 updated_at = now() AT TIME ZONE 'UTC' - make_interval(mins => $3) WHERE id = $1",
+            )
+            .bind(id)
+            .bind(status.to_string())
+            .bind(minutes),
+        )?;
+        Ok::<Uuid, String>(id)
+    };
+    let action = |id: Uuid, status: &str| {
+        env.exec(
+            sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, status, created_at, updated_at) VALUES ($1, $2, $3, 'tasks_create', '{}', 'Create task', $4, now(), now())")
+                .bind(id)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(status.to_string()),
+        )
+    };
+    let recap = workflow(&ws, "Lecture recap")?;
+    let lecture = Uuid::new_v4();
+    let failed = ended(
+        &format!("Recap\n\n<changed_records>\nPage {lecture} updated\n</changed_records>"),
+        json!({}),
+        Some(recap),
+        "failed",
+        1,
+    )?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET error = E'No model.\\nAdd one.' WHERE id = $1")
+            .bind(failed),
+    )?;
+    // A workflow on Suggest shows its changes where they apply, not in Needs you.
+    action(failed, "proposed")?;
+    env.exec(
+        sqlx::query("UPDATE workflows SET suggest_only = true, saves = false WHERE id = $1")
+            .bind(recap),
+    )?;
+    let asked = ended("Plan the week\nwith rooms", json!({}), None, "done", 2)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET reply = E'\\nPlanned **four** days.\\nMore' WHERE id = $1")
+            .bind(asked),
+    )?;
+    action(asked, "applied")?;
+    action(asked, "proposed")?;
+    action(asked, "proposed")?;
+    action(asked, "dismissed")?;
+    let stopped = ended("Sort the inbox", json!({}), None, "cancelled", 3)?;
+    let earlier = ended("The question before", json!({}), None, "done", 4)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET conversation_id = $2 WHERE id = $1")
+            .bind(earlier)
+            .bind(asked),
+    )?;
+    ended("A try", json!({ "replay": true }), Some(recap), "done", 5)?;
+    ended("A booking", json!({ "booking": "x" }), None, "done", 5)?;
+    ended(
+        "Retried",
+        json!({ "retried": true }),
+        Some(recap),
+        "failed",
+        5,
+    )?;
+    ended("Long ago", json!({}), None, "done", 60 * 24 * 8)?;
+    // A row the server made only to hold changes, which never ran.
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(run(
+            &ws,
+            "Review waiting changes",
+            json!({}),
+            None,
+        )?),
+    )?;
+
+    let resp = ws.get("/working")?;
+    resp.ok()?;
+    resp.same("/count", json!(0))?;
+    let list = resp.at("/finished").as_array().ok_or("no finished list")?;
+    let ids: Vec<&str> = list.iter().filter_map(|r| r["id"].as_str()).collect();
+    let wanted = [failed, asked, stopped].map(|id| id.to_string());
+    if ids != wanted {
+        return Err(format!("expected {wanted:?}, got {list:?}"));
+    }
+    resp.same(
+        "/finished/0/writer",
+        json!({ "kind": "workflow", "name": "Lecture recap" }),
+    )?;
+    resp.same(
+        "/finished/0/target",
+        json!({ "kind": "note", "id": lecture.to_string() }),
+    )?;
+    resp.same("/finished/0/workflow_id", json!(recap.to_string()))?;
+    resp.same("/finished/0/status", json!("failed"))?;
+    resp.same("/finished/0/waiting", json!(0))?;
+    resp.same("/finished/0/summary", json!("No model."))?;
+    resp.same("/finished/1/title", json!("Plan the week"))?;
+    resp.same("/finished/1/status", json!("done"))?;
+    resp.same("/finished/1/made", json!(1))?;
+    resp.same("/finished/1/waiting", json!(2))?;
+    resp.same("/finished/1/summary", json!("Planned **four** days."))?;
+    resp.same("/finished/2/status", json!("stopped"))?;
+
+    let (_, lee_user, _, lee) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee_user.ok_or("no user")?, 0)?;
+    env.call(
+        "GET",
+        "/working",
+        Some(&lee),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .same("/finished", json!([]))?;
     Ok(())
 }
 

@@ -52,7 +52,7 @@ struct Sent {
 /// A workflow on Suggest (`routes/workflow_levels.rs`) shows its proposals
 /// only where they apply, as change marks. A set the Reviewer held back
 /// (`ai/reviewer.rs`) shows only when the member asks for it.
-fn waiting_sql() -> String {
+pub(super) fn waiting_sql() -> String {
     format!(
         "a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
          AND a.agent_pending IS NULL AND NOT a.margin_only \
