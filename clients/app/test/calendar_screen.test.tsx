@@ -97,12 +97,14 @@ describe("calendar screen", () => {
     store.stop();
   });
 
-  it("moves an event dragged to another day, keeping its length, and leaves connected and extension events where they are", async () => {
+  it("moves an event dragged to another day, keeping its length, and leaves extension events and connected ones it can't send where they are", async () => {
     const server = fakeServer({
       events: [
         { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" },
         { id: "e2", title: "Dentist", starts_at: at(3, 13), ends_at: at(3, 14), all_day: false, source: "google" },
-        { id: "e3", title: "Dinner", starts_at: at(3, 18), ends_at: at(3, 19), all_day: false, source: "aquamarine", extension_id: "recipes", record_id: "r1" }
+        { id: "e3", title: "Dinner", starts_at: at(3, 18), ends_at: at(3, 19), all_day: false, source: "aquamarine", extension_id: "recipes", record_id: "r1" },
+        { id: "e4", title: "Lunch", starts_at: at(3, 15), ends_at: at(3, 16), all_day: false, source: "google", google_sync: "synced" },
+        { id: "e5", title: "Yoga", starts_at: at(3, 20), ends_at: at(3, 21), all_day: false, source: "google", google_sync: "repeating", recurrence: "FREQ=WEEKLY" }
       ]
     });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -124,7 +126,7 @@ describe("calendar screen", () => {
     };
     const patches = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path.startsWith("/calendar_events/"));
 
-    for (const id of ["e2", "e3"]) await drag(id);
+    for (const id of ["e2", "e3", "e5"]) await drag(id);
     expect(patches()).toEqual([]);
 
     await drag("e1");
@@ -132,6 +134,9 @@ describe("calendar screen", () => {
     const { starts_at, ends_at } = patches()[0].body as { starts_at: string; ends_at: string };
     expect(new Date(starts_at).getDate()).toBe(4);
     expect(new Date(ends_at).getTime() - new Date(starts_at).getTime()).toBe(3600000);
+
+    await drag("e4");
+    expect(patches().map((r: { path: string }) => r.path)).toEqual(["/calendar_events/e1", "/calendar_events/e4"]);
   });
 
   it("moves an event dragged in a calendar this device has no key for, since its times are not sealed", async () => {
@@ -404,6 +409,108 @@ describe("event sheet delete", () => {
     await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")).toBe(true));
     const made = server.state.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")!.body as Record<string, unknown>;
     expect(made).toMatchObject({ title: "Standup", starts_at: event.starts_at, ends_at: event.ends_at, location: "Room 2", tags: ["work"] });
+    store.stop();
+  });
+});
+
+describe("an event and Google Calendar", () => {
+  const lunch = { id: "g1", title: "Lunch", starts_at: at(3, 12), ends_at: at(3, 13), timezone: "UTC", all_day: false, source: "google", google_sync: "synced", location: "Café", meeting_url: "https://meet.example/x", tags: [], record_refs: [] };
+  const open = async (shown: Record<string, unknown>, options: Record<string, unknown> = {}) => {
+    const server = fakeServer({ events: [{ ...lunch }], ...options });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event: shown as never });
+    const form = await vi.waitFor(() => document.querySelector<HTMLFormElement>(".event-editor form") ?? Promise.reject(new Error("no editor")));
+    const writes = () => server.state.requests
+      .filter((r: { method: string; path: string }) => r.method !== "GET" && r.path.startsWith("/calendar_events"))
+      .map((r: { method: string; path: string; body: unknown }) => [r.method, r.path, r.body]);
+    return { server, store, closed, form, writes };
+  };
+  const button = (within: string, text: string) => [...document.querySelectorAll<HTMLButtonElement>(`${within} button`)].find((b) => b.textContent?.trim() === text);
+  const set = (id: string, value: string) => {
+    const input = document.querySelector<HTMLInputElement>(id)!;
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  afterEach(() => { document.body.innerHTML = ""; });
+
+  it("sends only the fields changed on a Google event, and nothing when none were", async () => {
+    const one = await open(lunch);
+    expect(document.querySelector<HTMLInputElement>("#event-meeting_url")!.matches(":disabled")).toBe(true);
+    set("#event-title", "Lunch tomorrow 3pm");
+    one.form.requestSubmit();
+    expect(await one.closed).toBe(true);
+    await one.store.flush();
+    // The title is Google's text, so its words are not read as a date.
+    expect(one.writes()).toEqual([["PATCH", "/calendar_events/g1", { title: "Lunch tomorrow 3pm" }]]);
+    one.store.stop();
+
+    const two = await open(lunch);
+    two.form.requestSubmit();
+    expect(await two.closed).toBe(true);
+    await two.store.flush();
+    expect(two.writes()).toEqual([]);
+    two.store.stop();
+  });
+
+  it("sends the whole time of a Google event when a part of it changed", async () => {
+    const { store, closed, form, writes } = await open(lunch);
+    // The end moves with the start.
+    set("#event-start-date", "2026-11-04");
+    form.requestSubmit();
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(writes()).toHaveLength(1);
+    expect(Object.keys(writes()[0][2] as object).sort()).toEqual(["all_day", "ends_at", "starts_at", "timezone"]);
+    store.stop();
+  });
+
+  it("asks before it deletes a Google event there too, and offers no Undo", async () => {
+    const { store, closed, writes } = await open(lunch);
+    button(".event-editor", "Delete")!.click();
+    const question = await vi.waitFor(() => document.querySelector(".confirm") ?? Promise.reject(new Error("no question")));
+    expect(question.textContent).toContain("Delete “Lunch” here and in Google Calendar?");
+    expect(writes()).toEqual([]);
+    button(".confirm", "Delete")!.click();
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(writes().map(([method, path]: unknown[]) => [method, path])).toEqual([["DELETE", "/calendar_events/g1"]]);
+    expect(button("#note", "Undo")).toBeUndefined();
+    store.stop();
+  });
+
+  it("locks a Google event once the server says events are no longer sent", async () => {
+    const { store } = await open(lunch, { events: [{ ...lunch, google_sync: undefined }] });
+    await vi.waitFor(() => expect(document.querySelector("#event-title")!.matches(":disabled")).toBe(true));
+    expect(button(".event-editor", "Delete")).toBeUndefined();
+    store.stop();
+  });
+
+  it.each([
+    ["pending", "Waiting to be sent to Google"],
+    ["refused", "Google refused the last change, which is saved only here"],
+    ["repeating", "Repeating events aren't sent to Google"],
+    ["encrypted", "Encrypted text isn't sent to Google"],
+    ["not_sent", "Not sent to Google"],
+    ["synced", null]
+  ])("says in the sheet what Google doesn't have when the server reports %s", async (state, says) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T08:00:00Z"));
+    const event = { ...lunch, source: "aquamarine", meeting_url: null };
+    // The sheet opens on a copy read before the server's state changed.
+    const { store, form } = await open({ ...event, google_sync: state === "synced" ? "pending" : "synced" }, { events: [{ ...event, google_sync: state }] });
+    if (says) await vi.waitFor(() => expect(form.textContent).toContain(says));
+    else await vi.waitFor(() => expect(form.textContent).not.toContain("Google"));
+    store.stop();
+  });
+
+  it("says nothing of an ended event that was never sent", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-05T08:00:00Z"));
+    const event = { ...lunch, source: "aquamarine", google_sync: "not_sent" };
+    const { store, form } = await open(event, { events: [event] });
+    await wait();
+    expect(form.textContent).not.toContain("Google");
     store.stop();
   });
 });

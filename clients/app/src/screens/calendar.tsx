@@ -50,7 +50,7 @@ import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
 import { convertRecord, convertible, eventCopy, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
-import { ALL, FOLLOWING, ONE, changedOccurrences, deleteEvent } from "./event_series";
+import { ALL, FOLLOWING, ONE, changedOccurrences, deleteEvent, sentToGoogle } from "./event_series";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { parseLine } from "../quick_parse";
 
@@ -701,9 +701,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const task = p.type === "task" && p.task_id ? props.store.tasks.get(p.task_id) : null;
     return task ? blockMinutes(task) : 30;
   };
-  // Events from a connected calendar stay where that calendar put them, and
-  // an extension's event follows its record.
-  const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id;
+  // Events from a connected calendar stay where that calendar put them,
+  // unless changes here are sent to it. An extension's event follows its
+  // record.
+  const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine" || sentToGoogle(event)) && !event.extension_id;
   // A task the server refused to make; its editor offers Try again and Discard.
   const notSaved = (item: Item) => (item.kind === "task" ? store().draftError(item.task.id) : null);
   // An event made here that the server doesn't have yet.
@@ -1138,6 +1139,19 @@ const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: s
   { key: "tags", label: "Tags", icon: Tag, focus: "event-tags" }
 ];
 
+// What of an event Google Calendar doesn't have, or null when there is
+// nothing to say. An ended event that was never sent stays here.
+function notInGoogle(event: CalendarEvent): string | null {
+  switch (event.google_sync) {
+    case "pending": return "Waiting to be sent to Google";
+    case "refused": return "Google refused the last change, which is saved only here";
+    case "repeating": return "Repeating events aren't sent to Google";
+    case "encrypted": return "Encrypted text isn't sent to Google";
+    case "not_sent": return (parseTime(event.ends_at)?.getTime() ?? 0) > Date.now() ? "Not sent to Google" : null;
+    default: return null;
+  }
+}
+
 // Edits one event, or makes one at `start`..`end`. Resolves true once the
 // event was saved or deleted, false when the dialog was dismissed.
 export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
@@ -1162,9 +1176,16 @@ export async function eventEditor(store: Store, options: EventEditorOptions): Pr
 
 function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>, parseTitle: boolean) => void }) {
   const existing = props.options.event;
-  // An event from a connected calendar keeps that calendar's details; only
-  // its tags and linked records, which live here, can change.
-  const external = existing != null && props.store.plainEvent(existing);
+  // An event from a connected calendar, whose text is never sealed.
+  const plain = existing != null && props.store.plainEvent(existing);
+  // A push to Google changes this without a change to the event, so the
+  // copy at hand may be behind.
+  const [googleSync, setGoogleSync] = createSignal(existing?.google_sync);
+  if (existing?.google_sync) props.store.api.event(existing.id).then((e) => setGoogleSync(e.google_sync), () => {});
+  const current = (): CalendarEvent => ({ ...existing!, google_sync: googleSync() });
+  // It keeps that calendar's details, unless changes here are sent to it:
+  // only its tags and linked records, which live here, can change.
+  const external = () => plain && !sentToGoogle(current());
   // A calendar feed's event can't be changed at all, tags and links included:
   // the next fetch would put it back.
   const readOnly = existing?.read_only === true;
@@ -1190,7 +1211,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // kept per occurrence, as on its block.
   const [descriptionField, setDescriptionField] = createSignal<HTMLTextAreaElement>();
   const descriptionInk = (): Target | null => {
-    if (!handwritingOn() || !existing || readOnly || external || isLocal(existing.id)) return null;
+    if (!handwritingOn() || !existing || readOnly || plain || isLocal(existing.id)) return null;
     const [, id, field] = eventInkKey(existing).split(":");
     return { kind: "event", id, field: field.replace("block", "description") };
   };
@@ -1216,7 +1237,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   let open = true;
   const check = () => {
     // Nothing was saved yet, so the problem shows without "Not saved.".
-    if (!external) props.store.writeBlocked("calendar_events").then((problem) => { if (open && (problem || waitingForKeys())) setBlocked(problem ?? ""); }, () => {});
+    if (!plain) props.store.writeBlocked("calendar_events").then((problem) => { if (open && (problem || waitingForKeys())) setBlocked(problem ?? ""); }, () => {});
   };
   check();
   const online = () => { if (waitingForKeys()) check(); };
@@ -1232,8 +1253,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   // An event that repeated when it was opened is one occurrence of it: a
   // save or delete asks which occurrences it applies to.
-  const wasRepeating = !external && !!parseRule(existing?.recurrence);
-  const [repeat, setRepeat] = createSignal<Rule | null>(external ? null : parseRule(existing?.recurrence));
+  const wasRepeating = !plain && !!parseRule(existing?.recurrence);
+  const [repeat, setRepeat] = createSignal<Rule | null>(plain ? null : parseRule(existing?.recurrence));
   const ruleText = () => (repeat() ? formatRule(repeat()!) : null);
   const startDay = () => starts().slice(0, 10);
   // Moving the start to another weekday moves the weekday a weekly rule
@@ -1264,7 +1285,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   async function parseNow() {
     const raw = title().trim();
-    if (external || !raw || parsed()?.raw === raw || unparsed(raw)) return;
+    if (plain || !raw || parsed()?.raw === raw || unparsed(raw)) return;
     // A saved title is not read again: "Weekly review" would lose its first
     // word and start repeating on a save that changed something else.
     if (existing && raw === (existing.title || "").trim()) return;
@@ -1297,7 +1318,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const saveAs = () => (savedTitle() !== title().trim() ? `Saved as “${savedTitle()}”` : "");
 
   function attrs(): Partial<CalendarEvent> {
-    if (external) return { record_refs: refs(), tags: splitTags(tags()) };
+    if (external()) return { record_refs: refs(), tags: splitTags(tags()) };
     return {
       title: savedTitle(),
       ...(allDay() ? allDayTimes() : { starts_at: at(starts()).toISOString(), ends_at: at(ends()).toISOString() }),
@@ -1311,6 +1332,18 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     };
   }
 
+  // A Google event sends only what was changed: the server passes on each
+  // field it gets, and a sync then no longer reads Google's value of it. The
+  // parts of a time go together.
+  const before = existing ? attrs() : {};
+  function changes(): Partial<CalendarEvent> {
+    const now = attrs();
+    const same = (key: string) => JSON.stringify(now[key as keyof CalendarEvent]) === JSON.stringify(before[key as keyof CalendarEvent]);
+    const time = ["starts_at", "ends_at", "all_day", "timezone"];
+    const sameTime = time.every(same);
+    return Object.fromEntries(Object.entries(now).filter(([key]) => !(time.includes(key) ? sameTime : same(key))));
+  }
+
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openRef(ref: string) {
     const parts = refParts(ref);
@@ -1320,7 +1353,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   async function save() {
     if (readOnly) return false;
     if (props.options.signal?.aborted) return false;
-    if (!external) {
+    if (!external()) {
       if (!title().trim()) { titleInput.focus(); return false; }
       if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
       // Checked here because the write may be queued offline.
@@ -1329,14 +1362,14 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     clearTimeout(parseTimer);
     setStatus("Saving");
     // Text of events from connected calendars is never sealed.
-    const problem = external ? null : await props.store.writeBlocked("calendar_events");
+    const problem = plain ? null : await props.store.writeBlocked("calendar_events");
     showBlocked(problem);
     // Otherwise the write is queued: kept sealed to this device's key and
     // sent once it can be encrypted.
     if (problem === SWITCHED) { setStatus(""); return false; }
     await parseNow();
     if (moved()) { setStatus(""); return false; }
-    const a = attrs();
+    const a = plain && !external() ? changes() : attrs();
     if (existing && wasRepeating) {
       // A changed rule cannot apply to one occurrence.
       const changedRule = ruleText() !== formatRule(parseRule(existing.recurrence)!);
@@ -1350,7 +1383,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       if (moved()) { setStatus(""); return false; }
       const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope));
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
-    } else if (existing) props.store.updateEvent(existing.id, external ? a : withRule(a, repeat()));
+    } else if (plain) {
+      if (Object.keys(a).length) props.store.updateEvent(existing!.id, a, existing);
+    } else if (existing) props.store.updateEvent(existing.id, withRule(a, repeat()));
     else {
       // Outside the optional call, whose arguments are skipped without a callback.
       const id = props.store.createEvent(withRule(a, repeat()));
@@ -1362,7 +1397,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   }
 
   async function remove() {
-    if (await deleteEvent(props.store, existing!, moved)) props.onClose(true);
+    if (await deleteEvent(props.store, current(), moved)) props.onClose(true);
   }
 
   // Saves edits made in the sheet first so they carry over, except on a
@@ -1376,7 +1411,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     const edited = shown() !== openedAs;
     if (wasRepeating || !edited) props.onClose(true);
     else if (!(await save())) return;
-    const saved = wasRepeating || !edited ? event : { ...event, ...(external ? attrs() : withRule(attrs(), repeat())) };
+    const saved = wasRepeating || !edited ? event : { ...event, ...(plain ? attrs() : withRule(attrs(), repeat())) };
     const changed = wasRepeating && mode === "convert" ? await changedOccurrences(props.store, event.id) : [];
     await convertRecord(props.store, { kind: "event", event: saved, changed }, to, mode);
   }
@@ -1396,7 +1431,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   // As in the task sheet: a rarely used field stays behind the Add row until
   // it holds a value or is picked there, and then stays for the life of the
-  // sheet. A connected calendar's event offers only the fields kept here.
+  // sheet. A connected calendar's event offers only the fields that can
+  // change; its meeting link is always that calendar's.
   const has: Record<EventExtra, () => boolean> = {
     location: () => !!location().trim(),
     record_refs: () => refs().length > 0,
@@ -1410,7 +1446,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (set.length) setOpened((list) => [...list, ...set]);
   });
   const shows = (key: EventExtra) => opened().includes(key) || has[key]();
-  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => !external || x.key === "record_refs" || x.key === "tags"));
+  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => (external() ? x.key === "record_refs" || x.key === "tags" : !plain || x.key !== "meeting_url")));
   function reveal(extra: (typeof EVENT_EXTRAS)[number]) {
     setOpened((list) => [...list, extra.key]);
     document.getElementById(extra.focus)?.focus();
@@ -1424,13 +1460,15 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
     >
       <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
-      <Show when={external}>
-        <Show when={readOnly} fallback={<p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>}>
-          <p class="muted">From {existing!.feed?.name || "a calendar feed"}. Read-only: it changes only in that calendar.</p>
+      <Show when={plain}>
+        <Show when={external()} fallback={<p class="muted">From Google Calendar</p>}>
+          <Show when={readOnly} fallback={<p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>}>
+            <p class="muted">From {existing!.feed?.name || "a calendar feed"}. Read-only: it changes only in that calendar.</p>
+          </Show>
         </Show>
       </Show>
-      <fieldset class="plain" disabled={external}>
-      <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
+      <fieldset class="plain" disabled={external()}>
+      <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : plain ? "" : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
         <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} enterkeyhint="done" maxlength="300" autocomplete="off" />
       </Field>
       <Show when={!existing}>
@@ -1441,7 +1479,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
         <TimezonePicker class="vselect zone" label="Event timezone" value={eventZone()} onChange={setEventZone} />
       </EditorRow>
-      <Show when={!external && !existing?.series_id}>
+      <Show when={!plain && !existing?.series_id}>
         <EditorRow icon={<Repeat />}>
           <RepeatField value={repeat()} start={startDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); }} />
         </EditorRow>
@@ -1459,11 +1497,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           </Field>
         </EditorRow>
       </Show>
-      <fieldset class="plain" disabled={external}>
+      <fieldset class="plain" disabled={external()}>
       <Show when={shows("meeting_url")}>
         <EditorRow icon={<Video />}>
           <Field id="event-meeting_url" label="Meeting link">
-            <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="Meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
+            <input id="event-meeting_url" type="url" disabled={plain} value={meetingUrl()} placeholder="Meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
           </Field>
         </EditorRow>
       </Show>
@@ -1504,6 +1542,13 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           <Show when={!waitingForKeys()}>{" "}<a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a></Show>
         </p>
       </Show>
+      <Show when={existing && !props.store.eventNotSent(existing.id) && notInGoogle(current())}>{(why) => (
+        <p class="muted">
+          {why()}
+          {/* Only the owner and admins can send the earlier ones. */}
+          <Show when={googleSync() === "not_sent" && !plain && props.store.manager}>{". "}<a href="#/settings/integrations/google_calendar" onClick={() => props.onClose(false)}>Send earlier events</a></Show>
+        </p>
+      )}</Show>
       <Show when={existing && props.store.eventNotSent(existing.id)}>
         {(why) => (
           <div class="draft-notice" role="status">
@@ -1515,7 +1560,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         )}
       </Show>
       <div class="form-actions">
-        <Show when={existing && !external}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
+        <Show when={existing && !external()}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
         <Show when={existing && !existing.locked}>
           <DropdownMenu>
             <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>

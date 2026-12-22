@@ -28,18 +28,26 @@ function staleAfter(store: Store) {
   return () => store.generation !== generation;
 }
 
-// A connected calendar's events are deleted there, not here.
+// An event read from Google whose changes here go back to Google. A
+// repeating event is never sent.
+export function sentToGoogle(event: CalendarEvent) {
+  return event.source === "google" && event.google_sync != null && event.google_sync !== "repeating";
+}
+
+// Any other event from a connected calendar is deleted there, not here.
 export function deletable(store: Store, event: CalendarEvent) {
-  return !store.plainEvent(event);
+  return !store.plainEvent(event) || sentToGoogle(event);
 }
 
 // Deletes `event`, asking which occurrences when it repeats. Undo makes the
 // event again, under a new id. A locked or extension event cannot be made
-// again from this device, so it asks first instead. `moved` says the
-// account changed since the event was read. Resolves true once something
-// was deleted.
+// again from this device, and one from Google would come back without its
+// guests, so those ask first instead. `moved` says the account changed since
+// the event was read. Resolves true once something was deleted.
 export async function deleteEvent(store: Store, event: CalendarEvent, moved = staleAfter(store)): Promise<boolean> {
-  const remakeable = !event.locked && !event.extension_id;
+  const fromGoogle = sentToGoogle(event);
+  const remakeable = !event.locked && !event.extension_id && !fromGoogle;
+  const question = `Delete “${event.title}”${fromGoogle && event.google_sync !== "not_sent" ? " here and in Google Calendar" : ""}?`;
   let changed: CalendarEvent[] = [];
   // An event whose text this device does not have cannot be made again.
   const readable = (e: CalendarEvent) => !e.locked && !!e.title;
@@ -73,7 +81,7 @@ export async function deleteEvent(store: Store, event: CalendarEvent, moved = st
       });
       return true;
     }
-  } else if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return false;
+  } else if (!remakeable && !(await confirm(question, { action: "Delete", danger: true }))) return false;
   if (moved()) return false;
   if (!(await attempt(() => store.deleteEvent(event.id)))) return false;
   if (remakeable) {
