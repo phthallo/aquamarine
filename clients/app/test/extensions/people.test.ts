@@ -5,6 +5,7 @@ import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { render } from "solid-js/web";
 import { Store } from "../../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
@@ -14,6 +15,7 @@ import { fillHostParts, prepareHtml } from "../../src/extensions/enhance";
 import { extensionViewScreen, sanitizeView } from "../../src/extensions/view";
 import { placedViews } from "../../src/extensions/placed";
 import { viewRoute } from "../../src/screens/routes";
+import { Answer } from "../../src/screens/ai_bar";
 import type { Nav } from "../../src/screens/shell";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
@@ -434,6 +436,27 @@ describe("The AI's changes to a person's log", () => {
     expect(dot.map((d) => [d.parentElement!.textContent, d.shadowRoot!.textContent])).toEqual([["Timeline", ", 1 suggestion"]]);
     placedViews(store)[0].show("Dinner");
     await vi.waitFor(() => expect(rows().map((r) => r === (r.getRootNode() as ShadowRoot).activeElement)).toEqual([true]));
+  });
+
+  it("lists every change in the answer card when the page shows only some of them, and accepts them all from there", async () => {
+    const { store, server, rows, press, above } = await open("timeline", (ana) => [
+      log("Dinner", "2026-12-18", "meal", [ana]), log("Call", "2026-12-15", "call", [ana]),
+      { id: "k1", tool: "tasks_create", summary: "Add task “Book the wall”", arguments: { title: "Book the wall" } }
+    ]);
+    await vi.waitFor(() => expect([rows().length, above()]).toEqual([2, []]));
+    const run = await store.api.aiRunStatus("r1");
+    const card = document.createElement("div");
+    document.body.append(card);
+    const close = render(() => Answer({ store, nav: { go() {}, task() {}, page() {} }, route: () => "", run, latest: true, send() {}, other() {} }), card);
+    onTestFinished(() => { close(); card.remove(); });
+
+    expect(card.querySelector(".uc-label")!.textContent).toBe("3 changes");
+    expect(card.querySelectorAll(".uc-items > li")).toHaveLength(3);
+    press(card, "Accept all");
+    await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode)).toEqual(["done", "done"]));
+    const saved = server.state.records.filter((r: any) => r.collection === "interactions").map((r: any) => r.data.summary).sort();
+    expect(saved).toEqual(["Call", "Dinner"]);
+    expect(server.state.tasks.map((t: any) => t.title)).toContain("Book the wall");
   });
 });
 
