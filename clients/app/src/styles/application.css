@@ -1152,7 +1152,7 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .doc .props-editor .field { align-items: center; }
   :root .settings .row .more { min-width: 44px; }
   :root .settings .subpage-link { min-height: 44px; }
-  :root .settings form :is(input[type="text"], select) { min-height: 44px; }
+  :root .settings form :is(input[type="text"], select) { min-height: var(--btn-h); }
   :root .wf-card :is(select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
   :root .wf-card .checks label { min-height: 44px; min-width: 44px; }
   :root :is(.settings label.check, .settings form label.row:has(> input:is([type="checkbox"], [type="radio"]))) { min-height: 44px; }
