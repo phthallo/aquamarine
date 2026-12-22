@@ -81,11 +81,12 @@ async function showSignIn(server) {
   } catch {}
 }
 
-// The token GitHub sign-in asks for works in one workspace, `account` or the
-// person's oldest.
+// The token GitHub sign-in asks for works in one workspace: `account`, the one
+// from before the last sign-in was lost, or the person's oldest.
 async function startGithub(account = "") {
   const server = cleanServer();
   if (!server || !await allowServer(server)) return;
+  account ||= (await AquamarineApi.settings()).account;
   await AquamarineApi.save({ server, token: "", account: "", scoped: false });
   setStatus("");
   try {

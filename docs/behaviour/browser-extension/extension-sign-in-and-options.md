@@ -62,7 +62,7 @@ The extension holds only optional access to web addresses, and the browser's per
 
 ### Finishing
 
-**Signing in.** When GitHub approves, the server returns a token limited to the scopes `read:workspace`, `read:tasks`, `write:tasks`, `read:calendar`, `read:routines` and `write:notes` (for "Clip page"), and valid in one workspace: the one the page asked for, or the person's oldest. The extension stores the token, then asks the server for the person's profile and stores that workspace's id.
+**Signing in.** When GitHub approves, the server returns a token limited to the scopes `read:workspace`, `read:tasks`, `write:tasks`, `read:calendar`, `read:routines`, `write:notes` (for "Clip page") and `browser:tasks` (for the Task tab), and valid in one workspace: the one the page asked for, the one from before the last sign-in was lost, or the person's oldest. A server from before browser tasks refuses the scope `browser:tasks`; the extension then asks again without it, and sign-in goes on. The extension stores the token, then asks the server for the person's profile and stores that workspace's id.
 
 - If the profile is complete, the page reads "Signed in as <name>", the extension starts its background refresh, and the toolbar badge fills in.
 - If the person has no profile yet, the page reads "Finish setting up your profile at <server> first." and the extension is not usable until they have done that in the app ([profile and onboarding](../start/profile-and-onboarding.md)).
@@ -75,6 +75,8 @@ The extension holds only optional access to web addresses, and the browser's per
 **Signing out.** "Sign out" tells the server to end this device's session (an error from the server is ignored), then clears the token, the workspace and the stored profile from this device. The page returns to the sign-in choices; the server address stays. The next captures show "Not connected". Captures still waiting for the server are not cleared; they go out after the person signs in again to the same server and workspace ([capture from the browser](capture-from-the-browser.md)).
 
 **Rejected token.** When the server answers any request with a 401, the extension clears the token and keeps the server address and workspace. The options page then opens on the sign-in choices, and the popup's "Sign in again" link opens it. Captures made meanwhile wait and go out after the next sign-in to the same server and workspace.
+
+**Sign-in without browser tasks.** A token without `browser:tasks`, such as one from before browser tasks existed, cannot run a task. The Task tab opens, reads "This sign-in can't run tasks" and shows "Sign in again". The button ends the old GitHub sign-in, keeps the server address and workspace, and opens the options page on the sign-in choices. A token that was pasted is only cleared from the extension, not ended on the server. When the new sign-in finishes, the Task tab reloads and starts the task. It asks in the same way when the extension is signed out.
 
 ## Modifiers
 
@@ -148,6 +150,7 @@ A rejected token (401) does not sign the extension out by itself. The stored tok
 - **Product call: the app's token form makes full-access tokens only.** The extension is told to use "a device token", with no way to limit it from the app. See [API tokens](../external/api-tokens.md).
 - **Not confirmed:** whether the browser keeps the optional access after the extension updates.
 - **Not confirmed:** whether a 401 should send the user back to sign-in; today the popup says to make a new token under Settings, Sign-in and devices and nothing more (bug-triage #41).
-- No test covers the sign-in page, the permission request or the sign-out; `clients/extension` has no test suite. The server's side of the GitHub device sign-in is covered by the contract cases `auth/session-github-device-not-set-up` and `auth/session-create-scoped` in `crates/aquamarine-contract/tests/cases/auth.rs`, owned by [sign-in](../start/sign-in.md).
+- Kept tests: `clients/app/test/extension_outbox.test.js` "signs in on a server from before browser tasks without their scope"; `clients/app/test/extension_task_start.test.js`; `clients/app/test/extension_popup.test.js` "opens the Task tab when the sign-in can't run tasks".
+- No test covers the sign-in page, the permission request or the sign-out. The server's side of the GitHub device sign-in is covered by the contract cases `auth/session-github-device-not-set-up` and `auth/session-create-scoped` in `crates/aquamarine-contract/tests/cases/auth.rs`, owned by [sign-in](../start/sign-in.md).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

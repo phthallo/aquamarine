@@ -19,6 +19,9 @@ beforeAll(async () => {
     if (server === "failing") return new Response("{}", { status: 503 });
     const body = JSON.parse(init.body);
     sent.push([new URL(url).pathname, init.headers["X-Aquamarine-Account"], body]);
+    if (body.scopes?.includes("browser:tasks")) return Response.json({ error: "Scopes must be from read:notes, write:notes, read:extensions:<id> or write:extensions:<id>" }, { status: 422 });
+    if (body.device_code === "expired") return Response.json({ error: "That sign-in has expired. Try again." }, { status: 401 });
+    if (body.device_code) return Response.json({ token: "new" }, { status: 201 });
     if (body.title === "Refused") return new Response(JSON.stringify({ error: "invalid" }), { status: 422 });
     return new Response(JSON.stringify({ id: "t1", tasks: [{ id: "t1" }] }), { status: 201 });
   });
@@ -54,5 +57,15 @@ describe("browser extension offline captures", () => {
     expect(new Set(sent.map(([, , body]) => body.id)).size).toBe(4);
     expect(await api.waiting()).toBe(0);
     expect(await api.capture("Online")).toMatchObject({ tasks: [{ id: "t1" }] });
+  });
+});
+
+describe("browser extension GitHub sign-in", () => {
+  it("signs in on a server from before browser tasks without their scope", async () => {
+    server = "up";
+    const api = globalThis.AquamarineApi;
+    expect(await api.githubToken("https://old", "code", "a1")).toEqual({ token: "new" });
+    expect(sent.at(-1)[2]).toMatchObject({ account_id: "a1", scopes: ["read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines", "write:notes"] });
+    await expect(api.githubToken("https://old", "expired", "a1")).rejects.toThrow("That sign-in has expired. Try again.");
   });
 });
