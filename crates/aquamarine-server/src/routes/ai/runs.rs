@@ -17,7 +17,7 @@ use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::agent::{self, SELECTION_LIMIT};
-use super::{actions, blocks, fixed_step, providers, require_ai_enabled};
+use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::{tasks, workflows};
@@ -202,15 +202,32 @@ async fn with_actions(
     for (run, action) in actions::of_runs(conn, &ids).await? {
         by_run.entry(run).or_default().push(action.json(zone));
     }
+    let mut browser_tasks = browser::infos(conn, &ids).await?;
     Ok(runs
         .iter()
         .map(|run| {
             let actions = by_run.remove(&run.id).unwrap_or_default();
             let mut out = run.json(zone, !actions.is_empty());
             out.insert("actions".into(), Value::Array(actions));
+            if let Some(task) = browser_tasks.remove(&run.id) {
+                out.insert("browser".into(), task);
+            }
             Value::Object(out)
         })
         .collect())
+}
+
+/// Run `id` with its actions, as [`show`] answers it.
+pub(super) async fn answer(conn: &mut PgConnection, id: Uuid, zone: Tz) -> Result<Value, ApiError> {
+    let row = sqlx::query(&format!("SELECT {COLUMNS} FROM ai_runs WHERE id = $1"))
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let run = AiRun::from_row(&row)?;
+    Ok(with_actions(conn, &[run], zone)
+        .await?
+        .pop()
+        .unwrap_or_default())
 }
 
 /// Runs of a workflow per page.
@@ -316,7 +333,8 @@ pub(crate) enum Stale {
 /// the run was made, and the queue ends that job's run itself
 /// (`agent::discarded`). Nothing else ends a run whose job is gone, or whose
 /// job stays taken because the queue could not save how it ended. A run a
-/// device drives has no job; its time counts from its last request.
+/// device drives has no job; its time counts from its last request. A
+/// browser task has its own limits (`browser::sweep`).
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
     let (scope, id) = match which {
         Stale::Run(id) => ("id = $4", Some(id)),
@@ -332,7 +350,7 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
         "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
          WHEN workflow_id IS NULL THEN 'The request took too long and was stopped.' \
          ELSE 'The run stopped before it finished.' END \
-         WHERE {scope} AND status = 'running' AND CASE \
+         WHERE {scope} AND status = 'running' AND NOT context ? 'browser' AND CASE \
          WHEN context @> '{{\"device_loop\": true}}' THEN updated_at ELSE created_at END < $2 \
          AND (workflow_id IS NULL OR NOT EXISTS (SELECT 1 FROM queue_jobs q \
          WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL \
@@ -508,6 +526,11 @@ async fn cancel(
 ) -> Result<Json<Value>, ApiError> {
     let mut tx = state.pool.begin().await?;
     let mut run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    if browser::stop(&mut tx, &ctx, run.id).await? {
+        let out = answer(&mut tx, run.id, ctx.zone).await?;
+        tx.commit().await?;
+        return Ok(Json(out));
+    }
     let stopped = sqlx::query(
         "UPDATE ai_runs SET status = 'cancelled', updated_at = $2 \
          WHERE id = $1 AND status = 'running'",
@@ -1049,6 +1072,7 @@ async fn destroy(
             "This run is still going. Stop it before you delete it.",
         ));
     }
+    browser::stop(&mut tx, &ctx, root.id).await?;
     sqlx::query("DELETE FROM ai_actions WHERE ai_run_id = $1")
         .bind(root.id)
         .execute(&mut *tx)

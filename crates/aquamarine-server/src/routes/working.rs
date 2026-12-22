@@ -15,9 +15,9 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::activity::limit_of;
-use super::ai::agent;
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
+use super::ai::{agent, browser};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, time};
@@ -277,6 +277,10 @@ async fn stop(
     let id = Uuid::parse_str(id.trim())
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "Not found"))?;
     let mut tx = state.pool.begin().await?;
+    if browser::stop(&mut tx, &ctx, id).await? {
+        tx.commit().await?;
+        return Ok(Json(json!({ "stopped": true })));
+    }
     let run: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE ai_runs SET status = 'cancelled', updated_at = $4 \
          WHERE id = $1 AND account_id = $2 AND user_id = $3 AND status = 'running' \

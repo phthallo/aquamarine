@@ -16,6 +16,7 @@ pub(crate) mod agent;
 pub mod ask;
 pub(crate) mod auto_offer;
 mod blocks;
+pub mod browser;
 mod catalog;
 mod checks;
 mod context;
@@ -66,6 +67,7 @@ pub fn router() -> Router<AppState> {
         .merge(web_search::router())
         .merge(runs::router())
         .merge(actions::router())
+        .merge(browser::router())
         .merge(ask::router())
         .merge(suggestions::router())
         .merge(people::router())

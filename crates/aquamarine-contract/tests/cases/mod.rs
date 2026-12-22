@@ -8,6 +8,7 @@ mod attachments;
 mod audience_agents;
 mod auth;
 mod authenticator;
+mod browser;
 mod calendar;
 mod context;
 mod device;
@@ -92,6 +93,7 @@ pub fn all() -> Vec<Case> {
         site::CASES,
         published::CASES,
         ai::CASES,
+        browser::CASES,
         keys::CASES,
         live::CASES,
         sealed::CASES,

@@ -611,18 +611,31 @@ impl Env {
     /// Opens the event stream at `path` under `/api/v1`; fails on any
     /// status but 200.
     pub fn events(&self, path: &str, token: &str, account: &str) -> Result<Events, String> {
+        self.events_with(path, token, account, &[])
+    }
+
+    /// [`Env::events`] with more headers.
+    pub fn events_with(
+        &self,
+        path: &str,
+        token: &str,
+        account: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Events, String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(STREAM_LIMIT))
             .build()
             .into();
-        let response = agent
+        let mut request = agent
             .get(format!("{}/api/v1{path}", self.base))
             .header("Accept", "text/event-stream")
             .header("Authorization", format!("Bearer {token}"))
-            .header("X-Aquamarine-Account", account)
-            .call()
-            .map_err(|e| format!("GET {path}: {e}"))?;
+            .header("X-Aquamarine-Account", account);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request.call().map_err(|e| format!("GET {path}: {e}"))?;
         if response.status() != 200 {
             return Err(format!("GET {path}: answered {}", response.status()));
         }

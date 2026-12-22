@@ -14,6 +14,7 @@ use super::actions::{
     Action, ActionStatus, SEALED_PAGE_UNDO, VALID, forget_page_undo, forget_sealed_note,
     forget_sealed_record, forget_sealed_text, saved,
 };
+use super::browser::results::TOOL as RESULTS;
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
@@ -926,7 +927,9 @@ async fn snapshot(
 ) -> Result<Option<Value>, ApiError> {
     let account = ws.account_id;
     Ok(Some(match name {
-        "notes_update"
+        RESULTS if id.is_empty() => return Ok(None),
+        RESULTS
+        | "notes_update"
         | "notes_append"
         | "notes_upsert"
         | "notes_replace_section"
@@ -1164,7 +1167,7 @@ fn created(name: &str, result: Option<&Value>) -> Option<Value> {
         .cloned()
         .unwrap_or(Value::Null);
     let kind = match name {
-        "notes_create" | "notes_restore" => "archive_page",
+        "notes_create" | "notes_restore" | RESULTS => "archive_page",
         "projects_create" => "destroy_project",
         "tasks_create" => "destroy_task",
         "events_create" => "destroy_event",

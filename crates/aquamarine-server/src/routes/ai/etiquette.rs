@@ -54,6 +54,7 @@ pub(crate) fn target(tool: &str, arguments: &Value) -> Option<Target> {
         | "notes_merge"
         | "notes_add_card"
         | "notes_edit_canvas"
+        | "notes_add_results"
         | "notes_move" => "Page",
         "tasks_update" | "tasks_complete" | "tasks_reopen" | "tasks_pause" | "tasks_resume"
         | "tasks_unschedule" | "tasks_merge" => "Task",

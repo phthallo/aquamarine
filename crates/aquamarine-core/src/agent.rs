@@ -12,6 +12,11 @@ use crate::workflow_steps;
 
 /// The server's `MAX_TURNS`: it refuses tool calls after this many requests.
 pub const MAX_STEPS: usize = 10;
+/// The limits of a browser task: how long it may work, not counting the
+/// time it waits for the member, its actions, and the tabs it has open.
+pub const BROWSER_MINUTES: i64 = 20;
+pub const BROWSER_STEPS: i64 = 60;
+pub const BROWSER_TABS: usize = 6;
 /// Tool calls the server takes in one request of a device-driven run.
 pub const CALLS_PER_REQUEST: usize = 20;
 pub const MAX_TOKENS: i64 = 16_000;

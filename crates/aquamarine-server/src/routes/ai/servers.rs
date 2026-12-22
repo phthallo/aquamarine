@@ -156,6 +156,10 @@ impl Stored {
         self.name.as_deref().unwrap_or("")
     }
 
+    pub(super) fn host(&self) -> String {
+        super::providers::url_host(&self.url)
+    }
+
     fn service(&self) -> Option<&'static Service> {
         catalog::service(self.preset.as_deref()?)
     }

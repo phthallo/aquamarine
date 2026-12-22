@@ -192,6 +192,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::published::router())
         .merge(routes::view_feeds::public_router())
         .merge(routes::ai::endpoint::router())
+        .merge(routes::ai::browser::site_router())
         .merge(routes::mcp_oauth::router())
         .nest("/api/v1", api)
         .fallback(routes::not_found)

@@ -55,6 +55,10 @@
       "covers": "Ask the member's workflows that have the start \"An outside client asks\" to run, and over MCP the agents that have one (`ask_agent`). An extension cannot hold it; an MCP client holds it only when the member ticks it at sign-in."
     },
     {
+      "scope": "browser:tasks",
+      "covers": "Carry out the member's browser tasks: read a task's request and sites, take its steps and answer them. The browser extension asks for it at sign-in. An extension of the app cannot hold it."
+    },
+    {
       "scope": "propose:workflows",
       "covers": "Propose workflows, which stay paused and never run until the member reviews and saves them, and replace or withdraw the token's own proposals. An extension cannot hold it; an MCP client holds it only when the member ticks it at sign-in."
     }
@@ -1213,7 +1217,7 @@
           ],
           "path": "/needs",
           "scope": "full",
-          "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered, or `{kind: \"paused\", id, at, workflow_name, error}` for one of the member's workflows paused after 3 failed runs, with its last run's error. A full session only."
+          "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered, or `{kind: \"paused\", id, at, workflow_name, error}` for one of the member's workflows paused after 3 failed runs, with its last run's error, or `{kind: \"browser\", id, at, conversation_id, browser}` for a browser task with a question that waits in its Task tab, where alone it can be answered; `browser` is as `GET /ai/runs/:id` answers it. A full session only."
         },
         {
           "verbs": [
@@ -1798,7 +1802,7 @@
           ],
           "path": "/ai/runs/:id",
           "scope": "full",
-          "description": "One AI request, its proposed actions, and `question` when the model asked one. `blocks` lists the answer in display order: `text` (the reply), `records` (a `title`, an `empty` line and `items` of tasks, events and notes the model showed, each with `kind`, `id`, `title`, `when`, `all_day` and `status`), `proposals` (where the proposed actions go), `question` (the `text` of the model's question and up to 4 `options`, which the reply's `text` block leaves out) and `actions` (up to 3 suggested follow-ups, each a `label` and the `prompt` it sends). Clients should show the `text` of a block type they don't know. An action proposed again by a later run of the conversation, for the same record or title, has status `replaced`."
+          "description": "One AI request, its proposed actions, and `question` when the model asked one. `blocks` lists the answer in display order: `text` (the reply), `records` (a `title`, an `empty` line and `items` of tasks, events and notes the model showed, each with `kind`, `id`, `title`, `when`, `all_day` and `status`), `proposals` (where the proposed actions go), `question` (the `text` of the model's question and up to 4 `options`, which the reply's `text` block leaves out) and `actions` (up to 3 suggested follow-ups, each a `label` and the `prompt` it sends). Clients should show the `text` of a block type they don't know. An action proposed again by a later run of the conversation, for the same record or title, has status `replaced`. `browser` is null, or for a browser task `{state, title, sites [{url, note, ticked}], steps, step_limit, waiting [{kind, site, label, total}], paused_by, start_path, ended_reason}`: `state` is planning, ready, running, paused or ended; `start_path` is the page that starts the task in the browser that opens it, while the state is ready; and `ended_reason` is finished, stopped, step_limit, time_limit, paused_too_long or failed."
         },
         {
           "verbs": [
@@ -1814,7 +1818,7 @@
           ],
           "path": "/ai/runs/:id/cancel",
           "scope": "full",
-          "description": "Stops a running run, with status `cancelled`. The run stops between pieces of the model's reply or before its next tool call. Changes it already proposed or saved stay. A run that has ended is answered as it is."
+          "description": "Stops a running run, with status `cancelled`. The run stops between pieces of the model's reply or before its next tool call. Changes it already proposed or saved stay. A browser task stops in its Task tab too, and the cards it saved are proposed. A run that has ended is answered as it is."
         },
         {
           "verbs": [
@@ -1839,6 +1843,77 @@
           "path": "/ai/runs/:id/finish",
           "scope": "full",
           "description": "Ends a workflow run a device drives with `reply` (at most 20,000 characters), or with `failed: true` and `error` (at most 500). Answers the run as `GET /ai/runs/:id` does; 409 once it has ended. Such a run that gets no request for 15 minutes is failed."
+        }
+      ]
+    },
+    {
+      "title": "AI: Browser tasks",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/browser/tasks",
+          "scope": "full",
+          "description": "Makes a browser task from `prompt` (at most 2,000 characters), with optional `sites` (at most 20 addresses), `canvas_id`, the canvas its results go on instead of a new one, and `page_id`, a note it may read. The model proposes more sites, and the member starts the task in their browser at the run's `browser.start_path` within 24 hours. Uses the member's own AI provider. Answers 202 with the run as `GET /ai/runs/:id` does; 422 with the code `notes_encrypted` while the workspace's notes are encrypted; 429 past 30 runs a minute for the user."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/browser/tasks/:id/pause",
+          "scope": "full",
+          "description": "Pauses a started task and answers its run. Only the Task tab resumes it. `POST /ai/runs/:id/cancel` stops it."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/browser/tasks/:id",
+          "scope": [
+            "browser:tasks"
+          ],
+          "description": "What the extension reads before it starts a task: `{kind: \"browser_task\", id, state}`. 409 with the code `planning` while the sites are being chosen, 404 for another member's task."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/browser/tasks/:id/start",
+          "scope": [
+            "browser:tasks"
+          ],
+          "description": "Gives the task to this browser, once: `{version, extension, browser}` answers `{id, title, request, sites, key}`. The Task tab's other requests send `key` back in the header `X-Aquamarine-Task-Key`; without the right one they answer 403 with the code `wrong_task_key`. 409 with the code `planning`, `already_started` or `another_task_running` (this sign-in has a task that has not ended), and 410 with the code `ended` once the task has ended or was not started within 24 hours."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/browser/tasks/:id/resume",
+          "scope": [
+            "browser:tasks"
+          ],
+          "description": "The task again, without its key, for a Task tab that was reloaded. The task is then paused until the Task tab sends `resume`. Needs the task's key. 410 with the code `ended` once it has ended."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/browser/tasks/:id/events",
+          "scope": [
+            "browser:tasks"
+          ],
+          "description": "Server-sent events for the Task tab: `action` (one step to carry out), `site` (a site found on the way), `pause`, and `end` with its `reason`. A new stream takes the place of the last one and sends each action without a result again under its first id; with `Last-Event-ID` it leaves out the other events up to that one. The task is paused while no stream is open. The server closes a stream after 5 minutes. Needs the task's key."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/browser/tasks/:id/messages",
+          "scope": [
+            "browser:tasks"
+          ],
+          "description": "One message from the Task tab: `{id, type, ...}` with `type` ready, permissions, pause, resume, stop, site_skipped, approval_asked, approval_answered or result. Answers 204, also to an `id` it has had. 422 for a message that does not fit or names an action this task did not send, and for a result that the member's choices rule out, which ends the task; 410 with the code `ended` once it has ended. Needs the task's key."
         }
       ]
     },
