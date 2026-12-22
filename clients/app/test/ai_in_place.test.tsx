@@ -159,6 +159,47 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("draws a proposed repeating event on each day it falls on, and decides it as one change", async () => {
+    // Monday to Sunday of one week, whatever day the suite runs on.
+    const week = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"];
+    const event = { title: "Revision", starts_at: `${week[1]}T10:00:00`, ends_at: `${week[1]}T11:00:00`, recurrence: "FREQ=DAILY;COUNT=5", excluded_dates: [week[3]] };
+    const { store, applied } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Revision”", arguments: event }], { server: { today: week[1] } });
+    const blocks = () => [...content().querySelectorAll<HTMLElement>(".col .block.ai-pending")];
+    const days = () => blocks().map((b) => b.closest<HTMLElement>(".col")!.dataset.date);
+    await waitFor(() => expect(days()).toEqual([week[1], week[2], week[4], week[5]]));
+
+    fireEvent.click(button(blocks()[1], "Proposed: Revision, 10:00"));
+    await waitFor(() => expect(document.querySelectorAll("[role=dialog][aria-label='Revision']")).toHaveLength(1));
+    fireEvent.click(button(document.querySelector("[role=dialog][aria-label='Revision']")!, "Add event"));
+    await waitFor(() => expect(blocks()).toEqual([]));
+    expect(applied()).toEqual(["a1"]);
+    store.stop();
+  });
+
+  it("adds only the newest answer's events from the calendar's bar, and names the earlier ones", async () => {
+    const day = isoDate(new Date());
+    const event = (id: string, title: string, hour: string, run_id: string, created_at: string, recurrence?: string) => ({ id, run_id, created_at, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T${hour}:00:00`, ends_at: `${day}T${hour}:15:00`, recurrence } });
+    const { server, store } = await ask("calendar", [
+      event("a1", "Dentist", "10", "old", "2026-11-01T08:00:00Z"),
+      event("a2", "Reading", "12", "new", "2026-11-02T08:00:00Z", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4"),
+      event("a3", "Stand-up", "14", "new", "2026-11-02T08:00:00Z")
+    ], { server: { today: day } });
+    const bar = () => content().querySelector<HTMLElement>(".ai-proposal-bar")!;
+    expect(bar().querySelector(".label")!.textContent).toBe("Add 2 events 1 more from earlier");
+    fireEvent.click(bar().querySelector(".label")!);
+    expect([...bar().querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "Add event “Reading” today, 12:00–12:15, every 2 weeks on Mon, Wed, 4 times",
+      "Add event “Stand-up” today, 14:00–14:15",
+      "From earlier",
+      "Add event “Dentist” today, 10:00–10:15"
+    ]);
+
+    fireEvent.click(button(bar(), "Add 2"));
+    await waitFor(() => expect(server.state.events.map((e: any) => e.title).sort()).toEqual(["Reading", "Stand-up"]));
+    await waitFor(() => expect([...content().querySelectorAll(".block.ai-pending .n")].map((n) => n.textContent)).toEqual(["Dentist"]));
+    store.stop();
+  });
+
   it("answers with record lists, a card of proposals with an editable title, and next-step buttons", async () => {
     const blocks = [
       { type: "text", text: "Nothing next week yet." },
@@ -242,7 +283,7 @@ describe("AI changes in place", () => {
     // The inbox list shows them, so the bar is one link to them, with no buttons of its own.
     await wait();
     const group = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
-    expect(group.querySelector(".ai-to-rows")!.textContent).toBe("3 tasks below ↓");
+    expect(group.querySelector(".ai-to-rows")!.textContent).toBe("3 tasks below");
     expect(group.querySelector(".ai-items, .ai-decide")).toBeNull();
     fireEvent.click(button(content(), "Add all"));
     await wait(100);

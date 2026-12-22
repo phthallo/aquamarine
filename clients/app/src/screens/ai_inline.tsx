@@ -102,7 +102,10 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
 // `nav`, the label goes to the changes, the next one on each click; a
 // change no screen shows opens the list of changes instead. With `list`
 // the label always opens that list, where each change is decided alone.
-export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
+// `earlier`: changes of other answers, counted beside the label and listed
+// under their own heading. The buttons never decide them. `when` is a
+// change's day and time, shown after its name in the list.
+export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; earlier?: AiAction[]; when?: (action: AiAction) => string; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
   const store = useStore(props.store);
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
@@ -116,6 +119,14 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   const named = (name: string | null | undefined, text: string) => (name ? `${name}: ${text}` : text);
   const summary = (a: AiAction) => (workflow() ? summaryText(a) : named(a.workflow_name, summaryText(a)));
   const text = () => props.label || named(workflow(), groupLabel(props.actions));
+  const earlier = () => props.earlier ?? [];
+  // "Add 2" says how many where "Add all" could take in the earlier ones.
+  const all = (verb: string) => (earlier().length && props.actions.length > 1 ? verb.replace(/ all$/, ` ${props.actions.length}`) : verb);
+  const row = (action: AiAction) => (
+    <ProposalRow as="li" store={props.store} action={action} icons {...marks(action)} name={
+      <span class="summary">{summary(action)}<Show when={props.when?.(action)}>{(when) => <>{" "}<span class="when">{when()}</span></>}</Show></span>
+    } />
+  );
   let next = 0;
   const showNext = () => {
     if (listed()) return setListed(false);
@@ -127,21 +138,23 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         <Show when={props.actions.length}>
           <Show when={props.nav || props.list} fallback={<span class="label" title={props.label}>{text()}</span>}>
-            <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map(summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}<Show when={props.list}>{" "}{listed() ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}</Show></button>
+            <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map(summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}<Show when={props.list}>{" "}{listed() ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}</Show><Show when={earlier().length}><span class="earlier">{earlier().length} more from earlier</span></Show></button>
           </Show>
         </Show>
         <Show when={listed() && props.actions.length}>
           <ul class="ai-proposal-list">
-            <For each={props.actions}>{(action) => (
-              <ProposalRow as="li" store={props.store} action={action} icons {...marks(action)} name={<span class="summary">{summary(action)}</span>} />
-            )}</For>
+            <For each={props.actions}>{row}</For>
+            <Show when={earlier().length}>
+              <li class="heading">From earlier</li>
+              <For each={earlier()}>{row}</For>
+            </Show>
           </ul>
         </Show>
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
         <Show when={props.actions.length && !running() && !failed()}>
           <span class="ai-decide">
-            <Button variant="outline" size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>{allVerb(props.actions)}</Button>
-            <Button variant="ghost" size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : "Dismiss all"}</Button>
+            <Button variant="outline" size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>{all(allVerb(props.actions))}</Button>
+            <Button variant="ghost" size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : all("Dismiss all")}</Button>
           </span>
         </Show>
       </div>

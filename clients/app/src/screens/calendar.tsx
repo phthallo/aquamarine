@@ -21,8 +21,8 @@ import { CheckButton } from "~/ui/check-button";
 import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
-import { RepeatField } from "./repeat_field";
-import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
+import { RepeatField, repeatText } from "./repeat_field";
+import { formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
@@ -42,7 +42,7 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { COARSE, atMost, useMedia, useTileSize } from "~/ui/responsive";
-import { dayLabel, fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
+import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
@@ -403,14 +403,57 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const struck = (eventId: string) => proposed().some((a) =>
     a.arguments.id === eventId && (a.tool === "events_delete" || (a.tool === "events_update" && !!(a.arguments.starts_at || a.arguments.ends_at))));
   const eventById = (id: unknown) => data()?.days.flatMap((d) => d.events).find((e) => e.id === id);
-  const proposedOn = (ymd: string) => proposed()
-    .flatMap((action) => {
-      if (action.tool === "events_create") return [{ action, event: pendingEvent(action) }];
-      const moved = action.tool === "events_update" && (action.arguments.starts_at || action.arguments.ends_at);
-      const before = moved ? eventById(action.arguments.id) : undefined;
-      return before ? [{ action, event: movedEvent(action, before) }] : [];
-    })
+  // Repeats can be drawn once the WebAssembly has loaded.
+  const repeatsReady = createMemo(() => { store(); return wasmLoaded(); });
+  // The server reads a new event's repeat rule in the workspace's timezone.
+  const savedZone = createMemo(workspaceZone);
+  // A proposed event that repeats is drawn on each day it falls on.
+  const proposedBlocks = createMemo(() => proposed().flatMap((action): { action: AiAction; event: CalendarEvent }[] => {
+    if (action.tool === "events_create") {
+      const { recurrence, excluded_dates: skipped } = action.arguments;
+      const event: CalendarEvent = {
+        ...pendingEvent(action),
+        timezone: savedZone(),
+        recurrence: typeof recurrence === "string" ? recurrence : null,
+        excluded_dates: Array.isArray(skipped) ? skipped.map(String) : []
+      };
+      const shown = event.recurrence && !repeatsReady() ? [event] : occurrencesIn(event, range().from, range().to);
+      return shown.map((one) => ({ action, event: one }));
+    }
+    const moved = action.tool === "events_update" && (action.arguments.starts_at || action.arguments.ends_at);
+    const before = moved ? eventById(action.arguments.id) : undefined;
+    return before ? [{ action, event: movedEvent(action, before) }] : [];
+  }));
+  const proposedOn = (ymd: string) => proposedBlocks()
     .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, zone()) === ymd; });
+  // The day and time a change puts its event on, and how it repeats:
+  // "tomorrow, 07:00–07:30, daily". Empty for an event of days not loaded.
+  const proposedWhen = (action: AiAction) => {
+    const args = action.arguments;
+    const before = action.tool === "events_create" ? undefined : eventById(args.id);
+    const event = !before ? pendingEvent(action) : args.starts_at || args.ends_at ? movedEvent(action, before) : before;
+    const start = parseTime(event.starts_at), end = parseTime(event.ends_at);
+    if (!start) return "";
+    const out: string[] = [];
+    if (event.all_day) {
+      const { first, last } = allDayDays(start.toISOString(), end?.toISOString(), event.timezone || zone());
+      out.push(first === last ? fmtDay(first, today()) : `${fmtDay(first, today())} – ${fmtDay(last, today())}`);
+    } else out.push(fmtDay(dayIn(start, zone()), today()), end ? `${timeOf(start)}–${timeOf(end)}` : timeOf(start));
+    const repeats = typeof args.recurrence === "string" ? args.recurrence : before?.recurrence;
+    const rule = repeats && repeatsReady() ? parseRule(repeats) : null;
+    if (rule) out.push(repeatText(rule, today()));
+    return out.join(", ");
+  };
+  // The bar decides the changes of one answer, the newest first, and names
+  // the others beside it. While it decides them, or some failed, it stays
+  // on that answer.
+  const deciding = () => { const bulk = store().ai.bulks.get("calendar"); return !!bulk && (bulk.running || !!bulk.failed.length); };
+  const answer = createMemo<{ key: string; actions: AiAction[]; others: AiAction[] }>((last) => {
+    const keyOf = (a: AiAction) => a.run_id ?? a.client ?? "";
+    const newest = proposed().reduce<AiAction | null>((n, a) => (!n || a.created_at > n.created_at ? a : n), null);
+    const key = (deciding() && last.key) || (newest ? keyOf(newest) : "");
+    return { key, actions: proposed().filter((a) => keyOf(a) === key), others: proposed().filter((a) => keyOf(a) !== key) };
+  }, { key: "", actions: [], others: [] });
   const timed = (day: CalendarDay): Timed<Item>[] => {
     const out: Timed<Item>[] = [];
     const all = [...day.events.map((event) => ({ event, action: undefined as AiAction | undefined })), ...proposedOn(day.date)];
@@ -589,13 +632,15 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   };
   // A proposed event: Add and Dismiss show on it under the pointer or the
   // focus, and a press on it opens them at full size with the whole title.
-  // The open one is kept by id: a sync draws every block again.
-  const [deciding, setDeciding] = createSignal<string | null>(null);
+  // The open one is kept by id and start, so it survives its block being drawn
+  // again: a repeating event has one block a day.
+  const [openBlock, setOpenBlock] = createSignal<string | null>(null);
   const ProposedEvent = (p: { block: Placed<Item>; event: CalendarEvent; action: AiAction }) => {
     const title = () => p.event.title || "Untitled";
+    const key = () => `${p.action.id} ${p.event.starts_at}`;
     return (
       <div class={`block proposed ai-pending${short(p.block) ? " short" : ""}`} style={blockBox(p.block)} title={`Proposed: ${title()}, ${timeOf(p.block.start)}`} {...marks(p.action)}>
-        <Popover open={deciding() === p.action.id} onOpenChange={(on) => setDeciding(on ? p.action.id : null)} placement="bottom-start">
+        <Popover open={openBlock() === key()} onOpenChange={(on) => setOpenBlock(on ? key() : null)} placement="bottom-start">
           <PopoverTrigger as="button" type="button" class="open" aria-label={`Proposed: ${title()}, ${timeOf(p.block.start)}`}>
             <span class="n">{title()}</span>
             <span class="t">{timeOf(p.block.start)}</span>
@@ -930,9 +975,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       )}</Show>
       <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={error()}><LoadState error={error()} retry={reload} /></Show>
-        <Show when={proposed().length > (eink() ? 0 : 1) || store().ai.bulks.get("calendar")}>
-          <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} list />
-        </Show>
         <div class="week-wrap">
           <div
             class="week"
@@ -1106,6 +1148,11 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 version={() => [dates(), shownHours(), hourHeight()]} controls={setInkControls} />
             </Show>
           </div>
+          <Show when={proposed().length > (eink() ? 0 : 1) || deciding()}>
+            <div class="calendar-proposals">
+              <ProposalBar store={props.store} bulkKey="calendar" actions={answer().actions} earlier={answer().others} when={proposedWhen} list />
+            </div>
+          </Show>
           {/* The pen's tools stay at the corner of the grid while it scrolls. */}
           <Show when={inkOn() && inkTool()}>
             <div class="calendar-ink-corner">

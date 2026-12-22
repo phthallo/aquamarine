@@ -141,7 +141,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     expect(runs()[0].body.context.task_ids).toEqual(["t1"]);
     expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
     // The list shows the change, so the card links to it; the header lists no changes.
-    expect(card.querySelector(".ai-to-rows")!.textContent).toBe("1 task below ↓");
+    expect(card.querySelector(".ai-to-rows")!.textContent).toBe("1 task below");
     expect(card.querySelector(".ai-items")).toBeNull();
     expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
 
@@ -285,7 +285,7 @@ describe("the AI beside what it is about, on a wide window", () => {
       await resized();
       expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false, false]);
       expect(apart(row)).toBe(true);
-      expect(cards()[2]!.querySelector(".ai-to-rows")!.textContent).toBe("1 task above ↑");
+      expect(cards()[2]!.querySelector(".ai-to-rows")!.textContent).toBe("1 task above");
 
       // The card in use is too tall to clear a change across the page, and
       // folding the others would not help.

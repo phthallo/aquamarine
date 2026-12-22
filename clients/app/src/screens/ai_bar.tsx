@@ -354,9 +354,7 @@ function GroupRow(props: GroupProps) {
     <div class="ai-group" ref={setGroupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
       <Show when={inPlace()}>{(where) => (
         <div class="ai-group-head">
-          <button type="button" class="link ai-link ai-to-rows" onClick={() => revealOnScreen(proposed()[0])}>
-            {countLabel(proposed())} {where() === "above" ? "above ↑" : "below ↓"}
-          </button>
+          <Button variant="ghost" size="sm" class="ai-to-rows" onClick={() => revealOnScreen(proposed()[0])}>{countLabel(proposed())} {where()}</Button>
           <Show when={applied().length}><span class="ai-applied">{applied().length} {pastOfAll(applied())}</span></Show>
         </div>
       )}</Show>

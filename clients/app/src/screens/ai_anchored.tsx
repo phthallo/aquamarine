@@ -129,7 +129,7 @@ function pageBoxes(vh: number) {
   const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
   const heads = new Set([...document.querySelectorAll(".content h1")].filter((h) => !h.closest(".prose")).map((h) => h.closest(".content header") ?? h));
   const titles = [...heads, ...document.querySelectorAll(".content .today-tabs, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
-  const composer = [...document.querySelectorAll(".today-tray .composer")].map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
+  const composer = [...document.querySelectorAll(".today-tray .composer, .calendar-proposals .ai-proposal-bar")].map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
   const days = [...document.querySelectorAll(".content .calendar-page .week")].flatMap((week) => {
     const row = week.querySelector(":scope > .head")?.getBoundingClientRect();
     const { left, width } = week.getBoundingClientRect();
@@ -190,7 +190,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     let top = Infinity;
     let right = -Infinity;
     let composer: DOMRect | undefined;
-    for (const bar of document.querySelectorAll<HTMLElement>("[data-bottom-chrome], .today-tray")) {
+    for (const bar of document.querySelectorAll<HTMLElement>("[data-bottom-chrome], .today-tray, .calendar-proposals .ai-proposal-bar")) {
       // Today's tray is a whole column on wide screens; only its box is low.
       const own = bar.querySelector(".composer")?.getBoundingClientRect();
       const b = own ?? bar.getBoundingClientRect();
