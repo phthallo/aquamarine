@@ -164,10 +164,13 @@ impl Stored {
     /// listed service only a tool listed as one that reads, whatever the
     /// service itself says about its tools.
     fn may_allow(&self, name: &Value) -> bool {
-        self.preset.is_none()
-            || name
-                .as_str()
-                .is_some_and(|name| self.service().is_some_and(|s| s.only_reads(name)))
+        self.preset.is_none() || name.as_str().is_some_and(|name| self.only_reads(name))
+    }
+
+    /// Whether this is a listed service and `name` a tool listed as one that
+    /// only reads.
+    pub(super) fn only_reads(&self, name: &str) -> bool {
+        self.service().is_some_and(|s| s.only_reads(name))
     }
 
     /// The team a Slack sign-in answered with.
@@ -1022,4 +1025,61 @@ pub(super) fn read_start_token(token: &str) -> Option<StartToken> {
         account_id: id("account_id")?,
         web: data.get("web") == Some(&Value::Bool(true)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use aquamarine_core::labels::Kind;
+
+    use super::super::toolbox::Tool;
+    use super::*;
+
+    #[test]
+    fn only_an_allowed_listed_read_counts_as_reading_a_service() {
+        let id = Uuid::from_u128(7);
+        let kind = |preset: Option<&str>, name: &str, allowed: bool| {
+            let server = Stored {
+                id,
+                name: Some("Slack".into()),
+                url: String::new(),
+                preset: preset.map(str::to_string),
+                enabled: true,
+                auth_kind: None,
+                header_name: None,
+                header_value: None,
+                oauth_client_id: None,
+                oauth_client_secret: None,
+                oauth_tokens: None,
+                oauth_client_information: None,
+                tools: json!([]),
+                allowed_tools: json!([]),
+            };
+            Tool {
+                name: format!("slack__{name}"),
+                description: String::new(),
+                input_schema: json!({}),
+                write: !allowed,
+                server: Some(server),
+                remote_name: Some(name.into()),
+                extension: None,
+            }
+            .kind()
+        };
+        assert_eq!(
+            kind(Some("slack"), "slack_read_thread", true),
+            Kind::ServiceRead(7)
+        );
+        for (preset, name, allowed) in [
+            (Some("slack"), "slack_read_thread", false),
+            (Some("slack"), "slack_send_message", true),
+            (Some("linear"), "slack_read_thread", true),
+            (None, "slack_read_thread", true),
+        ] {
+            assert_eq!(
+                kind(preset, name, allowed),
+                Kind::Remote,
+                "{preset:?} {name} {allowed}"
+            );
+        }
+    }
 }

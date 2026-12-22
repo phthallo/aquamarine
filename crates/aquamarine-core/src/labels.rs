@@ -102,6 +102,9 @@ pub struct Labels {
     /// Text from outside the workspace: a web page, a search, a remote MCP
     /// result, a clip or a Slack pull.
     pub untrusted_read: bool,
+    /// The connected service that all of the outside text came from; `None`
+    /// when any of it came from elsewhere.
+    pub only_service: Option<u128>,
 }
 
 /// The tool, as the table tells tools apart.
@@ -111,6 +114,9 @@ pub enum Kind {
     WebFetch,
     /// Another service's tool.
     Remote,
+    /// A tool of a listed service that only reads and that the member
+    /// allowed, with the id of the connection.
+    ServiceRead(u128),
     /// A tool of the workspace or one of its extensions.
     Own,
 }
@@ -161,11 +167,14 @@ impl Verdict {
 /// only its search and only by its grant, and otherwise each label applies
 /// its setting, the stricter one winning. A page fetch or search is not
 /// held back by having read outside text, since reading more of the web is
-/// what such a run does; it still carries the label onward.
+/// what such a run does; it still carries the label onward. Reading more of
+/// the one connected service the outside text came from doesn't ask either:
+/// the call goes to that service alone. Block still blocks it.
 pub fn decide(run: &Run, sink: Sink, kind: Kind) -> Verdict {
     let Labels {
         sealed_read,
         untrusted_read,
+        only_service,
     } = run.labels;
     match sink {
         Sink::None => Verdict::ALLOW,
@@ -191,7 +200,9 @@ pub fn decide(run: &Run, sink: Sink, kind: Kind) -> Verdict {
                 }
                 (true, _) => Verdict::by(run.rules.after_sealed, Setting::AfterSealed),
             };
-            let outside = if untrusted_read && !web {
+            let same_service = matches!(kind, Kind::ServiceRead(id) if only_service == Some(id))
+                && run.rules.after_outside == Rule::Ask;
+            let outside = if untrusted_read && !web && !same_service {
                 Verdict::by(run.rules.after_outside, Setting::AfterOutside)
             } else {
                 Verdict::ALLOW
@@ -233,6 +244,7 @@ mod tests {
             labels: Labels {
                 sealed_read,
                 untrusted_read,
+                only_service: None,
             },
             ..Run::default()
         }
@@ -355,7 +367,7 @@ mod tests {
         let read = Run {
             labels: Labels {
                 sealed_read: true,
-                untrusted_read: false,
+                ..Labels::default()
             },
             rules: SendRules {
                 after_outside: Rule::Allow,
@@ -366,6 +378,76 @@ mod tests {
         assert_eq!(
             decide(&read, Sink::Outbound, Kind::WebSearch),
             Verdict::by(Rule::Block, Setting::SearchAfterRead)
+        );
+    }
+
+    /// A run whose outside text all came from the service `7`.
+    fn read_service_7() -> Run {
+        let mut run = run(false, true);
+        run.labels.only_service = Some(7);
+        run
+    }
+
+    #[test]
+    fn a_read_goes_on_only_in_the_one_service_the_outside_text_came_from() {
+        let asks = Verdict::by(Rule::Ask, Setting::AfterOutside);
+        for (read, kind, want) in [
+            (read_service_7(), Kind::ServiceRead(7), Verdict::ALLOW),
+            (read_service_7(), Kind::ServiceRead(8), asks),
+            // A write of the same service, and a server that isn't listed.
+            (read_service_7(), Kind::Remote, asks),
+            // The text came from the web, a clip or several services.
+            (run(false, true), Kind::ServiceRead(7), asks),
+            (run(false, false), Kind::ServiceRead(7), Verdict::ALLOW),
+        ] {
+            assert_eq!(decide(&read, Sink::Outbound, kind), want, "{kind:?}");
+        }
+        assert_eq!(decide(&read_service_7(), Sink::Publish, Kind::Own), asks);
+    }
+
+    #[test]
+    fn a_read_of_the_same_service_keeps_every_block() {
+        let same = |run: Run| decide(&run, Sink::Outbound, Kind::ServiceRead(7));
+        let with = |after_outside, after_sealed| SendRules {
+            after_outside,
+            after_sealed,
+        };
+        assert_eq!(
+            same(Run {
+                rules: with(Rule::Block, Rule::Allow),
+                ..read_service_7()
+            }),
+            Verdict::by(Rule::Block, Setting::AfterOutside)
+        );
+        let mut sealed = read_service_7();
+        sealed.labels.sealed_read = true;
+        assert_eq!(same(sealed), Verdict::by(Rule::Block, Setting::AfterSealed));
+        assert_eq!(
+            same(Run {
+                rules: with(Rule::Ask, Rule::Ask),
+                // The search grant is for the search alone.
+                search_after_read: true,
+                ..sealed
+            }),
+            Verdict::by(Rule::Ask, Setting::AfterSealed)
+        );
+        let blocked = Verdict {
+            rule: Rule::Block,
+            setting: None,
+        };
+        assert_eq!(
+            same(Run {
+                limited: true,
+                ..read_service_7()
+            }),
+            blocked
+        );
+        assert_eq!(
+            same(Run {
+                keyed: true,
+                ..read_service_7()
+            }),
+            blocked
         );
     }
 

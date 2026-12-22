@@ -1,6 +1,6 @@
 //! `Ai::Toolbox` and `Ai::Summary`: the tools one user's assistant can call
 //! in one workspace, and the line a proposed change shows the user.
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use aquamarine_core::labels::{self, Kind, Labels, Rule, SendRules, Setting, Sink, Verdict};
@@ -197,8 +197,16 @@ impl Tool {
     }
 
     pub(super) fn kind(&self) -> Kind {
-        if self.server.is_some() {
-            Kind::Remote
+        if let Some(server) = &self.server {
+            let reads = self
+                .remote_name
+                .as_deref()
+                .is_some_and(|name| server.only_reads(name));
+            if reads && !self.write {
+                Kind::ServiceRead(server.id.as_u128())
+            } else {
+                Kind::Remote
+            }
         } else if self.name == WEB_FETCH {
             Kind::WebFetch
         } else if self.name == WEB_SEARCH {
@@ -544,14 +552,98 @@ pub(super) struct Toolbox {
     /// For a capture run: the links in the user's message, the only pages
     /// its `web_fetch` may read.
     links: Option<Vec<String>>,
-    /// Set once a call answered text from outside the workspace, or from
-    /// the run's row; never cleared.
-    outside: AtomicBool,
+    /// Where the outside text the run has read came from, by its own calls
+    /// or the run's row; only ever added to.
+    outside: std::sync::Mutex<Outside>,
     /// The member's send settings, or the workflow's override of them.
     rules: SendRules,
     /// The workflow's own send settings, which a receipt names in place of
     /// the member's; null for none.
     workflow_rules: Value,
+}
+
+/// The run's context key for having read outside text, kept so that a run
+/// built again from its row, or a reply that carries on its transcript,
+/// holds to the send rules.
+const UNTRUSTED_READ: &str = "untrusted_read";
+/// Beside it, where the text came from: connection ids, and `ELSEWHERE`.
+const UNTRUSTED_FROM: &str = "untrusted_from";
+const ELSEWHERE: &str = "other";
+
+/// Where the outside text a run has read came from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Outside {
+    /// The connections whose listed reading tools answered.
+    services: BTreeSet<Uuid>,
+    /// Anything else: the web, a clip, a form or another MCP server.
+    elsewhere: bool,
+}
+
+impl Outside {
+    /// What a call of `tool` reads.
+    pub(super) fn of(tool: &Tool) -> Self {
+        match tool.kind() {
+            Kind::ServiceRead(id) => Self {
+                services: BTreeSet::from([Uuid::from_u128(id)]),
+                elsewhere: false,
+            },
+            _ => Self::elsewhere(),
+        }
+    }
+
+    pub(super) fn elsewhere() -> Self {
+        Self {
+            services: BTreeSet::new(),
+            elsewhere: true,
+        }
+    }
+
+    /// What a run's context says. A label with no readable sources counts
+    /// as text from elsewhere.
+    pub(super) fn of_context(context: &Map<String, Value>) -> Self {
+        if context.get(UNTRUSTED_READ) != Some(&Value::Bool(true)) {
+            return Self::default();
+        }
+        let from = context.get(UNTRUSTED_FROM).and_then(Value::as_array);
+        let mut read = Self::default();
+        for source in from.into_iter().flatten() {
+            match source.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+                Some(id) => {
+                    read.services.insert(id);
+                }
+                None => read.elsewhere = true,
+            }
+        }
+        if read.any() { read } else { Self::elsewhere() }
+    }
+
+    /// The context keys that `of_context` reads back.
+    pub(super) fn to_context(&self) -> Value {
+        let from: Vec<String> = self
+            .services
+            .iter()
+            .map(Uuid::to_string)
+            .chain(self.elsewhere.then(|| ELSEWHERE.to_string()))
+            .collect();
+        json!({ UNTRUSTED_READ: true, UNTRUSTED_FROM: from })
+    }
+
+    pub(super) fn any(&self) -> bool {
+        self.elsewhere || !self.services.is_empty()
+    }
+
+    pub(super) fn add(&mut self, other: Self) {
+        self.services.extend(other.services);
+        self.elsewhere |= other.elsewhere;
+    }
+
+    /// The one connection all of it came from.
+    fn only_service(&self) -> Option<u128> {
+        match (self.elsewhere, self.services.len()) {
+            (false, 1) => self.services.first().map(Uuid::as_u128),
+            _ => None,
+        }
+    }
 }
 
 /// The member preferences behind the two send settings.
@@ -744,7 +836,7 @@ impl Toolbox {
             limited: None,
             caller: None,
             links: None,
-            outside: AtomicBool::new(false),
+            outside: Default::default(),
             rules,
             workflow_rules: Value::Null,
         })
@@ -761,10 +853,12 @@ impl Toolbox {
 
     /// What the run has read, and what may follow, for the rule table.
     fn standing(&self) -> labels::Run {
+        let outside = self.outside();
         labels::Run {
             labels: Labels {
                 sealed_read: self.has_read(),
-                untrusted_read: self.outside.load(Ordering::SeqCst),
+                untrusted_read: outside.any(),
+                only_service: outside.only_service(),
             },
             rules: self.rules,
             limited: self.limited.is_some() || self.caller.is_some(),
@@ -801,14 +895,20 @@ impl Toolbox {
         )
     }
 
-    /// Marks the run as having read outside text.
-    pub(super) fn read_outside(&self) {
-        self.outside.store(true, Ordering::SeqCst);
+    /// Marks the run as having read outside text from `source`.
+    pub(super) fn read_outside(&self, source: Outside) {
+        self.outside
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .add(source);
     }
 
-    /// Whether the run has read outside text.
-    pub(super) fn has_read_outside(&self) -> bool {
-        self.outside.load(Ordering::SeqCst)
+    /// Where the outside text the run has read came from.
+    pub(super) fn outside(&self) -> Outside {
+        self.outside
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The system prompt's list of the extensions the member turned on that
@@ -2050,6 +2150,48 @@ async fn named(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runs_context_keeps_where_its_outside_text_came_from() {
+        let (one, two) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let service = |id| Outside {
+            services: BTreeSet::from([id]),
+            elsewhere: false,
+        };
+        let with = |parts: &[Outside]| {
+            let mut all = Outside::default();
+            for part in parts {
+                all.add(part.clone());
+            }
+            all
+        };
+        for (read, only) in [
+            (with(&[service(one)]), Some(1)),
+            (with(&[service(one), service(one)]), Some(1)),
+            (with(&[service(one), service(two)]), None),
+            (with(&[service(one), Outside::elsewhere()]), None),
+            (Outside::elsewhere(), None),
+        ] {
+            assert_eq!(read.only_service(), only, "{read:?}");
+            let stored = read.to_context();
+            assert_eq!(Outside::of_context(stored.as_object().unwrap()), read);
+        }
+
+        let of = |context: Value| Outside::of_context(context.as_object().unwrap());
+        assert!(!of(json!({})).any());
+        assert!(!of(json!({ "untrusted_from": [one] })).any());
+        // A label whose sources are missing or can't be read is never one
+        // service's.
+        for from in [json!(null), json!([]), json!("x"), json!([7])] {
+            let read = of(json!({ "untrusted_read": true, "untrusted_from": from }));
+            assert_eq!(read, Outside::elsewhere(), "{from}");
+        }
+        assert_eq!(of(json!({ "untrusted_read": true })), Outside::elsewhere());
+        assert_eq!(
+            of(json!({ "untrusted_read": true, "untrusted_from": [one, 7] })).only_service(),
+            None
+        );
+    }
 
     #[test]
     fn offers_encrypted_extension_tools_only_where_their_text_stays_sealed() {
