@@ -138,6 +138,27 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("decides one of two proposed events from a press on it, and a sync leaves its popover open", async () => {
+    const day = isoDate(new Date());
+    const event = (id: string, title: string, hour: string) => ({ id, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T${hour}:00:00`, ends_at: `${day}T${hour}:15:00` } });
+    const { store, ai, applied } = await ask("calendar", [event("a1", "Dentist", "10"), event("a2", "Stand-up", "14")], { server: { today: day } });
+    const blocks = () => [...content().querySelectorAll<HTMLElement>(`.col[data-date="${day}"] .block.ai-pending`)];
+    const popover = () => document.querySelector<HTMLElement>("[role=dialog][aria-label='Dentist']");
+
+    fireEvent.click(button(blocks()[0], "Proposed: Dentist, 10:00"));
+    await waitFor(() => expect(popover()).not.toBeNull());
+    await store.refresh();
+    await wait(150);
+    expect(popover()).not.toBeNull();
+
+    fireEvent.click(button(popover()!, "Dismiss"));
+    await waitFor(() => expect(blocks().map((b) => b.querySelector(".n")!.textContent)).toEqual(["Stand-up"]));
+    expect(ai.requests.at(-1)!.path).toBe("/ai/actions/a1/reject");
+    expect(applied()).toEqual([]);
+    expect(popover()).toBeNull();
+    store.stop();
+  });
+
   it("answers with record lists, a card of proposals with an editable title, and next-step buttons", async () => {
     const blocks = [
       { type: "text", text: "Nothing next week yet." },

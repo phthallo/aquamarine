@@ -1,5 +1,5 @@
 import { createSignal, For, Show, type JSX } from "solid-js";
-import { Check, X } from "lucide-solid";
+import { Check, ChevronDown, ChevronRight, X } from "lucide-solid";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { Button } from "~/ui/button";
@@ -100,8 +100,9 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
 // Add all (or the verb all the changes share) and Dismiss all over the
 // proposals shown in one place. Given
 // `nav`, the label goes to the changes, the next one on each click; a
-// change no screen shows opens the list of changes instead.
-export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string; nav?: Pick<Nav, "go" | "task" | "page"> }) {
+// change no screen shows opens the list of changes instead. With `list`
+// the label always opens that list, where each change is decided alone.
+export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
   const store = useStore(props.store);
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
@@ -119,14 +120,14 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   const showNext = () => {
     if (listed()) return setListed(false);
     const list = props.actions;
-    if (!showChange(props.store, props.nav!, list[next++ % list.length])) setListed(true);
+    if (!props.nav || !showChange(props.store, props.nav, list[next++ % list.length])) setListed(true);
   };
   return (
     <Show when={props.actions.length || running() || failed()}>
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         <Show when={props.actions.length}>
-          <Show when={props.nav} fallback={<span class="label" title={props.label}>{text()}</span>}>
-            <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map(summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}</button>
+          <Show when={props.nav || props.list} fallback={<span class="label" title={props.label}>{text()}</span>}>
+            <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map(summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}<Show when={props.list}>{" "}{listed() ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}</Show></button>
           </Show>
         </Show>
         <Show when={listed() && props.actions.length}>

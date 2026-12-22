@@ -170,14 +170,34 @@ span.ai-due { cursor: default; line-height: 22px; }
 .task.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
 @media (hover: none), (max-width: 767.98px) { .task.ai-pending .ai-decide { opacity: 1; } }
 .check-btn.ai-ghost { border-style: dashed; pointer-events: none; }
-.block.ai-pending .ai-decide { position: absolute; right: 2px; top: 2px; }
-.col .block.ai-pending .ai-decide { opacity: 0; }
+/* A timed block: the title makes room for the buttons while they show. The
+   rest of the block opens the same two at full size. */
+.col .block.ai-pending .open::before { content: ""; position: absolute; inset: 0; }
+.col .block.ai-pending .ai-decide { position: absolute; right: 2px; top: 2px; z-index: 1; opacity: 0; }
+.col .block.short.ai-pending .ai-decide { top: 0; bottom: 0; }
+.col .block.short.ai-pending .ai-decide .icon-btn { height: 100%; min-height: 0; }
+.col .block.ai-pending .ai-decide .icon-btn:focus-visible { outline-offset: -2px; }
 .col .block.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
-@media (hover: none) { .col .block.ai-pending .ai-decide { opacity: 1; } }
-/* On touch a narrow block keeps its title; the AI bar still decides it. */
-@media (hover: none) { @container (max-width: 110px) { .col .block.ai-pending .ai-decide { display: none; } } }
-.allday .block.ai-pending { position: relative; flex-direction: row; align-items: center; gap: 4px; }
-.allday .block.ai-pending .ai-decide { position: static; margin-left: auto; }
+.col .block.short.ai-pending:is(:hover, :focus-within) .t { visibility: hidden; width: 0; }
+@media (hover: hover) { @container (min-width: 61px) { .col .block.ai-pending:is(:hover, :focus-within) .n { margin-right: 48px; } } }
+@media (hover: none) {
+  .col .block.ai-pending .ai-decide { opacity: 1; }
+  @container (min-width: 111px) { .col .block.ai-pending .n { margin-right: 48px; } }
+  @container (max-width: 110px) { .col .block.ai-pending .ai-decide { display: none; } }
+}
+/* No room for the buttons beside the title on a narrow block, nor on e-ink,
+   where they are 56px: a press on the block opens them. */
+@container (max-width: 60px) { .col .block.ai-pending .ai-decide { display: none; } }
+:root[data-eink="on"] .col .block.ai-pending .ai-decide { display: none; }
+:root[data-eink="on"] .col .block.ai-pending .n { margin-right: 0; }
+:root[data-eink="on"] .col .block.ai-pending .t { visibility: visible; width: auto; }
+.proposed-event { display: grid; gap: 4px; width: max-content; max-width: 18rem; padding: 12px; font-size: var(--text-sm); }
+.proposed-event p { margin: 0; overflow-wrap: anywhere; }
+.proposed-event .n { font-weight: 500; }
+.proposed-event .t { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.proposed-event .ai-decide { margin-top: 4px; }
+:is(.allday, .allday-list) .block.ai-pending { position: relative; flex-direction: row; align-items: center; gap: 4px; }
+:is(.allday, .allday-list) .block.ai-pending .ai-decide { margin-left: auto; }
 /* A one-change group and its row are both marked: tint only the group. */
 .ai-hot .ai-hot { background-color: transparent !important; }
 :is(.ai-bar, .ai-convo) .ai-group.ai-hot { border-style: solid; border-color: var(--accent); }
@@ -207,9 +227,12 @@ span.ai-due { cursor: default; line-height: 22px; }
 :is(.ai-field, .ai-diff) ins { color: inherit; text-decoration: none; background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .ai-proposal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; margin: 4px 0 6px; padding: 4px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); font-size: var(--text-sm); }
 .ai-proposal-bar .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-proposal-bar .label.ai-link { padding: 0; color: inherit; font-size: inherit; text-align: left; text-decoration-style: dotted; }
-.ai-proposal-bar .label.ai-link:focus-visible { color: var(--ink); text-decoration-style: solid; }
-@media (hover: hover) and (pointer: fine) { .ai-proposal-bar .label.ai-link:hover { color: var(--ink); text-decoration-style: solid; } }
+.ai-proposal-bar .label.ai-link { padding: 0; color: inherit; font-size: inherit; text-align: left; text-decoration: none; }
+.ai-proposal-bar .label.ai-link svg { vertical-align: -1px; }
+@media (hover: none) { .ai-proposal-bar .label.ai-link { min-height: 44px; } }
+:root[data-eink="on"] .ai-proposal-bar .label.ai-link { min-height: 48px; text-decoration: none; }
+.ai-proposal-bar .label.ai-link:focus-visible { color: var(--ink); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .ai-proposal-bar .label.ai-link:hover { color: var(--ink); } }
 .ai-proposal-list { flex: 1 0 100%; margin: 0; padding: 4px 0; list-style: none; font-size: var(--text-sm); color: var(--ink-2); }
 .ai-proposal-list li { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
 .ai-proposal-list .summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }

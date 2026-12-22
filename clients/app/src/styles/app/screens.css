@@ -29,8 +29,9 @@
 :is(.week, .allday-list) .block.task .check-btn { width: 14px; height: 14px; margin-top: 1px; flex: none; }
 :is(.week .allday, .allday-list) .block.task .check-btn, .week .block.task.short .check-btn { margin-top: 0; }
 :is(.week, .allday-list) .block.task .check-btn svg { width: 9px; height: 9px; }
-:is(.week, .allday-list) .block.task .open { flex: 1; min-width: 0; display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: inherit; overflow: hidden; }
-.week .block.task.short .open { display: flex; align-items: center; gap: 4px; }
+:is(.week, .allday-list) .block:is(.task, .proposed) .open { flex: 1; min-width: 0; display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: inherit; overflow: hidden; }
+.week .block:is(.task, .proposed).short .open { display: flex; align-items: center; gap: 4px; }
+.week .block.proposed .open { width: 100%; }
 .week .block.done .n { text-decoration: line-through; }
 @container (max-width: 90px) { .week .block .t { display: none; } }
 /* Autoplan preview and AI proposals: proposed blocks are dashed; a dropped
@@ -38,7 +39,10 @@
 .week .block.proposed { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--accent-text); z-index: var(--z-raised); }
 .week button.block.proposed { cursor: pointer; transition: opacity 150ms var(--ease-out), background-color 150ms var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .week button.block.proposed:hover { background: color-mix(in srgb, var(--ink) 6%, color-mix(in srgb, var(--accent) 7%, var(--bg))); } }
-.week button.block.proposed:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.week button.block.proposed:focus-visible, .week .block.proposed:has(> .open:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.week .block.proposed .open { cursor: pointer; }
+.week .block.proposed .open:focus-visible { outline: none; }
+:root[data-eink="on"] .week .block.proposed { border-style: dashed; }
 .week button.block.proposed.dropped { border-color: var(--ink-3); background: var(--bg); color: var(--ink-3); opacity: 0.6; }
 .week button.block.proposed.dropped .n { text-decoration: line-through; }
 /* An event a waiting AI change moves or deletes. */
