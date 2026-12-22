@@ -16,6 +16,7 @@ import { startEink } from "../eink_auto";
 import { fitViewport } from "../web_boot";
 import { watchErrors } from "../diagnostics";
 import { watchKeyboardInset } from "../ui/keyboard-inset";
+import { startNoExtensions } from "../extensions/hosts";
 import { DemoBackend } from "./backend";
 import { DemoShell } from "./demo_bar";
 import { openDemoStorage, prefixedStorage } from "./storage";
@@ -49,6 +50,7 @@ if (local.getItem("account") !== backend.account) {
 // real app's outbox database.
 const store = await Store.open(local, { fetch: backend.fetch, session, account: backend.account, deviceName: "Demo", outbox: storageOutbox(local) });
 store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
+startNoExtensions(store);
 startEink(false);
 render(() => (
   <DemoShell store={store} backend={backend} session={session}>

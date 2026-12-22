@@ -102,7 +102,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `search.test.tsx`, `search_filters.test.ts`, `palette.test.tsx`; `node script/drive.mjs go search screenshot /tmp/x.png`
 
 ### Collections
-- **Reach:** sidebar item Collections once an extension with a listing is on; More sheet on phones; palette (Collections), or its address.
+- **Reach:** once an extension with a listing is on, sidebar item Collections, More sheet on phones and palette (Collections); its address at any time.
 - **Route:** `go collections`
 - **Behaviour:** [collections](behaviour/extensions/collections.md).
 - **Proof:** `collections.test.tsx`; `node script/drive.mjs go collections screenshot /tmp/x.png`

@@ -109,7 +109,7 @@ The click after a drag is ignored so the dragged link does not also open.
 
 **Publishing.** None.
 
-**Extensions.** Each extension view that no listing names adds a link after the built-in ones until the user moves it. Its context menu adds "Extension settings". For workspace owners and admins the "Extensions" heading shows even with no extension installed, and its list ends with a muted "Add extensions" link to Settings, Extensions. It isn't listed in "Edit" mode and can't be moved or hidden.
+**Extensions.** Each extension view that no listing names adds a link after the built-in ones until the user moves it. Its context menu adds "Extension settings". For workspace owners and admins the "Extensions" heading shows even with no extension installed, and its list ends with a muted "Add extensions" link to Settings, Extensions; the demo has neither. The link isn't listed in "Edit" mode and can't be moved or hidden.
 
 **AI and MCP.** None.
 

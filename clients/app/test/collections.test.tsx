@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { ExtensionHost } from "../src/extensions/host";
+import { startNoExtensions } from "../src/extensions/hosts";
 import { inlineSandbox } from "../src/extensions/sandbox";
 import { Shell } from "../src/screens/shell";
 import { encryptRecords } from "./account_key_fixture";
@@ -88,6 +89,18 @@ async function collections(records: ReturnType<typeof record>[], { answer, befor
   };
 }
 
+// The rows that the header's search field lists for these words.
+async function commandsFor(words: string) {
+  const input = document.querySelector<HTMLInputElement>(".app-head .head-search input")!;
+  input.focus();
+  fireEvent.input(input, { target: { value: words } });
+  return vi.waitFor(() => {
+    const rows = [...document.querySelectorAll('.head-results [role="option"]')].map((row) => row.textContent);
+    expect(rows).not.toEqual([]);
+    return rows;
+  });
+}
+
 describe("the Collections screen", () => {
   it("gives a collection its tile, rows, search, filters and New from the extension's manifest alone", async () => {
     const reel = record("films", day(1), { name: "Harbour Lights", director: "Ines", format: "reel" });
@@ -148,6 +161,22 @@ describe("the Collections screen", () => {
     await open(() => { location.hash = "#/collections"; });
     await pick("Films actions", "Hide from sidebar");
     await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]));
+    expect(await commandsFor("collections")).toContain("Collections");
+  });
+
+  it("says that there are none, with no link or command to it, where no extensions start", async () => {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch, session: memoryStorage() });
+    await store.refresh();
+    startNoExtensions(store);
+    location.hash = "#/collections";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    close = () => { dispose(); root.remove(); close = () => {}; };
+    await vi.waitFor(() => expect(root.querySelector(".collections-screen")!.textContent).toContain("No collections yet"));
+    expect(root.querySelector('nav a[href="#/collections"]')).toBeNull();
+    expect([...root.querySelectorAll("a")].map((a) => a.textContent)).not.toContain("Add extensions");
+    expect(await commandsFor("collections")).not.toContain("Collections");
   });
 
   it("reads on past pages that hold only archived records, and shows more in order", async () => {

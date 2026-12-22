@@ -1060,7 +1060,7 @@ export function Shell(props: { store: Store }) {
       { ...go("Settings", Settings, "settings"), suggested: 4 },
       ...SETTINGS_TABS.map((tab) => ({ ...go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`), aliases: SETTINGS_ALIASES[tab] })),
       go("Search", Search, "search"),
-      go("Collections", Library, "collections"),
+      ...(navItems().includes(COLLECTIONS) ? [go("Collections", Library, "collections")] : []),
       ...(st.operator ? [{ ...go("Server stats", ChartColumn, "server-stats"), aliases: ["admin", "analytics", "crash reports"] }] : []),
       { label: "Unscheduled", kind: "Go", glyph: Inbox, aliases: ["inbox"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
