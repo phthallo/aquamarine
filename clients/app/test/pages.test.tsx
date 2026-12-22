@@ -37,11 +37,12 @@ const choose = (label: string) => {
   find()!.click();
 };
 // The editors load lazily, so a switch into edit or source mode waits for one.
+// Until the rich editor loads, a copy of the text is drawn in a .rich-host too.
 const showMode = async (screen: { el: Element }, mode: "Read" | "Edit" | "Source") => {
   const button = await vi.waitFor(() => q<HTMLButtonElement>(screen.el, `.mode button[aria-label=${mode}]`) ?? Promise.reject(new Error("no mode buttons")));
   button.click();
   if (mode === "Read") return;
-  const host = mode === "Edit" ? ".rich-host > *" : ".source-host .cm-editor";
+  const host = mode === "Edit" ? ".rich-host .ProseMirror" : ".source-host .cm-editor";
   await vi.waitFor(() => expect(screen.el.querySelector(host)).not.toBeNull(), { timeout: 10000 });
 };
 // Opens the note's ⋯ menu and then each submenu on `path`, by the start of
