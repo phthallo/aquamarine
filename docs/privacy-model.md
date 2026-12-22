@@ -534,7 +534,10 @@ Outbound OAuth is separate: it signs the person in to one of their own remote
 MCP servers. `POST /ai/servers/:id/sign_in` answers a signed start link, and
 `/integrations/mcp/start` and `/integrations/mcp/callback` run the flow; the
 server keeps the pending sign-in and tokens encrypted
-(`src/routes/ai/servers.rs`, `sign_in`; `src/routes/ai/oauth.rs`).
+(`src/routes/ai/servers.rs`, `sign_in`; `src/routes/ai/oauth.rs`). For a service
+in `src/routes/ai/catalog.rs` the sign-in asks only for the permissions listed
+there, or names none when none are listed, and the service applies its default.
+Disconnecting one deletes its tokens and skips the changes waiting for it.
 
 ### 4.4 Self-hosted runner
 

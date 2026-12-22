@@ -6,7 +6,7 @@ import type { PageVersion, PageVersionText } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner, WebWatch } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -721,6 +721,7 @@ export class Api {
   deleteAiWebSearch() { return this.delete("/ai/web_search"); }
   testAiWebSearch() { return this.post<{ ok: boolean; count: number }>("/ai/web_search/test"); }
   testAiDecision() { return this.post<{ ok: boolean }>("/ai/decision/test"); }
+  aiServices() { return this.get<AiService[]>("/ai/services"); }
   createAiServer(attrs: Partial<AiServer> & { header_value?: string | undefined; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
   updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string | undefined; oauth_client_secret?: string; allowed_tools?: string[] }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
   deleteAiServer(id: string) { return this.delete(`/ai/servers/${id}`); }

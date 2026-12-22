@@ -1,0 +1,40 @@
+{
+  "method": "GET",
+  "path": "/ai/services",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "key": "slack",
+      "name": "Slack",
+      "summary": "Read threads and draft replies",
+      "needs_app": false,
+      "manifest": "{}",
+      "reads": [
+        {
+          "label": "Read channels and threads",
+          "tools": ["slack_read_channel", "slack_read_thread"]
+        }
+      ],
+      "asks": ["Send messages"],
+      "account": null,
+      "server": {
+        "id": "00000000-0000-4000-8000-000000000061",
+        "name": "Slack",
+        "url": "https://mcp.slack.com/mcp",
+        "preset": "slack",
+        "enabled": true,
+        "auth_kind": "oauth",
+        "header_name": null,
+        "header_set": false,
+        "oauth_client_id": null,
+        "oauth_client_secret_set": false,
+        "status": "needs_sign_in",
+        "last_error": null,
+        "tools": [],
+        "tools_refreshed_at": null,
+        "created_at": "2026-11-12T00:00:00.000Z"
+      }
+    }
+  ]
+}

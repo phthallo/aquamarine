@@ -241,6 +241,15 @@
 @media (hover: hover) and (pointer: fine) { .settings :is(button, a).row.subpage-link:hover { background-color: var(--state-hover); } }
 .settings :is(button, a).row.subpage-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .settings .subpage-link > svg { flex: none; color: var(--ink-3); }
+/* settings/integrations.tsx: a service's name over its hint, and the steps
+   for making an app. */
+.settings .integration-name { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.settings .steps { display: flex; flex-direction: column; gap: 10px; margin: 0; padding-left: 20px; list-style: decimal; font-size: var(--text-sm); color: var(--ink-2); }
+.settings .integrations-missing { margin-top: 12px; }
+.settings .app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.settings .steps a { text-decoration: underline; text-underline-offset: 2px; }
+.settings .steps .secret { margin-top: 6px; }
+.settings .steps .token { max-height: 200px; overflow: auto; font-size: var(--text-xs); color: var(--ink); white-space: pre-wrap; }
 .settings .pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
 .settings .pager-range { margin-right: 6px; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 

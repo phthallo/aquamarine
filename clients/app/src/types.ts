@@ -779,6 +779,25 @@ export interface AiServer {
   last_error: string | null;
   tools: AiTool[];
   tools_refreshed_at: string | null;
+  // The listed service it belongs to; absent on a server added by address.
+  preset?: string | null;
+}
+
+// A service the server knows how to connect, with the member's connection.
+export interface AiService {
+  key: string;
+  name: string;
+  summary: string;
+  // The server has no app for it, so the member brings their own.
+  needs_app: boolean;
+  // What to paste when making that app; null where none is made.
+  manifest: string | null;
+  // The tools that may be allowed without asking, in named groups.
+  reads: { label: string; tools: string[] }[];
+  // What always asks.
+  asks: string[];
+  account: string | null;
+  server: AiServer | null;
 }
 
 // The search API behind the AI's web_search tool. The key never comes back.

@@ -1732,11 +1732,19 @@
         },
         {
           "verbs": [
+            "GET"
+          ],
+          "path": "/ai/services",
+          "scope": "full",
+          "description": "The services the user can connect, each with its `key`, `reads` (the tools that can be allowed without asking), `asks`, `needs_app`, `manifest` and `server`, the user's connection or null. Secrets are never returned."
+        },
+        {
+          "verbs": [
             "POST"
           ],
           "path": "/ai/servers",
           "scope": "full",
-          "description": "Adds an MCP server from `name`, `url`, `enabled`, `auth_kind`, header or OAuth client settings and `allowed_tools`. Answers 201."
+          "description": "Adds an MCP server from `name`, `url`, `enabled`, `auth_kind`, header or OAuth client settings and `allowed_tools`, or connects a service from `preset`, its `key` in `/ai/services`. Answers 201."
         },
         {
           "verbs": [

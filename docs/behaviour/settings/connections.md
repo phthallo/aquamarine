@@ -2,9 +2,16 @@
 
 ## Summary
 
-The "Connections" list, on the "Integrations" tab of Settings, connects the workspace to Slack, Google Calendar and Todoist. Each provider is a row with its summary and a button: "Connect", or once connected a status chip with "Sync now" and "Disconnect", plus a few settings for that provider. Connecting happens in the system browser, because the provider asks for sign-in and permission there. What the integrations do afterwards is in [integrations](../external/integrations.md). Settings and its tabs are described in [preferences](preferences.md). Below the list is "Sync every", a workspace preference ([preferences](preferences.md)).
+The "Integrations" tab of Settings lists every service Aquamarine can connect to, one row each, under "Connected" and "Available". A connected row opens the service's page. "Connect" on an available row starts the sign-in, or opens the service's page when there is more than one way to connect or something to fill in.
 
-Connection actions go straight to the server and are not queued. A connection belongs to the workspace and is shared by its members. Only the owner and admins can connect, change, sync and disconnect; a plain member sees the whole tab greyed out under "Only the workspace owner and admins can change these."
+There are two kinds of connection:
+
+- **The workspace's**, to Slack, Google Calendar and Todoist, shared by its members. Only the owner and admins can connect, change, sync and disconnect it.
+- **The member's own account**, at Slack, Linear, Notion, Todoist and Atlassian, which the AI uses for that member only. Each member connects their own. It needs AI to be on. It is an MCP server whose address and permissions Aquamarine sets ([models and servers](../ai/models-and-servers.md)).
+
+Slack and Todoist can have both, on the same page. Connecting happens in the system browser, because the provider asks for sign-in and permission there. What the workspace's integrations do afterwards is in [integrations](../external/integrations.md). Settings and its tabs are described in [preferences](preferences.md). Below the lists, once the workspace has a connection, is "Sync every", a workspace preference ([preferences](preferences.md)).
+
+Connection actions go straight to the server and are not queued. A plain member sees the workspace's settings greyed out under "Only the workspace owner and admins can change these.", and can still connect their own accounts.
 
 The Calendar screen also lists the calendar providers with "Sync now" once connected, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync. During onboarding, the last question offers a Todoist row with "Connect" when the server has Todoist credentials and the member is an owner or admin ([profile and onboarding](../start/profile-and-onboarding.md)).
 
@@ -12,7 +19,9 @@ Provider summaries: Slack, "React to a message to send it to your inbox. Post to
 
 ## The simple case
 
-An admin opens Settings, then "Integrations", and presses "Connect" on the Todoist row. The system browser opens at Todoist's permission page. They accept; the browser lands on the Aquamarine web app. They switch back to the desktop app. The row now reads "Todoist" with the hint "Not synced yet.", the chip "Connected" and the buttons "Sync now" and "Disconnect", and a tick box "Send new Aquamarine tasks to Todoist" (on).
+An admin opens Settings, then "Integrations", and presses "Connect" on the Google Calendar row. The system browser opens at Google's permission page. They accept; the browser lands on the Aquamarine web app. They switch back to the desktop app. The Google Calendar row is now under "Connected". Its page has the row "Workspace account" with "Sync now" and "Disconnect", and the settings "Add scheduled tasks to the calendar" (on) and "Calendar".
+
+A member presses "Connect" on the Linear row. The system browser opens at Linear's sign-in page. They accept and return to the app, and the row is under "Connected". Its page has "Your account" with "Disconnect". The AI asks before each call to Linear.
 
 On the desktop app the browser must already be signed in to the server. If it is not, the start link sends it to the server's sign-in page and the connection is not made. The person signs in there, then presses "Connect" again in the app. This is a decision: the start link works only for a browser session, so a link sent to a browser with no session cannot connect a provider account into another workspace.
 
@@ -32,13 +41,19 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the tab reads the providers. While it loads the tab shows "Loading". If the read fails, it shows "Failed to load" with the error and "Try again". With no providers the list reads "This server offers no integrations." The lists of integrations and of calendars show 8 entries a page, with a pager under them when there are more ([preferences](preferences.md#paging-in-lists)).
+Opening the tab reads the providers and the services. While it loads the tab shows "Loading". If the read fails, it shows "Failed to load" with the error and "Try again". The list of calendars shows 8 entries a page, with a pager under it when there are more ([preferences](preferences.md#paging-in-lists)).
 
-Each row has the provider's name as its label and a hint. Not connected: the summary. Connected: the account or team name followed by a full stop, then "Synced <time ago>." or "Not synced yet.", then the last error if there is one. A connected row shows a chip: "Connected", "Sync failed" or "Sign-in expired".
+An available row has the service's name and its summary. If the last attempt to connect failed, the error replaces the summary. A connected row has the name and one fact under it: the account, the team, the last error or when it last synced. It shows a chip only when something is wrong: "Sync failed", "Sign-in expired" or "Error".
 
-A provider the server has no credentials for shows "Not set up on this server" in place of "Connect" (hover text "Set the provider credentials on the server").
+A provider the server has no credentials for, which members can't connect themselves either, is not a row. A line under the lists names them: "Not set up on this server: Google Calendar" (hover text "Set the provider credentials on the server").
 
-Connected rows are followed by one row per setting. Slack: "Capture emoji" (text, default `white_check_mark`), "Channel for the daily plan" (text), "Reply in the thread when a captured task is done" (tick box, on). Google Calendar: "Add scheduled tasks to the calendar" (tick box, on), "Calendar" (text, default `primary`). Todoist: "Send new Aquamarine tasks to Todoist" (tick box, on).
+"Connect" is disabled with a reason in the row when the member can't use it: AI is off, or only the owner and admins can connect it.
+
+On a service's page, the workspace's connection is the row "Workspace app" for Slack and "Workspace account" for the others. Its settings follow it. Slack: "Capture emoji" (text, default `white_check_mark`), "Channel for the daily plan" (text), "Reply in the thread when a captured task is done" (tick box, on). Google Calendar: "Add scheduled tasks to the calendar" (tick box, on), "Calendar" (text, default `primary`). Todoist: "Send new Aquamarine tasks to Todoist" (tick box, on).
+
+The member's own connection is the row "Your account". The AI asks before each call to the service. For Slack, "Allowed without asking" has a switch for each kind of reading, all off at first, and "Send messages" with "Always asks". A switch covers only the reading tools Aquamarine lists. If Slack renames a tool or changes its inputs, the tool asks again. The other services have no listed reading tools yet, so every call asks.
+
+**Your own Slack app.** Slack accepts only registered apps. When the server has a Slack app, members sign in with it, and "Use your own Slack app" is there for a workspace that doesn't allow it. When the server has none, the page starts with the steps for making one: copy the manifest, create the app from it at Slack, check that the MCP server is on, and paste the client ID and client secret. The secret is stored encrypted and never shown again. "Connect" saves the app and opens Slack's sign-in page.
 
 ### Ending at once
 
@@ -60,7 +75,11 @@ The user is in the browser. In the app, nothing changes until the window regains
 
 **Setting change.** A text setting commits when focus leaves or on Enter; a tick box commits at once. The row is replaced with the server's answer.
 
-**Disconnect.** Asks `Disconnect <provider>?` with the body "Synced items stay." and "Disconnect" and "Cancel". On accepting, the server asks the provider to revoke access (ignoring a failure there), removes the connection, and the row goes back to "Connect". Items already brought in, such as events and tasks, stay.
+**Disconnect.** Asks `Disconnect <provider>?` with the body "Synced items stay." and "Disconnect" and "Cancel". On accepting, the server asks the provider to revoke access (ignoring a failure there), removes the connection, and the row goes back to "Connect". Items already brought in, such as events and tasks, stay. For the member's own account the body is "Changes waiting for your approval there are dropped. Notes and tasks stay." The server deletes the tokens and skips the changes waiting for approval. It asks the service to revoke access only when the member used their own Slack app: with the server's app, that could also end the workspace's connection.
+
+**Sign-in expired.** When a service refuses the member's sign-in, the page shows "Sign in again". A workflow run that needed it names the service.
+
+**A service refuses the registration.** "Connect" shows an error note with the service's reason, and nothing opens.
 
 A refusal shows an error note with the server's message for 6 seconds.
 
@@ -69,13 +88,13 @@ A refusal shows an error note with the server's message for 6 seconds.
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Provider not configured | "Not set up on this server"; no button. | No effect. |
-| Connected | Chip, "Sync now", "Disconnect" and the settings show. | No effect. |
+| Connected | "Sync now", "Disconnect" and the settings show on the service's page. | No effect. |
 | Desktop app | "Connect" opens the system browser, which needs a signed-in browser session on the server. | The return is detected by window focus. |
 | Web app | "Connect" opens the address in the browser (a new tab); the browser ends on Settings, Integrations. | Same. |
 | Narrow window | Same. | No effect. |
 | Encrypted workspace | Same. Synced items are stored as in an unencrypted workspace. Not confirmed for calendar text. | No effect. |
 | Owner or admin | The tab is active. | No effect. |
-| Member | The tab is greyed out under "Only the workspace owner and admins can change these." | No effect. |
+| Member | The workspace's settings are greyed out under "Only the workspace owner and admins can change these." Their own accounts are active. | No effect. |
 
 ## Cancel and interrupt
 
@@ -97,13 +116,13 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 
 ## Interactions with other systems
 
-**Permissions.** Only the owner and admins connect, change, sync and disconnect. The client greys the tab out for a member, and the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
+**Permissions.** Only the owner and admins connect, change, sync and disconnect the workspace's connections. The client greys them out for a member, and the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
 
 **Encryption.** Provider credentials are stored by the server. Items synced from a provider arrive as plain records.
 
 **Offline and sync.** Not queued. A sync runs on the server and its result arrives like any change from the feed ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** All members share the connection. Items it brings in appear on every device.
+**Other devices and members.** All members share the workspace's connection. Items it brings in appear on every device. A member's own account is theirs alone, on all their devices.
 
 **History and undo.** None. Disconnecting does not remove synced items.
 
@@ -128,11 +147,12 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 - **Start link.** Lasts 10 minutes. A second click on "Connect" makes a new one.
 - **Last error.** A failing sync keeps its message in the hint until a later sync succeeds.
 - **Slack channel** is a free text field; a wrong name is not checked until a plan is posted.
-- **Same provider twice.** A workspace has one connection per provider.
+- **Same provider twice.** A workspace has one connection per provider, and a member one per service.
 
 ## Open questions and verification
 
 - **Not confirmed:** whether synced calendar text is protected in an encrypted workspace; where the browser lands after a connect started from the desktop app (the code redirects to `/<workspace id>/app`).
-- Kept tests: contract cases `settings/connections`, `settings/connections-update-sync-and-destroy`, `settings/connections-create-refusals`, `settings/connections-settings-must-be-an-object` (`crates/aquamarine-contract/tests/cases/settings.rs`); client `clients/app/test/settings.test.tsx` "lists the calendar providers and syncs a connected one, then re-reads the list and the calendar" and "re-reads the integrations list after Sync now". No client test covers Connect or Disconnect.
+- Kept tests: contract cases `settings/connections`, `settings/connections-update-sync-and-destroy`, `settings/connections-create-refusals`, `settings/connections-settings-must-be-an-object` (`crates/aquamarine-contract/tests/cases/settings.rs`); client `clients/app/test/settings.test.tsx` "lists the calendar providers and syncs a connected one, then re-reads the list and the calendar" and "re-reads the integrations list after Sync now". The member's own accounts: contract cases `ai/services`, `ai/service-sign-in` and `ai/service-registration-refused` (`crates/aquamarine-contract/tests/cases/ai.rs`); client `clients/app/test/integrations.test.tsx`. No client test covers Disconnect.
+- **Not confirmed:** signing in at the services themselves. Linear, Notion, Todoist and Atlassian accepted Aquamarine's registration on 2026-12-22; nothing after that step has been tried. Slack's tool names have not been checked against its server; a listed tool that the server doesn't have shows no switch.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

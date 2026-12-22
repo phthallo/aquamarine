@@ -706,7 +706,8 @@ tables. Differences from Rails:
 ### Unit 15: AI MCP servers and MCP OAuth
 
 Cases: `ai/servers`, `ai/server-refresh`, `ai/server-refusals`,
-`ai/server-oauth-sign-in`. Saving a server URL runs `OutboundUrl.problem`
+`ai/server-oauth-sign-in`, `ai/services`, `ai/service-sign-in`,
+`ai/service-registration-refused`. Saving a server URL runs `OutboundUrl.problem`
 (DNS lookup). `refresh` connects to the remote MCP server through
 `Ai::RemoteSession` to list its tools. `sign_in` only builds a start URL. The
 two out-of-API routes start and finish the MCP OAuth flow
@@ -720,6 +721,7 @@ authorization server on 127.0.0.1:3960.
 - [x] DELETE /api/v1/ai/servers/:id
 - [x] POST /api/v1/ai/servers/:id/refresh
 - [x] POST /api/v1/ai/servers/:id/sign_in
+- [x] GET /api/v1/ai/services
 - [x] GET /integrations/mcp/start (out of API)
 - [x] GET /integrations/mcp/callback (out of API)
 
@@ -729,6 +731,11 @@ not take protocol 2026-07-28, then every page of `tools/list`, with JSON or
 event-stream answers, the gem's error messages and 4 MiB limit, through
 `outbound.rs` with the 30 s and 10 s timeouts. `ai/server-refresh` points it
 at the listener on 127.0.0.1:3989.
+
+`routes/ai/catalog.rs` lists the services a member can connect by `preset`:
+each one's address, the permissions a sign-in asks for, and the tools that only
+read. A sign-in to one asks for the listed permissions and ignores those the
+service advertises. Only a listed reading tool can go in `allowed_tools`.
 
 `routes/ai/oauth.rs` is the mcp gem's `MCP::Client::OAuth::Flow` (`run!` and
 `finish!`) with `Integrations::McpController` around it. Start checks the

@@ -1358,9 +1358,34 @@ async fn reject_action(
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
     }
-    // What uses this change's record can never be accepted, so it goes too.
-    let mut skipped = vec![action.id];
-    skipped.extend(waiting_dependents(conn, action.id).await?);
+    skip(conn, action.id, account).await?;
+    super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;
+    Ok(())
+}
+
+/// Skips the waiting changes that call `server`, which is being
+/// disconnected. Says nothing about the member's taste, so the assistant
+/// learns nothing from it.
+pub(super) async fn skip_of_server(conn: &mut PgConnection, server: Uuid) -> Result<(), ApiError> {
+    let waiting = format!(
+        "SELECT id, account_id FROM ai_actions \
+         WHERE remote_mcp_server_id = $1 AND status = 'proposed' AND {VALID} LIMIT 1 FOR UPDATE"
+    );
+    while let Some((id, account)) = sqlx::query_as(&waiting)
+        .bind(server)
+        .fetch_optional(&mut *conn)
+        .await?
+    {
+        skip(conn, id, account).await?;
+    }
+    Ok(())
+}
+
+/// Skips a waiting change, and those that use its record, as they can never
+/// be accepted.
+async fn skip(conn: &mut PgConnection, action: Uuid, account: Uuid) -> Result<(), ApiError> {
+    let mut skipped = vec![action];
+    skipped.extend(waiting_dependents(conn, action).await?);
     for id in skipped {
         let skip: Action = sqlx::query_as(&format!(
             "SELECT {} FROM {FROM} WHERE a.id = $1 FOR UPDATE OF a",
@@ -1374,7 +1399,6 @@ async fn reject_action(
         // Last: `forget_sealed_text` writes back the arguments as they were.
         forget_keyed(conn, &[skip.id]).await?;
     }
-    super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;
     Ok(())
 }
 

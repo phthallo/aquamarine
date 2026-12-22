@@ -267,7 +267,7 @@ pub(super) async fn one_server(
     server(&row, zone)
 }
 
-const SERVER_COLUMNS: &str = "id, name, url, enabled, auth_kind, header_name, header_value, \
+const SERVER_COLUMNS: &str = "id, name, url, preset, enabled, auth_kind, header_name, header_value, \
                               oauth_client_id, oauth_client_secret, oauth_tokens, tools, \
                               allowed_tools, tools_refreshed_at, last_error, created_at";
 
@@ -318,6 +318,7 @@ fn server(row: &sqlx::postgres::PgRow, zone: Tz) -> Result<McpServer, ApiError> 
         id: row.try_get::<Uuid, _>("id")?.to_string(),
         name: row.try_get("name")?,
         url: row.try_get("url")?,
+        preset: row.try_get("preset")?,
         enabled,
         auth_kind,
         header_name: row.try_get("header_name")?,

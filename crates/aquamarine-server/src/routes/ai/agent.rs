@@ -33,7 +33,7 @@ use super::providers::{
 };
 use super::runs::RunStatus;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
-use super::{actions, ask, executor, extension_tools, fixed_step, workspace};
+use super::{actions, ask, executor, extension_tools, fixed_step, servers, workspace};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -1066,8 +1066,32 @@ async fn system(
         + &projects_prompt(conn, run.account_id, capture).await?
         + &destinations_prompt(&run.context)
         + &tools.after_read_prompt(saves)
+        + &signed_out_rule(conn, run).await?
         + search_first_rule(&run.context)
         + &personal)
+}
+
+/// Names the services a workflow uses whose sign-in ended, as their tools
+/// are missing from the run.
+async fn signed_out_rule(conn: &mut PgConnection, run: &Run) -> Result<String, Stop> {
+    let used = remote_servers(&run.context);
+    if used.is_empty() {
+        return Ok(String::new());
+    }
+    let names: Vec<String> = servers::of_user(conn, run.user_id)
+        .await?
+        .iter()
+        .filter(|s| used.contains(&s.id) && s.enabled && !s.authorized())
+        .map(|s| s.name().to_string())
+        .collect();
+    Ok(match names.as_slice() {
+        [] => String::new(),
+        names => format!(
+            "The sign-in of these services has ended, so their tools are missing: {}. \
+Say in your reply that the user needs to sign in to them again.\n",
+            names.join(", ")
+        ),
+    })
 }
 
 /// The rule of a search-first question (G34).
