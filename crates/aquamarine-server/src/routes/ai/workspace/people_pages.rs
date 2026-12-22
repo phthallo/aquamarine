@@ -8,7 +8,7 @@ use aquamarine_core::people::{self, Person};
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::super::fixed_step;
@@ -188,7 +188,7 @@ async fn last_talked(
     else {
         return Ok(Err("People isn't installed.".to_string()));
     };
-    let mut done: HashSet<(String, NaiveDate)> = logged(&mut conn, account, now).await?;
+    let mut done: HashSet<(String, NaiveDate)> = logged(&mut conn, account, user, now).await?;
     let mut proposed = 0;
     let today = time::today(ws.zone);
     'notes: for note in &notes {
@@ -330,34 +330,25 @@ async fn last_talked(
 }
 
 /// The (person, day) pairs People already has an interaction for, from
-/// those logged lately. Encrypted ones can't be read and don't count.
+/// those logged lately, or that wait for the member. Encrypted ones can't
+/// be read and don't count.
 async fn logged(
-    conn: &mut sqlx::PgConnection,
+    conn: &mut PgConnection,
     account: Uuid,
+    user: Uuid,
     now: NaiveDateTime,
 ) -> Result<HashSet<(String, NaiveDate)>, ApiError> {
-    let rows: Vec<Option<String>> = sqlx::query_scalar(
-        "SELECT data FROM extension_records WHERE account_id = $1 AND extension_id = 'people' \
-         AND collection = 'interactions' AND (ciphertext IS NULL OR ciphertext = '') \
-         AND updated_at >= $2",
-    )
-    .bind(account)
-    .bind(now - TimeDelta::days(LOGGED_DAYS))
-    .fetch_all(&mut *conn)
-    .await?;
-    let key = encryption::key()?;
+    let since = now - TimeDelta::days(LOGGED_DAYS);
+    let saved = interactions(conn, account, Some(since)).await?;
+    let waiting = waiting(conn, account, user).await?;
     let mut out = HashSet::new();
-    for data in rows.into_iter().flatten() {
-        let Some(data) = key
-            .decrypt(&data)
-            .ok()
-            .and_then(|clear| serde_json::from_str::<Value>(&clear).ok())
-        else {
-            continue;
-        };
-        let Some(day) = data["date"]
-            .as_str()
-            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+    for data in saved
+        .into_iter()
+        .map(|(_, data)| data)
+        .chain(waiting.into_iter().map(|w| w.arguments))
+    {
+        let Some(day) =
+            text(&data, "date").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
         else {
             continue;
         };
@@ -368,6 +359,175 @@ async fn logged(
         }
     }
     Ok(out)
+}
+
+/// The account's interactions the server can read, oldest first; with
+/// `since`, those saved from then on.
+async fn interactions(
+    conn: &mut PgConnection,
+    account: Uuid,
+    since: Option<NaiveDateTime>,
+) -> Result<Vec<(Uuid, Value)>, ApiError> {
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, data FROM extension_records WHERE account_id = $1 AND extension_id = 'people' \
+         AND collection = 'interactions' AND (ciphertext IS NULL OR ciphertext = '') \
+         AND ($2::timestamp IS NULL OR updated_at >= $2) ORDER BY created_at, id",
+    )
+    .bind(account)
+    .bind(since)
+    .fetch_all(&mut *conn)
+    .await?;
+    let key = encryption::key()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, data)| {
+            let clear = key.decrypt(&data?).ok()?;
+            Some((id, serde_json::from_str(&clear).ok()?))
+        })
+        .collect())
+}
+
+/// A `people_log_interaction` still waiting for the member.
+#[derive(sqlx::FromRow)]
+struct Waiting {
+    id: Uuid,
+    arguments: Value,
+    summary: String,
+    run: Option<Uuid>,
+    conversation: Option<Uuid>,
+    workflow: Option<Uuid>,
+}
+
+async fn waiting(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Vec<Waiting>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT a.id, a.arguments, a.summary, a.ai_run_id AS run, \
+         r.conversation_id AS conversation, r.workflow_id AS workflow FROM ai_actions a \
+         LEFT JOIN ai_runs r ON r.id = a.ai_run_id WHERE a.account_id = $1 AND a.user_id = $2 \
+         AND a.status = 'proposed' AND a.tool = $3 AND a.remote_mcp_server_id IS NULL \
+         ORDER BY a.created_at, a.id",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(LOG)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+fn text<'a>(data: &'a Value, field: &str) -> Option<&'a str> {
+    data[field]
+        .as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
+/// Whether two interactions are of one kind and day and share a person.
+/// Two that each have their own time are separate.
+fn same_talk(a: &Value, b: &Value) -> bool {
+    let (Some(ours), Some(theirs)) = (a["person_ids"].as_array(), b["person_ids"].as_array())
+    else {
+        return false;
+    };
+    text(a, "date").is_some()
+        && text(a, "date") == text(b, "date")
+        && text(a, "kind") == text(b, "kind")
+        && ours.iter().any(|id| theirs.contains(id))
+        && match (text(a, "time"), text(b, "time")) {
+            (Some(ours), Some(theirs)) => ours == theirs,
+            _ => true,
+        }
+}
+
+/// The interaction People already has for the talk that `tool` with `args`
+/// would log, as its id and quoted summary. Encrypted ones can't be read
+/// and don't count.
+pub(in crate::routes::ai) async fn logged_twin(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tool: &str,
+    args: &Value,
+) -> Result<Option<(Uuid, String)>, ApiError> {
+    if tool != LOG {
+        return Ok(None);
+    }
+    Ok(interactions(conn, account, None)
+        .await?
+        .into_iter()
+        .find(|(_, data)| same_talk(data, args))
+        .map(|(id, data)| {
+            let summary = text(&data, "summary").or(text(&data, "kind"));
+            (id, toolbox::quoted(summary.unwrap_or_default()))
+        }))
+}
+
+/// What a call to log a talk does when the same one waits for the member.
+pub(in crate::routes::ai) enum WaitingTwin {
+    /// Another conversation or workflow, or this run, proposed it: its
+    /// summary.
+    Keep(String),
+    /// Earlier runs of this conversation or workflow did: the changes the
+    /// new one replaces.
+    Replace(Vec<Uuid>),
+}
+
+pub(in crate::routes::ai) async fn waiting_twin(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    (run, conversation, workflow): (Uuid, Uuid, Option<Uuid>),
+    tool: &str,
+    args: &Value,
+) -> Result<WaitingTwin, ApiError> {
+    if tool != LOG {
+        return Ok(WaitingTwin::Replace(Vec::new()));
+    }
+    let mut earlier = Vec::new();
+    for change in waiting(conn, account, user).await? {
+        if !same_talk(&change.arguments, args) {
+            continue;
+        }
+        let ours = change.run != Some(run)
+            && (change.conversation == Some(conversation)
+                || (workflow.is_some() && change.workflow == workflow));
+        if !ours {
+            return Ok(WaitingTwin::Keep(change.summary));
+        }
+        earlier.push(change.id);
+    }
+    Ok(WaitingTwin::Replace(earlier))
+}
+
+/// An interaction in a change's summary: "Maya Chen, 18 Dec: dinner at the
+/// harbour", with its kind when it has no summary. People whose records are
+/// encrypted are left out.
+pub(in crate::routes::ai) async fn interaction_label(
+    conn: &mut PgConnection,
+    account: Uuid,
+    data: &Value,
+) -> Result<Option<String>, ApiError> {
+    let Some(day) = text(data, "date").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+    else {
+        return Ok(None);
+    };
+    let people = task_agents::people(conn, account).await?;
+    let names: Vec<&str> = data["person_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| people.iter().find(|p| Some(p.id.as_str()) == id.as_str()))
+        .filter_map(|p| p.names.first().map(String::as_str))
+        .collect();
+    let who = match names[..] {
+        [] => String::new(),
+        [one] => format!("{one}, "),
+        [one, two] => format!("{one} and {two}, "),
+        [one, ..] => format!("{one} and {} others, ", names.len() - 1),
+    };
+    let what = text(data, "summary").or(text(data, "kind"));
+    let what = what.map(|w| format!(": {w}")).unwrap_or_default();
+    Ok(Some(format!("{who}{}{what}", day.format("%-d %b"))))
 }
 
 #[cfg(test)]

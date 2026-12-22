@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::executor::Failure;
-use super::toolbox::quoted;
+use super::toolbox::{Tool, quoted};
 use super::workspace::{self, Reply, SealedEvent};
 use crate::changes::Changes;
 use crate::json_schema::ruby_to_s;
@@ -26,6 +26,18 @@ pub(super) struct Declared {
     pub(super) name: String,
     pub(super) install: Install,
     tool: Value,
+}
+
+impl Tool {
+    /// Whether the call deletes a record. An extension names its tools as
+    /// it likes, so its tool is judged by the action.
+    pub(super) fn deletes(&self) -> bool {
+        self.name.ends_with("_delete")
+            || self
+                .extension
+                .as_ref()
+                .is_some_and(|declared| declared.action() == "delete")
+    }
 }
 
 impl Declared {
@@ -450,8 +462,9 @@ pub(super) async fn update_sealed(
     }
 }
 
-/// `Ai::Summary.extension`: the record's name or title when it names one,
-/// else the first name, title or text the tool was given.
+/// `Ai::Summary.extension`: the record's name or title when it names
+/// one, or who and what a People interaction is about, else the first name,
+/// title or text the tool was given.
 pub(super) async fn summary(
     conn: &mut PgConnection,
     account: Uuid,
@@ -462,6 +475,7 @@ pub(super) async fn summary(
 ) -> Result<String, ApiError> {
     let truthy = |v: &&Value| !matches!(v, Value::Null | Value::Bool(false));
     let mut label: Option<Value> = None;
+    let mut data = Value::Object(args.clone());
     if args.get("id").is_some_and(params::present) {
         let records = records_of(conn, account, zone, keys_from, declared).await?;
         let id = args.get("id").map(params::to_s);
@@ -477,7 +491,18 @@ pub(super) async fn summary(
                 .filter(truthy)
                 .or_else(|| payload.get("title").filter(truthy))
                 .cloned();
+            data = payload;
         }
+    }
+    // The summary of an encrypted record keeps none of its text.
+    if label.is_none()
+        && declared.install.extension_id == "people"
+        && declared.collection() == "interactions"
+        && !declared.encrypted()
+    {
+        label = workspace::people_pages::interaction_label(conn, account, &data)
+            .await?
+            .map(Value::String);
     }
     let label = label.or_else(|| {
         args.get("name")

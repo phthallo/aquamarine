@@ -238,15 +238,14 @@ async fn reaches_others_or_deletes(
 ) -> Result<bool, ApiError> {
     let own = toolbox::own_tools(conn, account).await?;
     let passes = fixed_step::passes();
+    let risky = |tool: &Tool| tool.deletes() || tool.reaches_others_or_deletes();
     let by_name = |name: &str| -> bool {
         if passes.iter().any(|pass| pass.name == name) {
             // What it records is judged from the changes below.
             return false;
         }
         // A tool that is not the workspace's own is another service's.
-        own.iter()
-            .find(|tool| tool.name == name)
-            .is_none_or(Tool::reaches_others_or_deletes)
+        own.iter().find(|tool| tool.name == name).is_none_or(risky)
     };
     let workflows = sqlx::query(
         "SELECT tool, steps, remote_server_ids, fetches FROM workflows WHERE agent_id = $1",
@@ -286,13 +285,9 @@ async fn reaches_others_or_deletes(
     .bind(agent)
     .fetch_all(&mut *conn)
     .await?;
-    Ok(made.iter().any(|(name, remote)| {
-        *remote
-            || own
-                .iter()
-                .find(|t| &t.name == name)
-                .is_some_and(Tool::reaches_others_or_deletes)
-    }))
+    Ok(made
+        .iter()
+        .any(|(name, remote)| *remote || own.iter().find(|t| &t.name == name).is_some_and(risky)))
 }
 
 /// `AutoOfferJob`: proposes Auto for `args.agent` when it is due, or
