@@ -98,6 +98,12 @@ describe("the app page", () => {
     expect(t.cache.entries.size).toBe(0);
   });
 
+  it("opens when its copy can't be stored", async () => {
+    const t = deps(async () => html("fresh"));
+    t.cache.put = async () => { throw new DOMException("full", "QuotaExceededError"); };
+    expect(await (await page(navigate(`/${WS}/app`), t.deps)).text()).toBe("fresh");
+  });
+
   it("never keeps a page that is not the app's HTML", async () => {
     const t = deps(async () => new Response("The client is not built.", { status: 200, headers: { "content-type": "text/plain" } }));
     await page(navigate(`/${WS}/app`), t.deps);
@@ -106,14 +112,42 @@ describe("the app page", () => {
 });
 
 describe("hashed files", () => {
+  const request = () => new Request(`${ORIGIN}/client/assets/late-g.js`);
+
   it("come from the cache once kept, and a failed fetch is not kept", async () => {
     const answers = [new Response("missing", { status: 404 }), new Response("code", { status: 200 })];
     const t = deps(async () => answers.shift()!);
-    const request = () => new Request(`${ORIGIN}/client/assets/late-g.js`);
-    expect((await asset(request(), t.deps)).status).toBe(404);
-    expect(await (await asset(request(), t.deps)).text()).toBe("code");
-    expect(await (await asset(request(), t.deps)).text()).toBe("code");
+    const kept: Promise<unknown>[] = [];
+    const load = () => asset(request(), t.deps, (p) => kept.push(p));
+    expect((await load()).status).toBe(404);
+    expect(await (await load()).text()).toBe("code");
+    await Promise.all(kept);
+    expect(await (await load()).text()).toBe("code");
     expect(t.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("reach the page before their copy is stored", async () => {
+    const t = deps(async () => new Response("code", { status: 200 }));
+    let stored!: () => void;
+    const disk = new Promise<void>((resolve) => { stored = resolve; });
+    const put = t.cache.put.bind(t.cache);
+    t.cache.put = async (key, response) => { await disk; await put(key, response); };
+    const kept: Promise<unknown>[] = [];
+    const answer = asset(request(), t.deps, (p) => kept.push(p)).then((r) => r.text());
+    const first = await Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 100, "still waiting"))]);
+    expect(first).toBe("code");
+    expect(t.cache.entries.size).toBe(0);
+    stored();
+    await Promise.all(kept);
+    expect(t.cache.entries.size).toBe(1);
+  });
+
+  it("load when their copy can't be stored", async () => {
+    const t = deps(async () => new Response("code", { status: 200 }));
+    t.cache.put = async () => { throw new DOMException("full", "QuotaExceededError"); };
+    const kept: Promise<unknown>[] = [];
+    expect(await (await asset(request(), t.deps, (p) => kept.push(p))).text()).toBe("code");
+    await expect(Promise.all(kept)).resolves.toBeDefined();
   });
 });
 

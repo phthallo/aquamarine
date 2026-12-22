@@ -47,7 +47,9 @@ export async function page(request: Request, deps: Deps): Promise<Response> {
     throw e;
   }
   if (response.status === 200 && (response.headers.get("content-type") ?? "").includes("text/html")) {
-    await cache.put(key, response.clone());
+    // Awaited, unlike a file's: signing out deletes the kept pages, and a
+    // store that finished after that would bring the token back.
+    await cache.put(key, response.clone()).catch(() => {});
     return response;
   }
   if (response.status >= 500) return (await cache.match(key)) ?? response;
@@ -56,13 +58,15 @@ export async function page(request: Request, deps: Deps): Promise<Response> {
 }
 
 // Files under assets/ are named by their content hash, so a kept copy is
-// always right. A file the list missed is kept once fetched.
-export async function asset(request: Request, deps: Deps): Promise<Response> {
+// always right. A file the list missed is kept once fetched. A store ends
+// only when the whole file is on disk, so `keep` (the event's waitUntil)
+// holds the worker open for it and the page gets the file as it arrives.
+export async function asset(request: Request, deps: Deps, keep: (stored: Promise<unknown>) => void): Promise<Response> {
   const cache = await deps.cache();
   const hit = await cache.match(request.url, { ignoreVary: true });
   if (hit) return hit;
   const response = await deps.fetch(request);
-  if (response.status === 200) await cache.put(request.url, response.clone());
+  if (response.status === 200) keep(cache.put(request.url, response.clone()).catch(() => {}));
   return response;
 }
 
