@@ -263,9 +263,10 @@ describe("AI", () => {
     store.stop();
   });
 
-  it("answers the model's question with one click, in the same conversation, from an extension's screen", async () => {
+  it("answers the model's question with one click, in the same conversation, from an extension's screen, showing its days in the member's date format", async () => {
     location.hash = "#/ext/people/main";
-    const { ai, fetch, server } = aiServer([], { reply: "Where should Ben go?", question: { text: "Where should Ben go?", options: ["People", "Tasks"] }, actions: [] });
+    const text = "Does Ben start on 2031-11-21 or later?";
+    const { ai, fetch, server } = aiServer([], { reply: text, question: { text, options: ["2031-11-21", "Later"] }, actions: [] });
     server.me.user.ai_enabled = true;
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
     render(() => <App store={store} />);
@@ -283,11 +284,12 @@ describe("AI", () => {
     await wait(400);
     expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "ext", extension_id: "people", search_first: true });
 
-    expect(bar.querySelector(".ai-question p")!.textContent).toBe("Where should Ben go?");
-    expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["People", "Tasks", "Other"]);
-    fireEvent.click([...bar.querySelectorAll(".ai-question button")].find((b) => b.textContent === "People")!);
+    expect(bar.querySelector(".ai-question p")!.textContent).toBe("Does Ben start on 21 Nov 2031 or later?");
+    expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["21 Nov 2031", "Later", "Other"]);
+    fireEvent.click([...bar.querySelectorAll(".ai-question button")].find((b) => b.textContent === "21 Nov 2031")!);
     await wait();
-    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "People", conversation_id: "r1", context: { screen: "ext", extension_id: "people" } });
+    // The answer goes back as the model wrote it.
+    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "2031-11-21", conversation_id: "r1", context: { screen: "ext", extension_id: "people" } });
     store.stop();
   });
 

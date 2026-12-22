@@ -257,9 +257,10 @@ export function Shell(props: { store: Store }) {
   // stepped to another day, or in a pane a narrow screen hides, does not.
   // Focus is taken in the same tap, so a phone's keyboard comes up with it.
   const [chatOpen, setChatOpen] = createSignal(false);
+  const todayBox = () => [...ws.main.querySelectorAll<HTMLTextAreaElement>(".today-tray[data-today] textarea")]
+    .find((el) => !el.closest(".workspace.narrow .leaf:not(.pane-on)"));
   function openTray() {
-    const box = [...ws.main.querySelectorAll<HTMLTextAreaElement>(".today-tray[data-today] textarea")]
-      .find((el) => !el.closest(".workspace.narrow .leaf:not(.pane-on)"));
+    const box = todayBox();
     box?.focus();
     // A tray that a small tile hides cannot take focus.
     if (!box || document.activeElement !== box) setChatOpen(true);
@@ -297,7 +298,7 @@ export function Shell(props: { store: Store }) {
     setAnchoredAsk(anchored());
     if (!anchored()) pill = waiting = undefined;
   });
-  // Narrow windows: Ctrl+J puts the composer in ask mode; its answer shows above it.
+  // Puts the composer in ask mode, on narrow windows and wherever Today's shows.
   const askIn = () => {
     if (!inAi(document.activeElement) && !document.activeElement?.closest(".today-tray")) keepScreenContext(route());
     setAiOpen(false);
@@ -305,9 +306,11 @@ export function Shell(props: { store: Store }) {
     openTray();
   };
   // A question about no record in particular leaves a closed conversation
-  // about one, which stays in the full view and History.
+  // about one, which stays in the full view and History. On a wide window
+  // the pill takes it, unless Today's write box shows: the open pill would
+  // cover the timeline above that box.
   const openAi = () => {
-    if (anchored()) return toAnchored("focus");
+    if (anchored()) return todayBox() ? askIn() : toAnchored("focus");
     if (s.ai.thread.label && !askMode()) s.ai.branch();
     askIn();
   };
@@ -581,7 +584,7 @@ export function Shell(props: { store: Store }) {
     if (!s.aiEnabled) return openTray();
     // The open conversation takes the pill's place.
     setAiOpen(false);
-    if (anchored()) return toAnchored({ prepared: question });
+    if (anchored() && !todayBox()) return toAnchored({ prepared: question });
     openAi();
     if (question) fillTray(question);
   })));
