@@ -42,7 +42,7 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 - The content has no panel frame: no gap, border or rounded corners around it. List rows are at least 44 px tall.
 - The bottom bar holds Today, Lists, Capture, Calendar and Notes. Capture docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)).
 - The notifications bell has a badge of the unread count ("9+" past nine). It and the palette entry "Notifications" open the list as a full-screen sheet ([notifications](notifications.md)). The sidebar header has no bell on a phone.
-- The More button's sheet lists, after AI and Focus, every sidebar entry that neither bar shows (Routines and Unscheduled), then Settings, the open tabs, sync status and Sign out. Extension views are not repeated there: the drawer lists them.
+- The More button's sheet starts with the sidebar's Extensions section, in the same order: "Collections", the collections that have a link of their own, and the other extension views ([sidebar](sidebar.md)). Under a line come AI, Focus, Activity, "Workflows and agents", Routines, Unscheduled and Settings, then the open tabs, sync status and Sign out.
 - Sync problems show as a strip under the top bar ([sync status](sync-status.md)); there is no footer.
 - With more than one pane, the screen's name in the top bar opens a menu with one entry for the main view (named like the active tab) and one per widget of every pane. Picking an entry shows that pane, and for a widget also selects that widget in its pane. Pane headers are hidden, so the menu is the only way to switch.
 - The tab strip keeps working ([tabs](tabs.md)).

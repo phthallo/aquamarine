@@ -134,6 +134,7 @@ ${E} .segment button { min-width: 56px; min-height: 56px; }
 ${E} .app > .status :is(button, a) { min-width: 48px; height: 48px; justify-content: center; }
 ${E} button.workspace { min-height: 48px; }
 ${E} .side-rail nav :is(a, button.nav) { width: 48px; min-height: 48px; }
+${E} .side-rail .rail-end .icon-btn { min-width: 48px !important; min-height: 48px !important; }
 ${E} .workspace-list :is(button, [role="option"]) { min-height: 48px; }
 /* The drawer covers the page in white: an e-ink panel has no dimmed scrim. */
 ${E} .app.drawer-open > .drawer-scrim { background: #fff; }
@@ -186,7 +187,7 @@ ${SELECTED} { background: none; box-shadow: inset 0 0 0 1.5px #000; color: #000;
    choose between, so its title is only bold. */
 ${E} :is(.tab, .leaf.many .wtab)[aria-selected="true"], ${E} .leaf-head .icon-btn[aria-pressed="true"], ${E} .side-rail nav a[aria-current="page"] { background: #dddddd; box-shadow: none; color: #000; font-weight: 600; }
 ${E} .leaf:not(.many) .wtab { color: #000; font-weight: 600; }
-${E} .side-rail nav a { border-radius: var(--radius); }
+${E} .side-rail nav :is(a, button.nav) { border-radius: var(--radius); }
 ${E} input[role="switch"] + * { background: #fff; border-color: #000; }
 ${E} input[role="switch"] + * > * { background: #000; box-shadow: none; }
 ${E} input[role="switch"] + [data-checked] { background: #000; }

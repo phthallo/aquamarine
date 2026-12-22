@@ -4,7 +4,7 @@
 
 A **collection** is one kind of record that an extension keeps, such as people or recipes. The Collections screen lists every collection whose extension gives it a `listing` in its manifest ([extension API](../../extensions/api.md)). It shows a tile for each collection, the records changed most recently, and one search with one set of filters over all of them. The app has no list of its own: a new extension with a listing appears here without a change to the app.
 
-The screen has the route `collections`. It is reached by that address or from the "Collections" row in the [command palette](../shell/command-palette.md). Extension tabs also keep their own sidebar links ([extension views and widgets](extension-views-and-widgets.md)). The screen works in the desktop app and the web app, in a narrow window and for any role.
+The screen has the route `collections`. It is reached from the "Collections" link in the [sidebar](../shell/sidebar.md), which is there when an extension has a listing, from the More sheet on a phone, from the "Collections" row in the [command palette](../shell/command-palette.md) or by its address. The view that a listing names has no sidebar link of its own until the user shows it. The screen works in the desktop app and the web app, in a narrow window and for any role.
 
 ## The simple case
 
@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ### Starting
 
-The tiles are drawn at once, before the extensions have started, from the tabs this device kept from the last run. They are in the order of the extensions' sidebar links. Each opens the view that its listing names. A right-click, a long press or the menu key on a tile opens a menu beside it with "Open in new tab" and "Extension settings"; on a phone the menu is a sheet.
+The tiles are drawn at once, before the extensions have started, from the tabs this device kept from the last run. They are in the order the extensions were installed. Each opens the view that its listing names; there, the path in the desktop header reads "Collections / People", and "Collections" leads back. A right-click, a long press or the menu key on a tile opens a menu beside it with "Open in new tab", "Show in sidebar" (or "Hide from sidebar") and "Extension settings"; on a phone the menu is a sheet. The "⋯" button at the end of a tile, named "People actions", opens the same menu. With a mouse it shows while the pointer or the keyboard focus is on the tile; on touch and on an e-ink display it always shows.
 
 The first 50 rows are then read, newest change first across all collections. "Loading" shows when they take longer than 300 ms.
 
@@ -118,7 +118,7 @@ What was asked for is kept in memory only, for the workspace that is open: it is
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** The workspace's time zone and date format set the day on a row.
+**Preferences.** The workspace's time zone and date format set the day on a row. "Show in sidebar" is kept in the member's `sidebar` preference, so it follows them to their other devices.
 
 ## Edge cases
 
@@ -132,6 +132,6 @@ What was asked for is kept in memory only, for the workspace that is open: it is
 
 - **Not confirmed:** how long a search over several encrypted collections of thousands of records takes. Each page of rows reads such a collection whole.
 - **Not confirmed** in the desktop and Android apps: that Back brings back the search, the filters and the scroll position.
-- Kept tests: `clients/app/test/collections.test.tsx` "gives a collection its tile, rows, search, filters and New from the extension's manifest alone"; "reads on past pages that hold only archived records, and shows more in order"; "finds an encrypted collection's record without sending the words of the search for it"; "searches this device's copy, and sends no search, while it can't tell whether a collection is encrypted"; "keeps the other collections when one fails, and reads it again on Try again without moving the focus"; "brings the search and the filters back with Back, and never after a workspace switch"; "changes the tiles and the rows together once the answer is here, and drops the answer to a search that was typed over".
+- Kept tests: `clients/app/test/collections.test.tsx` "gives a collection its tile, rows, search, filters and New from the extension's manifest alone"; "stands in the sidebar for every listed view, until the tile's menu gives one a link of its own"; "reads on past pages that hold only archived records, and shows more in order"; "finds an encrypted collection's record without sending the words of the search for it"; "searches this device's copy, and sends no search, while it can't tell whether a collection is encrypted"; "keeps the other collections when one fails, and reads it again on Try again without moving the focus"; "brings the search and the filters back with Back, and never after a workspace switch"; "changes the tiles and the rows together once the answer is here, and drops the answer to a search that was typed over".
 
 Verified against Aquamarine commit: Not yet verified against a running build.

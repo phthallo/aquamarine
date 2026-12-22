@@ -228,14 +228,14 @@ function sideScrolls(allowed) {
   return [...out];
 }
 
-// Extension tabs, as the sidebar links them.
+// Extension tabs, as the sidebar and the Collections tiles link them.
 async function sidebarExtensionTabs(browser, url) {
   const probe = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await probe.addInitScript((s) => { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); }, session);
-  await probe.goto(`${url}#/today`, { timeout: 120000 });
+  await probe.goto(`${url}#/collections`, { timeout: 120000 });
   await probe.locator("div.side").first().waitFor({ timeout: 60000 }).catch(() => {});
   await probe.waitForTimeout(3000);
-  const tabs = await probe.locator("nav[aria-labelledby='side-extensions'] a[href*='#/ext/']").evaluateAll((as) => as.map((a) => a.getAttribute("href").replace(/^.*#\//, "")));
+  const tabs = await probe.locator(":is(nav[aria-labelledby='side-extensions'], .collections-tiles) a[href*='#/ext/']").evaluateAll((as) => [...new Set(as.map((a) => a.getAttribute("href").replace(/^.*#\//, "")))]);
   await probe.close();
   return tabs;
 }

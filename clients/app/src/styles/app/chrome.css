@@ -81,6 +81,7 @@
    :root outranks the kit's utilities, which load after this sheet. */
 :root :is(.more-sheet, .workspace-sheet) { top: auto; bottom: 0; left: 0; translate: none; width: 100%; max-width: none; max-height: 85dvh; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--radius-lg) var(--radius-lg) 0 0; border-width: 1px 0 0; }
 .more-list { display: flex; flex-direction: column; }
+.more-list hr { margin: 8px 0; }
 .more-note { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .more-note > .mode { align-self: stretch; }
 .more-note > .mode button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: var(--text-sm); }
@@ -322,7 +323,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 @media (hover: hover) and (pointer: fine) { .side.rail .rail-end .icon-btn:hover { background: var(--case-fill); color: var(--case-ink); } }
 /* No side padding: the 44px icons centre in the column only with room for them. */
 .side.rail nav { padding: 4px 0; }
-.side.rail nav a { justify-content: center; padding-inline: 0; }
+.side.rail nav :is(a, button.nav) { justify-content: center; padding-inline: 0; }
 .side.rail nav a .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Something waits there, such as in Today's Needs you: at the row's end in
    the drawer, at the glyph's top right in the icon column. */

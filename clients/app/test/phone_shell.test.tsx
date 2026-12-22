@@ -83,16 +83,18 @@ describe("the phone shell", () => {
     dispose();
   });
 
-  it("leaves extension tabs out of More, as the sidebar lists them", async () => {
+  it("starts More with Collections, the shown collections and the other extension tabs", async () => {
     screen(360, 780, "coarse");
-    const server = fakeServer({});
+    const server = fakeServer({ preferences: { sidebar: { shown: ["ext/plants/garden"] } } });
+    const listed = (id: string, view: string, name: string) => ({ extensionId: id, id: view, name: id, icon: "star", listing: { collection: id, name, singular: id, icon: "star", view, title: "name" } });
     const store = new Store(memoryStorage({
       server: "https://s", token: "tok", account: "a1",
-      "ext_enabled:a1": '["people"]', "ext_installed:a1": '["people"]',
-      "ext_views:a1": '[{"extensionId":"people","id":"people","name":"People","icon":"users"}]'
+      "ext_enabled:a1": '["films","plants","goals"]', "ext_installed:a1": '["films","plants","goals"]',
+      "ext_views:a1": JSON.stringify([listed("films", "library", "Films"), listed("plants", "garden", "Plants"), { extensionId: "goals", id: "goals", name: "Goals", icon: "star" }])
     }), { fetch: server.fetch });
     await store.refresh();
-    location.hash = "#/today";
+    // Films has no row of its own, so Collections stands for it.
+    location.hash = "#/ext/films/library";
     const root = document.createElement("div");
     document.body.append(root);
     const dispose = render(() => <Shell store={store} />, root);
@@ -102,8 +104,8 @@ describe("the phone shell", () => {
       expect(found).toContain("Settings");
       return found;
     });
-    expect(rows).not.toContain("People");
-    expect([...root.querySelectorAll(".side a")].some((a) => a.textContent?.includes("People"))).toBe(true);
+    expect(rows).toEqual(["Collections", "Plants", "Goals", "Focus", "Activity", "Workflows and agents", "Routines", "Unscheduled", "Settings"]);
+    expect([...document.querySelectorAll(".more-list [aria-current]")].map((r) => r.textContent?.trim())).toEqual(["Collections"]);
     dispose();
   });
 

@@ -153,10 +153,9 @@ async function installExtension(context, url, seeded, ext) {
   if ((await seeded.api("GET", "/extensions")).some((install) => install.extension_id === ext.id)) return;
   const page = await context.newPage();
   await page.goto(`${url}/${seeded.account}/app#/settings/extensions`);
-  // Its own tab shows in the sidebar once it has installed and started. In a
-  // new context, tabs of extensions the account has already can appear at any
-  // moment. Only an extension that asks for permissions asks to confirm.
-  const tab = page.locator(`nav[aria-labelledby='side-extensions'] a[href='#/ext/${ext.id}']`);
+  // Its switch shows in Settings once it is installed, and is on once it is
+  // turned on. Only an extension that asks for permissions asks to confirm.
+  const on = page.getByRole("switch", { name: `${ext.name} on for all your devices`, checked: true });
   try {
     const install = page.locator(".row").filter({ hasText: ext.description.slice(0, 40) }).getByRole("button", { name: "Install", exact: true });
     await install.waitFor({ timeout: 30000 });
@@ -169,9 +168,9 @@ async function installExtension(context, url, seeded, ext) {
     approval.catch(() => {});
     await install.click();
     const confirm = page.getByRole("dialog").getByRole("button", { name: "Install", exact: true });
-    await confirm.or(tab).first().waitFor({ timeout: 30000 });
+    await confirm.or(on).first().waitFor({ timeout: 30000 });
     if (await confirm.isVisible()) await confirm.click();
-    await tab.waitFor({ timeout: 30000 });
+    await on.waitFor({ timeout: 30000 });
     const answer = await approval;
     if (!answer.ok()) throw new Error(`the server answered its approval with ${answer.status()}`);
   } catch (e) {
@@ -420,8 +419,8 @@ async function walk(context, url, seeded, doubleClick) {
   const open = async () => {
     await page.goto(`${url}${appPath}#/today`);
     await page.locator("div.side nav a[href^='#/']").first().waitFor({ timeout: 30000 });
-    // People's row appears once the extension has started.
-    await page.locator("nav[aria-labelledby='side-extensions'] a", { hasText: "People" }).first().waitFor({ timeout: 30000 }).catch(() => {});
+    // Collections appears once People, which has a listing, has started.
+    await page.locator("nav[aria-labelledby='side-extensions'] a[href='#/collections']").first().waitFor({ timeout: 30000 }).catch(() => {});
   };
   await open();
 
@@ -482,7 +481,7 @@ async function walk(context, url, seeded, doubleClick) {
   const names = (await page.locator(SIDEBAR).allInnerTexts()).map((t) => t.trim());
   if (names.length < 3) fail(`${mode}: the sidebar has ${names.length} links`);
   for (const [i, name] of names.entries()) await clickLink(`sidebar "${name}"`, `${SIDEBAR} >> nth=${i}`);
-  if (!names.includes("People")) fail(`${mode}: the sidebar has no People link (links: ${names.join(", ")})`);
+  if (!names.includes("Collections")) fail(`${mode}: the sidebar has no Collections link (links: ${names.join(", ")})`);
 
   const NOTE = `div.side a[href='#/page/${seeded.note}']`;
   if (await shown(NOTE)) await clickLink("tree note \"Walk note\"", NOTE);
@@ -645,7 +644,7 @@ async function walkPhone(browser, url, seeded, state, doubleClick) {
     all.filter((a) => a.getClientRects().length).map((a) => [a.textContent.trim(), a.getAttribute("href")]));
   await page.evaluate(() => { location.hash = "#/today"; });
   await page.locator(".app.drawer-open").waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
-  if (!links.some(([name]) => name === "People")) fail(`${mode}: the drawer has no People link (links: ${links.map(([n]) => n).join(", ")})`);
+  if (!links.some(([name]) => name === "Collections")) fail(`${mode}: the drawer has no Collections link (links: ${links.map(([n]) => n).join(", ")})`);
   for (const [name, href] of links) await tapInDrawer(`drawer "${name}"`, href);
   const note = `#/page/${seeded.note}`;
   if (await page.locator(`div.side a[href='${note}']`).count()) await tapInDrawer("drawer note \"Walk note\"", note);
