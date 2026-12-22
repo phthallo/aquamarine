@@ -41,7 +41,7 @@ An exchange starts in one of four ways:
 
 ### Becoming extended
 
-A sync is a background job; the screen shows no progress. The provider's row in Settings, Integrations shows a status chip ("Connected", "Sync failed" or "Sign-in expired") and, in its hint, the team name, "Synced <time>." or "Not synced yet." and the last error. The calendar screen's "Calendars" dialog lists the calendar providers with "Sync now", and a line "Connect or disconnect a calendar under Settings, Integrations."
+A sync is a background job; the screen shows no progress. The provider's row in Settings, Integrations shows a status chip ("Connected", "Sync failed" or "Sign-in expired") and, in its hint, the team name, "Synced <time>." or "Not synced yet." and the last error. The calendar screen's "Calendars" dialog lists the calendar providers, with "Sync now" for the owner and admins, and a line "Connect or disconnect a calendar under Settings, Integrations."
 
 ### While extended
 
@@ -96,7 +96,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 | Server not on https | Google changes arrive by the regular check only. | No effect. |
 | Not configured by the server's owner | Row reads "Not set up on this server". | Not applicable. |
 | Web or desktop | The same. OAuth opens in the system browser on the desktop. The browser needs its own sign-in to the server (a cookie session): without one it goes to the sign-in page, and the person presses "Connect" again after signing in. This is a decision, not a gap: a start link that worked without the cookie could connect a provider account into someone else's workspace. | No effect. |
-| Member who is not an admin | The buttons are shown but disabled, under "Only the workspace owner and admins can change these." | Not applicable. |
+| Member who is not an admin | "Connect", "Disconnect" and the settings are shown but disabled, under "Only the workspace owner and admins can change these." "Sync now" is not shown. | Not applicable. |
 
 ## Cancel and interrupt
 
@@ -116,7 +116,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 
 ## Interactions with other systems
 
-**Permissions.** Any member can see connections. Connect, changing a setting, "Sync now" and "Disconnect" need the workspace owner or an admin; the server refuses a member with "Only workspace admins can do that." The Integrations tab disables the controls for a member under "Only the workspace owner and admins can change these." The calendar's "Sync now" button for a calendar provider is not disabled for a member and gets the same refusal. Provider events are accepted without a login but only with a valid signature or token for that provider.
+**Permissions.** Any member can see connections. Connect, changing a setting, "Sync now" and "Disconnect" need the workspace owner or an admin; the server refuses a member with "Only workspace admins can do that." The Integrations tab disables the controls for a member under "Only the workspace owner and admins can change these." "Sync now" is not shown to a member, there or in the calendar's "Calendars" dialog. Provider events are accepted without a login but only with a valid signature or token for that provider.
 
 **Encryption.** Titles and notes of tasks and events are sent to the provider as plain text. Encrypted pages are never sent. The server cannot read an encrypted calendar event, so a new one is not sent to Google at all, and an event already in Google that is encrypted later gets only its time changes. The provider's login tokens are stored encrypted on the server.
 
@@ -155,7 +155,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 
 ## Open questions and verification
 
-- **Looks like a bug (low):** the "Sync now" button in the calendar's "Calendars" dialog is shown to members, who get "Only workspace admins can do that." after pressing it.
+- **Known gap:** a change made to an event already in Google while "Send calendar events to Google" is off is never sent, and the server still answers "synced" for that event once the setting is on again.
 - **Not confirmed:** conflict behaviour when both sides edit the same Todoist item, and Slack posting to a private channel.
 - **Not confirmed:** the daily plan's post time, given by the workspace's end of workday; the job also sends the report email ([email](email.md)).
 - **Not confirmed:** field mapping for Google Calendar and Todoist beyond what is listed above.

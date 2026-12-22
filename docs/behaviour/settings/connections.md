@@ -13,7 +13,7 @@ Slack and Todoist can have both, on the same page. Connecting happens in the sys
 
 Connection actions go straight to the server and are not queued. A plain member sees the workspace's settings greyed out under "Only the workspace owner and admins can change these.", and can still connect their own accounts.
 
-The Calendar screen also lists the calendar providers with "Sync now" once connected, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync. During onboarding, the last question offers a Todoist row with "Connect" when the server has Todoist credentials and the member is an owner or admin ([profile and onboarding](../start/profile-and-onboarding.md)).
+The Calendar screen also lists the calendar providers, with "Sync now" once connected for the owner and admins, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync. During onboarding, the last question offers a Todoist row with "Connect" when the server has Todoist credentials and the member is an owner or admin ([profile and onboarding](../start/profile-and-onboarding.md)).
 
 Provider summaries: Slack, "React to a message to send it to your inbox. Post today's plan to a channel."; Google Calendar, "Events show in your calendar. Scheduled tasks become events."; Todoist, "Tasks and projects sync both ways."
 
@@ -94,7 +94,7 @@ A refusal shows an error note with the server's message for 6 seconds.
 | Narrow window | Same. | No effect. |
 | Encrypted workspace | Same. Synced items are stored as in an unencrypted workspace. Not confirmed for calendar text. | No effect. |
 | Owner or admin | The tab is active. | No effect. |
-| Member | The workspace's settings are greyed out under "Only the workspace owner and admins can change these." Their own accounts are active. | No effect. |
+| Member | The workspace's settings are greyed out under "Only the workspace owner and admins can change these.", without "Sync now". Their own accounts are active. | No effect. |
 
 ## Cancel and interrupt
 
@@ -116,7 +116,7 @@ After any of these the user is left on the Integrations tab. Whether a connectio
 
 ## Interactions with other systems
 
-**Permissions.** Only the owner and admins connect, change, sync and disconnect the workspace's connections. The client greys them out for a member, and the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
+**Permissions.** Only the owner and admins connect, change, sync and disconnect the workspace's connections. The client greys them out for a member and hides "Sync now", and the server answers "Only workspace admins can do that." to anyone else. A token acts as its user and needs `write:settings`.
 
 **Encryption.** Provider credentials are stored by the server. Items synced from a provider arrive as plain records.
 

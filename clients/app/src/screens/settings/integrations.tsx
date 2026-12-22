@@ -286,6 +286,7 @@ function OwnApp(props: { store: Store; service: AiService; manifest: string; con
 
 // The workspace's connection, shared by every member.
 function WorkspaceConnection(props: { store: Store; provider: Provider; load: () => Promise<void>; connect: Connect }) {
+  const store = useStore(props.store);
   const p = () => props.provider;
   const c = () => p().connection;
   async function disconnect() {
@@ -304,7 +305,7 @@ function WorkspaceConnection(props: { store: Store; provider: Provider; load: ()
           <Show when={c()} fallback={<Button size="sm" variant="outline" onClick={() => props.connect(() => props.store.api.connect(p().provider))}>Connect</Button>}>{(c) => (
             <>
               <Show when={c().status !== "connected"}><ConnectionChip status={c().status} /></Show>
-              <Button size="sm" variant="outline" onClick={sync}>Sync now</Button>
+              <Show when={store().manager}><Button size="sm" variant="outline" onClick={sync}>Sync now</Button></Show>
               <Button size="sm" variant="outline" onClick={disconnect}>Disconnect</Button>
             </>
           )}</Show>

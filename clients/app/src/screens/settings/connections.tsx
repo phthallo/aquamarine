@@ -1,4 +1,5 @@
 import { Show, onCleanup } from "solid-js";
+import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import type { Provider } from "../../types";
 import { Button } from "~/ui/button";
@@ -38,9 +39,11 @@ export function status(p: Provider) {
   return parts.join(" ");
 }
 
-// The calendar providers, each with Sync now once connected. Connecting
-// and disconnecting stay in Settings, Integrations.
+// The calendar providers, each with Sync now once connected, for the owner
+// and admins: the server refuses it from anyone else. Connecting and
+// disconnecting stay in Settings, Integrations.
 export function CalendarSources(props: { store: Store; onSynced?: () => void; onLeave?: () => void }) {
+  const store = useStore(props.store);
   const { providers, error, load } = useProviders(props.store);
   const calendars = () => (providers() || []).filter((p) => p.provider.endsWith("calendar"));
   async function sync(p: Provider) {
@@ -52,7 +55,7 @@ export function CalendarSources(props: { store: Store; onSynced?: () => void; on
     <div class="stack">
       <SettingsList items={providers() && calendars()} error={error()} retry={load} empty="This server offers no calendars to connect." label="Calendars">{(p) => (
         <Row label={p.name} hint={p.connection ? status(p) : p.configured ? "Not connected" : "Not set up on this server"}>
-          <Show when={p.connection}>
+          <Show when={p.connection && store().manager}>
             <Button size="sm" variant="outline" onClick={() => sync(p)}>Sync now</Button>
           </Show>
         </Row>

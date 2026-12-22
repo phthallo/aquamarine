@@ -10,7 +10,7 @@ import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { CalendarSources } from "../src/screens/settings/connections";
-import { Integrations } from "../src/screens/settings/integrations";
+import { IntegrationPage, Integrations } from "../src/screens/settings/integrations";
 import { keysFor } from "../src/collection_keys";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
@@ -658,6 +658,7 @@ describe("connections", () => {
   it("lists the calendar providers and syncs a connected one, then re-reads the list and the calendar", async () => {
     const server = fakeServer({ connections: connections() });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
     const el = document.body.appendChild(document.createElement("div"));
     const onSynced = vi.fn();
     const dispose = render(() => <CalendarSources store={store} onSynced={onSynced} />, el);
@@ -675,6 +676,20 @@ describe("connections", () => {
     expect(onSynced).toHaveBeenCalledOnce();
     dispose();
     el.remove();
+  });
+
+  it("offers Sync now to the owner and admins only", async () => {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer({ connections: connections(), role: "member" }).fetch });
+    await store.refresh();
+    for (const view of [() => <CalendarSources store={store} />, () => <IntegrationPage store={store} id="google_calendar" />]) {
+      const el = document.body.appendChild(document.createElement("div"));
+      const dispose = render(view, el);
+      await tick(); await tick();
+      expect(el.textContent).toContain("Not synced yet.");
+      expect(el.textContent).not.toContain("Sync now");
+      dispose();
+      el.remove();
+    }
   });
 
   it("shows Sync every only once something is connected", async () => {
