@@ -17,7 +17,7 @@ export function lines(s: string) {
 
 // For each line of `a` kept in `b`, its index in `b`: a longest common
 // subsequence, after the lines both share at the start and end.
-function matches(a: string[], b: string[]): Map<number, number> | null {
+export function matches(a: string[], b: string[]): Map<number, number> | null {
   const out = new Map<number, number>();
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) {
