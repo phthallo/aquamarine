@@ -474,6 +474,14 @@ Calendar event writes record changes and enqueue `Integrations::PushJob`
 changes only. Sealed calendar events are read as a request without their
 key sees them; writing a ciphertext answers 501 until unit 20.
 
+While a Google Calendar connection has `push_events` on, the event JSON of
+these routes, `/calendar` and the views has `google_sync` (new in Rust):
+`synced`, `pending`, `refused` (Google does not take the change),
+`repeating` and `encrypted` (not sent), or `not_sent` (made before the
+option was on). Events from a feed or for a task never have it. A push
+writes no change row, so a client sees a new value when it reads the event
+again. Webhook, MCP and AI event bodies do not have it.
+
 Rust sends `focus_session.finished` from the save that sets `ended_at`, with
 the session as `GET /focus_sessions/:id` answers it. Rails names the event in
 `WebhookDispatcher.event_name` but never sends it, because `FocusSession` is
@@ -887,6 +895,7 @@ Differences from Rails:
 Cases: `settings/connections`, `settings/connections-update-sync-and-destroy`,
 `settings/connections-create-refusals`,
 `settings/connections-settings-must-be-an-object` (Rust only),
+`settings/connections-google-calendar` (Rust only),
 `integrations/oauth-start-and-callback`, `integrations/slack-events`,
 `integrations/slack-commands`, `integrations/google-notifications`,
 `integrations/todoist-webhooks-need-the-client-secret`.
@@ -904,6 +913,17 @@ because those revoke even when the provider is not configured.
 - [x] PATCH /api/v1/settings/connections/:provider
 - [x] DELETE /api/v1/settings/connections/:provider (outbound revoke)
 - [x] POST /api/v1/settings/connections/:provider/sync (enqueues `Integrations::SyncJob`)
+- [x] GET /api/v1/settings/connections/google_calendar/calendars (new in
+  Rust, as are the two below, all for admins only in
+  `routes/calendar/google_settings.rs`: `calendars` of `{id, name, primary,
+  writable}`, whose `id` is a `calendar_id` value, and `sign_in_again`, true
+  when the connection may not list them; a Google failure answers 502)
+- [x] GET /api/v1/settings/connections/google_calendar/events (`ready`,
+  `repeating` and `encrypted`: the events made here that have not ended and
+  are not in Google)
+- [x] POST /api/v1/settings/connections/google_calendar/events (queues the
+  `ready` ones and answers 202 with the same counts; 422 while `push_events`
+  is off)
 - [x] GET /integrations/:provider/start (out of API)
 - [x] GET /integrations/:provider/callback (out of API; outbound code exchange, enqueues `Integrations::SyncJob`)
 - [x] POST /integrations/slack/events (out of API; enqueues `Integrations::ProcessInboundEventJob`)
@@ -924,6 +944,16 @@ with the "Web app" device token returns to
 `Integrations::ProcessInboundEventJob` (for each new inbound delivery,
 enqueued in the same transaction) and token refresh run on the unit 25
 queue.
+
+Calendar events go to Google only with the connection's `push_events`
+setting on, which is off by default and separate from `push_tasks`
+(`integrations/google/events.rs`). The write of an event also writes a
+`calendar_pushes` row, which goes once Google has the change. New events get
+an id made from their own, so a retry finds the first copy, and updates and
+deletes send `If-Match`. One job syncs a connection at a time
+(`connections.sync_lease`). Listing the account's calendars needs the
+`calendar.calendarlist.readonly` permission, so connections made before it
+was asked for have to sign in again to use the list.
 
 Not covered by a case (they would call a provider):
 

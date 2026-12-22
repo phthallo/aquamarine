@@ -49,7 +49,7 @@ A provider the server has no credentials for, which members can't connect themse
 
 "Connect" is disabled with a reason in the row when the member can't use it: AI is off, or only the owner and admins can connect it.
 
-On a service's page, the workspace's connection is the row "Workspace app" for Slack and "Workspace account" for the others. Its settings follow it. Slack: "Capture emoji" (text, default `white_check_mark`), "Channel for the daily plan" (text), "Reply in the thread when a captured task is done" (tick box, on). Google Calendar: "Add scheduled tasks to the calendar" (tick box, on), "Calendar" (text, default `primary`). Todoist: "Send new Aquamarine tasks to Todoist" (tick box, on).
+On a service's page, the workspace's connection is the row "Workspace app" for Slack and "Workspace account" for the others. Its settings follow it. Slack: "Capture emoji" (text, default `white_check_mark`), "Channel for the daily plan" (text), "Reply in the thread when a captured task is done" (tick box, on). Google Calendar: "Add scheduled tasks to the calendar" (tick box, on), "Send calendar events to Google" (tick box, off), "Calendar" (text, default `primary`). Todoist: "Send new Aquamarine tasks to Todoist" (tick box, on).
 
 The member's own connection is the row "Your account". The AI asks before each call to the service. For Slack, "Allowed without asking" has a switch for each kind of reading, all off at first, and "Send messages" with "Always asks". A switch covers only the reading tools Aquamarine lists. If Slack renames a tool or changes its inputs, the tool asks again. The other services have no listed reading tools yet, so every call asks.
 

@@ -1,7 +1,7 @@
 //! `/calendar` and `/calendar_events` (`Api::V1::CalendarController`,
 //! `Api::V1::CalendarEventsController` and the `CalendarEvent` model).
-//! Writes log changes; the Google Calendar push Rails enqueues from the
-//! same callbacks is not ported yet (see docs/server-routes.md).
+//! Writes log changes, which also queue the push to Google Calendar
+//! (`crate::integrations::google::events`).
 //!
 //! A sealed event (`Sealed`, see `super::sealed`) is opened for an aqm_
 //! token that carries the calendar events key, which also seals what it
@@ -25,9 +25,12 @@ use super::tasks::{self, Ws};
 use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
+use crate::integrations::google;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, preferences, recurrence, tags, time, zones};
+
+mod google_settings;
 
 pub struct CalendarController;
 
@@ -57,6 +60,7 @@ pub fn router() -> Router<AppState> {
             "/calendar_events/{id}",
             get(show).patch(update).put(update).delete(destroy),
         )
+        .merge(google_settings::router())
 }
 
 const LIMIT: i64 = 200;
@@ -817,6 +821,30 @@ async fn serialize_all(
         .collect())
 }
 
+/// The events as the REST API answers them: with `google_sync` while the
+/// workspace sends its events to Google Calendar.
+async fn answer_all(
+    conn: &mut PgConnection,
+    events: &[Event],
+    zone: Tz,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
+    let states = google::events::states(conn, &ids).await?;
+    let mut out = serialize_all(conn, events, zone).await?;
+    for (value, id) in out.iter_mut().zip(&ids) {
+        if let Some(state) = states.get(id) {
+            value["google_sync"] = json!(state);
+        }
+    }
+    Ok(out)
+}
+
+async fn answer(conn: &mut PgConnection, event: &Event, zone: Tz) -> Result<Value, sqlx::Error> {
+    Ok(answer_all(conn, std::slice::from_ref(event), zone)
+        .await?
+        .remove(0))
+}
+
 async fn serialize(conn: &mut PgConnection, event: &Event, zone: Tz) -> Result<Value, sqlx::Error> {
     Ok(serialize_all(conn, std::slice::from_ref(event), zone)
         .await?
@@ -854,7 +882,17 @@ fn token_extension(ctx: &EventCtx) -> Option<String> {
 
 /// `writable_events.find(id)`: an extension's token reaches only its own.
 async fn find(conn: &mut PgConnection, ctx: &EventCtx, id: &str) -> Result<Event, ApiError> {
-    find_in(conn, ctx.account.id, id, token_extension(ctx)).await
+    find_in(conn, ctx.account.id, id, token_extension(ctx), "").await
+}
+
+/// [`find`], locking the event until the transaction ends: a write saves
+/// the whole row, and Google's changes may be read in at the same time.
+async fn find_for_update(
+    conn: &mut PgConnection,
+    ctx: &EventCtx,
+    id: &str,
+) -> Result<Event, ApiError> {
+    find_in(conn, ctx.account.id, id, token_extension(ctx), "FOR UPDATE").await
 }
 
 /// The event `id` of `account`, and of `extension` when given.
@@ -863,11 +901,12 @@ async fn find_in(
     account: Uuid,
     id: &str,
     extension: Option<String>,
+    lock: &'static str,
 ) -> Result<Event, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id = $2 \
-         AND ($3::text IS NULL OR extension_id = $3)"
+         AND ($3::text IS NULL OR extension_id = $3) {lock}"
     ))
     .bind(account)
     .bind(id)
@@ -992,7 +1031,7 @@ async fn index(
     let mut found = events(&found)?;
     let keys = ring(&mut conn, &ctx).await?;
     found.iter_mut().for_each(|e| e.open(keys.as_ref()));
-    Ok(Json(serialize_all(&mut conn, &found, ctx.zone).await?))
+    Ok(Json(answer_all(&mut conn, &found, ctx.zone).await?))
 }
 
 async fn show(
@@ -1004,7 +1043,7 @@ async fn show(
     let keys = ring(&mut conn, &ctx).await?;
     let mut event = find(&mut conn, &ctx, &id).await?;
     event.open(keys.as_ref());
-    Ok(Json(serialize(&mut conn, &event, ctx.zone).await?))
+    Ok(Json(answer(&mut conn, &event, ctx.zone).await?))
 }
 
 /// `POST /calendar_events`: an event from Aquamarine, made as the token's
@@ -1030,7 +1069,7 @@ async fn create(
         event.open(keys.as_ref());
         return Ok((
             StatusCode::OK,
-            Json(serialize(&mut tx, &event, ctx.zone).await?),
+            Json(answer(&mut tx, &event, ctx.zone).await?),
         ));
     }
     let mut event = Event::new();
@@ -1054,8 +1093,8 @@ async fn create(
         tag_names,
     )
     .await?;
-    let body = serialize(&mut tx, &event, ctx.zone).await?;
     let events = changes.save(&mut tx).await?;
+    let body = answer(&mut tx, &event, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok((StatusCode::CREATED, Json(body)))
@@ -1071,7 +1110,7 @@ async fn update(
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
-    let mut before = find(&mut tx, &ctx, &id).await?;
+    let mut before = find_for_update(&mut tx, &ctx, &id).await?;
     before.writable()?;
     before.open(keys.as_ref());
     let mut event = before.clone();
@@ -1093,8 +1132,8 @@ async fn update(
         tag_names,
     )
     .await?;
-    let body = serialize(&mut tx, &event, ctx.zone).await?;
     let events = changes.save(&mut tx).await?;
+    let body = answer(&mut tx, &event, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(Json(body))
@@ -1106,7 +1145,7 @@ async fn destroy(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let event = find(&mut tx, &ctx, &id).await?;
+    let event = find_for_update(&mut tx, &ctx, &id).await?;
     event.writable()?;
     let mut changes = Changes::new(ctx.account.id);
     delete(&mut tx, &mut changes, ctx.account.id, event.id).await?;
@@ -1172,7 +1211,7 @@ pub(crate) async fn update_event(
     params: &Params,
     keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
-    let mut before = find_in(conn, account, id, None).await?;
+    let mut before = find_in(conn, account, id, None, "FOR UPDATE").await?;
     before.writable()?;
     before.open(keys);
     let mut event = before.clone();
@@ -1201,7 +1240,7 @@ pub(crate) async fn destroy_event(
     id: &str,
     keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
-    let mut event = find_in(conn, account, id, None).await?;
+    let mut event = find_in(conn, account, id, None, "FOR UPDATE").await?;
     event.writable()?;
     event.open(keys);
     let body = serialize(conn, &event, zone).await?;
@@ -1475,7 +1514,7 @@ async fn calendar(
     let (range_start, _) = tasks::day_range(from, zone);
     let (_, range_end) = tasks::day_range(to, zone);
     let range_events = occurring(&mut conn, ws.account_id, range_start, range_end, zone).await?;
-    let event_json = serialize_all(&mut conn, &range_events, zone).await?;
+    let event_json = answer_all(&mut conn, &range_events, zone).await?;
     let scheduled = sqlx::query(&format!(
         "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",

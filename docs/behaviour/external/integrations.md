@@ -2,7 +2,7 @@
 
 ## Summary
 
-Three services can be connected to a workspace: Slack, Google Calendar and Todoist. Once connected, each exchanges data with Aquamarine without the user doing anything: Slack turns reacted messages into unscheduled tasks and posts the day's plan; Google Calendar shows events in the calendar and puts scheduled tasks on Google's calendar; Todoist mirrors tasks and projects both ways.
+Three services can be connected to a workspace: Slack, Google Calendar and Todoist. Once connected, each exchanges data with Aquamarine without the user doing anything: Slack turns reacted messages into unscheduled tasks and posts the day's plan; Google Calendar shows events in the calendar, puts scheduled tasks on Google's calendar and, once an admin turns that on, sends calendar events there; Todoist mirrors tasks and projects both ways.
 
 Connecting, disconnecting and the settings rows are under Settings, Integrations, covered in [connections](../settings/connections.md). This document covers what happens afterwards, as the user meets it. A provider only appears as connectable if the server's owner has set its credentials; otherwise the row reads "Not set up on this server".
 
@@ -28,7 +28,7 @@ stateDiagram-v2
 
 An exchange starts in one of four ways:
 
-- **A change made in Aquamarine.** Creating, editing, completing or deleting a task (and, for Todoist, a project; for Google Calendar, a task's schedule) queues a push to every connected provider that cares about it.
+- **A change made in Aquamarine.** Creating, editing, completing or deleting a task (and, for Todoist, a project; for Google Calendar, a task's schedule, and calendar events when "Send calendar events to Google" is on) queues a push to every connected provider that cares about it.
 - **A message from the provider.** Slack events and slash commands, Google Calendar notifications and Todoist webhooks are stored and processed in the background, once each.
 - **"Sync now"** in Settings. The app shows "Sync started"; the work runs in the background.
 - **The regular check.** Every 5 minutes the server syncs each connected provider whose last sync is older than the workspace's "Sync every" setting on the Integrations tab (15 minutes by default, 5 to 120).
@@ -61,6 +61,14 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 **Google Calendar.**
 - Events from Google show in the calendar ([calendar events](../calendar/calendar-events.md)). Cancelled events are removed. A change in Google to an event that came from a task moves the task's schedule.
 - When "Add scheduled tasks to the calendar" is on (default on), scheduling a task adds an event to the chosen calendar ("Calendar", default primary); rescheduling moves it; finishing or unscheduling the task, or deleting it, removes it.
+- When "Send calendar events to Google" is on (default off), creating, changing or deleting an event in Aquamarine does the same in Google: its title, location, description and times. This includes changes to events that came from Google. While it is off, no calendar event is written to Google. It has no effect on tasks.
+- Events made before it was turned on are not sent by themselves. The server can count and send those that have not ended; the app has no control for this yet.
+- An event sent once is never made twice, even when Google's answer is lost. A change that fails to send waits and is tried again by the next push and by every sync. If the option is turned off meanwhile, the change waits until it is turned on again.
+- If the event also changed in Google, the fields changed here are sent and the others are read in. An event changed in Google and deleted here before that change was read stays in Google and comes back here. An event deleted in Google and changed here stays here and is no longer linked.
+- Repeating events are not sent. Google's copy of an event that is made repeating here is left as it was.
+- If the connection's permissions do not cover writing, its status becomes "Sign-in expired" and nothing is sent until an admin connects again. The changes wait.
+- Google mails no guests about changes made this way, and the meeting link is not sent.
+- When another calendar is chosen, new events go there. Events already linked stay in the calendar they are in.
 - If the server is reachable over https, Google pushes changes; otherwise they arrive with the regular check. When Google's stored position has expired, the next sync reads everything again.
 
 **Todoist.**
@@ -68,7 +76,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - New Aquamarine tasks are sent to Todoist when "Send new Aquamarine tasks to Todoist" is on (default on); later edits update the same Todoist task. New projects are always sent.
 - If Todoist rejects a change, the connection shows an error and the change is tried again. A rate limit is reported with the delay.
 
-**Disconnecting.** The provider is told to revoke the login (an error there is ignored) and the connection is removed. Items already copied stay.
+**Disconnecting.** The provider is told to revoke the login (an error there is ignored) and the connection is removed. Items already copied stay, on both sides. Calendar event changes that were waiting to go to Google are dropped with the connection; the events themselves stay. After connecting to the same Google account again, events made in Aquamarine are linked to their copies in Google without changing either; events that came from Google are copied in again.
 
 **Errors.** When a regular sync fails, the connection's status becomes "error", the last error is kept, and a notification "<Provider> sync failed" is created, with a link to Settings ([notifications](../shell/notifications.md)). Later successful syncs clear the error.
 
@@ -79,7 +87,8 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 | Slack capture emoji | The chosen emoji decides what is captured. | A change applies to later reactions. |
 | Slack reply on done off | No reply in the thread. | Applies to the next completion. |
 | Slack plan channel empty | No plan is posted. | Applies to the next day's plan. |
-| Google "Add scheduled tasks" off | Only events come in; nothing goes out. | Existing Google events for tasks stay until the tasks change. Not confirmed. |
+| Google "Add scheduled tasks" off | Tasks are not sent to Google. | Existing Google events for tasks stay until the tasks change. Not confirmed. |
+| Google "Send calendar events" off | Calendar events are not sent to Google. | Events already in Google stay; changes made while it is off are never sent. |
 | Todoist "Send new tasks" off | New tasks stay in Aquamarine; tasks already linked still update. | Applies to the next new task. |
 | Server not on https | Google changes arrive by the regular check only. | No effect. |
 | Not configured by the server's owner | Row reads "Not set up on this server". | Not applicable. |
@@ -98,7 +107,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 | Server unreachable | Settings shows an error; "Sync now" fails with an error note. | A push already queued on the server is not affected. |
 | Signed out | Same; the connection stays. | Same. |
 | Key unavailable | Cannot happen. Providers get plain tasks and events. See Encryption. | Cannot happen. |
-| Changed elsewhere | A change in the provider arrives at the next sync or push. | If both sides change the same item, the later write wins; there is no conflict copy. Not confirmed for each provider. |
+| Changed elsewhere | A change in the provider arrives at the next sync or push. | If both sides change the same item, the later write wins; there is no conflict copy. Not confirmed for each provider. For a Google event, fields changed on one side only are kept, and a field changed on both sides takes the value set here. |
 | Deleted elsewhere | A deleted Todoist task or Google event is deleted here. | Same. |
 | Input changes | Not applicable. | Not applicable. |
 
@@ -106,7 +115,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 
 **Permissions.** Any member can see connections. Connect, changing a setting, "Sync now" and "Disconnect" need the workspace owner or an admin; the server refuses a member with "Only workspace admins can do that." The Integrations tab disables the controls for a member under "Only the workspace owner and admins can change these." The calendar's "Sync now" button for a calendar provider is not disabled for a member and gets the same refusal. Provider events are accepted without a login but only with a valid signature or token for that provider.
 
-**Encryption.** Titles and notes of tasks and events are sent to the provider as plain text. Encrypted pages are never sent. The provider's login tokens are stored encrypted on the server.
+**Encryption.** Titles and notes of tasks and events are sent to the provider as plain text. Encrypted pages are never sent. The server cannot read an encrypted calendar event, so a new one is not sent to Google at all, and an event already in Google that is encrypted later gets only its time changes. The provider's login tokens are stored encrypted on the server.
 
 **Offline and sync.** The server does the exchange; the app being offline does not stop it. This is separate from the app's own outbox ([records and sync](../foundations/records-and-sync.md)).
 
@@ -148,6 +157,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - **Not confirmed:** the daily plan's post time, given by the workspace's end of workday; the job also sends the report email ([email](email.md)).
 - **Not confirmed:** field mapping for Google Calendar and Todoist beyond what is listed above.
 - Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/integrations.rs`: "integrations/oauth-start-and-callback", "integrations/slack-events", "integrations/slack-commands", "integrations/google-notifications", "integrations/todoist-webhooks-need-the-client-secret"; and in `settings.rs`: "settings/connections", "settings/connections-update-sync-and-destroy", "settings/connections-create-refusals".
-- No kept test covers the pull and push logic of the three providers, the regular 5-minute check, or the connections screen.
+- `settings/connections-google-calendar` covers the settings and refusals of sending events. The rules for sending are unit tests in `crates/aquamarine-server/src/integrations/google/events.rs`; its test "events_reach_google_once_and_nothing_is_lost" runs the pull and push against a stand-in for Google, needs Postgres and is not part of CI.
+- No kept test covers the pull and push logic of Slack and Todoist, the regular 5-minute check, or the connections screen.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

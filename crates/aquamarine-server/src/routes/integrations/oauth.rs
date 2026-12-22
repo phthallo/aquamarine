@@ -411,7 +411,8 @@ mod tests {
                  &code_challenge=TJRIXgwhrmxBzh3-e2v6zupato5AokdvUCCOUm9QYIA&code_challenge_method=S256\
                  &include_granted_scopes=true&prompt=consent\
                  &redirect_uri={origin}%2Fintegrations%2Fgoogle_calendar%2Fcallback&response_type=code\
-                 &scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&state=s"
+                 &scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events\
+                 +https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.calendarlist.readonly&state=s"
             )
         );
     }

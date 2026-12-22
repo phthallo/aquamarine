@@ -269,8 +269,9 @@ impl Changes {
         }
     }
 
-    /// Writes the rows and answers the webhook events and provider pushes
-    /// they cause, which the caller sends once the transaction commits.
+    /// Writes the rows, and the calendar event changes that wait to go to
+    /// Google, and answers the webhook events and provider pushes they
+    /// cause, which the caller sends once the transaction commits.
     pub async fn save(self, conn: &mut PgConnection) -> Result<Events, sqlx::Error> {
         let now = time::now();
         let mut events = Events::new(self.account_id);
@@ -328,6 +329,16 @@ impl Changes {
                 events.push(event, entry.record_type, entry.id);
             }
             if !self.skip_sync && SYNCED.contains(&entry.record_type) {
+                if entry.record_type == "CalendarEvent" {
+                    crate::integrations::google::events::record(
+                        conn,
+                        self.account_id,
+                        entry.id,
+                        entry.action,
+                        &entry.fields,
+                    )
+                    .await?;
+                }
                 events.push_sync(
                     entry.record_type,
                     entry.id,

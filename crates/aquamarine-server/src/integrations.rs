@@ -30,7 +30,7 @@ use crate::routes::tasks::Ws;
 use crate::{ApiError, jobs, outbound, params, preferences, time};
 
 pub(crate) mod feeds;
-mod google;
+pub(crate) mod google;
 mod slack;
 mod todoist;
 
@@ -93,10 +93,14 @@ pub(crate) struct Connection {
     pub expires_at: Option<NaiveDateTime>,
     pub settings: Value,
     pub sync_cursor: Option<String>,
+    /// The Google calendar `sync_cursor` reads.
+    pub cursor_calendar_id: Option<String>,
+    /// The permissions the provider granted, as it wrote them.
+    pub scopes: Option<String>,
 }
 
 const CONNECTION_COLUMNS: &str = "id, account_id, provider, status, access_token, refresh_token, \
-     secondary_token, expires_at, settings, sync_cursor";
+     secondary_token, expires_at, settings, sync_cursor, cursor_calendar_id, scopes";
 
 impl Connection {
     fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
@@ -111,6 +115,8 @@ impl Connection {
             expires_at: row.try_get("expires_at")?,
             settings: row.try_get("settings")?,
             sync_cursor: row.try_get("sync_cursor")?,
+            cursor_calendar_id: row.try_get("cursor_calendar_id")?,
+            scopes: row.try_get("scopes")?,
         })
     }
 
@@ -223,18 +229,21 @@ impl Connection {
         Ok(())
     }
 
-    /// `update!(settings:)`.
-    pub(crate) async fn save_settings(
+    /// Sets the keys of `settings` and leaves the others, which a member may
+    /// be changing.
+    pub(crate) async fn merge_settings(
         &self,
         pool: &PgPool,
         settings: &Value,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE connections SET settings = $2, updated_at = $3 WHERE id = $1")
-            .bind(self.id)
-            .bind(settings)
-            .bind(time::now())
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "UPDATE connections SET settings = settings || $2, updated_at = $3 WHERE id = $1",
+        )
+        .bind(self.id)
+        .bind(settings)
+        .bind(time::now())
+        .execute(pool)
+        .await?;
         Ok(())
     }
 }
@@ -245,9 +254,13 @@ pub(crate) struct Link {
     pub record_type: String,
     pub record_id: Uuid,
     pub external_id: String,
+    pub external_version: Option<String>,
+    /// The Google calendar the event is in; null for the connection's own.
+    pub external_calendar_id: Option<String>,
 }
 
-const LINK_COLUMNS: &str = "id, record_type, record_id, external_id";
+const LINK_COLUMNS: &str =
+    "id, record_type, record_id, external_id, external_version, external_calendar_id";
 
 impl Link {
     fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
@@ -256,6 +269,8 @@ impl Link {
             record_type: row.try_get("record_type")?,
             record_id: row.try_get("record_id")?,
             external_id: row.try_get("external_id")?,
+            external_version: row.try_get("external_version")?,
+            external_calendar_id: row.try_get("external_calendar_id")?,
         })
     }
 
@@ -438,13 +453,17 @@ impl Answer {
 }
 
 fn authorize<B>(
-    request: ureq::RequestBuilder<B>,
+    mut request: ureq::RequestBuilder<B>,
     bearer: &Option<String>,
+    if_match: &Option<String>,
 ) -> ureq::RequestBuilder<B> {
-    match bearer {
-        Some(token) => request.header("Authorization", &format!("Bearer {token}")),
-        None => request,
+    if let Some(token) = bearer {
+        request = request.header("Authorization", &format!("Bearer {token}"));
     }
+    if let Some(version) = if_match {
+        request = request.header("If-Match", version);
+    }
+    request
 }
 
 /// One call to a provider, as `Integrations.http` makes it: 5 second
@@ -458,6 +477,19 @@ pub(crate) async fn request(
     body: Body,
     unreachable: &'static str,
 ) -> Result<Answer, Error> {
+    request_if_match(method, url, bearer, body, unreachable, None).await
+}
+
+/// [`request`], refused with 412 when the provider's copy is no longer the
+/// version `if_match`.
+pub(crate) async fn request_if_match(
+    method: &'static str,
+    url: String,
+    bearer: Option<String>,
+    body: Body,
+    unreachable: &'static str,
+    if_match: Option<String>,
+) -> Result<Answer, Error> {
     let answer = tokio::task::spawn_blocking(move || {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -469,15 +501,15 @@ pub(crate) async fn request(
             .build();
         let agent = outbound::agent(&url, config).ok()?;
         let sent = match (method, body) {
-            ("GET", _) => authorize(agent.get(&url), &bearer).call(),
-            ("DELETE", _) => authorize(agent.delete(&url), &bearer).call(),
+            ("GET", _) => authorize(agent.get(&url), &bearer, &if_match).call(),
+            ("DELETE", _) => authorize(agent.delete(&url), &bearer, &if_match).call(),
             (method, body) => {
                 let request = if method == "PATCH" {
                     agent.patch(&url)
                 } else {
                     agent.post(&url)
                 };
-                let request = authorize(request, &bearer);
+                let request = authorize(request, &bearer, &if_match);
                 match body {
                     Body::Empty => request.send_empty(),
                     Body::Form(form) => {
