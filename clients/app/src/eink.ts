@@ -106,7 +106,7 @@ const SELECTED = [
   ".steps .step.current", ".timeline .item.now", ".vfilter.active",
   "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
   ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]",
-  ":is(.tab, .wtab)[aria-selected=\"true\"]", ".side-rail a[aria-current=\"page\"]", ".ext-tabs > button[aria-current=\"page\"]"
+  ".ext-tabs > button[aria-current=\"page\"]"
 ].map((s) => `${E} ${s}`).join(",\n");
 const FLOATING = `${E} :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-content], .tray, .pick ul, .ai-card, .format-menu)`;
 const BUTTONS = `${E} :is(.btn, .btn-primary, .btn-danger, .btn-quiet, .icon-btn, [data-variant])`;
@@ -137,8 +137,19 @@ ${E} .app.drawer-open .side { box-shadow: 1px 0 0 #000; }
 /* A star shows only on starred notes: there is no hover to find it by. */
 ${E} .page-tree .tree-star { opacity: 0; display: none; }
 ${E} .page-tree .tree-star[aria-pressed="true"] { opacity: 1; display: inline-flex; width: 44px; height: 44px; }
-${E} .tab { padding-right: 64px; }
-${E} .leaf.many .wtab { padding-right: 60px; }
+/* The bars' buttons are 48 px wide, so titles keep more of the row. */
+${E} .workspace :is(.tabs, .leaf-head) .icon-btn { min-width: 48px !important; min-height: 48px !important; border-radius: var(--radius); }
+${E} :is(.tab-item, .wtab-item) .close { right: 0; width: 48px; height: 48px; }
+${E} .wtab[aria-selected="true"] + .close { visibility: visible; }
+${E} .tab-list .tab-item { min-width: 106px; }
+${E} .tab { height: 48px; padding-inline: 8px 46px; }
+${E} .wtab { height: 48px; }
+${E} .leaf.many .wtab { padding-right: 48px; }
+@container leaf-head (width < 340px) {
+  ${E} .leaf-actions .leaf-more { display: inline-flex; }
+  ${E} .leaf-actions .leaf-actions-list { display: none; position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); padding: 4px; background: #fff; border: 1px solid #000; border-radius: var(--radius); }
+  ${E} .leaf-actions.open .leaf-actions-list { display: flex; }
+}
 /* On its side a 7.8 inch panel has room for one pane: no tab strip. */
 @media ${EINK_NO_TABS} { ${E} .workspace .tabs { display: none; } }
 /* At 390 five 56 px buttons leave the title about 76 px: "Calendar" needs 79. */
@@ -154,18 +165,24 @@ ${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 
 
 ${FLOATING} { border: 1px solid #000; box-shadow: none; }
 ${E} :is([role^="menuitem"], [role="option"]):is([data-highlighted], :focus-visible) { background: none; box-shadow: inset 0 0 0 1px #000; }
-/* Outline buttons and modules are outlined in black; the header and footer
-   take a rule toward the content. */
+/* Outline buttons and modules are outlined in black. The header and footer
+   have no rule: the modules' own lines are 2 px away. */
 ${E} :is(.btn, .ui-key):not(.btn-primary, .btn-danger, .btn-quiet, .ui-key-accent, .ui-key-danger) { border-color: #000; }
 ${E} :is(.btn, .btn-primary, .ui-key):active { background: #000 !important; color: #fff !important; }
-${E}:not([data-phone="on"]) :is(.leaf, .side.rail .side-panel) { box-shadow: inset 0 0 0 1px #000; }
-${E} .app-head { box-shadow: inset 0 -1px 0 #000; }
-${E} .app > .status { box-shadow: inset 0 1px 0 #000; }
+${E}:not([data-phone="on"]) :is(.workspace .leaf, .side.rail .side-panel) { border-color: #000; }
+/* Joined panes: one outline round them all, and one line between two. */
+${E}[data-panels="flush"]:not([data-phone="on"]) .tiles { box-sizing: border-box; border: 1px solid #000; background: #000; }
 /* Fields on the case and the floating pill are white elsewhere, which would
    leave them no edge on a white page. */
 ${E} :is(.head-field, .ai-pill-ask .composer-box) { background: var(--field-fill); }
 ${E} :is(.head-field:focus-within, .head-search:has(.head-results) .head-field, .head-search.phone .head-field, .ai-pill-ask .composer-box:focus-within) { background: var(--field-fill-on); }
 ${SELECTED} { background: none; box-shadow: inset 0 0 0 1.5px #000; color: #000; font-weight: 600; }
+/* A tab, a pane's pressed button and the sidebar's icons take a grey fill: a box there would sit
+   against the pane's own outline. A pane with one widget has nothing to
+   choose between, so its title is only bold. */
+${E} :is(.tab, .leaf.many .wtab)[aria-selected="true"], ${E} .leaf-head .icon-btn[aria-pressed="true"], ${E} .side-rail nav a[aria-current="page"] { background: #dddddd; box-shadow: none; color: #000; font-weight: 600; }
+${E} .leaf:not(.many) .wtab { color: #000; font-weight: 600; }
+${E} .side-rail nav a { border-radius: var(--radius); }
 ${E} input[role="switch"] + * { background: #fff; border-color: #000; }
 ${E} input[role="switch"] + * > * { background: #000; box-shadow: none; }
 ${E} input[role="switch"] + [data-checked] { background: #000; }
@@ -173,7 +190,42 @@ ${E} input[role="switch"] + [data-checked] > * { background: #fff; }
 ${E} .bottom-nav > [aria-current="page"] { color: #000; font-weight: 600; }
 ${E} .bottom-nav > :is(a, button) { color: #000; }
 
+/* Lists: a group's + is on its heading's line, reaching past the line so
+   the heading stays as tall as its text. */
+${E} :is(.vcol, .vgroup) > h2 { align-items: center; }
+${E} .vadd.icon-btn { min-width: 48px !important; min-height: 48px !important; margin-block: -12px; }
+${E} .vmatrix > .vcol { background: #fff; }
+${E} .vmatrix > .vcol > h2 > span:first-child { white-space: normal; line-height: 1.2; }
+/* The coming events beside a month: the title has a line of its own. */
+${E} .cal-widget [data-agenda="beside"] .cal-agenda button { flex-wrap: wrap; gap: 0 8px; }
+${E} .cal-widget [data-agenda="beside"] .cal-agenda .title { flex: 0 0 100%; order: 1; }
+${E} .cal-agenda .day { width: auto; min-width: 48px; white-space: nowrap; }
+/* 15 px type is taller than a month's 16 px lines: the padding shows the
+   descenders and the margin keeps the lines' distance. */
+${E} .cal-items .cal-item { padding-block: 3px; margin-block: -3px; background: none; }
+${E} [data-tile-short] > .widget-body > .counts .count { padding-block: 0; }
+/* On its side the panel's seven controls need 28 px more than the row has. */
+${E} .calendar-page > header .actions .icon-btn { min-width: 48px !important; }
+${E} .calendar-page > header .segment button { padding-inline: 8px; }
+${E} .calendar-page .week > .head:first-child { border-left: 0; }
+${E} .note-folder-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.25; }
+/* The note's toolbar keeps one row in a 580 px column. */
+${E} .doc .toolbar:not(.folded) { flex-wrap: wrap; }
+${E} .doc .toolbar .icon-btn { min-width: 48px !important; }
+${E} .doc .toolbar .add-property { min-width: 48px; justify-content: center; }
+${E}:not([data-phone="on"]) .doc .toolbar .add-property-label { display: none; }
+${E} .doc .toolbar .page-actions { margin-left: 0; padding-left: 0; border-left: 0; }
+${E} .mode.segment { flex: none; flex-wrap: nowrap; }
+${E} .empty-state-art { display: none; }
+${E} :is(.ai-group, .ai-pending, .ai-pending-group, .ai-proposal-bar) { background: #fff !important; }
+${E} .ai-group:not([data-settled]) { padding-block: 8px; }
+${E} .ai-decide { gap: 8px; }
+${E} .ai-item { padding-block: 4px; }
 ${E} .chip { background: none; border: 1px solid var(--line); color: #000; }
+${E} button.chip { min-height: 48px; padding-inline: 12px; border-color: transparent; }
+${E} :is(.today-tabs, .settings-tabs) button, ${E} .settings .settings-list-row { min-height: 48px; }
+${E} .today-tabs button { align-items: center; }
+${E} .page-tree .tree-menu { width: 48px; height: 48px; }
 ${E} .chip.tag::before { opacity: 1; }
 ${E} :is(.chip.proj, .chip[data-tone="accent"]) { background: none; color: #000; }
 ${E} .badge { background: #000; color: #fff; }
@@ -188,7 +240,7 @@ ${E} .week .block.done .n { text-decoration: line-through; }
 ${E} :is(.week, .allday-list) .block.task { border: 0; box-shadow: inset 0 0 0 1px #888888; }
 ${E} :is(.week, .allday-list) .block.task .check-btn:not(.on) { border-color: #000; }
 ${E} .composer-send:disabled { background-color: transparent; box-shadow: inset 0 0 0 1px #888888; color: #888888; }
-${E} .tl-now { background: #fff; border-color: #000; }
+${E} .tl-now { background: #fff; border-color: #000; box-shadow: none; }
 ${E} .tl-row.now > i { box-shadow: none; }
 
 ${E} ${DOTS} { background: #000; }
