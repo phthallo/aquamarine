@@ -262,10 +262,12 @@ export function Workflows(props: {
     const w = current();
     if (w && w.level !== editing()?.level) changed(w);
   }, { defer: true }));
-  // With nothing left to review, its "changes to review" notification is done.
+  // Its open runs show why it was paused. With nothing left to review, its
+  // "changes to review" notification is done too.
   createEffect(on([open, waiting], ([id, now]) => {
-    if (!id || now > 0) return;
-    const done = store().notificationList.filter((n) => n.kind === "workflow_review" && !n.read_at && n.path?.endsWith(`?workflow=${id}`));
+    if (!id) return;
+    const seen = now > 0 ? ["workflow_paused"] : ["workflow_paused", "workflow_review"];
+    const done = store().notificationList.filter((n) => seen.includes(n.kind) && !n.read_at && n.path?.endsWith(`?workflow=${id}`));
     for (const n of done) void props.store.markNotification(n.id).catch(() => {});
   }));
 

@@ -20,7 +20,8 @@ class NoticeTest {
     val channels = mapOf(
       "/$account/tasks/$id" to "reminders",
       "/$account/today" to "reminders",
-      "/$account/settings/ai?workflow=$id" to "reviews"
+      "/$account/settings/ai?workflow=$id" to "reviews",
+      "/$account/activity" to "reviews"
     )
     for ((path, channel) in channels) {
       val notice = Notice.parse(sent("path" to path))!!

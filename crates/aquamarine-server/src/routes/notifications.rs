@@ -51,7 +51,14 @@ const QUIET: &str = "quiet";
 const URGENT: &[&str] = &[TASK_REMINDER, EVENT_REMINDER];
 /// Kinds that devices show as a system notification: here by web push, and
 /// by the client's own list in `reminder_alerts.ts`, which must match.
-pub(crate) const ALERTED: &[&str] = &[TASK_REMINDER, EVENT_REMINDER, DIGEST, "workflow_review"];
+pub(crate) const ALERTED: &[&str] = &[
+    TASK_REMINDER,
+    EVENT_REMINDER,
+    DIGEST,
+    "workflow_review",
+    WORKFLOW_NOTICE,
+    WORKFLOW_PAUSED,
+];
 /// An invited person joined; sent to the owner and admins (`accounts`).
 pub(crate) const MEMBER_JOINED: &str = "member_joined";
 
@@ -59,6 +66,8 @@ pub(crate) const MEMBER_JOINED: &str = "member_joined";
 pub(crate) const EXTENSION_UPDATED: &str = "extension_updated";
 /// What a workflow's `notify_me` step tells its owner.
 pub(crate) const WORKFLOW_NOTICE: &str = "workflow_notice";
+/// A workflow was paused because its runs kept failing (`workflows`).
+pub(crate) const WORKFLOW_PAUSED: &str = "workflow_paused";
 
 /// What a notification for one member says.
 pub(crate) struct ForMember<'a> {
@@ -105,7 +114,7 @@ pub(crate) async fn notify_member(
 /// Kinds from background work that devices show as a system notification
 /// (`reminder_alerts.ts`), so each takes one of the member's interruptions.
 /// Changes saved without asking never notify, so they never interrupt.
-const INTERRUPTING: &[&str] = &["workflow_review"];
+const INTERRUPTING: &[&str] = &["workflow_review", WORKFLOW_NOTICE, WORKFLOW_PAUSED];
 
 /// The member preference for how many times a day background work may
 /// interrupt them.

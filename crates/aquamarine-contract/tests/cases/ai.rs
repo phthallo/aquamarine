@@ -9476,25 +9476,33 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         }
         listed.same("/0/last_run/status", json!("failed"))?;
         listed.same("/0/last_run/error", done.at("/error").clone())?;
-        let told = notified(&ws, &ws.token, "workflow_failed")?;
         let error = done.at("/error").as_str().ok_or("the run has no error")?;
-        let (title, body) = if failures == 3 {
+        // The pause is of its own kind, which devices alert for.
+        let (kind, count, title, body) = if failures == 3 {
             (
+                "workflow_paused",
+                1,
                 "News was paused after 3 failures".to_string(),
                 format!("Resume it from its menu in Workflows. Last error: {error}"),
             )
         } else {
-            ("News failed".to_string(), error.to_string())
+            (
+                "workflow_failed",
+                failures,
+                "News failed".to_string(),
+                error.to_string(),
+            )
         };
-        if told.len() != failures
-            || told[0]["title"] != json!(title)
-            || told[0]["body"] != json!(body)
+        let told = notified(&ws, &ws.token, kind)?;
+        if told.len() != count || told[0]["title"] != json!(title) || told[0]["body"] != json!(body)
         {
             return Err(format!("after {failures} failed runs: {told:?}"));
         }
     }
-    if !notified(&ws, &lee, "workflow_failed")?.is_empty() {
-        return Err("another member sees the failure notifications".into());
+    for kind in ["workflow_failed", "workflow_paused"] {
+        if !notified(&ws, &lee, kind)?.is_empty() {
+            return Err(format!("another member sees the {kind} notifications"));
+        }
     }
     // A client that syncs learns of each one from the change feed, as
     // GET /notifications shows it; another member's feed carries no record.
@@ -9516,7 +9524,8 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
             .cloned()
             .collect())
     };
-    let told = notified(&ws, &ws.token, "workflow_failed")?;
+    let mut told = notified(&ws, &ws.token, "workflow_failed")?;
+    told.extend(notified(&ws, &ws.token, "workflow_paused")?);
     let own = fed(&ws.token)?;
     for notification in &told {
         if !own.iter().any(|c| {
@@ -9544,8 +9553,9 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     listed.same("/0/enabled", json!(false))?;
     // A workflow that was paused already is not paused by this failure.
     let told = notified(&ws, &ws.token, "workflow_failed")?;
-    if told.len() != 4 || told[0]["title"] != json!("News failed") {
-        return Err(format!("after a fourth failed run: {told:?}"));
+    let paused = notified(&ws, &ws.token, "workflow_paused")?;
+    if told.len() != 3 || told[0]["title"] != json!("News failed") || paused.len() != 1 {
+        return Err(format!("after a fourth failed run: {told:?}, {paused:?}"));
     }
     let resumed = ws.patch(&path, json!({ "enabled": true }))?;
     resumed.same("/enabled", json!(true))?;

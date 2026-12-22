@@ -6955,7 +6955,7 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
                     None => RESUME_HINT.to_string(),
                 };
                 let title = format!("{name} was paused after {MAX_FAILURES} failures");
-                ("workflow_failed", title, Some(body))
+                (notifications::WORKFLOW_PAUSED, title, Some(body))
             } else {
                 ("workflow_failed", format!("{name} failed"), error)
             }

@@ -20,7 +20,7 @@ import { confirmLeave } from "./confirm";
 import { ReceiptLine } from "./receipts";
 
 // Kinds whose notifications of one workflow fold into one row.
-const FOLDED = ["workflow_review", "workflow_failed"];
+const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];
 
 // Opens what a notification's Rails path points at, when the client has a
 // screen for it. The path is "/<account id>/<rest>".

@@ -232,9 +232,11 @@ fn focus_and_meetings(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// Kim allows 2 interruptions a day. Of 3 reviews released together, the
-/// first 2 interrupt and the third is listed but marked quiet, so no device
-/// shows it as a system notification. Other kinds never count.
+/// Kim allows 2 interruptions a day. What a workflow tells her takes one, and
+/// so does the first of two held notices released together, a review. The
+/// second, a paused workflow, and what the workflow tells her next are listed
+/// but marked quiet, so no device shows them as a system notification. Other
+/// kinds never count.
 fn interruption_budget(env: &Env) -> Outcome {
     let kim = env.workspace()?;
     kim.patch(
@@ -242,11 +244,24 @@ fn interruption_budget(env: &Env) -> Outcome {
         json!({ "preferences": { "interruption_budget": 2 } }),
     )?
     .ok()?;
+    let made = kim.post(
+        "/workflows",
+        json!({ "name": "Ping", "instructions": null, "tool": "notify_me",
+            "tool_arguments": { "title": "Ping" } }),
+    )?;
+    made.status(201)?;
+    let workflow = aquamarine_contract::id_of(&made.body)?;
+    ping(&kim, &workflow, 1)?;
     held(&kim, "Updated People to 1.2", TimeDelta::hours(3))?;
-    for (title, ago) in [("Garden", 50), ("Mail", 40), ("Inbox", 30)] {
+    for (title, kind, ago) in [
+        ("Garden", "workflow_review", 50),
+        ("Mail", "workflow_paused", 40),
+    ] {
         let id = held(&kim, title, TimeDelta::minutes(ago))?;
         env.exec(
-            sqlx::query("UPDATE notifications SET kind = 'workflow_review' WHERE id = $1").bind(id),
+            sqlx::query("UPDATE notifications SET kind = $2 WHERE id = $1")
+                .bind(id)
+                .bind(kind),
         )?;
     }
     // Due now, made in the order above.
@@ -256,6 +271,7 @@ fn interruption_budget(env: &Env) -> Outcome {
             .bind(now() - TimeDelta::minutes(1)),
     )?;
     run_job(env, REMINDERS, json!({}))?;
+    ping(&kim, &workflow, 2)?;
     let list = kim.get("/notifications")?;
     let quiet: Vec<(Value, Value)> = list
         .body
@@ -266,13 +282,14 @@ fn interruption_budget(env: &Env) -> Outcome {
         .collect();
     let mut expected = vec![
         (json!("Updated People to 1.2"), Value::Null),
+        (json!("Ping"), Value::Null),
         (json!("Garden"), Value::Null),
-        (json!("Mail"), Value::Null),
-        (json!("Inbox"), json!(true)),
+        (json!("Mail"), json!(true)),
+        (json!("Ping"), json!(true)),
     ];
     let mut got = quiet.clone();
-    got.sort_by_key(|(t, _)| t.to_string());
-    expected.sort_by_key(|(t, _)| t.to_string());
+    got.sort_by_key(|pair| format!("{pair:?}"));
+    expected.sort_by_key(|pair| format!("{pair:?}"));
     if got != expected {
         return Err(format!("titles and quiet flags: {quiet:?}"));
     }

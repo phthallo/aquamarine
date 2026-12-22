@@ -16,7 +16,7 @@ const CALENDAR = new RegExp(`^calendar/(${DAY})$`);
 const TASK = new RegExp(`^task/(${UUID})$`);
 const EVENT = new RegExp(`^event/(${UUID})/(${DAY})$`);
 // A notification's own path, the same shapes as Notice.kt `PATH`.
-const NOTICE = new RegExp(`^/${UUID}/(?:today|tasks/${UUID}|settings/ai\\?workflow=${UUID})$`);
+const NOTICE = new RegExp(`^/${UUID}/(?:today|activity|tasks/${UUID}|settings/ai\\?workflow=${UUID})$`);
 
 export const dayRoute = (date: string) => `calendar/${date}`;
 // A record this device made and has not sent yet has no id of the server's:
