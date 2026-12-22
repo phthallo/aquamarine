@@ -275,9 +275,11 @@ export function moveWidget(layout: Layout, from: LeafNode, index: number, target
   }
   // Splitting the widget's own leaf when it is the only widget changes nothing.
   if (target.side && target.node === from && from.widgets.length === 1) return widget;
+  // Taking the widget out can collapse the root into its other child.
+  const whole = target.node === layout.root;
   removeWidget(layout, from, index);
   if (target.leaf) return addWidget(layout, target.leaf, widget, target.at);
-  return dockWidget(layout, widget, target.node, target.side).widgets[0];
+  return dockWidget(layout, widget, whole ? layout.root : target.node, target.side).widgets[0];
 }
 
 // Moves the divider after child `a` of a split by a share of the split's size.

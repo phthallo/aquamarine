@@ -101,6 +101,13 @@ describe("layout", () => {
     expect(layout.root.children[1].sizes).toEqual([0.5, 0.5]);
   });
 
+  it.each([["left", ["links", "main"]], ["right", ["main", "links"]], ["top", ["links", "main"]], ["bottom", ["main", "links"]]])("keeps the only pane when it is docked to the %s edge of the window", (side, order) => {
+    const layout = normalizeLayout(null);
+    const only = dockWidget(layout, { kind: "links" }, layout.root, "right");
+    moveWidget(layout, only, 0, { node: layout.root, side });
+    expect(kinds(layout)).toEqual(order);
+  });
+
   it("removes widgets, collapsing emptied leaves and single-child splits", () => {
     const layout = normalizeLayout(null);
     const right = dockWidget(layout, { kind: "links" }, layout.root, "right");
