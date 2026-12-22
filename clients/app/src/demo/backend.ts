@@ -417,7 +417,7 @@ export class DemoBackend extends EventTarget {
         case "/focus_sessions": return json(this.list("FocusSession"));
         case "/routines": case "/notifications": case "/calendar_feeds": case "/publishing_domains":
         case "/settings/connections": case "/settings/devices": case "/settings/webhooks": case "/settings/runners":
-        case "/settings/passkeys": case "/workflows": case "/calendar_events": case "/web/watches": case "/view_feeds":
+        case "/settings/passkeys": case "/workflows": case "/calendar_events": case "/web/watches": case "/view_feeds": case "/ai/services":
           return json([]);
         case "/suggestion_decisions/counts": return json({});
         case "/rates": return json({ base: "EUR", date: null, rates: {} });

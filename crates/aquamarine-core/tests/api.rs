@@ -85,6 +85,7 @@ fn response_type(fixture: &str) -> Option<Check> {
         "ai_servers_create" | "ai_servers_update" => round_trip::<ai::McpServer>,
         "ai_servers_refresh" => round_trip::<ai::RefreshFailed>,
         "ai_servers_sign_in" => round_trip::<ai::SignIn>,
+        "ai_services_index" => round_trip::<Vec<ai::Service>>,
         _ => return None,
     })
 }

@@ -16,6 +16,7 @@ pub(crate) mod agent;
 pub mod ask;
 pub(crate) mod auto_offer;
 mod blocks;
+mod catalog;
 mod checks;
 mod context;
 mod decision;

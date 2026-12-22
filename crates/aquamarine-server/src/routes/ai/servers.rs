@@ -3,7 +3,7 @@
 //! secret, tokens) are write-only: the answer says whether they are set.
 use std::sync::OnceLock;
 
-use aquamarine_core::api::ai::{McpServer, RefreshFailed, SignIn};
+use aquamarine_core::api::ai::{self as api, McpServer, RefreshFailed, SignIn};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -19,6 +19,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::catalog::{self, Service};
 use super::mcp::{self, Client, Failure};
 use super::{
     decrypt, http_config, internal, oauth, require_ai_enabled, set_secret, settings, text_param,
@@ -67,6 +68,7 @@ pub fn router() -> Router<AppState> {
             "/ai/servers/{id}",
             patch(update).put(update).delete(destroy),
         )
+        .route("/ai/services", get(services))
         .route("/ai/servers/{id}/refresh", post(refresh))
         .route("/ai/servers/{id}/sign_in", post(sign_in))
 }
@@ -75,7 +77,7 @@ const AUTH_KINDS: &[&str] = &["none", "header", "oauth"];
 /// `RemoteMcpServer::TOOL_LIMIT`.
 const TOOL_LIMIT: usize = 100;
 
-const COLUMNS: &str = "id, name, url, enabled, auth_kind, header_name, header_value, \
+const COLUMNS: &str = "id, name, url, preset, enabled, auth_kind, header_name, header_value, \
                        oauth_client_id, oauth_client_secret, oauth_tokens, \
                        oauth_client_information, tools, allowed_tools";
 
@@ -86,6 +88,8 @@ pub(super) struct Stored {
     pub(super) id: Uuid,
     name: Option<String>,
     url: String,
+    /// The key of the listed service this is, `None` for a custom URL.
+    preset: Option<String>,
     pub(super) enabled: bool,
     auth_kind: Option<String>,
     header_name: Option<String>,
@@ -134,6 +138,7 @@ impl Stored {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
             url: row.try_get("url")?,
+            preset: row.try_get("preset")?,
             enabled: row.try_get("enabled")?,
             auth_kind: row.try_get("auth_kind")?,
             header_name: row.try_get("header_name")?,
@@ -149,6 +154,43 @@ impl Stored {
 
     pub(super) fn name(&self) -> &str {
         self.name.as_deref().unwrap_or("")
+    }
+
+    fn service(&self) -> Option<&'static Service> {
+        catalog::service(self.preset.as_deref()?)
+    }
+
+    /// Whether the member may allow `name` to run without asking. For a
+    /// listed service only a tool listed as one that reads, whatever the
+    /// service itself says about its tools.
+    fn may_allow(&self, name: &Value) -> bool {
+        self.preset.is_none()
+            || name
+                .as_str()
+                .is_some_and(|name| self.service().is_some_and(|s| s.only_reads(name)))
+    }
+
+    /// The team a Slack sign-in answered with.
+    fn account(&self) -> Option<String> {
+        let tokens: Value = serde_json::from_str(self.oauth_tokens.as_deref()?).ok()?;
+        tokens["team"]["name"].as_str().map(str::to_string)
+    }
+
+    /// The member's own app, which needs both its id and its secret.
+    fn app_problem(&self, service: &Service) -> Option<String> {
+        let present = |value: &Option<String>| value.as_deref().is_some_and(|v| !params::blank(v));
+        match (
+            present(&self.oauth_client_id),
+            present(&self.oauth_client_secret),
+        ) {
+            (true, true) => None,
+            (true, false) => Some("Client secret can't be blank".into()),
+            (false, true) => Some("Client id can't be blank".into()),
+            (false, false) if service.app() && !service.server_app() => {
+                Some(format!("{} is not set up on this server", service.name))
+            }
+            (false, false) => None,
+        }
     }
 
     fn auth_kind(&self) -> &str {
@@ -220,20 +262,24 @@ impl Stored {
         {
             errors.push("Oauth client is too long (maximum is 300 characters)".to_string());
         }
-        let url = self.url.clone();
-        let problem = tokio::task::spawn_blocking(move || outbound::problem(&url))
-            .await
-            .map_err(|_| internal("the URL check panicked"))?;
-        if let Some(problem) = problem {
-            errors.push(format!("Url {problem}"));
+        if self.preset.is_none() {
+            let url = self.url.clone();
+            let problem = tokio::task::spawn_blocking(move || outbound::problem(&url))
+                .await
+                .map_err(|_| internal("the URL check panicked"))?;
+            if let Some(problem) = problem {
+                errors.push(format!("Url {problem}"));
+            }
+        }
+        if let Some(service) = self.service() {
+            errors.extend(self.app_problem(service));
         }
         let names = tool_names(&self.tools);
-        let listed = self
-            .allowed_tools
-            .as_array()
-            .is_some_and(|allowed| allowed.iter().all(|name| names.contains(&name)));
-        if !listed {
+        let allowed = self.allowed_tools.as_array();
+        if !allowed.is_some_and(|allowed| allowed.iter().all(|name| names.contains(&name))) {
             errors.push("Allowed tools can only name tools this server lists".to_string());
+        } else if !allowed.is_some_and(|allowed| allowed.iter().all(|name| self.may_allow(name))) {
+            errors.push("Allowed tools can only name tools that read".to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -244,6 +290,10 @@ impl Stored {
 
     /// `oauth_client_information` as `reset_oauth` writes it, encrypted.
     fn client_information(&self) -> Result<Option<String>, ApiError> {
+        // `catalog` reads a service's client where it is set.
+        if self.preset.is_some() {
+            return Ok(None);
+        }
         let Some(id) = self
             .oauth_client_id
             .as_deref()
@@ -284,11 +334,21 @@ impl Stored {
             .oauth_client_secret
             .as_deref()
             .is_some_and(|s| !params::blank(s));
+        let stored = read(&self.oauth_client_information);
+        let client = match self.service() {
+            Some(service) => service.client_information(
+                self.oauth_client_id.as_deref(),
+                self.oauth_client_secret.as_deref(),
+                stored,
+            ),
+            None => stored,
+        };
         oauth::Provider::new(
             &self.url,
+            self.preset.is_some(),
             with_secret,
             read(&self.oauth_tokens),
-            read(&self.oauth_client_information),
+            client,
         )
     }
 }
@@ -330,17 +390,77 @@ async fn index(
     ))
 }
 
-/// `POST /ai/servers`.
+/// `GET /ai/services`: the services Settings lists, each with the user's
+/// connection to it.
+async fn services(
+    ctx: Ctx<ServersController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<api::Service>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let stored = of_user(&mut conn, ctx.user.id).await?;
+    let mut servers = settings::servers(&mut conn, ctx.user.id, ctx.zone).await?;
+    let services = catalog::offered()
+        .map(|service| {
+            let of_service = |preset: &Option<String>| preset.as_deref() == Some(service.key);
+            api::Service {
+                key: service.key.into(),
+                name: service.name.into(),
+                summary: service.summary.into(),
+                needs_app: service.app() && !service.server_app(),
+                manifest: service.manifest(&oauth::callback_url()),
+                reads: service
+                    .reads
+                    .iter()
+                    .map(|r| api::ServiceReads {
+                        label: r.label.into(),
+                        tools: r.tools.iter().map(ToString::to_string).collect(),
+                    })
+                    .collect(),
+                asks: service.asks.iter().map(ToString::to_string).collect(),
+                account: stored
+                    .iter()
+                    .find(|s| of_service(&s.preset))
+                    .and_then(Stored::account),
+                server: servers
+                    .iter()
+                    .position(|s| of_service(&s.preset))
+                    .map(|at| servers.swap_remove(at)),
+            }
+        })
+        .collect();
+    Ok(Json(services))
+}
+
+/// The service a create names, for `preset`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ServicePatch {
+    #[serde(deserialize_with = "super::scalar")]
+    preset: Option<Value>,
+}
+
+/// `POST /ai/servers`. With `preset`, the listed service of that key: its
+/// name, address and sign-in come from the list.
 async fn create(
     ctx: Ctx<ServersController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<McpServer>), ApiError> {
     let secrets: SecretsPatch = params.parse()?;
+    let ServicePatch { preset } = params.parse()?;
+    let service = match text_param(preset).flatten() {
+        Some(key) => Some(
+            catalog::offered()
+                .find(|s| s.key == key)
+                .ok_or_else(|| params::invalid(&["Preset is not included in the list".into()]))?,
+        ),
+        None => None,
+    };
     let mut server = Stored {
         id: Uuid::nil(),
         name: None,
         url: String::new(),
+        preset: service.map(|s| s.key.to_string()),
         enabled: true,
         auth_kind: Some("none".into()),
         header_name: None,
@@ -353,14 +473,22 @@ async fn create(
         allowed_tools: json!([]),
     };
     server.assign(&params)?;
+    if let Some(service) = service {
+        server.name = Some(service.name.into());
+        server.url = service.url.into();
+        server.auth_kind = Some("oauth".into());
+        server.header_name = None;
+        server.header_value = None;
+    }
     server.validate().await?;
     let now = time::now();
     let mut conn = state.pool.acquire().await?;
-    let id: Uuid = sqlx::query_scalar(
+    let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO remote_mcp_servers (user_id, name, url, enabled, auth_kind, header_name, \
          header_value, oauth_client_id, oauth_client_secret, oauth_client_information, \
-         allowed_tools, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) RETURNING id",
+         allowed_tools, created_at, updated_at, preset) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13) \
+         ON CONFLICT (user_id, preset) WHERE preset IS NOT NULL DO NOTHING RETURNING id",
     )
     .bind(ctx.user.id)
     .bind(&server.name)
@@ -374,8 +502,11 @@ async fn create(
     .bind(server.client_information()?)
     .bind(&server.allowed_tools)
     .bind(now)
-    .fetch_one(&mut *conn)
+    .bind(&server.preset)
+    .fetch_optional(&mut *conn)
     .await?;
+    let id =
+        id.ok_or_else(|| params::invalid(&[format!("{} is already connected", server.name())]))?;
     let json = settings::one_server(&mut conn, id, ctx.zone).await?;
     Ok((StatusCode::CREATED, Json(json)))
 }
@@ -396,6 +527,24 @@ async fn update(
     let secrets: SecretsPatch = params.parse()?;
     set_secret(secrets.header_value, &mut server.header_value);
     set_secret(secrets.oauth_client_secret, &mut server.oauth_client_secret);
+    if server.preset.is_some() {
+        if server.name != before.name
+            || server.url != before.url
+            || server.auth_kind != before.auth_kind
+            || server.header_name != before.header_name
+            || server.header_value != before.header_value
+        {
+            return Err(params::invalid(&[format!(
+                "{}'s name, address and sign-in can't be changed",
+                before.name()
+            )]));
+        }
+        // Without its id, the member's app is gone and its secret with it.
+        if params::blank(server.oauth_client_id.as_deref().unwrap_or("")) {
+            server.oauth_client_id = None;
+            server.oauth_client_secret = None;
+        }
+    }
     server.validate().await?;
     let url_changed = server.url != before.url;
     if url_changed {
@@ -463,6 +612,8 @@ async fn update(
 /// `DELETE /ai/servers/:id`. The foreign key nulls the server on the
 /// actions that used it, as `dependent: :nullify` does. The user's
 /// workflows stop naming it; a workflow may only name a server that exists.
+/// Disconnecting a listed service also skips the changes waiting for it and
+/// revokes the token.
 async fn destroy(
     ctx: Ctx<ServersController>,
     State(state): State<AppState>,
@@ -478,11 +629,24 @@ async fn destroy(
     .bind(ctx.user.id)
     .execute(&mut *tx)
     .await?;
+    if server.preset.is_some() {
+        super::actions::skip_of_server(&mut tx, server.id).await?;
+    }
     sqlx::query("DELETE FROM remote_mcp_servers WHERE id = $1")
         .bind(server.id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // Only for the member's own app: the operator's app may also hold the
+    // workspace's connection, which revoking could end.
+    if let Some(service) = server.service()
+        && service.app()
+        && server.oauth_client_id.is_some()
+        && let Some(token) = server.access_token()
+    {
+        let token = encrypted(Some(&token))?;
+        crate::routes::integrations::oauth::revoke(service.key, token, None).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -557,10 +721,11 @@ pub(super) async fn refresh_tools(
         .into_iter()
         .flatten()
         .filter(|name| {
-            tools.iter().any(|tool| {
-                &tool["name"] == *name
-                    && before.get(&name.to_string()) == Some(&&tool["input_schema"])
-            })
+            server.may_allow(name)
+                && tools.iter().any(|tool| {
+                    &tool["name"] == *name
+                        && before.get(&name.to_string()) == Some(&&tool["input_schema"])
+                })
         })
         .cloned()
         .collect();

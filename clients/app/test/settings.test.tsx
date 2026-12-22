@@ -9,7 +9,8 @@ import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
-import { CalendarSources, Connections } from "../src/screens/settings/connections";
+import { CalendarSources } from "../src/screens/settings/connections";
+import { Integrations } from "../src/screens/settings/integrations";
 import { keysFor } from "../src/collection_keys";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
@@ -681,7 +682,7 @@ describe("connections", () => {
       const server = fakeServer({ connections: list });
       const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
       const el = document.body.appendChild(document.createElement("div"));
-      const dispose = render(() => <Connections store={store} />, el);
+      const dispose = render(() => <Integrations store={store} open={() => {}} />, el);
       await tick();
       const text = el.textContent;
       dispose();
@@ -696,8 +697,10 @@ describe("connections", () => {
     const slack = { provider: "slack", name: "Slack", summary: "", configured: true, settings: [], connection: null };
     const server = fakeServer({ connections: [...connections(), slack] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    // Only the owner and admins connect the workspace's.
+    await store.refresh();
     const el = document.body.appendChild(document.createElement("div"));
-    const dispose = render(() => <Connections store={store} />, el);
+    const dispose = render(() => <Integrations store={store} open={() => {}} />, el);
     await tick();
     [...el.querySelectorAll("button")].find((b) => b.textContent === "Connect")!.click();
     await tick(); await tick();

@@ -19,6 +19,12 @@ pub const CASES: &[Case] = &[
     case("ai/server-refusals", server_refusals),
     case("ai/server-oauth-sign-in", server_oauth_sign_in),
     case("ai/server-oauth-refresh", server_oauth_refresh),
+    case("ai/services", services),
+    case("ai/service-sign-in", service_sign_in),
+    case(
+        "ai/service-registration-refused",
+        service_registration_refused,
+    ),
     case("ai/runs", runs),
     case("ai/runs-forget-reply", runs_forget_reply),
     case("ai/actions", actions),
@@ -2022,6 +2028,288 @@ fn server_oauth_refresh(env: &Env) -> Outcome {
     result
 }
 
+/// A service is connected by its key. Its name, address and sign-in are
+/// the server's, each member has one connection to it, and the secret of
+/// the member's own app is stored encrypted and never sent back.
+///
+/// Nothing here signs in, and no row with an own app holds a token when it
+/// is deleted, as that would reach the real service.
+fn services(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.post("/ai/servers", json!({ "preset": "mine" }))?
+        .refused(422, "Preset is not included in the list")?;
+    ws.post(
+        "/ai/servers",
+        json!({ "preset": "slack", "oauth_client_id": "my-app" }),
+    )?
+    .refused(422, "Client secret can't be blank")?;
+
+    let created = ws.post(
+        "/ai/servers",
+        json!({
+            "preset": "slack",
+            "name": "Not Slack",
+            "url": "http://127.0.0.1:9/mcp",
+            "auth_kind": "none",
+            "oauth_client_id": "my-app",
+            "oauth_client_secret": "my-app-value",
+        }),
+    )?;
+    created.status(201)?;
+    created.same("/name", json!("Slack"))?;
+    created.same("/url", json!("https://mcp.slack.com/mcp"))?;
+    created.same("/auth_kind", json!("oauth"))?;
+    created.same("/oauth_client_secret_set", json!(true))?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let listed = ws.get("/ai/services")?;
+    env.expect(&listed, "ai_services_index")?;
+    listed.same("/0/server/id", json!(id))?;
+    for answer in [&created.body, &listed.body, &ws.get("/ai/servers")?.body] {
+        if answer.to_string().contains("my-app-value") {
+            return Err("an answer holds the app's secret".into());
+        }
+    }
+    let row: Uuid = id.parse().map_err(|_| "the id is not a UUID")?;
+    let stored: String = env.scalar(
+        sqlx::query_scalar("SELECT oauth_client_secret FROM remote_mcp_servers WHERE id = $1")
+            .bind(row),
+    )?;
+    if stored.contains("my-app-value") {
+        return Err("the app's secret is stored in the clear".into());
+    }
+
+    ws.post("/ai/servers", json!({ "preset": "slack" }))?
+        .refused(422, "Slack is already connected")?;
+    let path = format!("/ai/servers/{id}");
+    for change in [
+        json!({ "url": "http://127.0.0.1:9/mcp" }),
+        json!({ "name": "Chat" }),
+        json!({ "auth_kind": "none" }),
+    ] {
+        ws.patch(&path, change)?
+            .refused(422, "Slack's name, address and sign-in can't be changed")?;
+    }
+    let cleared = ws.patch(&path, json!({ "oauth_client_id": "" }))?;
+    cleared.status(200)?;
+    cleared.same("/oauth_client_secret_set", json!(false))?;
+    ws.delete(&path)?.status(204)?;
+    ws.get("/ai/services")?.same("/0/server", json!(null))
+}
+
+/// Tools a stub Slack lists, one page per `phase` of [`service_sign_in`].
+const SLACK_TOOLS: &str = r#"{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"contract","version":"1"},"tools":[{"name":"slack_read_thread","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"slack_send_message","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}}"#;
+const SLACK_TOOLS_RENAMED: &str = r#"{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"contract","version":"1"},"tools":[{"name":"slack_read_thread_v2","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"slack_send_message","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}}"#;
+const SLACK_TOKENS: &str = r#"{"ok":true,"access_token":"contract-access","token_type":"user","team":{"id":"T1","name":"Contract Studio"}}"#;
+
+/// Signing in to a listed service asks for its listed permissions only,
+/// whatever the service advertises, with the operator's app and no
+/// registration. An answer without a token leaves it signed out. Only
+/// tools listed as reading can be allowed, a renamed one asks again, and
+/// disconnecting skips the change that waits for it.
+///
+/// The row is pointed at a stub on this machine before anything is sent.
+fn service_sign_in(env: &Env) -> Outcome {
+    use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let port = free_port()?;
+    let (prm, auth) = stub_documents(port);
+    // 0: the code is refused; 1: it works; 2: a tool has a new name.
+    let phase = Arc::new(AtomicU8::new(0));
+    let answer_phase = phase.clone();
+    let stub = move |request: &super::settings::Delivery, _: usize| {
+        let phase = answer_phase.load(Ordering::Relaxed);
+        let line = request.head.lines().next().unwrap_or("");
+        match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
+            ["GET", "/.well-known/oauth-protected-resource/mcp"] => (200, prm),
+            ["GET", "/.well-known/oauth-authorization-server/auth"] => (200, auth),
+            ["POST", "/auth/token"] if phase == 0 => {
+                (200, r#"{"ok":false,"error":"invalid_code"}"#)
+            }
+            ["POST", "/auth/token"] => (200, SLACK_TOKENS),
+            ["POST", "/mcp"] if phase == 2 => (200, SLACK_TOOLS_RENAMED),
+            ["POST", "/mcp"] => (200, SLACK_TOOLS),
+            _ => (404, "{}"),
+        }
+    };
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(port, requests.clone(), stop.clone(), stub)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let web = super::integrations::web_app_device(&ws)?;
+        let id = web.create("/ai/servers", json!({ "preset": "slack" }))?;
+        let row: Uuid = id.parse().map_err(|_| "the id is not a UUID")?;
+        env.exec(
+            sqlx::query("UPDATE remote_mcp_servers SET url = $2 WHERE id = $1")
+                .bind(row)
+                .bind(format!("http://127.0.0.1:{port}/mcp")),
+        )?;
+        let sign_in = || -> Outcome {
+            let url = web.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+            let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+            let path = &url[url
+                .find("/integrations/mcp/start?")
+                .ok_or("not the start route")?..];
+            let mut jar = Jar::default();
+            let started = browse(&web, &mut jar, path)?;
+            let target = location(&started)?.to_string();
+            let listed = [
+                "search%3Aread.public",
+                "search%3Aread.private",
+                "search%3Aread.im",
+                "search%3Aread.mpim",
+                "search%3Aread.users",
+                "channels%3Ahistory",
+                "groups%3Ahistory",
+                "im%3Ahistory",
+                "mpim%3Ahistory",
+                "users%3Aread",
+                "chat%3Awrite",
+            ]
+            .join("+");
+            if query_param(&target, "scope") != Some(listed) {
+                return Err(format!("the sign-in asks for other permissions: {target}"));
+            }
+            if query_param(&target, "client_id").as_deref() != Some("contract-slack-id") {
+                return Err("the sign-in should use the operator's app".into());
+            }
+            let state = query_param(&target, "state").ok_or("no state")?;
+            let finished = browse(
+                &web,
+                &mut jar,
+                &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+            )?;
+            redirects_to_path(
+                &finished,
+                &format!("/{}/app/settings/integrations/slack", ws.account_id),
+            )
+        };
+
+        sign_in()?;
+        ws.get("/ai/services")?
+            .same("/0/server/status", json!("needs_sign_in"))?;
+        phase.store(1, Ordering::Relaxed);
+        sign_in()?;
+        let connected = ws.get("/ai/services")?;
+        connected.same("/0/server/status", json!("ready"))?;
+        connected.same("/0/account", json!("Contract Studio"))?;
+        {
+            let requests = requests.lock().unwrap();
+            if requests
+                .iter()
+                .any(|r| r.head.starts_with("POST /auth/register "))
+            {
+                return Err("a service with an app should not be registered with".into());
+            }
+            let exchange = requests
+                .iter()
+                .rfind(|r| r.head.starts_with("POST /auth/token "))
+                .ok_or("no token request")?;
+            for part in [
+                "client_id=contract-slack-id",
+                "client_secret=contract-slack-secret",
+            ] {
+                if !exchange.body.split('&').any(|pair| pair == part) {
+                    return Err(format!("the token request lacks {part}"));
+                }
+            }
+        }
+
+        let path = format!("/ai/servers/{id}");
+        ws.patch(&path, json!({ "allowed_tools": ["slack_send_message"] }))?
+            .refused(422, "Allowed tools can only name tools that read")?;
+        ws.patch(&path, json!({ "allowed_tools": ["slack_read_thread"] }))?
+            .same("/tools/0/allowed", json!(true))?;
+        phase.store(2, Ordering::Relaxed);
+        let renamed = ws.post(&format!("{path}/refresh"), json!({}))?;
+        renamed.same("/tools/0/name", json!("slack_read_thread_v2"))?;
+        renamed.same("/tools/0/allowed", json!(false))?;
+        ws.patch(&path, json!({ "allowed_tools": ["slack_read_thread_v2"] }))?
+            .refused(422, "Allowed tools can only name tools that read")?;
+
+        let (run, _) = conversation(&ws)?;
+        let action = proposal(&ws, Some(run), "Reply to Sam")?;
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_actions SET tool = 'slack_send_message', remote_mcp_server_id = $2 WHERE id = $1",
+            )
+            .bind(action)
+            .bind(row),
+        )?;
+        ws.delete(&path)?.status(204)?;
+        let status: String = env.scalar(
+            sqlx::query_scalar("SELECT status FROM ai_actions WHERE id = $1").bind(action),
+        )?;
+        if status != "rejected" {
+            return Err(format!(
+                "the waiting change is {status} after disconnecting"
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A service that refuses to register Aquamarine leaves a reason the member
+/// can read, with none of the service's own text.
+///
+/// The row is pointed at a stub on this machine before anything is sent.
+fn service_registration_refused(env: &Env) -> Outcome {
+    use super::integrations::{Jar, browse, redirects_to_path};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let port = free_port()?;
+    let (prm, auth) = stub_documents(port);
+    let stub = move |request: &super::settings::Delivery, _: usize| {
+        let line = request.head.lines().next().unwrap_or("");
+        match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
+            ["GET", "/.well-known/oauth-protected-resource/mcp"] => (200, prm),
+            ["GET", "/.well-known/oauth-authorization-server/auth"] => (200, auth),
+            ["POST", "/auth/register"] => (
+                400,
+                r#"{"error":"invalid_redirect_uri","error_description":"text from the service"}"#,
+            ),
+            _ => (404, "{}"),
+        }
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(port, Arc::new(Mutex::new(Vec::new())), stop.clone(), stub)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let web = super::integrations::web_app_device(&ws)?;
+        let id = web.create("/ai/servers", json!({ "preset": "linear" }))?;
+        let row: Uuid = id.parse().map_err(|_| "the id is not a UUID")?;
+        env.exec(
+            sqlx::query("UPDATE remote_mcp_servers SET url = $2 WHERE id = $1")
+                .bind(row)
+                .bind(format!("http://127.0.0.1:{port}/mcp")),
+        )?;
+        let url = web.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let path = &url[url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?..];
+        redirects_to_path(
+            &browse(&web, &mut Jar::default(), path)?,
+            &format!("/{}/app/settings/integrations/linear", ws.account_id),
+        )?;
+        let listed = ws.get("/ai/servers")?;
+        listed.same("/0/status", json!("needs_sign_in"))?;
+        listed.same(
+            "/0/last_error",
+            json!("Sign-in could not start: the service refused to register Aquamarine (status 400, invalid_redirect_uri)."),
+        )
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
 /// A finished run and a follow-up that asks a question, written straight
 /// to the database since starting a run calls a model.
 fn conversation(ws: &Workspace) -> Result<(Uuid, Uuid), String> {
@@ -2216,6 +2504,7 @@ fn scoped(env: &Env) -> Outcome {
     for path in [
         "/ai/settings",
         "/ai/providers",
+        "/ai/services",
         "/ai/runs",
         "/collection_keys",
         "/identity_key",

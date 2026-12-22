@@ -202,7 +202,7 @@ function screenFaults() {
 const SETTINGS_SECTIONS = {
   general: [], appearance: ["colours", "saved-themes", "custom-css"], workday: [],
   behaviour: [], "models-and-tools": ["models", "decision-model", "web-search", "mcp-servers", "search-answers"], workflows: [], history: [],
-  workspace: [], tags: [], integrations: ["webhooks"], extensions: [], data: [],
+  workspace: [], tags: [], integrations: ["webhooks", "slack", "google_calendar", "todoist", "linear", "notion", "atlassian"], extensions: [], data: [],
   "sign-in-and-devices": ["mcp-clients"], encryption: [], about: ["diagnostics"]
 };
 

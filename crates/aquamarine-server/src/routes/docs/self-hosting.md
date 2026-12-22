@@ -152,6 +152,8 @@ Check: the client signs in through the browser, and its `tools/list` call return
 
 Slack, Google Calendar and Todoist each need an OAuth app with redirect URI `https://<host>/integrations/<provider>/callback`. Add its client ID and secret to `aquamarine.env` with the names in [`.env.example`](https://github.com/phthallo/aquamarine/blob/main/.env.example), then run `docker compose up -d`. A provider without credentials shows as not set up.
 
+Members can also connect their own Slack account, which the AI uses. The same Slack app serves them once it has the second redirect URI `https://<host>/integrations/mcp/callback`, the user token scopes in the manifest under **Settings, Integrations, Slack**, and Slack Model Context Protocol (MCP) Server turned on in the app's Agents settings. Without a Slack app on the server, each member makes one from that manifest.
+
 ## Push notifications
 
 The server can send reminders, digests and reviews to a person's devices through the push service of their browser or phone. It's off by default. To turn it on, make a private key:

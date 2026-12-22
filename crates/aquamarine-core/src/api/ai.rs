@@ -41,6 +41,9 @@ pub struct McpServer {
     pub id: String,
     pub name: String,
     pub url: String,
+    /// The key of the listed service this is; left out for a custom URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
     pub enabled: bool,
     /// "none", "header" or "oauth".
     pub auth_kind: String,
@@ -62,6 +65,33 @@ pub struct McpTool {
     pub read_only: Option<bool>,
     /// The assistant may call it.
     pub allowed: bool,
+}
+
+/// A service Settings lists, from `GET /ai/services`, with the person's
+/// connection to it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Service {
+    pub key: String,
+    pub name: String,
+    pub summary: String,
+    /// Connecting needs the person's own app, as this server has none.
+    pub needs_app: bool,
+    /// What the person's own app is made from; null for a service that
+    /// needs no app.
+    pub manifest: Option<String>,
+    pub reads: Vec<ServiceReads>,
+    /// What asks every time.
+    pub asks: Vec<String>,
+    /// The team that is signed in to, when the service names one.
+    pub account: Option<String>,
+    pub server: Option<McpServer>,
+}
+
+/// Tools that only read, allowed to run without asking or not together.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ServiceReads {
+    pub label: String,
+    pub tools: Vec<String>,
 }
 
 /// A 422 from `POST /ai/servers/:id/refresh`: the error, and the server

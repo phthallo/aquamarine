@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use super::catalog::{self, Service};
 use super::servers::{self, first, secure_url};
 use super::{decrypt, http_config, internal, mcp};
 use crate::browser::{Browser, redirect};
@@ -85,7 +86,11 @@ pub(crate) async fn start(
                     "alert",
                     &format!("{} sign-in could not start.", server.name),
                 );
-                Ok(redirect(&back_to_app(account, web)))
+                Ok(redirect(&back_to_app(
+                    account,
+                    web,
+                    server.preset.as_deref(),
+                )))
             }
         }
     }
@@ -149,19 +154,23 @@ pub(crate) async fn callback(
             }
         }
         let web = pending.get("web") == Some(&Value::Bool(true));
-        Ok(redirect(&back_to_app(account, web)))
+        Ok(redirect(&back_to_app(
+            account,
+            web,
+            server.preset.as_deref(),
+        )))
     }
     .await;
     b.finish(r)
 }
 
-/// Where a sign-in ends: the web app's MCP server settings when the web app
-/// started it, else the app.
-fn back_to_app(account: Uuid, web: bool) -> String {
-    if web {
-        web_app_path(account, "settings/models-and-tools/mcp-servers")
-    } else {
-        app_path(account)
+/// Where a sign-in ends: the web app's settings for the service or for MCP
+/// servers when the web app started it, else the app.
+fn back_to_app(account: Uuid, web: bool, preset: Option<&str>) -> String {
+    match preset {
+        _ if !web => app_path(account),
+        Some(key) => web_app_path(account, &format!("settings/integrations/{key}")),
+        None => web_app_path(account, "settings/models-and-tools/mcp-servers"),
     }
 }
 
@@ -212,7 +221,38 @@ struct Server {
     name: String,
     url: String,
     auth_kind: String,
+    preset: Option<String>,
+    client_id: Option<String>,
     client_secret: Option<String>,
+}
+
+impl Server {
+    /// The listed service this server is, `None` for a custom URL. A key
+    /// that is no longer listed must not sign in as a custom URL would.
+    fn service(&self) -> Result<Option<&'static Service>, String> {
+        self.preset
+            .as_deref()
+            .map(|key| {
+                catalog::service(key).ok_or_else(|| format!("{} is no longer offered.", self.name))
+            })
+            .transpose()
+    }
+
+    /// The client a sign-in uses, from what `oauth_client_information` holds.
+    fn client_information(
+        &self,
+        service: Option<&Service>,
+        stored: Option<Value>,
+    ) -> Option<Value> {
+        match service {
+            Some(service) => service.client_information(
+                self.client_id.as_deref(),
+                self.client_secret.as_deref(),
+                stored,
+            ),
+            None => stored,
+        }
+    }
 }
 
 /// `Current.user.remote_mcp_servers.find_by(id:)`.
@@ -223,8 +263,8 @@ async fn owned_server(
 ) -> Result<Option<Server>, ApiError> {
     let Some(id) = id else { return Ok(None) };
     let row = sqlx::query(
-        "SELECT id, name, url, auth_kind, oauth_client_secret FROM remote_mcp_servers \
-         WHERE user_id = $1 AND id = $2",
+        "SELECT id, name, url, auth_kind, preset, oauth_client_id, oauth_client_secret \
+         FROM remote_mcp_servers WHERE user_id = $1 AND id = $2",
     )
     .bind(user)
     .bind(id)
@@ -240,6 +280,8 @@ async fn owned_server(
             auth_kind: row
                 .try_get::<Option<String>, _>("auth_kind")?
                 .unwrap_or_default(),
+            preset: row.try_get("preset")?,
+            client_id: row.try_get("oauth_client_id")?,
             client_secret: decrypt(row.try_get("oauth_client_secret")?)?,
         })
     })
@@ -272,7 +314,7 @@ fn encrypt_json(value: &Value) -> Result<String, ApiError> {
 }
 
 /// `RemoteMcpServer.callback_url`.
-fn callback_url() -> String {
+pub(super) fn callback_url() -> String {
     format!("{}/integrations/mcp/callback", site::origin())
 }
 
@@ -313,6 +355,11 @@ async fn begin(pool: &PgPool, server: &Server) -> Result<Result<Started, String>
         Ok(stored) => stored,
         Err(message) => return Ok(Err(message)),
     };
+    let service = match server.service() {
+        Ok(service) => service,
+        Err(message) => return Ok(Err(message)),
+    };
+    let stored = server.client_information(service, stored);
     let url = server.url.clone();
     let with_secret = server
         .client_secret
@@ -323,6 +370,7 @@ async fn begin(pool: &PgPool, server: &Server) -> Result<Result<Started, String>
         let result = run(
             &url,
             &redirect_uri,
+            service,
             with_secret,
             stored,
             None,
@@ -445,6 +493,10 @@ async fn finish(
     }
     let client_information = match read_json(row.try_get("oauth_client_information")?)? {
         Ok(info) => info,
+        Err(message) => fail!(message),
+    };
+    let client_information = match server.service() {
+        Ok(service) => server.client_information(service, client_information),
         Err(message) => fail!(message),
     };
 
@@ -598,10 +650,13 @@ fn authorization(message: impl Into<String>) -> Error {
 
 /// `Flow#run!` up to the redirect: blocks on DNS and HTTP.
 /// `resource_metadata_url` and `scope` come from a `WWW-Authenticate`
-/// challenge.
+/// challenge. A listed service's own permissions replace every other source
+/// of a scope.
+#[allow(clippy::too_many_arguments)]
 fn run(
     server_url: &str,
     redirect_uri: &str,
+    service: Option<&Service>,
     with_secret: bool,
     stored: Option<Value>,
     resource_metadata_url: Option<&str>,
@@ -624,17 +679,21 @@ fn run(
             "Authorization server does not advertise S256 PKCE support; refusing to proceed.",
         ));
     }
-    let scope = scope
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            prm.as_ref()
-                .and_then(|p| p.get("scopes_supported"))
-                .and_then(Value::as_array)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.iter().map(params::to_s).collect::<Vec<_>>().join(" "))
-        });
-    let scope = offline_access(scope, &metadata);
+    let scope = if let Some(service) = service {
+        service.scope()
+    } else {
+        let scope = scope
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                prm.as_ref()
+                    .and_then(|p| p.get("scopes_supported"))
+                    .and_then(Value::as_array)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.iter().map(params::to_s).collect::<Vec<_>>().join(" "))
+            });
+        offline_access(scope, &metadata)
+    };
     let Some(endpoint) = metadata
         .get("authorization_endpoint")
         .filter(|e| !e.is_null())
@@ -653,7 +712,10 @@ fn run(
             "Authorization endpoint contains repeated `scope` parameters.",
         ));
     }
-    let client = ensure_client_registered(&metadata, redirect_uri, with_secret, stored, writes)?;
+    let client = match service {
+        Some(service) if service.app() => app_client(&metadata, service, stored, writes)?,
+        _ => ensure_client_registered(&metadata, redirect_uri, with_secret, stored, writes)?,
+    };
     let client_id = required(&client, "client_id").unwrap_or_default();
 
     let verifier = auth::random_urlsafe(64);
@@ -671,10 +733,16 @@ fn run(
         own.push(("scope", scope.clone()));
     }
     own.push(("resource", resource.clone()));
+    if let Some(service) = service {
+        for &(key, value) in service.authorize_params {
+            own.push((key, value.to_string()));
+        }
+    }
     let dropped: Vec<&str> = own
         .iter()
         .map(|(k, _)| *k)
         .chain(["request", "request_uri"])
+        .chain(service.map(|_| "scope"))
         .collect();
     let mut query = form_urlencoded::Serializer::new(String::new());
     for (key, value) in endpoint_params
@@ -707,6 +775,8 @@ fn run(
 /// Holds clear tokens, so it has no `Debug`.
 pub(super) struct Provider {
     server_url: String,
+    /// A listed service, whose sign-in only starts from its settings page.
+    preset: bool,
     with_secret: bool,
     tokens: Option<Value>,
     client_information: Option<Value>,
@@ -716,12 +786,14 @@ pub(super) struct Provider {
 impl Provider {
     pub(super) fn new(
         server_url: &str,
+        preset: bool,
         with_secret: bool,
         tokens: Option<Value>,
         client_information: Option<Value>,
     ) -> Self {
         Self {
             server_url: server_url.to_string(),
+            preset,
             with_secret,
             tokens,
             client_information,
@@ -761,6 +833,10 @@ impl Provider {
         if self.attempt_refresh(metadata_url)? {
             return Ok(());
         }
+        // Nothing can renew this token, so the service shows as signed out.
+        if self.preset && self.token("refresh_token").is_none() {
+            self.save_tokens(None);
+        }
         let scope = challenge.get("scope").and_then(Value::as_str);
         self.authorize(metadata_url, scope)
     }
@@ -789,15 +865,21 @@ impl Provider {
     }
 
     /// `run_full_authorization_flow!`: `run!` saves a pending sign-in, and
-    /// the request cannot be retried until the browser finishes it.
+    /// the request cannot be retried until the browser finishes it. A listed
+    /// service asks for its own permissions only, so what a challenge names
+    /// starts nothing.
     fn authorize(
         &mut self,
         resource_metadata_url: Option<&str>,
         scope: Option<&str>,
     ) -> Result<(), Error> {
+        if self.preset {
+            return Err(authorization("Authorization is needed."));
+        }
         run(
             &self.server_url,
             &callback_url(),
+            None,
             self.with_secret,
             self.client_information.clone(),
             resource_metadata_url,
@@ -1154,6 +1236,40 @@ fn fetch_metadata_json(urls: &[String], label: &str) -> Result<Value, Error> {
     })
 }
 
+/// The app of a service that registers none. Its secret stays where the
+/// member or the operator set it: only its id and issuer are written.
+fn app_client(
+    metadata: &Value,
+    service: &Service,
+    client: Option<Value>,
+    writes: &mut Writes,
+) -> Result<Value, Error> {
+    let Some(mut client) = client else {
+        return Err(authorization(format!(
+            "{} is not set up on this server.",
+            service.name
+        )));
+    };
+    let issuer = metadata.get("issuer").cloned().unwrap_or(Value::Null);
+    match required(&client, "issuer") {
+        Some(stored) if issuer.as_str() != Some(stored.as_str()) => {
+            return Err(authorization(format!(
+                "The sign-in server of {} changed. Disconnect it, then connect again.",
+                service.name
+            )));
+        }
+        Some(_) => {}
+        None => {
+            writes.client_information = Some(Some(json!({
+                "client_id": client["client_id"],
+                "issuer": issuer,
+            })));
+            client["issuer"] = issuer;
+        }
+    }
+    Ok(client)
+}
+
 /// `ensure_client_registered`: the stored client for this issuer, or one
 /// registered with the authorization server.
 fn ensure_client_registered(
@@ -1219,9 +1335,7 @@ fn ensure_client_registered(
         }
     };
     if !(200..300).contains(&status) {
-        return Err(authorization(format!(
-            "Dynamic client registration failed with status {status}."
-        )));
+        return Err(authorization(registration_refused(status, &answer)));
     }
     let mut info: Value = serde_json::from_slice(&answer).map_err(|e| {
         authorization(format!(
@@ -1237,6 +1351,25 @@ fn ensure_client_registered(
     info["issuer"] = issuer;
     writes.client_information = Some(Some(info));
     Ok(answered)
+}
+
+/// What a member reads when a service won't register Aquamarine. Of the
+/// answer only an error code RFC 7591 defines is repeated.
+fn registration_refused(status: u16, answer: &[u8]) -> String {
+    const CODES: &[&str] = &[
+        "invalid_redirect_uri",
+        "invalid_client_metadata",
+        "invalid_software_statement",
+        "unapproved_software_statement",
+    ];
+    let answer: Value = serde_json::from_slice(answer).unwrap_or_default();
+    let code = answer["error"].as_str().filter(|c| CODES.contains(c));
+    match code {
+        Some(code) => {
+            format!("the service refused to register Aquamarine (status {status}, {code}).")
+        }
+        None => format!("the service refused to register Aquamarine (status {status})."),
+    }
 }
 
 /// `Discovery.client_id_metadata_document_url?`: an https URL with a path
@@ -1370,7 +1503,7 @@ fn post_to_token_endpoint(
         });
     }
     match serde_json::from_slice::<Value>(&answer) {
-        Ok(Value::Object(tokens)) => Ok(tokens),
+        Ok(Value::Object(tokens)) => with_access_token(tokens),
         Ok(other) => Err(authorization(format!(
             "Token endpoint response is not a JSON object (got {}).",
             ruby_class(&other)
@@ -1379,6 +1512,30 @@ fn post_to_token_endpoint(
             "Failed to parse token endpoint response: {e}."
         ))),
     }
+}
+
+/// The tokens of a 2xx answer. Slack answers 200 with `ok: false` and an
+/// error code, which must not replace the stored tokens.
+fn with_access_token(tokens: Map<String, Value>) -> Result<Map<String, Value>, Error> {
+    if tokens.get("ok") != Some(&Value::Bool(false))
+        && tokens.get("access_token").is_some_and(params::present)
+    {
+        return Ok(tokens);
+    }
+    let code = tokens
+        .get("error")
+        .and_then(Value::as_str)
+        .and_then(|error| bounded(error, 128));
+    let message = match &code {
+        Some(code) => format!("Token endpoint returned an error: {code}."),
+        None => "Token endpoint response has no `access_token`.".to_string(),
+    };
+    Err(match code.as_deref() {
+        Some("invalid_grant" | "invalid_refresh_token" | "token_expired" | "token_revoked") => {
+            Error::InvalidGrant(message)
+        }
+        _ => authorization(message),
+    })
 }
 
 /// How one request to the OAuth endpoints went.

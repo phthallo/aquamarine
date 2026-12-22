@@ -434,6 +434,7 @@ export function fakeServer(options = {}) {
       return new Response(zipSync({ "Home.md": strToU8("# Home\n") }), { headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="ws-notes.zip"' } });
     }
     if (path === "/settings/connections" && method === "GET") return json(state.connections);
+    if (path === "/ai/services" && method === "GET") return json(options.services || []);
     if (path === "/calendar_feeds" && method === "GET") return json([]);
     if (path === "/settings/connections" && method === "POST") return json({ url: `https://${body.provider}.test/oauth` });
     if (path === "/settings/tags" && method === "GET") {
@@ -1782,8 +1783,8 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   const fetch = async (input, init = {}) => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
-    // A run a device drives, and the provider key it fetches, are the server's.
-    if (!path.startsWith("/ai/") || /^\/ai\/(runs\/[^/]+\/(tool_calls|finish)|providers\/[^/]+\/key)$/.test(path)) return server.fetch(url, init);
+    // A run a device drives, the provider key it fetches and the services are the server's.
+    if (!path.startsWith("/ai/") || /^\/ai\/(services|runs\/[^/]+\/(tool_calls|finish)|providers\/[^/]+\/key)$/.test(path)) return server.fetch(url, init);
     const method = init.method || "GET";
     requests.push({ method, path, query: new URL(url).search, body: init.body ? JSON.parse(init.body) : null });
     if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: aiProviders, servers: [], ai_instructions: "" });

@@ -1,0 +1,326 @@
+import { createSignal, For, Index, Show, type JSX } from "solid-js";
+import { ChevronRight } from "lucide-solid";
+import { useStore } from "../../solid";
+import type { Store } from "../../store";
+import type { AiServer, AiService, Provider } from "../../types";
+import { Button } from "~/ui/button";
+import { checkFields } from "~/ui/check_fields";
+import { attempt } from "../../notify";
+import { fmtRelative } from "../../format";
+import { confirm } from "../confirm";
+import { ConnectionChip, status, syncNow, useConnect } from "./connections";
+import { Field, FormActions, LoadState, NEEDS_AI, Row, Secret, SwitchRow, useLoad } from "./row";
+import { ManagersOnly, PrefRow } from "./prefs";
+
+// One service. `provider` is the workspace's connection to it, `service`
+// the member's own; Slack and Todoist can have both.
+interface Integration {
+  key: string;
+  name: string;
+  summary: string;
+  provider?: Provider | undefined;
+  service?: AiService | undefined;
+}
+
+function useIntegrations(store: Store) {
+  const { value, error, load } = useLoad(async () => {
+    const [providers, services] = await Promise.all([store.api.connections(), store.api.aiServices()]);
+    return { providers, services };
+  });
+  const all = (): Integration[] | null => {
+    const read = value();
+    if (!read) return null;
+    // A provider this server has no credentials for can't be connected.
+    const providers = read.providers.filter((p) => p.configured || p.connection);
+    const both = providers.map((provider) => {
+      const service = read.services.find((s) => s.key === provider.provider);
+      return { key: provider.provider, name: provider.name, summary: provider.summary, provider, service };
+    });
+    const own = read.services.filter((s) => !both.some((i) => i.key === s.key));
+    return [...both, ...own.map((service) => ({ key: service.key, name: service.name, summary: service.summary, service }))];
+  };
+  const missing = () => {
+    const read = value();
+    return (read?.providers ?? []).filter((p) => !p.configured && !p.connection && !read!.services.some((s) => s.key === p.provider)).map((p) => p.name);
+  };
+  return { all, missing, error, load, connect: useConnect(load) };
+}
+
+// The server lists a service's tools only once someone has signed in.
+const signedInOnce = (s: AiServer | null | undefined) => !!s && (s.status !== "needs_sign_in" || !!s.tools_refreshed_at);
+const expired = (s: AiServer | null | undefined) => signedInOnce(s) && s!.status === "needs_sign_in";
+const connected = (i: Integration) => !!i.provider?.connection || signedInOnce(i.service?.server);
+
+// Opens the service's sign-in page, saving the connection first if there is none.
+async function signIn(store: Store, service: AiService) {
+  const server = service.server ?? (await store.api.createAiServer({ preset: service.key }));
+  return store.api.aiServerSignIn(server.id);
+}
+
+function OwnChip(props: { server: AiServer | null | undefined }) {
+  return (
+    <Show when={expired(props.server)} fallback={
+      <Show when={props.server?.status === "error"}><span class="chip danger">Error</span></Show>
+    }><span class="chip warn">Sign-in expired</span></Show>
+  );
+}
+
+// `children` are more of the workspace's settings, which only managers change.
+export function Integrations(props: { store: Store; open: (key: string, from: Element) => void; children?: JSX.Element }) {
+  const store = useStore(props.store);
+  const { all, missing, error, load, connect } = useIntegrations(props.store);
+  const hint = (i: Integration) => {
+    const c = i.provider?.connection;
+    return i.service?.account || (c && (c.last_error || c.team_name || (c.last_synced_at ? `Synced ${fmtRelative(c.last_synced_at)}` : "Not synced yet"))) || i.service?.server?.last_error;
+  };
+  // Why this person can't connect it, if so.
+  const blocked = (i: Integration) => {
+    if (i.service) return store().aiEnabled || i.provider ? undefined : NEEDS_AI;
+    return store().manager ? undefined : "Only the workspace owner and admins can connect it.";
+  };
+  // With one way to connect and nothing to fill in, Connect starts it.
+  function start(i: Integration, from: Element) {
+    if (i.provider && !i.service) return connect(() => props.store.api.connect(i.key));
+    if (i.service && !i.provider && !i.service.needs_app) return connect(() => signIn(props.store, i.service!)).then(load);
+    props.open(i.key, from);
+  }
+  return (
+    <>
+      <Show when={all()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>{(all) => (
+        <>
+          <Show when={all().some(connected)}>
+            <div class="group">
+              <h2>Connected</h2>
+              {/* Index: a row outlives the reload on return, so focus stays. */}
+              <Index each={all().filter(connected)}>{(i) => (
+                <button type="button" class="row subpage-link" data-subpage={i().key} onClick={(e) => props.open(i().key, e.currentTarget)}>
+                  <span class="integration-name">
+                    <span class="label">{i().name}</span>
+                    <Show when={hint(i())}>{(text) => <span class="hint">{text()}</span>}</Show>
+                  </span>
+                  <Show when={i().provider?.connection && i().provider!.connection!.status !== "connected"} fallback={<OwnChip server={i().service?.server} />}>
+                    <ConnectionChip status={i().provider!.connection!.status} />
+                  </Show>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              )}</Index>
+            </div>
+          </Show>
+          <Show when={all().some((i) => !connected(i))}>
+            <div class="group">
+              <h2>Available</h2>
+              <Index each={all().filter((i) => !connected(i))}>{(i) => (
+                <Row label={i().name} hint={blocked(i()) ?? i().service?.server?.last_error ?? i().summary}>
+                  <Button size="sm" variant="outline" aria-label={`Connect ${i().name}`} data-subpage={i().key} disabled={!!blocked(i())} onClick={(e) => void start(i(), e.currentTarget)}>Connect</Button>
+                </Row>
+              )}</Index>
+            </div>
+          </Show>
+          <Show when={missing().length}>
+            <p class="hint integrations-missing" title="Set the provider credentials on the server">Not set up on this server: {missing().join(", ")}</p>
+          </Show>
+        </>
+      )}</Show>
+      <ManagersOnly store={props.store}>
+        <Show when={all()?.some((i) => i.provider?.connection)}>
+          <div class="group"><PrefRow store={props.store} name="sync_interval_minutes" label="Sync every" /></div>
+        </Show>
+        {props.children}
+      </ManagersOnly>
+    </>
+  );
+}
+
+export function IntegrationPage(props: { store: Store; id: string }) {
+  const { all, error, load, connect } = useIntegrations(props.store);
+  const shown = () => all()?.find((i) => i.key === props.id);
+  return (
+    <Show when={all()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>
+      <Show when={shown()} fallback={<div class="group"><div class="row empty">Not set up on this server</div></div>}>{(i) => (
+        <>
+          <Show when={i().service}>{(service) => <OwnConnection store={props.store} service={service()} load={load} connect={connect} />}</Show>
+          <Show when={i().provider}>{(provider) => (
+            <ManagersOnly store={props.store}>
+              <WorkspaceConnection store={props.store} provider={provider()} load={load} connect={connect} />
+            </ManagersOnly>
+          )}</Show>
+        </>
+      )}</Show>
+    </Show>
+  );
+}
+
+type Connect = ReturnType<typeof useConnect>;
+
+// The member's own connection, which the AI uses.
+function OwnConnection(props: { store: Store; service: AiService; load: () => Promise<void>; connect: Connect }) {
+  const store = useStore(props.store);
+  const api = () => props.store.api;
+  const server = () => props.service.server;
+  const [settingUp, setSettingUp] = createSignal(false);
+  // With no app at all there is nothing to sign in with yet.
+  const noApp = () => props.service.needs_app && !server()?.oauth_client_id;
+  const start = () => props.connect(() => signIn(props.store, props.service)).then(props.load);
+  async function disconnect() {
+    if (!(await confirm(`Disconnect ${props.service.name}?`, { body: "Changes waiting for your approval there are dropped. Notes and tasks stay.", action: "Disconnect", danger: true }))) return;
+    if (await attempt(() => api().deleteAiServer(server()!.id))) await props.load();
+  }
+  const present = (tools: string[]) => (server()?.tools ?? []).filter((t) => tools.includes(t.name));
+  const reads = () => props.service.reads.filter((r) => present(r.tools).length);
+  async function allow(tools: string[], on: boolean) {
+    const allowed = server()!.tools.filter((t) => (tools.includes(t.name) ? on : t.allowed)).map((t) => t.name);
+    await attempt(() => api().updateAiServer(server()!.id, { allowed_tools: allowed }));
+    await props.load();
+  }
+  const accountHint = () => {
+    const s = server();
+    if (!store().aiEnabled) return NEEDS_AI;
+    return s?.last_error || (expired(s) ? null : signedInOnce(s) ? props.service.account || "Connected" : "Not connected");
+  };
+  return (
+    <>
+      <div class="group">
+        <Show when={!noApp()}>
+          <Row label="Your account" hint={accountHint()}>
+            <div class="row">
+              <OwnChip server={server()} />
+              <Show when={!signedInOnce(server()) || expired(server())}>
+                <Button size="sm" variant="outline" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI} onClick={start}>{expired(server()) ? "Sign in again" : "Connect"}</Button>
+              </Show>
+              <Show when={server()?.status === "error"}>
+                <Button size="sm" variant="outline" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI}
+                  onClick={() => attempt(() => api().refreshAiServer(server()!.id)).then(props.load)}>Try again</Button>
+              </Show>
+              <Show when={server()}><Button size="sm" variant="outline" onClick={disconnect}>Disconnect</Button></Show>
+            </div>
+          </Row>
+        </Show>
+        <Show when={props.service.manifest}>{(manifest) => (
+          <>
+            <Show when={!noApp()}>
+              <Row label="Use your own Slack app" hint={server()?.oauth_client_id ? `Client ID ${server()!.oauth_client_id}` : null}>
+                <Button size="sm" variant="outline" aria-expanded={settingUp()} onClick={() => setSettingUp(!settingUp())}>{server()?.oauth_client_id ? "Change" : "Set up"}</Button>
+              </Row>
+            </Show>
+            <Show when={noApp() || settingUp()}>
+              <OwnApp store={props.store} service={props.service} manifest={manifest()} connect={props.connect} load={props.load}
+                onDone={async () => { setSettingUp(false); await props.load(); }}
+                onCancel={noApp() ? undefined : () => setSettingUp(false)} />
+            </Show>
+          </>
+        )}</Show>
+      </div>
+      <Show when={signedInOnce(server()) && (reads().length || props.service.asks.length)}>
+        <div class="group">
+          <h2>Allowed without asking</h2>
+          {/* Index: the rows outlive the reload after a change, so focus stays. */}
+          <Index each={reads()}>{(r) => (
+            <SwitchRow label={r().label} checked={present(r().tools).every((t) => t.allowed)} onChange={(on) => void allow(r().tools, on)} />
+          )}</Index>
+          <For each={props.service.asks}>{(label) => <Row label={label}><span class="hint">Always asks</span></Row>}</For>
+        </div>
+      </Show>
+    </>
+  );
+}
+
+// The steps for making an internal Slack app and connecting with it.
+function OwnApp(props: { store: Store; service: AiService; manifest: string; connect: Connect; load: () => Promise<void>; onDone: () => Promise<void>; onCancel?: (() => void) | undefined }) {
+  const store = useStore(props.store);
+  const api = () => props.store.api;
+  const server = () => props.service.server;
+  const [id, setId] = createSignal(server()?.oauth_client_id ?? "");
+  const [value, setValue] = createSignal("");
+  // The saved secret belongs to the saved id.
+  const keeps = () => !!server()?.oauth_client_secret_set && id().trim() === server()!.oauth_client_id;
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    if (!checkFields(e.currentTarget as HTMLFormElement)) return;
+    const app = { oauth_client_id: id().trim(), ...(value().trim() && { oauth_client_secret: value().trim() }) };
+    const saved = await props.connect(async () => {
+      const s = server() ? await api().updateAiServer(server()!.id, app) : await api().createAiServer({ preset: props.service.key, ...app });
+      return api().aiServerSignIn(s.id);
+    });
+    // The app may be saved although its sign-in page didn't open.
+    await (saved ? props.onDone() : props.load());
+  }
+  // Back to the app this server has for everyone.
+  async function remove() {
+    if (await attempt(() => api().updateAiServer(server()!.id, { oauth_client_id: "" }))) await props.onDone();
+  }
+  return (
+    <form class="row block ai-form" onSubmit={save} noValidate aria-label="Your own Slack app">
+      <ol class="steps">
+        <li>
+          Copy this manifest.
+          <Secret value={props.manifest} />
+        </li>
+        <li>At <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a>, choose Create New App, then From a manifest, and paste it. An admin may have to approve the app.</li>
+        <li>In the app's Agents settings, check that Slack Model Context Protocol (MCP) Server is on.</li>
+        <li>From Basic Information, copy the client ID and client secret.</li>
+      </ol>
+      <div class="ai-fields">
+        <Field label="Client ID">
+          <input type="text" required autocomplete="off" spellcheck={false} value={id()} onInput={(e) => setId(e.currentTarget.value)} />
+        </Field>
+        <Field label="Client secret">
+          <input type="password" required={!keeps()} autocomplete="off" placeholder={keeps() ? "Blank keeps the saved value" : ""} value={value()} onInput={(e) => setValue(e.currentTarget.value)} />
+        </Field>
+      </div>
+      <Show when={props.onCancel} fallback={
+        <div class="form-actions">
+          <Button size="sm" type="submit" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI}>Connect</Button>
+          <Show when={!store().aiEnabled}><span class="hint">{NEEDS_AI}</span></Show>
+        </div>
+      }>{(cancel) => (
+        <div class="app-actions">
+          <FormActions submit="Connect" onCancel={cancel()} />
+          <Show when={server()?.oauth_client_id && !props.service.needs_app}>
+            <Button size="sm" variant="ghost" onClick={remove}>Remove app</Button>
+          </Show>
+        </div>
+      )}</Show>
+    </form>
+  );
+}
+
+// The workspace's connection, shared by every member.
+function WorkspaceConnection(props: { store: Store; provider: Provider; load: () => Promise<void>; connect: Connect }) {
+  const p = () => props.provider;
+  const c = () => p().connection;
+  async function disconnect() {
+    if (!(await confirm(`Disconnect ${p().name}?`, { body: "Synced items stay.", action: "Disconnect", danger: true }))) return;
+    if (await attempt(() => props.store.api.disconnect(p().provider))) await props.load();
+  }
+  async function set(key: string, value: string | boolean) {
+    await attempt(() => props.store.api.updateConnection(p().provider, { [key]: value }));
+    await props.load();
+  }
+  const sync = async () => { if (await syncNow(props.store, p())) await props.load(); };
+  return (
+    <div class="group">
+      <Row label={p().provider === "slack" ? "Workspace app" : "Workspace account"} hint={c() ? status(p()) : p().summary}>
+        <div class="row">
+          <Show when={c()} fallback={<Button size="sm" variant="outline" onClick={() => props.connect(() => props.store.api.connect(p().provider))}>Connect</Button>}>{(c) => (
+            <>
+              <Show when={c().status !== "connected"}><ConnectionChip status={c().status} /></Show>
+              <Button size="sm" variant="outline" onClick={sync}>Sync now</Button>
+              <Button size="sm" variant="outline" onClick={disconnect}>Disconnect</Button>
+            </>
+          )}</Show>
+        </div>
+      </Row>
+      <Show when={c()}>{(c) => (
+        <Index each={p().settings}>{(spec) => (
+          <Show when={spec().type === "boolean"} fallback={
+            <Row label={spec().label} for={`${p().provider}-${spec().key}`}>
+              <input type="text" id={`${p().provider}-${spec().key}`} value={String(c().settings[spec().key] ?? "")} onChange={(e) => void set(spec().key, e.currentTarget.value)} />
+            </Row>
+          }>
+            <SwitchRow label={spec().label} checked={c().settings[spec().key] === true} onChange={(on) => void set(spec().key, on)} />
+          </Show>
+        )}</Index>
+      )}</Show>
+    </div>
+  );
+}

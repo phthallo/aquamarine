@@ -27,7 +27,7 @@ import { AskModel } from "./settings/ask_model";
 import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } from "./settings/ai";
 import { AiHistory } from "./settings/ai_history";
 import { Tags } from "./settings/tags";
-import { Connections } from "./settings/connections";
+import { IntegrationPage, Integrations } from "./settings/integrations";
 import { CalendarFeeds } from "./settings/calendar_feeds";
 import { ThemeEditor } from "./settings/theme";
 import { EinkDisplay, EinkThemeNote } from "./settings/eink";
@@ -45,8 +45,9 @@ import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type S
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
 const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
 
-// A row with `href` opens that screen instead of a subpage.
-export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string; href?: string }[]>> = {
+// A row with `href` opens that screen instead of a subpage. An `unlisted`
+// one has no row among the links; its tab opens it from elsewhere.
+export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string; href?: string; unlisted?: boolean }[]>> = {
   Appearance: [
     { id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" },
     { id: "custom-css", label: "Custom CSS" }, { id: "eink", label: "E-ink display" }
@@ -56,7 +57,14 @@ export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label:
     { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" },
     { id: "agents", label: "Agents", href: "#/agents" }
   ],
-  Integrations: [{ id: "webhooks", label: "Webhooks" }],
+  // The services open from the Integrations list, by the server's keys.
+  Integrations: [
+    { id: "webhooks", label: "Webhooks" },
+    { id: "slack", label: "Slack", unlisted: true }, { id: "google_calendar", label: "Google Calendar", unlisted: true },
+    { id: "todoist", label: "Todoist", unlisted: true }, { id: "linear", label: "Linear", unlisted: true },
+    { id: "notion", label: "Notion", unlisted: true }, { id: "atlassian", label: "Atlassian", unlisted: true },
+    { id: "fastmail", label: "Fastmail", unlisted: true }
+  ],
   "Sign-in and devices": [{ id: "mcp-clients", label: "MCP clients" }],
   About: [{ id: "diagnostics", label: "Diagnostics" }]
 };
@@ -68,7 +76,9 @@ const setTab = (name: SettingsTab) => {
   setTabOnly(name);
   setSub(null);
 };
-const subLabel = () => SUBPAGES[tab()]?.find((s) => s.id === sub())?.label;
+// A server newer than this app can list a service SUBPAGES doesn't name.
+const subLabel = () => SUBPAGES[tab()]?.find((s) => s.id === sub())?.label
+  ?? (tab() === "Integrations" ? sub()?.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) : undefined);
 // In the main view the address follows the section and subpage shown, so
 // it can be linked to, reloaded and gone back to. The shell then shows the
 // new address in place (settingsScreen's `show`).
@@ -99,7 +109,7 @@ function SubpageLinks(props: { title?: string }) {
   return (
     <div class="group">
       <Show when={props.title}><h2>{props.title}</h2></Show>
-      <For each={SUBPAGES[tab()] || []}>{(page) => (
+      <For each={(SUBPAGES[tab()] || []).filter((p) => !p.unlisted)}>{(page) => (
         <Show when={page.href} fallback={
           <button type="button" class="row subpage-link" data-subpage={page.id} onClick={(e) => openSub(page.id, e.currentTarget)}>
             <span class="label">{page.label}</span>
@@ -535,6 +545,7 @@ function SubpageBody(props: { store: Store }) {
         <Match when={sub() === "mcp-clients"}><McpAccess store={props.store} /></Match>
         <Match when={sub() === "decision-model"}><DecisionModelPanel store={props.store} /></Match>
         <Match when={sub() === "diagnostics"}><Diagnostics store={props.store} /></Match>
+        <Match when={tab() === "Integrations" && sub()} keyed>{(id) => <IntegrationPage store={props.store} id={id} />}</Match>
       </Switch>
     </div>
   );
@@ -580,10 +591,9 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
       <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
-        <ManagersOnly store={props.store}>
-          <div class="group"><Connections store={props.store} /></div>
+        <Integrations store={props.store} open={openSub}>
           <div class="group"><CalendarFeeds store={props.store} /></div>
-        </ManagersOnly>
+        </Integrations>
         <SubpageLinks />
       </Match>
       <Match when={tab() === "Extensions"}>
