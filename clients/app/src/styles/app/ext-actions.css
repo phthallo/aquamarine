@@ -1,5 +1,15 @@
-/* A list row's button reaches 8px past the row on each side and sets its own padding. */
+/* A list row's button reaches 8px past the row on each side and sets its own
+   padding. The ⋯ at the row's end always shows on touch and in the e-ink
+   look, so its space is kept. With a mouse it shows on hover or focus, over
+   the row's aside, or in space the title gives up when there is none. */
 .ext-rows > li[data-record] > button[data-go]:first-child:has(~ .ext-row-menu) { padding-right: calc(var(--btn-h-sm) + 24px); }
+@media (hover: hover) and (pointer: fine) {
+  :root:not([data-eink="on"]) .ext-rows > li[data-record]:not(:hover, :focus-within) > button[data-go]:first-child:has(~ .ext-row-menu > details:not([open])),
+  :root:not([data-eink="on"]) .ext-rows > li[data-record] > button[data-go]:first-child:has(> .ext-aside):has(~ .ext-row-menu) { padding-right: 8px; }
+  :root:not([data-eink="on"]) .ext-rows > li[data-record] > button:has(~ .ext-row-menu) > .ext-aside { min-width: var(--btn-h-sm); text-align: right; }
+  :root:not([data-eink="on"]) .ext-rows > li[data-record]:is(:hover, :focus-within) > button:has(~ .ext-row-menu) > .ext-aside,
+  :root:not([data-eink="on"]) .ext-rows > li[data-record] > button:has(~ .ext-row-menu > details[open]) > .ext-aside { opacity: 0; }
+}
 /* An action folded to its icon is a ghost circle, as in the app's own
    headers, so a narrow header doesn't turn into a row of caps. A pressed
    toggle keeps its pressed fill and edge. The primary action stays an
@@ -12,7 +22,7 @@ details.ext-more > summary.ext-more-button,
   :is(details.ext-more > summary.ext-more-button, :is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-danger):not([aria-pressed="true"])):hover { background: var(--state-hover); color: var(--ink); filter: none; }
 }
 @media (hover: hover) and (pointer: fine) {
-  li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
+  :root:not([data-eink="on"]) li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
 }
 [data-tile="compact"] .ext-adaptive[data-icon-only] .ext-label,
 [data-tile="medium"] .ext-adaptive[data-icon-only="medium"] .ext-label { display: none; }

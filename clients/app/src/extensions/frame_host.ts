@@ -309,7 +309,7 @@ function actData(v: unknown) {
 // something: activation in a frame counts for the app's window too. Content
 // that found a way to run script in the frame still could not act by
 // itself. A webview without the API (Safari before 16.4) refuses them all.
-function activated() {
+export function activated() {
   return !!(navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive;
 }
 

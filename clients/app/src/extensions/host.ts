@@ -21,7 +21,7 @@
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
-import { sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
+import { activated, sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
 import { extensionStyle } from "./style_check";
 import { Api, ApiError, Superseded, UNREACHABLE, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
@@ -42,7 +42,7 @@ import { parseRule } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
 import { cleanSaved, LOOK_KEYS } from "../theme";
-import { undoNote } from "../notify";
+import { notice, undoNote } from "../notify";
 import { noteTitle } from "../format";
 import { isNoteOrCanvas } from "../page_kind";
 import { isClosed } from "../task_status";
@@ -2648,6 +2648,13 @@ const HANDLERS: Record<string, Handler> = {
     const r = str(route, "route");
     if (!ROUTE.test(r)) throw new Error("route must look like today or page/<id>");
     this.open?.(r);
+  },
+  // Any click in the app would do for the browser, so the extension must
+  // also be running something the person started.
+  async "clipboard.write"(ext, [text]) {
+    if (!ext.commandsRunning || !activated()) throw new Error("clipboard.write only works right after a click, while one of the extension's commands or a view's action runs");
+    await navigator.clipboard.writeText(str(text, "text"));
+    notice({ text: "Copied" });
   },
   // The server refuses an extension's own token here, so these go with the
   // member's session, for a workflow the manifest declares.

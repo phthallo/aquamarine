@@ -1846,6 +1846,34 @@ describe("the aquamarine object", () => {
     await expect(call("workspace.info")).rejects.toBeInstanceOf(ScopeError);
   });
 
+  it("copies a button's text only right after a click on it", async () => {
+    const { call, host } = await running(`
+      aquamarine.views.register({ id: "v", name: "V",
+        render: () => aquamarine.ui.section("Citation", "", { action: { label: "Copy", copy: 'Ōe, K. "Seeds" & <b>' } }),
+        action: (name, data) => aquamarine.clipboard.write(data.value) });
+    `, []);
+    const copied: unknown[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: unknown) => { copied.push(text); } } });
+    try {
+      const page = document.createElement("div");
+      page.innerHTML = sanitizeView(await host.renderView("probe", "v", ""));
+      const button = page.querySelector<HTMLElement>("button")!;
+      const press = (value: unknown = button.dataset.value) => host.viewAction("probe", "v", button.dataset.action!, { value }, "");
+      await press();
+      expect(copied).toEqual(['Ōe, K. "Seeds" & <b>']);
+      expect(document.getElementById("note")!.textContent).toContain("Copied");
+
+      await expect(call("clipboard.write", "in the background")).rejects.toThrow(/right after a click/);
+      await expect(host.viewAction("probe", "v", "own", { value: { html: "<b>" } }, "")).rejects.toThrow(/must be a non-empty string/);
+      (navigator as any).userActivation.isActive = false;
+      await expect(press()).rejects.toThrow(/right after a click/);
+      expect(copied).toHaveLength(1);
+    } finally {
+      (navigator as any).userActivation.isActive = true;
+      delete (navigator as any).clipboard;
+    }
+  });
+
   it("saves a theme from a command into the saved themes only, without custom CSS, and undoes it", async () => {
     const code = `
       const look = { theme: "dark", accent: "teal", tokens: { dark: { bg: "#101820", ink: "url(https://x.example/leak)" } }, css: "body { background: url(https://x.example/a) }", custom_css: "x", layout: "wide" };
