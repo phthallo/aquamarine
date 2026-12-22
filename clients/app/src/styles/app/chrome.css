@@ -421,7 +421,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 @media (hover: hover) and (pointer: fine) { .icon-grid button:hover { background: var(--state-hover); } }
 .icon-grid button[aria-selected="true"] { background: var(--option-active); }
 .icon-custom { display: flex; gap: 6px; align-items: center; }
-.icon-custom input { flex: 1; min-width: 0; font: inherit; padding: 4px 8px; border: 1px solid transparent; border-bottom-color: var(--line-strong); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
+.icon-custom input { flex: 1; min-width: 0; font: inherit; padding: 4px 8px; color: var(--ink); }
 .tree-section { margin-top: 10px; }
 .tree-section-head {
   display: flex;

@@ -62,7 +62,8 @@ export const PHONE_BAR_TIGHT = "(max-width: 599.98px)";
 
 // Every colour is one of the panel's 16 grey levels (#000, #111 … #fff), so
 // nothing dithers. Hierarchy comes from size and weight; fills become 1 px
-// outlines, and the one filled button per area stays black.
+// outlines, except in text fields, and the one filled button per area stays
+// black.
 export const EINK_TOKENS: Record<string, string> = {
   bg: "#ffffff", surface: "#ffffff", "surface-2": "#ffffff",
   line: "#888888", "line-strong": "#000000",
@@ -79,6 +80,7 @@ export const EINK_TOKENS: Record<string, string> = {
   "case-accent": "#000000", "case-danger": "#000000", "case-warn": "#000000", "case-key": "#ffffff",
   key: "#ffffff", "accent-ledge": "transparent",
   "key-pressed": "#ffffff", "key-pressed-ink": "#000000", "now-bg": "#ffffff", field: "#ffffff",
+  "field-fill": "#dddddd", "field-fill-on": "#bbbbbb", "field-fill-bad": "#cccccc", "field-fill-bad-on": "#aaaaaa",
   "tip-bg": "#000000", "tip-ink": "#ffffff", "focus-module": "#000000"
 };
 
@@ -159,6 +161,10 @@ ${E} :is(.btn, .btn-primary, .ui-key):active { background: #000 !important; colo
 ${E}:not([data-phone="on"]) :is(.leaf, .side.rail .side-panel) { box-shadow: inset 0 0 0 1px #000; }
 ${E} .app-head { box-shadow: inset 0 -1px 0 #000; }
 ${E} .app > .status { box-shadow: inset 0 1px 0 #000; }
+/* Fields on the case and the floating pill are white elsewhere, which would
+   leave them no edge on a white page. */
+${E} :is(.head-field, .ai-pill-ask .composer-box) { background: var(--field-fill); }
+${E} :is(.head-field:focus-within, .head-search:has(.head-results) .head-field, .head-search.phone .head-field, .ai-pill-ask .composer-box:focus-within) { background: var(--field-fill-on); }
 ${SELECTED} { background: none; box-shadow: inset 0 0 0 1.5px #000; color: #000; font-weight: 600; }
 ${E} input[role="switch"] + * { background: #fff; border-color: #000; }
 ${E} input[role="switch"] + * > * { background: #000; box-shadow: none; }

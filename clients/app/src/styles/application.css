@@ -167,6 +167,11 @@
   --state-hover-module: color-mix(in srgb, var(--ink) 6%, transparent);
   /* The keyboard-highlighted option in pickers, the palette and menus. */
   --option-active: var(--state-hover);
+  /* Text fields: at rest, focused, and both with an invalid value. */
+  --field-fill: color-mix(in srgb, var(--ink) 7%, transparent);
+  --field-fill-on: color-mix(in srgb, var(--ink) 12%, transparent);
+  --field-fill-bad: color-mix(in srgb, var(--danger) 10%, transparent);
+  --field-fill-bad-on: color-mix(in srgb, var(--danger) 16%, transparent);
   --scroll-thumb: color-mix(in srgb, var(--ink-3) 35%, transparent);
   --scroll-thumb-hover: color-mix(in srgb, var(--ink-3) 60%, transparent);
   /* Behind dialogs and the drawer; the dark themes set a darker one. */
@@ -345,7 +350,7 @@
    that would otherwise fall back to transparent, and the tokens' mixes, which
    the server's pages read from this file without the app's build step. */
 @supports not (color: color-mix(in srgb, red, red)) {
-  :root { --state-hover: transparent; --state-hover-module: transparent; --scroll-thumb: var(--line-strong); --scroll-thumb-hover: var(--ink-3); }
+  :root { --state-hover: transparent; --state-hover-module: transparent; --scroll-thumb: var(--line-strong); --scroll-thumb-hover: var(--ink-3); --field-fill: var(--surface); --field-fill-on: var(--surface-2); --field-fill-bad: var(--danger-bg); --field-fill-bad-on: var(--danger-bg); }
   [data-theme="dark"] { --accent-soft: var(--bg); }
   [data-theme="dark"]:not([data-accent="orange"]) { --accent-text: #fff; }
   @media (prefers-color-scheme: dark) { [data-theme="system"] { --accent-soft: var(--bg); } [data-theme="system"]:not([data-accent="orange"]) { --accent-text: #fff; } }
@@ -416,6 +421,9 @@ input, select, textarea { font: inherit; }
 /* A menu holds focus while none of its items is highlighted; the highlighted item shows where focus is. */
 [role=menu]:focus-visible { outline: none; }
 ::placeholder { color: var(--ink-3); }
+/* --ink-3 is under 4.5:1 on a focused fill over --surface, and so is
+   --ink-2 in some themes. */
+:where(input, textarea):focus-visible::placeholder { color: color-mix(in srgb, var(--ink) 40%, var(--ink-2)); }
 small { color: var(--ink-2); }
 .hint { color: var(--ink-3); font-size: var(--text-sm); }
 /* Important, so a hidden input stays 1px under the field rules (width: 100%, min-height). */
@@ -530,33 +538,29 @@ details[open] > summary::before { content: "▾ "; }
 .field label, label.label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
 .field .error { color: var(--danger); font-size: var(--text-sm); }
 .field .hint { font-size: var(--text-sm); }
-.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
+.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], input[type="tel"], select, textarea {
   width: 100%;
   min-height: var(--btn-h);
   padding: 4px 10px;
 }
-/* Resting field looks sit in a layer under every unlayered component rule,
-   so a component that clears a border never fights the defaults or a
-   theme's theme-fields rules. A field has no frame: an ink wash with a
-   bottom hairline, which gives its edge the 3:1 the wash can't. A focused
-   field turns that hairline into a 2px accent line instead of the outline
-   other focused controls get. */
+/* Field looks sit in a layer under every unlayered component rule, so a
+   component that clears a fill never fights the defaults or a theme's
+   theme-fields rules. A field is a flat fill with nothing drawn round it;
+   the border shows only in forced colours. */
 @layer fields {
   :is(input, select, textarea) { color: inherit; }
-  .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
+  .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], input[type="tel"], select, textarea {
     border: 1px solid transparent;
-    border-bottom-color: var(--line-strong);
-    border-radius: var(--radius) var(--radius) 0 0;
-    background-color: color-mix(in srgb, var(--ink) 5%, transparent);
+    border-radius: var(--radius);
+    background-color: var(--field-fill);
   }
-  input:user-invalid { border-bottom-color: var(--danger); }
+  :is(.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], input[type="tel"], select, textarea):focus-visible { background-color: var(--field-fill-on); }
 }
-/* Focus touches only the bottom border (and a second pixel under it), so a
-   borderless field shows nothing from the border. */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-bottom-color: var(--accent); }
-@layer fields {
-  :is(.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea):focus-visible { box-shadow: inset 0 -1px 0 var(--accent); }
-}
+/* Text fields show focus by fill and caret. Selects, dates and times have no
+   caret, so they keep the focus ring. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="date"], [type="time"], [type="datetime-local"]), textarea):focus-visible { outline: none; }
+/* An invalid field swaps its fills, so a component that uses them follows. */
+:is(input:user-invalid, [aria-invalid="true"], .ext-field.invalid) { --field-fill: var(--field-fill-bad); --field-fill-on: var(--field-fill-bad-on); }
 textarea { min-height: 96px; padding-block: 6px; resize: vertical; line-height: 1.5; }
 /* One chevron for native selects, .tz-trigger and the extension toolkit's
    .ext-select-button. A native select keeps its keyboard and screen reader

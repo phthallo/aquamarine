@@ -87,14 +87,15 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-cta-row > a:not(.btn, .btn-primary) { padding: 0 12px; text-align: center; }
 
 /* The launch list's "Notify me" form, on a dusk band in either theme. The
-   app's --danger is too dark on the band in the light theme, so an error
-   uses the band's warm --dusk-3, on the field's bottom hairline only. */
-.notify { width: min(100%, 440px); text-align: left; }
+   app's --ink and --danger are too dark on the band in the light theme, so
+   the field is filled from the band's own text colour and an error from its
+   warm --dusk-3. */
+.notify { --field-fill: color-mix(in srgb, var(--dusk-ink) 14%, transparent); --field-fill-on: color-mix(in srgb, var(--dusk-ink) 22%, transparent); --field-fill-bad: color-mix(in srgb, var(--dusk-3) 24%, transparent); --field-fill-bad-on: color-mix(in srgb, var(--dusk-3) 32%, transparent); width: min(100%, 440px); text-align: left; }
+@supports not (color: color-mix(in srgb, red, red)) { .notify { --field-fill: #3c5781; --field-fill-on: #4e668c; --field-fill-bad: #4f5872; --field-fill-bad-on: #606173; } }
 .notify-form label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--dusk-ink-2); }
 .notify-row { display: flex; gap: 8px; }
-.notify-row input[type="email"] { flex: 1 1 auto; min-width: 0; min-height: 52px; font-size: 17px; color: var(--ink); }
+.notify-row input[type="email"] { flex: 1 1 auto; min-width: 0; min-height: 52px; font-size: 17px; color: var(--dusk-ink); }
 .notify-row .big { flex: none; }
-.notify-row input[aria-invalid="true"] { border-bottom-color: var(--dusk-3); }
 .notify-error { margin: 4px 0 0; font-size: var(--text-sm); color: var(--dusk-3); }
 .notify-done { margin: 0; font-size: var(--text-md); color: var(--dusk-ink); text-align: center; }
 .notify-done:empty { display: none; }
@@ -194,7 +195,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-head-path { display: flex; min-width: 0; margin: 0 16px 0 calc(var(--panel-gap) + var(--space) + 28px - 6px); }
 .home-head .home-ws { height: 28px; padding: 0 6px; font-size: var(--text-sm); font-weight: 500; color: var(--case-ink); }
 .home-head .home-ws svg { color: var(--case-ink-3); }
-.home-head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--case-line); border-radius: var(--radius); background: transparent; color: var(--case-ink-3); white-space: nowrap; overflow: hidden; }
+.home-head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--case-fill); color: var(--case-ink-3); white-space: nowrap; overflow: hidden; }
 .home-head-field svg { width: 14px; height: 14px; }
 .home-head-field > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .home-head-field kbd { padding: 0 4px; border: 1px solid var(--case-line); border-radius: var(--radius-sm); background: none; font: var(--text-xs) / 16px var(--app-font); }
