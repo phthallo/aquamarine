@@ -41,8 +41,10 @@ use crate::routes::site_assets::versioned;
 use crate::routes::{live, sealed};
 use crate::{ApiError, AppState, site, time};
 
+mod progress;
 mod protocol;
 pub(super) mod results;
+pub(super) mod suggest;
 mod task;
 mod turn;
 
@@ -442,6 +444,68 @@ struct Sent {
     page_id: Option<String>,
 }
 
+/// What a task is asked to do, or why it can't be asked that.
+fn request_text(prompt: &str) -> Result<String, String> {
+    let prompt = params::strip(prompt);
+    if prompt.is_empty() {
+        return Err("Prompt can't be blank".into());
+    }
+    if prompt.chars().count() > REQUEST_CHARS {
+        return Err(format!(
+            "Prompt is too long (maximum is {REQUEST_CHARS} characters)"
+        ));
+    }
+    if protocol::has_card(prompt) {
+        return Err(
+            "Take the card number out of the request. A task pays only with what a site has saved."
+                .into(),
+        );
+    }
+    Ok(prompt.to_string())
+}
+
+/// The address a site was named by, with or without `https://`.
+fn listed_site(named: &str) -> Option<url::Url> {
+    let named = named.trim();
+    let url = if named.contains("://") {
+        protocol::address(named)
+    } else {
+        protocol::address(&format!("https://{named}"))
+    };
+    url.filter(|url| url.as_str().len() <= 2_000)
+}
+
+/// The provider a task of the member would use in this workspace, or why
+/// one can't start.
+async fn setup(
+    conn: &mut PgConnection,
+    user: Uuid,
+    account: Uuid,
+) -> Result<Result<Uuid, ApiError>, ApiError> {
+    if sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some()
+    {
+        return Ok(Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notes_encrypted",
+            "Browser tasks can't be used while notes in this workspace are encrypted.",
+        )));
+    }
+    let provider = match providers::chosen(conn, user).await? {
+        Some(id) => providers::load(conn, id).await?.map(|p| (id, p.local)),
+        None => None,
+    };
+    let refused = |said: &str| Err(params::invalid(&[said.to_string()]));
+    Ok(match provider {
+        None => refused("Add an AI provider in Settings > Models and tools first."),
+        Some((_, true)) => {
+            refused("Browser tasks need a model that the server can reach, not one on your device.")
+        }
+        Some((id, false)) => Ok(id),
+    })
+}
+
 /// `POST /browser/tasks`: `{ prompt, sites?, canvas_id?, page_id? }`, answered
 /// as `GET /ai/runs/:id` answers the run it makes. `canvas_id` is the canvas
 /// the results go on instead of a new one, and `page_id` a note the task may
@@ -453,73 +517,28 @@ async fn create(
 ) -> Result<Response, ApiError> {
     require_ai_enabled(&ctx.user)?;
     let sent: Sent = params.parse()?;
-    let refused = |said: &str| params::invalid(&[said.to_string()]);
-    let prompt = params::strip(&sent.prompt).to_string();
-    if prompt.is_empty() {
-        return Err(refused("Prompt can't be blank"));
-    }
-    if prompt.chars().count() > REQUEST_CHARS {
-        return Err(params::invalid(&[format!(
-            "Prompt is too long (maximum is {REQUEST_CHARS} characters)"
-        )]));
-    }
-    if protocol::has_card(&prompt) {
-        return Err(refused(
-            "Take the card number out of the request. A task pays only with what a site has saved.",
-        ));
-    }
+    let refused = |said: String| params::invalid(&[said]);
+    let prompt = request_text(&sent.prompt).map_err(refused)?;
     if sent.sites.len() > task::MAX_SITES {
-        return Err(refused("A task can name up to 20 sites"));
+        return Err(refused("A task can name up to 20 sites".into()));
     }
     let sites = sent
         .sites
         .iter()
         .map(|url| {
-            let whole = if url.contains("://") {
-                url.trim().to_string()
-            } else {
-                format!("https://{}", url.trim())
-            };
-            protocol::address(&whole)
-                .filter(|url| url.as_str().len() <= 2_000)
+            listed_site(url)
                 .map(|url| Site {
                     url: url.to_string(),
                     note: None,
                     ticked: true,
                 })
-                .ok_or_else(|| params::invalid(&[format!("{url} is not a web address")]))
+                .ok_or_else(|| refused(format!("{url} is not a web address")))
         })
         .collect::<Result<Vec<_>, _>>()?;
     runs::rate_limited(&state, ctx.user.id)?;
 
     let mut tx = state.pool.begin().await?;
-    if sealed::current_version(&mut tx, ctx.account.id, "pages")
-        .await?
-        .is_some()
-    {
-        return Err(coded(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "notes_encrypted",
-            "Browser tasks can't be used while notes in this workspace are encrypted.",
-        ));
-    }
-    let provider = match providers::chosen(&mut tx, ctx.user.id).await? {
-        Some(id) => providers::load(&mut tx, id).await?.map(|p| (id, p.local)),
-        None => None,
-    };
-    let provider = match provider {
-        None => {
-            return Err(refused(
-                "Add an AI provider in Settings > Models and tools first.",
-            ));
-        }
-        Some((_, true)) => {
-            return Err(refused(
-                "Browser tasks need a model that the server can reach, not one on your device.",
-            ));
-        }
-        Some((id, false)) => id,
-    };
+    let provider = setup(&mut tx, ctx.user.id, ctx.account.id).await??;
     let canvas_id = page(&mut tx, ctx.account.id, sent.canvas_id.as_deref(), true).await?;
     let page_id = page(&mut tx, ctx.account.id, sent.page_id.as_deref(), false).await?;
 

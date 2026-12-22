@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::browser::suggest;
 use super::workspace::{array, of_workspace};
 use crate::ApiError;
 use crate::params;
@@ -245,6 +246,7 @@ pub(super) fn is_display(name: &str) -> bool {
         || name == JOURNAL_NOTE
         || name == NOT_JOURNAL
         || name == SUGGEST_FILING
+        || name == suggest::SUGGEST_BROWSER_TASK
 }
 
 /// Offered only in capture runs, beside `journal_note`. The app takes the
@@ -577,8 +579,8 @@ pub(super) fn only_notes(block: &Value) -> Option<&Vec<Value>> {
 
 /// The answer in order: the reply, a search-first answer's sources, the
 /// record lists, a capture run's journal, filing and link blocks, the
-/// proposed changes (shown from the run's actions), then the follow-up
-/// buttons. `searched_first`: a finished search-first run, whose reply
+/// proposed changes (shown from the run's actions), a suggested browser
+/// task, then the follow-up buttons. `searched_first`: a finished search-first run, whose reply
 /// says it is not from the notes when nothing else says where it is from.
 pub(super) fn answer(
     reply: Option<&str>,
@@ -620,6 +622,7 @@ pub(super) fn answer(
     if proposed {
         out.push(json!({ "type": "proposals" }));
     }
+    out.extend(of(suggest::BLOCK));
     if let (Some(question), Some(asked)) = (question, asked) {
         out.push(json!({ "type": "question", "text": asked, "options": question["options"] }));
     }
@@ -660,7 +663,7 @@ pub(super) fn link(url: &str, text: &str) -> Option<Value> {
     Some(json!({ "type": "link", "url": url, "title": title, "site": site }))
 }
 
-/// Keeps the newest `suggest_actions`, at most `LISTS_LIMIT` lists, the
+/// Keeps the newest `suggest_actions` and `suggest_browser_task`, at most `LISTS_LIMIT` lists, the
 /// newest filing of each journal entry, one card for each link, and one
 /// journal block with the newest text and the first link of the same words.
 pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
@@ -696,7 +699,10 @@ pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
         if stored.iter().filter(|b| b["type"] == block["type"]).count() >= FILINGS_LIMIT {
             return;
         }
-    } else if block["type"] == json!("actions") || block["type"] == json!(NOT_JOURNAL) {
+    } else if ["actions", NOT_JOURNAL, suggest::BLOCK]
+        .map(Value::from)
+        .contains(&block["type"])
+    {
         stored.retain(|b| b["type"] != block["type"]);
     } else if stored
         .iter()

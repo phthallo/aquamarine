@@ -19,6 +19,8 @@ pub const CASES: &[Case] = &[
     case("browser/payment-without-approval", payment_without_approval),
     case("browser/limits", limits),
     case("browser/encrypted-notes", encrypted_notes),
+    case("browser/suggested-by-an-ask", suggested),
+    case("browser/sites-and-working-row", sites_and_working_row),
 ];
 
 const SCOPES: &[&str] = &["browser:tasks"];
@@ -658,5 +660,122 @@ fn encrypted_notes(env: &Env) -> Outcome {
         )?;
         refused.status(422)?;
         refused.same("/code", json!("notes_encrypted"))
+    })
+}
+
+/// An ask can only suggest a task: nothing runs until the member sends it.
+/// The tool is left out where a task could not start.
+fn suggested(env: &Env) -> Outcome {
+    let answers = vec![
+        turn(&[(
+            "suggest_browser_task",
+            json!({ "title": "Lamp  price", "task": "Find the lamp's price.",
+                "sites": ["shop.example/lamp", SHOP, "not an address"] }),
+        )]),
+        json!({ "role": "assistant", "content": "I can look it up in your browser." }),
+    ];
+    with_model(env, answers, |ws, requests| {
+        let ask = |context: Value| -> Result<(Resp, bool), String> {
+            requests.lock().unwrap().clear();
+            let asked = ws.post(
+                "/ai/runs",
+                json!({ "prompt": "What does the lamp cost?", "context": context }),
+            )?;
+            asked.status(202)?;
+            let shown = super::ai::finished(ws, &id_of(&asked.body)?)?;
+            shown.same("/status", json!("done"))?;
+            let sent = requests.lock().unwrap();
+            let first: Value = serde_json::from_str(&sent.first().ok_or("no request")?.body)
+                .map_err(|e| e.to_string())?;
+            let mut tools = first["tools"].as_array().into_iter().flatten();
+            let offered = tools.any(|t| t["function"]["name"] == "suggest_browser_task");
+            Ok((shown, offered))
+        };
+        let (shown, offered) = ask(json!({}))?;
+        if !offered {
+            return Err("the ask was not offered the tool".into());
+        }
+        let block = json!({ "type": "browser_task", "title": "Lamp price",
+            "prompt": "Find the lamp's price.", "sites": [SHOP] });
+        let blocks = shown.at("/blocks").as_array().cloned().unwrap_or_default();
+        if !blocks.contains(&block) {
+            return Err(format!("the answer holds {blocks:?}"));
+        }
+        let made: i64 = env.scalar(
+            sqlx::query_scalar(
+                "SELECT (SELECT count(*) FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id WHERE r.account_id = $1) \
+                 + (SELECT count(*) FROM ai_actions WHERE account_id = $1) \
+                 + (SELECT count(*) - 1 FROM ai_runs WHERE account_id = $1)",
+            )
+            .bind(ws.account_id),
+        )?;
+        if made != 0 {
+            return Err("the suggestion alone started something".into());
+        }
+
+        if ask(json!({ "capture": true }))?.1 {
+            return Err("a capture was offered the tool".into());
+        }
+        super::keys::encrypt_pages(env, ws)?;
+        if ask(json!({}))?.1 {
+            return Err("the tool was offered while notes are encrypted".into());
+        }
+        Ok(())
+    })
+}
+
+/// What the app draws while a task runs, in the run and in `/working`, which
+/// keeps a task that waits for the member past 15 minutes.
+fn sites_and_working_row(env: &Env) -> Outcome {
+    let answers = vec![
+        sites(),
+        turn(&[(
+            "open",
+            json!({ "url": SHOP, "note": "Lamp for a birthday" }),
+        )]),
+        turn(&[("read", json!({ "tab": "t1" }))]),
+    ];
+    with_model(env, answers, |ws, _| {
+        let task = ready(ws)?;
+        let (tab, mut events) = Tab::run(ws, &task, "never")?;
+        let open = action(&mut events, "open")?;
+        tab.done(&open, opened())?;
+        action(&mut events, "read")?;
+        ws.post(&format!("/browser/tasks/{task}/pause"), json!({}))?
+            .ok()?;
+        let shown = ws.get(&format!("/ai/runs/{task}"))?;
+        shown.same("/browser/state", json!("paused"))?;
+        shown.same("/browser/sites/0/site", json!("shop.example"))?;
+        shown.same("/browser/sites/0/state", json!("now"))?;
+        shown.same("/browser/sites/0/step", json!("Opened the page"))?;
+
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_runs SET updated_at = updated_at - interval '20 minutes' WHERE id = $1::uuid",
+            )
+            .bind(task.clone()),
+        )?;
+        let listed = ws.get("/working")?;
+        listed.same("/count", json!(1))?;
+        listed.same("/items/0/kind", json!("run"))?;
+        listed.same("/items/0/title", json!("Lamp price"))?;
+        listed.same("/items/0/browser/state", json!("paused"))?;
+        listed.same("/items/0/browser/sites/0/state", json!("now"))?;
+
+        // The start address opens a closed Task tab again, in the browser
+        // that holds the task's key.
+        let address = json!(format!("/browser/start/{task}"));
+        shown.same("/browser/connected", json!(true))?;
+        shown.same("/browser/start_path", address.clone())?;
+        drop(events);
+        until(ws, &task, "without its tab", |task| {
+            task["connected"] == false
+        })?
+        .same("/browser/start_path", address)?;
+
+        ws.post(&format!("/working/{task}/stop"), json!({}))?.ok()?;
+        ws.get(&format!("/ai/runs/{task}"))?
+            .same("/browser/start_path", json!(null))?;
+        ws.get("/working")?.same("/count", json!(0))
     })
 }

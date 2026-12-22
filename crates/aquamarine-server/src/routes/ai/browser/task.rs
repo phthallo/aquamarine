@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::progress::Progress;
 use super::protocol::{self, address, site};
 
 /// How long after its last beat a stream still counts as open.
@@ -178,6 +179,7 @@ pub(super) struct State {
     pub canvas_id: Option<Uuid>,
     pub page_id: Option<Uuid>,
     pub findings: Vec<Value>,
+    progress: Progress,
     ended_reason: Option<String>,
 }
 
@@ -353,9 +355,11 @@ impl Task {
         let state = &mut self.state;
         self.phase = Phase::Ended;
         self.stream = None;
+        state.progress.close();
         *state = State {
             title: std::mem::take(&mut state.title),
             sites: std::mem::take(&mut state.sites),
+            progress: std::mem::take(&mut state.progress),
             steps: state.steps,
             ended_reason: Some(reason.as_str().into()),
             ..State::default()
@@ -394,17 +398,91 @@ impl Task {
             .iter()
             .map(|w| json!({ "kind": w.kind, "site": w.site, "label": w.label, "total": w.total }))
             .collect();
+        let stands = self.stands(now).unwrap_or("planning");
         json!({
-            "state": self.stands(now).unwrap_or("planning"),
+            "state": stands,
             "title": state.title,
-            "sites": state.sites,
+            "sites": self.site_rows(now),
             "steps": state.steps,
             "step_limit": BROWSER_STEPS,
             "waiting": waiting,
             "paused_by": state.paused_by,
-            "start_path": (self.phase == Phase::Ready).then(|| format!("/browser/start/{}", self.run)),
+            "start_path": (stands != "ended").then(|| format!("/browser/start/{}", self.run)),
+            "connected": self.alive(now),
             "ended_reason": state.ended_reason,
         })
+    }
+
+    /// The sites with how far the task is on each. `state` is null on one
+    /// that is not worked on: not allowed, skipped, or never reached.
+    fn site_rows(&self, now: NaiveDateTime) -> Vec<Value> {
+        let state = &self.state;
+        let progress = &state.progress;
+        let active = matches!(self.stands(now), Some("running" | "paused"));
+        let in_flight = || state.calls.iter().filter(|c| c.in_flight());
+        let asked: Vec<String> = state
+            .waiting
+            .iter()
+            .filter_map(|w| {
+                let named = w.site.as_deref().and_then(protocol::named_site);
+                named.filter(|host| self.lists(host)).or_else(|| {
+                    in_flight()
+                        .find(|c| c.action.as_deref() == Some(&w.action))
+                        .and_then(|c| self.site_of(c))
+                })
+            })
+            .collect();
+        let mut current: Vec<String> = in_flight().filter_map(|c| self.site_of(c)).collect();
+        if current.is_empty() {
+            current.extend(progress.at.clone());
+        }
+        let stands = |host: &String| {
+            if active && asked.contains(host) {
+                Some("waiting")
+            } else if active && current.contains(host) {
+                Some("now")
+            } else if progress.worked(host) {
+                Some("done")
+            } else {
+                let left = active
+                    && self.allows(host)
+                    && !state.skipped.contains(host)
+                    && !progress.unopened(host);
+                left.then_some("next")
+            }
+        };
+        let row = |listed: &Site| {
+            let host = address(&listed.url).map(|url| site(&url))?;
+            let mut row = json!(listed);
+            row["state"] = json!(stands(&host));
+            row["step"] = json!(progress.step(&host));
+            row["site"] = json!(host);
+            Some(row)
+        };
+        state.sites.iter().filter_map(row).collect()
+    }
+
+    fn lists(&self, host: &str) -> bool {
+        self.state
+            .sites
+            .iter()
+            .any(|s| address(&s.url).is_some_and(|url| site(&url) == host))
+    }
+
+    /// The site a call is for.
+    fn site_of(&self, call: &Call) -> Option<String> {
+        if call.name == "open" {
+            return call.input["url"]
+                .as_str()
+                .and_then(address)
+                .map(|url| site(&url));
+        }
+        let progress = &self.state.progress;
+        match call.input["tab"].as_str() {
+            Some(tab) => progress.site_of(tab).map(str::to_string),
+            None if call.name == "ask_member" => progress.at.clone(),
+            None => None,
+        }
     }
 
     fn allows(&self, host: &str) -> bool {
@@ -779,8 +857,9 @@ impl Task {
         if ok && self.breaks_a_choice(action, &name, message["kind"].as_str()) {
             return Taken::Broken;
         }
+        let asked = self.site_of(&self.state.calls[at]);
         let result = if ok {
-            self.page_result(at, &message["value"])
+            self.page_result(at, &message["value"], asked.as_deref())
         } else {
             if matches!(code, "tab_closed" | "no_such_tab") {
                 let tab = self.state.calls[at].input["tab"].clone();
@@ -788,6 +867,19 @@ impl Task {
             }
             Err(code)
         };
+        // These say nothing about the site itself.
+        let elsewhere = |code: &str| {
+            matches!(
+                code,
+                "interrupted" | "site_skipped" | "too_many_tabs" | "no_such_tab" | "tab_closed"
+            )
+        };
+        if let (Err(code), Some(asked)) = (&result, &asked)
+            && !elsewhere(code)
+        {
+            self.state.progress.failed(&name, asked);
+        }
+        self.state.progress.keep_tabs(&self.state.tabs);
         let id = self.state.calls[at].id.clone();
         self.state.calls[at].result = Some(match result {
             Ok(content) => json!({ "id": id, "content": content, "error": false }),
@@ -819,10 +911,19 @@ impl Task {
 
     /// What the model reads of a result: the Task tab's own ids and numbers
     /// as they are, and everything that comes from the page as outside text.
-    fn page_result(&mut self, at: usize, value: &Value) -> Result<String, &'static str> {
+    /// `asked` is the site the action was for.
+    fn page_result(
+        &mut self,
+        at: usize,
+        value: &Value,
+        asked: Option<&str>,
+    ) -> Result<String, &'static str> {
         let name = self.state.calls[at].name.clone();
         let mut fields = protocol::result_fields(&name, value).ok_or("failed")?;
         if name == "ask_member" {
+            if let Some(asked) = asked {
+                self.state.progress.did(&name, asked, None);
+            }
             let said = fields["answer"].as_str().unwrap_or_default();
             if self.state.calls[at].input["about"] != "question" {
                 return Ok("done".into());
@@ -846,6 +947,20 @@ impl Task {
             && !self.state.tabs.iter().any(|open| open == tab)
         {
             self.state.tabs.push(tab.to_string());
+        }
+        let undone = ["filled", "chosen", "moved"]
+            .iter()
+            .any(|key| fields.get(*key) == Some(&json!(false)));
+        // A click or a redirect may have led to another site of the task.
+        let site = Some(host.as_str())
+            .filter(|host| self.lists(host))
+            .or(asked);
+        if let Some(site) = site
+            && !undone
+            && name != "close_tab"
+        {
+            let tab = fields.get("tab").and_then(Value::as_str);
+            self.state.progress.did(&name, site, tab);
         }
         for value in fields.values_mut() {
             protocol::hide_cards_in(value);
@@ -1125,6 +1240,99 @@ mod tests {
                 "{kind:?} after {approved:?}"
             );
         }
+    }
+
+    #[test]
+    fn each_site_says_how_far_the_task_is_there() {
+        let mut task = running();
+        task.state.sites = ["a", "b", "c", "d"]
+            .map(|name| Site {
+                url: format!("https://www.{name}.example/start"),
+                note: None,
+                ticked: true,
+            })
+            .to_vec();
+        let ready = json!({ "type": "ready", "sites": ["a.example", "b.example", "c.example"],
+            "permissions": { "sites": "ask", "pay": "never" } });
+        assert_eq!(task.take(&ready, now()), Taken::Yes);
+        let rows = |task: &Task, key: &str| -> Vec<Value> {
+            let info = task.info(now());
+            let sites = info["sites"].as_array().unwrap();
+            sites.iter().map(|row| row[key].clone()).collect()
+        };
+        let page = |tab: &str, host: &str| json!({ "tab": tab, "url": format!("https://{host}.example/"), "title": "Lamp" });
+        assert_eq!(
+            rows(&task, "state"),
+            [json!("next"), json!("next"), json!("next"), json!(null)]
+        );
+        assert_eq!(rows(&task, "site")[0], "a.example");
+
+        asks(
+            &mut task,
+            vec![open("https://a.example/"), open("https://b.example/")],
+        );
+        assert_eq!(
+            rows(&task, "state"),
+            [json!("now"), json!("now"), json!("next"), json!(null)]
+        );
+        let opened = sent(&mut task, "action");
+        result(
+            &mut task,
+            &opened[0],
+            json!({ "ok": true, "value": page("t1", "a") }),
+        );
+        result(
+            &mut task,
+            &opened[1],
+            json!({ "ok": false, "error": "load_failed" }),
+        );
+        assert_eq!(
+            rows(&task, "state"),
+            [json!("now"), json!(null), json!("next"), json!(null)]
+        );
+        assert_eq!(
+            rows(&task, "step"),
+            [
+                json!("Opened the page"),
+                json!("Could not open the page"),
+                json!(null),
+                json!(null)
+            ]
+        );
+
+        let click = json!({ "tab": "t1", "read": "r1", "element": 4, "note": "Buying the lamp" });
+        asks(&mut task, vec![call("click", click)]);
+        let action = sent(&mut task, "action").remove(0);
+        let asked = json!({ "type": "approval_asked", "approval": "a1", "action": action["id"],
+            "kind": "commit", "site": "a.example" });
+        assert_eq!(task.take(&asked, now()), Taken::Yes);
+        assert_eq!(rows(&task, "state")[0], "waiting");
+        let mut clicked = page("t1", "a");
+        clicked["navigated"] = json!(false);
+        clicked["changed"] = json!(true);
+        result(&mut task, &action, json!({ "ok": true, "value": clicked }));
+        assert_eq!(rows(&task, "state")[0], "now");
+        assert_eq!(rows(&task, "step")[0], "Used a button or link");
+
+        asks(&mut task, vec![open("https://c.example/")]);
+        let action = sent(&mut task, "action").remove(0);
+        result(
+            &mut task,
+            &action,
+            json!({ "ok": true, "value": page("t2", "c") }),
+        );
+        task.pause_here(now());
+        assert_eq!(
+            rows(&task, "state"),
+            [json!("done"), json!(null), json!("now"), json!(null)]
+        );
+
+        task.close(Reason::Stopped);
+        assert_eq!(
+            rows(&task, "state"),
+            [json!("done"), json!(null), json!(null), json!(null)]
+        );
+        assert_eq!(rows(&task, "step")[2], "Opened the page");
     }
 
     #[test]

@@ -28,6 +28,7 @@ use super::actions::ActionStatus;
 use super::blocks::{
     self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
+use super::browser::suggest;
 use super::existing_records::Waiting;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
@@ -1245,6 +1246,17 @@ async fn prepare(
                 .await?;
         tools.workflow_rules(&rules.unwrap_or(Value::Null));
     }
+    // Only a member's own ask that the server runs.
+    let on_device = ["device_notes", "device_read", "device_loop"]
+        .into_iter()
+        .any(from_device);
+    if drafts(&run.context)
+        && run.workflow_id.is_none()
+        && !on_device
+        && suggest::can_start(conn, run.user_id, run.account_id).await?
+    {
+        tools.suggesting_browser();
+    }
     Ok((tools, reads))
 }
 
@@ -1314,6 +1326,12 @@ impl Calls<'_> {
             } else if call.name == SUGGEST_FILING && self.tools.files() {
                 let entry = run.context.get("journal_anchor").and_then(Value::as_str);
                 let (block, told) = blocks::filing(&mut conn, ws, &call.input, entry).await?;
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, false));
+            } else if call.name == suggest::SUGGEST_BROWSER_TASK && self.tools.suggests_browser() {
+                let (block, told) = suggest::block(&call.input);
                 if let Some(block) = block {
                     blocks::keep(self.shown, block);
                 }
