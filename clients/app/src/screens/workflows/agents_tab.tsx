@@ -11,8 +11,9 @@ import { levelName } from "../../workflow_levels";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { LoadState } from "../load_state";
-import { AgentForm } from "../settings/agents";
-import { MoreMenu } from "../settings/row";
+import { AgentForm, type AgentEdits } from "../settings/agents";
+import { keptEdits } from "../../kept_edits";
+import { MoreMenu, UNSAVED } from "../settings/row";
 import { unsavedGuard } from "../confirm";
 import { listed } from "../settings/workflow_blocks";
 import { Pane, Table, type Loaded } from "./shared";
@@ -34,12 +35,14 @@ export function AgentsTab(props: {
   const rows = new Map<string, HTMLElement>();
 
   // Whether the open form holds an edit. The form gives the check.
-  let unsaved = () => false;
+  const [check, setCheck] = createSignal<() => boolean>(() => false);
+  const unsaved = () => check()();
+  const kept = keptEdits<AgentEdits>(props.store, "agent");
   const swap = (id: string | null, add: boolean) => {
-    unsaved = () => false;
-    batch(() => { setAdding(add); setOpen(id); });
+    if (open() || adding()) kept.set(open() ?? "new", null);
+    batch(() => { setCheck(() => () => false); setAdding(add); setOpen(id); });
   };
-  const leave = (go: () => void) => void unsavedGuard(go, () => unsaved()).dismiss();
+  const leave = (go: () => void) => void unsavedGuard(go, unsaved).dismiss();
   const show = (id: string) => {
     swap(id, false);
     requestAnimationFrame(() => document.getElementById("agent-pane-title")?.focus());
@@ -60,6 +63,21 @@ export function AgentsTab(props: {
     if (focused || !props.focus || !agents().some((a) => a.id === props.focus)) return;
     focused = true;
     untrack(() => show(props.focus!));
+  });
+  // The form the member left with edits opens again, unless the address names an agent.
+  let reopened = false;
+  createEffect(() => {
+    if (reopened || !props.list.value()) return;
+    reopened = true;
+    if (props.focus) return;
+    untrack(() => {
+      for (const id of kept.records()) {
+        if (id === "new") return add();
+        if (agents().some((a) => a.id === id)) return show(id);
+        // Deleted since.
+        kept.set(id, null);
+      }
+    });
   });
 
   async function saved(list: Members) {
@@ -106,6 +124,7 @@ export function AgentsTab(props: {
                       <td class="workflows-name">
                         <button type="button" class="gview-open" onClick={() => openRow(id)}>{a().name}</button>
                         <span class="hint workflows-under">{a().model ?? "Default model"}</span>
+                        <Show when={open() === id ? unsaved() : kept.get(id)}><span class="hint workflows-attention">{UNSAVED}</span></Show>
                       </td>
                       <td class="workflows-with">{a().model ?? "Default model"}</td>
                       <td class="num workflows-last">{a().workflows.length}</td>
@@ -119,14 +138,14 @@ export function AgentsTab(props: {
       </div>
       <Show when={adding()}>
         <Pane id="agent-pane-title" title="New agent" onClose={() => leave(close)}>
-          <AgentForm store={props.store} agent={null} providers={props.providers} unsaved={(check) => { unsaved = check; }} onSaved={(list) => void saved(list)} onCancel={() => leave(close)} />
+          <AgentForm store={props.store} agent={null} providers={props.providers} kept={kept} unsaved={(edited) => setCheck(() => edited)} onSaved={(list) => void saved(list)} onCancel={() => leave(close)} />
         </Pane>
       </Show>
       <Show when={chosen()?.id} keyed>{(id) => (
         <Show when={chosen()}>{(a) => (
           <Pane id="agent-pane-title" title={a().name} record={id} onClose={() => leave(close)} actions={<MoreMenu label={`${a().name} actions`} actions={[{ label: "Delete", run: () => remove(a()) }]} />}>
             <Show when={settingsOf(id)}>{(settings) => (
-              <AgentForm store={props.store} agent={untrack(settings)} providers={props.providers} unsaved={(check) => { unsaved = check; }} onSaved={(list) => void saved(list)} onCancel={() => leave(close)} />
+              <AgentForm store={props.store} agent={untrack(settings)} providers={props.providers} kept={kept} unsaved={(edited) => setCheck(() => edited)} onSaved={(list) => void saved(list)} onCancel={() => leave(close)} />
             )}</Show>
             <section class="workflows-facts" aria-label={`About ${a().name}`}>
               <Show when={a().workflows.length}>

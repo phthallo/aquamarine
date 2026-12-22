@@ -8,6 +8,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { AiSettings } from "../types";
 import { attempt } from "../notify";
+import { lastKeptForm } from "../kept_edits";
 import { AGENT_LIMIT, fetchAgentList } from "../agents";
 import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
@@ -144,7 +145,9 @@ export function workflowsScreen(store: Store, nav: Nav, query: string): Screen {
   const links: Links = { workflow: link("workflow"), agent: link("agent"), automate: link("automate"), draft: link("draft") };
   // A reload or a saved tab must not fill a new form again.
   if (links.automate || links.draft) nav.replace("workflows");
-  const [tab, setTab] = createSignal<PageTab>(tabOf(params));
+  // An address that names no tab or record opens on the tab whose form was left with edits.
+  const plain = !params.has("tab") && !Object.values(links).some(Boolean);
+  const [tab, setTab] = createSignal<PageTab>(plain && lastKeptForm(store) === "agent" ? "agents" : tabOf(params));
   const screen = mountScreen(() => {
     const live = useStore(store);
     // A workspace switch reads everything again, without the first one's links.
