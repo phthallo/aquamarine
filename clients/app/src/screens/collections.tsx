@@ -274,7 +274,14 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
         <h1 class="repeats-bar">Collections</h1>
         <div class="actions">
           <Show when={single()} fallback={
-            <Show when={!starting() && making().length} fallback={<Show when={starting() && tiles().length}><Button size="sm" disabled><Plus size={14} aria-hidden="true" />New</Button></Show>}>
+            <Show when={!starting() && making().length} fallback={
+              // On a phone, as wide as the button that takes its place.
+              <Show when={starting() && tiles().length}>
+                <Show when={tiles().length > 1} fallback={<AdaptiveButton label="New" icon={Plus} variant="default" disabled />}>
+                  <Button size="sm" disabled><Plus size={14} aria-hidden="true" />New</Button>
+                </Show>
+              </Show>
+            }>
               <DropdownMenu>
                 <DropdownMenuTrigger as={Button} size="sm"><Plus size={14} aria-hidden="true" />New</DropdownMenuTrigger>
                 <DropdownMenuContent sheet="New">
