@@ -72,6 +72,16 @@ describe("the phone shell", () => {
     saveEink(false);
   });
 
+  it("keeps Back and Forward in the bar of an installed app's narrow desktop window", async () => {
+    screen(700, 800, "fine");
+    const media = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => (query.includes("display-mode: standalone") ? { ...media("(pointer: fine)"), matches: true, media: query } : media(query)));
+    const { root, dispose } = await mount();
+    await vi.waitFor(() => expect(root.querySelector(".mobile-bar [aria-label='Back']")).not.toBeNull());
+    expect(root.querySelector(".mobile-bar [aria-label='Forward']")).not.toBeNull();
+    dispose();
+  });
+
   it("leaves extension tabs out of More, as the sidebar lists them", async () => {
     screen(360, 780, "coarse");
     const server = fakeServer({});
