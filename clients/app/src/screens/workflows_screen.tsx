@@ -99,7 +99,9 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
           ]} />
         </div>
       </header>
-      <Segmented class="workflows-tabs" label="Workflows and agents" options={TABS} value={props.tab} onChange={props.setTab} />
+      <div class="workflows-tabs">
+        <Segmented label="Workflows and agents" options={TABS} value={props.tab} onChange={props.setTab} />
+      </div>
       <Show when={paused()}>
         <div class="workflows-paused">
           <span role="status">All paused</span>
