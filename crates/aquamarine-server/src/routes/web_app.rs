@@ -336,10 +336,16 @@ pub(super) fn public_cache_control() -> Option<&'static str> {
     }
 }
 
-/// [`public_cache_control`] for a file of the build: Vite names every file
-/// under `assets/` by its content hash, so in production those never change.
+/// Whether the build names `path` by its content hash, as Vite does every
+/// file in the app's and the demo's asset folders.
+fn hashed_name(path: &str) -> bool {
+    path.starts_with("assets/") || path.starts_with("demo-assets/")
+}
+
+/// [`public_cache_control`] for a file of the build: in production a file
+/// with a [`hashed_name`] never changes.
 fn build_cache_control(path: &str) -> Option<&'static str> {
-    if site::production() && path.starts_with("assets/") {
+    if site::production() && hashed_name(path) {
         Some("public, max-age=31536000, immutable")
     } else {
         public_cache_control()
@@ -427,9 +433,9 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
     let Some((file, encoding)) = chosen.or_else(|| file.is_file().then_some((file, None))) else {
         return ApiError::not_found().into_response();
     };
-    // Files outside assets/ keep their names across builds (index.html,
+    // The other files keep their names across builds (index.html,
     // site.html, version.json), so they are revalidated on every use.
-    let etag = if path.starts_with("assets/") {
+    let etag = if hashed_name(&path) {
         None
     } else {
         let Ok(bytes) = tokio::fs::read(&file).await else {
