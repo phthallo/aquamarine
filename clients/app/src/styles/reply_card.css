@@ -1,0 +1,26 @@
+/* A message to another person in Needs you (screens/reply_card.tsx). */
+.reply-card p { margin: 0; }
+.reply-title { font-size: var(--text-md); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.reply-by { font-size: var(--text-sm); color: var(--ink-3); }
+.reply-by b { font-weight: 600; color: var(--ink-2); }
+.reply-text { color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply-text:not([data-open]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.reply-cut { font-size: var(--text-sm); color: var(--ink-3); }
+.reply-more { align-self: flex-start; font-size: var(--text-sm); }
+/* The draft, always in full: it is what goes out. */
+.reply-draft { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Its fill is white there, so the padding would read as a stray indent. */
+:root[data-eink="on"] .reply-draft { padding: 0; }
+.reply-field { width: 100%; resize: vertical; }
+.reply-status:not(:has(p, [data-bad])) { position: absolute; }
+.reply-status { font-size: var(--text-sm); color: var(--warn); }
+.reply-status [data-bad] { color: var(--danger); }
+.reply-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.reply-sending { padding-inline: 4px 8px; font-size: var(--text-sm); color: var(--ink-2); }
+.reply-after { margin-left: auto; font-size: var(--text-sm); }
+.reply-sheet .reply-form { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; margin: 0; }
+.reply-sheet .reply-field { flex: 1; min-height: 120px; resize: none; }
+@media (pointer: coarse) {
+  .reply-card [data-variant="link"], .reply-sheet [data-variant="link"], .needs-done [data-variant="link"] { min-height: 44px; }
+  .reply-card .reply-more { margin-block: -8px; }
+}

@@ -124,7 +124,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                 <span class="summary">{summaryText(action())}</span>
                 <Show when={Object.keys(action().arguments || {}).length}>
                   <details class="ai-args">
-                    <summary>{action().remote ? `Sent to ${action().server}` : "Details"}</summary>
+                    <summary>{action().remote && !action().reply ? `Sent to ${action().server}` : "Details"}</summary>
                     <ActionArgs action={action()} store={props.store} />
                   </details>
                 </Show>
@@ -246,7 +246,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
         <>
           <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
           <Show when={!editable() && !props.icons && Object.keys(action().arguments || {}).length}>
-            <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
+            <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote && !action().reply ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
         </>
       }>

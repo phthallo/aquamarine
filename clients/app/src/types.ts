@@ -872,7 +872,9 @@ export interface AiAction {
   status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced" | "tried";
   error: string | null;
   // The record the change made or changed, once accepted.
-  result?: { id?: string } | null;
+  result?: { id?: string; link?: string | null } | null;
+  // Set when the change sends a message to another person.
+  reply?: AiReply;
   // The earlier changes of the same run whose records this one uses
   // (`new:<id>` in its arguments).
   depends_on?: string[];
@@ -908,6 +910,33 @@ export interface AiAction {
   // kept out of Needs you until shown; `receipt_id`: the hold, whose Undo
   // puts the set back; `merged_into`: the run whose card shows it.
   review?: { kind: "duplicate" | "stale" | "merged"; reason: string; held: boolean; merged_into: string | null; receipt_id: string | null };
+}
+
+// `field`: the argument that holds `text`, the only one that can be edited;
+// `limit`: its most characters; `direct`: it goes to one person, not a
+// channel. "unconfirmed": it was sent at `started_at` with no answer.
+export interface AiReply {
+  service: string;
+  field: string;
+  text: string;
+  limit: number;
+  direct: boolean;
+  state: "waiting" | "sending" | "unconfirmed";
+  started_at: string | null;
+}
+
+// The conversation a reply answers, oldest message first; `total` counts
+// the ones before `messages` too. `seen` stands for what it held when read.
+// `mine` is false for every message when the service didn't say who the
+// member is.
+export interface ReplyThread {
+  to: string;
+  channel: string | null;
+  person: string | null;
+  messages: { id: string | null; name: string; mine: boolean; at: string | null; text: string }[];
+  total: number;
+  link: string;
+  seen: string;
 }
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
