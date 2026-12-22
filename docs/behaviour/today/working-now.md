@@ -36,6 +36,8 @@ The section shows on Today's "Timeline" tab, above the timeline, only while some
 
 "+N more" below the rows opens a sheet "Working now" with every row, "Show more", and the last runs that ended under "Recently finished". The title opens what the run is on.
 
+When Today opens and the first answer comes after the timeline is drawn, the work it adds doesn't push the timeline down. "Working now" shows as a line with a chevron at the right of the Timeline and Needs you tabs, and a press shows the rows. A late [Welcome back](welcome-back.md) card shares the line: "Since yesterday 22:40, AI working". Work that starts after that answer adds its row at once.
+
 A refresh changes a row in place: the focus in it and its bar stay as they are.
 
 A task an AI works on shows "<writer> is on it" in its timeline meta and in the Now row.

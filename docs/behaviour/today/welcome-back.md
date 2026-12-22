@@ -37,6 +37,20 @@ Each writer line has one action:
 
 At most 5 writer lines show. With more writers, or more than 200 receipts, a grey "More changes" line links to Activity.
 
+## When the answer comes late
+
+The timeline never waits for the card. When the app starts on Today, it asks for the card's two answers together with the first sync. If both answers are there when the timeline is first drawn, the card is drawn with it.
+
+A card that comes later doesn't push the timeline down. Its "Since yesterday 22:40" shows as a line with a chevron at the right of the Timeline and Needs you tabs. A press opens the whole card in its place above the timeline, also on a phone, and the line goes. [Work in progress](working-now.md) that comes late shares the line: "Since yesterday 22:40, AI working". One press opens both.
+
+Where the words don't fit, their end is cut, and a tooltip has them all. With under 136 px beside the tabs, only the chevron shows, with the words as its label and tooltip.
+
+A screen reader announces the words once when the line comes. A press moves the focus to the card it opened, the welcome-back card first. When the line goes by itself while it has the focus, the focus moves to the Timeline tab.
+
+The device keeps the last answer for 5 minutes, so that Today draws the card at once when the member opens it again.
+
+The Needs you line shows only if something needed the member when the card was drawn. Later ones show on the Needs you tab.
+
 ## Collapse
 
 The collapse button keeps the card collapsed on this device for this time away. The next time away (a new `away_since`) opens it again. Collapsed, the card shows only the "Since" line with its totals: "Since 07:26 · 6 changes · 3 held". Changes count the writers' changes and those waiting for a device; held counts the held notifications.
@@ -49,10 +63,10 @@ Dismiss removes the card on this device for this time away. The next time away s
 
 ## Edge cases
 
-- **Never away:** `away_since` is null, so the card isn't shown and Activity isn't asked.
+- **Never away:** `away_since` is null, so the card isn't shown.
 - **Nothing to list:** no receipts, holds or waiting changes, so the card isn't shown. Needs you alone doesn't show it, because the Needs you tab already carries the count.
 - **The card stays** for as long as `away_since` stays the same, so it can show all day until it is dismissed.
-- **A read fails** (offline, a server error): the card isn't shown. Activity still has everything.
+- **A read fails** (offline, a server error): the card isn't shown, or stays as it was when an answer from the last 5 minutes drew it. Activity still has everything.
 - **The app preview on the public site** draws Today with a fixed clock and no server, so it shows no card.
 - **Past the interruption limit:** the interruption budget doesn't hold a notification; it marks it `quiet`, so devices don't pop it up. Those are counted under "Past the interruption limit".
 - **AI off:** the card is the plain list above, with no Daily brief line. No other line needs AI.

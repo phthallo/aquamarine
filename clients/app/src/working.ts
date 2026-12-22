@@ -8,6 +8,7 @@ import type { Store } from "./store";
 import type { RanOn } from "./types";
 import { ApiError } from "./api";
 import { setWorkingOn } from "./views/task_meta";
+import { takeEarly } from "./today_early";
 export interface WorkItem {
   kind: "run" | "workflow" | "session" | "waiting";
   // A run's id; a waiting session's workflow id.
@@ -90,7 +91,7 @@ function publish(items: WorkItem[]) {
 async function refreshWorking(store: Store) {
   const generation = store.generation;
   try {
-    const page = await store.api.get<Page>("/working", { limit: "50" });
+    const page = await (takeEarly<Page>(store, "/working") ?? store.api.get<Page>("/working", { limit: "50" }));
     if (store.stale(generation)) return false;
     setState({ store, generation, status: "loaded", count: page.count, items: page.items, next: page.next, finished: page.finished ?? [] });
     publish(page.items);
@@ -142,24 +143,27 @@ const visible = () => document.visibilityState === "visible";
 
 // One request at a time. A change told of during one may be missing from its
 // answer, so another follows it.
-async function tick() {
+async function tick(early?: Store) {
   clearTimeout(timer);
   askAgain = true;
   if (asking) return;
   asking = true;
   let ok = true;
-  while (askAgain && watched) {
+  for (let store: Store | null | undefined = watched ?? early; askAgain && store; store = watched) {
     askAgain = false;
-    ok = await refreshWorking(watched);
+    ok = await refreshWorking(store);
   }
   asking = false;
   arm(ok);
 }
 
+// Reads the rows before anything shows them.
+export const readWorking = (store: Store) => tick(store);
+
 function arm(ok = true) {
   clearTimeout(timer);
   if (!watched || !visible() || (ok && watched.live.tellsWorking)) return;
-  timer = setTimeout(tick, state().items.length ? BUSY_MS : IDLE_MS);
+  timer = setTimeout(() => void tick(), state().items.length ? BUSY_MS : IDLE_MS);
 }
 
 function changed() {
@@ -173,6 +177,9 @@ function changed() {
 function onVisible() {
   if (visible()) void tick();
 }
+
+// Whether the rows are already kept fresh, so that a new watcher asks nothing.
+export const watchingWorking = (store: Store) => watched === store;
 
 // Returns the stop.
 export function watchWorking(store: Store): () => void {
