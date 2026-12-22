@@ -44,6 +44,7 @@ import { workspaceCurrency } from "../currency";
 import { cleanSaved, LOOK_KEYS } from "../theme";
 import { notice, undoNote } from "../notify";
 import { noteTitle } from "../format";
+import { wordCount } from "../markdown";
 import { isNoteOrCanvas } from "../page_kind";
 import { isClosed } from "../task_status";
 
@@ -2488,6 +2489,7 @@ const HANDLERS: Record<string, Handler> = {
     }
     return page;
   },
+  async "notes.words"(ext, [pageId]) { return wordCount((await this.fetchPage(ext, id(pageId))).body ?? ""); },
   async "notes.search"(_ext, [query]) {
     await this.store.allNotes();
     return this.store.localSearch(str(query, "query")).pages.map(withoutBody);

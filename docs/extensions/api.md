@@ -77,6 +77,7 @@ server refuses the same writes to a plain collection.
 | --- | --- | --- | --- |
 | `notes.list({ kind })` | `read:notes` | Note[] without bodies | Every active page of the workspace, newest first. `kind: "canvas"` lists the active canvases instead; any other `kind` but `"page"`, the default, is refused. |
 | `notes.get(id)` | `read:notes` | Note with body | One page, loading its body when the app has not yet. |
+| `notes.words(id)` | `read:notes` | number | The page's word count, as its own footer shows it, loading its body when the app has not yet. Frontmatter, embeds and Markdown signs don't count, and a link counts by its label. |
 | `notes.search(query)` | `read:notes` | Note[] | Pages whose title or synced body contains the query. |
 | `notes.mentioning(recordId)` | `read:notes` | Note[] without bodies | Notes that refer to one of the extension's records through a prefix it claims, newest first. To only show them, use `ui.mentions`, which needs no scope. |
 | `notes.create({ title, body, parent_id, kind })` | `write:notes` | Note | Makes a page on the server, inside the folder `parent_id` when given. Any `parent_id` that isn't an active folder is refused with "That isn't a folder." `kind: "canvas"` makes a canvas, whose `body` is a [JSON Canvas](https://jsoncanvas.org/spec/1.0/) file (empty for a blank one); a `file` card naming a workspace file, such as the `name` `files.put` answers with `attach`, shows that image. Any other `kind` but `"page"`, the default, is refused. |

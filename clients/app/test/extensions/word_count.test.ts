@@ -66,6 +66,33 @@ describe("word count goals", () => {
     vi.useRealTimers();
   });
 
+  it("counts words as the note's footer does, in the widget and over every note", async () => {
+    const { store, host, texts } = await setUp();
+    store.pages.set(ID, { ...store.pages.get(ID)!, body: "---\nword_goal: 10\n---\n# Two words\n\n- [ ] see [[Budget 2026|the budget]]\n- ![[floor plan.png]]" });
+    expect(await texts(".ext-figure")).toEqual(["5"]);
+    expect(await texts(".ext-progress")).toEqual(["Note goal5 / 10"]);
+    await host.runCommand("word-count", "total");
+    expect((await texts("p.muted")).at(-1)).toMatch(/^Every note: 5 words/);
+  });
+
+  it("keeps the words written today when the day started under version 1.2.0, which counted Markdown signs too", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-19T09:00:00") });
+    const { store, texts } = await setUp();
+    const write = (body: string) => store.pages.set(ID, { ...store.pages.get(ID)!, body });
+    const settings = (latest: number) => store.write("ext_settings:a1:word-count", JSON.stringify({ dailyGoal: 250, day: "2026-12-19", start: { [ID]: 6 }, latest: { [ID]: latest } }));
+
+    // Ten by the old count and five by the new one.
+    write("- one\n- two\n- three\n- four\n- five");
+    settings(10);
+    expect(await texts(".ext-progress")).toEqual(["Today4 / 250"]);
+    write("- one\n- two\n- three\n- four\n- five six seven");
+    expect(await texts(".ext-progress")).toEqual(["Today6 / 250"]);
+
+    vi.setSystemTime(new Date("2026-12-20T09:00:00"));
+    expect(await texts(".ext-progress")).toEqual(["Today0 / 250"]);
+    vi.useRealTimers();
+  });
+
   it("says which day every note was counted, on later days too", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-19T09:00:00") });
     const { host, texts } = await setUp();
