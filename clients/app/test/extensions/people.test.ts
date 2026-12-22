@@ -383,6 +383,34 @@ describe("The AI's changes to a person's log", () => {
     await vi.waitFor(() => expect(list()).toEqual(["2026", "Lunch", "Twice"]));
   });
 
+  it("keeps one row for an entry changed several times, whose Undo takes back the newest change and then the one before", async () => {
+    const { ai, store, rows, press } = await open("timeline", (ana) => [log("Dinner", "2026-12-18", "meal", [ana])]);
+    const said = () => rows().map((r) => `${r.dataset.mode} ${r.querySelector(".suggested-text")!.textContent}`);
+    const suggest = async (action: Record<string, unknown>) => {
+      ai.propose(action);
+      await store.ai.loadProposals(true);
+    };
+    await vi.waitFor(() => expect(said()).toEqual(["new Dinner"]));
+    press(rows()[0], "Log meal");
+    await vi.waitFor(() => expect(said()).toEqual(["done Dinner"]));
+
+    // The change that waits has a row of its own.
+    await suggest({ id: "c1", tool: "people_update_interaction", summary: "Update", arguments: { id: "x-Dinner", summary: "Supper" } });
+    await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode).sort()).toEqual(["change", "done"]));
+    press(rows().find((r) => r.dataset.mode === "change")!, "Save change");
+    await vi.waitFor(() => expect(said()).toEqual(["done Supper"]));
+
+    await suggest({ id: "c2", tool: "people_delete_interaction", summary: "Delete", arguments: { id: "x-Dinner" } });
+    await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode).sort()).toEqual(["delete", "done"]));
+    press(rows().find((r) => r.dataset.mode === "delete")!, "Delete");
+    await vi.waitFor(() => expect(said()).toEqual(["deleted Supper"]));
+
+    for (const left of [["done Supper"], ["done Dinner"], []]) {
+      press(rows()[0], "Undo");
+      await vi.waitFor(() => expect(said()).toEqual(left));
+    }
+  });
+
   it("says in the notice and on each row what Accept all could not save, and keeps focus on the line above", async () => {
     const { rows, press, list, note, bar } = await open("timeline", (ana) => [
       log("Concert", "2026-12-20", "met", [ana]), log("Dinner", "2026-12-18", "meal", [ana]), log("Call", "2026-12-15", "call", [ana])

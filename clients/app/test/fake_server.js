@@ -1887,7 +1887,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
         // The written text is not kept once the note is saved.
         stored.set(a.id, { ...a, status: "applied", arguments: { id: sealed.id }, result: null });
       } else {
-        stored.set(a.id, { ...a, status: "applied", result: apply(a) });
+        stored.set(a.id, { ...a, status: "applied", applied_at: server.stamp(), result: apply(a) });
       }
     } else if (verb === "reject") {
       stored.set(a.id, { ...a, status: "rejected" });

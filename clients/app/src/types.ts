@@ -886,6 +886,7 @@ export interface AiAction {
   // The device token's name when an MCP client made the change.
   client: string | null;
   created_at: string;
+  applied_at?: string | null;
   // A run of a workflow on Auto proposed it for an encrypted note: a
   // device that holds the notes key applies it without asking.
   auto_apply?: boolean;
