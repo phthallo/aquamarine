@@ -41,7 +41,7 @@ describe("calendar screen", () => {
     expect(block()?.textContent).not.toContain("Not saved yet");
   });
 
-  it("shows as many overlapping events side by side as fit a day column, and the rest from a +N list that opens them", async () => {
+  it("shows as many overlapping events side by side as fit a day column, and the rest from a +N list that a sync leaves open", async () => {
     // Week columns 160 px wide hold two lanes of at least 48 px.
     vi.stubGlobal("ResizeObserver", class { constructor(private fn: (entries: unknown[]) => void) {} observe(target: Element) { this.fn([{ target, contentRect: { width: 1168, height: 900 } }]); } unobserve() {} disconnect() {} });
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1168);
@@ -59,7 +59,26 @@ describe("calendar screen", () => {
     expect(more.textContent).toBe("+3");
     more.click();
     const list = await vi.waitFor(() => document.querySelector(".allday-list") ?? Promise.reject(new Error("no list")));
-    expect([...list.querySelectorAll(".block .n")].map((n) => n.textContent)).toEqual(["Overlap 3", "Overlap 4", "Overlap 5"]);
+    const listed = () => [...document.querySelectorAll(".allday-list .block .n")].map((n) => n.textContent);
+    expect(listed()).toEqual(["Overlap 3", "Overlap 4", "Overlap 5"]);
+
+    // A sync that brings another overlap leaves the list open, and the focus
+    // where it was in the list and on a block of the grid.
+    const add = async (n: number) => {
+      store.createEvent({ title: `Overlap ${n}`, starts_at: new Date(2026, 10, 3, 9, n * 5 + 20).toISOString(), ends_at: at(3, 11), all_day: false });
+      await store.flush();
+      await store.refresh();
+      await vi.waitFor(() => expect(col().querySelector(".block-more")!.textContent).toBe(`+${n - 2}`));
+    };
+    const fourth = list.querySelectorAll<HTMLButtonElement>(".block")[1];
+    fourth.focus();
+    await add(6);
+    expect(listed()).toEqual(["Overlap 3", "Overlap 4", "Overlap 5", "Overlap 6"]);
+    expect(document.activeElement).toBe(fourth);
+    const first = col().querySelector<HTMLButtonElement>(".block.event")!;
+    first.focus();
+    await add(7);
+    expect(document.activeElement).toBe(first);
     width.mockRestore();
     store.stop();
   });
@@ -812,7 +831,7 @@ describe("event sheet title", () => {
 });
 
 describe("the all-day row", () => {
-  it("shows three items a day and +N more, which lists all of them", async () => {
+  it("shows three items a day and +N more, which lists all of them and keeps the focus through a sync", async () => {
     const away = (n: number) => ({ id: `a${n}`, title: `Away ${n}`, starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true, source: "aquamarine", tags: [] });
     const server = fakeServer({ events: [1, 2, 3, 4, 5, 6, 7, 8].map(away) });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -829,6 +848,15 @@ describe("the all-day row", () => {
     more.click();
     const list = await vi.waitFor(() => document.querySelector(".allday-list") ?? Promise.reject(new Error("no list")));
     expect(titles(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Away ${n}`));
+
+    // A sync that brings a ninth leaves the list open and the focus where it was.
+    const second = list.querySelectorAll<HTMLButtonElement>(".block")[1];
+    second.focus();
+    store.createEvent({ title: "Away 9", starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true });
+    await store.flush();
+    await store.refresh();
+    await vi.waitFor(() => expect(titles(document.querySelector(".allday-list")!)).toHaveLength(9));
+    expect(document.activeElement).toBe(second);
     store.stop();
   });
 });

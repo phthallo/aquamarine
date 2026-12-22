@@ -44,7 +44,7 @@ Moving the arrows, "Today", or the view switch asks for events and tasks for the
 ### While extended
 
 - The range asked for is at most 31 days. A longer range is cut by the server.
-- Blocks are drawn on quarter-hour rows. Blocks that overlap share the width in lanes; short blocks are widened so their title is readable, and a free strip is left on the right so a new block can still be started there.
+- Blocks are drawn on quarter-hour rows. Blocks that overlap share the width in lanes; short blocks are widened so their title is readable, and a free strip is left on the right so a new block can still be started there. Overlapping blocks that don't fit side by side are behind a "+N" button, which opens a list of them. When the calendar refreshes, an open "+N" or "+N more" list stays open, and a block that didn't change keeps the keyboard focus.
 - The visible hours cover the workday set in preferences, widened to include any block outside it and, when today is among the days shown, the current hour.
 - A line marks the current time on today's column.
 - Weeks start on the workspace's week start preference.

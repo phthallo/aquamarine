@@ -33,6 +33,14 @@ export interface More<T> {
   hidden: Timed<T>[];
 }
 
+// `next`, with each entry that equals one of `before` replaced by it, so a
+// list drawn from it keeps that entry's element and the focus in it.
+export function reuse<T>(before: T[] | undefined, next: T[]): T[] {
+  if (!before?.length) return next;
+  const kept = new Map(before.map((entry) => [JSON.stringify(entry), entry]));
+  return next.map((entry) => kept.get(JSON.stringify(entry)) ?? entry);
+}
+
 export const HOUR_HEIGHT = 48;
 const MIN_BLOCK_HEIGHT = 18;
 // Below this a block has room for one line, so title and time sit side by side.
