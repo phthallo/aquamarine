@@ -15,18 +15,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 :is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { flex: none; margin-left: auto; }
 /* Today's Timeline and Needs you tabs, under the heading. */
-.today-tabs-row { display: flex; margin: -4px 0 8px; }
-.today-tabs { display: flex; gap: 4px; }
-/* Always the same room, so that a line that comes late moves nothing. */
-.tl-late { container-type: inline-size; display: flex; justify-content: flex-end; flex: 1 1 0; min-width: 28px; }
-.tl-late button { align-self: center; justify-content: flex-end; gap: 4px; max-width: 100%; min-width: 0; min-height: 28px; padding: 4px 0 4px 12px; }
-/* Narrower, the ellipsis would cut the day out of "Since yesterday 22:40". */
-@container (width < 136px) { .tl-late button span { display: none; } }
-@media (pointer: coarse) {
-  .tl-late { min-width: 44px; }
-  .tl-late button { align-self: stretch; min-width: 44px; }
-}
-.tl-late span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-tabs { display: flex; gap: 4px; margin: -4px 0 8px; }
 /* Too narrow for both tabs side by side, they wrap rather than run past the tile. */
 [data-tile="compact"] .today-tabs { flex-wrap: wrap; }
 .today-tabs button { white-space: nowrap; }

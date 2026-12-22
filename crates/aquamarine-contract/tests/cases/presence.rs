@@ -14,7 +14,7 @@ pub const CASES: &[Case] = &[
 ];
 
 /// `GET /presence/away`: notifications kept from the member since
-/// `away_since`, counted by reason in the card's order, and nothing before
+/// `away_since`, counted by reason in a fixed order, and nothing before
 /// they were first away.
 fn away_held(env: &Env) -> Outcome {
     let ws = env.workspace()?;
@@ -85,8 +85,8 @@ fn away_held(env: &Env) -> Outcome {
     )?;
     away.same("/brief", Value::Null)?;
 
-    // The Daily brief agent's run since then gives the card its first line,
-    // only while the member has AI on.
+    // The Daily brief agent's run since then gives the brief, only while the
+    // member has AI on.
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
     ws.post(
         "/settings/agents",
@@ -105,7 +105,7 @@ fn away_held(env: &Env) -> Outcome {
     listed.same("/agents/0/kind", json!("notes"))?;
     listed.same(
         "/agents/0/description",
-        json!("What changed while you were away, in one line on Today"),
+        json!("What changed while you were away, in one line in Activity"),
     )?;
     let workflow = ws.create(
         "/workflows",

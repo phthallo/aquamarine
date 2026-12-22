@@ -2,13 +2,13 @@
 
 ## Summary
 
-"Working now" is a section above Today's timeline that lists what is running for the member: AI runs and workflow sessions that wait for their next run. It shows only while something runs. Each row names the writer and the title, how far the run is, its latest steps, and a "Stop" button. A task an AI works on shows "<writer> is on it" in its timeline meta and in the Now row. A widget "Working now" shows the same rows in a tile, with the last few runs that ended under them.
+"Working now" is a widget ([panes and widgets](../shell/panes-and-widgets.md)) that lists what is running for the member: AI runs and workflow sessions that wait for their next run. Each row names the writer and the title, how far the run is, its latest step, and a "Stop" button. Under them are the last few runs that ended. On Today's timeline, a task an AI works on shows "<writer> is on it" in its meta and in the Now row; the timeline lists no runs.
 
 The list comes from the server (`GET /api/v1/working`). It needs a full session; a scoped token gets 403.
 
 ## The simple case
 
-The user asks the AI bar to plan next week and goes to Today. On the Timeline tab, above the timeline, a section "Working now" has one row: a violet dot, "AI" and "Plan next week", the facts "2 changes" and "just now", an outline "Stop" button and a moving bar. Under it are two step lines. The user does nothing. When the run ends, the row goes, and the section goes with it.
+The user has the "Working now" widget in a pane and asks the AI bar to plan next week. The widget has one row: a violet dot, "AI" and "Plan next week", the facts "2 changes" and "just now", an outline "Stop" button and a moving bar. The user does nothing. When the run ends, the row goes, and "Plan next week" is the first row under "Recently finished".
 
 ## The interaction, event by event
 
@@ -25,28 +25,26 @@ stateDiagram-v2
 
 ### Starting
 
-The section shows on Today's "Timeline" tab, above the timeline, only while something runs. It holds up to 3 rows. Each row has:
+The widget shows as many rows as fit its tile, and "+N more" for the rest. Each row has:
 
 - the writer's dot: violet for AI and agents, teal for workflows;
 - the writer and the title: what was asked of the AI, or the task or note a workflow or an agent works on, else the workflow's name;
 - how far along it is, as separate facts on one line: "run 3" for a session, "4 changes", "2 min" or "just now", and "on <device>"; a waiting session shows "next run 16:00" instead; a fact with no room is left out;
 - an outline "Stop" button;
 - a moving bar while it runs; on e-ink and under reduced motion there is no bar, and "Running" is the first fact;
-- up to 3 step lines, with "N earlier" before them when there are more, the latest in bold while the run goes.
+- its step lines, with "N earlier" before them when there are more, the latest in bold while the run goes: the latest one in the widget, up to 20 in the sheet.
 
 "+N more" below the rows opens a sheet "Working now" with every row, "Show more", and the last runs that ended under "Recently finished". The title opens what the run is on.
-
-When Today opens and the first answer comes after the timeline is drawn, the work it adds doesn't push the timeline down. "Working now" shows as a line with a chevron at the right of the Timeline and Needs you tabs, and a press shows the rows. A late [Welcome back](welcome-back.md) card shares the line: "Since yesterday 22:40, AI working". Work that starts after that answer adds its row at once.
 
 A [browser task](../browser-extension/browser-tasks.md) shows "finding sites", "ready to open", "2 of 4 sites", "needs you" or "paused", and one step line with the site at work. It has a moving bar only while steps are being taken or the sites are chosen. Its title opens the task in a sheet.
 
 A refresh changes a row in place: the focus in it and its bar stay as they are.
 
-A task an AI works on shows "<writer> is on it" in its timeline meta and in the Now row.
+A task an AI works on shows "<writer> is on it" in its timeline meta and in the Now row, with the widget or without it. The list is read while the widget or Today's "Timeline" tab shows.
 
 ### Ending at once
 
-Looking at the section changes nothing. Opening a title and coming back leaves the rows as they are.
+Looking at the widget changes nothing. Opening a title and coming back leaves the rows as they are.
 
 ### Becoming extended
 
@@ -58,17 +56,17 @@ The row stays until the server answers. The list keeps refreshing.
 
 ### Finishing
 
-The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. In the widget, after the last running row it goes to the first finished one. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
+The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. After the widget's last running row it goes to the first finished one. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
 
 The list refreshes when the server's live stream ([records and sync](../foundations/records-and-sync.md)) tells of a change: a run started, ended or was stopped, a change was proposed, made or decided, a session's next run was set or cleared, or a browser task took a step. Changes within 0.3 seconds are read with one request. The text of a reply being written causes no refresh. The list also refreshes when the stream opens, when the server may have dropped notices, after "Run now", and when the app becomes visible.
 
 While no stream is open, or the server's stream does not send these notices, the list refreshes every 4 seconds while something runs and every 30 seconds otherwise. The same timer tries again after a failed refresh. Refresh pauses while the app is hidden.
 
-## The widget
+## The tile
 
-"Working now" is a widget ([panes and widgets](../shell/panes-and-widgets.md)). It shows as many rows as fit the tile, and "+N more" for the rest. Under 640 px wide the rows are compact: the title is above the facts and the writer, and the steps and the line "From <agent>" are left out. Wider, a row shows its latest step. It has a button that opens Today.
+Under 640 px wide the rows are compact: the title is above the facts and the writer, and the steps and the line "From <agent>" are left out. The widget has a button that opens Today.
 
-Under the running rows, the heading "Recently finished" lists the last runs that ended, the latest first, as many as fit the room left. A tile 280 px tall or more keeps room for one of them while work runs. With nothing running the list has the tile to itself and shows at least one row. "Show all" beside the heading opens the sheet when some are left out. Where no finished row fits under the running rows, the heading and "Show all" show alone, if that line fits. Today's section does not list finished runs.
+Under the running rows, the heading "Recently finished" lists the last runs that ended, the latest first, as many as fit the room left. A tile 280 px tall or more keeps room for one of them while work runs. With nothing running the list has the tile to itself and shows at least one row. "Show all" beside the heading opens the sheet when some are left out. Where no finished row fits under the running rows, the heading and "Show all" show alone, if that line fits.
 
 The widget is blank until the first answer. When that request fails it reads "Working now didn't load". With nothing running and nothing finished in the last 7 days it reads "Nothing running". After a good answer, a failed refresh leaves the last rows.
 
@@ -121,11 +119,10 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Touch screen | "Stop" and "plan note" are 44 px high, and the whole first line beside "Stop" opens the record. | No effect. |
-| Narrow window or phone | The same rows, with the title above the facts and the writer. | No effect. |
+| Narrow window or phone | Compact rows. | No effect. |
 | E-ink | "Running" in place of the moving bar. | No effect. |
 | Reduced motion | "Running" in place of the moving bar. | No effect. |
-| Not today | The Timeline tab of another day shows no section. | No effect. |
-| Scoped token | The routes are refused, and the section does not show. | No effect. |
+| Scoped token | The routes are refused. | No effect. |
 
 ## Cancel and interrupt
 
@@ -169,11 +166,10 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 
 **Notifications and webhooks.** No notification is made for a row.
 
-**Preferences.** No preference changes the section.
+**Preferences.** No preference changes the rows.
 
 ## Edge cases
 
-- With more than 3 rows, the first 3 show and "+N more" opens the rest.
 - A run with no update for 15 minutes is no longer listed, except a browser task, which can wait for the member. No notice is sent for this, so its row can stay up to 5 minutes longer, until the stream opens again.
 - A run that started and ended between two refreshes shows under "Recently finished".
 - Turning on encryption clears the text of older runs, which can count as their last change: they can then show as finished just now.

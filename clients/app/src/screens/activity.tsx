@@ -25,10 +25,12 @@ const FILTERS: [WriterFilter, string][] = [
 
 const PAGE = 50;
 
-export function Activity(props: { store: Store; nav: Nav; record?: { type: string; id: string } | undefined; receipt?: string | undefined; away?: boolean }) {
+export function Activity(props: { store: Store; nav: Nav; record?: { type: string; id: string } | undefined; receipt?: string | undefined }) {
   const store = useStore(props.store);
   const [writer, setWriter] = createSignal<WriterFilter>("everyone");
-  const [away, setAway] = createSignal(!!props.away);
+  const [away, setAway] = createSignal(false);
+  // The Daily brief agent's line for the time away; null with AI off.
+  const [brief, setBrief] = createSignal<string | null>(null);
   const [typed, setTyped] = createSignal("");
   const [q, setQ] = createSignal("");
   const [receipts, setReceipts] = createSignal<Receipt[]>([]);
@@ -47,8 +49,13 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
     setLoading(true);
     setError(null);
     try {
-      const page = await fetchActivity(props.store.api, { writer: writer(), q: q(), record: props.record, after, limit: PAGE, away: away() });
+      // Read with the list, so the line doesn't push it down later.
+      const [page, line] = await Promise.all([
+        fetchActivity(props.store.api, { writer: writer(), q: q(), record: props.record, after, limit: PAGE, away: away() }),
+        after ? brief() : away() ? props.store.api.get<{ brief: string | null }>("/presence/away").then((a) => a.brief, () => null) : null
+      ]);
       if (ask !== asked) return;
+      setBrief(line);
       setReceipts((had) => (after ? [...had, ...page.receipts] : page.receipts));
       setNext(page.next);
     } catch (e) {
@@ -92,6 +99,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
         </div>
       </Show>
       <Show when={!error()} fallback={<LoadState error={error()} retry={() => load(null)} />}>
+        <Show when={brief()}>{(line) => <p class="activity-brief">{line()}</p>}</Show>
         <Show when={receipts().length || loading()} fallback={
           <EmptyState title={filtered() ? "No changes match" : props.record ? "No changes yet" : "Nothing has changed yet"} />
         }>
@@ -177,10 +185,9 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
 }
 
 export function activityScreen(store: Store, nav: Nav, path: string[] = []): Screen {
-  // `receipt/<id>` opens one receipt, as a notice's View does; `away`
-  // starts on "While you were away", as the welcome-back card's links do.
+  // `receipt/<id>` opens one receipt, as a notice's View does.
   const receipt = path[0] === "receipt" && path[1] ? decodeURIComponent(path[1]) : undefined;
   const type = path[0] && !receipt ? RECORD_TYPES[path[0]] : undefined;
   const record = type && path[1] ? { type, id: path[1] } : undefined;
-  return mountScreen(() => <Activity store={store} nav={nav} record={record} receipt={receipt} away={path[0] === "away"} />, "page activity-screen");
+  return mountScreen(() => <Activity store={store} nav={nav} record={record} receipt={receipt} />, "page activity-screen");
 }

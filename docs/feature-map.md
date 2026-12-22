@@ -16,16 +16,10 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `needs_you.test.tsx`; contract case `needs/proposals-and-questions`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
 ### Working now
-- **Reach:** Today's Timeline tab, above the timeline, only while something runs; the "+N more" sheet; the Working now widget. "<writer> is on it" in a task's timeline meta and Now row.
-- **Route:** `go today`. No route of its own; `GET /api/v1/working`, `POST /api/v1/working/{id}/stop`.
+- **Reach:** the Working now widget and its "+N more" and "Show all" sheet. "<writer> is on it" in a task's meta on Today's timeline and in the Now row.
+- **Route:** no route of its own; `GET /api/v1/working`, `POST /api/v1/working/{id}/stop`.
 - **Behaviour:** [working now](behaviour/today/working-now.md).
-- **Proof:** contract cases `working/running-runs-with-steps-and-target` and `working/stop-ends-a-run-and-its-session`; `node script/drive.mjs go today screenshot /tmp/x.png`
-
-### Welcome back
-- **Reach:** Today's Timeline tab, above the timeline, after the member was away and only while there is something to list. One line per writer with Undo, Open or Activity; held notifications; changes waiting for a device; "Needs you N" with Open; a collapse button.
-- **Route:** `go today`. No route of its own; `GET /api/v1/presence/away` (scope `read:workspace`) and `GET /api/v1/activity?away=1`. Its Activity links open `#/activity/away`.
-- **Behaviour:** [welcome back](behaviour/today/welcome-back.md).
-- **Proof:** `welcome_back.test.tsx`; contract case `presence/away-lists-held-notifications`; `node script/drive.mjs go today screenshot /tmp/x.png`
+- **Proof:** `working_now.test.tsx`; contract cases `working/running-runs-with-steps-and-target` and `working/stop-ends-a-run-and-its-session`
 
 ### Presence
 - **Reach:** Settings, Notifications, the "Away after" row (hint "Without using any of your devices, in work hours."). The app reports use in the background; there is no other screen.
@@ -156,7 +150,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `cargo test -p aquamarine-core --lib people::`; `cargo test -p aquamarine-server --lib people_pages`; contract cases `people-pages/proposes-once`, `people-pages/sealed-skipped`, `people-pages/logged-once`, `people-pages/waits-once`, `people-pages/corrected-once`, `people-pages/accepted-once`; `needs_you.test.tsx` "shows each talk People pages found as its own row…"
 
 ### Activity
-- **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip, search, "Show more", Undo where it can work and a details sheet.
+- **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip (with the Daily brief agent's line above the list, from `GET /api/v1/presence/away`), search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`
 - **Behaviour:** [activity](behaviour/shell/activity.md).
 - **Proof:** `activity.test.tsx`; contract cases `activity/writes-are-receipts-newest-first`, `activity/pages-by-cursor`, `activity/ai-changes-carry-their-actions`, `activity/filters-by-writer-and-record`, `activity/scoped-token-sees-what-it-reads`, `activity/mcp-writes-answer-their-receipt`; `node script/drive.mjs go activity screenshot /tmp/x.png`

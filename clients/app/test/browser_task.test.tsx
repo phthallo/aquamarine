@@ -6,11 +6,12 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { resultCard } from "../src/browser_task";
 import { SuggestedTask } from "../src/screens/browser_task";
-import { WorkingNow } from "../src/screens/working_now";
+import { WorkingWidget } from "../src/screens/working_now";
 import NeedsYou from "../src/screens/needs_you";
 import { needsCount } from "../src/needs";
 import { openExternal } from "../src/platform";
 import type { Nav } from "../src/screens/shell";
+import type { WidgetProps } from "../src/screens/widgets";
 import type { AiRun, BrowserSite, BrowserTask } from "../src/types";
 
 vi.mock("../src/platform", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(async () => {}) }));
@@ -193,7 +194,8 @@ describe("a browser task elsewhere", () => {
     const { el, store, nav } = await setup({ working: [{
       kind: "run", id: "b1", writer: { kind: "ai", name: null }, title: "Laptop prices", at: new Date().toISOString(), target: null, ran_on: { kind: "server" }, steps: [], step_count: 0, browser: waiting
     }] });
-    onTestFinished(render(() => <WorkingNow store={store} nav={nav} />, el));
+    const props = { store, nav, head: () => undefined, size: () => "full" } as unknown as WidgetProps;
+    onTestFinished(render(() => <WorkingWidget {...props} />, el));
     await vi.waitFor(() => expect(el.querySelector(".uc-work-steps li")?.textContent).toBe("shop-b.example: Filled in a field"));
     expect(el.querySelector(".uc-work-meta")!.textContent).toContain("needs you");
     expect(el.querySelector("[role=progressbar]")).toBeNull();

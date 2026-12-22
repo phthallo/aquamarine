@@ -4,10 +4,9 @@ import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { WorkingNow, WorkingWidget } from "../src/screens/working_now";
+import { WorkingWidget } from "../src/screens/working_now";
 import { todayTab } from "../src/needs";
 import { workingMeta } from "../src/views/task_meta";
-import type { Nav } from "../src/screens/shell";
 import type { WidgetProps } from "../src/screens/widgets";
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
@@ -21,51 +20,46 @@ async function open(working: object[]) {
   await store.refresh();
   const el = document.body.appendChild(document.createElement("div"));
   const nav = { task: vi.fn(), page: vi.fn() };
-  const dispose = render(() => <WorkingNow store={store} nav={nav as unknown as Nav} />, el);
+  const props = { store, nav, head: () => undefined, size: () => "full" } as unknown as WidgetProps;
+  const dispose = render(() => <WorkingWidget {...props} />, el);
   onTestFinished(() => { dispose(); el.remove(); store.stop(); });
   const rows = () => [...el.querySelectorAll<HTMLElement>(".uc-work")];
   return { server, el, rows, nav };
 }
 
 describe("Working now", () => {
-  it("shows nothing while nothing runs", async () => {
-    const { el, server } = await open([]);
-    await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/working")).toBe(true));
-    expect(el.textContent).toBe("");
-  });
-
-  it("lists three rows with their latest steps, the rest behind +N more, and marks the task a run is on", async () => {
+  it("lists the runs with their latest step, the rest behind +N more, and marks the task a run is on", async () => {
     const { rows, el, nav } = await open([
       run("r1", "Plan the hackathon schedule", { target: { kind: "task", id: "t1" }, steps: ["Create note “Agenda”", "Create note “Run of show”"], step_count: 5 }),
       { ...run("r2", "Lecture recap"), kind: "waiting", writer: { kind: "workflow", name: "Lecture recap" }, at: new Date(Date.now() + 60_000).toISOString(), next_at: new Date(Date.now() + 60_000).toISOString(), run_number: 2 },
       run("r3", "Third"),
       run("r4", "Fourth")
     ]);
-    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
     const first = rows()[0];
     const texts = (el: Element) => [...el.children].map((c) => c.textContent);
     expect(texts(first.querySelector(".uc-work-what")!)).toEqual(["AI", "Plan the hackathon schedule"]);
     expect(texts(first.querySelector(".uc-work-meta")!)).toEqual(["Running", "5 changes", "2 min"]);
-    expect(first.querySelector(".uc-work-earlier")!.textContent).toBe("3 earlier");
-    expect([...first.querySelectorAll(".uc-work-steps li")].map((li) => li.getAttribute("aria-current"))).toEqual([null, "step"]);
+    expect(first.querySelector(".uc-work-earlier")!.textContent).toBe("4 earlier");
+    expect(texts(first.querySelector(".uc-work-steps")!)).toContain("Create note “Run of show”");
     expect(workingMeta("t1")).toBe("AI is on it");
     fireEvent.click(first.querySelector(".uc-work-open")!);
     expect(nav.task).toHaveBeenCalledWith("t1");
     // A waiting session has no moving bar and says when its next run is.
     expect(rows()[1].querySelector("[role=progressbar]")).toBeNull();
     expect(rows()[1].querySelector(".uc-work-meta")!.textContent).toMatch(/^next run \d\d:\d\d$/);
-    expect(el.querySelector(".working-now-more")!.textContent).toBe("+1 more");
+    expect(el.querySelector(".working-now-more")!.textContent).toBe("+2 more");
   });
 
   it("stops a run on the server, drops its row and moves the focus to the next one", async () => {
-    const { rows, server } = await open([run("r1", "Plan the hackathon schedule", { target: { kind: "task", id: "t1" } }), run("r2", "Second"), run("r3", "Third")]);
-    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    const { rows, server } = await open([run("r1", "Plan the hackathon schedule", { target: { kind: "task", id: "t1" } }), run("r2", "Second")]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
     const second = rows()[1];
     const stop = rows()[0].querySelector<HTMLButtonElement>(".uc-work-stop")!;
     stop.focus();
     fireEvent.click(stop);
-    await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    expect(server.state.working.map((r: { id: string }) => r.id)).toEqual(["r2", "r3"]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(server.state.working.map((r: { id: string }) => r.id)).toEqual(["r2"]);
     expect(workingMeta("t1")).toBeNull();
     // The row, not its Stop, which a second press would set off.
     expect(document.activeElement).toBe(second);

@@ -82,7 +82,7 @@ Option 3 was picked because it is the only one that keeps both keys out of the c
 - The systemd unit in the runner's README uses `DynamicUser=yes`, `ProtectSystem=strict` and `ProtectHome=yes`, and rootless podman cannot start under those. To use coding, run the runner as a normal user with subordinate ids, for example as a user unit (`systemctl --user`), or as a user in the `docker` group.
 - Never mount the runner's state folder into a container.
 
-## Reports for the welcome-back brief
+## Reports for the Daily brief
 
 Coding adds nothing to what the runner reports. It still sends `PUT /session/capabilities` with `runs_workflows`, its runs show "On your runner <name>", and a job's results reach the server as:
 
@@ -90,7 +90,7 @@ Coding adds nothing to what the runner reports. It still sends `PUT /session/cap
 - the `tasks_get` and `tasks_update` calls in the run, with their receipts;
 - the summary in the task's notes, with the pull request's address.
 
-A welcome-back brief can read all of these from the run and the task. The server cannot tell which runners have coding on.
+The Daily brief agent can read all of these from the run and the task. The server cannot tell which runners have coding on.
 
 ## Kept tests
 
