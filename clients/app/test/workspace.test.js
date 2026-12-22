@@ -208,7 +208,7 @@ describe("workspace", () => {
       await store.updatePreferences({ layout: layout(0.4) });
       ws.update();
       expect(order()).toEqual(["main", "tags", "calendar", "links"]);
-      expect(panes().some((l) => old.includes(l))).toBe(false);
+      expect(panes().filter((l) => old.includes(l))).toEqual([ws.main.closest(".leaf")]);
     } finally {
       delete HTMLElement.prototype.moveBefore;
     }
@@ -672,8 +672,15 @@ describe("workspace", () => {
       await b.store.flush();
       await syncAll(a);
     };
+    // An extension's frame loads again when it leaves the document.
+    let left = false;
+    const observer = new MutationObserver((records) => { left ||= records.some((r) => [...r.removedNodes].some((n) => n.contains(ws.main))); });
+    observer.observe(ws.el, { childList: true, subtree: true });
 
     await saveInB([trip, { route: "page/p1" }, { route: "calendar" }], 2);
+    await wait(0);
+    observer.disconnect();
+    expect(left).toBe(false);
     expect(kinds(ws)).toEqual(["main", "toc"]);
     expect(ws.layout.tabs).toEqual([trip, { route: "page/p1" }, { route: "calendar" }]);
     expect(ws.activeTab).toEqual(trip);

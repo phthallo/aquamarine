@@ -68,8 +68,12 @@ const MIN_SHARE = 0.08;
 // at most; dropped on a single pane it takes half of that pane.
 const DOCK_SHARE = 0.3;
 
+// One object for every layout: panes are drawn by node, so a new main node
+// would take the open screen out of the document and reload its frames.
+const MAIN: MainNode = { type: "main" };
+
 export function emptyLayout(): Layout {
-  return { tabs: [{ route: "today" }], active: 0, root: { type: "main" } };
+  return { tabs: [{ route: "today" }], active: 0, root: MAIN };
 }
 
 export function normalizeLayout(raw: unknown): Layout {
@@ -96,7 +100,7 @@ function normalizeWidgets(raw: unknown): Widget[] {
 
 function normalizeNode(raw: any): LayoutNode | null {
   if (!raw || typeof raw !== "object") return null;
-  if (raw.type === "main") return { type: "main" };
+  if (raw.type === "main") return MAIN;
   if (raw.type === "leaf") {
     const widgets = normalizeWidgets(raw.widgets);
     if (!widgets.length) return null;
