@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
 
-import { acceptVerb, allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, type Verb } from "~/ai_session"
+import { allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, type Verb } from "~/ai_session"
 import type { AiAction } from "~/types"
 import { cn } from "~/lib/utils"
 import { Check, Undo2, X } from "lucide-solid"
@@ -101,8 +101,7 @@ export function ChangeSet(props: ChangeSetProps) {
       />
     )
   }
-  // A set of one takes its own verb, "Add", not "Add all".
-  const acceptLabel = () => (ticked().length !== proposed().length ? `Accept ${ticked().length}` : proposed().length === 1 ? acceptVerb(proposed()[0]) : allVerb(proposed()))
+  const acceptLabel = () => (ticked().length !== proposed().length ? `Accept ${ticked().length}` : allVerb(proposed()))
   const buttons = () => (
     <>
       <Show when={!settled() && applied().length}>

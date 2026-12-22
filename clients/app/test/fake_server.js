@@ -1771,6 +1771,20 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       undo.set(a.id, () => { state.events = state.events.filter((e) => e !== event); change("CalendarEvent", event, "deleted"); });
       return event;
     }
+    const logged = a.tool.match(/^people_(log|update|delete)_interaction$/)?.[1];
+    if (logged) {
+      const { id, ...data } = args;
+      const before = state.records;
+      const old = before.find((r) => r.id === id);
+      const record = { id: id || `x-${a.id}`, extension_id: "people", collection: "interactions", tags: [], data: { ...old?.data, ...data } };
+      state.records = [...before.filter((r) => r !== old), ...(logged === "delete" ? [] : [record])];
+      change("ExtensionRecord", record, { log: "created", update: "updated", delete: "deleted" }[logged]);
+      undo.set(a.id, () => {
+        state.records = [...state.records.filter((r) => r.id !== record.id), ...(old ? [old] : [])];
+        change("ExtensionRecord", old ?? record, { log: "deleted", update: "updated", delete: "created" }[logged]);
+      });
+      return record;
+    }
     return { id: a.id };
   }
   // In a workspace whose pages are end-to-end encrypted the server cannot

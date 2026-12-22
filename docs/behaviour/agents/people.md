@@ -53,7 +53,7 @@ Each proposal is one row under the agent's name:
 
 > Maya Chen · last talked about: budget, 18 Dec   **Add**   ✕
 
-Add logs the interaction, and the person's page then shows it in "Last talked". ✕ dismisses it. A decided row leaves the list; Activity keeps the Undo. A and D act on the row in focus.
+The same proposal also waits on the person's page, as a row in their Timeline with "Log talk" and "Dismiss" ([proposed actions](../ai/proposed-actions.md)). Deciding it in one place decides it in both. Add logs the interaction, and the person's page then shows it in "Last talked". ✕ dismisses it. A decided row leaves the list; Activity keeps the Undo. A and D act on the row in focus.
 
 ## Encryption
 

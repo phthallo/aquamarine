@@ -862,7 +862,7 @@ const CORE: Record<string, [string, string]> = {
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
   workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"]
 };
-const VERBS: Record<string, string> = { create: "Add", add: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
+const VERBS: Record<string, string> = { create: "Add", add: "Add", new: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 
 // One run's workspace changes, or its changes in one other service, shown
 // as one card: "Add 8 people", "3 changes".
@@ -886,19 +886,31 @@ export function groupActions(run: AiRun): Group[] {
   return [...groups.values()];
 }
 
-// The verb and the kind of record an action works on: ["Add", "task"].
-// An extension's summary reads "People: create “Ben”", and its kind stays
-// plural: "Add 8 people".
-function verbOf(action: AiAction): [string, string, boolean] | null {
+const IRREGULAR: Record<string, string> = { people: "person", syllabi: "syllabus" };
+const singular = (word: string) => IRREGULAR[word] ?? (word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.endsWith("ss") || !word.endsWith("s") ? null : word.slice(0, -1));
+const plural = (word: string) =>
+  Object.keys(IRREGULAR).find((many) => IRREGULAR[many] === word) ?? (/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : /(s|x|ch|sh)$/.test(word) ? `${word}es` : `${word}s`);
+
+// The verb and the kind of record an action works on, for one and for
+// several: ["Add", "task", "tasks"]. An extension's summary reads
+// "People: log interaction “2026-12-18”" or "Study: courses add “Biology”";
+// one that names no kind, "People: add “Ben”", takes it from the
+// extension's name.
+function verbOf(action: AiAction): [string, string, string] | null {
   // The Reviewer either held another agent's set back or showed it with the
   // set it overlaps (ai/reviewer.rs); its summary starts with which.
-  if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", false];
+  if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", "change sets"];
   const core = CORE[action.tool];
-  if (core) return [core[0], core[1], false];
+  if (core) return [core[0], core[1], `${core[1]}s`];
   if (action.remote) return null;
-  const match = action.summary.match(/^([^:]+):\s*(\S+)/);
-  if (!match) return null;
-  return [VERBS[match[2].toLowerCase()] || match[2][0].toUpperCase() + match[2].slice(1), match[1].toLowerCase(), true];
+  const match = action.summary.match(/^([^:]+):\s*([^“(]*)/);
+  const words = match?.[2].trim().toLowerCase().split(/\s+/) ?? [];
+  if (!match || !words[0]) return null;
+  const at = Math.max(0, words.findIndex((w) => VERBS[w]));
+  const verb = VERBS[words[at]] || words[at][0].toUpperCase() + words[at].slice(1);
+  const named = words.filter((_, i) => i !== at).join(" ") || match[1].toLowerCase();
+  const one = singular(named) ?? (words.length > 1 ? named : "record");
+  return [verb, /\sand\s/.test(named) ? "record" : one, /\sand\s/.test(named) ? "records" : plural(one)];
 }
 
 export function groupLabel(actions: AiAction[]) {
@@ -909,7 +921,7 @@ export function groupLabel(actions: AiAction[]) {
   if (first.remote) return `${n} changes in ${first.server || "another service"}`;
   const verb = verbOf(first);
   if (!verb || actions.some((a) => a.tool !== first.tool)) return `${n} changes`;
-  return `${verb[0]} ${n} ${verb[2] ? verb[1] : `${verb[1]}s`}`;
+  return `${verb[0]} ${n} ${verb[2]}`;
 }
 
 // "2 tasks", for a link to changes another part of the screen shows.
@@ -918,7 +930,7 @@ export function countLabel(actions: AiAction[]) {
   const n = actions.length;
   const verb = first && actions.every((a) => a.tool === first.tool) ? verbOf(first) : null;
   if (!verb) return n === 1 ? "1 change" : `${n} changes`;
-  return `${n} ${n === 1 || verb[2] ? verb[1] : `${verb[1]}s`}`;
+  return `${n} ${n === 1 ? verb[1] : verb[2]}`;
 }
 
 const PAST: Record<string, string> = {
@@ -956,10 +968,11 @@ export function acceptVerb(action: AiAction) {
   return verb === "Edit" ? "Apply" : verb || "Accept";
 }
 
-// The word on an accept-all button: "Add all" when every change adds.
+// The word on the button for a whole set: "Add all" when every change adds,
+// and only the verb for a set of one.
 export function allVerb(actions: AiAction[]) {
   const verbs = new Set(actions.map(acceptVerb));
-  return `${verbs.size === 1 ? [...verbs][0] : "Accept"} all`;
+  return `${verbs.size === 1 ? [...verbs][0] : "Accept"}${actions.length === 1 ? "" : " all"}`;
 }
 
 // The summary with a quoted YYYY-MM-DD as the app shows dates. Where the
@@ -996,19 +1009,18 @@ export function extensionOf(action: AiAction, extensionId: string) {
 // change 6 notes and delete an event", or once done "Added 24 tasks…".
 // With `join`, a list with counts: "Added 24 tasks · changed 1 note".
 export function kindSummary(actions: AiAction[], done = false, join?: " · " | ", ") {
-  const kinds = new Map<string, { verb: string; noun: string; plural: boolean; n: number }>();
+  const kinds = new Map<string, { verb: string; noun: string; many: string; n: number }>();
   for (const action of actions) {
-    const [verb, noun, extension] = verbOf(action) ?? ["Accept", "change", false];
+    const [verb, noun, many] = verbOf(action) ?? ["Accept", "change", "changes"];
     const key = `${verb} ${noun}`;
-    const kind = kinds.get(key) ?? { verb, noun, plural: !extension, n: 0 };
+    const kind = kinds.get(key) ?? { verb, noun, many, n: 0 };
     kind.n++;
     kinds.set(key, kind);
   }
   const parts = [...kinds.values()].sort((a, b) => b.n - a.n).map((kind, i) => {
     const verb = done ? PAST[kind.verb] ?? "saved" : kind.verb.toLowerCase();
-    // An extension's noun is its name, "people", which takes no article.
-    const one = !join && kind.plural ? (/^[aeiou]/.test(kind.noun) ? "an" : "a") : "1";
-    const text = `${verb} ${kind.n === 1 ? one : kind.n} ${kind.n === 1 || !kind.plural ? kind.noun : `${kind.noun}s`}`;
+    const one = join ? "1" : /^[aeiou]/.test(kind.noun) ? "an" : "a";
+    const text = `${verb} ${kind.n === 1 ? one : kind.n} ${kind.n === 1 ? kind.noun : kind.many}`;
     return i ? text : text.charAt(0).toUpperCase() + text.slice(1);
   });
   if (join) return parts.join(join);

@@ -11,7 +11,7 @@ import { plainText } from "../markdown";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, isDraftAction, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, groupLabel, isDraftAction, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
@@ -22,6 +22,7 @@ import { todayDate } from "./tasks";
 import type { RefKey } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
+import { placedViews } from "../extensions/placed";
 import { ActionArgs } from "./ai_args";
 import { Chip } from "~/ui/chip";
 import "../styles/related.css";
@@ -276,9 +277,36 @@ function repeatedNames(names: string[]) {
   return twice;
 }
 
-// A run's changes as one card: a change set (ui/change-set.tsx) with one
-// line per change, or the one change's row.
-function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean }) {
+type GroupProps = { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean };
+
+// A run's changes without the ones an extension's page already shows among
+// its entries. For the ones on another tab of that page, a button to them,
+// which closes a card that could cover them (`leave`).
+function RunGroup(props: GroupProps & { leave?: (() => void) | undefined }) {
+  const store = useStore(props.store);
+  const rest = createMemo(() => {
+    const shown = new Set(placedViews(props.store).flatMap((v) => [...v.rows, ...v.tabs]));
+    const actions = props.group.actions.filter((a) => !shown.has(a.id));
+    return actions.length === props.group.actions.length ? props.group : { ...props.group, label: groupLabel(actions), actions };
+  });
+  const away = () => props.group.actions.filter((a) => store().ai.latest(a).status === "proposed" && placedViews(props.store).some((v) => v.tabs.has(a.id)));
+  const show = () => {
+    const { id } = away()[0];
+    const view = placedViews(props.store).find((v) => v.tabs.has(id));
+    props.leave?.();
+    view?.show(id);
+  };
+  return (
+    <>
+      <Show when={rest().actions.length}><GroupRow {...props} group={rest()} /></Show>
+      <Show when={away().length}><Button class="ai-show-entry" variant="outline" size="sm" onClick={show}>{away().length === 1 ? "Show the entry" : "Show the entries"}</Button></Show>
+    </>
+  );
+}
+
+// The changes as one card: a change set (ui/change-set.tsx) with one line
+// per change, or the one change's row.
+function GroupRow(props: GroupProps) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
   const twice = createMemo(() => repeatedNames(actions().map(itemLabel)));
@@ -523,7 +551,7 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any. `whole` shows the reply and the journal
 // addition uncut, for an answer the person opened.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean; narrow?: boolean; whole?: boolean }) {
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -566,7 +594,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           </a>
         )}</Match>
         <Match when={block().type === "proposals"}>
-          <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} />}</Index>
+          <Index each={groupActions(props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} />}</Index>
           <Show when={drafted()}><RunDrafts store={props.store} nav={props.nav} run={props.run} /></Show>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (

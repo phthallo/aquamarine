@@ -1,0 +1,358 @@
+// The AI's suggested changes, drawn in the `ui.suggestions` slot of an
+// extension's view. The app sends them as data once the view's HTML is in
+// the frame, and hears back which ones are on the page. Each row is its own
+// shadow root with the app's styles only, so the extension's CSS cannot
+// reach into it, and its presses go straight to the app.
+//
+// Plain JavaScript with no imports: frame_host.ts sends this file's text
+// into the frame ahead of frame.js.
+
+// The app's values for these reach a shadow root by inheritance, which the
+// extension's CSS could change on the way, so they are set on each row.
+var ROW_TOKENS = [
+  "--accent", "--accent-text", "--bg", "--btn-h", "--btn-h-sm", "--btn-pad", "--btn-pad-sm", "--btn-text", "--btn-text-sm", "--btn-weight",
+  "--ease-out", "--focus", "--font", "--font-sans", "--ink", "--ink-2", "--ink-3", "--key", "--key-pressed", "--key-pressed-ink", "--line",
+  "--line-strong", "--radius-key", "--radius-sm", "--state-hover", "--surface", "--t-state", "--text-base", "--text-sm"
+];
+
+// `own`: the frame has its own document (not a test's). `show` scrolls the
+// page to an element.
+export function suggestionRows(root, port, own, show) {
+  var doc = root.ownerDocument;
+  var sheets = [];
+  // The last message, and what it put on the page.
+  var last = null;
+  var added = [];
+  var covered = [];
+  var lines = [];
+  var rows = [];
+  var tabs = [];
+  var firstButton = null;
+  var drawnAs = "";
+  // A press the app has not answered yet, and where focus goes after it.
+  var deciding = false;
+  var goal = null;
+  // The button that has focus, and the one to give it back to once its row
+  // is drawn again.
+  var focused = null;
+  var held = null;
+  var reported = "";
+
+  var el = (tag, cls, text) => {
+    var node = doc.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+
+  function look(wrap) {
+    if (!own) return;
+    var data = doc.documentElement.dataset;
+    for (var name of ["eink", "phone"]) if (data[name] != null) wrap.dataset[name] = data[name];
+    var values = doc.defaultView.getComputedStyle(doc.documentElement);
+    for (var token of ROW_TOKENS) wrap.style.setProperty(token, values.getPropertyValue(token));
+  }
+
+  function box(tag, cls, display) {
+    var host = el(tag);
+    host.dataset.suggested = "";
+    if (own) {
+      host.style.setProperty("all", "initial", "important");
+      host.style.setProperty("display", display, "important");
+    }
+    var shadow = host.attachShadow({ mode: "open" });
+    if (own) shadow.adoptedStyleSheets = sheets;
+    var wrap = el("div", cls);
+    look(wrap);
+    shadow.append(wrap);
+    added.push(host);
+    return { host, wrap };
+  }
+
+  // The buttons that decide, on the rows and on the line above them.
+  var decisions = () => added.flatMap((host) => (host.shadowRoot ? [...host.shadowRoot.querySelectorAll("[data-press]")] : []));
+
+  function button(cls, label, ids, verb) {
+    var b = el("button", cls, label);
+    b.type = "button";
+    b.dataset.press = `${ids.join(" ")}:${verb}`;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (deciding) return;
+      deciding = true;
+      var at = rows.findIndex((r) => r.id === ids[0]);
+      goal = { verb, id: ids.length === 1 ? ids[0] : null, next: rows[at + 1]?.id, before: rows[at - 1]?.id };
+      for (var other of decisions()) other.setAttribute("aria-disabled", "true");
+      port.post({ t: "decide", ids, verb });
+    });
+    b.addEventListener("focus", () => { focused = b.dataset.press; });
+    b.addEventListener("blur", () => { focused = null; });
+    return b;
+  }
+
+  function drawRow(item) {
+    var li = el("li");
+    li.dataset.suggested = "";
+    if (own) {
+      li.style.setProperty("all", "initial", "important");
+      li.style.setProperty("display", "block", "important");
+    }
+    var { host, wrap } = box("div", "suggested", "block");
+    wrap.dataset.mode = item.mode;
+    wrap.tabIndex = -1;
+    wrap.setAttribute("role", "group");
+    wrap.setAttribute("aria-label", item.label);
+    var head = el("p", "suggested-head");
+    var gone = item.mode === "delete" || item.mode === "deleted";
+    var struck = (cls, text) => {
+      var s = el("s", cls);
+      s.append(el("span", "sr-only", "Was "), text);
+      return s;
+    };
+    // A part of the heading, after what it replaces.
+    var say = (tag, cls, part) => {
+      var now = el(gone ? "s" : tag, cls, part.text);
+      if (part.title) now.title = part.title;
+      if (part.was == null) { head.append(now); return; }
+      var pair = el("span", "suggested-new");
+      if (part.was) pair.append(struck("suggested-was", part.was));
+      if (part.was && part.text) pair.append(" ");
+      if (part.text) pair.append(now);
+      head.append(pair);
+    };
+    say("strong", "suggested-kind", item.kind);
+    for (var part of item.meta) say("span", "suggested-muted", part);
+    if (item.tag) head.append(el("span", "suggested-muted", item.tag));
+    wrap.append(head);
+    if (item.text.was) wrap.append(struck("suggested-was suggested-block", item.text.was));
+    if (item.text.text) wrap.append(el(gone ? "s" : "p", "suggested-text suggested-block", item.text.text));
+    if (item.linksWas) wrap.append(struck("suggested-was suggested-block", `Linked: ${item.linksWas}`));
+    if (item.links.length) {
+      var linked = el("p", "suggested-note", "Linked: ");
+      item.links.forEach((link, i) => {
+        if (i) linked.append(", ");
+        var chip = el("button", link.gone ? "ext-ref unavailable" : "ext-ref");
+        chip.type = "button";
+        // Drawn by the app, not by the extension.
+        if (link.svg) { var icon = el("span", "ext-icon"); icon.innerHTML = link.svg; chip.append(icon); }
+        chip.append(link.text);
+        chip.addEventListener("click", (e) => { e.stopPropagation(); port.post({ t: "ref", ref: link.ref }); });
+        linked.append(chip);
+      });
+      wrap.append(linked);
+    }
+    if (item.note) wrap.append(el("p", "suggested-note", item.note));
+    var actions = el("div", "suggested-actions");
+    if (item.accept) actions.append(button("btn small", item.accept, [item.id], "apply"), button("btn-quiet small", "Dismiss", [item.id], "reject"));
+    else actions.append(button("btn-quiet small", "Undo", [item.id], "undo"));
+    wrap.append(actions);
+    li.append(host);
+    added.push(li);
+    li.dataset.entryDate = item.date;
+    return { id: item.id, li, wrap, open: !!item.accept };
+  }
+
+  // Groups sort as planned ones first, then years from the newest, then the
+  // entries with no date.
+  var rank = (group) => (group === "upcoming" ? "~" : group === "undated" ? "" : group);
+
+  function groupFor(slot, item) {
+    var groups = [...slot.querySelectorAll("[data-group]")];
+    if (!groups.length) return null;
+    var found = groups.find((g) => g.dataset.group === item.group);
+    if (found) return found;
+    var like = groups[0];
+    var made = like.cloneNode(false);
+    made.removeAttribute("id");
+    made.dataset.group = item.group;
+    var heading = like.querySelector("h1, h2, h3, h4, h5, h6");
+    if (heading) { var title = heading.cloneNode(false); title.removeAttribute("id"); title.textContent = item.heading; made.append(title); }
+    var list = like.querySelector("ul, ol");
+    made.append(list ? list.cloneNode(false) : el("ul"));
+    var after = groups.find((g) => rank(g.dataset.group) < rank(item.group));
+    if (after) after.before(made);
+    else groups[groups.length - 1].after(made);
+    added.push(made);
+    return made;
+  }
+
+  function place(slot, item, row) {
+    var entry = item.entry && [...slot.querySelectorAll("li[data-entry]")].find((e) => e.dataset.entry === item.entry);
+    if (entry) {
+      entry.before(row.li);
+      if (!covered.some((c) => c.entry === entry)) {
+        covered.push({ entry, was: entry.style.display });
+        entry.style.setProperty("display", "none", "important");
+      }
+      return;
+    }
+    var list = groupFor(slot, item)?.querySelector("ul, ol");
+    if (!list) {
+      list = slot.querySelector(":scope > ul[data-suggested]");
+      if (!list) {
+        list = el("ul");
+        list.dataset.suggested = "";
+        if (own) { list.style.setProperty("all", "initial", "important"); list.style.setProperty("display", "block", "important"); }
+        slot.append(list);
+        added.push(list);
+      }
+      list.append(row.li);
+      return;
+    }
+    var later = item.group === "upcoming" ? (d) => d > item.date : (d) => d < item.date;
+    var next = [...list.children].find((e) => e.dataset.entryDate != null && later(e.dataset.entryDate));
+    if (next) next.before(row.li);
+    else list.append(row.li);
+  }
+
+  // The lines between entries, without one along the edge of a tinted row.
+  function divide() {
+    var beside = (li, way) => {
+      var at = li[way];
+      while (at && covered.some((c) => c.entry === at)) at = at[way];
+      return at;
+    };
+    for (var row of rows) {
+      var before = beside(row.li, "previousElementSibling");
+      if (before && !rows.some((r) => r.open && r.li === before)) row.wrap.dataset.follows = "";
+      var after = row.open && beside(row.li, "nextElementSibling");
+      if (after && !rows.some((r) => r.li === after)) {
+        lines.push({ entry: after, was: after.style.borderTopColor });
+        after.style.setProperty("border-top-color", "transparent", "important");
+      }
+    }
+  }
+
+  // A dot on the tab that shows the entries, with its count for a screen reader.
+  function drawTab(slot) {
+    var tab = [...root.querySelectorAll("[data-go]")].find((t) => t.dataset.go === slot.at);
+    if (!tab) return;
+    var { host, wrap } = box("span", "suggested-dot", "inline");
+    wrap.append(el("span", "sr-only", `, ${slot.label}`));
+    if (own) tab.style.setProperty("position", "relative", "important");
+    tab.append(host);
+    for (var item of slot.items) tabs.push({ id: item.id, el: tab });
+  }
+
+  function clear() {
+    for (var node of added) node.remove();
+    for (var c of covered) c.entry.style.display = c.was;
+    for (var l of lines) l.entry.style.borderTopColor = l.was;
+    added = [];
+    covered = [];
+    lines = [];
+    rows = [];
+    tabs = [];
+    firstButton = null;
+  }
+
+  function refocus() {
+    var first = (id) => rows.find((r) => r.id === id)?.wrap.querySelector(".suggested-actions button");
+    if (goal && !deciding) {
+      var done = goal;
+      goal = null;
+      held = null;
+      // After a press for all of them focus stays at the line above the list,
+      // and the page where it was: any row can be far below.
+      var target = (done.id && (first(done.id) || first(done.next) || first(done.before))) || firstButton || first((rows.find((r) => r.open) || rows[0])?.id);
+      if (!target) {
+        target = root.querySelector("[data-suggestions]");
+        if (target) target.tabIndex = -1;
+      }
+      target?.focus({ preventScroll: !done.id });
+      return;
+    }
+    var press = held;
+    held = null;
+    if (!press) return;
+    for (var host of added) {
+      var same = host.shadowRoot && [...host.shadowRoot.querySelectorAll("[data-press]")].find((b) => b.dataset.press === press);
+      if (same) { same.focus({ preventScroll: true }); return; }
+    }
+  }
+
+  // Before the rows are replaced: replacing one drops its focus.
+  function hold() { held = held || focused; }
+
+  var visible = (node) => {
+    if (!own) return node.isConnected;
+    if (typeof node.checkVisibility === "function" && !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    var r = node.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+
+  // Tells the app which suggestions the page shows, when that changed.
+  function report(path) {
+    if (!last || last.path !== path) return;
+    var now = {
+      t: "placed", n: last.n,
+      rows: rows.filter((r) => visible(r.li)).map((r) => r.id),
+      tabs: tabs.filter((t) => visible(t.el)).map((t) => t.id)
+    };
+    var text = JSON.stringify(now);
+    if (text === reported) return;
+    reported = text;
+    port.post(now);
+  }
+
+  // Draws the last message again: `fresh` when the view's HTML was replaced
+  // and took the rows with it.
+  function draw(path, fresh) {
+    if (!last) return;
+    if (last.path !== path) { clear(); drawnAs = ""; return; }
+    var as = JSON.stringify(last.slots);
+    if (fresh || as !== drawnAs) {
+      hold();
+      clear();
+      drawnAs = as;
+      var slots = [...root.querySelectorAll("[data-suggestions]")];
+      for (var s of last.slots) {
+        var slot = slots[s.slot];
+        if (!slot || !s.items.length) continue;
+        if (s.at) { drawTab(s); continue; }
+        for (var item of s.items) {
+          var row = drawRow(item);
+          rows.push(row);
+          place(slot, item, row);
+        }
+        if (s.ids.length > 1) {
+          var { host, wrap } = box("div", "suggested-bar", "block");
+          var actions = el("span", "suggested-actions");
+          var accept = button("btn small", "Accept all", s.ids, "apply");
+          actions.append(accept, button("btn-quiet small", "Dismiss all", s.ids, "reject"));
+          wrap.append(el("span", "", s.label), actions);
+          slot.prepend(host);
+          firstButton = accept;
+        }
+      }
+      // Rows in the order they are on the page, for focus after Dismiss.
+      rows.sort((a, b) => (a.li.compareDocumentPosition(b.li) & 4 ? -1 : 1));
+      divide();
+      refocus();
+    } else if (goal && !deciding) refocus();
+    report(path);
+  }
+
+  return {
+    draw,
+    hold,
+    measure: report,
+    message(m, path) {
+      if (m.t === "suggested-rows") { last = m; draw(path, false); }
+      else if (m.t === "decided") {
+        deciding = false;
+        for (var b of decisions()) b.removeAttribute("aria-disabled");
+        draw(path, false);
+      } else if (m.t === "show-row") {
+        var row = rows.find((r) => r.id === m.id);
+        if (row) { row.wrap.focus({ preventScroll: true }); show(row.li); }
+      }
+    },
+    // `next`: the app's sheets, without the extension's.
+    style(next) {
+      sheets = next;
+      for (var host of added) if (host.shadowRoot) { host.shadowRoot.adoptedStyleSheets = sheets; look(host.shadowRoot.firstChild); }
+    },
+    look() { for (var host of added) if (host.shadowRoot) look(host.shadowRoot.firstChild); }
+  };
+}

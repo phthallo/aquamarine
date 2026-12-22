@@ -174,6 +174,9 @@ export abstract class StoreSync extends StoreSession {
       if (this.stale(generation)) return;
       this.takePages(pages);
       this.notesIn();
+      // The lists above hold no extension records, and the feed won't bring
+      // the ones before the new cursor.
+      if (me.cursor > this._cursor) this.recordsChanged();
       this._cursor = me.cursor;
       this.dropLeftWorkspaces(me, this.accounts);
       this.accounts = me.accounts;
@@ -389,12 +392,16 @@ export abstract class StoreSync extends StoreSession {
     void this.ai.loadProposals();
   }
 
+  private recordsChanged() {
+    if (this.recordsHeld) this.recordsWaiting = true;
+    else this.extensionRecordsVersion++;
+  }
+
   apply(change: Change): boolean {
     const { type, record_id: id, record } = change;
     if (type === "Task" || type === "CalendarEvent") this.calendarVersion++;
     if (type === "ExtensionRecord") {
-      if (this.recordsHeld) this.recordsWaiting = true;
-      else this.extensionRecordsVersion++;
+      this.recordsChanged();
       return false;
     }
     if (type === "Attachment") {

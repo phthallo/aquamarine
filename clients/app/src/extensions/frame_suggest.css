@@ -1,0 +1,33 @@
+/* The AI's suggested changes in an extension's view (frame_suggest.js),
+   after the app's own sheet in each row's shadow root. */
+.suggested, .suggested-bar { font-family: var(--font); font-size: var(--text-base); line-height: 1.5; color: var(--ink); }
+.suggested p { margin: 0; }
+.suggested { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 10px 12px; margin: 4px 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 13%, transparent); overflow-wrap: anywhere; }
+.suggested > * { grid-column: 1; }
+.suggested > .suggested-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.suggested > .suggested-actions { grid-column: 2; grid-row: 1 / span 6; margin-left: 24px; }
+.suggested-kind { font-weight: 500; }
+.suggested-muted { color: var(--ink-2); font-size: var(--text-sm); }
+.suggested-was { color: var(--ink-2); font-size: var(--text-sm); }
+.suggested-new > .suggested-muted { color: var(--ink); }
+.suggested .suggested-block { display: block; margin-top: 4px; font-size: var(--text-base); white-space: pre-wrap; }
+.suggested .suggested-note { margin-top: 4px; color: var(--ink-2); }
+.suggested .ext-ref { text-align: start; }
+.suggested .ext-ref > .ext-icon { margin-right: 4px; }
+.suggested-actions { display: flex; gap: 6px; align-self: start; }
+.suggested-actions [aria-disabled="true"] { cursor: default; opacity: 0.6; }
+.suggested:focus:not(:focus-visible) { outline: none; }
+/* The row is as wide as the frame, which would cut off a ring outside it. */
+.suggested:focus-visible { outline-offset: -2px; }
+.suggested[data-mode="delete"] s { color: var(--ink-2); }
+.suggested[data-mode="deleted"] s { color: var(--ink-3); }
+.suggested:is([data-mode="done"], [data-mode="deleted"]) { padding-inline: 0; margin: 0; border-radius: 0; background: none; }
+.suggested:is([data-mode="done"], [data-mode="deleted"])[data-follows] { border-top: 1px solid var(--line); }
+.suggested:is([data-mode="done"], [data-mode="deleted"]) > .suggested-actions { grid-row: 1; }
+.suggested:is([data-mode="done"], [data-mode="deleted"]) > .suggested-text { grid-column: 1 / -1; color: var(--ink-2); }
+.suggested-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 0 12px; }
+.suggested-dot { position: absolute; top: 5px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.suggested[data-phone="on"]:not([data-mode="done"], [data-mode="deleted"]) > .suggested-actions { grid-column: 1 / -1; grid-row: auto; margin: 8px 0 0; }
+[data-phone="on"] .suggested-actions > button { flex: 1; min-height: 44px; }
+[data-eink="on"].suggested:not([data-mode="done"], [data-mode="deleted"]) { background: var(--bg); border: 1px solid var(--ink); }
+[data-eink="on"].suggested-dot { background: var(--ink); }
