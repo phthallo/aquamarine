@@ -42,6 +42,13 @@ const WEB: Record<string, Record<string, unknown>> = {
   },
   "https://example.com/post": {
     title: "A post\u200b about <b>cells</b>", author: "Ana Lima", site_name: "Example", published: "2026-05-01T00:00:00Z", canonical: "https://example.com/post", url: "https://example.com/post"
+  },
+  "https://example.com/reef": {
+    title: "Reef counts", author: "Mary Jane Hale", site_name: "Example", published: "2021-05-01", url: "https://example.com/reef",
+    items: [{ "@graph": [
+      { "@type": "Article", author: [{ "@id": "#mary" }, { "@type": "Person", givenName: "Kenji", familyName: "Ito" }, { "@type": "Organization", name: "Reef Survey Group" }] },
+      { "@type": "Person", "@id": "#mary", name: "Mary Jane Hale" }
+    ] }]
   }
 };
 
@@ -86,7 +93,8 @@ describe("references extension", () => {
       year: 1953, container: "Nature", volume: "171", issue: "4356", pages: "737-738", doi: "10.1038/171737a0", label: "Watson and Crick 1953", key: "watson1953molecular"
     }],
     ["an ISBN with dashes", "978-1-5266-2242-6", { type: "book", title: "Piranesi", authors: ["Clarke, Susanna"], year: 2021, publisher: "Bloomsbury", isbn: "9781526622426", label: "Clarke 2021", key: "clarke2021piranesi" }],
-    ["a web address, with the page's hidden characters and markup dropped", "https://example.com/post", { type: "web", title: "A post about cells", authors: ["Ana Lima"], year: 2026, container: "Example", url: "https://example.com/post", label: "Lima 2026", key: "lima2026post" }]
+    ["a web address, with the page's hidden characters and markup dropped", "https://example.com/post", { type: "web", title: "A post about cells", authors: ["Ana Lima"], year: 2026, container: "Example", url: "https://example.com/post", label: "Lima 2026", key: "lima2026post" }],
+    ["a web address whose data says which authors are people", "https://example.com/reef", { type: "web", authors: ["Hale, Mary Jane", "Ito, Kenji", "Reef Survey Group"], label: "Hale et al. 2021" }]
   ])("fills the form from %s", async (_label, input, expected) => {
     const s = await refs();
     const outcome = await s.lookUpAndSave(input);
@@ -141,6 +149,27 @@ describe("references extension", () => {
       "  year = {1953}",
       "}"
     ].join("\n"));
+  });
+
+  it.each([
+    ["an article", { type: "article", title: "Molecular structure of nucleic acids", authors: ["Watson, J.D.", "Crick, Francis Harry"], year: 1953, container: "Nature", volume: "171", issue: "4356", pages: "737--738", publisher: "Springer", doi: "10.1038/171737a0" },
+      "Watson, J. D., & Crick, F. H. (1953). Molecular structure of nucleic acids. Nature, 171(4356), 737–738. https://doi.org/10.1038/171737a0", ["Nature", "171"]],
+    ["a chapter", { type: "chapter", title: "Why sleep?", authors: ["Dupont, Jean-Paul"], container: "The night", pages: "3-9", publisher: "Example Press" },
+      "Dupont, J.-P. (n.d.). Why sleep? In The night (pp. 3–9). Example Press.", ["The night"]],
+    ["a page with no author", { type: "web", title: "Opening hours", year: 2026, container: "Example", url: "https://example.com/hours" },
+      "Opening hours. (2026). Example. https://example.com/hours", ["Opening hours."]],
+    ["a book by more than 20 authors", { type: "book", title: "Many hands", authors: Array.from({ length: 22 }, (_, i) => `Author${i + 1}, A.`), year: 2020 },
+      `${Array.from({ length: 19 }, (_, i) => `Author${i + 1}, A.`).join(", ")}, … Author22, A. (2020). Many hands.`, ["Many hands."]]
+  ])("cites %s in APA style, and Copy takes the same words", async (_label, data, text, italics) => {
+    const s = await refs();
+    const id = crypto.randomUUID();
+    s.server.state.records.push({ id, extension_id: "citations", collection: "refs", data: { label: "A work", key: "work", ...data }, tags: [] });
+    const div = document.createElement("div");
+    div.innerHTML = await s.host.renderView("citations", "citations", id);
+    const section = [...div.querySelectorAll("section")].find((e) => e.querySelector("h2")?.textContent === "APA citation")!;
+    expect(section.querySelector("p")!.textContent!.trim()).toBe(text);
+    expect([...section.querySelectorAll("em")].map((e) => e.textContent)).toEqual(italics);
+    expect([...section.querySelectorAll("button")].map((b) => [b.textContent, b.dataset.value])).toEqual([["Copy", text]]);
   });
 
   it("deletes a reference at once, and Undo brings it back with its id", async () => {
