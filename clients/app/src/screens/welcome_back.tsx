@@ -3,12 +3,13 @@
 // `/activity?away=1`, one line per writer; held notifications and changes
 // waiting for a device from `/presence/away`; then Needs you. Loaded with
 // Today's timeline tab; shows nothing until the member has been away.
-import { createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { ChevronDown, ChevronUp, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { fetchActivity, named, undoPlan, verbLine, writerHue, type Receipt } from "../activity";
+import { fetchActivity, named, undoPlan, verbLine, writerHue, type ActivityPage, type Receipt } from "../activity";
+import { takeEarly } from "../today_early";
 import { needsCount, setTodayTab } from "../needs";
 import { fmtDay } from "../format";
 import { dayOf } from "../zone";
@@ -74,31 +75,80 @@ export function byWriter(receipts: Receipt[]): Receipt[][] {
 
 type State = { since: string; collapsed: boolean; dismissed?: boolean };
 
-export function WelcomeBack(props: { store: Store; nav: Nav }) {
+const stateKey = (store: Store) => `welcome_back:${store.accountId}`;
+const savedState = (store: Store): State | null => { try { return JSON.parse(store.read(stateKey(store)) || "null"); } catch { return null; } };
+
+type Loaded = { away: AwaySummary; receipts: Receipt[]; more: boolean } | null;
+// The last answer, so that Today draws the card at once when it opens again.
+// An older one may be from before the member was away, so it isn't used.
+const KEPT_MS = 5 * 60_000;
+// One this new, such as the read made as the app starts, isn't asked again.
+const FRESH_MS = 10_000;
+const kept = new WeakMap<Store, { generation: number; at: number; data: Loaded }>();
+const reading = new WeakMap<Store, { generation: number; answer: Promise<Loaded> }>();
+
+const keep = (store: Store, generation: number, data: Loaded) => kept.set(store, { generation, at: Date.now(), data });
+
+function keptWithin(store: Store, ms: number) {
+  const last = kept.get(store);
+  return last && !store.stale(last.generation) && Date.now() - last.at < ms ? last : null;
+}
+
+// Both reads at once: the server answers no receipts for a member who was
+// never away. Callers at the same time share one read.
+export function readAway(store: Store): Promise<Loaded> {
+  const generation = store.generation;
+  const now = reading.get(store);
+  if (now?.generation === generation) return now.answer;
+  const answer = (async () => {
+    try {
+      const [away, page] = await Promise.all([
+        takeEarly<AwaySummary>(store, "/presence/away") ?? store.api.get<AwaySummary>("/presence/away"),
+        takeEarly<ActivityPage>(store, "/activity") ?? fetchActivity(store.api, { away: true, limit: RECEIPTS })
+      ]);
+      const last = savedState(store);
+      const data = !away.away_since || (last?.dismissed && last.since === away.away_since) ? null : { away, receipts: page.receipts, more: !!page.next };
+      if (!store.stale(generation)) keep(store, generation, data);
+      return data;
+    } finally {
+      if (reading.get(store)?.generation === generation) reading.delete(store);
+    }
+  })();
+  reading.set(store, { generation, answer });
+  return answer;
+}
+
+// With `onLate`, a card that isn't there when the timeline is first drawn
+// stays out until `opened`, so the timeline doesn't move. `onLate` is told its
+// "Since" words.
+export function WelcomeBack(props: { store: Store; nav: Nav; drawn?: boolean; opened?: boolean; onLate?: ((since: string | null) => void) | undefined }) {
   const store = useStore(props.store);
-  const key = `welcome_back:${props.store.accountId}`;
-  const saved = (): State | null => { try { return JSON.parse(props.store.read(key) || "null"); } catch { return null; } };
-  const [state, setState] = createSignal(saved());
-  const [data, { mutate }] = createResource(async () => {
-    const away = await props.store.api.get<AwaySummary>("/presence/away");
-    const last = saved();
-    if (!away.away_since || (last?.dismissed && last.since === away.away_since)) return null;
-    const page = await fetchActivity(props.store.api, { away: true, limit: RECEIPTS });
-    return { away, receipts: page.receipts, more: !!page.next };
-  });
-  // A read that fails leaves the card out: Activity still has it all.
-  const loaded = () => (data.error ? null : data());
+  const [state, setState] = createSignal(savedState(props.store));
+  const generation = props.store.generation;
+  const before = keptWithin(props.store, KEPT_MS);
+  const [data, { mutate }] = createResource<Loaded>(async (_, { value }) => {
+    const fresh = keptWithin(props.store, FRESH_MS);
+    if (fresh) return fresh.data;
+    // A read that fails leaves the card as it was, or out: Activity still has it all.
+    return readAway(props.store).catch(() => value ?? null);
+  }, before ? { initialValue: before.data } : {});
+  // `latest`: a later read must not suspend the card it replaces.
+  const loaded = () => data.latest;
+  const change = (next: Loaded) => {
+    mutate(next);
+    keep(props.store, generation, next);
+  };
   const since = () => loaded()?.away.away_since ?? null;
   const phone = !!window.matchMedia?.(PHONE).matches;
   const collapsed = () => { const s = state(); return s && s.since === since() ? s.collapsed : phone; };
   const toggle = () => {
     const next = { since: since()!, collapsed: !collapsed() };
     setState(next);
-    props.store.write(key, JSON.stringify(next));
+    props.store.write(stateKey(props.store), JSON.stringify(next));
   };
   const dismiss = () => {
-    props.store.write(key, JSON.stringify({ since: since()!, collapsed: true, dismissed: true }));
-    mutate(null);
+    props.store.write(stateKey(props.store), JSON.stringify({ since: since()!, collapsed: true, dismissed: true }));
+    change(null);
   };
   const groups = createMemo(() => byWriter(loaded()?.receipts ?? []));
   const needs = () => (store(), needsCount(props.store));
@@ -110,7 +160,7 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
   const empty = () => !brief() && !groups().length && !held().length && !waiting() && !slipped();
   const replace = (before: Receipt, after: Receipt) => {
     const d = loaded();
-    if (d) mutate({ ...d, receipts: d.receipts.map((r) => (r === before ? after : r)) });
+    if (d) change({ ...d, receipts: d.receipts.map((r) => (r === before ? after : r)) });
   };
   const sinceLabel = () => {
     const at = since()!;
@@ -126,12 +176,22 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
   };
   // More writers than lines, or more receipts than one read.
   const extra = () => groups().length > LINES || !!loaded()?.more;
+  const some = createMemo(() => !!since() && !empty());
+  const late = untrack(() => !!props.onLate && (!!props.drawn || !some()));
+  const shown = createMemo(() => some() && (!late || !!props.opened));
+  // Whether something needed the member when the card was drawn. What comes
+  // later shows only on the Needs you tab, so the card doesn't grow.
+  const asks = createMemo<boolean | undefined>((had) => (shown() ? had ?? untrack(needs) > 0 : undefined));
+  createEffect(() => props.onLate?.(some() && !shown() ? sinceLabel() : null));
+  onCleanup(() => props.onLate?.(null));
+  // The press that opens a late card opens all of it.
+  createEffect(on(shown, (now) => { if (now && late && collapsed()) toggle(); }));
 
   return (
-    <Show when={since() && !empty()}>
-      <section class="welcome-back" aria-label="While you were away">
+    <Show when={shown()}>
+      <section class="welcome-back" aria-labelledby="wb-since">
         <header class="wb-head">
-          <h2 class="wb-since">{sinceLabel()}<Show when={collapsed()}><span class="wb-tally">{tally()}</span></Show></h2>
+          <h2 id="wb-since" class="wb-since">{sinceLabel()}<Show when={collapsed()}><span class="wb-tally">{tally()}</span></Show></h2>
           <IconButton size="sm" label={collapsed() ? "Show what happened" : "Hide what happened"} aria-expanded={!collapsed()} onClick={toggle}>
             <Show when={collapsed()} fallback={<ChevronUp size={16} aria-hidden="true" />}><ChevronDown size={16} aria-hidden="true" /></Show>
           </IconButton>
@@ -153,7 +213,7 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
                 <Button variant="link" size="sm" class="h-auto p-0" disabled={store().offline} onClick={() => void resetMyDay(props.store)}>Replan</Button></li>
             </Show>
           </ul>
-          <Show when={needs()}>
+          <Show when={asks() && needs()}>
             <p class="wb-needs"><b>Needs you {needs()}</b><Button variant="link" size="sm" class="h-auto p-0" onClick={() => setTodayTab("needs")}>Open</Button></p>
           </Show>
         </Show>

@@ -18,6 +18,7 @@ import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchTrayStatus } from "./tray_status";
 import { reloadWith, watchMissingChunks } from "./chunks";
 import { preloadRoutes } from "./screens/routes";
+import { startCards } from "./screens/today_timeline";
 import { registerOfflineShell } from "./offline_shell";
 
 watchErrors();
@@ -100,7 +101,9 @@ function whenIdle(then: () => void) {
 // The start page's screen loads with the app, and the usual ones after the
 // first lists, so switching to them does not wait for the network.
 function preloadScreens(store: Store) {
-  preloadRoutes([location.hash.replace(/^#\/?/, "") || store.pref("start_page") || "today"]);
+  const start = location.hash.replace(/^#\/?/, "") || store.pref("start_page") || "today";
+  preloadRoutes([start]);
+  if (start === "today" && store.signedIn && store.hasWorkspace) startCards(store);
   afterFirstLists(store, () => whenIdle(() => preloadRoutes(["today", "tasks", "calendar", "settings"])));
 }
 

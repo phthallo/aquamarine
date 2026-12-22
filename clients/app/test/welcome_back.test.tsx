@@ -32,7 +32,7 @@ describe("Welcome back", () => {
   it("shows nothing before the member was first away", async () => {
     const { el, server } = await open({ activity: [receipt("c:1", { kind: "workflow", name: "Close-out" }, [item("p1", "Plan")])] });
     await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/presence/away")).toBe(true));
-    expect(server.state.requests.some((r: { path: string }) => r.path === "/activity")).toBe(false);
+    await new Promise((r) => setTimeout(r, 20));
     expect(el.textContent).toBe("");
   });
 

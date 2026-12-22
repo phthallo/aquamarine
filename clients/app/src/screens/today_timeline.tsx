@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, type JSX, 
 import { SETTLE_MS } from "../views/task_views";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { CalendarPlus, Flag } from "lucide-solid";
+import { CalendarPlus, ChevronDown, Flag } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -36,6 +36,7 @@ import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, to
 import { nearestDuration } from "../task_choices";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
+import { askEarly } from "../today_early";
 
 // Loaded when the Needs you tab first shows.
 const NeedsYou = lazy(() => import("./needs_you"));
@@ -43,6 +44,15 @@ const NeedsYou = lazy(() => import("./needs_you"));
 const WorkingNow = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingNow })));
 // Loaded with Today's timeline tab; shows nothing until the member was away.
 const WelcomeBack = lazy(() => import("./welcome_back"));
+// Called as the app starts on Today: asks for what the cards above the
+// timeline show and loads their code, so that they can be drawn with it.
+export function startCards(store: Store) {
+  askEarly(store, { "/presence/away": {}, "/activity": { away: "1", limit: "200" }, "/working": { limit: "50" } });
+  // A failure is left for the cards.
+  void WelcomeBack.preload().then(() => import("./welcome_back")).then((m) => m.readAway(store)).catch(() => {});
+  void WorkingNow.preload().then(() => import("../working")).then((m) => m.readWorking(store)).catch(() => {});
+}
+
 // Desktop app only; shows nothing while the activity log is off.
 const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
 
@@ -112,6 +122,15 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const later = laterToday(props.store, today);
   const needs = () => (store(), needsWords(props.store));
   onMount(() => void refreshNeeds(props.store));
+  const late = lateCards();
+  let panel: HTMLElement | undefined;
+  // The line goes with the press, so the focus moves to the card it opened.
+  const openLate = () => {
+    const card = panel?.querySelector<HTMLElement>(late.open());
+    if (!card) return;
+    card.tabIndex = -1;
+    card.focus();
+  };
   return (
     <>
       <header class="tl-head">
@@ -126,29 +145,30 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
       </header>
       <ZoneNotice store={props.store} />
       <Show when={isToday()}>
-        <div class="today-tabs" role="tablist" aria-label="Today" onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          e.preventDefault();
-          const next = todayTab() === "timeline" ? "needs" : "timeline";
-          setTodayTab(next);
-          document.getElementById(`today-tab-${next}`)?.focus();
-        }}>
-          <button type="button" role="tab" id="today-tab-timeline" aria-controls="today-panel" aria-selected={todayTab() === "timeline"} tabindex={todayTab() === "timeline" ? 0 : -1} onClick={() => setTodayTab("timeline")}>Timeline</button>
-          <button type="button" role="tab" id="today-tab-needs" aria-controls="today-panel" aria-selected={todayTab() === "needs"} tabindex={todayTab() === "needs" ? 0 : -1} onClick={() => setTodayTab("needs")}
-            aria-label={needs() ? `Needs you, ${needs()}` : undefined} ref={(el) => tip(el, needs, "top")}>
-            Needs you<Show when={needs()}><span class="presence-dot" aria-hidden="true" /></Show>
-          </button>
+        <div class="today-tabs-row">
+          <div class="today-tabs" role="tablist" aria-label="Today" onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            e.preventDefault();
+            const next = todayTab() === "timeline" ? "needs" : "timeline";
+            setTodayTab(next);
+            document.getElementById(`today-tab-${next}`)?.focus();
+          }}>
+            <button type="button" role="tab" id="today-tab-timeline" aria-controls="today-panel" aria-selected={todayTab() === "timeline"} tabindex={todayTab() === "timeline" ? 0 : -1} onClick={() => setTodayTab("timeline")}>Timeline</button>
+            <button type="button" role="tab" id="today-tab-needs" aria-controls="today-panel" aria-selected={todayTab() === "needs"} tabindex={todayTab() === "needs" ? 0 : -1} onClick={() => setTodayTab("needs")}
+              aria-label={needs() ? `Needs you, ${needs()}` : undefined} ref={(el) => tip(el, needs, "top")}>
+              Needs you<Show when={needs()}><span class="presence-dot" aria-hidden="true" /></Show>
+            </button>
+          </div>
+          <LateLine words={late.words()} open={openLate} />
         </div>
       </Show>
       <Show when={store().today} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
         <div class="today-timeline">
-          <section class="tl-main" id="today-panel" role={isToday() ? "tabpanel" : undefined} aria-labelledby={isToday() ? `today-tab-${todayTab()}` : undefined}>
+          <section class="tl-main" ref={panel} id="today-panel" role={isToday() ? "tabpanel" : undefined} aria-labelledby={isToday() ? `today-tab-${todayTab()}` : undefined}>
             <Switch>
               <Match when={isToday() && todayTab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
               <Match when={isToday()}>
-                {/* The app preview (`at`) has no server to ask. */}
-                <Show when={props.at == null}><Suspense><WelcomeBack store={props.store} nav={props.nav} /></Suspense></Show>
-                <Suspense><WorkingNow store={props.store} nav={props.nav} /></Suspense>
+                <Cards store={props.store} nav={props.nav} preview={props.at != null} late={late} />
                 <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} best={props.best} />
               </Match>
               <Match when={offset() < 0}><OtherDay store={props.store} nav={props.nav} date={date()} past /></Match>
@@ -162,6 +182,79 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           )}</Show>
         </div>
       </Show>
+    </>
+  );
+}
+
+// What the cards above the timeline got after it was drawn. They would push
+// it down, so one line beside the tabs names them, and a press opens them.
+function lateCards() {
+  const [since, setSince] = createSignal<string | null>(null);
+  const [work, setWork] = createSignal(0);
+  const [opened, setOpened] = createSignal({ since: false, work: false });
+  return {
+    opened, setSince, setWork,
+    words: () => (since() ? `${since()}${work() ? ", AI working" : ""}` : work() ? "Working now" : null),
+    // Returns the selector of the first card it opened.
+    open: () => {
+      const card = since() ? ".welcome-back" : ".working-now";
+      setOpened((o) => ({ since: o.since || !!since(), work: o.work || work() > 0 }));
+      return card;
+    },
+    reset: () => setOpened({ since: false, work: false })
+  };
+}
+
+// Both answers come close together, so the words are announced once they
+// have settled, then taken out again, as the button says them too.
+const SETTLED_MS = 500;
+const ANNOUNCED_MS = 2000;
+
+function LateLine(props: { words: string | null; open: () => void }) {
+  const words = createMemo(() => props.words);
+  const [said, setSaid] = createSignal("");
+  createEffect(() => {
+    const now = words();
+    setSaid("");
+    if (!now) return;
+    const timers = [setTimeout(() => setSaid(now), SETTLED_MS), setTimeout(() => setSaid(""), ANNOUNCED_MS)];
+    onCleanup(() => timers.forEach(clearTimeout));
+  });
+  let text!: HTMLSpanElement;
+  let pressed = false;
+  const attach = (el: HTMLButtonElement) => {
+    // Only where the words don't fit.
+    tip(el, () => (text.scrollWidth > text.clientWidth || !text.offsetWidth ? words() ?? "" : ""));
+    // Still in the document here, so it can be asked for the focus.
+    onCleanup(() => { if (!pressed && document.activeElement === el) document.getElementById("today-tab-timeline")?.focus(); });
+  };
+  const press = () => {
+    pressed = true;
+    props.open();
+    pressed = false;
+  };
+  return (
+    <div class="tl-late">
+      <div class="sr-only" role="status">{said()}</div>
+      <Show when={words()}>{(now) => (
+        <Button variant="link" size="sm" tone="quiet" aria-label={now()} ref={attach} onClick={press}>
+          <span ref={text}>{now()}</span><ChevronDown size={16} aria-hidden="true" />
+        </Button>
+      )}</Show>
+    </div>
+  );
+}
+
+// The welcome-back card and the work in progress, above the timeline.
+function Cards(props: { store: Store; nav: Nav; preview: boolean; late: ReturnType<typeof lateCards> }) {
+  const [drawn, setDrawn] = createSignal(false);
+  props.late.reset();
+  onMount(() => setDrawn(true));
+  return (
+    <>
+      {/* The app preview has no server to ask. */}
+      <Show when={!props.preview}><Suspense><WelcomeBack store={props.store} nav={props.nav} drawn={drawn()} opened={props.late.opened().since} onLate={props.late.setSince} /></Suspense></Show>
+      <Suspense><WorkingNow store={props.store} nav={props.nav} drawn={drawn()} opened={props.late.opened().work} onLate={props.late.setWork} /></Suspense>
     </>
   );
 }
