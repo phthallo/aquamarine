@@ -77,9 +77,10 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    // A restored activity carries the intent it was first opened with,
-    // whose text was already taken.
-    if (savedInstanceState == null) take(intent)
+    // An activity that is restored, or opened from Recents, carries the
+    // intent it was first opened with, whose text was already taken.
+    val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState == null && !fromRecents) take(intent)
     // Edge to edge, Android no longer resizes the window for the keyboard
     // (adjustResize), and WebView 109 does not shrink the page for it
     // either: the keyboard covered the page and the page never knew.
