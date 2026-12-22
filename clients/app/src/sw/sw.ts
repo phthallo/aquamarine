@@ -23,7 +23,7 @@ interface Worker {
   skipWaiting(): Promise<void>;
   addEventListener(type: "push", fn: (e: PushEvent) => void): void;
   addEventListener(type: "notificationclick", fn: (e: NotificationEvent) => void): void;
-  addEventListener(type: "install" | "activate", fn: (e: ExtendableEvent) => void): void;
+  addEventListener(type: "install" | "activate" | "pushsubscriptionchange", fn: (e: ExtendableEvent) => void): void;
   addEventListener(type: "fetch", fn: (e: FetchEvent) => void): void;
   addEventListener(type: "message", fn: (e: MessageEvent) => void): void;
 }
@@ -49,6 +49,13 @@ sw.addEventListener("message", (e) => {
 sw.addEventListener("push", (e) => {
   const { title, options } = shownFor(e.data);
   e.waitUntil(sw.registration.showNotification(title, options));
+});
+
+// Only a page has the session to give the server a new subscription (push.ts
+// `watchDropped`). With none open, the app does so when it next starts.
+sw.addEventListener("pushsubscriptionchange", (e) => {
+  e.waitUntil(sw.clients.matchAll({ type: "window", includeUncontrolled: true })
+    .then((windows) => { for (const w of windows) w.postMessage({ type: "push-changed" }); }));
 });
 
 sw.addEventListener("notificationclick", (e) => {
