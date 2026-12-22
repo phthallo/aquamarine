@@ -80,6 +80,8 @@ const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" 
 // Counts the notes shown, so a note's own hide function leaves a later one up.
 let noteCount = 0;
 let noteStays = false;
+// The line `holdNote` shows, which stays under whatever note is shown.
+let held: HTMLElement | null = null;
 // The element this module shows notes in. The timers and the document's
 // listeners act on it alone: tests that share one document load the module
 // more than once, and each copy keeps its own state.
@@ -116,8 +118,9 @@ function announce(text: string) {
 // - done: what was done, in the past tense; 2.5 s, 8 s with a button.
 // - failed: what went wrong and the one next step; 6 s.
 // - warning: something to know that is not a failure, such as offline; 6 s.
-// One shows at a time; a new one replaces the old. Offline and sync state
-// live in the status bar, and what needs a decision in Needs you, not here.
+// One shows at a time; a new one replaces the old, except the line of
+// `holdNote`. Offline and sync state live in the status bar, and what needs
+// a decision in Needs you, not here.
 export type NoticeKind = "done" | "failed" | "warning";
 type Action = { label: string; run: () => void };
 export interface Notice {
@@ -151,13 +154,7 @@ export function notice(n: Notice): () => void {
   return show(n.text, kind === "done" ? "" : kind === "failed" ? "error" : "warning", action, { stay: n.stay, onDone: n.onDone, primary: n.primary });
 }
 
-// `action` adds a button, such as Undo, and a close button; the line then
-// stays up longer. Closing only hides the line: it does not run the action
-// or end an Undo window. `stay` keeps the line until one of its buttons is
-// pressed or another note takes its place, and `onDone` runs when a button
-// is pressed. Returns a function that hides this note if it is still shown.
-function show(text: string, kind = "", action?: Action, opts: { stay?: boolean | undefined; onDone?: (() => void) | undefined; primary?: boolean | undefined } = {}) {
-  announce(text);
+function noteElement() {
   let el = noteBox?.isConnected ? noteBox : null;
   if (!el) {
     // index.html carries the element: putting it first in a full page's body
@@ -198,18 +195,82 @@ function show(text: string, kind = "", action?: Action, opts: { stay?: boolean |
       window.addEventListener("blur", () => pauseNote(false));
     }
   }
-  const shown = el;
+  return el;
+}
+
+function actionButton(label: string) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  return button;
+}
+
+// A line with one button that nothing but that button and the function
+// returned takes away: it has no close button, and a note shown meanwhile
+// goes above it. One at a time.
+export function holdNote(text: string, action: Action): () => void {
+  const shown = noteElement();
+  const line = document.createElement("div");
+  line.className = "note-held";
+  const button = actionButton(action.label);
+  const release = () => {
+    if (held !== line) return;
+    held = null;
+    line.remove();
+    // The button gone, its focusout or pointerleave may never come.
+    if (shown.hasChildNodes()) pauseNote(false);
+    else hideNote(shown);
+    queuePlace();
+  };
+  button.addEventListener("click", () => { release(); action.run(); }, { once: true });
+  line.append(text, button);
+  announce(text);
+  if (shown.hidden) clearLine(shown);
+  else if (!held && !shown.querySelector(".note-line")) {
+    const above = document.createElement("div");
+    above.className = "note-line";
+    above.append(...shown.childNodes);
+    shown.append(above);
+  }
+  held?.remove();
+  held = line;
+  shown.append(line);
+  shown.hidden = false;
+  queuePlace();
+  return release;
+}
+
+// Takes the note's own content out. The held line is not moved, so a press
+// on its button goes on.
+function clearLine(shown: HTMLElement) {
+  for (const node of [...shown.childNodes]) if (node !== held) node.remove();
+  shown.className = "note";
+}
+
+// `action` adds a button, such as Undo, and a close button; the line then
+// stays up longer. Closing only hides the line: it does not run the action
+// or end an Undo window. `stay` keeps the line until one of its buttons is
+// pressed or another note takes its place, and `onDone` runs when a button
+// is pressed. Returns a function that hides this note if it is still shown.
+function show(text: string, kind = "", action?: Action, opts: { stay?: boolean | undefined; onDone?: (() => void) | undefined; primary?: boolean | undefined } = {}) {
+  announce(text);
+  const shown = noteElement();
   // New content gets no focusout or pointerleave for the old.
   pauseNote(false);
   pausedFor = 0;
   noteWindow = action ? fresh : null;
   fresh = null;
   noteChange = null;
-  shown.textContent = text;
+  clearLine(shown);
+  let line = shown;
+  if (held) {
+    line = document.createElement("div");
+    line.className = "note-line";
+    shown.prepend(line);
+  }
+  line.append(text);
   if (action) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = action.label;
+    const button = actionButton(action.label);
     if (opts.primary) button.className = "primary";
     button.addEventListener("click", () => { hideNote(shown); action.run(); opts.onDone?.(); }, { once: true });
     const close = document.createElement("button");
@@ -218,7 +279,7 @@ function show(text: string, kind = "", action?: Action, opts: { stay?: boolean |
     close.setAttribute("aria-label", "Dismiss");
     close.innerHTML = CLOSE_ICON;
     close.addEventListener("click", () => { hideNote(shown); opts.onDone?.(); }, { once: true });
-    shown.append(button, close);
+    line.append(button, close);
   }
   shown.className = `note ${kind}`;
   shown.hidden = false;
@@ -247,7 +308,8 @@ function startNoteTimer(over = true) {
 
 // A hidden note gets no pointerleave, so hiding it ends a pause.
 function hideNote(el: HTMLElement) {
-  el.hidden = true;
+  if (held?.parentNode === el) clearLine(el);
+  else el.hidden = true;
   pauseNote(false);
 }
 
@@ -520,7 +582,17 @@ export function holdDelete(text: string, step: { hide: () => void; show: () => v
   return commit;
 }
 
+// Messages that go out after a wait: until then Ctrl+Z cancels the newest one
+// before it undoes any change. The function answered ends that.
+const waits: (() => void)[] = [];
+export function undoFirst(cancel: () => void) {
+  waits.push(cancel);
+  return () => { waits.splice(waits.indexOf(cancel), 1); };
+}
+
 export async function undoLast() {
+  const wait = waits.at(-1);
+  if (wait) { wait(); return true; }
   const change = undos.at(-1);
   if (!change) { notice({ text: "Nothing to undo" }); return false; }
   return undoChange(change);

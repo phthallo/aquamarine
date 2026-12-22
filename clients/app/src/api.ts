@@ -6,7 +6,7 @@ import type { PageVersion, PageVersionText } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner, WebWatch } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -83,6 +83,8 @@ function localHost(host: string) {
 // id go to diagnostics (recordRequestFailure). A server's own message is
 // shown as it is, since it names what to fix, except a 500's.
 export const UNREACHABLE = "Can't reach the server. Check your connection and try again.";
+// The server reads the conversation from its service, then sends to it.
+const REPLY_TIMEOUT = 120000;
 export const SERVER_FAULT = "The server had a problem. Try again in a minute.";
 
 // For a failed answer without a message of its own, such as a proxy's page.
@@ -244,7 +246,7 @@ export class Api {
     return response;
   }
 
-  async send<T = any>(method: string, path: string, options: { query?: Query | undefined; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
+  async send<T = any>(method: string, path: string, options: { query?: Query | undefined; body?: unknown; timeout?: number; keepalive?: boolean } = {}): Promise<T> {
     const response = await this.request(method, path, options);
     if (response.status === 204) return null as T;
     const text = await response.text();
@@ -847,6 +849,13 @@ export class Api {
     });
   }
   editAiAction(id: string, args: Record<string, unknown>) { return this.patch<AiAction>(`/ai/actions/${id}`, { arguments: args }); }
+  // The conversation a held message answers, read from its service now.
+  aiReplyThread(id: string) { return this.send<ReplyThread>("GET", `/ai/actions/${id}/thread`, { timeout: REPLY_TIMEOUT }); }
+  // Sends a held message as its card showed it: `seen` is the thread's.
+  // `again`: the `started_at` of a send without an answer, to repeat it.
+  sendAiReply(id: string, body: { text: string; seen: string; again?: string | undefined }) {
+    return this.send<AiAction>("POST", `/ai/actions/${id}/send`, { body, timeout: REPLY_TIMEOUT });
+  }
   aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
   // Changes applied in the last day that can still be undone.
   aiUndoable() { return this.get<AiAction[]>("/ai/actions?status=undoable"); }

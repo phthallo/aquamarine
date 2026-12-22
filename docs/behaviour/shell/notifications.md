@@ -156,7 +156,7 @@ The desktop app has no subscription. When the push service answers that an addre
 ## Status notes
 
 - A note shows at the bottom of the window for 2.5 seconds, above anything that stays along the bottom under it (a bar is cleared whole; a tall column or dialog, only its buttons and fields). On a phone it is a strip along the top edge that moves the screen, the first-run steps and any full-screen sheet down by its height while it shows, so it never covers a field, the bottom bar, the keyboard or the toolbar docked above it; a centred dialog gets shorter by the same height. Errors and warnings stay for 6 seconds. A note with a button, such as Undo, stays 8 seconds.
-- One note at a time; a new note replaces the old one.
+- One note at a time; a new note replaces the old one. The exception is a message on its way to another person: "Sending to <name>" with "Undo" stays for its whole 5 seconds, has no close button, and other notes show above it ([needs you](../today/needs-you.md)).
 - A dialog that stays open after an undoable action leaves its note's button clickable: a click on the note doesn't count as a click outside the dialog, so Undo works without closing it. The file viewer does this (`onInteractOutside` and `body:has(.file-view) #note` in `clients/app/src/screens/file_view.tsx` and `styles/files.css`); any other dialog that stays open after an action with Undo should do the same.
 - An action that fails without a message shows "That didn't work. Try again."
 - A write the server refuses shows its message as an error note.

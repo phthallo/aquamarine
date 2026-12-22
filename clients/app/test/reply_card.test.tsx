@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, onTestFinished, beforeEach, afterEach } from "vitest";
+import { render } from "solid-js/web";
+import { fireEvent } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import NeedsYou from "../src/screens/needs_you";
+import type { Nav } from "../src/screens/shell";
+import type { AiAction, ReplyThread } from "../src/types";
+
+const DRAFT = "Friday works. I’ll book the room.";
+const LINK = "https://studio.slack.com/archives/C1/p1766350000000100";
+const said = (id: string, text: string) => ({ id, name: "Priya", mine: false, at: "2026-12-21T22:00:00Z", text });
+const thread = (seen: string, ...messages: ReplyThread["messages"]): ReplyThread => ({ to: "C1", channel: "studio", person: "Priya", messages, total: messages.length, link: LINK, seen });
+
+let seq = 0;
+
+// Needs you with one drafted reply, and a server whose answer to a send
+// each test sets.
+async function open(answer: (n: number) => Response | Promise<Response>) {
+  const id = `m${++seq}`;
+  const args = { channel_id: "C1", thread_ts: "1766350000.000100", message: DRAFT };
+  let action: AiAction = {
+    id, run_id: "r1", tool: "u1__slack_send_message", summary: "Send a message in Slack", arguments: args, status: "proposed", remote: true, server: "Slack",
+    reply: { service: "Slack", field: "message", text: DRAFT, limit: 5000, direct: false, state: "waiting", started_at: null }
+  } as unknown as AiAction;
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const server = fakeServer({ needs: [] });
+  server.me.user.ai_enabled = true;
+  const ai = fakeAi(server, [action], { saved: true });
+  const sends: { text: string; seen: string; again?: string }[] = [];
+  const edits: Record<string, unknown>[] = [];
+  const service: { thread: ReplyThread; refusal?: { error: string; code: string } | undefined } = { thread: thread("s1", said("1", "Does Friday work?")) };
+  const update = (next: Partial<AiAction>) => (action = { ...action, ...next });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: (async (url: string, init: RequestInit = {}) => {
+    const path = new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
+    if (path === `/ai/actions/${id}/thread`) return service.refusal ? json(service.refusal, 409) : json(service.thread);
+    if (path === `/ai/actions/${id}/send`) {
+      sends.push(JSON.parse(String(init.body)));
+      return answer(sends.length);
+    }
+    if (path === `/ai/actions/${id}` && init.method === "PATCH") {
+      const next = JSON.parse(String(init.body)).arguments;
+      edits.push(next);
+      return json(update({ arguments: next, reply: { ...action.reply!, text: next.message } }));
+    }
+    if (path === "/ai/runs/r1") return json({ id: "r1", conversation_id: "r1", prompt: "", reply: "", status: "done", error: null, question: null, actions: [action] });
+    return ai.fetch(url, init);
+  }) as typeof fetch });
+  await store.refresh();
+  await store.ai.loadProposals();
+  const el = document.body.appendChild(document.createElement("div"));
+  let dispose = () => {};
+  const show = () => { dispose = render(() => <NeedsYou store={store} nav={{ go: vi.fn() } as unknown as Nav} />, el); };
+  const leave = () => { dispose(); dispose = () => {}; };
+  show();
+  onTestFinished(() => { leave(); window.dispatchEvent(new Event("pagehide")); el.remove(); store.stop(); });
+  await vi.waitFor(() => expect(button(el, "Send").disabled).toBe(false));
+  return { store, el, sends, edits, service, show, leave, json, update, sent: () => json(update({ status: "applied", result: { link: LINK } })) };
+}
+
+const button = (node: Element, label: string) => [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+const labels = (node: Element) => [...node.querySelectorAll("button, a")].map((b) => b.textContent);
+const note = () => document.querySelector<HTMLElement>("#note:not([hidden])");
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+describe("A reply in Needs you", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], now: new Date("2026-12-22T00:00:00Z") });
+    localStorage.clear();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("sends the text shown after the wait, and leaves a line that links to it", async () => {
+    const page = await open(() => page.sent());
+    expect(page.el.querySelector(".reply-draft")!.textContent).toBe(DRAFT);
+    button(page.el, "Send").click();
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Undo", "Open in Slack"]);
+    await wait(4900);
+    expect(page.sends).toEqual([]);
+    await wait(200);
+    expect(page.sends).toEqual([{ text: DRAFT, seen: "s1" }]);
+    const line = page.el.querySelector(".needs-done")!;
+    expect(line.textContent).toBe("Sent to Priya in #studioEdit or delete in Slack");
+    expect(line.querySelector("a")!.getAttribute("href")).toBe(LINK);
+    expect(page.el.querySelector(".reply-card")).toBeNull();
+  });
+
+  it("sends nothing after Undo, a closed page or a lost connection during the wait", async () => {
+    const page = await open(() => page.sent());
+    for (const stop of [
+      () => button(page.el, "Undo").click(),
+      () => window.dispatchEvent(new Event("pagehide")),
+      () => window.dispatchEvent(new Event("offline"))
+    ]) {
+      button(page.el, "Send").click();
+      await wait(3000);
+      stop();
+      await wait(20000);
+      expect(page.sends).toEqual([]);
+      expect(page.el.querySelector(".reply-draft")!.textContent).toBe(DRAFT);
+    }
+    expect(page.el.querySelector(".reply-status")!.textContent).toBe("Not sent. The connection dropped.");
+    expect(button(page.el, "Try again").disabled).toBe(true);
+    window.dispatchEvent(new Event("online"));
+    expect(button(page.el, "Try again").disabled).toBe(false);
+  });
+
+  it("keeps the wait and its Undo in a notice once the tab is left", async () => {
+    const page = await open(() => page.sent());
+    button(page.el, "Send").click();
+    await wait(1000);
+    page.leave();
+    await wait(0);
+    expect(note()!.textContent).toBe("Sending to Priya in #studio" + "Undo");
+    button(note()!, "Undo").click();
+    expect(note()!.textContent).toBe("Not sent to Priya in #studio" + "Open");
+    await wait(20000);
+    expect(page.sends).toEqual([]);
+
+    page.show();
+    await vi.waitFor(() => expect(button(page.el, "Send").disabled).toBe(false));
+    button(page.el, "Send").click();
+    page.leave();
+    await wait(5100);
+    expect(page.sends).toHaveLength(1);
+    expect(note()!.textContent).toBe("Sent to Priya in #studio");
+  });
+
+  it("keeps the notice's Undo through Escape and other notices, for the whole wait", async () => {
+    const { notice, clearNote } = await import("../src/notify");
+    const page = await open(() => page.sent());
+    button(page.el, "Send").click();
+    page.leave();
+    await wait(0);
+    const undo = button(note()!, "Undo");
+    expect(labels(note()!)).toEqual(["Undo"]);
+    fireEvent.keyDown(undo, { key: "Escape" });
+    notice({ kind: "failed", text: "Not saved" });
+    notice({ text: "Task done", action: { label: "View", run: () => {} } });
+    expect(note()!.textContent).toBe("Task doneView" + "Sending to Priya in #studioUndo");
+    note()!.querySelector<HTMLElement>('[aria-label="Dismiss"]')!.click();
+    clearNote();
+    notice({ text: "Saved" });
+    await wait(4900);
+    // The same button, so a press on it is never cut off.
+    expect(button(note()!, "Undo")).toBe(undo);
+    expect(note()!.textContent).toBe("Sending to Priya in #studioUndo");
+    undo.click();
+    await wait(20000);
+    expect(note()).toBeNull();
+    expect(page.sends).toEqual([]);
+  });
+
+  it("leaves another notice up when its card is back", async () => {
+    const { notice } = await import("../src/notify");
+    const page = await open(() => page.sent());
+    notice({ text: "Moved Plan", action: { label: "View", run: () => {} } });
+    button(page.el, "Send").click();
+    page.leave();
+    await wait(0);
+    expect(note()!.textContent).toBe("Moved PlanView" + "Sending to Priya in #studioUndo");
+    page.show();
+    await vi.waitFor(() => expect(note()!.textContent).toBe("Moved PlanView"));
+    button(page.el, "Undo").click();
+    await wait(8000);
+    expect(note()).toBeNull();
+    expect(page.sends).toEqual([]);
+  });
+
+  it("cancels a waiting message on Ctrl+Z before it undoes a change", async () => {
+    const { undoLast, undoNote } = await import("../src/notify");
+    const page = await open(() => page.sent());
+    const undone = vi.fn();
+    undoNote("Task done", undone);
+    button(page.el, "Send").click();
+    await undoLast();
+    await wait(20000);
+    expect(page.sends).toEqual([]);
+    expect(undone).not.toHaveBeenCalled();
+
+    button(page.el, "Send").click();
+    await wait(5100);
+    expect(page.sends).toHaveLength(1);
+    await undoLast();
+    expect(undone).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the focus in the card when the wait ends and when the answer comes", async () => {
+    let answer!: (r: Response) => void;
+    const page = await open(() => new Promise<Response>((done) => (answer = done)));
+    button(page.el, "Send").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(page.el, "Undo")));
+    await wait(5100);
+    expect(document.activeElement).toBe(page.el.querySelector(".reply-card"));
+    answer(page.json({ error: "Slack is busy.", action: page.update({}) }, 422));
+    await wait(0);
+    await vi.waitFor(() => expect(button(page.el, "Try again")).toBeTruthy());
+    expect(document.activeElement).toBe(button(page.el, "Try again"));
+  });
+
+  it("shows the message it answers under the member's own, and can't send without a name", async () => {
+    const page = await open(() => page.sent());
+    const mine = { ...said("3", "Let me check."), name: "Ash", mine: true };
+    page.service.thread = thread("s2", said("1", "Hi"), said("2", "Does Friday work?"), mine);
+    page.leave();
+    page.show();
+    await vi.waitFor(() => expect([...page.el.querySelectorAll(".reply-said")].map((m) => [m.querySelector("b")!.textContent, m.querySelector(".reply-text")!.textContent]))
+      .toEqual([["Priya", "Does Friday work?"], ["You", "Let me check."]]));
+
+    page.service.thread = { ...page.service.thread, person: null, channel: null };
+    page.leave();
+    page.show();
+    await vi.waitFor(() => expect(page.el.querySelector(".reply-status")!.textContent).toBe("Slack didn’t say who this goes to."));
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Open in Slack", "Edit", "Dismiss"]);
+  });
+
+  it("offers to read the conversation again when that failed, without sending, also after an unconfirmed send", async () => {
+    const refusal = { error: "Slack couldn’t be reached.", code: "unreachable" };
+    const page = await open(() => {
+      page.service.refusal = refusal;
+      page.update({ reply: { service: "Slack", field: "message", text: DRAFT, limit: 5000, direct: false, state: "unconfirmed", started_at: "2026-12-22T00:00:05Z" } });
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    const foot = () => labels(page.el.querySelector(".reply-foot")!);
+    const status = () => page.el.querySelector(".reply-status")!.textContent;
+    page.service.refusal = refusal;
+    page.leave();
+    page.show();
+    await vi.waitFor(() => expect(status()).toBe("Slack couldn’t be reached."));
+    expect(foot()).toEqual(["Try again", "Edit", "Dismiss", "Open in Slack"]);
+    page.service.refusal = undefined;
+    button(page.el, "Try again").click();
+    await vi.waitFor(() => expect(button(page.el, "Send")?.disabled).toBe(false));
+    await wait(20000);
+    expect(page.sends).toEqual([]);
+
+    button(page.el, "Send").click();
+    await wait(5100);
+    await vi.waitFor(() => expect(foot()).toEqual(["Open in Slack", "Reload", "Dismiss"]));
+    expect(status()).toMatch(/it may have been sent\..* Slack couldn’t be reached\.$/);
+    page.service.refusal = undefined;
+    button(page.el, "Reload").click();
+    await vi.waitFor(() => expect(button(page.el, "Send again")?.disabled).toBe(false));
+    await wait(20000);
+    expect(page.sends).toHaveLength(1);
+  });
+
+  it("offers Reconnect once the service is disconnected, and says Not sent only after a send", async () => {
+    const refusal = { error: "Slack was disconnected.", code: "gone" };
+    const page = await open(() => page.json(refusal, 409));
+    button(page.el, "Send").click();
+    await wait(5100);
+    const status = () => page.el.querySelector(".reply-status")!.textContent;
+    await vi.waitFor(() => expect(status()).toBe("Not sent. Slack was disconnected."));
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Reconnect", "Edit", "Dismiss", "Open in Slack"]);
+
+    page.service.refusal = refusal;
+    page.leave();
+    page.show();
+    await vi.waitFor(() => expect(status()).toBe("Slack was disconnected."));
+    expect(button(page.el, "Reconnect")).toBeTruthy();
+  });
+
+  it("shows a newer message and sends only on a second press", async () => {
+    const newer = thread("s2", said("1", "Does Friday work?"), said("2", "Actually, Monday."));
+    const page = await open((n) => (n === 1 ? page.json({ error: "There is a newer message.", code: "newer", thread: newer, action: page.update({}) }, 409) : page.sent()));
+    button(page.el, "Send").click();
+    await wait(5100);
+    expect([...page.el.querySelectorAll(".reply-text")].map((p) => p.textContent)).toEqual(["Actually, Monday."]);
+    expect(page.el.querySelector(".reply-status")!.textContent).toBe("Not sent. There’s a newer message.");
+    await wait(60000);
+    expect(page.sends).toHaveLength(1);
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Edit", "Send anyway", "Dismiss", "Open in Slack"]);
+    button(page.el, "Edit").click();
+    const field = page.el.querySelector<HTMLTextAreaElement>(".reply-field")!;
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Send anyway", "Done"]);
+    fireEvent.input(field, { target: { value: "Monday works." } });
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Send", "Done", "Restore draft"]);
+    fireEvent.input(field, { target: { value: DRAFT } });
+    button(page.el, "Send anyway").click();
+    await wait(5100);
+    expect(page.sends[1]).toEqual({ text: DRAFT, seen: "s2" });
+  });
+
+  it("never repeats a send without an answer by itself", async () => {
+    const started_at = "2026-12-22T00:00:05Z";
+    const page = await open((n) => {
+      if (n > 1) return page.sent();
+      page.update({ reply: { service: "Slack", field: "message", text: DRAFT, limit: 5000, direct: false, state: "unconfirmed", started_at } });
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    button(page.el, "Send").click();
+    await wait(5100);
+    expect(page.el.querySelector(".reply-status")!.textContent).toContain("Slack didn’t confirm this message, so it may have been sent.");
+    await wait(600000);
+    expect(page.sends).toHaveLength(1);
+    button(page.el, "Send again").click();
+    await wait(5100);
+    expect(page.sends[1]).toEqual({ text: DRAFT, seen: "s1", again: started_at });
+  });
+
+  it("keeps what is being typed through a sync, and changes only the text", async () => {
+    const page = await open(() => page.sent());
+    button(page.el, "Edit").click();
+    const field = page.el.querySelector<HTMLTextAreaElement>(".reply-field")!;
+    fireEvent.input(field, { target: { value: "Monday works." } });
+    page.store.changed();
+    expect(page.el.querySelector(".reply-field")).toBe(field);
+    button(page.el, "Send").click();
+    await wait(5100);
+    expect(page.edits).toEqual([{ channel_id: "C1", thread_ts: "1766350000.000100", message: "Monday works." }]);
+    expect(page.sends).toEqual([{ text: "Monday works.", seen: "s1" }]);
+  });
+});

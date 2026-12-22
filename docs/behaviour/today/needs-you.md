@@ -2,7 +2,7 @@
 
 ## Summary
 
-"Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, entries waiting to be filed, and workflows that failures paused or that the member's AI limits stopped ([workflows](../workflows.md)). Today has two tabs, "Timeline" and "Needs you", shown on today only. "Needs you" carries the count of what waits.
+"Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: messages to other people that the AI drafted, changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, entries waiting to be filed, and workflows that failures paused or that the member's AI limits stopped ([workflows](../workflows.md)). Today has two tabs, "Timeline" and "Needs you", shown on today only. "Needs you" carries the count of what waits.
 
 The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for questions that a workflow or agent run asked, which come from the server's `GET /needs`.
 
@@ -57,6 +57,33 @@ The page has three parts, top to bottom.
 - **"Undo all"** shows beside the actions when two or more changes are applied.
 - **People pages' talks** show as one row each (summary, "Add", ✕) instead of a card.
 
+**A reply card** holds one message to another person, drafted by the AI or a workflow for a connected service (today only Slack). Each message has its own card and counts once. A workflow's card is in its group; the others come first among the ungrouped ones. From top to bottom:
+
+- **Title.** "Reply to Priya in #studio", "Reply to Priya in a direct message", "Reply in a thread in #studio" when the card can't tell who it answers, or "Message to #studio" for a new post. The names come from the service, so until it answers, and when its answer can't be read, the title is "Send a message in Slack". The name is the person the message is addressed to, or else the last author who isn't the member. Slack gives the member's own id with a sign-in; a connection made any other way has none, so its cards name only a person the message is addressed to.
+- **The message it answers**, the last one that isn't the member's, and any after it, each with its author ("You" for the member's own) and time, cut at four lines with "Show more", and "Show N earlier messages" above them. They are read from the service each time the card shows and are not saved. "Loading the conversation…" shows until then.
+- **The draft**, always in full, under "You".
+- **Send**, **Edit**, **Dismiss**, and a quiet "Open in Slack" at the far end, which opens the conversation there. When the service names neither a person nor a channel, the card says "Slack didn’t say who this goes to." and "Open in Slack" is the main button in place of Send.
+
+Send waits 5 seconds on this device. The card shows "Sending…" with "Undo", and nothing goes to the server until the wait ends. Undo brings the card back with its draft. Closing or reloading the tab, or losing the connection, during the wait cancels it, and the card stays. When the member leaves the tab during the wait, a notice "Sending to Priya in #studio" with "Undo" takes its place until the wait ends. That notice has no close button, Escape and a swipe do nothing to it, and another notice shows above it instead of replacing it. Its Undo leaves "Not sent to Priya in #studio" with "Open", which opens the card. Ctrl/Cmd+Z during a wait cancels the newest waiting message before it undoes any other change. When focus was in the card, it stays there as the buttons change. A page that the system stopped during the wait, such as an app in the background, does not send either.
+
+Then the server reads the conversation again and sends the text the card showed, once, whichever tab or device asked first.
+
+| What happened | The card |
+|---|---|
+| Sent | "Sent to Priya in #studio" with "Edit or delete in Slack", which opens the message, until the member leaves the tab. |
+| A newer message came | Not sent. The card shows the new messages and "Not sent. There’s a newer message.". "Edit" is the main button, with a quiet "Send anyway"; once the draft is edited, Send is the main button again. |
+| The connection dropped during the wait | "Not sent. The connection dropped." and "Try again". |
+| The service refused it or could not be reached before the send | "Not sent." with the reason, and "Try again". |
+| The service did not answer the send | "Slack didn’t confirm this message, so it may have been sent. Check the conversation before you send it again.", with "Open in Slack", "Send again" and "Dismiss". Away from the tab, a notice says "Your message to Priya in #studio may not have been sent.". Nothing sends it again by itself. |
+| The sign-in ended, or the service is off or disconnected | The reason, such as "Slack was disconnected.", and "Reconnect", which opens the service's page in Settings. After a send that this stopped, the reason starts with "Not sent.". |
+| The conversation could not be read, also when an earlier reading still shows | The reason and "Try again", which reads it again and never sends. |
+| It could not be read after an unconfirmed send | The unconfirmed text with the reason after it, and "Reload" (or "Reconnect") in place of "Send again". |
+| Offline | "You’re offline." Send is off. |
+
+Disconnecting the service in Settings dismisses the drafts that wait for it, and connecting it again does not bring them back. A card still open on a device says "Slack was disconnected." until the app loads again, also after the service is connected again.
+
+Edit changes the text and nothing else: "Done" saves it and "Restore draft" brings back the saved text. The recipient and the thread can't be edited. Text not saved yet is kept on this device for 30 days. On a phone, Edit opens a sheet with "Cancel" and "Done".
+
 **Agent and workflow groups.** Each group has a heading: a chevron, a dot for an agent (a blank of the same width for a workflow, so the names line up), and the agent's or workflow's name in bold. A plain workflow's sets of every run share its group. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent or workflow. A Suggest-tier agent's sets show only as change marks.
 
 - **Open or folded.** The first group with something to decide starts open. Every other group starts folded. A folded heading also shows the title of the first item waiting and, when two or more wait, how many (a plain number; screen readers hear ", N waiting").
@@ -82,7 +109,7 @@ Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes 
 
 ### While extended
 
-**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused); `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss" on a change set, the ✕ on a row or "Not now" on an extension question, and does nothing on an AI question; focus then moves to the Undo of the Dismissed line; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. While an agent heading has focus, the Up and Down arrows move focus between agent headings; Enter or Space opens or folds the focused group. Keys with Ctrl, Cmd or Alt, and keys typed in a field, are not taken. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
+**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused); `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss" on a change set, the ✕ on a row or "Not now" on an extension question, and does nothing on an AI question; focus then moves to the Undo of the Dismissed line; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. On a reply card `A` presses the main button ("Send", "Try again", "Reconnect" or "Open in Slack"), `E` "Edit" and `D` "Dismiss"; no key presses "Send anyway" or "Send again". While an agent heading has focus, the Up and Down arrows move focus between agent headings; Enter or Space opens or folds the focused group. Keys with Ctrl, Cmd or Alt, and keys typed in a field, are not taken. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
 
 The count and the cards follow the store: a proposal decided in the AI bar, a question answered there or a task added from the journal elsewhere changes them at once.
 
@@ -152,7 +179,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 
 **Extensions.** An extension offers one question to Today. It, and the People extension's proposals, show here. An extension may stop offering after "Stop asking".
 
-**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while no later run of its conversation exists; and proposals of remote servers, of tools that apply at once and of runs with no run id are left out.
+**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while no later run of its conversation exists; and proposals of remote servers (messages to other people included), of tools that apply at once and of runs with no run id are left out. The Android widget takes its count from this route, so a waiting message is not in it.
 
 **Notifications and webhooks.** No notification is made for a waiting card.
 
@@ -199,6 +226,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo"
   - the `changeLine` and `countLabel` ("shows %i as %j") suites.
 
-  `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change".
+  `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs`.
+- **Not confirmed:** the reply card against the real Slack, including the form of its thread text, which the names, the messages and the link are read from.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

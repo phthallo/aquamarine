@@ -18,8 +18,10 @@ import { fmtDate, fmtFullDate, noteTitle } from "./format";
 export function proposalSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
   const hidden = laterDismissed();
-  for (const action of store.ai.proposals) {
+  for (const action of [...store.ai.replies, ...store.ai.proposals]) {
     if (hidden.has(action.id)) continue;
+    // A message to another person is always a card of its own.
+    if (action.reply) { sets.set(action.id, [action]); continue; }
     // A tuning proposal has no note to show in, so it always asks.
     if (action.suggest_only && action.tool !== "workflows_tune") continue;
     const into = mergedInto(action);
@@ -60,7 +62,7 @@ const workflowRef = (name: string): AgentRef => ({ id: `workflow:${name}`, name,
 const ownerOf = (action: AiAction | undefined): AgentRef | null =>
   action?.agent ?? (action?.workflow_name && !action.booking ? workflowRef(action.workflow_name) : null);
 export interface AgentGroup { agent: AgentRef | null; sets: AiAction[][]; held: AiAction[][]; stuck: StuckTask[]; followUps: FollowUp[]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }
-export interface GroupSources { sets: AiAction[][]; held?: AiAction[][]; stuck?: StuckTask[]; followUps?: FollowUp[]; paused?: PausedWorkflow[]; capped?: PausedWorkflow[]; kept?: AgentRef[] }
+export interface GroupSources { sets: AiAction[][]; held?: AiAction[][]; stuck?: StuckTask[]; followUps?: FollowUp[]; paused?: PausedWorkflow[]; capped?: PausedWorkflow[]; kept?: (AgentRef | null)[] }
 export function agentGroups(from: GroupSources): AgentGroup[] {
   const groups = new Map<string, AgentGroup>();
   const empty = (agent: AgentGroup["agent"]): AgentGroup => ({ agent, sets: [], held: [], stuck: [], followUps: [], paused: [], capped: [] });
@@ -78,7 +80,7 @@ export function agentGroups(from: GroupSources): AgentGroup[] {
   for (const w of from.paused ?? []) of(w.agent ?? workflowRef(w.workflow_name)).paused.push(w);
   for (const w of from.capped ?? []) of(w.agent ?? workflowRef(w.workflow_name)).capped.push(w);
   for (const agent of from.kept ?? []) of(agent);
-  return [...(decides(none) ? [none] : []), ...groups.values()];
+  return [...(decides(none) || from.kept?.includes(null) ? [none] : []), ...groups.values()];
 }
 
 // A group with something to decide; one without has only status.
@@ -250,6 +252,10 @@ export function needsCount(store: Store): number {
 
 // Which of Today's tabs shows: links to Needs you set it before going to Today.
 export const [todayTab, setTodayTab] = createSignal<"timeline" | "needs">("timeline");
+export function openNeeds() {
+  setTodayTab("needs");
+  location.hash = "#/today";
+}
 
 // The extension question Today's box is answering, picked in Needs you.
 export const [trayAnswering, setTrayAnswering] = createSignal<{ extensionId: string; id: string } | null>(null);

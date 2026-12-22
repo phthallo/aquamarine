@@ -51,8 +51,9 @@ function saveOpen(id: string, open: boolean) {
 // A dismissed item's line, in its group until the tab is left. `undo` puts
 // it back; `send`, when set, is the dismiss itself, sent as the line goes.
 // `inline`: shown in the item's own place, not at its group's end.
-// `link`: a place named after the text, such as Settings, Agents.
-interface Dismissed { key: string; agent: AgentRef | null; text: string; link?: { label: string; go: () => void }; undo: () => Promise<unknown>; send?: () => Promise<unknown>; inline?: boolean }
+// `link`: a place named after the text, such as Settings, Agents. A sent
+// message's line has no Undo; `out` links to it on its service.
+interface Dismissed { key: string; agent: AgentRef | null; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; send?: () => Promise<unknown>; inline?: boolean }
 
 // What the cards share: the card whose accept is the page's one filled
 // button, and the dismiss that leaves a line with Undo.
@@ -61,10 +62,14 @@ interface Needs {
   dismissSet: (actions: AiAction[], agent: AgentRef | null, title: string) => Promise<void>;
   dismissLater: (key: string, text: string, send: () => Promise<unknown>) => void;
   lines: () => Dismissed[];
+  addLine: (line: Dismissed) => void;
   undo: (line: Dismissed) => Promise<void>;
 }
 const NeedsContext = createContext<Needs>();
 const useNeeds = () => useContext(NeedsContext)!;
+
+const ReplyCard = lazy(() => import("./reply_card"));
+const idOf = (g: AgentGroup) => g.agent?.id ?? "";
 
 // A card's element and whether its accept is the filled one.
 function usePrimary() {
@@ -86,7 +91,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const [lines, setLines] = createSignal<Dismissed[]>([]);
   const groups = createMemo(() => agentGroups({
     sets: sets(), held: held(), stuck: stuck(), followUps: drafts(), paused: paused(), capped: capped(),
-    kept: lines().flatMap((l) => (l.agent ? [l.agent] : []))
+    kept: lines().map((l) => l.agent)
   }));
   const lined = (g: AgentGroup) => lines().some((l) => !l.inline && (l.agent?.id ?? null) === (g.agent?.id ?? null));
   const deciding = createMemo(() => groups().filter((g) => decides(g) || lined(g)));
@@ -173,7 +178,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   };
   const undo = async (line: Dismissed) => {
     setLines(lines().filter((l) => l !== line));
-    await attempt(line.undo);
+    if (line.undo) await attempt(line.undo);
   };
   const sendAll = () => {
     const waiting = lines().filter((l) => l.send);
@@ -240,7 +245,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     });
   });
 
-  const needs: Needs = { primary, dismissSet, dismissLater, lines, undo };
+  const needs: Needs = { primary, dismissSet, dismissLater, lines, addLine, undo };
   const hidden = (key: string) => laterDismissed().has(key);
   const lineOf = (key: string) => lines().find((l) => l.key === key);
 
@@ -249,9 +254,12 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
       <div class="needs" ref={list}>
         <Show when={decisions()} fallback={<EmptyState title="Nothing needs you" />}>
           <Show when={(store(), needsWords(props.store))}>{(words) => <p class="needs-lede">{words()}</p>}</Show>
-          <For each={deciding()}>{(group) => (
-            <AgentSets store={props.store} nav={props.nav} group={group} open={isOpen(group)} toggle={() => toggle(group)} />
-          )}</For>
+          <For each={deciding().map(idOf)}>{(id) => {
+            // By id, so that a sync, which makes new groups, keeps the cards
+            // with what is being typed in them.
+            const group = createMemo((last: AgentGroup) => deciding().find((g) => idOf(g) === id) ?? last, deciding().find((g) => idOf(g) === id)!);
+            return <AgentSets store={props.store} nav={props.nav} group={group()} open={isOpen(group())} toggle={() => toggle(group())} />;
+          }}</For>
           <For each={asked()}>{(run) => (
             <Asked title={run.question!.text} from="AI" options={run.question!.options}
               answer={(text) => props.store.ai.ask(text, {} as AiContext, props.store.ai.threads.find((t) => t.runs.includes(run))?.id)}
@@ -329,7 +337,8 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
   const body = () => <>
     <For each={props.group.stuck}>{(item) => <Stuck store={props.store} nav={props.nav} item={item} />}</For>
     <For each={props.group.followUps}>{(item) => <FollowUp store={props.store} nav={props.nav} item={item} />}</For>
-    <For each={shown()}>{(set) => card(set)}</For>
+    <For each={shown().flatMap((set) => (set[0]?.reply ? [set[0].id] : []))}>{(id) => <Reply store={props.store} nav={props.nav} id={id} agent={agent()} />}</For>
+    <For each={shown().filter((set) => !set[0]?.reply)}>{(set) => card(set)}</For>
     <Show when={more()}>
       <Button variant="link" size="sm" tone="quiet" class="needs-more" onClick={() => setAll(true)}>Show {more()} more</Button>
     </Show>
@@ -440,6 +449,22 @@ function FollowUp(props: { store: Store; nav: Nav; item: Parameters<typeof Follo
   return <FollowUpCard store={props.store} item={props.item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} ref={ref} primary={primary()} />;
 }
 
+// A message to another person, sent from this card only.
+function Reply(props: { store: Store; nav: Nav; id: string; agent: AgentRef | null }) {
+  const needs = useNeeds();
+  const [ref, primary] = usePrimary();
+  const action = props.store.ai.actions.get(props.id)!;
+  const { service } = action.reply!;
+  const agent = props.agent;
+  return (
+    <Suspense>
+      <ReplyCard store={props.store} action={action} primary={primary()} ref={ref} go={(route) => props.nav.go(route)}
+        dismiss={(title) => void needs.dismissSet([action], agent, title)}
+        sent={(name, url) => needs.addLine({ key: `sent:${props.id}`, agent, text: `Sent to ${name}`, ...(url && { out: { label: `Edit or delete in ${service}`, url } }) })} />
+    </Suspense>
+  );
+}
+
 // "Dismissed “…”" with Undo, in the dismissed item's place. The dismissed
 // card took the focus with it, so Undo gets it.
 function DismissedLine(props: { line: Dismissed | undefined }) {
@@ -454,7 +479,8 @@ function DismissedLine(props: { line: Dismissed | undefined }) {
         <span>{line().text}
           <Show when={line().link}>{(link) => <>{" "}<Button variant="link" size="sm" onClick={link().go}>{link().label}</Button></>}</Show>
         </span>
-        <Button ref={take} variant="link" size="sm" tone="quiet" onClick={() => void needs.undo(line())}>Undo</Button>
+        <Show when={line().out}>{(out) => <Button as="a" ref={take} variant="link" size="sm" tone="quiet" href={out().url} target="_blank" rel="noopener noreferrer">{out().label}</Button>}</Show>
+        <Show when={line().undo}><Button ref={take} variant="link" size="sm" tone="quiet" onClick={() => void needs.undo(line())}>Undo</Button></Show>
       </p>
     )}</Show>
   );

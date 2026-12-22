@@ -114,6 +114,9 @@ export class AiSession {
   // Undecided workspace changes; another service's actions stay in the bar.
   // One a device applies without asking is not the member's to review.
   get proposals(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && !a.remote && !a.auto_apply); }
+  // Messages to other people that wait for the member to send them, each
+  // from its own card in Needs you.
+  get replies(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && a.reply); }
   // Accepted workspace changes that can still be taken back.
   get undoable(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "applied" && a.undoable && !a.remote); }
   latest(action: AiAction) { return this.actions.get(action.id) || action; }
@@ -178,7 +181,7 @@ export class AiSession {
     this.store.changed();
   }
 
-  private set(action: AiAction) {
+  set(action: AiAction) {
     this.actions.set(action.id, action);
     this.store.changed();
   }
@@ -873,7 +876,8 @@ export function groupActions(run: AiRun): Group[] {
   const groups = new Map<string, Group>();
   for (const action of run.actions) {
     if (isDraftAction(action)) continue;
-    const key = `${run.id}:${action.remote ? `remote:${action.server}` : "workspace"}`;
+    // Messages are sent one by one, never as a set.
+    const key = `${run.id}:${action.reply ? `reply:${action.id}` : action.remote ? `remote:${action.server}` : "workspace"}`;
     const group = groups.get(key) || { key, label: "", actions: [] };
     group.actions.push(action);
     groups.set(key, group);
