@@ -479,13 +479,14 @@ pub(in crate::routes::ai) async fn waiting_twin(
     (run, conversation, workflow): (Uuid, Uuid, Option<Uuid>),
     tool: &str,
     args: &Value,
+    corrected: Option<Uuid>,
 ) -> Result<WaitingTwin, ApiError> {
     if tool != LOG {
         return Ok(WaitingTwin::Replace(Vec::new()));
     }
     let mut earlier = Vec::new();
     for change in waiting(conn, account, user).await? {
-        if !same_talk(&change.arguments, args) {
+        if Some(change.id) == corrected || !same_talk(&change.arguments, args) {
             continue;
         }
         let ours = change.run != Some(run)

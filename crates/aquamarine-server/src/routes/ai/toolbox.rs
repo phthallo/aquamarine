@@ -344,6 +344,10 @@ fn from_workspace(tool: workspace::Tool) -> Tool {
     }
 }
 
+/// What a model adds to an extension's create to name the waiting change it
+/// corrects. Never part of the record: `sent_args` drops it.
+pub(super) const REPLACES: &str = "replaces_change";
+
 const SEALED_CREATE_NOTE: &str = "These records are end-to-end encrypted: you cannot read \
     or change the ones already saved, and the person's app encrypts this one when they accept \
     it. Add one only when the person asks for it or it is clearly new.";
@@ -1063,7 +1067,13 @@ impl Toolbox {
     /// buttons, the workspace's own tools, and, when other services are
     /// connected, `find_tools` and the tools it loaded.
     pub(super) fn definitions(&self) -> Vec<Value> {
-        let definition = |t: &Tool| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema });
+        let definition = |t: &Tool| {
+            let mut schema = t.input_schema.clone();
+            if t.extension.as_ref().is_some_and(Declared::creates) {
+                schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
+            }
+            json!({ "name": t.name, "description": t.description, "input_schema": schema })
+        };
         let mut out = Vec::new();
         if !self.bare {
             out.push(ask_definition());
