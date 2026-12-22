@@ -51,17 +51,35 @@ describe("organisations and places extension", () => {
     const org = made.path as string;
     expect(s.data(org)).toEqual({ name: "Riverside High", kind: "organisation", category: "school", website: "https://riverside.example", people: ["people/p1", "people/p2"] });
 
-    const place = (await s.act("save", { "f.kind": "place", "f.name": "Gym hall", "f.part_of": `entities/${org}`, "f.address": "2 Mill Lane" }, "new-place")).path as string;
+    const place = (await s.act("save", { "f.kind": "place", "f.name": "Gym hall", "f.part_of": `entities/${org}`, "f.address": "2 Mill Lane" }, "new")).path as string;
     expect(s.data(place)).toMatchObject({ kind: "place", part_of: `entities/${org}`, address: "2 Mill Lane" });
+
+    // One form for both kinds, which an edit opens on the saved one.
+    const kind = async (path: string) => { const el = document.createElement("div"); el.innerHTML = await s.host.renderView("entities", "entities", path); return el.querySelector<HTMLSelectElement>("[name='f.kind']")!.value; };
+    expect([await kind("new"), await kind(`${org}/edit`)]).toEqual(["place", "organisation"]);
+    // Choosing a kind names the form after it, keeps what was typed and saves nothing.
+    await s.act("save", { op: "kind", "f.kind": "organisation", "f.name": "Harbour Clinic" }, "new");
+    const form = document.createElement("div");
+    form.innerHTML = await s.host.renderView("entities", "entities", "new");
+    expect([form.querySelector("h1")!.textContent, form.querySelector<HTMLInputElement>("[name='f.name']")!.value, s.records().length]).toEqual(["New organisation", "Harbour Clinic", 2]);
+    // A list row says how to reach each: the address first, then the website.
+    const list = document.createElement("div");
+    list.innerHTML = await s.host.renderView("entities", "entities", "");
+    expect([...list.querySelectorAll(".ext-aside")].map((e) => e.textContent)).toEqual(["2 Mill Lane", "riverside.example"]);
+    // In a narrow pane that line is under the name, so the name has the whole width.
+    for (const size of ["compact", "medium"] as const) {
+      list.innerHTML = await s.host.renderView("entities", "entities", "", size);
+      expect([...list.querySelectorAll(".ext-item")].map((e) => e.textContent)).toEqual(["Gym hallPlace2 Mill Lane", "Riverside HighOrganisationriverside.example"]);
+    }
 
     // A place can't be part of itself, and emptied fields are removed.
     await s.act("save", { "f.kind": "place", "f.name": "Gym hall", "f.part_of": `entities/${place}`, "f.address": "" }, `${place}/edit`);
     expect(s.data(place)).toEqual({ name: "Gym hall", kind: "place" });
 
-    const refused = await s.act("save", { "f.kind": "place", "f.name": "", "f.email": "nope" }, "new-place");
-    expect(refused.path).toBe("new-place");
+    const refused = await s.act("save", { "f.kind": "place", "f.name": "", "f.email": "nope" }, "new");
+    expect(refused.path).toBe("new");
     const div = document.createElement("div");
-    div.innerHTML = await s.host.renderView("entities", "entities", "new-place");
+    div.innerHTML = await s.host.renderView("entities", "entities", "new");
     expect([...div.querySelectorAll(".field-error, [role=alert]")].map((e) => e.textContent)).toEqual(["Give it a name.", "Write an email address such as name@example.com."]);
   });
 
