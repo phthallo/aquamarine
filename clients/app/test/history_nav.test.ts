@@ -64,6 +64,15 @@ describe("the app's place in the session history", () => {
     expect(canGoBack()).toBe(false);
   });
 
+  it("goes back from a screen opened after the browser's own Back passed the start", async () => {
+    pushRoute("page/d");
+    restartHistory();
+    await arrive(() => history.back());
+    expect([canGoBack(), canGoForward()]).toEqual([false, true]);
+    pushRoute("page/e");
+    expect([canGoBack(), canGoForward()]).toEqual([true, false]);
+  });
+
   it("keeps its place across a reload", async () => {
     pushRoute("page/c");
     vi.resetModules();

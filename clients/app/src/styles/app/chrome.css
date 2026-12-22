@@ -46,6 +46,13 @@
 .pane-pick:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pane-menu { max-width: min(320px, calc(100vw - 16px)); }
 
+/* Back and Forward (ui/history-buttons.tsx): quiet, like the sidebar toggle beside them. */
+.history-buttons { display: flex; flex: none; align-items: center; gap: 2px; }
+.history-buttons .icon-btn, .history-buttons .icon-btn:disabled:hover { color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .history-buttons .icon-btn:not(:disabled):hover { color: var(--ink); } }
+.workspace .tabs .history-buttons { margin-right: 4px; }
+.side .rail-end .history-buttons { flex-direction: column; }
+
 /* A failed or offline sync, under the top bar. */
 .sync-banner { display: flex; align-items: center; gap: 8px; padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--danger) 8%, var(--bg)); color: var(--danger); font-size: var(--text-sm); }
 .sync-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

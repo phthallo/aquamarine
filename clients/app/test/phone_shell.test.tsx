@@ -35,10 +35,8 @@ describe("the phone shell", () => {
     }
   });
 
-  it("leaves Back and Forward out of an installed phone's bar, still numbering the history for the system Back, and keeps Back on e-ink", async () => {
+  it("leaves Back and Forward out of a phone's bar, still numbering the history for the system Back, and keeps Back on e-ink", async () => {
     screen(360, 780, "coarse");
-    const phoneMedia = window.matchMedia;
-    vi.stubGlobal("matchMedia", (query: string) => (query.includes("display-mode: standalone") ? { ...phoneMedia("(pointer: coarse)"), media: query } : phoneMedia(query)));
     const { root, dispose } = await mount();
     const bar = () => root.querySelector(".mobile-bar")!;
     const firstButton = () => bar().querySelector("button")!.getAttribute("aria-label");
@@ -72,10 +70,13 @@ describe("the phone shell", () => {
     saveEink(false);
   });
 
-  it("keeps Back and Forward in the bar of an installed app's narrow desktop window", async () => {
+  it("shows Back and Forward in a browser tab, in a wide window and in the bar of a narrow one", async () => {
+    screen(1280, 800, "fine");
+    const wide = await mount();
+    await vi.waitFor(() => expect(wide.root.querySelector(".history-buttons [aria-label='Forward']")).not.toBeNull());
+    wide.dispose();
+
     screen(700, 800, "fine");
-    const media = window.matchMedia;
-    vi.stubGlobal("matchMedia", (query: string) => (query.includes("display-mode: standalone") ? { ...media("(pointer: fine)"), matches: true, media: query } : media(query)));
     const { root, dispose } = await mount();
     await vi.waitFor(() => expect(root.querySelector(".mobile-bar [aria-label='Back']")).not.toBeNull());
     expect(root.querySelector(".mobile-bar [aria-label='Forward']")).not.toBeNull();

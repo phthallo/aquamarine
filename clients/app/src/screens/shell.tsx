@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
+import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Suspense, Switch } from "solid-js";
 import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";
 import { extensionViewsFrom } from "../ext_routes";
@@ -503,26 +503,29 @@ export function Shell(props: { store: Store }) {
   followLauncher(nav);
   const [eink, setEink] = createSignal(einkOn());
   onCleanup(onDisplayChange(() => setEink(einkOn())));
-  // Back and Forward where no browser toolbar offers them: the apps, e-ink
-  // mode and the installed web app. Their code loads only there. A phone
+  // Back and Forward show in every client, browser tabs included. A phone
   // has its own Back, so its bar leaves them out for the title's room, but
   // the history still starts: Android's Back steps through it. An e-ink
   // phone has no Back gesture, so its bar keeps Back, and below
   // PHONE_BAR_TIGHT drops Forward so the title fits. The Nomad keeps both.
-  const installed = !!window.matchMedia?.("(display-mode: standalone)").matches;
-  const historyUsed = () => inTauri() || installed || eink();
   const coarse = useMedia(COARSE);
-  const historyShown = () => eink() || (historyUsed() && !(narrow() && coarse()));
+  const historyShown = () => eink() || !(narrow() && coarse());
   // Loading starts the numbering again, so after a sign-in Back stops there.
   let historyModule: Promise<typeof import("../ui/history-buttons")> | undefined;
   const loadHistory = () => (historyModule ??= import("../ui/history-buttons").then((m) => {
     pushRoute = m.startHistory(isMac(), desktopKeys(), s);
     return m;
   }));
-  createEffect(() => { if (historyUsed()) void loadHistory(); });
+  void loadHistory();
   const HistoryButtons = lazy(() => loadHistory().then((m) => ({ default: m.HistoryButtons })));
   const barTight = useMedia(PHONE_BAR_TIGHT);
-  const historyControls = (size: "md" | "touch" = "md", backOnly = false) => <Show when={historyShown()}><HistoryButtons size={size} backOnly={backOnly} /></Show>;
+  // Empty buttons keep the room while the code loads, so the tabs don't move.
+  const historyRoom = (size: "md" | "touch", backOnly: boolean) => <div class="history-buttons" aria-hidden="true"><span class="icon-btn" data-size={size} /><Show when={!backOnly}><span class="icon-btn" data-size={size} /></Show></div>;
+  const historyControls = (size: "md" | "touch" = "md", backOnly = false) => (
+    <Show when={historyShown()}>
+      <Suspense fallback={historyRoom(size, backOnly)}><HistoryButtons size={size} backOnly={backOnly} /></Suspense>
+    </Show>
+  );
   // On an e-ink display the Notes screen is the notes list, so the Notes
   // panel beside it closes and the Notes link shows in the icon column.
   const notesScreenOnly = () => eink() && route().split("/")[0] === "pages" && !narrow();

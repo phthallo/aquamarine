@@ -212,7 +212,7 @@ describe("the desktop sidebar", () => {
   it("collapses and expands from the button at the start of the tab strip, which keeps focus and says whether the panel is open", async () => {
     const { side, root, dispose } = await mount();
     const button = root.querySelector<HTMLButtonElement>(".workspace .tabs .sidebar-toggle")!;
-    expect(button.nextElementSibling?.getAttribute("role")).toBe("tablist");
+    expect(button.closest(".tabs")!.querySelector("button")).toBe(button);
     expect(root.querySelectorAll(".sidebar-toggle")).toHaveLength(1);
     expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded")]).toEqual(["Collapse sidebar", "true"]);
     button.focus();
@@ -230,7 +230,7 @@ describe("the desktop sidebar", () => {
     const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", children: [{ type: "leaf", widgets: [{ kind: "recent" }] }, { type: "main" }], sizes: [1, 2] } };
     const { side, root, dispose } = await mount({}, { layout });
     const bottom = side.querySelector(".side-rail > .rail-end");
-    expect(labels(bottom)).toEqual(["Collapse sidebar", "Notifications"]);
+    await vi.waitFor(() => expect(labels(bottom)).toEqual(["Back", "Forward", "Collapse sidebar", "Notifications"]));
     expect(root.querySelector(".workspace .tabs .sidebar-toggle")).toBeNull();
     dispose();
   });
