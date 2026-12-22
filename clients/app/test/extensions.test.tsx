@@ -3872,7 +3872,6 @@ describe("extension tabs", () => {
     expect(server.state.records.find((r: any) => r.id === ada)!.tags).toEqual(["close-friends"]);
     expect(adaData().tags).toBeUndefined();
     expect(overview).toContain('<button type="button" class="chip tag" data-tag="close-friends">');
-    expect(await host.renderView("people", "people", "")).toContain('<span class="chip tag" data-tag="close-friends">');
 
     await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, `${ada}/timeline`);
     await act("log", { kind: "met", date: "2026-11-02" }, grace);

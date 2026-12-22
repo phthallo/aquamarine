@@ -56,17 +56,32 @@ async function people(list: Record<string, unknown>[]) {
 }
 
 describe("People list", () => {
-  it("leaves out search below ten people and shows one fact per person", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
-    const few = await people([{ name: "Sam", birthday: "1990-11-07" }, { name: "Ana", job: "Nurse" }]);
-    expect(few.querySelector('input[type="search"], [placeholder="Search people"]')).toBeNull();
-    const everyone = [...few.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent?.startsWith("Everyone"))!;
-    const lines = [...everyone.querySelectorAll(".people-row")].map((b) => b.querySelector(".muted")?.textContent ?? "");
-    expect(lines).toEqual(["Nurse", "Birthday in 4 days"]);
+  it("has search from the first person and the other controls from ten, and lists everyone once by name, favorites first with a star", async () => {
+    const few = await people([{ name: "Sam", favorite: true }, { name: "Ana", job: "Nurse" }, { name: "Zoe", favorite: true }]);
+    const controls = (el: Element) => [...el.querySelectorAll(".ext-toolbar :is(input, select)")].map((c) => c.getAttribute("aria-label"));
+    expect(controls(few)).toEqual(["Search people"]);
+    const lines = [...few.querySelectorAll(".people-row")].map((b) => [b.querySelector("strong")!.textContent, !!b.querySelector('[data-icon="star"]'), b.querySelector(".muted")?.textContent]);
+    expect(lines).toEqual([["Sam Favorite", true, undefined], ["Zoe Favorite", true, undefined], ["Ana", false, "Nurse"]]);
 
-    const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}` })));
-    expect(many.querySelector('[placeholder="Search people"]')).not.toBeNull();
+    // Archived people count: the Show menu is the way to them.
+    const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}`, ...(i ? {} : { archived: true }) })));
+    expect(controls(many)).toEqual(["Search people", "Show", "Sort by"]);
+    expect(controls(await people([]))).toEqual([]);
+  });
+
+  it("finds archived people by search, and lists them when everyone is archived", async () => {
+    const { host } = await running([{ name: "Ana" }, { name: "Andy", archived: true }]);
+    const rows = async () => {
+      const el = document.createElement("div");
+      el.innerHTML = await host.renderView("people", "people", "");
+      return [...el.querySelectorAll(".people-row")].map((r) => [r.querySelector("strong")!.textContent, r.querySelector(".ext-aside")?.textContent]);
+    };
+    expect(await rows()).toEqual([["Ana", undefined]]);
+    await host.viewAction("people", "people", "list:people:search", { query: "an" }, "");
+    expect(await rows()).toEqual([["Ana", undefined], ["Andy", "Archived"]]);
+
+    const gone = await people([{ name: "Sam", archived: true }]);
+    expect([...gone.querySelectorAll(".people-row strong")].map((n) => n.textContent)).toEqual(["Sam"]);
   });
 
   it("lists each person once under Coming up, at their soonest date", async () => {
@@ -78,6 +93,21 @@ describe("People list", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].querySelector(".muted")?.textContent).toBe("Birthday, turns 36, anniversary in 17 days");
     expect(rows[0].querySelector(".ext-aside")?.textContent).toBe("In 4 days");
+  });
+
+  it("shows three people under Get in touch until Show all is pressed", async () => {
+    const { host } = await running(["Ana", "Ben", "Cat", "Dev"].map((name) => ({ name, stay_in_touch_days: 7 })));
+    const due = async () => {
+      const el = document.createElement("div");
+      el.innerHTML = await host.renderView("people", "people", "");
+      return [...el.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Get in touch")!;
+    };
+    const names = (section: Element) => [...section.querySelectorAll("strong")].map((n) => n.textContent);
+    const before = await due();
+    expect(names(before)).toEqual(["Ana", "Ben", "Cat"]);
+    const all = [...before.querySelectorAll<HTMLElement>("[data-action]")].find((b) => b.textContent === "Show all 4")!;
+    await host.viewAction("people", "people", all.dataset.action!, { value: all.dataset.value }, "");
+    expect(names(await due())).toEqual(["Ana", "Ben", "Cat", "Dev"]);
   });
 });
 
@@ -141,7 +171,7 @@ describe("A person's overview", () => {
     const form = overview.querySelector('form[data-action="log"]')!;
     expect([...form.querySelectorAll('select[name="kind"] option')].map((o) => o.textContent)).toContain("Life event");
     const emptyNext = overview.querySelector("details.people-next-add")!;
-    expect([emptyNext.querySelector("summary")?.textContent, !!emptyNext.querySelector('textarea[name="next_time"]')]).toEqual(["Add next time", true]);
+    expect([emptyNext.querySelector("summary")?.textContent, !!emptyNext.querySelector('textarea[name="next_time"]')]).toEqual(["Add a note for next time", true]);
 
     await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-03-01", summary: "Dumplings" }, ana);
     await host.viewAction("people", "people", "log", { kind: "life_event", date: "2026-02-01", summary: "Moved to Lisbon" }, ana);
@@ -156,7 +186,7 @@ describe("A person's overview", () => {
     expect([after.querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value, after.querySelector("details.people-next-add")]).toEqual(["Ask about the flat", null]);
   });
 
-  it("lists dates first, each yearly one with a task button, and names contacts by their label", async () => {
+  it("lists each yearly date with a task button, and names contacts by their label", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-03T09:00:00"));
     const { host, ids: [ana] } = await running([{
@@ -166,10 +196,10 @@ describe("A person's overview", () => {
     }]);
     const overview = await page(host, ana);
     const rows = (dl: Element) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
-    const [facts, reach] = [...overview.querySelectorAll("dl")];
+    const [reach, facts] = [...overview.querySelectorAll("dl")];
     expect(rows(facts)).toEqual([
-      ["Birthday", "7 Nov 1990 turns 36 in 4 daysAdd a task"],
-      ["Anniversary", "20 Nov 2020 in 17 daysAdd a task"],
+      ["Birthday", "7 Nov 1990 turns 36 in 4 days Add a task"],
+      ["Anniversary", "20 Nov 2020 in 17 days Add a task"],
       ["Started at work", "12 Feb 2024"],
       ["Food", "Vegetarian"]
     ]);
@@ -186,7 +216,7 @@ describe("A person's overview", () => {
     const dates = [...el.querySelectorAll("dl")[0].querySelectorAll("dd time")].map((t) => [t.textContent, t.getAttribute("title")]);
     expect(dates).toEqual([["Nov 7", "Nov 7"], ["02/12/2024", "Mon 02/12/2024"]]);
     // A relative date keeps its words and shows the date on hover.
-    expect(el.querySelector(".people-quicklog-last time")!.getAttribute("title")).toBe("Sun 11/01/2026");
+    expect(el.querySelector("[data-entry] time")!.getAttribute("title")).toBe("Sun 11/01/2026");
   });
 
   it("has no filled button, shows Favorite as a pressed star, and keeps Edit in the header row", async () => {
@@ -245,10 +275,14 @@ describe("A person's overview", () => {
     const before = await page(host, ana);
     expect(before.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Archive");
 
-    await host.viewAction("people", "people", "archive", {}, ana);
+    const { toast } = await host.viewAction("people", "people", "archive", {}, ana);
     const after = await page(host, ana);
     expect(after.querySelector('[role="status"] [data-action="archive"]')?.textContent).toBe("Unarchive");
     expect(after.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Unarchive");
+
+    expect(toast?.text).toBe("Archived Ana");
+    await host.viewAction("people", "people", toast!.undo!.action, { value: toast!.undo!.value }, ana);
+    expect((await page(host, ana)).querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Archive");
   });
 
   it("archives and deletes the person whose list row menu was used, not the page's", async () => {
@@ -334,15 +368,16 @@ describe("The AI's changes to a person's log", () => {
     expect(server.state.records.some((r: any) => r.data.summary === "Dinner")).toBe(false);
   });
 
-  it("counts an entry logged from its row as the last talk on Overview", async () => {
-    const { screen, rows, press } = await open("", (ana) => [log("Dinner", "2026-12-21", "meal", [ana])],
-      [{ id: "i1", date: "2026-12-10", kind: "call", summary: "Older" }]);
-    const last = () => screen.el.querySelector(".people-quicklog-last")?.textContent;
-    await vi.waitFor(() => expect(rows()).toHaveLength(1));
-    expect(last()).toBe("Last talked 2 weeks ago");
+  it("shows the three latest entries on Overview, with suggested ones among them by date", async () => {
+    const { rows, press, list } = await open("", (ana) => [log("Dinner", "2026-12-21", "meal", [ana]), log("Between", "2026-12-13", "talked", [ana]), log("To come", "2027-01-20", "met", [ana])], [
+      { id: "i1", date: "2026-12-10", kind: "call", summary: "Third" }, { id: "i2", date: "2026-12-15", kind: "call", summary: "First" },
+      { id: "i3", date: "2026-12-12", kind: "call", summary: "Second" }, { id: "i4", date: "2026-12-01", kind: "call", summary: "Fourth" },
+      { id: "i5", date: "2027-01-09", kind: "met", summary: "Planned" }, { id: "i6", kind: "talked", summary: "Undated" }
+    ]);
+    await vi.waitFor(() => expect(list()).toEqual(["Latest", "+To come", "+Dinner", "First", "+Between", "Second", "Third"]));
 
-    press(rows()[0], "Log meal");
-    await vi.waitFor(() => expect(last()).toBe("Last talked yesterday"));
+    press(rows()[1], "Log meal");
+    await vi.waitFor(() => expect(list()).toEqual(["Latest", "+To come", "+Dinner", "First", "+Between", "Second"]));
   });
 
   it("offers to add what is still to come, and puts a dismissed suggestion back on Undo", async () => {

@@ -3,15 +3,21 @@
 // "<id>/timeline", "<id>/gifts", "<id>/money", then "<id>/edit" and "new".
 // "<id>/notes" from older links shows the overview, which holds the notes.
 aquamarine.ui.style(`
+.people-star { color: var(--accent-text); vertical-align: -2px; }
+.people-star svg { fill: currentColor; }
 .people-row .ext-item-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.people-next { margin: 0 0 12px; }
-.people-next-add > summary { display: inline-block; color: var(--ink-2); font-size: var(--text-sm); }
+.people-next { margin: 0 0 24px; }
+.people-next-add > summary { display: inline-block; }
 .people-next-add > summary::before { content: none; }
 .people-next-add[open] > summary { display: none; }
-.people-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; }
+.people-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
 .people-quicklog > textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
 .people-quicklog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.people-quicklog-row > select, .people-quicklog-row > input[type="date"] { flex: 0 0 auto; width: auto; }
+.people-quicklog-row > select { flex: 0 0 auto; width: auto; }
+.people-quicklog-row > input[type="date"] { flex: 1 1 100px; width: auto; min-width: 0; max-width: 150px; }
+/* On a touch screen the whole field opens the picker, and with its icon a
+   narrow one cuts off the year. */
+@container ext-view (width < 420px) { @media (pointer: coarse) { .people-quicklog-row > input[type="date"]::-webkit-calendar-picker-indicator { display: none; } } }
 .people-quicklog-row > .ext-select { flex: 0 0 auto; width: auto; min-width: 0; }
 .people-quicklog-more { display: contents; }
 .people-quicklog-more > summary { list-style: none; cursor: pointer; }
@@ -23,15 +29,15 @@ aquamarine.ui.style(`
 .people-quicklog-extra { order: 10; flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .people-quicklog-extra > input[type="time"] { flex: 0 0 auto; width: 120px; }
 .people-quicklog-extra > :not(input):not(label) { flex: 1 1 200px; }
-.people-quicklog-last { margin-left: auto; font-size: var(--text-sm); }
-.people-quicklog-row > .btn { flex: none; }
-.people-quicklog-row:not(:has(.people-quicklog-last)) > .btn { margin-left: auto; }
+.people-quicklog-row > .btn { flex: none; margin-left: auto; }
 .people-remove { color: var(--ink-3); }
 details.ext-more.people-add-menu { display: inline-block; align-self: flex-start; }
 details.people-add-menu > summary { list-style: none; gap: 6px; }
 details.people-add-menu > summary::before, details.people-add-menu[open] > summary::before { content: none; }
 .people-add-menu > .ext-more-items { position: static; margin-top: 4px; width: max-content; }
-.people-log-head > .people-remove { margin-left: auto; align-self: center; }
+/* The button reaches into the row's padding, so it adds no height to the line. */
+.people-log-head > .people-remove { margin: -6px 0 -6px auto; align-self: center; }
+@media (pointer: coarse) { .people-log-head > .people-remove { margin-block: -10px; } }
 .people-settled > li { color: var(--ink-3); }
 .people-amount { display: flex; align-items: center; gap: 8px; }
 .people-log-list { list-style: none; margin: 0; padding: 0; }
@@ -341,12 +347,8 @@ function row(p, detail, aside = "") {
     { label: "Delete person", action: "delete", value: p.id, danger: true }
   ]);
   return `<li data-record="people/${escape(p.id)}"><button type="button" class="ext-item people-row" data-go="${escape(p.id)}">${avatar(p.data)}` +
-    `<span class="ext-item-text"><strong>${escape(nameOf(p.data))}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
+    `<span class="ext-item-text"><strong>${escape(nameOf(p.data))}${p.data.favorite ? ' <span class="ext-icon people-star" data-icon="star"></span><span class="sr-only">Favorite</span>' : ""}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
     `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button>${menu}</li>`;
-}
-
-function tagsOf(p) {
-  return (p.tags || []).length ? `<span class="ext-tags">${p.tags.slice(0, 2).map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : "";
 }
 
 // When each person was last logged, kept from the latest list render for the
@@ -368,8 +370,10 @@ const list = aquamarine.ui.list({
     return [d.name, d.nickname, d.company, d.job, d.how_met, d.close?.kind, d.close?.summary, d.notes, d.food, ...(p.tags || []),
       ...(d.pets || []).map((x) => x.name), ...contactsOf(d).map((x) => x.value), ...socialsOf(d).map((x) => x.handle)];
   },
+  pageSize: 50,
   sorts: [
-    { id: "name", label: "Name", key: (p) => p.data.name },
+    // Favorites come first by name, so they need no list of their own.
+    { id: "name", label: "Name", key: (p) => `${p.data.favorite ? 0 : 1} ${p.data.name}` },
     { id: "birthday", label: "Next birthday", key: (p) => nextOccurrence(p.data.birthday)?.days },
     { id: "talked", label: "Last talked", key: (p) => lastSeen.get(p.id), desc: true },
     { id: "added", label: "Recently added", key: (p) => p.created_at, desc: true }
@@ -391,20 +395,30 @@ const list = aquamarine.ui.list({
   ]
 });
 
+// The two reminder lists show a few rows until opened, so everyone else stays
+// near the top. A person's page shows as many of their latest entries.
+const FEW = 3;
+const opened = new Set();
+const firstRows = (id, rows) => (opened.has(id) ? rows : rows.slice(0, FEW));
+const allLink = (id, count) => (count > FEW && !opened.has(id) ? `<button type="button" class="ext-link" data-action="show_all" data-value="${id}">Show all ${count}</button>` : "");
+
+const group = (title, body, options) => String(aquamarine.ui.section(title, aquamarine.ui.raw(body), options));
+
 function listPage(everyone, interactions, ideas) {
   const last = lastSeen = lastContact(interactions);
   const unarchived = everyone.filter((p) => !p.data.archived);
-  const { items: shown, active: filtering, toolbar } = list.apply(list.filter("show") === "archived" ? everyone : unarchived);
+  // Archived people show when they are looked for, or when there is nobody else.
+  const all = list.search || list.filter("show") === "archived" || !unarchived.length;
+  const { items: shown, total, active: filtering, toolbar, more } = list.apply(all ? everyone : unarchived, { count: everyone.length });
   const ideaCount = new Map();
   for (const g of ideas) for (const id of giftPeople(g)) ideaCount.set(id, (ideaCount.get(id) || 0) + 1);
   const soon = filtering ? [] : upcoming(unarchived, interactions);
   const due = filtering ? [] : unarchived.filter(isDue);
-  const favorites = filtering ? [] : unarchived.filter((p) => p.data.favorite);
   // One row per person, at their soonest date; later ones join its line.
   const soonByPerson = new Map();
   for (const s of soon) soonByPerson.set(s.person.id, [...(soonByPerson.get(s.person.id) || []), s]);
   const soonHtml = soonByPerson.size
-    ? `<section class="section"><h2>Coming up</h2><ul class="ext-rows">${[...soonByPerson.values()].map(([first, ...later]) => {
+    ? group("Coming up", `<ul class="ext-rows">${firstRows("soon", [...soonByPerson.values()]).map(([first, ...later]) => {
       const n = ideaCount.get(first.person.id);
       const detail = [
         `${escape(first.label)}${first.years ? `, turns ${first.years}` : ""}`,
@@ -412,36 +426,18 @@ function listPage(everyone, interactions, ideas) {
         later.length ? "" : n ? plural(n, "gift idea") : ""
       ].filter(Boolean).join(", ");
       return row(first.person, detail, whenText(first.days));
-    }).join("")}</ul></section>`
+    }).join("")}</ul>${allLink("soon", soonByPerson.size)}`)
     : "";
   const dueHtml = due.length
-    ? `<section class="section"><h2>Get in touch</h2><ul class="ext-rows">${due.map((p) => row(p, escape(work(p.data)), last.get(p.id) ? `Talked ${ago(last.get(p.id))}` : "Never logged")).join("")}</ul></section>`
+    ? group("Get in touch", `<ul class="ext-rows">${firstRows("due", due).map((p) => row(p, escape(work(p.data)), last.get(p.id) ? `Talked ${ago(last.get(p.id))}` : "Never logged")).join("")}</ul>${allLink("due", due.length)}`)
     : "";
-  const favoritesHtml = favorites.length
-    ? `<section class="section"><h2>Favorites</h2><ul class="ext-rows">${favorites.map((p) => row(p, escape(work(p.data)))).join("")}</ul></section>`
-    : "";
-  const detail = list.filter("show") === "close" ? (p) => closeLine(p.data.close) : (p) => [escape(work(p.data)), fact(p, last)].filter(Boolean).join(" · ");
-  const all = shown.length
-    ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
-    : filtering
-      ? String(emptyState("Nothing matches these filters", { label: "Clear filters", action: list.clearAction }))
-      : String(emptyState(everyone.length ? "Everyone is archived" : "No people yet"));
+  const detail = list.filter("show") === "close" ? (p) => closeLine(p.data.close) : (p) => escape(work(p.data) || (p.data.close?.kind ?? ""));
+  const rows = shown.length
+    ? group(filtering ? "Matches" : "Everyone", `<ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : last.get(p.id) ? `Talked ${ago(last.get(p.id))}` : "")).join("")}</ul>${more}`, filtering ? {} : { count: total })
+    : String(everyone.length ? emptyState("Nothing matches", { label: "Clear", action: list.clearAction }) : emptyState("No people yet"));
   const actions = `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New person", icon: "plus", go: "new", key: "n", primary: true }])}</div>`;
   return `<header><h1>People</h1>${actions}</header>` +
-    (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
-}
-
-// Below this many people the whole list fits on screen, so search and the
-// filters are left out. A filter already on keeps them, to turn it off.
-const SEARCH_FROM = 10;
-
-// One thing to know about a person at a glance: a birthday this month,
-// else when you last talked.
-function fact(p, last) {
-  const birthday = nextOccurrence(p.data.birthday);
-  if (birthday && birthday.days <= 30) return `Birthday ${whenText(birthday.days).toLowerCase()}`;
-  const talked = last.get(p.id);
-  return talked ? `Talked ${ago(talked)}` : "";
+    toolbar + (soonHtml && dueHtml ? `<div class="ext-split ext-split-even">${soonHtml}${dueHtml}</div>` : soonHtml + dueHtml) + rows;
 }
 
 function deleteLink(action, id, what) {
@@ -466,10 +462,9 @@ function relationsOf(record, everyone) {
   return [...out.values()].sort((a, b) => byName(a.person, b.person));
 }
 
-function profileHeader(record, tab, counts, size) {
+function profileHeader(record, tab, counts) {
   const p = shown(record.data);
-  const compact = size === "compact";
-  const subtitle = compact ? "" : [p.pronouns || "", work(p)].filter(Boolean).join(", ");
+  const subtitle = [p.pronouns || "", work(p)].filter(Boolean).join(", ");
   const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
   const header = aquamarine.ui.recordHeader({
     back: { label: "People", go: "" },
@@ -495,8 +490,7 @@ function overviewTab(record, everyone, interactions) {
   const byId = new Map(everyone.map((e) => [e.id, e]));
   const birthday = p.birthday && nextOccurrence(p.birthday);
   const introducer = p.introduced_by && byId.get(p.introduced_by);
-  const lastTalked = lastContact(interactions).get(record.id);
-  const remind = (value) => `<button type="button" class="btn-quiet small" data-action="remind" data-value="${value}">Add a task</button>`;
+  const remind = (value) => ` <button type="button" class="ext-link" data-action="remind" data-value="${value}">Add a task</button>`;
   // A countdown and a task button only for dates that repeat.
   const dateRow = (label, value, next, task) => [label,
     `<span>${shownDate(value)}</span>${next ? ` <span class="muted">${next.years && task === "birthday" ? `turns ${next.years} ` : ""}${whenText(next.days).toLowerCase()}</span>${remind(task)}` : ""}`];
@@ -516,7 +510,7 @@ function overviewTab(record, everyone, interactions) {
     ["Introduced by", introducer ? `<button type="button" class="ext-link" data-go="${escape(introducer.id)}">${escape(introducer.data.name)}</button>` : ""]
   ].filter(([, v]) => v);
   const facts = (rows) => rows.length ? `<dl class="ext-facts-list ext-facts-aligned">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
-  const section = (title, body) => body ? `<section class="section"><h2>${title}</h2>${body}</section>` : "";
+  const section = (title, body) => body ? group(title, body) : "";
   const contacts = contactsOf(p).map((c) => [c.label ? escape(c.label.charAt(0).toUpperCase() + c.label.slice(1)) : CONTACT_TYPES[c.type] || "Contact", linked(c.value, contactUrl(c))]);
   const socials = socialsOf(p).map((s) => [escape(s.label || NETWORKS[s.network] || "Other"), linked(s.handle, socialUrl(s.network, s.handle))]);
   const reach = [...contacts, ...socials];
@@ -525,23 +519,28 @@ function overviewTab(record, everyone, interactions) {
   const tags = record.tags || [];
   const summary = p.close?.kind && p.close.summary ? prose(p.close.summary) : "";
   const empty = !about.length && !details.length && !reach.length && !rels && !dates.length && !tags.length;
-  return quickLog(record, everyone, lastTalked ? ago(lastTalked) : "") +
-    logSuggestions(record) +
-    (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
-    facts([...dates, ...details]) +
-    section("About", about.length || summary ? facts(about) + summary : "") +
-    section("Reach", facts(reach)) +
-    section("People they know", rels ? `<ul class="ext-rows">${rels}</ul>` : "") +
-    (empty ? String(emptyState("Add how you met, their birthday and how to reach them", { label: `Edit ${p.name}`, go: `${record.id}/edit` })) : "") +
-    notesSection(record);
+  const known = [...about, ...dates, ...details];
+  const now = iso(today());
+  const latest = interactions.filter((i) => i.data.date && i.data.date <= now)
+    .sort((a, b) => b.data.date.localeCompare(a.data.date)).slice(0, FEW);
+  return `<div class="ext-split">` +
+    (reach.length ? `<div class="ext-side ext-side-first">${section("Reach", facts(reach))}</div>` : "") +
+    `<div class="ext-main">` + quickLog(record, everyone) +
+      logSuggestions(record, section("Latest", latest.length ? `<ul class="people-log-list">${latest.map((i) => logItem(record, i, byId)).join("")}</ul>` : "")) +
+      notesSection(record) +
+    `</div><aside class="ext-side" aria-label="Details">` +
+      section("About", (known.length ? facts(known) : "") + summary + (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "")) +
+      section("People they know", rels ? `<ul class="ext-rows">${rels}</ul>` : "") +
+      (empty ? `<p class="muted">No details yet</p>` : "") +
+    `</aside></div>`;
 }
 
 function notesSection(record) {
   const p = shown(record.data);
   return `<section class="section">` +
-      aquamarine.ui.writingField("notes", p.notes || "", { action: "notes", label: "Notes", maxLength: 20000 }) +
+      aquamarine.ui.writingField("notes", p.notes || "", { action: "notes", label: "Notes", placeholder: `Anything to remember about ${p.name}`, maxLength: 20000 }) +
     `</section>` +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
+    String(aquamarine.ui.section("Linked from", aquamarine.ui.mentions(record.id, { empty: "", noteAction: { action: "log_note", label: "Log as hangout" } })));
 }
 
 // Where the app shows the AI's waiting changes to this person's log. An
@@ -578,18 +577,16 @@ const LIFE_EVENT = "life_event";
 
 // One box for anything that happened: a catch-up, a plan or a life event.
 // The rarer fields wait under More so the box stays one line plus a row.
-function quickLog(record, everyone, last = "") {
+function quickLog(record, everyone) {
   const p = shown(record.data);
   const draft = logDrafts.get(record.id) || {};
   const kinds = [...Object.entries(KINDS), [LIFE_EVENT, "Life event"]];
   const kindOptions = kinds.map(([k, label]) => `<option value="${k}"${k === (draft.kind || "talked") ? " selected" : ""}>${label}</option>`).join("");
   const field = aquamarine.ui.writingField("next_time", p.next_time || "", { action: "next_time", label: "Next time", maxLength: 2000 });
-  // An empty Next time waits behind a link, so the page leads with the log.
   const next = p.next_time
     ? `<div class="people-next">${field}</div>`
-    : `<details class="people-next people-next-add"><summary class="ext-link">Add next time</summary>${field}</details>`;
-  return next +
-    `<form class="people-quicklog" data-action="log">` +
+    : `<details class="people-next people-next-add"><summary class="ext-link">Add a note for next time</summary>${field}</details>`;
+  return `<form class="people-quicklog" data-action="log">` +
       `<textarea name="summary" rows="1" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
       `<div class="people-quicklog-row">` +
         `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
@@ -600,10 +597,9 @@ function quickLog(record, everyone, last = "") {
           aquamarine.ui.recordPicker("refs", [], { placeholder: "Link a record" }) +
           `<label class="ext-check"><input type="checkbox" name="calendar" value="1"> Add to calendar</label>` +
         `</div></details>` +
-        (last ? `<span class="muted people-quicklog-last">Last talked ${last}</span>` : "") +
         `<button class="btn">Log</button>` +
       `</div>` +
-    `</form>`;
+    `</form>` + next;
 }
 
 function timelineTab(record, everyone, interactions, gifts, debts) {
@@ -637,10 +633,10 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
     if (!years.has(year)) years.set(year, []);
     years.get(year).push(item.html);
   }
-  const group = (id, heading, rows) => `<section class="section" data-group="${escape(id)}"><h2>${escape(heading)}</h2><ul class="people-log-list">${rows.join("")}</ul></section>`;
+  const entries = (id, heading, rows) => `<div data-group="${escape(id)}">${group(heading, `<ul class="people-log-list">${rows.join("")}</ul>`)}</div>`;
   return quickLog(record, everyone) + logSuggestions(record,
-    (planned.length ? group("upcoming", "Coming up", planned.map((i) => logItem(record, i, byId))) : "") +
-    [...years].map(([year, rows]) => group(year.toLowerCase(), year, rows)).join(""));
+    (planned.length ? entries("upcoming", "Coming up", planned.map((i) => logItem(record, i, byId))) : "") +
+    [...years].map(([year, rows]) => entries(year.toLowerCase(), year, rows)).join(""));
 }
 
 function giftsTab(record, everyone, gifts) {
@@ -1017,7 +1013,7 @@ aquamarine.views.register({
   id: "people",
   name: "People",
   icon: "users",
-  async render({ path, size }) {
+  async render({ path }) {
     const [id, sub = ""] = path.split("/");
     const editing = id === "new" || sub === "edit";
     if (!editing) drafts.clear();
@@ -1050,13 +1046,17 @@ aquamarine.views.register({
         : tab === "gifts" ? giftsTab(record, everyone, gifts) + elsewhere()
           : tab === "money" ? moneyTab(record, everyone, debts) + elsewhere()
             : overviewTab(record, everyone, interactions);
-      return shown + profileHeader(record, tab, counts, size) + body;
+      return shown + profileHeader(record, tab, counts) + body;
     } finally {
       problem = "";
       fieldErrors = {};
     }
   },
   async action(name, data, { path }) {
+    if (name === "show_all") {
+      opened.add(data.value);
+      return;
+    }
     if (name === "undo_run") return runUndo(String(data.value));
     // A list row's menu names its person in the value; a person's page is the path.
     const [pathId] = path.split("/");
@@ -1162,7 +1162,13 @@ aquamarine.views.register({
       const value = person[field] ? null : true;
       await aquamarine.records.update(PEOPLE, id, { [field]: value });
       if (field === "archived") await syncBirthday(id, { ...person, archived: value });
-      return;
+      if (field !== "archived" || !value) return;
+      const undo = undoToast(async () => {
+        const now = (await aquamarine.records.get(PEOPLE, id)).data;
+        await aquamarine.records.update(PEOPLE, id, { archived: null });
+        await syncBirthday(id, { ...now, archived: null });
+      });
+      return { toast: { text: `Archived ${nameOf(person)}`, undo } };
     }
     if (name === "log" && data.kind === LIFE_EVENT) {
       const label = String(data.summary || "").trim().slice(0, 200);
