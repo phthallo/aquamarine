@@ -102,7 +102,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    room. While the box has focus the latest lines and replies show above it. */
 [data-tile-short] .today-timeline > .today-tray { gap: 4px; padding-top: 8px; }
 [data-tile-short] .today-timeline > .today-tray:not(:focus-within) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
-[data-tile-short] .today-timeline > .today-tray:focus-within > .tray-log { max-height: 30cqh; overflow-y: auto; }
+[data-tile-short] .today-timeline > .today-tray:focus-within > .tray-log { max-height: 30cqh; margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the count done, the Now task
    with its main action (with none, the first task that fits a gap, with Do
@@ -281,8 +281,10 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry.earlier > time { grid-column: 1 / -1; }
 .tray-entry > .tray-said { grid-column: 2; }
 @container not (min-width: 760px) {
-  /* The entries and an opened reply scroll in their own box, so the Now card stays in view. */
-  .today-timeline > .today-tray > .tray-log { max-height: 40cqh; overflow-x: hidden; overflow-y: auto; }
+  /* The entries and an opened reply scroll in their own box, so the Now card
+     stays in view. The inline padding holds the check, which sticks out of
+     its row by up to 12px. */
+  .today-timeline > .today-tray > .tray-log { max-height: 40cqh; margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 }
 [data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed) { display: none; }
 .tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
