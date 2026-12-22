@@ -17,7 +17,7 @@ const stops: (() => void)[] = [];
 // notifications showing.
 function fakeBrowser({ permission = "default", answer = "granted", agent = FIREFOX }: { permission?: string; answer?: string; agent?: string } = {}) {
   const shown: { tag: string; close: () => void }[] = [];
-  const state = { subscription: null as null | { options: { applicationServerKey: ArrayBuffer }; toJSON: () => object; unsubscribe: () => Promise<boolean> }, made: 0, shown };
+  const state = { subscription: null as null | { options: { applicationServerKey: ArrayBuffer }; toJSON: () => object; unsubscribe: () => Promise<boolean> }, made: 0, refuse: false, shown };
   const asked = vi.fn(async () => (FakeNotification.permission = answer));
   class FakeNotification {
     static permission = permission;
@@ -26,6 +26,7 @@ function fakeBrowser({ permission = "default", answer = "granted", agent = FIREF
   const pushManager = {
     getSubscription: async () => state.subscription,
     subscribe: async ({ applicationServerKey }: { applicationServerKey: Uint8Array<ArrayBuffer> }) => {
+      if (state.refuse) throw new DOMException("push service error", "AbortError");
       const endpoint = `https://push.test/${++state.made}`;
       return state.subscription = {
         options: { applicationServerKey: applicationServerKey.slice().buffer },
@@ -35,17 +36,21 @@ function fakeBrowser({ permission = "default", answer = "granted", agent = FIREF
     }
   };
   const registration = { pushManager, getNotifications: async () => [...shown] };
+  const serviceWorker = Object.assign(new EventTarget(), { getRegistration: async () => registration, ready: Promise.resolve(registration) });
+  // The push service ends the subscription, and the worker (sw/sw.ts) tells the page.
+  const drop = () => {
+    state.subscription = null;
+    serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "push-changed" } }));
+  };
   vi.stubGlobal("Notification", FakeNotification);
-  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), {
-    serviceWorker: { getRegistration: async () => registration, ready: Promise.resolve(registration) }
-  }));
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { serviceWorker }));
   Object.defineProperty(navigator, "userAgent", { value: agent, configurable: true });
-  return { state, asked, Notification: FakeNotification };
+  return { state, asked, drop, Notification: FakeNotification };
 }
 
 async function open(key: string | null = KEY, storage: Record<string, string> = {}) {
   const server = fakeServer({});
-  const push = { key };
+  const push = { key, down: false };
   const sent: { method: string; path: string; body: any; token: string }[] = [];
   const fetch = (async (url: string, init: RequestInit = {}) => {
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -53,6 +58,7 @@ async function open(key: string | null = KEY, storage: Record<string, string> = 
     if (path.startsWith("/push/") || (path === "/session" && method === "DELETE")) {
       sent.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : null, token: new Headers(init.headers).get("Authorization") ?? "" });
     }
+    if (push.down) throw new TypeError("Failed to fetch");
     if (path === "/push/key") return new Response(JSON.stringify({ public_key: push.key }), { headers: { "Content-Type": "application/json" } });
     if (path === "/push/subscription") return new Response(null, { status: 204 });
     return server.fetch(url, init);
@@ -127,6 +133,46 @@ describe("web push in the browser", () => {
     await askForAlerts(store);
     expect(browser.state.made).toBe(2);
     expect([...new Uint8Array(browser.state.subscription!.options.applicationServerKey)]).toEqual([4, 9, 9, 9]);
+  });
+
+  it("subscribes once the server answers again when it couldn't be reached at the start", async () => {
+    fakeBrowser({ permission: "granted" });
+    const { store, push, requests } = await open();
+    push.down = true;
+    watchPush(store);
+    await vi.waitFor(() => expect(requests()).toEqual(["GET /push/key"]));
+    await store.sync();
+    expect(store.offline).toBe(true);
+    expect(requests()).toEqual(["GET /push/key"]);
+    push.down = false;
+    await store.sync();
+    await vi.waitFor(() => expect(requests()).toEqual(["GET /push/key", "GET /push/key", "PUT /push/subscription"]));
+  });
+
+  it("subscribes again when the browser drops the subscription, only in the workspace it was for", async () => {
+    const browser = fakeBrowser({ permission: "granted" });
+    const { store, sent } = await open();
+    await askForAlerts(store);
+    sent.length = 0;
+    browser.drop();
+    await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "PUT", body: { endpoint: "https://push.test/2" } }));
+
+    store.write("push_account", "a2");
+    browser.drop();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(browser.state.made).toBe(2);
+  });
+
+  it("alerts from a sync when the browser drops the subscription and can't make another", async () => {
+    const browser = fakeBrowser({ permission: "granted" });
+    const { store } = await open();
+    const notify = vi.fn(async () => {});
+    watchReminders(store, notify);
+    await askForAlerts(store);
+    browser.state.refuse = true;
+    browser.drop();
+    remind(store, "n1");
+    expect(notify).toHaveBeenCalledTimes(1);
   });
 
   it("switched off, removes the subscription, shows nothing from a sync, and stays off when a reminder is picked", async () => {

@@ -51,15 +51,58 @@ const browser = {
 const device = async () => (inTauri() ? import("./android_push") : browser);
 
 // Sent again on every start: the server drops a subscription that its push
-// service reported gone. Throws when the server can't be reached. `ask`: the
-// person just asked for alerts, so Android may ask which push app to use.
+// service reported gone. When the server can't be reached it throws, and
+// tries again once the device is back online. `ask`: the person just asked
+// for alerts, so Android may ask which push app to use.
 export async function subscribe(store: Store, ask = false) {
+  try {
+    await subscribeNow(store, ask);
+  } catch (e) {
+    if (e instanceof ApiError && e.unreachable) subscribeOnceBack(store);
+    throw e;
+  }
+}
+
+const waiting = new WeakSet<Store>();
+
+function subscribeOnceBack(store: Store) {
+  if (waiting.has(store)) return;
+  waiting.add(store);
+  // This request can fail before a sync finds the server unreachable.
+  let lost = store.offline;
+  const stop = store.subscribe(() => {
+    lost ||= store.offline;
+    if (!lost || store.offline) return;
+    stop();
+    waiting.delete(store);
+    void subscribe(store).catch(() => {});
+  });
+}
+
+const listening = new WeakSet<Store>();
+
+// The service worker says that the browser ended or replaced the
+// subscription. Until the server has a new one, syncs alert.
+function watchDropped(store: Store) {
+  if (listening.has(store)) return;
+  listening.add(store);
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if ((e.data as { type?: unknown } | null)?.type !== "push-changed") return;
+    // A tab on another workspace would move the subscription to its own.
+    if (store.read(PUSH_ACCOUNT) !== store.accountId) return;
+    store.write(PUSH_ACCOUNT, null);
+    void subscribe(store).catch(() => {});
+  });
+}
+
+async function subscribeNow(store: Store, ask: boolean) {
   const account = store.accountId;
   const wanted = () => store.signedIn && store.accountId === account && deviceAlerts(store) === "on";
   if (!account || !wanted()) return;
   const api = store.api;
   const push = await device();
   if (!(await push.ready()) || !wanted()) return;
+  if (push === browser) watchDropped(store);
   // An older server has no such route.
   const key = await api.pushKey().catch((e) => {
     if (e instanceof ApiError && e.status === 404) return null;

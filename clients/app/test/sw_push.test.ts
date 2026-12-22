@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { openClicked, shownFor } from "../src/sw/notify";
 
 const ORIGIN = "https://aq.test";
@@ -20,6 +20,26 @@ describe("the notification shown for a push", () => {
     ["fields of another type", data({ id: 1, title: {}, body: [], path: 2 })]
   ])("still has a title for %s", (_, sent) => {
     expect(shownFor(sent)).toEqual({ title: "Aquamarine", options: { data: { path: null }, icon: "/icon.png" } });
+  });
+});
+
+describe("a subscription the push service ended", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("is reported to every open window, which has the session to subscribe again", async () => {
+    const windows = [{ postMessage: vi.fn() }, { postMessage: vi.fn() }];
+    const matchAll = vi.fn(async () => windows);
+    const worker = Object.assign(new EventTarget(), { clients: { matchAll } });
+    vi.stubGlobal("self", worker);
+    vi.stubGlobal("__APP_COMMIT__", "c1");
+    vi.stubGlobal("__APP_BUILT_AT__", "now");
+    await import("../src/sw/sw");
+    const waitUntil = vi.fn();
+    worker.dispatchEvent(Object.assign(new Event("pushsubscriptionchange"), { waitUntil }));
+    await waitUntil.mock.calls[0]?.[0];
+    for (const w of windows) expect(w.postMessage).toHaveBeenCalledWith({ type: "push-changed" });
+    // A window opened before this worker took over isn't controlled by it.
+    expect(matchAll).toHaveBeenCalledWith({ type: "window", includeUncontrolled: true });
   });
 });
 
