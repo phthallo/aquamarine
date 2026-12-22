@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::activity::limit_of;
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
-use super::ai::{agent, browser};
+use super::ai::{agent, browser, workspace};
 use super::needs;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
@@ -303,7 +303,7 @@ async fn finished(
     let rows = sqlx::query(&format!(
         "SELECT f.*, w.name AS workflow, ag.name AS agent, \
            (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = f.id \
-             AND a.status = 'applied') AS made, \
+             AND a.status = 'applied' AND a.tool <> $5) AS made, \
            (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = f.id \
              AND {waiting}) AS waiting \
          FROM (SELECT DISTINCT ON (coalesce(r.session_id, r.conversation_id)) \
@@ -321,6 +321,7 @@ async fn finished(
     .bind(ctx.user.id)
     .bind(time::now() - TimeDelta::days(FINISHED_DAYS))
     .bind(crate::public_form::booking::RUN_KEY)
+    .bind(workspace::NOTIFY_ME)
     .fetch_all(&mut *conn)
     .await?;
     let mut list = Vec::new();

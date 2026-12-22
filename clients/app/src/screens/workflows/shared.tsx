@@ -39,9 +39,12 @@ export function runState(store: Store, r: AiRun): { text: string; tone?: "warn" 
   const waiting = latest.filter((a) => a.status === "proposed" && !a.auto_apply).length;
   if (waiting) return { text: `${waiting} to review`, tone: "warn", open: true };
   if (latest.some((a) => a.status === "proposed")) return { text: "Waiting for a device" };
-  const applied = latest.filter((a) => a.status === "applied").length;
-  if (applied) return { text: `${applied} ${applied === 1 ? "change" : "changes"} made` };
-  if (latest.length) return { text: latest.every((a) => a.status === "undone") ? "Undone" : "Dismissed" };
+  // A sent notification isn't a change, and can't be undone with the rest.
+  const changes = latest.filter((a) => a.tool !== "notify_me" || a.status !== "applied");
+  const made = changes.filter((a) => a.status === "applied").length;
+  if (made) return { text: `${made} ${made === 1 ? "change" : "changes"} made` };
+  if (changes.length) return { text: changes.every((a) => a.status === "undone") ? "Undone" : "Dismissed" };
+  if (latest.length) return { text: latest.length === 1 ? "Notification sent" : `${latest.length} notifications sent` };
   return { text: r.reply ? "Done" : "No changes" };
 }
 

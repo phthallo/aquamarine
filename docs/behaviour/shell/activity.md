@@ -74,7 +74,7 @@ The **details sheet** has the verb line as its title and the buttons "Open" (for
 
 - **Undo on a receipt of AI or MCP changes.** It undoes the applied changes of the receipt that can still be undone, as "Undo" does in the AI bar ([proposed actions](../ai/proposed-actions.md); the window is 24 hours). A note says "Undone", or "<n> changes undone". The receipt then reads "undone" under it. If the server refuses, an error note shows and the row stays as it was.
 - **Undo on a receipt you made.** Offered only when the receipt is yours, lists every record it touched, and each record was created, is still there and is a task, a project or a routine. It deletes them with one note, "Deleted <name>" or "Deleted <n> records", whose Undo brings every one back while the note is shown. The row then loses its button.
-- **Receipts with no Undo.** Another member's, an extension's or a client's changes, updates and deletes, changes of notes and events, and a receipt of an AI change that was dismissed, failed or is no longer undoable.
+- **Receipts with no Undo.** Another member's, an extension's or a client's changes, updates and deletes, changes of notes and events, a notification that a workflow sent ("Sent notification"), and a receipt of an AI change that was dismissed, failed or is no longer undoable.
 - **A record's name, or "Open" in the details sheet.** Opens the record and leaves Activity in its tab. A row has no Open button: its record's name is the link.
 
 ## Modifiers

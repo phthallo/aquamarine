@@ -860,7 +860,7 @@ const CORE: Record<string, [string, string]> = {
   routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"],
   views_create: ["Add", "saved view"],
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
-  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"]
+  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], notify_me: ["Send", "notification"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", new: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 
@@ -937,7 +937,7 @@ const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
-  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed"
+  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent"
 };
 
 // "added", for "6 added · Undo all". A change saved at once was never

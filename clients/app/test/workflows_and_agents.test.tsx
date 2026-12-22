@@ -103,17 +103,20 @@ describe("Workflows and agents", () => {
     const at = (hour: number) => `2026-12-07T0${hour}:00:00Z`;
     const run = (id: string, hour: number, status: string, more = {}) => ({ id, conversation_id: id, prompt: "", reply: null, status, error: null, question: null, actions: [], created_at: at(hour), ...more });
     const change = (id: string, status: string) => ({ id, tool: "tasks_create", summary: "Add task", arguments: {}, status, auto_apply: false, error: null, remote: false, server: null, undoable: true, client: null, created_at: at(1) });
+    const told = (id: string) => ({ ...change(id, "applied"), tool: "notify_me", summary: "Notify you: “Badges are printed”", undoable: false });
     const { el, tab, row, button, sent } = await open("tab=runs", {
-      workflows: [workflow({ last_run: { id: "r1", status: "running", at: at(6), error: null, waiting: 0 } }), workflow({ id: "w2", name: "Broken" }), workflow({ id: "w3", name: "Sorter" }), workflow({ id: "w4", name: "Saver" })],
+      workflows: [workflow({ last_run: { id: "r1", status: "running", at: at(6), error: null, waiting: 0 } }), workflow({ id: "w2", name: "Broken" }), workflow({ id: "w3", name: "Sorter" }), workflow({ id: "w4", name: "Saver" }), workflow({ id: "w5", name: "Teller" }), workflow({ id: "w6", name: "Undone teller" })],
       workflowRuns: {
         w1: [run("r1", 6, "running")], w2: [run("r2", 5, "failed", { error: "No model key." })],
-        w3: [run("r3", 4, "done", { actions: [change("x1", "proposed")] })], w4: [run("r4", 3, "done", { actions: [change("x2", "applied")] })]
+        w3: [run("r3", 4, "done", { actions: [change("x1", "proposed")] })], w4: [run("r4", 3, "done", { actions: [change("x2", "applied"), told("x3")] })],
+        w5: [run("r5", 2, "done", { actions: [told("x4")] })], w6: [run("r6", 1, "done", { actions: [change("x5", "undone"), told("x6")] })]
       }
     });
-    await vi.waitFor(() => expect(tab().querySelectorAll("tbody tr")).toHaveLength(4));
+    await vi.waitFor(() => expect(tab().querySelectorAll("tbody tr")).toHaveLength(6));
     const shown = () => [...tab().querySelectorAll("tbody tr")].map((r) => [".gview-open", ".workflows-result", ".workflows-act"].map((part) => r.querySelector(part)!.textContent));
     expect(shown()).toEqual([
-      ["Distill notes", "Running", "Stop"], ["Broken", "Failed: No model key.", "Retry"], ["Sorter", "1 to review", "Review"], ["Saver", "1 change made", "Undo"]
+      ["Distill notes", "Running", "Stop"], ["Broken", "Failed: No model key.", "Retry"], ["Sorter", "1 to review", "Review"], ["Saver", "1 change made", "Undo"],
+      ["Teller", "Notification sent", ""], ["Undone teller", "Undone", ""]
     ]);
     button(row("Distill notes"), "Stop").click();
     await vi.waitFor(() => expect(shown()[0]).toEqual(["Distill notes", "Stopped", ""]));

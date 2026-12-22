@@ -144,7 +144,9 @@ export function sourceLine(r: Receipt): string {
   if (fields.length) parts.push(`changed ${fields.slice(0, 3).join(", ").replace(/_/g, " ")}${fields.length > 3 ? ` +${fields.length - 3}` : ""}`);
   if (r.saves && r.saves > 1) parts.push(`${r.saves} saves`);
   const statuses = new Set(r.actions.map((a) => a.status));
-  if (statuses.has("undone") && statuses.size === 1) parts.push("undone");
+  // A sent notification stays sent when the rest of its run is undone.
+  const kept = r.actions.some((a) => a.status !== "undone" && !(a.tool === "notify_me" && a.status === "applied"));
+  if (statuses.has("undone") && !kept) parts.push("undone");
   else if (statuses.has("failed")) parts.push(statuses.size === 1 ? "failed" : "some failed");
   return parts.join(", ");
 }
