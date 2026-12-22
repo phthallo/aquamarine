@@ -62,7 +62,7 @@
    "shown in" part wraps out of view before the label is ellipsized. */
 .ai-group-head .toggle { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 4px; height: 1.5em; line-height: 1.5em; overflow: hidden; flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .ai-group-head .toggle .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-group-head .ai-to-rows { padding: 2px 0; font-size: var(--text-sm); white-space: nowrap; }
+.ai-group-head .ai-to-rows { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform var(--t-state) var(--ease-out); }
 .ai-group-head .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ai-applied { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--ink-3); white-space: nowrap; }
@@ -235,7 +235,26 @@ span.ai-due { cursor: default; line-height: 22px; }
 @media (hover: hover) and (pointer: fine) { .ai-proposal-bar .label.ai-link:hover { color: var(--ink); } }
 .ai-proposal-list { flex: 1 0 100%; margin: 0; padding: 4px 0; list-style: none; font-size: var(--text-sm); color: var(--ink-2); }
 .ai-proposal-list li { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
-.ai-proposal-list .summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ai-proposal-list .summary { flex: 1; display: flex; flex-wrap: wrap; column-gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.ai-proposal-list .when { color: var(--ink-3); }
+.ai-proposal-list .heading { padding-top: 8px; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-proposal-bar .label .earlier { margin-left: 6px; color: var(--ink-3); }
+/* The calendar's bar floats over the end of the grid, with no height of its
+   own, so the hours never move. The grid keeps its size, and the space after
+   it lets the last hours scroll out from under the bar. The holders that
+   stay at the bottom come after that space. The list opens upwards. */
+.calendar-proposals { position: sticky; bottom: 0; flex: none; height: 0; z-index: calc(var(--z-raised) + 3); }
+.week-wrap:has(> .calendar-proposals > *)::after { content: ""; flex: none; height: 72px; }
+.week-wrap:has(> .calendar-proposals > *) > .week.fit { flex: 0 0 100%; }
+.week-wrap > :is(.calendar-proposals, .calendar-ink-corner) { order: 1; }
+.calendar-proposals .ai-proposal-bar { position: absolute; left: 60px; bottom: 12px; width: max-content; max-width: min(34rem, calc(100% - 72px)); margin: 0; padding: 6px 6px 6px 12px; border: 0; background: var(--popover); box-shadow: var(--shadow); }
+.calendar-proposals .ai-proposal-list { order: -1; max-height: min(40vh, 260px); overflow-y: auto; }
+:root[data-phone="on"] .calendar-proposals .ai-proposal-bar { left: 12px; width: calc(100% - 24px); max-width: none; }
+:root[data-phone="on"] .calendar-proposals .label { flex: 1 1 0; }
+:root[data-phone="on"] .calendar-proposals .earlier { display: block; margin: 0; font-size: var(--text-xs); }
+:root[data-phone="on"] .week-wrap:has(> .calendar-proposals > *) > .calendar-ink-corner .ink-tools { bottom: 84px; }
+:root[data-eink="on"] .calendar-proposals .ai-proposal-bar { border: 1px solid var(--ink); box-shadow: none; }
+:root[data-eink="on"] .week-wrap:has(> .calendar-proposals > *)::after { height: 88px; }
 .ai-proposal-bar.applied { border-color: transparent; color: var(--ink-3); }
 .ai-bulk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 .ai-hunk .ai-decide { margin: 0 4px; vertical-align: 1px; opacity: 0; font-family: var(--font-sans, inherit); }

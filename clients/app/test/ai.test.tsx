@@ -137,7 +137,7 @@ describe("AI", () => {
     expect(card.querySelector(".ai-reply")!.textContent).toContain("Renamed it.");
 
     // The list shows the rename on the task's row, so the answer links to it rather than repeating its buttons.
-    await vi.waitFor(() => expect(card.querySelector(".ai-to-rows")?.textContent).toBe("1 task below ↓"));
+    await vi.waitFor(() => expect(card.querySelector(".ai-to-rows")?.textContent).toBe("1 task below"));
     expect(card.querySelector(".ai-item")).toBeNull();
     fireEvent.click([...document.querySelectorAll('.content [data-ai-action="x1"] button')].find((b) => b.textContent === "Change task")!);
     // The answer lists the change again a frame after the row stops showing it as waiting.
