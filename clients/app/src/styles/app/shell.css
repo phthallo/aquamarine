@@ -91,7 +91,7 @@
 /* Today's tray and the AI bar are modules on the case too. */
 .app > :is(.ai-bar, .today-tray:not(.docked)) { margin: var(--gap) var(--gap) 0 0; border: 1px solid transparent; border-radius: var(--panel-radius); background: var(--bg); }
 
-/* Rounded panels (the default): every pane is a module, with the case
+/* Separate panels (`rounded`, the default): every pane is a module, with the case
    showing in the gutter between them. The leaf is not clipped, because the
    widget tray drops out of the tab strip; its body is. */
 .tiles { --split-gap: var(--gap); --divider-hit: max(5px, var(--gap)); background: none; }
@@ -100,7 +100,7 @@
 :is(.workspace .tabs, .leaf-head) { border-radius: calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px) 0 0; }
 .leaf-body { overflow: clip; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
 @media (hover: hover) and (pointer: fine) { :where(:root:not([data-eink="on"]) .leaf-head.over) + .leaf-body { border-radius: calc(var(--panel-radius) - 1px); } }
-/* Flush: the same case, header and footer, but the panes form one module
+/* Joined panels (`flush`): the same case, header and footer, but the panes form one module
    with hairlines between them. */
 [data-panels="flush"] .tiles { --split-gap: 1px; --divider-hit: 5px; background: var(--line); border-radius: var(--panel-radius); overflow: clip; }
 [data-panels="flush"] .leaf { border: 0; border-radius: 0; }
@@ -110,7 +110,7 @@
    and corners cost a 360px screen about 22px a side. */
 :root[data-phone="on"] .app { --gap: 0px; --panel-radius: 0px; }
 :root[data-phone="on"] .app > .content { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); background: var(--bg); }
-:root[data-phone="on"] :is(.leaf, .workspace.inside > *) { border: 0; }
+:root[data-phone="on"] .leaf { border: 0; }
 :root[data-phone="on"] .app > :is(.ai-bar, .today-tray) { margin: 0; border: 0; border-radius: 0; }
 :root[data-phone="on"] :is(.page, .page.wide) { padding: 12px 16px 24px; }
 :root[data-phone="on"] .mobile-bar .pane-title { font-size: var(--text-lg); }

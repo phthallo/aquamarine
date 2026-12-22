@@ -112,16 +112,15 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 
 The "Time zone" control is a button that opens a list with a search field. The user types part of a city or region name, or an offset such as "sydney", "new york" or "gmt+10", and the list narrows. Up and Down move through the list and Enter picks the highlighted zone. Zones that Chromium lists by an old name (for example Asia/Calcutta) also match their current name ("Kolkata").
 
-**"Appearance" tab.** Four rows, then the theme presets, then three subpage rows. On a phone (a touch screen at most 720 px wide) "Panels" and "Widgets" are hidden.
+**"Appearance" tab.** Three rows, then the theme presets, then four subpage rows. On a phone (a touch screen at most 720 px wide) "Panels" is hidden.
 
 | Label | Control | Choices | Default | What it changes |
 |---|---|---|---|---|
 | Font | Segments | Sans, Serif, Mono | Sans | The app's font family. |
 | Density | Segments | Comfortable, Compact | Comfortable | Row and control spacing. |
-| Panels | Segments | Flush, Rounded | Flush | Hint: "Rounded draws the sidebar and each pane as a separate card." |
-| Widgets | Segments | Separate panes, Inside the main panel | Separate panes | Inside the main panel keeps the same panes, dividers and drag-to-tile, but draws them on the main panel's background with no borders, gaps or header fills between them, so the widgets read as part of the main panel. Below 768px the panes are shown one at a time either way. The saved layout is the same in both modes. |
+| Panels | Segments | Separate, Joined | Separate | Separate draws each pane as a rounded panel with a gap between them. Joined draws the panes as one panel with 1 px lines between them. The panes, dividers, dragging and saved layout are the same in both. Below 768px the panes are shown one at a time either way. Stored as `rounded` and `flush`. |
 
-Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no control for the "theme" and "accent" preferences themselves: the preset sets the theme and the accent, and the "Accent" colour override, on the "Colours and shape" subpage, changes the accent. A last group headed "Customise" has three subpage rows: "Colours and shape", "Saved themes" and "Custom CSS". The first two hold the rest of the theme editor. "Custom CSS" holds a field labelled "CSS" (hint "Loads after the theme's colours.") and the switch "Apply it to extension views and widgets"; all of these are described in [theme](theme.md). Custom CSS is each member's own, and any member can change it.
+Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no control for the "theme" and "accent" preferences themselves: the preset sets the theme and the accent, and the "Accent" colour override, on the "Colours and shape" subpage, changes the accent. A last group headed "Customise" has four subpage rows: "Colours and shape", "Saved themes", "Custom CSS" and "E-ink display". The first two hold the rest of the theme editor. "Custom CSS" holds a field labelled "CSS" (hint "Loads after the theme's colours.") and the switch "Apply it to extension views and widgets"; all of these are described in [theme](theme.md). Custom CSS is each member's own, and any member can change it.
 
 **"Workday" tab.** The first four rows are workspace preferences and are greyed out for a plain member.
 
@@ -207,7 +206,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **Archived and locked state.** No interaction.
 
-**Workspace folder.** On the desktop app the appearance settings (theme, accent, font, density, panels, widgets, colour overrides, style, saved themes, clock, week start, start page) and the custom CSS are written into the workspace folder's `.aquamarine` folder after every sync, and the layout to `layout.json`. Edits made to those files are not read back.
+**Workspace folder.** On the desktop app the appearance settings (theme, accent, font, density, panels, colour overrides, style, saved themes, clock, week start, start page) and the custom CSS are written into the workspace folder's `.aquamarine` folder after every sync, and the layout to `layout.json`. Edits made to those files are not read back.
 
 **Publishing.** No interaction. A page's publisher's theme is copied when the page is published ([publishing](../notes/publishing.md)).
 

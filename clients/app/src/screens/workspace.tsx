@@ -157,9 +157,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const shownPane = () => Math.min(pane(), panes().length - 1);
   const showMain = () => setPane(Math.max(0, leaves(layout).findIndex((n) => n.type === "main")));
   const shown = (node: LayoutNode) => narrow() && panes()[shownPane()] === node;
-  // The `widget_placement` preference: the same panes, drawn on the main
-  // panel's background so the widgets read as part of it.
-  const [inside, setInside] = createSignal(store.pref("widget_placement") === "inside");
   // The pane shown full screen, if any. Not saved.
   const [fullChoice, setFull] = createSignal<LayoutNode | null>(null);
   // A narrow screen already shows one pane at a time.
@@ -977,7 +974,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const dispose = mount(() => {
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
-    createEffect(() => el.classList.toggle("inside", inside()));
     createEffect(() => { structure(); sortPanes(); });
     return (
       <div class="tiles">
@@ -1127,7 +1123,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         layout = fromServer;
         setStructure((n) => n + 1);
       }
-      setInside(store.pref("widget_placement") === "inside");
       setTick((n) => n + 1);
     },
     shortcut(e) {

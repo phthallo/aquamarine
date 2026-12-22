@@ -80,26 +80,6 @@ describe("workspace", () => {
     expect(ws.el.querySelector('[data-kind="recent"] .recent span').textContent).toBe("Packing");
   });
 
-  it("keeps the same tiled panes with widgets inside the main panel", async () => {
-    const saved = { root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } };
-    const { server, store, ws } = await setup(saved);
-    ws.setRoute("today");
-    const before = JSON.parse(JSON.stringify(store.preferences.layout));
-    const place = async (value) => { await store.updatePreferences({ widget_placement: value }); ws.update(); };
-
-    await place("inside");
-    expect(ws.el.classList.contains("inside")).toBe(true);
-    expect(kinds(ws)).toEqual(["tags+counts", "main", "links"]);
-    expect(ws.el.querySelectorAll(".divider")).toHaveLength(2);
-
-    await place("panes");
-    expect(ws.el.classList.contains("inside")).toBe(false);
-    expect(kinds(ws)).toEqual(["tags+counts", "main", "links"]);
-    await wait(450);
-    expect(store.preferences.layout).toEqual(before);
-    expect(server.state.requests.some((r) => r.method === "PATCH" && r.body.preferences.layout)).toBe(false);
-  });
-
   it("keeps a divider drag when an earlier save lands mid-drag", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.3, 0.7] } });
     const tiles = ws.el.firstElementChild;
