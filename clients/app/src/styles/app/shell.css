@@ -99,6 +99,7 @@
 .leaf { border: 1px solid transparent; border-radius: var(--panel-radius); }
 :is(.workspace .tabs, .leaf-head) { border-radius: calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px) 0 0; }
 .leaf-body { overflow: clip; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
+@media (hover: hover) and (pointer: fine) { :where(:root:not([data-eink="on"]) .leaf-head.over) + .leaf-body { border-radius: calc(var(--panel-radius) - 1px); } }
 /* Flush: the same case, header and footer, but the panes form one module
    with hairlines between them. */
 [data-panels="flush"] .tiles { --split-gap: 1px; --divider-hit: 5px; background: var(--line); border-radius: var(--panel-radius); overflow: clip; }
@@ -191,7 +192,7 @@
 .tab[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* A widget leaf: its widgets as tabs in the header, the active one below. */
-.leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: var(--bar); box-sizing: border-box; font-size: 13px; font-weight: 500; color: var(--ink-2); background: var(--bg); }
+.leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: var(--bar); box-sizing: border-box; font-size: var(--text-xs); font-weight: 500; color: var(--ink-2); background: var(--bg); }
 .leaf-head .wtabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
 .leaf-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 /* Under 200 px the header's buttons fold into one ··· button, so the
@@ -215,15 +216,48 @@
 .leaf-head .full-toggle { flex: none; color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .leaf-head .full-toggle:hover { color: var(--ink); } }
 .leaf-head .leaf-close { flex: none; color: var(--ink-3); }
-/* At rest a pane's bar shows only its title. Its buttons (the widget's own,
-   Open, full screen, Close) fade in as one group while the pointer is on the
-   pane or the focus is in it, keeping their places so nothing moves. Touch
-   screens, with no hover, always show them. */
+/* Touch and e-ink keep --bar, which their larger buttons need. */
+@media (pointer: fine) {
+  :root:not([data-eink="on"]) .leaf-head { height: 28px; }
+  :root:not([data-eink="on"]) .leaf-head .icon-btn { min-width: 24px; min-height: 24px; }
+  :root:not([data-eink="on"]) .wtab { height: 24px; }
+}
+/* A bar in the layout (tabs, full screen) shows its buttons while the
+   pointer is on the pane or the focus is in it, keeping their places so
+   nothing moves. Touch and e-ink, with no hover, always show them. */
 @media (hover: hover) and (pointer: fine) {
   .leaf-head .leaf-close:hover { color: var(--ink); }
   .leaf-actions { opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
   /* A settings menu open from the bar has the focus outside the pane. */
-  .leaf:is(:hover, :focus-within) .leaf-actions, .leaf-actions.open, .leaf-actions:has([aria-expanded="true"]) { opacity: 1; }
+  .leaf:is(:hover, :focus-within) .leaf-actions, .leaf-actions.open, .leaf-actions:has([aria-expanded="true"]), [data-eink="on"] .leaf-actions { opacity: 1; }
+
+  /* .over (workspace.tsx): the bar of a pane with one widget lies over the
+     widget. Closed, it is clipped to the strip along the pane's top edge,
+     which is the widget's own padding, so the pointer reaches everything
+     below; clip-path also limits what elementsFromPoint finds for a drop.
+     Resting on the strip opens the bar. */
+  :root:not([data-eink="on"]) .leaf-head.over {
+    --shown: 0; --shield: visible; --wait: 150ms;
+    position: absolute; inset: 0 0 auto; z-index: calc(var(--z-sticky) + 1); background: transparent;
+    clip-path: inset(0 0 calc(100% - 8px) 0);
+    transition: clip-path 0s calc(var(--wait) + var(--t-state)), background-color var(--t-state) var(--ease-out) var(--wait);
+  }
+  /* With 1px between panes the divider's hit area reaches 2px into each, so
+     it goes above the bars. */
+  .tiles > .divider { z-index: calc(var(--z-sticky) + 2); }
+  :root:not([data-eink="on"]) .leaf-head.over:is(:hover:not([data-shut]), .drop-active, :has(:focus-visible, [aria-expanded="true"], .drag-source), :is(.drag-widget, .drag-tab, .drag-kind, .drag-route, .drag-page, .drag-project, .drag-routine) *) {
+    --shown: 1; --shield: hidden; --wait: 0s;
+    background: var(--bar-bg, var(--surface)); clip-path: inset(0 -100vmax -100vmax);
+    transition: clip-path 0s var(--wait), background-color var(--t-state) var(--ease-out) var(--wait);
+  }
+  :root:not([data-eink="on"]) .leaf-head.over:hover:not([data-shut]) { --wait: 120ms; }
+  .leaf-head.over.drop-active { --bar-bg: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+  :root .leaf > .leaf-head.over > * { opacity: var(--shown, 1); transition: opacity var(--t-state) var(--ease-out) var(--wait, 0s); }
+  /* Keeps a press on the closed or closing bar off its unseen buttons. */
+  .leaf-head.over::before { content: ""; position: absolute; inset: 0; z-index: 1; visibility: var(--shield, hidden); transition: visibility 0s var(--wait, 0s); }
+  /* The handle that marks the strip while the pointer is on the pane. */
+  .leaf-head.over::after { content: ""; position: absolute; top: 3px; left: calc(50% - 12px); width: 24px; height: 3px; border-radius: 2px; background: var(--ink-3); opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
+  .leaf:hover > .leaf-head.over::after { opacity: calc(1 - var(--shown, 1)); }
 }
 /* One pane over the whole window, until the toggle or Esc turns it off. */
 .workspace .leaf.full { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }

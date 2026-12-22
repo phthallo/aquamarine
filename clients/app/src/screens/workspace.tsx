@@ -829,7 +829,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} ref={paneEl(leaf)}
         onFocusIn={() => { lastPane = leaf; }} onPointerDown={() => { lastPane = leaf; }}
         aria-label={(tick(), s(), widget() ? widgetTitle(store, widget()) : undefined)} data-kind={widget()?.kind} data-route={widget()?.kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
-        <header class="leaf-head" ref={(head) => {
+        <header class="leaf-head" classList={{ over: widgets().length === 1 && full() !== leaf && !narrow() }} onPointerLeave={(e) => { delete e.currentTarget.dataset.shut; }} ref={(head) => {
           listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at), "widget", (i) => selectWidget(leaf, i));
           ownMenu(head, () => barMenu(head, leaf));
         }}>
@@ -1134,6 +1134,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         return true;
       }
       if (e.key === "Escape" && full()) { e.preventDefault(); setFull(null); return true; }
+      // A bar that the pointer opened covers part of its widget, so Escape
+      // closes it until the pointer leaves (WCAG 1.4.13).
+      if (e.key === "Escape") {
+        const bar = el.querySelector<HTMLElement>(".leaf-head.over:hover");
+        if (bar) bar.dataset.shut = "";
+      }
       // F6 and Shift+F6 move focus to the next or previous pane on screen.
       if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey && !narrow()) {
         const order = visualOrder().map((n) => paneEls.get(n)).filter((p): p is HTMLElement => !!p);

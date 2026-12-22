@@ -492,11 +492,12 @@ async function walk(context, url, seeded, doubleClick) {
 
   // Controls that are not links: a task's tag chip on Lists, and Today's
   // "Open calendar" button.
-  const clickControl = async (name, from, locate, expect) => {
+  const clickControl = async (name, from, locate, expect, reveal) => {
     await page.evaluate((h) => { location.hash = h; }, from);
     const control = locate().first();
     if (!(await control.waitFor({ timeout: 5000 }).then(() => true, () => false))) return fail(`${mode}: ${name} is not on ${from}`);
     await mark();
+    await reveal?.();
     await control.click();
     await landed(name, expect);
   };
@@ -509,7 +510,10 @@ async function walk(context, url, seeded, doubleClick) {
     await page.getByRole("button", { name: "Widgets", exact: true }).click();
     await page.locator(".tray .widget-tile", { hasText: "This week" }).click();
   }
-  await clickControl("Today's \"Open calendar\"", "#/today", openCalendar, "#/calendar");
+  // The button is in the pane's title bar, which opens while the pointer
+  // rests on the pane's top edge.
+  const openBar = () => page.locator(".leaf[data-kind='week'] > .leaf-head").hover({ position: { x: 40, y: 3 } });
+  await clickControl("Today's \"Open calendar\"", "#/today", openCalendar, "#/calendar", openBar);
 
   // A new tab, then a click back on the tab that was open at #/search.
   await awayFrom("#/today");
