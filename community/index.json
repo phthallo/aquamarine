@@ -103,9 +103,9 @@
     "name": "Organisations and places",
     "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
     "author": "Aquamarine",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "url": "entities/",
-    "sha256": "15b8706f3f61a289c923a413ffbeaae29dba73a1612ac4d65cf57b1f42f1393d"
+    "sha256": "bef5faf5e6e5af04d106d13abc963efa5c00eb2cab4dcca428fca516c9355fda"
   },
   {
     "id": "goals",

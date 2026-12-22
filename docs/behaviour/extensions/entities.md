@@ -16,7 +16,7 @@ The tab is named "Orgs and places" in Collections and the sidebar, and its pages
 
 ## The simple case
 
-The person opens the tab and presses "New organisation". They save "Riverside High" with category "school", website "https://riverside.example" and, in People, one person from their People tab. The page opens with "Added Riverside High". It shows the facts "Website riverside.example" and "People" with a link to the person, and under "Linked from" what mentions it. They press "New place" and save "Gym hall" with address "2 Mill Lane" and Part of "Riverside High". The gym's page shows "Part of" with a link to the school.
+The person opens the tab and presses "New organisation or place". They save "Riverside High" with Kind "Organisation", category "school", website "https://riverside.example" and, in People, one person from their People tab. The page opens with "Added Riverside High". It shows the facts "Website riverside.example" and "People" with a link to the person, and under "Linked from" what mentions it. They press it again and save "Gym hall" with address "2 Mill Lane" and Part of "Riverside High". The gym's page shows "Part of" with a link to the school.
 
 ## The interaction, event by event
 
@@ -25,8 +25,7 @@ The person opens the tab and presses "New organisation". They save "Riverside Hi
 | Path | Shows |
 |---|---|
 | `""` | The list |
-| `new` | The form for a new organisation |
-| `new-place` | The form for a new place |
+| `new` | The form for a new place or organisation |
 | `<id>` | The record's page |
 | `<id>/edit` | The form for that record |
 
@@ -34,11 +33,13 @@ A path that names a deleted record shows "This was deleted" and a back link.
 
 ### The list
 
-Each row shows the name, the category and address joined by " · " (when either is set), and the kind on the right. The search box reads "Search organisations and places". Sort is "Name" or "Recently added" (newest first). The filter "Kind" offers "Organisations" and "Places". The list shows 50 rows at a time. With no records the page reads "No organisations or places yet". When the search or filter matches nothing it reads "Nothing matches", with "Clear" while a search or filter is active. "New organisation" (key `n`) and "New place" are in the header. On a phone, "New place" moves into the header's "More" menu and "New organisation" keeps its label, as "New tracker" and "New goal" do in Trackers and Goals, so the header never shows a bare "+".
+Each row shows an icon for the kind (a map pin for a place, a briefcase for an organisation), the name, the category or else the kind under it, and one way to reach it on the right: the address, else the phone number, the website or the email. A long address is cut with "…" at half the row; e-ink wraps it. In a view 640px wide or less, such as on a phone, that line goes under the name, in place of the category. The row's "⋯" menu has "Edit" and "Delete place" or "Delete organisation".
+
+The search box, "Search organisations and places", shows from the first record, and the list follows as you type. It matches the name, the kind, the category, the ways to reach it and the notes, with or without accents. Sort and filter show from ten records, or while one of them is in use. Sort is "Name" or "Recently added" (newest first). The filter "Kind" offers "Organisations" and "Places". The list shows 50 rows at a time. With no records the page reads "No organisations or places yet". When the search or filter matches nothing it reads "Nothing matches", with "Clear". "New organisation or place" (key `n`) is in the header.
 
 ### The page
 
-The header shows the name, and the kind and category joined by " · ". It has "Edit" (key `e`) and "Delete organisation" or "Delete place". Under it, only the facts that are set show:
+The header shows the name, and the category or else the kind. It has "Edit" (key `e`) and "Delete organisation" or "Delete place". "Notes" and "Linked from" are on the left and the facts on the right. When the view is 760px wide or less there is one column with the facts first. Only the facts that are set show:
 
 - **Website:** a link that shows the address without `https://`, `www.` and a trailing slash, and opens the full address.
 - **Email:** a `mailto:` link.
@@ -49,7 +50,7 @@ The header shows the name, and the kind and category joined by " · ". It has "E
 
 ### The form
 
-The form has Name (required, up to 120 characters), Category (up to 60; the hint is "company, school, club" or "café, venue, park"), Address, Website, Email, Phone, "Part of", People and Notes (up to 5,000). The kind is fixed by the button that opened the form and is not shown, so a record keeps its kind when edited.
+The form has Name (required, up to 120 characters), Kind ("Place" or "Organisation", with "Place" chosen for a new record; the title follows it, "New place" or "New organisation"), Category (up to 60; the hint is "café"), Address, Website, Email, Phone, "Part of", People and Notes (up to 5,000).
 
 On save:
 
@@ -57,7 +58,7 @@ On save:
 - "Part of" takes one `entities/` reference, and People takes up to 50 `people/` references. Anything else the pickers send is dropped.
 - An emptied field is removed from the record.
 - A record's own reference in "Part of" is dropped, so it can't be part of itself.
-- An empty name shows "Give it a name." An email without an `@` and a domain part shows "Write an email address such as name@example.com." Either keeps the form.
+- An empty name shows "Give it a name." An email without an `@` and a domain part shows "Write an email address such as name@example.com." Either keeps the form and what was typed.
 
 A new record opens its page with "Added <name>". An edit shows "Saved".
 
@@ -81,5 +82,5 @@ A new record opens its page with "Added <name>". An edit shows "Saved".
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, saving with people and "part of", dropping a self reference, the error messages, the page's facts and links, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, saving with people and "part of", the kind the form opens on, dropping a self reference, the error messages, what a row shows on the right, the page's facts and links, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
 - Not verified: the "Linked from" list. No kept test renders it, so what it shows for tasks and events comes from the manifest's description only.

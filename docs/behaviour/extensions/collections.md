@@ -124,7 +124,7 @@ What was asked for is kept in memory only, for the workspace that is open: it is
 
 - A collection holds up to 5000 records, which is also as far as the list reads in each.
 - Records that changed at the same moment are in the order of their collections' tiles.
-- A new record's form is whatever the extension draws at the listing's `new` path. "Orgs and places" has one entry, "Organisation".
+- A new record's form is whatever the extension draws at the listing's `new` path. "Orgs and places" has one entry, "Place", whose form chooses between a place and an organisation.
 - Text over 200 characters can't be typed in the search field.
 - Two tabs that both show Collections share one history entry when nothing else was opened between them, so the second one shows the first one's search.
 

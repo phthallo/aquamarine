@@ -1,7 +1,7 @@
 {
   "id": "entities",
   "name": "Organisations and places",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "0.1.9",
   "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
   "capture": "An organisation or place the user mentions with details worth keeping, such as a company, school, club, café or venue: add it with entities_add (kind organisation or place), or change it with entities_update.",
@@ -11,7 +11,7 @@
   "collections": {
     "entities": {
       "description": "Organisations and places. `people` and `part_of` hold refs: \"people/<id>\" for people, \"entities/<id>\" for the organisation a place belongs to.",
-      "listing": { "name": "Orgs and places", "singular": "organisation", "icon": "box", "view": "entities", "title": "name", "subtitle": "category", "filters": ["kind"], "new": "new" },
+      "listing": { "name": "Orgs and places", "singular": "place", "icon": "box", "view": "entities", "title": "name", "subtitle": "category", "filters": ["kind"], "new": "new" },
       "schema": {
         "type": "object",
         "required": ["name", "kind"],
