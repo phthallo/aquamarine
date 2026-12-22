@@ -68,6 +68,31 @@ export async function grant(accountId: string, extensionId: string, collection: 
   return { ...g, identity_key_id: to.id, account_id: accountId, signer_id: signerId, signature: signer ? await signer.sign(messages.collectionGrant(accountId, g, to.encryption_public_key)) : null };
 }
 
+// Plays a desktop that set up the account key, approved this browser and
+// encrypted an extension's collection, which holds `rows`. The person then
+// confirms the approval here. Answers the records' ids.
+export async function encryptRecords(server: ReturnType<typeof fakeServer>, store: Store, rows: Record<string, unknown>[], extension = "probe", collection = "notes") {
+  const keys = keysFor(store);
+  await keys.ready(true, true);
+  const me = await person();
+  const key = await identityKey(me, 1);
+  const collectionKey = cc.randomBytes(32);
+  server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+  server.state.grants.push(await grant("a1", extension, collection, collectionKey, key, me, key.id));
+  server.state.encrypted[extension] = { [collection]: 1 };
+  const ids: string[] = [];
+  for (const data of rows) {
+    const id = crypto.randomUUID();
+    const ciphertext = await cc.encrypt(collectionKey, JSON.stringify(data), cc.recordAad("a1", extension, collection, id, 1));
+    server.state.records.push({ id, extension_id: extension, collection, ciphertext, key_version: 1 });
+    ids.push(id);
+  }
+  await keys.ready(true);
+  if (keys.status?.state !== "confirm") throw new Error(`the approval is ${keys.status?.state}, not waiting to be confirmed`);
+  await keys.trustApproval();
+  return ids;
+}
+
 // Plays a desktop that encrypted workspace a1's note bodies and approved
 // this device. The server then holds the encrypted note "Diary" with
 // `body`, and the plain note "Bob".

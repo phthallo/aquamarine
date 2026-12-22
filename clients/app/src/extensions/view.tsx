@@ -8,6 +8,7 @@ import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "../screens/shell";
 import { hostFor, type ViewToast } from "./host";
+import { ARRIVING_MS } from "./hosts";
 import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
@@ -34,16 +35,13 @@ import { Eraser, PenTool, Undo2 } from "lucide-solid";
 import { Button } from "~/ui/button";
 import type { IndexEntry } from "./manifest";
 
-// Attributes the frame reads as names, paths or text, never as a URL.
-// DOMPurify drops an allowed attribute whose value looks like a URL with an
-// unknown scheme, which took "list:books:more" and a question with a colon.
-// How long a tab whose extension may still be on its way here says Loading
-// before it says the extension is off or not installed.
-export const ARRIVING_MS = 15000;
 // How long the list of suggestions above a view waits to hear which of them
 // the view shows among its entries.
 const PLACING_MS = 2000;
 
+// Attributes the frame reads as names, paths or text, never as a URL.
+// DOMPurify drops an allowed attribute whose value looks like a URL with an
+// unknown scheme, which took "list:books:more" and a question with a colon.
 const DATA_ATTR = [
   "data-command", "data-export", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points", "data-axis",

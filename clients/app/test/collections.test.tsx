@@ -1,0 +1,228 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { fireEvent } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { ExtensionHost } from "../src/extensions/host";
+import { inlineSandbox } from "../src/extensions/sandbox";
+import { Shell } from "../src/screens/shell";
+import { encryptRecords } from "./account_key_fixture";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/today", "screens/collections", "extensions/view"));
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const TYPED = 260;
+const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+
+// Two extensions the app has never heard of: each is a manifest and a view.
+const FILMS = {
+  listing: { name: "Films", singular: "film", icon: "star", view: "library", title: "name", subtitle: "director", filters: ["format", "archived"], new: "new" },
+  schema: { type: "object", properties: { name: { type: "string" }, director: { type: "string" }, format: { type: "string", enum: ["reel", "disc"] }, archived: { type: "boolean" } } }
+};
+const PLANTS = {
+  listing: { name: "Plants", singular: "plant", icon: "leaf", view: "garden", title: "name" },
+  schema: { type: "object", properties: { name: { type: "string" } } }
+};
+const BOTH: Record<string, { listing: { view: string } }> ={ films: FILMS, plants: PLANTS };
+
+let close = () => {};
+afterEach(() => close());
+
+const record = (extension: string, updated: string, data: Record<string, unknown>) =>
+  ({ id: crypto.randomUUID(), extension_id: extension, collection: extension, data, updated_at: updated });
+
+// The Collections screen with both extensions on. `answer` stands in front of
+// the server: it can wait, or give a Response of its own.
+async function collections(records: ReturnType<typeof record>[], { answer, before }: {
+  answer?: (url: URL) => Promise<Response | void> | Response | void;
+  before?: (server: ReturnType<typeof fakeServer>, store: Store) => Promise<unknown>;
+} = {}) {
+  const server = fakeServer({ records });
+  const urls: string[] = [];
+  const fetch = (async (url: string, init: RequestInit = {}) => {
+    urls.push(url);
+    return (await answer?.(new URL(url))) ?? server.fetch(url, init);
+  }) as typeof globalThis.fetch;
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch, session: memoryStorage() });
+  await store.refresh();
+  const files = (async (url: string) => {
+    const id = url.split("/").at(-2)!;
+    if (url.endsWith("index.json")) return new Response(JSON.stringify(Object.keys(BOTH).map((name) => ({ id: name, name, url: `${name}/` }))));
+    if (url.endsWith("manifest.json")) return new Response(JSON.stringify({ id, name: `The ${id} extension`, version: "1.0.0", minAppVersion: "0.1.0", scopes: [], main: "main.js", collections: { [id]: BOTH[id] } }));
+    return new Response(`aquamarine.views.register({ id: "stats", name: "Stats", render: () => "" }); aquamarine.views.register({ id: "${BOTH[id]!.listing.view}", name: "${id}", render: ({ path }) => "<p>" + path + "</p>" });`);
+  }) as typeof globalThis.fetch;
+  const host = new ExtensionHost(store, { fetch: files, sandbox: inlineSandbox });
+  await host.load();
+  for (const entry of await host.index()) { await host.install(entry); await host.enable(entry.id); }
+  await vi.waitFor(() => expect(host.collections().filter((c) => c.listing)).toHaveLength(2));
+  await before?.(server, store);
+  urls.length = 0;
+  location.hash = "#/collections";
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Shell store={store} />, root);
+  close = () => { dispose(); root.remove(); close = () => {}; };
+  await vi.waitFor(() => expect(root.querySelector(".collections-screen")).not.toBeNull());
+  // Going away and back draws the screen again.
+  const page = () => root.querySelector<HTMLElement>(".collections-screen")!;
+  const rows = () => [...root.querySelectorAll(".collections-screen .page-row")].map((r) => r.querySelector(".name")!.textContent);
+  const field = () => page().querySelector<HTMLInputElement>("input[type=search]")!;
+  const button = (name: string) => [...page().querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
+  return {
+    server, store, page, rows, urls, field, button,
+    async leave(go: () => void) { go(); await vi.waitFor(() => expect(page()).toBeNull()); },
+    async open(go: () => void) { go(); await vi.waitFor(() => expect(page()).not.toBeNull()); },
+    type: (text: string) => { field().value = text; field().dispatchEvent(new InputEvent("input", { bubbles: true })); },
+    // Opens the button's menu and picks one entry, by keyboard.
+    async pick(name: string, entry: string) {
+      const trigger = button(name);
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      const item = await vi.waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>("[role^=menuitem]")].find((i) => i.textContent === entry); expect(el).toBeTruthy(); return el!; });
+      item.focus();
+      fireEvent.keyDown(item, { key: "Enter" });
+      await wait(20);
+    }
+  };
+}
+
+describe("the Collections screen", () => {
+  it("gives a collection its tile, rows, search, filters and New from the extension's manifest alone", async () => {
+    const reel = record("films", day(1), { name: "Harbour Lights", director: "Ines", format: "reel" });
+    const { page, rows, type, pick, button } = await collections([
+      reel,
+      record("films", day(3), { name: "Night Bus", director: "Omar", format: "disc" }),
+      record("films", day(4), { name: "Old Cut", archived: true }),
+      record("plants", day(0), { name: "Fern" }),
+      record("plants", day(2), {})
+    ]);
+    await vi.waitFor(() => expect(rows()).toEqual(["Fern", "Harbour Lights", "Untitled", "Night Bus"]));
+    expect([...page().querySelectorAll(".collections-tile")].map((t) => [t.textContent!.trim(), t.getAttribute("href")])).toEqual([["Films", "#/ext/films/library"], ["Plants", "#/ext/plants/garden"]]);
+    expect(page().querySelectorAll(".page-row")[1]!.getAttribute("href")).toBe(`#/ext/films/library/${reel.id}`);
+
+    type("harbour");
+    await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
+    expect(page().querySelector(".collections-tile")).toBeNull();
+    type("");
+    await pick("Collection", "Films");
+    await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights", "Night Bus"]));
+    await pick("Format", "disc");
+    await vi.waitFor(() => expect(rows()).toEqual(["Night Bus"]));
+    button("Clear all").click();
+    expect(document.activeElement).toBe(button("Collection"));
+    await vi.waitFor(() => expect(rows()).toHaveLength(4));
+
+    // Only Films has a form for a new record.
+    button("New film").click();
+    expect(location.hash).toBe("#/ext/films/library/new");
+  });
+
+  it("reads on past pages that hold only archived records, and shows more in order", async () => {
+    const films = [
+      ...Array.from({ length: 130 }, (_, i) => record("films", day(i / 100), { name: `Archived ${i}`, archived: true })),
+      ...Array.from({ length: 60 }, (_, i) => record("films", day(10 + i), { name: `Film ${i}` }))
+    ];
+    const { rows, button } = await collections([...films, record("plants", day(12.5), { name: "Fern" }), record("plants", day(65.5), { name: "Moss" })]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(50));
+    expect(rows().slice(0, 5)).toEqual(["Film 0", "Film 1", "Film 2", "Fern", "Film 3"]);
+    button("Show more").click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(62));
+    expect(rows().slice(48)).toEqual([...Array.from({ length: 7 }, (_, i) => `Film ${47 + i}`), "Film 54", "Film 55", "Moss", "Film 56", "Film 57", "Film 58", "Film 59"]);
+    expect(button("Show more")).toBeUndefined();
+  });
+
+  it("finds an encrypted collection's record without sending the words of the search for it", async () => {
+    const { rows, type, urls } = await collections([], { before: (server, store) => encryptRecords(server, store, [{ name: "Harbour Lights" }, { name: "Night Bus" }], "films", "films") });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    type("harbour li");
+    await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
+    expect(urls.filter((u) => /harbour/i.test(u) && u.includes("/extensions/films/"))).toEqual([]);
+  });
+
+  it("searches this device's copy, and sends no search, while it can't tell whether a collection is encrypted", async () => {
+    const { rows, type, urls } = await collections([record("films", day(1), { name: "Harbour Lights" }), record("plants", day(2), { name: "Fern" })], {
+      answer: (url) => (url.pathname === "/api/v1/extensions" ? new Response(JSON.stringify({ error: "Down" }), { status: 503 }) : undefined)
+    });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    type("harbour");
+    await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
+    expect(urls.filter((u) => /harbour/i.test(u))).toEqual([]);
+  });
+
+  it("keeps the other collections when one fails, and reads it again on Try again without moving the focus", async () => {
+    let down = true;
+    const { page, rows, urls, button } = await collections([record("films", day(1), { name: "Night Bus" }), record("plants", day(0), { name: "Fern" })], {
+      answer: (url) => (down && url.pathname.includes("/extensions/films/records/") ? new Response(JSON.stringify({ error: "Down" }), { status: 500 }) : undefined)
+    });
+    await vi.waitFor(() => expect(rows()).toEqual(["Fern"]));
+    expect(page().querySelector(".load-failed")!.textContent).toContain("Couldn't load Films.");
+    const again = button("Try again");
+    again.focus();
+    urls.length = 0;
+    again.click();
+    // A browser takes the focus off a button that is disabled.
+    expect(again.matches(":enabled:focus")).toBe(true);
+    await vi.waitFor(() => expect([urls.some((u) => u.includes("/extensions/films/records/")), page().querySelector(".collections-rows")!.getAttribute("aria-busy")]).toEqual([true, "false"]));
+    expect(document.activeElement).toBe(again);
+    down = false;
+    const fern = page().querySelector<HTMLElement>(".page-row")!;
+    fern.focus();
+    button("Try again").click();
+    await vi.waitFor(() => expect(rows()).toEqual(["Fern", "Night Bus"]));
+    expect(document.activeElement).toBe(fern);
+    expect(page().querySelector(".load-failed")).toBeNull();
+  });
+
+  it("brings the search and the filters back with Back, and never after a workspace switch", async () => {
+    const { server, store, page, rows, type, pick, field, button, leave, open } = await collections([
+      record("films", day(1), { name: "Harbour Lights" }),
+      record("films", day(2), { name: "Night Bus" }),
+      record("plants", day(3), { name: "Harbour Fern" })
+    ]);
+    server.me.accounts.push({ id: "a2", name: "Work", onboarded: true });
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    type("harbour");
+    await pick("Collection", "Films");
+    await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
+    await leave(() => page().querySelector<HTMLElement>(".page-row")!.click());
+    await open(() => history.back());
+    await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
+    expect([field().value, button("Collection: Films").getAttribute("aria-pressed")]).toEqual(["harbour", "true"]);
+    expect(JSON.stringify(history.state)).not.toContain("harbour");
+
+    // Opened again, not reached with Back: the entry that Back dropped had this place in the history.
+    await leave(() => history.back());
+    await open(() => { location.hash = "#/collections"; });
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    expect(field().value).toBe("");
+
+    type("harbour");
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    // The other workspace opens on its own tab, and the browser's Back still reaches the entry before it.
+    await leave(() => void store.switchWorkspace("a2"));
+    await open(() => history.back());
+    expect(field().value).toBe("");
+  });
+
+  it("changes the tiles and the rows together once the answer is here, and drops the answer to a search that was typed over", async () => {
+    let answer = () => {};
+    const held = new Promise<void>((r) => { answer = r; });
+    let asked = false;
+    const { page, rows, type } = await collections([record("films", day(1), { name: "Night Bus" }), record("films", day(2), { name: "Harbour Lights" })], {
+      answer: async (url) => { if (url.searchParams.get("query") === "night") { asked = true; await held; } }
+    });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    type("night");
+    await vi.waitFor(() => expect(asked).toBe(true));
+    await vi.waitFor(() => expect([...page().querySelectorAll("[role=status]")].map((s) => s.textContent)).toContain("Loading"));
+    expect([rows().length, page().querySelectorAll(".collections-tile").length]).toEqual([2, 2]);
+    type("harbour");
+    await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
+    expect(page().querySelector(".collections-tile")).toBeNull();
+    answer();
+    await wait(TYPED);
+    expect(rows()).toEqual(["Harbour Lights"]);
+  });
+});

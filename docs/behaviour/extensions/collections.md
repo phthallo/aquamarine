@@ -1,0 +1,137 @@
+# Collections
+
+## Summary
+
+A **collection** is one kind of record that an extension keeps, such as people or recipes. The Collections screen lists every collection whose extension gives it a `listing` in its manifest ([extension API](../../extensions/api.md)). It shows a tile for each collection, the records changed most recently, and one search with one set of filters over all of them. The app has no list of its own: a new extension with a listing appears here without a change to the app.
+
+The screen has the route `collections`. It is reached by that address or from the "Collections" row in the [command palette](../shell/command-palette.md). Extension tabs also keep their own sidebar links ([extension views and widgets](extension-views-and-widgets.md)). The screen works in the desktop app and the web app, in a narrow window and for any role.
+
+## The simple case
+
+The user opens "Collections". Under the heading are the tiles "People", "Recipes" and "Subscriptions", then "Recent" with rows such as "Fern soup", "Recipes", "Today". They type "harbour". The tiles go away, and the rows are the records of every collection that contain the word. They click one, and it opens in its extension's tab.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Loading: open the screen
+    Loading --> Recent: first rows arrive
+    Recent --> Results: type a search, pick a filter
+    Results --> Results: change the search or a filter
+    Results --> Recent: search emptied and no filter
+    Recent --> Recent: Show more
+    Results --> Results: Show more
+    Recent --> [*]: click a tile or a row, New
+    Results --> [*]: click a row, New
+```
+
+### Starting
+
+The tiles are drawn at once, before the extensions have started, from the tabs this device kept from the last run. They are in the order of the extensions' sidebar links. Each opens the view that its listing names. A right-click, a long press or the menu key on a tile opens a menu beside it with "Open in new tab" and "Extension settings"; on a phone the menu is a sheet.
+
+The first 50 rows are then read, newest change first across all collections. "Loading" shows when they take longer than 300 ms.
+
+- **A row.** The collection's icon, the record's title or "Untitled", the collection's name, and the day the record last changed ("Today", "Yesterday" or a date) in the workspace's time zone. With one collection chosen, the middle column shows the listing's subtitle field instead. On a phone this column is a second line under the title, and a record with an empty subtitle has one line.
+- **New.** With one collection that has a form for a new record, the button reads "New film" and opens it. With several, "New" opens a menu with one entry for each; once one of them is chosen in the Collection filter, the button names that one and opens its form. With none, there is no button. While the extensions start, "New" is disabled when there are several tiles.
+- **No collections.** The screen says "No collections yet", with the link "Add extensions" for members who can manage the workspace.
+
+### Ending at once
+
+Leaving the screen changes nothing. Reading and searching write nothing.
+
+### Becoming extended
+
+- **Search.** Typing asks again 200 ms after the last key. At most 200 characters. The words are looked for in every text field of a record and in its tags, ignoring case. `/` moves the cursor to the search field. "Clear search", a cross in the field, empties it.
+- **Collection.** Keeps one collection's records, and adds that collection's own filters after it. Choosing another collection clears them.
+- **A collection's own filters.** One for each field that the listing names, at most 3: the field's choices, or "Yes" and "No", and "Any". A yes-or-no field that was never set counts as "No". A field named "archived" starts at "No", so archived records are left out, here and in Recent and in a search, until the user picks "Yes" or "Any".
+- **Tag** and **Any date.** Keep records with one tag, or records changed in the last day, 7 days or 30 days.
+- **Clear all.** Shown once a filter is set. It clears the filters, keeps the search and moves the focus to "Collection".
+
+A filter with a choice reads as that choice, such as "Format: disc". The tiles, the heading and the rows on screen stay until the new rows have arrived, then change together. When they take longer than 300 ms, a loading mark takes the place of the search field's magnifier. An answer to an older question is dropped.
+
+When nothing is found, the screen says "Nothing matches “fern”", "Nothing matches “fern” with these filters" or "Nothing matches these filters".
+
+### While extended
+
+"Show more" adds the next 50 rows, and does so by itself once it scrolls within one screen height of view. When every record on a page is left out by a filter, the next page is read, so the list ends only when there are no more records.
+
+The rows are read again after a record of an extension changes, here or on another device, and after an extension is turned on, updated or turned off. A row whose record did not change keeps the focus.
+
+When collections can't be read, one line above the rows names them, such as "Couldn't load Films and Plants.", with the reason and "Try again", and the other collections stay. Pressing "Try again" while the rows are being read does nothing. It is tried again by itself when the connection comes back.
+
+### Finishing
+
+A row opens its record in the view that its listing names, in the same tab. Back returns to Collections with the same search, filters, number of rows and scroll position; Forward does too. Opened from the command palette or a link, the screen starts without them.
+
+What was asked for is kept in memory only, for the workspace that is open: it is not written to this device's storage, to the address or to the server. Only an id with no meaning is added to the browser's history entry.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| An extension that is still starting | Its tile shows; its rows are added when it has started. After 15 seconds the screen stops waiting. | No effect. |
+| An extension that is off or failed to start | No tile and no rows. | Its tile and rows go away. If it was the chosen collection, the filter no longer applies. |
+| End-to-end encrypted collection | Its records are read whole, opened and searched on this device. | Same. |
+| One collection chosen | Only after Back or Forward. | The middle column shows the subtitle, and New names the collection when it has a form. |
+| Narrow window | The search field has a row of its own over the filters, which wrap onto more lines. On a phone the tiles are in two columns. | Same. |
+| E-ink display | Tiles have an outline, and rows and tiles are at least 48 px high. The loading mark stands still. | Same. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | No effect. | Closes an open menu; focus returns to its button or tile. |
+| Click outside | No effect. | Closes an open menu. |
+| Navigate away | The screen closes. | The search, the filters, the number of rows and the scroll position come back with Back or Forward. |
+| Switch workspace | The screen starts again for the new workspace. | The search and filters of every earlier visit are dropped. |
+| Window hidden or closed | Hidden: no effect. Closed or reloaded: nothing is kept. | Same. |
+| Server unreachable | Rows come from this device's copy of the records. A collection with no copy says that it couldn't be loaded. | Same. |
+| Signed out | The screen closes with the shell. | The search and filters of every earlier visit are dropped. |
+| Key unavailable | An encrypted collection says that it couldn't be loaded, with the reason. The others stay. | Same. |
+| Changed elsewhere | The rows are read again. | Same. |
+| Deleted elsewhere | The row goes away when the rows are read again. | Same. |
+| Input changes | No effect. | No effect. |
+
+## Interactions with other systems
+
+**Permissions.** Records are read as their extension reads them, with its own token. The screen shows nothing that the extension's own tab could not show.
+
+**Encryption.** The words of a search are never sent to the server for an encrypted collection. Until this device knows whether a collection is encrypted, they are not sent for that one either: this device's copy answers, or the collection says that it couldn't be loaded.
+
+**Offline and sync.** See "Server unreachable" above.
+
+**Other devices and members.** A change elsewhere shows after the next sync.
+
+**History and undo.** No interaction.
+
+**Containers.** Collections belong to one workspace.
+
+**Archived and locked state.** Only a field named "archived" that the listing filters by has a meaning here. Locked records follow "Key unavailable".
+
+**Workspace folder.** No interaction.
+
+**Publishing.** No interaction.
+
+**Extensions.** A collection without a listing is not on this screen; its extension's tab is unchanged.
+
+**AI and MCP.** No interaction.
+
+**Notifications and webhooks.** No interaction.
+
+**Preferences.** The workspace's time zone and date format set the day on a row.
+
+## Edge cases
+
+- A collection holds up to 5000 records, which is also as far as the list reads in each.
+- Records that changed at the same moment are in the order of their collections' tiles.
+- A new record's form is whatever the extension draws at the listing's `new` path. "Orgs and places" has one entry, "Organisation".
+- Text over 200 characters can't be typed in the search field.
+- Two tabs that both show Collections share one history entry when nothing else was opened between them, so the second one shows the first one's search.
+
+## Open questions and verification
+
+- **Not confirmed:** how long a search over several encrypted collections of thousands of records takes. Each page of rows reads such a collection whole.
+- **Not confirmed** in the desktop and Android apps: that Back brings back the search, the filters and the scroll position.
+- Kept tests: `clients/app/test/collections.test.tsx` "gives a collection its tile, rows, search, filters and New from the extension's manifest alone"; "reads on past pages that hold only archived records, and shows more in order"; "finds an encrypted collection's record without sending the words of the search for it"; "searches this device's copy, and sends no search, while it can't tell whether a collection is encrypted"; "keeps the other collections when one fails, and reads it again on Try again without moving the focus"; "brings the search and the filters back with Back, and never after a workspace switch"; "changes the tiles and the rows together once the answer is here, and drops the answer to a search that was typed over".
+
+Verified against Aquamarine commit: Not yet verified against a running build.

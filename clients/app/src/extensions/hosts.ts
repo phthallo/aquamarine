@@ -7,6 +7,10 @@ import { extensionViewsFrom } from "../ext_routes";
 const HOSTS = new WeakMap<object, ExtensionHost>();
 const WAITING = new WeakMap<object, ((host: ExtensionHost) => void)[]>();
 
+// How long a tab or a collection whose extension may still be on its way here
+// says Loading before the extension counts as off or not installed.
+export const ARRIVING_MS = 15000;
+
 export function hostFor(store: object): ExtensionHost | null {
   return HOSTS.get(store) || null;
 }

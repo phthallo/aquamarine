@@ -65,6 +65,7 @@ export function filterParams(f: SearchFilters): Record<string, string> {
 }
 
 const DAYS = { day: 1, week: 7, month: 30 };
+export const updatedSince = (updated: NonNullable<SearchFilters["updated"]>, now = Date.now()) => now - DAYS[updated] * 86_400_000;
 
 // Whether a record on this device passes the filters, as the server decides
 // it: projects, routines and events have no tags or status, so those filters
@@ -85,7 +86,7 @@ export function passes(f: SearchFilters, family: Family | "events", record: { ta
   }
   if (f.updated) {
     const at = record.updated_at ? Date.parse(record.updated_at) : NaN;
-    if (!(at >= now - DAYS[f.updated] * 86_400_000)) return false;
+    if (!(at >= updatedSince(f.updated, now))) return false;
   }
   return true;
 }

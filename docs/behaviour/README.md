@@ -285,6 +285,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - extensions/extension-records.md: records an extension stores, their scopes, the generic record editor.
 - extensions/reference-picker.md: picking an extension record to reference from a note.
 - extensions/community-extensions.md: word count, people and recipes.
+- extensions/collections.md: the Collections screen: tiles, recent records, one search with filters.
 
 ### Workspace folder
 
@@ -434,6 +435,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | extensions/extension-records | drafted |
 | extensions/reference-picker | drafted |
 | extensions/community-extensions | drafted |
+| extensions/collections | drafted |
 | workspace-folder/workspace-folder | drafted |
 | browser-extension/capture-from-the-browser | drafted |
 | browser-extension/extension-sign-in-and-options | drafted |
