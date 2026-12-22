@@ -167,7 +167,7 @@ ${FLOATING} { border: 1px solid #000; box-shadow: none; }
 ${E} :is([role^="menuitem"], [role="option"]):is([data-highlighted], :focus-visible) { background: none; box-shadow: inset 0 0 0 1px #000; }
 /* Outline buttons and modules are outlined in black. The header and footer
    have no rule: the modules' own lines are 2 px away. */
-${E} :is(.btn, .ui-key):not(.btn-primary, .btn-danger, .btn-quiet, .ui-key-accent, .ui-key-danger) { border-color: #000; }
+${E} :is(.btn, .ui-key):not(.btn-primary, .btn-danger, .btn-quiet, .ext-more-button, .ui-key-accent, .ui-key-danger) { border-color: #000; }
 ${E} :is(.btn, .btn-primary, .ui-key):active { background: #000 !important; color: #fff !important; }
 ${E}:not([data-phone="on"]) :is(.workspace .leaf, .side.rail .side-panel) { border-color: #000; }
 /* Joined panes: one outline round them all, and one line between two. */

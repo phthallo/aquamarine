@@ -256,6 +256,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-progress progress::-webkit-progress-bar { background: var(--surface-2); }
 .ext-progress progress::-webkit-progress-value { background: var(--ink-2); }
 .ext-progress progress::-moz-progress-bar { background: var(--ink-2); }
+:root[data-eink="on"] .ext-progress progress { box-sizing: border-box; height: 10px; border: 1px solid var(--ink); }
 .ext-progress-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* In a widget the figures have no boxes, and a narrow one lists them as rows.
    A widget is its own frame, so the media query measures the tile. */

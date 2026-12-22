@@ -243,8 +243,7 @@ describe("install, enable, disable, uninstall", () => {
     // Frontmatter is not counted, as the note's own footer does not count it.
     store.pages.set(page.id, { ...page, body: "---\ntags: [personal]\ncategory: theme\n---\none two three" });
     const html = await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id });
-    expect(html).toContain('<dt class="l">Words</dt><dd class="v">3</dd>');
-    expect(html).toContain('<dt class="l">Characters</dt><dd class="v">13</dd>');
+    expect(html).toContain('<strong class="ext-figure">3</strong>');
     expect(html).not.toContain("Every note");
     await host.runCommand("word-count", "total");
     expect(await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id })).toContain("Every note: <strong>5</strong> words");

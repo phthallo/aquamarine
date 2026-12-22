@@ -15,7 +15,7 @@ Right-clicking an extension's tab, widget or sidebar entry offers "Extension set
 
 ## The simple case
 
-The person turns on Word count and adds the "Word count" widget to a pane. With a note open, the widget shows "<n> words · <n> characters · <n> min read" and the note's title. It has a "Count every note" button. They press it. The command reads every note, saves the total, and the widget shows "Every note: <n> words".
+The person turns on Word count and adds the "Word count" widget to a pane. With a note open, the widget shows the note's title and "<n> words, <n> min read". They open its ⋯ menu and press "Count every note". The command reads every note, saves the total, and the widget shows "Every note: <n> words".
 
 In Recipes, the person opens the Recipes tab in the sidebar, presses "New recipe", fills the form and presses "Save". The tab shows the recipe. A status line with Undo appears after a delete.
 

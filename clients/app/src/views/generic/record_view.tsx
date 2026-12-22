@@ -4,9 +4,9 @@ import type { ViewOption } from "~/ui/view-picker";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { EmptyState } from "~/ui/empty-state";
-import { atMost, type TileSize } from "~/ui/responsive";
+import { atMost, useBox, type TileSize } from "~/ui/responsive";
 import { draggable, dropTarget, type Payload } from "../../dnd";
-import { dayLabel, isoDate, localDay } from "../../format";
+import { dayLabel, fmtDayLabel, fmtSpan, isoDate, localDay } from "../../format";
 import { tagChipClass, MoreRows } from "../task_views";
 import { groupItems, valueText } from "./model.js";
 import { chartRows, dayOfValue, itemsByDay, sortItems } from "./view_items";
@@ -33,6 +33,8 @@ export interface RecordViewProps {
   view: SavedView;
   source: Source;
   size: TileSize;
+  // Drawn in a widget, where Today is a quiet button.
+  widget?: boolean | undefined;
   // The first day the calendar's month or the timeline's weeks start from.
   anchor: string;
   today: string;
@@ -249,18 +251,45 @@ function addDays(day: string, n: number) {
   return isoDate(d);
 }
 
-function Nav(props: { unit: string; label: string; back: string; forward: string; today: string; onAnchor: (day: string) => void }) {
+function Nav(props: { unit: string; label: string; back: string; forward: string; today: string; widget: boolean | undefined; onAnchor: (day: string) => void }) {
   return (
     <div class="vnav">
+      <Show when={props.widget}><span class="range">{props.label}</span></Show>
       <Stepper unit={props.unit} onStep={(d) => props.onAnchor(d < 0 ? props.back : props.forward)}>
-        <Button size="sm" variant="outline" onClick={() => props.onAnchor(props.today)}>Today</Button>
+        <Button size="sm" variant={props.widget ? "ghost" : "outline"} onClick={() => props.onAnchor(props.today)}>Today</Button>
       </Stepper>
-      <span class="range">{props.label}</span>
+      <Show when={!props.widget}><span class="range">{props.label}</span></Show>
     </div>
   );
 }
 
+// The width of `text` in the font of `el`.
+let textContext: CanvasRenderingContext2D | null = null;
+function textWidth(text: string, el: Element) {
+  textContext ??= document.createElement("canvas").getContext("2d");
+  if (!textContext) return 0;
+  const style = getComputedStyle(el);
+  textContext.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return Math.ceil(textContext.measureText(text).width);
+}
+
+// The left and right padding of a title and border of a bar (saved_views.css).
+const TITLE_PADDING = 16;
+const BAR_BORDER = 2;
+type TitlePlace = "bar" | "after" | "before";
+
 function Timeline(props: Drawn) {
+  const [head, setHead] = createSignal<HTMLElement>();
+  const box = useBox(head);
+  // Where a title fits on one line, else the widest place, where it wraps.
+  const placeOf = (row: { item: ViewItem; from: number; to: number }): TitlePlace => {
+    const day = box().width / days().length;
+    if (!day) return "bar";
+    const room = { bar: (row.to - row.from + 1) * day - BAR_BORDER, after: (days().length - 1 - row.to) * day, before: row.from * day };
+    const places: TitlePlace[] = ["bar", "after", "before"];
+    const need = textWidth(row.item.title, head()!.parentElement!) + TITLE_PADDING;
+    return places.find((p) => room[p] >= need) ?? places.reduce((a, b) => (room[b] > room[a] ? b : a));
+  };
   const weeks = () => (atMost(props.size, "compact") ? 1 : atMost(props.size, "medium") ? 2 : 4);
   const first = () => weekStartOf(props.anchor, props.weekStart);
   const days = createMemo(() => Array.from({ length: weeks() * 7 }, (_, i) => addDays(first(), i)));
@@ -281,25 +310,41 @@ function Timeline(props: Drawn) {
       if (b < first() || a > last) return [];
       const from = Math.max(0, days().indexOf(a < first() ? first() : a));
       const to = b > last ? days().length - 1 : days().indexOf(b);
-      return [{ item, from, to: Math.max(from, to) }];
+      const dates = a === b ? fmtDayLabel(localDay(a), props.today) : fmtSpan(localDay(a), localDay(b), props.today);
+      return [{ item, from, to: Math.max(from, to), dates, cutStart: a < first(), cutEnd: b > last }];
     }).sort((x, y) => x.from - y.from || y.to - x.to);
   });
-  const label = () => `${dayLabel(days()[0], props.today)} to ${dayLabel(days()[days().length - 1], props.today)}`;
+  const label = () => fmtSpan(localDay(days()[0]), localDay(days()[days().length - 1]), props.today);
   return (
     <>
-      <Nav unit={weeks() === 1 ? "week" : `${weeks()} weeks`} label={label()} back={addDays(first(), -7 * weeks())} forward={addDays(first(), 7 * weeks())} today={props.today} onAnchor={props.onAnchor} />
+      <Nav unit={weeks() === 1 ? "week" : `${weeks()} weeks`} label={label()} back={addDays(first(), -7 * weeks())} forward={addDays(first(), 7 * weeks())} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
       <Show when={start()} fallback={<EmptyState title="Pick a date field" />}>
         <div class="gview-scroll">
           <div class="gview-lanes" style={{ "--days": String(days().length) }} role="list">
-            <div class="gview-lane-head" aria-hidden="true">
+            <div class="gview-lane-head" aria-hidden="true" ref={setHead}>
               <Index each={days()}>{(d) => <span class={d() === props.today ? "today" : ""}>{DAYS[localDay(d()).getDay()].slice(0, 1)}<b>{localDay(d()).getDate()}</b></span>}</Index>
             </div>
-            <Paged items={rows()}>{(row) => (
-              <div class="gview-lane" role="listitem">
-                <button type="button" class={row.item.done ? "gview-bar done" : "gview-bar"} style={{ "grid-column": `${row.from + 1} / ${row.to + 2}` }}
-                  title={row.item.title} onClick={() => props.source.open(row.item)}>{row.item.title}</button>
-              </div>
-            )}</Paged>
+            <Paged items={rows()}>{(row) => {
+              const place = createMemo(() => placeOf(row));
+              const before = () => (place() === "before" ? row.from : 0);
+              const after = () => (place() === "after" ? days().length - 1 - row.to : 0);
+              const beside = () => place() !== "bar";
+              const title = () => <span class="gview-bar-title" classList={{ beside: beside() }}>{row.item.title}</span>;
+              return (
+                <div class="gview-lane" role="listitem">
+                  <button type="button" class="gview-span" classList={{ done: row.item.done }} onClick={() => props.source.open(row.item)}
+                    aria-label={[row.item.title, row.dates, row.item.done && "done"].filter(Boolean).join(", ")}
+                    style={{
+                      "grid-column": `${row.from + 1 - before()} / ${row.to + 2 + after()}`,
+                      "grid-template-columns": [before(), row.to - row.from + 1, after()].filter(Boolean).map((n) => `minmax(0, ${n}fr)`).join(" ")
+                    }}>
+                    <Show when={before()}>{title()}</Show>
+                    <span class="gview-bar" classList={{ beside: beside(), "cut-start": row.cutStart, "cut-end": row.cutEnd }}><Show when={!beside()}>{title()}</Show></span>
+                    <Show when={after()}>{title()}</Show>
+                  </button>
+                </div>
+              );
+            }}</Paged>
             <Show when={!rows().length}><p class="gview-none">Nothing in these weeks</p></Show>
           </div>
         </div>
@@ -328,7 +373,7 @@ function MonthGrid(props: Drawn) {
   const agenda = createMemo(() => [...byDay().entries()].filter(([d]) => d.slice(0, 7) === first().slice(0, 7)));
   return (
     <>
-      <Nav unit="month" label={label()} back={shift(-1)} forward={shift(1)} today={props.today} onAnchor={props.onAnchor} />
+      <Nav unit="month" label={label()} back={shift(-1)} forward={shift(1)} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
       <Show when={field()} fallback={<EmptyState title="Pick a date field" />}>
         <Show when={!compact()} fallback={
           <Show when={agenda().length} fallback={<p class="gview-none">Nothing this month</p>}>

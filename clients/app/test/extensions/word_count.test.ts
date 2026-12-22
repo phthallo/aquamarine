@@ -23,25 +23,31 @@ const communityFetch = (url: string) => {
 };
 const ID = "00000000-0000-4000-8000-000000000001";
 
+async function setUp() {
+  const server = fakeServer({ pages: [{ id: ID, title: "Chapter 1", body: "---\nword_goal: 10\n---\none two three", updated_at: "2026-12-19T08:00:00Z" }] });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+  await host.load();
+  await host.install((await host.index()).find((e) => e.id === "word-count")!);
+  await host.enable("word-count");
+  await settle();
+  await settle();
+  const texts = async (selector: string, pageId: string | null = ID) => {
+    const el = document.createElement("div");
+    el.innerHTML = await host.render("word-count", "count", { route: pageId ? `page/${pageId}` : "today", pageId });
+    return [...el.querySelectorAll(selector)].map((p) => p.textContent);
+  };
+  return { store, host, texts };
+}
+
 describe("word count goals", () => {
   it("shows a note's progress to its word_goal and today's added words against the daily goal, starting again the next day", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-19T09:00:00"));
-    const server = fakeServer({ pages: [{ id: ID, title: "Chapter 1", body: "---\nword_goal: 10\n---\none two three", updated_at: "2026-12-19T08:00:00Z" }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
-    await host.load();
-    await host.install((await host.index()).find((e) => e.id === "word-count")!);
-    await host.enable("word-count");
-    await settle();
-    await settle();
+    const { store, host, texts } = await setUp();
     const write = (body: string) => store.pages.set(ID, { ...store.pages.get(ID)!, body: `---\nword_goal: 10\n---\n${body}` });
-    const widget = async () => {
-      const el = document.createElement("div");
-      el.innerHTML = await host.render("word-count", "count", { route: `page/${ID}`, pageId: ID });
-      return [...el.querySelectorAll(".ext-progress")].map((p) => p.textContent);
-    };
+    const widget = () => texts(".ext-progress");
 
     write("one two three");
     expect(await widget()).toEqual(["Note goal3 / 10"]);
@@ -58,5 +64,21 @@ describe("word count goals", () => {
     write("one two three");
     expect(await widget()).toEqual(["Note goal3 / 10", "Today1 / 250"]);
     vi.useRealTimers();
+  });
+
+  it("says which day every note was counted, on later days too", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-19T09:00:00") });
+    const { host, texts } = await setUp();
+    await host.runCommand("word-count", "total");
+    vi.setSystemTime(new Date("2026-12-23T09:00:00"));
+    expect(await texts("p.muted", null)).toContain("Every note: 3 words on 19 Dec");
+    vi.useRealTimers();
+  });
+
+  it("offers the count of every note and the daily goal in its menu, with and without a note open", async () => {
+    const { host, texts } = await setUp();
+    expect(await texts(".ext-more-items button")).toEqual(["Count every note", "Daily goal: off"]);
+    await host.runCommand("word-count", "goal");
+    expect(await texts(".ext-more-items button", null)).toEqual(["Count every note", "Daily goal: 250"]);
   });
 });
