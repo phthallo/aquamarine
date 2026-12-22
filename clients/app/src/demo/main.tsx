@@ -10,7 +10,6 @@ import "../styles/ui.css";
 import "./demo.css";
 import { render } from "solid-js/web";
 import { Store } from "../store";
-import { Vault } from "../vault";
 import { App } from "../app";
 import { notice } from "../notify";
 import { startEink } from "../eink_auto";
@@ -49,7 +48,6 @@ if (local.getItem("account") !== backend.account) {
 // Unsent writes stay with the rest of the demo's storage, never in the
 // real app's outbox database.
 const store = await Store.open(local, { fetch: backend.fetch, session, account: backend.account, deviceName: "Demo", outbox: storageOutbox(local) });
-store.vault = new Vault(store, null);
 store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
 startEink(false);
 render(() => (

@@ -1,11 +1,14 @@
 import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Suspense, Switch, Match } from "solid-js";
 import { useStore } from "./solid";
 import type { Store } from "./store";
-import { Setup, SignIn, Profile, Workspaces } from "./screens/gate";
 import { Shell, closedOnRoute } from "./screens/shell";
 
-// Only a new workspace needs these, so they stay out of the startup bundle
-// (script/bundle-size.mjs).
+// Only signing in and a new workspace need these, so they stay out of the
+// startup bundle (script/bundle-size.mjs).
+const Setup = lazy(() => import("./screens/gate").then((m) => ({ default: m.Setup })));
+const SignIn = lazy(() => import("./screens/gate").then((m) => ({ default: m.SignIn })));
+const Profile = lazy(() => import("./screens/gate").then((m) => ({ default: m.Profile })));
+const Workspaces = lazy(() => import("./screens/gate").then((m) => ({ default: m.Workspaces })));
 const Onboarding = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.Onboarding })));
 const WorkspaceFolder = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.WorkspaceFolder })));
 const Loading = () => <main class="app-loading" aria-busy="true" aria-label="Loading" />;
@@ -92,10 +95,10 @@ export function App(props: { store: Store }) {
 
   return (
     <Switch>
-      <Match when={screen() === "setup"}><Setup store={props.store} /></Match>
-      <Match when={screen() === "signin"}><SignIn store={props.store} /></Match>
-      <Match when={screen() === "profile"}><Profile store={props.store} /></Match>
-      <Match when={screen() === "workspaces"}><Workspaces store={props.store} /></Match>
+      <Match when={screen() === "setup"}><Suspense fallback={<Loading />}><Setup store={props.store} /></Suspense></Match>
+      <Match when={screen() === "signin"}><Suspense fallback={<Loading />}><SignIn store={props.store} /></Suspense></Match>
+      <Match when={screen() === "profile"}><Suspense fallback={<Loading />}><Profile store={props.store} /></Suspense></Match>
+      <Match when={screen() === "workspaces"}><Suspense fallback={<Loading />}><Workspaces store={props.store} /></Suspense></Match>
       <Match when={screen() === "folder"}><Suspense fallback={<Loading />}><WorkspaceFolder store={props.store} /></Suspense></Match>
       <Match when={screen() === "onboarding"}><Suspense fallback={<Loading />}><Onboarding store={props.store} /></Suspense></Match>
       <Match when={screen() === "loading"}><Loading /></Match>

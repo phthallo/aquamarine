@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { CODE_REFUSALS, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
+import { preload } from "./preload";
 import { App } from "../src/app";
 import { About } from "../src/screens/settings/about";
 
@@ -13,6 +14,7 @@ const field = (root: HTMLElement, label: string) =>
 
 const buttons = (root: HTMLElement) => [...root.querySelectorAll("button")].map((b) => b.textContent?.trim());
 
+beforeAll(() => preload("screens/gate"));
 afterEach(() => cleanup());
 
 describe("a plain http server address", () => {
@@ -29,9 +31,10 @@ describe("a plain http server address", () => {
     ["http://100.101.1.2:3000", false],
     ["http://box.tail1234.ts.net", false],
     ["http://100.128.0.1", true]
-  ])("%s shows the warning under the field: %s", (address, shown) => {
+  ])("%s shows the warning under the field: %s", async (address, shown) => {
     const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
     const { container } = render(() => <App store={store} />);
+    await wait();
     fireEvent.input(field(container, "Server"), { target: { value: address } });
     expect(container.textContent!.includes(warning)).toBe(shown);
     store.stop();
@@ -57,6 +60,7 @@ describe("the server choice in a build with a hosted server", () => {
   it("starts on the hosted server, with no address to type, and connects to it", async () => {
     const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
     const { container } = render(() => <App store={store} />);
+    await wait();
     expect(option(container, "hosted.example").checked).toBe(true);
     expect(field(container, "Server")).toBeUndefined();
     press(container, "Continue");
@@ -71,6 +75,7 @@ describe("sign-in gate", () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
+    await wait();
     const input = field(container, "Server");
     fireEvent.input(input, { target: { value: "https://s" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -107,6 +112,7 @@ describe("sign-in gate", () => {
     const server = fakeServer({ signIn: { github: true, email: false }, signUp: "closed" });
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
+    await wait();
     fireEvent.input(field(container, "Server"), { target: { value: "https://s" } });
     fireEvent.keyDown(field(container, "Server"), { key: "Enter" });
     await wait();
@@ -122,9 +128,10 @@ describe("sign-in gate", () => {
     store.stop();
   });
 
-  it("puts the form and its heading in the page's main landmark, so a screen reader can jump to it", () => {
+  it("puts the form and its heading in the page's main landmark, so a screen reader can jump to it", async () => {
     const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
     const { container } = render(() => <App store={store} />);
+    await wait();
     const mains = [...container.querySelectorAll("main")].filter((m) => !m.closest("[aria-hidden=true]"));
     expect(mains).toHaveLength(1);
     expect(mains[0].contains(field(container, "Server"))).toBe(true);
