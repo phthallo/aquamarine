@@ -18,6 +18,11 @@ pub struct Person {
 /// quotes, tables or checkbox items (those are tasks already), and not
 /// questions. List markers are taken off.
 pub fn lines(body: &str) -> Vec<&str> {
+    numbered_lines(body).into_iter().map(|(_, l)| l).collect()
+}
+
+/// `lines`, each with its index in `body.lines()`.
+pub fn numbered_lines(body: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut fence: Option<&str> = None;
     let mut in_front = false;
@@ -56,7 +61,7 @@ pub fn lines(body: &str) -> Vec<&str> {
         if item.trim_end().ends_with('?') {
             continue;
         }
-        out.push(item);
+        out.push((index, item));
     }
     out
 }

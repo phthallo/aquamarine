@@ -35,12 +35,17 @@ For each person a note mentions, it proposes a People interaction (`people_log_i
 | Note | Kind | Day | Topic |
 |---|---|---|---|
 | A meeting's note: the event links the note, or the note links the event | `met` | The event's day | The event's title, or the note's when the event is encrypted |
-| A daily note | `talked` | The note's date | The line, cut to 8 words |
-| Any other note | `talked` | The day the note was edited | The note's title, or the line when it has none |
+| A line that names its day, in any other note | `talked` | The day the line names | The line without the day, cut to 8 words |
+| A daily note, or a note with a `date` | `talked` | The note's `date`, or the day in its title | The line, cut to 8 words |
+| Any other note, created in the last 25 hours | `talked` | The day the note was created | The note's title, or the line when it has none |
 
-The interaction links the note (`aquamarine/note-<id>`) and has the topic as its summary. A note for a meeting on a later day is prep, so it proposes nothing yet.
+A line names its day with a link to a daily note (`[[2026-12-18]]`, `[[2026-12-18|18 December]]`) or a written date, anywhere in the line. A date without a year takes the year of a heading above the line or of the note's title, else the year that puts it nearest to today.
 
-It proposes at most one interaction for a person each day, and at most 10 a run. It proposes nothing when People already has an interaction with that person on that day. Each proposal is recorded in `people_mention_lines` twice: by person and day, and by note and person. A dismissed proposal therefore never comes back, whether from a later run, an edit to the note, or another note on the same day.
+The day a note was edited is never used. An older note without a day proposes nothing for its undated lines. Neither does a line that names several days, a day still to come, or a day 30 or more days ago.
+
+The interaction links the note (`aquamarine/note-<id>`) and has the topic as its summary.
+
+It proposes at most one interaction for a person each day, and at most 10 a run. It proposes nothing when People already has an interaction with that person on that day. Each proposal is recorded in `people_mention_lines` by person and day. A proposal dated by a meeting or by the day the note was created is also recorded by note and person. A dismissed proposal therefore never comes back for that day, whether from a later run, an edit to the note, or another note on the same day. A line for another day in the same note is still proposed.
 
 ## Needs you
 

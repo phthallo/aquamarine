@@ -3,6 +3,7 @@
 //! interaction. No model, so it runs with AI off.
 use std::collections::HashSet;
 
+use aquamarine_core::note_write::log;
 use aquamarine_core::people::{self, Person};
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::{Map, Value, json};
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
-use super::task_agents;
+use super::{log_context, task_agents};
 use crate::routes::tasks::Ws;
 use crate::{ApiError, encryption, time};
 
@@ -116,14 +117,15 @@ struct Note {
     body: String,
     refs: Vec<String>,
     note_date: Option<NaiveDate>,
-    updated_at: NaiveDateTime,
+    created_at: NaiveDateTime,
 }
 
 /// G35: reads the member's notes edited 2 minutes to 25 hours ago and, for
 /// each person in People one mentions, proposes an interaction: `met` for
-/// a meeting's note, else `talked`, on the note's day, about its event's or
-/// its title, or for a daily note the line. One a person a day, none where
-/// one is logged that day, and never again for the same note and person.
+/// a meeting's note, on its day and about it, else `talked`. A talk is on
+/// the day its line names, the note's date or the day the note was
+/// created, never the day of an edit. One a person a day, none where one
+/// is logged that day, and never again for the same person and day.
 async fn last_talked(
     pool: &PgPool,
     by: (Uuid, Uuid, Uuid),
@@ -144,7 +146,7 @@ async fn last_talked(
     // pages.rs leaves `edited_by` empty in a workspace of one: there, every
     // note is the member's.
     let rows = sqlx::query(
-        "SELECT id, title, body, record_refs, note_date, updated_at, ciphertext IS NOT NULL AS sealed \
+        "SELECT id, title, body, record_refs, note_date, created_at, ciphertext IS NOT NULL AS sealed \
          FROM pages WHERE account_id = $1 \
          AND (edited_by = $2 OR (edited_by IS NULL \
            AND (SELECT count(*) FROM memberships WHERE account_id = $1) = 1)) AND kind = 'page' \
@@ -172,7 +174,7 @@ async fn last_talked(
             note_date: row
                 .try_get::<Option<String>, _>("note_date")?
                 .and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()),
-            updated_at: row.try_get("updated_at")?,
+            created_at: row.try_get("created_at")?,
         });
     }
     let skip = skipped(sealed_notes, sealed_people as usize);
@@ -188,6 +190,7 @@ async fn last_talked(
     };
     let mut done: HashSet<(String, NaiveDate)> = logged(&mut conn, account, now).await?;
     let mut proposed = 0;
+    let today = time::today(ws.zone);
     'notes: for note in &notes {
         let own = format!("aquamarine/note-{}", note.id);
         let event = sqlx::query(
@@ -203,10 +206,14 @@ async fn last_talked(
         .fetch_optional(&mut *conn)
         .await?;
         let note_title = Some(note.title.trim().to_string()).filter(|t| !t.is_empty());
+        let own_day = note
+            .note_date
+            .or_else(|| NaiveDate::parse_from_str(note.title.trim(), "%Y-%m-%d").ok());
         // The topic: the event's title (the note's when the event's is
-        // encrypted), the note's title, or with neither, or for a daily
-        // note whose title is its date, the line itself.
-        let (kind, day, title) = match &event {
+        // encrypted) or a new note's title; with neither, the line itself.
+        // A moved meeting or a renamed note must not bring back what the
+        // member dismissed, so those count once a note as well as once a day.
+        let (kind, note_day, title, once_a_note) = match &event {
             Some(e) => {
                 let starts: NaiveDateTime = e.try_get("starts_at")?;
                 let day = if e.try_get("all_day")? {
@@ -216,30 +223,48 @@ async fn last_talked(
                 };
                 let title = e.try_get::<String, _>("title")?.trim().to_string();
                 let title = Some(title).filter(|t| !t.is_empty());
-                ("met", day, title.or_else(|| note_title.clone()))
+                ("met", Some(day), title.or(note_title), true)
             }
-            None => match note.note_date {
-                Some(day) => ("talked", day, None),
-                None => (
-                    "talked",
-                    time::date_in(note.updated_at, ws.zone),
-                    note_title.clone(),
-                ),
-            },
+            None if own_day.is_some() => ("talked", own_day, None, false),
+            None if note.created_at >= now - TimeDelta::hours(READ_HOURS) => {
+                let day = time::date_in(note.created_at, ws.zone);
+                ("talked", Some(day), note_title, true)
+            }
+            None => ("talked", None, None, false),
         };
-        // A meeting still to come: its note is prep, not a talk.
-        if day > time::today(ws.zone) {
-            continue;
-        }
-        for line in people::lines(&note.body) {
-            for id in people::mentions(line, &people) {
+        let cx = log_context(ws, &note.title);
+        let sections = log::sections(&note.body.lines().collect::<Vec<_>>(), &cx);
+        for (index, line) in people::numbered_lines(&note.body) {
+            let mentioned = people::mentions(line, &people);
+            if mentioned.is_empty() {
+                continue;
+            }
+            let (mut day, mut topic, mut once_a_note) = (note_day, title.clone(), once_a_note);
+            if event.is_none() {
+                let year = log::line_year(&sections, index);
+                let (named, rest) = log::named_days(line, year, &cx);
+                if named.len() > 1 {
+                    continue;
+                }
+                if let Some(named) = named.first() {
+                    (day, topic, once_a_note) = (Some(*named), Some(topic_of_line(&rest)), false);
+                }
+            }
+            let Some(day) = day else { continue };
+            // A day still to come is a plan, not a talk, and `logged` can't
+            // tell whether one long ago is in People already.
+            if day > today || day <= today - TimeDelta::days(LOGGED_DAYS) {
+                continue;
+            }
+            let topic = topic.unwrap_or_else(|| topic_of_line(line));
+            for id in mentioned {
                 if done.contains(&(id.clone(), day)) {
                     continue;
                 }
-                let keys = [
-                    key(&["day", &id, &day.to_string()]),
-                    key(&["note", &note.id.to_string(), &id]),
-                ];
+                let mut keys = vec![key(&["day", &id, &day.to_string()])];
+                if once_a_note {
+                    keys.push(key(&["note", &note.id.to_string(), &id]));
+                }
                 let seen: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM people_mention_lines \
                      WHERE account_id = $1 AND user_id = $2 AND hash = ANY($3))",
@@ -265,7 +290,6 @@ async fn last_talked(
                     .execute(&mut *conn)
                     .await?;
                 }
-                let topic = title.clone().unwrap_or_else(|| topic_of_line(line));
                 let name = people
                     .iter()
                     .find(|p| p.id == id)

@@ -666,16 +666,24 @@ fn nearest_year(month: u32, day: u32, today: NaiveDate) -> Option<i32> {
 /// The days the start of an entry's text names, if it starts with any.
 /// `year`: the section's, for a day written without one.
 fn days(text: &str, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDate>> {
-    let mut c = Cursor { s: text, at: 0 };
-    let mut parts = vec![(part(&mut c, cx)?, None)];
+    days_at(&mut Cursor { s: text, at: 0 }, year, cx)
+}
+
+/// `days` from the cursor, which moves to the end of the last day read.
+fn days_at(c: &mut Cursor, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDate>> {
+    let mut parts = vec![(part(c, cx)?, None)];
+    let mut ends = vec![c.at];
     loop {
         let back = c.at;
-        let Some(how) = join(&mut c) else {
+        let Some(how) = join(c) else {
             c.at = back;
             break;
         };
-        match part(&mut c, cx) {
-            Some(next) => parts.push((next, Some(how))),
+        match part(c, cx) {
+            Some(next) => {
+                parts.push((next, Some(how)));
+                ends.push(c.at);
+            }
             None => {
                 c.at = back;
                 break;
@@ -702,6 +710,7 @@ fn days(text: &str, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDat
     while parts.last().is_some_and(|(p, _)| p.month.is_none()) {
         parts.pop();
     }
+    c.at = ends[parts.len().checked_sub(1)?];
     let title = title_year(cx.title);
     let mut dates: Vec<(NaiveDate, bool, Option<Join>)> = Vec::new();
     for (p, how) in &parts {
@@ -733,6 +742,75 @@ fn days(text: &str, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDat
         out.insert(date);
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// The year for a day written without one on line `line`: the one a
+/// heading above it names, else its month heading's.
+pub fn line_year(sections: &[Section], line: usize) -> Option<i32> {
+    let above = || {
+        sections
+            .iter()
+            .rev()
+            .filter(|s| (s.line..s.end).contains(&line))
+    };
+    above()
+        .find_map(|s| match s.key {
+            SectionKey::Year(year) => Some(year),
+            _ => None,
+        })
+        .or_else(|| above().find_map(|s| year_of(&s.key)))
+}
+
+/// Every day `text` names, wherever in it, and `text` without them. Other
+/// notes' links and link addresses are not read. `year` is as in `days`.
+pub fn named_days(text: &str, year: Option<i32>, cx: &Context) -> (BTreeSet<NaiveDate>, String) {
+    const AROUND: [char; 10] = [
+        ' ', '\t', ',', ':', ';', '.', '-', '\u{2013}', '\u{2014}', '*',
+    ];
+    let mut found = BTreeSet::new();
+    let mut left = String::new();
+    let mut from = 0;
+    let mut at = 0;
+    while let Some(next) = text[at..].chars().next() {
+        let starts = text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace() || "([*_~\"'\u{201c}\u{2018}".contains(c));
+        let mut c = Cursor { s: text, at };
+        if starts && let Some(days) = days_at(&mut c, year, cx) {
+            found.extend(days);
+            let mut before = text[from..at].trim_end_matches(AROUND);
+            for word in ["the", "on"] {
+                if let Some(cut) = before.len().checked_sub(word.len())
+                    && before
+                        .get(cut..)
+                        .is_some_and(|w| w.eq_ignore_ascii_case(word))
+                    && !before[..cut].ends_with(char::is_alphanumeric)
+                {
+                    before = before[..cut].trim_end_matches(AROUND);
+                }
+            }
+            let mut after = &text[c.at..];
+            if let (Some(b), Some(a)) = (before.strip_suffix('('), after.strip_prefix(')')) {
+                before = b.trim_end_matches(AROUND);
+                after = a;
+            }
+            left.push_str(before);
+            left.push(' ');
+            at = text.len() - after.trim_start_matches(AROUND).len();
+            from = at;
+            continue;
+        }
+        let skip = [("[[", "]]"), ("](", ")")]
+            .iter()
+            .find_map(|(open, close)| {
+                let inner = text[at..].strip_prefix(open)?;
+                Some(open.len() + inner.find(close)? + close.len())
+            });
+        at += skip.unwrap_or(next.len_utf8());
+    }
+    left.push_str(&text[from..]);
+    (found, left.trim().to_string())
 }
 
 /// Whether two texts, as `words` writes them, say the same thing: one typo
@@ -1314,5 +1392,53 @@ mod tests {
             days("13/12: x", Some(2026), &unknown),
             day_set(&[(2026, 12, 13)])
         );
+    }
+
+    #[test]
+    fn a_line_names_its_days_anywhere_but_in_links() {
+        let c = cx("Life");
+        for (text, left) in [
+            ("[[2026-12-10|10 December]]: dinner", "dinner"),
+            ("**10 Dec** - dinner", "dinner"),
+            ("Dinner on the 10th of December.", "Dinner"),
+            ("Dinner (10 Dec) at Ripe", "Dinner at Ripe"),
+            ("Dinner, 10 December, at Ripe", "Dinner at Ripe"),
+            ("10 December - 2 friends came", "2 friends came"),
+        ] {
+            let ten = day_set(&[(2026, 12, 10)]).unwrap();
+            assert_eq!(named_days(text, None, &c), (ten, left.into()), "{text}");
+        }
+        assert_eq!(
+            named_days("10 Dec: planned the 14 Dec dinner", None, &c).0,
+            day_set(&[(2026, 12, 10), (2026, 12, 14)]).unwrap()
+        );
+        for text in [
+            "Dinner with 12 friends",
+            "[Ana](aquamarine:people/dec8 10 December)",
+            "Read [[Trip 10 December]]",
+            "https://example.com/2026/12/10",
+        ] {
+            assert_eq!(
+                named_days(text, None, &c),
+                (BTreeSet::new(), text.into()),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_takes_the_year_of_the_headings_above_it() {
+        let lines = [
+            "18 Dec",
+            "# 2024",
+            "## December",
+            "18 Dec",
+            "# Food",
+            "18 Dec",
+        ];
+        let c = cx("Life");
+        let read = sections(&lines, &c);
+        let years: Vec<_> = [0, 3, 5].map(|i| line_year(&read, i)).into();
+        assert_eq!(years, [None, Some(2024), None]);
     }
 }
