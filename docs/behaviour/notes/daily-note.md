@@ -102,7 +102,7 @@ After any of these the user is on the daily note, or on the screen they were on 
 
 **History and undo.** No undo. A daily note can be deleted like any note.
 
-**Containers.** New notes go in the "Daily notes" folder at the top level. An existing note with the date title is found wherever it is, in any folder, section or the top level; moving today's note out of the folder does not make the next click create another.
+**Containers.** New notes go in the "Daily notes" folder at the top level. The page tree lists that folder's daily notes by year and month ([page tree](page-tree.md#starting)), but there are no year or month folders: the notes themselves stay directly in "Daily notes". An existing note with the date title is found wherever it is, in any folder, section or the top level; moving today's note out of the folder does not make the next click create another.
 
 **Archived and locked state.** An archived note with today's title is ignored; the action makes a new one. Archived folders named "Daily notes" are ignored and a new folder is made.
 
