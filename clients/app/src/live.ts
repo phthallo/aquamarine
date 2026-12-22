@@ -52,10 +52,11 @@ export class Live {
   private failures = 0;
   private wake: (() => void) | null = null;
 
-  constructor(private target: () => LiveTarget | null, private handlers: LiveHandlers) {}
+  constructor(private target: () => LiveTarget | null, private handlers: LiveHandlers, private openWhenHidden: () => boolean) {}
 
-  // Keeps a stream open until `close`; a hidden page holds none, so a few
-  // background tabs don't use up the browser's connections to the server.
+  // Keeps a stream open until `close`. A hidden browser page holds none, so
+  // a few background tabs don't use up the browser's connections to the
+  // server.
   open() {
     if (this.running) return;
     this.running = true;
@@ -70,9 +71,11 @@ export class Live {
     this.wake?.();
   }
 
+  private get hidden() { return hasDocument && document.hidden && !this.openWhenHidden(); }
+
   private visibility = () => {
-    if (document.hidden) this.controller?.abort();
-    else this.wake?.();
+    if (this.hidden) this.controller?.abort();
+    else if (!document.hidden) this.wake?.();
   };
 
   // Opens a new stream for a new session or workspace.
@@ -85,7 +88,7 @@ export class Live {
 
   private async loop() {
     while (this.running) {
-      if (hasDocument && document.hidden) {
+      if (this.hidden) {
         await this.until(UNAVAILABLE_MS);
         continue;
       }

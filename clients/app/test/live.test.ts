@@ -3,6 +3,7 @@
 // run, and a run with a local model is driven by this device. The fallback
 // to asking when the stream is unavailable is the sync interval test's.
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { needsCount } from "../src/needs";
@@ -16,7 +17,11 @@ function liveStream() {
   const body = new ReadableStream<Uint8Array>({ start: (c) => { controller = c; } });
   const encoder = new TextEncoder();
   return {
-    response: () => new Response(body, { headers: { "Content-Type": "text/event-stream" } }),
+    // With `signal`, an abort ends the body, as it does for a real response.
+    response: (signal?: AbortSignal) => {
+      signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    },
     send: (event: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)),
     end: () => controller.close()
   };
@@ -27,6 +32,7 @@ const pathOf = (url: RequestInfo | URL) => new URL(String(url)).pathname.replace
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  clearMocks();
 });
 
 describe("live stream", () => {
@@ -57,6 +63,46 @@ describe("live stream", () => {
     live.send("changes", { cursor: store.cursor, types: ["Task"] });
     live.send("changes", { cursor: store.cursor + 1, types: ["Task"] });
     await vi.waitFor(() => expect(asked).toBe(1));
+    store.stop();
+  });
+
+  it.each([
+    ["is closed in a browser", { desktop: false }, false],
+    ["stays open in the desktop app's main window", { desktop: true }, true],
+    ["is closed in the desktop app's launcher", { desktop: true, ownOutbox: true }, false]
+  ])("hidden, the stream %s", async (_, { desktop, ...options }, open) => {
+    if (desktop) {
+      mockWindows("main");
+      mockIPC((cmd) => ({ session_token_get: "tok", first_instance: true })[cmd]);
+    }
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const server = fakeServer();
+    // Signing in opens the stream again, so each request gets its own.
+    let live!: ReturnType<typeof liveStream>;
+    let asked = 0;
+    const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
+      if (pathOf(url) === "/changes") asked++;
+      if (pathOf(url) !== "/live") return server.fetch(String(url), init);
+      live = liveStream();
+      live.send("ready", {});
+      return Promise.resolve(live.response(init!.signal!));
+    };
+    const store = await Store.open(memoryStorage(signedIn), { fetch, session: memoryStorage(), ...options });
+    await store.refresh();
+    store.start();
+    await vi.waitFor(() => expect(store.live.up).toBe(true));
+    await vi.waitFor(() => expect(store.syncing).toBe(false));
+
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((done) => setTimeout(done, 20));
+
+    expect(store.live.up).toBe(open);
+    if (open) {
+      asked = 0;
+      live.send("changes", { cursor: store.cursor + 1, types: ["Notification"] });
+      await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+    }
     store.stop();
   });
 

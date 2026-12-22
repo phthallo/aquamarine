@@ -47,17 +47,47 @@ export async function askToNotify(): Promise<boolean> {
   return Notification.permission === "granted";
 }
 
-// Shows a system notification when leave was given; nothing otherwise.
 // Sent on window with a notification's server path when the member clicks
 // its system notification; the shell opens that path.
 export const OPEN_NOTIFICATION = "aquamarine-open-notification";
 
-// In a browser, clicking the notification opens `path`. The Tauri plugin
-// reports no click on desktop.
+let clicks: Promise<void> | null = null;
+
+// The desktop plugin reports clicks only on notifications sent while a
+// listener exists, so this resolves before the first one is sent. When it
+// can't listen, notifications still show, and the next one tries again.
+function listenForClicks() {
+  return clicks ??= (async () => {
+    const { onAction } = await import("@tauri-apps/plugin-notification");
+    await onAction((event) => {
+      // Typed as the notification's options, but the plugin sends the action
+      // with the notification inside it.
+      const { actionId, notification } = event as { actionId?: string; notification?: { extra?: Record<string, unknown> } };
+      const path = notification?.extra?.path;
+      if (actionId === "tap" && typeof path === "string") void openFromDesktop(path).catch(() => {});
+    });
+  })().catch(() => { clicks = null; });
+}
+
+// The window may be hidden in the tray or minimized, and on Linux focusing
+// it does nothing while it is either.
+async function openFromDesktop(path: string) {
+  window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const main = getCurrentWindow();
+  await main.show();
+  await main.unminimize();
+  await main.setFocus();
+}
+
+// Shows a system notification when leave was given; nothing otherwise. In a
+// browser and the desktop app, clicking it opens `path`.
 export async function systemNotify(title: string, body?: string, path?: string | null) {
   if (inTauri()) {
     const { isPermissionGranted, sendNotification } = await import("@tauri-apps/plugin-notification");
-    if (await isPermissionGranted()) sendNotification({ title, ...(body !== undefined && { body }) });
+    if (!(await isPermissionGranted())) return;
+    if (path && !inTauriMobile()) await listenForClicks();
+    sendNotification({ title, ...(body !== undefined && { body }), ...(path && { extra: { path } }) });
     return;
   }
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;

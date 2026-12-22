@@ -1,12 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "desktop",
-  "description": "On a computer, the main window may turn starting on login on or off. Phones have no autostart plugin.",
+  "description": "On a computer, the main window may turn starting on login on or off, hear a click on a system notification, and restore itself from minimized to open what was clicked. Phones have no autostart plugin.",
   "windows": ["main"],
   "platforms": ["linux", "macOS", "windows"],
   "permissions": [
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled"
+    "autostart:allow-is-enabled",
+    "notification:allow-register-listener",
+    "core:window:allow-unminimize"
   ]
 }
