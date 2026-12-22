@@ -1029,6 +1029,40 @@ note's `title` and `date` (`YYYY-MM-DD`: the note's `date` property, or else
 the day it was last edited). People uses it for "Log as hangout". Only the
 note the person clicks reaches the extension.
 
+## ui.suggestions
+
+```js
+aquamarine.ui.suggestions(html, {
+  collection: "interactions", record: person.id, owner: "person_ids",
+  kind: "kind", date: "date", time: "time", text: "summary", refs: "refs"
+})
+```
+
+The place on a record's page where the AI's waiting changes to a collection
+show. `owner` is the field that names the page's record, as an id or a list of
+ids. `kind`, `date`, `time`, `text` and `refs` name the fields a row shows; only
+`owner` is required. The app draws each row and its buttons. The extension never
+sees a change, can't accept or dismiss one, and needs no scope.
+
+Mark the entries in `html` so that a row lands in its place:
+
+- `data-entry="<record id>"` on an entry's `<li>`: a change or deletion of that
+  record shows in its place.
+- `data-entry-date="YYYY-MM-DD"` on every `<li>`: a new entry goes in by its
+  date, newest first.
+- `data-group` on each section with a heading and a list: `upcoming`, a year
+  such as `2026`, or `undated`. The app adds a missing section.
+
+Without groups the rows are listed at the end of the slot, so an empty `html`
+works on a page that shows no entries. For a tab that has nowhere to show them,
+pass `at`, the path of the tab that does: that tab gets a dot.
+
+The words come from the collection's schema: `x-labels` on the `kind` field
+names each value ("Met up"), and `x-nouns` gives the word on the button where it
+differs ("Log meetup"). Changes that no slot shows stay in the list above the
+view. `ui.suggestions` is missing in older versions of the app, so check for it
+before you call it.
+
 ## ui.history
 
 ```js

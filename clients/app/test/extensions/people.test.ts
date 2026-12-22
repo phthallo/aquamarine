@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 // The community People extension's list, run by the real host against the
 // fake server.
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { Store } from "../../src/store";
-import { fakeServer, memoryStorage } from "../fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
 import { connectFrame, inlineFrame } from "../../src/extensions/frame_host";
 import { fillHostParts, prepareHtml } from "../../src/extensions/enhance";
-import { sanitizeView } from "../../src/extensions/view";
+import { extensionViewScreen, sanitizeView } from "../../src/extensions/view";
+import { placedViews } from "../../src/extensions/placed";
+import { viewRoute } from "../../src/screens/routes";
+import type { Nav } from "../../src/screens/shell";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
@@ -261,6 +264,148 @@ describe("A person's overview", () => {
       [[sam, true]],
       { path: "", toast: { text: "Deleted Ana", undo: { action: result.toast!.undo!.action, label: "Undo", value: "" } } }
     ]);
+  });
+});
+
+describe("The AI's changes to a person's log", () => {
+  const log = (id: string, date: string | undefined, kind: string, person_ids: string[], summary = id) =>
+    ({ id, tool: "people_log_interaction", summary: `People: log interaction “${date}”`, arguments: { date, kind, person_ids, summary } });
+
+  // Ana's page on `tab`, with her log as `entries` and `actions` waiting.
+  async function open(tab: string, actions: (ana: string, ben: string) => Record<string, unknown>[], entries: Record<string, unknown>[] = [], fail: Record<string, string> = {}) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-22T09:00:00"));
+    const { store, host, server, ids: [ana, ben] } = await running([{ name: "Ana" }, { name: "Ben" }], true, { timezone: "UTC" });
+    for (const { id, ...data } of entries) server.state.records.push({ id: String(id),extension_id: "people", collection: "interactions", tags: [], data: { person_ids: [ana], ...data } });
+    const ai = fakeAi(server, actions(ana, ben), { saved: true, fail });
+    store.api.fetch = ai.fetch;
+    await store.refresh();
+    await store.ai.loadProposals(true);
+    host.makeFrame = inlineFrame;
+    let screen!: ReturnType<typeof extensionViewScreen>;
+    const nav = { go: (route: string) => screen.show!(route) } as unknown as Nav;
+    screen = extensionViewScreen(store, nav, viewRoute("people", "people", tab ? `${ana}/${tab}` : ana));
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose?.(); screen.el.remove(); store.stop(); });
+    const rows = () => [...screen.el.querySelectorAll<HTMLElement>("li[data-suggested] > div")].map((h) => h.shadowRoot!.firstElementChild as HTMLElement);
+    const press = (root: ParentNode, label: string) => {
+      const b = [...root.querySelectorAll<HTMLButtonElement>("button")].find((x) => x.textContent === label);
+      if (!b) throw new Error(`no ${label} button in ${root.textContent}`);
+      b.click();
+    };
+    // The page's entries in order, a suggestion with a + in front.
+    const list = () => [...screen.el.querySelectorAll<HTMLElement>("[data-suggestions] h2, [data-suggestions] li")]
+      .filter((n) => n.style.display !== "none")
+      .map((n) => {
+        if (n.tagName === "H2") return n.textContent;
+        const row = n.querySelector("div")!.shadowRoot?.firstElementChild;
+        return row ? `+${row.querySelector(".suggested-text")!.textContent}` : n.querySelector("p")?.textContent ?? n.querySelector("strong")!.textContent;
+      });
+    const above = () => [...screen.el.querySelectorAll(".ai-ext-proposals .name")].map((n) => n.textContent);
+    const note = () => document.getElementById("note")!;
+    // The line above the entries, for all of the suggestions.
+    const bar = () => [...screen.el.querySelectorAll<HTMLElement>("[data-suggested]")].find((n) => n.shadowRoot?.querySelector(".suggested-bar"))!.shadowRoot!;
+    return { screen, server, store, ai, ana, ben, rows, press, list, above, note, bar };
+  }
+
+  it("puts a suggested entry in its place on the timeline, logs it from there and takes it back on Undo", async () => {
+    const { server, rows, press, list, above } = await open("timeline", (ana, ben) => [
+      log("Dinner", "2026-12-18", "meal", [ana, ben]),
+      log("Concert", "2027-01-09", "met", [ana]),
+      log("Old story", undefined, "talked", [ana]),
+      log("Not hers", "2026-12-01", "talked", [ben])
+    ], [{ id: "i1", date: "2026-12-20", kind: "call", summary: "Newer" }, { id: "i2", date: "2026-12-10", kind: "call", summary: "Older" }]);
+    await vi.waitFor(() => expect(list()).toEqual(["Coming up", "+Concert", "2026", "Newer", "+Dinner", "Older", "Undated", "+Old story"]));
+    // One that this page has no place for stays above it.
+    await vi.waitFor(() => expect(above()).toEqual(["Interaction on 1 Dec"]));
+    const dinner = () => rows().find((r) => r.textContent!.includes("Dinner"))!;
+    expect(dinner().getAttribute("aria-label")).toBe("Suggested: Meal, 18 Dec");
+    expect(dinner().querySelector(".suggested-head")!.textContent).toBe("Meal18 Decwith Ben");
+
+    press(dinner(), "Log meal");
+    await vi.waitFor(() => expect(dinner().dataset.mode).toBe("done"));
+    expect(server.state.records.filter((r: any) => r.data.summary === "Dinner")).toHaveLength(1);
+    expect(list().filter((t) => t?.includes("Dinner"))).toEqual(["+Dinner"]);
+
+    press(dinner(), "Undo");
+    await vi.waitFor(() => expect(list().some((t) => t?.includes("Dinner"))).toBe(false));
+    expect(server.state.records.some((r: any) => r.data.summary === "Dinner")).toBe(false);
+  });
+
+  it("counts an entry logged from its row as the last talk on Overview", async () => {
+    const { screen, rows, press } = await open("", (ana) => [log("Dinner", "2026-12-21", "meal", [ana])],
+      [{ id: "i1", date: "2026-12-10", kind: "call", summary: "Older" }]);
+    const last = () => screen.el.querySelector(".people-quicklog-last")?.textContent;
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(last()).toBe("Last talked 2 weeks ago");
+
+    press(rows()[0], "Log meal");
+    await vi.waitFor(() => expect(last()).toBe("Last talked yesterday"));
+  });
+
+  it("offers to add what is still to come, and puts a dismissed suggestion back on Undo", async () => {
+    const { rows, press, list, note } = await open("timeline", (ana) => [log("Concert", "2027-01-09", "met", [ana])]);
+    await vi.waitFor(() => expect(list()).toEqual(["+Concert"]));
+    expect(rows()[0].querySelector(".suggested-head")!.textContent).toBe("Met up9 Jan 2027Suggested");
+    expect([...rows()[0].querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Add meetup", "Dismiss"]);
+
+    press(rows()[0], "Dismiss");
+    await vi.waitFor(() => expect(rows()).toEqual([]));
+    expect(note().textContent).toContain("Dismissed “Met up, 9 Jan 2027”");
+    press(note(), "Undo");
+    await vi.waitFor(() => expect(list()).toEqual(["+Concert"]));
+    expect(rows()[0].dataset.mode).toBe("new");
+  });
+
+  it("shows a correction and a deletion on the entries they change, decides both at once and takes both back", async () => {
+    const { server, rows, press, list, note, bar } = await open("timeline", () => [
+      // The kind is named again but stays as it was.
+      { id: "c1", tool: "people_update_interaction", summary: "People: update interaction “2026-12-20”", arguments: { id: "i1", kind: "meal", date: "2026-12-19", summary: "Lunch by the river" } },
+      { id: "c2", tool: "people_delete_interaction", summary: "People: delete interaction “2026-12-10”", arguments: { id: "i2" } }
+    ], [{ id: "i1", date: "2026-12-20", kind: "meal", summary: "Lunch" }, { id: "i2", date: "2026-12-10", kind: "call", summary: "Twice" }]);
+    await vi.waitFor(() => expect(list()).toEqual(["2026", "+Lunch by the river", "+Twice"]));
+    const words = () => rows().map((r) => [...r.querySelectorAll("button")].map((b) => b.textContent));
+    expect(words()).toEqual([["Save change", "Dismiss"], ["Delete", "Dismiss"]]);
+    const struck = (row: HTMLElement) => [...row.querySelectorAll("s")].map((s) => s.textContent);
+    expect(struck(rows()[0])).toEqual(["Was 20 Dec", "Was Lunch"]);
+    expect(rows()[0].querySelector(".suggested-head")!.textContent).toBe("MealWas 20 Dec 19 Dec");
+    // An entry whose date stays reads as the page's own entries do.
+    expect(struck(rows()[1])).toEqual(["Call", "2 weeks ago", "Twice"]);
+
+    expect(bar().textContent).toBe("2 suggested changesAccept allDismiss all");
+    press(bar(), "Accept all");
+    await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode)).toEqual(["done", "deleted"]));
+    const saved = () => server.state.records.filter((r: any) => r.collection === "interactions").map((r: any) => `${r.data.date} ${r.data.summary}`).sort();
+    expect(saved()).toEqual(["2026-12-19 Lunch by the river"]);
+
+    press(note(), "Undo");
+    await vi.waitFor(() => expect(saved()).toEqual(["2026-12-10 Twice", "2026-12-20 Lunch"]));
+    await vi.waitFor(() => expect(list()).toEqual(["2026", "Lunch", "Twice"]));
+  });
+
+  it("says in the notice and on each row what Accept all could not save, and keeps focus on the line above", async () => {
+    const { rows, press, list, note, bar } = await open("timeline", (ana) => [
+      log("Concert", "2026-12-20", "met", [ana]), log("Dinner", "2026-12-18", "meal", [ana]), log("Call", "2026-12-15", "call", [ana])
+    ], [], { Dinner: "Try later.", Call: "Not allowed." });
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    press(bar(), "Accept all");
+    await vi.waitFor(() => expect(note().textContent).toContain("1 saved, 2 not saved"));
+    const said = () => rows().map((r) => [r.dataset.mode, r.querySelector(".suggested-note")?.textContent]);
+    await vi.waitFor(() => expect(said()).toEqual([["done", undefined], ["new", "Not saved: Try later."], ["new", "Not saved: Not allowed."]]));
+    await vi.waitFor(() => expect(bar().activeElement?.textContent).toBe("Accept all"));
+
+    press(note(), "Undo");
+    await vi.waitFor(() => expect(list()).toEqual(["+Dinner", "+Call"]));
+  });
+
+  it("marks the Timeline tab from a tab without the log, and goes to the entry there", async () => {
+    const { store, screen, rows, above } = await open("gifts", (ana) => [log("Dinner", "2026-12-18", "meal", [ana])]);
+    await vi.waitFor(() => expect(placedViews(store).map((v) => [[...v.rows], [...v.tabs]])).toEqual([[[], ["Dinner"]]]));
+    expect([rows(), above()]).toEqual([[], []]);
+    const dot = [...screen.el.querySelectorAll(".ext-tabs [data-go] > [data-suggested]")];
+    expect(dot.map((d) => [d.parentElement!.textContent, d.shadowRoot!.textContent])).toEqual([["Timeline", ", 1 suggestion"]]);
+    placedViews(store)[0].show("Dinner");
+    await vi.waitFor(() => expect(rows().map((r) => r === (r.getRootNode() as ShadowRoot).activeElement)).toEqual([true]));
   });
 });
 

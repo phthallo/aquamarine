@@ -11,6 +11,7 @@
 
 import { problemOf } from "./field_problem.js";
 import { axisEnds } from "./chart_scale.js";
+import { suggestionRows } from "./frame_suggest.js";
 
 var SVG = "http://www.w3.org/2000/svg";
 var SUGGESTIONS = 8;
@@ -968,13 +969,18 @@ export function runFrame(root, port, keys, own) {
     // a view that got shorter would keep its old height.
     var px = Math.ceil(doc.body.scrollHeight);
     if (px !== lastHeight) { lastHeight = px; port.post({ t: "height", px }); }
+    suggested?.measure(shownPath);
   };
 
   var style = (look) => {
     if (!own) return;
     Object.assign(doc.documentElement.dataset, look.dataset);
     var Sheet = doc.defaultView.CSSStyleSheet;
-    doc.adoptedStyleSheets = look.sheets.map((text) => { var s = new Sheet(); s.replaceSync(text); return s; });
+    var made = (text) => { var s = new Sheet(); s.replaceSync(text); return s; };
+    var sheets = look.sheets.map(made);
+    doc.adoptedStyleSheets = sheets;
+    // The app's sheet, then the theme's: never the extension's between them.
+    suggested.style([sheets[0], made(look.rows), ...sheets.slice(look.own ? 2 : 1)]);
   };
 
   // A render that lands while the person is typing, such as one after a
@@ -1114,6 +1120,7 @@ export function runFrame(root, port, keys, own) {
   var render = (html) => {
     observer?.disconnect();
     var was = fieldInUse();
+    suggested.hold();
     root.innerHTML = html;
     restore(was);
     if (was?.edited) markChanged(doc.activeElement?.form);
@@ -1148,6 +1155,7 @@ export function runFrame(root, port, keys, own) {
     var again = failed && formFor(failed.action);
     if (again && !again.querySelector(":scope > .ext-error")) formError(again, failed.text, false);
     observer = watchCharts(root);
+    suggested.draw(shownPath, true);
     // The app clicks these when the key is pressed while it has the keyboard.
     port.post({ t: "keys", keys: [...root.querySelectorAll("[data-key]")].map((el) => el.dataset.key) });
     report();
@@ -1155,6 +1163,8 @@ export function runFrame(root, port, keys, own) {
     // The app keeps the screen before this one on show until now.
     port.post({ t: "drawn" });
   };
+
+  var suggested = suggestionRows(root, port, own, showBox);
 
   // The submit button of a form the app is still acting on. A render
   // replaces it; "idle" gives it back when the action ends without one.
@@ -1199,7 +1209,9 @@ export function runFrame(root, port, keys, own) {
       if (m.wide) data.tileWide = ""; else delete data.tileWide;
       data.phone = m.phone === true ? "on" : "off";
       if (m.screen === true) data.inScreen = ""; else delete data.inScreen;
+      suggested.look();
     }
+    else if (m.t === "suggested-rows" || m.t === "decided" || m.t === "show-row") suggested.message(m, shownPath);
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
     else if (m.t === "escape") closeLayer();

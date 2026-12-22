@@ -526,6 +526,7 @@ function overviewTab(record, everyone, interactions) {
   const summary = p.close?.kind && p.close.summary ? prose(p.close.summary) : "";
   const empty = !about.length && !details.length && !reach.length && !rels && !dates.length && !tags.length;
   return quickLog(record, everyone, lastTalked ? ago(lastTalked) : "") +
+    logSuggestions(record) +
     (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
     facts([...dates, ...details]) +
     section("About", about.length || summary ? facts(about) + summary : "") +
@@ -543,9 +544,19 @@ function notesSection(record) {
     `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
 }
 
+// Where the app shows the AI's waiting changes to this person's log. An
+// older app has no place for them and lists them above the view.
+function logSuggestions(record, entries = "", at) {
+  const { ui } = aquamarine;
+  if (!ui.suggestions) return entries;
+  return String(ui.suggestions(ui.raw(entries), {
+    collection: "interactions", record: record.id, owner: "person_ids", kind: "kind", date: "date", time: "time", text: "summary", refs: "refs", at
+  }));
+}
+
 function logItem(record, i, byId) {
   const others = (i.data.person_ids || []).filter((id) => id !== record.id).map((id) => byId.get(id)).filter(Boolean);
-  return `<li><div class="people-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
+  return `<li data-entry="${escape(i.id)}" data-entry-date="${escape(i.data.date || "")}"><div class="people-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
     `<span class="muted">${i.data.date ? ago(i.data.date) : "Undated"}${i.data.time ? ` at ${escape(i.data.time)}` : ""}</span>` +
     `${others.length ? `<span class="muted">with ${others.map((o) => escape(o.data.name)).join(", ")}</span>` : ""}` +
     `${i.data.event_id ? `<span class="muted">On your calendar</span>` : ""}` +
@@ -558,7 +569,7 @@ const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 const refsOf = (value) => [...new Set([value].flat().map((v) => String(v ?? "")).filter((r) => RECORD_REF.test(r)))].slice(0, 20);
 
 function simpleItem(title, date, detail, remove) {
-  return `<li><div class="people-log-head"><strong>${title}</strong><span class="muted">${ago(date)}</span>${detail ? `<span class="muted">${detail}</span>` : ""}${remove}</div></li>`;
+  return `<li data-entry-date="${escape(date || "")}"><div class="people-log-head"><strong>${title}</strong><span class="muted">${ago(date)}</span>${detail ? `<span class="muted">${detail}</span>` : ""}${remove}</div></li>`;
 }
 
 // Everything that happened with and to a person, newest first, under the
@@ -626,9 +637,10 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
     if (!years.has(year)) years.set(year, []);
     years.get(year).push(item.html);
   }
-  return quickLog(record, everyone) +
-    (planned.length ? `<section class="section"><h2>Coming up</h2><ul class="people-log-list">${planned.map((i) => logItem(record, i, byId)).join("")}</ul></section>` : "") +
-    [...years].map(([year, rows]) => `<section class="section"><h2>${escape(year)}</h2><ul class="people-log-list">${rows.join("")}</ul></section>`).join("");
+  const group = (id, heading, rows) => `<section class="section" data-group="${escape(id)}"><h2>${escape(heading)}</h2><ul class="people-log-list">${rows.join("")}</ul></section>`;
+  return quickLog(record, everyone) + logSuggestions(record,
+    (planned.length ? group("upcoming", "Coming up", planned.map((i) => logItem(record, i, byId))) : "") +
+    [...years].map(([year, rows]) => group(year.toLowerCase(), year, rows)).join(""));
 }
 
 function giftsTab(record, everyone, gifts) {
@@ -1033,9 +1045,10 @@ aquamarine.views.register({
       const counts = { gifts: gifts.filter((g) => g.data.status === "idea").length, money: debts.filter((d) => !d.data.settled).length };
       const shown = notice ? `<p class="ext-notice" role="status">${notice}</p>` : "";
       notice = "";
+      const elsewhere = () => logSuggestions(record, "", `${record.id}/timeline`);
       const body = tab === "timeline" ? timelineTab(record, everyone, interactions, gifts, debts)
-        : tab === "gifts" ? giftsTab(record, everyone, gifts)
-          : tab === "money" ? moneyTab(record, everyone, debts)
+        : tab === "gifts" ? giftsTab(record, everyone, gifts) + elsewhere()
+          : tab === "money" ? moneyTab(record, everyone, debts) + elsewhere()
             : overviewTab(record, everyone, interactions);
       return shown + profileHeader(record, tab, counts, size) + body;
     } finally {

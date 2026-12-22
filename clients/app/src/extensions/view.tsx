@@ -12,15 +12,20 @@ import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
-import { attempt, notice } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
 import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
 import { ExtensionProposals } from "../screens/ai_inline";
+import { extensionOf, kindSummary } from "../ai_session";
+import { signalPer } from "../signal_per";
+import { setPlaced } from "./placed";
+import { slotsOf, suggestedRows, type FrameSlot, type Row } from "./suggest";
 import { tagRoute, viewRoute } from "../screens/routes";
 import { parseExtRoute } from "../ext_routes";
-import { tagName } from "../collection_keys";
+import { keysFor, tagName } from "../collection_keys";
+import type { AiAction } from "../types";
 import { handwritingOn } from "../ink/setting";
 import type { MouseTool } from "../ink/surface";
 import type { FrameInkLink } from "./frame_ink";
@@ -35,12 +40,16 @@ import type { IndexEntry } from "./manifest";
 // How long a tab whose extension may still be on its way here says Loading
 // before it says the extension is off or not installed.
 export const ARRIVING_MS = 15000;
+// How long the list of suggestions above a view waits to hear which of them
+// the view shows among its entries.
+const PLACING_MS = 2000;
 
 const DATA_ATTR = [
   "data-command", "data-export", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points", "data-axis",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-history", "data-marks", "data-marks-kind", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
-  "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key"
+  "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key",
+  "data-suggestions", "data-entry", "data-entry-date", "data-group"
 ];
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -259,6 +268,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
         drawn: () => props.onPainted?.(),
         unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); },
+        placed: rowsPlaced,
+        decide: (ids, verb) => void decideRows(ids, verb),
         ink: (m) => inkLink()?.message(m)
       });
     }
@@ -270,7 +281,116 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const h = host();
     if (markup === null || !h) return;
     ensureFrame(h).post({ t: "render", html: markup, path: props.path });
+    setSlots({ path: props.path, list: slotsOf(markup) });
   }));
+
+  // The AI's waiting changes, drawn where the view's `ui.suggestions` slots
+  // put them. The ones no slot shows stay in the list above the view, which
+  // waits for the frame's answer so that it doesn't flash.
+  const [slots, setSlots] = createSignal<{ path: string; list: ReturnType<typeof slotsOf> } | null>(null);
+  const ownChanges = () => [...store().ai.proposals, ...store().ai.undoable].filter((a) => extensionOf(a, props.extensionId));
+  const bulkKey = () => `timeline:${props.extensionId}`;
+  // Why the last press on several rows left some of them waiting, by change.
+  const refused = () => {
+    const bulk = store().ai.bulks.get(bulkKey());
+    return new Map(bulk?.failed.map((f) => [f.action.id, `Not ${bulk.verb === "reject" ? "dismissed" : "saved"}: ${f.error}`]));
+  };
+  const changes = createMemo(() => JSON.stringify([ownChanges().map((a) => [a.id, a.status, a.arguments, a.wait_reason]), [...refused()], store().pref("date_format"), store().today?.date]));
+  const seen = new Map<string, Row>();
+  let sent = 0;
+  let sentRows: FrameSlot[] = [];
+  let asked: ReadonlySet<string> = new Set();
+  let showing: string | null = null;
+  // Decided in the page, so the answer card doesn't list them once their
+  // rows are gone.
+  const decidedHere = new Set<string>();
+  const [placed, setPlacedIds] = createSignal<ReadonlySet<string>>(new Set());
+  const [checked, setChecked] = signalPer<ReadonlySet<string>>(() => props.path, new Set());
+  const [late, setLate] = signalPer(() => props.path, false);
+  createEffect(on(() => props.path, () => {
+    const timer = setTimeout(() => setLate(true), PLACING_MS);
+    onCleanup(() => clearTimeout(timer));
+  }));
+  const inPage = (id: string) => placed().has(id) || (!checked().has(id) && !late() && !error());
+
+  async function sendRows() {
+    const at = slots();
+    if (!at || !frame) return;
+    const n = ++sent;
+    const ids = new Set(props.store.ai.proposals.filter((a) => extensionOf(a, props.extensionId)).map((a) => a.id));
+    const rows = at.list.length ? await suggestedRows(props.store, props.extensionId, at.list, seen, refused()).catch(() => []) : [];
+    if (n !== sent || !frame) return;
+    sentRows = rows;
+    asked = ids;
+    if (at.list.length) frame.post({ t: "suggested-rows", n, path: at.path, slots: rows });
+    else rowsPlaced(n, [], []);
+  }
+  createEffect(on([slots, changes, recordsVersion], () => void sendRows()));
+
+  function rowsPlaced(n: number, rows: string[], tabs: string[]) {
+    if (n !== sent || !frame) return;
+    setPlacedIds(new Set([...rows, ...tabs]));
+    setChecked(asked);
+    setPlaced(props.store, frame.el, slots()?.list.length ? { rows: new Set([...rows, ...decidedHere]), tabs: new Set(tabs), show: showRow } : null);
+    if (showing && rows.includes(showing)) showRow(showing);
+  }
+  function showRow(id: string) {
+    const tab = sentRows.find((s) => s.at && s.ids.includes(id))?.at;
+    showing = tab ? id : null;
+    if (tab) return goTo(tab);
+    frame?.el.focus();
+    frame?.post({ t: "show-row", id });
+  }
+
+  // The frame can only decide what it was sent, and only as its buttons say.
+  async function decideRows(ids: string[], verb: "apply" | "reject" | "undo") {
+    const rows = new Map(sentRows.filter((s) => !s.at).flatMap((s) => s.items).map((r) => [r.id, r]));
+    const actions = ids.flatMap((id) => props.store.ai.actions.get(id) ?? []);
+    const fits = actions.length === ids.length && ids.every((id) => rows.has(id) && (verb === "undo") === !rows.get(id)!.accept);
+    const { ai } = props.store;
+    const key = bulkKey();
+    try {
+      if (!fits) return;
+      for (const id of ids) decidedHere.add(id);
+      // Read first: a dismiss strips the change of what this looks at.
+      const keeps = verb !== "reject" || canReopen(actions);
+      // What failed last time goes when the next decision starts.
+      if (!ai.bulks.get(key)?.running) ai.bulks.delete(key);
+      if (actions.length === 1) await ai.decide(actions[0], verb);
+      else await ai.bulk(key, actions, verb);
+      const done = actions.map((a) => ai.latest(a)).filter((a) => a.status === (verb === "reject" ? "rejected" : "applied"));
+      // One accepted change has Undo on its row, and one refused has said why.
+      const many = actions.length > 1;
+      const past = verb === "reject" ? "dismissed" : "saved";
+      const missed = many ? actions.length - done.length : 0;
+      const partly = missed ? `${done.length ? `${done.length} ${past}, ` : ""}${missed} not ${past}` : "";
+      const back = verb === "reject" ? (keeps ? done : []) : verb === "apply" && many ? done.filter((a) => a.undoable) : [];
+      if (back.length) {
+        const whole = verb === "apply" ? kindSummary(back, true) : back.length === 1 ? `Dismissed “${rows.get(back[0].id)!.named}”` : `Dismissed ${back.length} suggestions`;
+        undoNote(partly || whole, () => takeBack(back, verb === "apply" ? "undo" : "reopen"));
+      } else if (partly) notice({ kind: "failed", text: partly });
+      await sendRows();
+    } finally {
+      frame?.post({ t: "decided" });
+    }
+  }
+
+  // The server strips a dismissed change of a run that read encrypted
+  // records, as Needs you (needs_you.tsx) also checks before it offers Undo.
+  const canReopen = (actions: AiAction[]) => !keysFor(props.store).encryptedCollections().length && !actions.some((a) => a.read_updated_at);
+
+  // Undo of a notice: the changes nobody has decided differently since.
+  // It throws when one fails, so that the notice says why.
+  async function takeBack(decided: AiAction[], verb: "undo" | "reopen") {
+    const { ai } = props.store;
+    const from = verb === "undo" ? "applied" : "rejected";
+    const actions = decided.map((a) => ai.latest(a)).filter((a) => a.status === from);
+    const key = `${bulkKey()}:back`;
+    ai.bulks.delete(bulkKey());
+    await ai.bulk(key, actions, verb);
+    const failed = ai.bulks.get(key)?.failed[0];
+    if (failed) throw new Error(failed.error);
+  }
 
   // Handwriting, in a view registered with `ink: true`: a pen writes on
   // the records it shows, and a mouse with the Pen tool pressed.
@@ -295,7 +415,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   let gone!: () => void;
   const viewGone = new Promise<void>((done) => (gone = done));
   onCleanup(() => {
-    if (frame) host()?.setUnsaved(props.extensionId, frame, false);
+    if (frame) {
+      host()?.setUnsaved(props.extensionId, frame, false);
+      setPlaced(props.store, frame.el, null);
+    }
     frame?.destroy();
     gone();
   });
@@ -368,7 +491,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         </Show>
         </Show>
       }>
-        <ExtensionProposals store={props.store} extensionId={props.extensionId} />
+        <ExtensionProposals store={props.store} extensionId={props.extensionId} inPage={inPage} />
         <Show when={html() === null}><p class="empty ext-loading">Loading</p></Show>
         <Show when={inkLink()}>{(link) => (
           <div class="ink-tools ext-ink-tools" role="toolbar" aria-label="Handwriting">

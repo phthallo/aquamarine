@@ -363,14 +363,17 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
   );
 }
 
-// The AI's proposed records for an extension's tab, above its view. The view
-// is sandboxed HTML the extension draws, so these sit beside it rather
-// than among its rows.
-export function ExtensionProposals(props: { store: Store; extensionId: string }) {
+// The AI's proposed records for an extension's tab, above its view: the ones
+// the view has no place for among its own entries (extensions/suggest.ts),
+// and what failed of the ones it has.
+export function ExtensionProposals(props: { store: Store; extensionId: string; inPage: (id: string) => boolean }) {
   const store = useStore(props.store);
-  const actions = () => store().ai.proposals.filter((a) => extensionOf(a, props.extensionId));
+  const actions = () => store().ai.proposals.filter((a) => extensionOf(a, props.extensionId) && !props.inPage(a.id));
   const key = () => `ext:${props.extensionId}`;
-  return (
+  const rowsKey = () => `timeline:${props.extensionId}`;
+  const rowsFailed = () => { const b = store().ai.bulks.get(rowsKey()); return !!b && !b.running && b.failed.length > 0; };
+  return (<>
+    <Show when={rowsFailed()}><ProposalBar store={props.store} bulkKey={rowsKey()} actions={[]} /></Show>
     <Show when={actions().length || store().ai.bulks.get(key())}>
       <div class="ai-ext-proposals">
         <ProposalBar store={props.store} bulkKey={key()} actions={actions()} />
@@ -379,7 +382,7 @@ export function ExtensionProposals(props: { store: Store; extensionId: string })
         )}</For>
       </div>
     </Show>
-  );
+  </>);
 }
 
 // Changes waiting on an existing task, or ones just accepted that can be

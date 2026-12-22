@@ -9,6 +9,8 @@
 import frameSource from "./frame.js?raw";
 import fieldProblemSource from "./field_problem.js?raw";
 import chartScaleSource from "./chart_scale.js?raw";
+import suggestSource from "./frame_suggest.js?raw";
+import suggestCss from "./frame_suggest.css?raw";
 import { runFrame } from "./frame.js";
 import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
@@ -61,6 +63,7 @@ function tileOf(el: HTMLElement) {
 const SCRIPT = [
   fieldProblemSource.replace(/^export /gm, ""),
   chartScaleSource.replace(/^export /gm, ""),
+  suggestSource.replace(/^export /gm, ""),
   frameSource.replace(/^import .*$/gm, "").replace(/^export /gm, ""),
   "(function () {",
   "  var p = window.framePort;",
@@ -96,7 +99,7 @@ function appStylesheet() {
 function styleMessage(kind: FrameKind, ownCss: string) {
   if (!look) return null;
   const plain = typeof globalThis.CSS?.supports === "function" && !CSS.supports(COLOR_MIX) ? withoutColorMix : (css: string) => css;
-  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [plain(ownCss)] : []), ...look.sheets.map(plain), FRAME_CSS[kind]] };
+  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [plain(ownCss)] : []), ...look.sheets.map(plain), FRAME_CSS[kind]], own: !!ownCss, rows: plain(suggestCss) };
 }
 
 // After an extension's `ui.style` sheet changes.
@@ -144,6 +147,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
   // Handwriting's state and paths, sent again after a reload like the render.
   let lastInk: unknown = null;
   let lastPaths: unknown = null;
+  let lastRows: unknown = null;
   let fresh = true;
   iframe.srcdoc = doc;
   const send = (m: unknown) => channel?.port1.postMessage(m);
@@ -174,6 +178,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
     if (lastRender) send(lastRender);
     if (lastInk) send(lastInk);
     if (lastPaths) send(lastPaths);
+    if (lastRows) send(lastRows);
   });
   document.addEventListener("tilechange", retile);
   phoneQuery?.addEventListener("change", retile);
@@ -185,6 +190,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
       if (message.t === "render") lastRender = m;
       else if (message.t === "ink") lastInk = m;
       else if (message.t === "ink-paths") lastPaths = m;
+      else if (message.t === "suggested-rows") lastRows = m;
       send(m);
     },
     onMessage: (fn) => { toHost = fn; },
@@ -246,6 +252,11 @@ export interface FrameHandlers {
   drawn?(): void;
   // Handwriting in a view registered with `ink: true` (frame.js frameInk).
   ink?(m: FrameInk): void;
+  // The AI's suggestions the frame shows (suggest.ts): as rows, or only as a
+  // dot on a tab. `n` is the message that sent them.
+  placed?(n: number, rows: string[], tabs: string[]): void;
+  // A press on the buttons of one suggestion, or of all of them.
+  decide?(ids: string[], verb: "apply" | "reject" | "undo"): void;
 }
 
 export interface FrameInkBox { key: string; x: number; y: number; w: number; h: number; em: number; text: string }
@@ -433,6 +444,13 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "ink-erase": {
         const points = numbers(m.points, MAX_INK_NUMBERS);
         if (points && points.length % 2 === 0) handlers.ink?.({ t: "ink-erase", points });
+        break;
+      }
+      case "placed": if (Number.isSafeInteger(m.n)) handlers.placed?.(m.n, strings(m.rows, 500, 64), strings(m.tabs, 500, 64)); break;
+      case "decide": {
+        const ids = strings(m.ids, 500, 64);
+        if (ids.length && (m.verb === "apply" || m.verb === "reject" || m.verb === "undo") && activated()) handlers.decide?.(ids, m.verb);
+        else frame.post({ t: "decided" });
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;

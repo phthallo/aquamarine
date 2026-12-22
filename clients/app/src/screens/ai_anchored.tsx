@@ -14,6 +14,7 @@ import { describe } from "./ai_bar";
 import { Sealed, ThreadBody } from "./ai_answer";
 import { REF_KEYS } from "../ai_refs";
 import { screenContext } from "../screen_context";
+import { placedViews } from "../extensions/placed";
 import { attrIs, contextAt, findWords, type Pointed, type Words } from "../point_context";
 import "../styles/ai_anchored.css";
 
@@ -222,9 +223,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       const el = cards.get(t.id);
       if (!el) return [];
       const targets = targetsOf(t);
-      const rects = targets.map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
+      const lines = targets.map((e) => ({ el: e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
+      const rects = lines.map((l) => l.r);
       const stack = el.querySelector<HTMLElement>(".ai-card-stack")?.offsetHeight || 0;
-      return [{ t, el, targets, rects, w: el.offsetWidth, h: el.offsetHeight, stack }];
+      return [{ t, el, targets, lines, rects, w: el.offsetWidth, h: el.offsetHeight, stack }];
     });
 
     // Cards with nothing to point at yet stack upward from the pill.
@@ -270,7 +272,9 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       if (m.el.style.transform !== transform) m.el.style.transform = transform;
       const away = !m.targets.length && !!t.route && !sameRoute(props.store, t.route, props.route()) && !!(t.anchor || anchors.has(t.id));
       if (m.el.hasAttribute("data-away") !== away) m.el.toggleAttribute("data-away", away);
-      if (!hangs) for (const r of rects) {
+      // An extension's page that shows the changes among its entries gets no line.
+      if (!hangs) for (const { el, r } of m.lines) {
+        if (placedViews(props.store).some((v) => v.frame === el)) continue;
         const right = r.left + r.width / 2 > x + w / 2;
         const x1 = right ? x + w : x, y1 = y + 18;
         const mark = right ? undefined : markDots.find((m) => m.left >= r.right && m.left - r.right < 48 && m.top + m.height / 2 >= r.top && m.top + m.height / 2 <= r.bottom);
@@ -524,7 +528,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       </header>
       <Sealed store={props.store} thread={t} />
       <div class="ai-card-body">
-        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} narrow />
+        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} leave={() => props.store.ai.close(t.id)} history={[historyOpen, setHistoryOpen]} narrow />
       </div>
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"

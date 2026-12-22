@@ -18,7 +18,7 @@ type Navigate = Pick<Nav, "go" | "task" | "page">;
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
 // and open above it. A card passes `history` when its stacked tabs also open
 // them, and `narrow` when its rows fit their buttons into a narrow width.
-export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean }) {
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; leave: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
@@ -36,7 +36,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
             <For each={earlier()}>{(run) => (
               <div class="ai-run">
                 <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief narrow={!!props.narrow} />
+                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} leave={props.leave} brief narrow={!!props.narrow} />
               </div>
             )}</For>
           </div>
@@ -45,7 +45,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
       <Show when={runs().at(-1)}>{(run) => (
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief={!!props.narrow} narrow={!!props.narrow} />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} />
           <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id)} />
         </div>
       )}</Show>
@@ -112,7 +112,7 @@ export function AnswerCard(props: { store: Store; nav: Navigate; route: () => st
         <IconButton label="Close" size="sm" onClick={close}><X size={16} aria-hidden="true" /></IconButton>
       </div>
       <Sealed store={props.store} thread={thread()} />
-      <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={thread()} send={send} other={props.focusBox} />
+      <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={thread()} send={send} other={props.focusBox} leave={props.onClose} />
       <p class="ai-answer-foot" hidden={!thread().runs.length}>
         <Show when={props.onOpen}>{(open) => (
           <button type="button" class="link ai-link" data-tone="quiet" onClick={() => open()(thread().id)}>Open in AI</button>
