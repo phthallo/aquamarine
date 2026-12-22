@@ -17,7 +17,9 @@ import { CaptureConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
+import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ReadingChips } from "../ui/reading-chips";
+import { useMedia } from "../ui/responsive";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { linkWords } from "../journal_links";
 import { wasmLoaded, wasmReady } from "../wasm";
@@ -534,7 +536,10 @@ interface Fold {
 // opens its reply.
 function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: string; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
-  const [tip, setTip] = createSignal(false);
+  const tip = createHoverPopover();
+  let check!: HTMLButtonElement;
+  const tipFocused = () => !!document.activeElement?.closest(".tray-tip");
+  const noHover = useMedia("(hover: none)");
   const m = () => props.message;
   // A task made without the entry's stamp, such as Make it a task, counts
   // only on the message.
@@ -548,6 +553,10 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: s
     const meeting = page && page === m()?.meeting ? store().pages.get(page) : undefined;
     return meeting ? `In ${meeting.title || "Untitled"}` : "In today's note";
   };
+  const savedLine = () => <>
+    {writtenTo()}
+    <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
+  </>;
   // Files sent with this message that the server didn't take.
   const failedUploads = () => {
     const text = m()?.text;
@@ -589,16 +598,21 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: s
           </span>
         )}</Show>
         <Show when={m()?.written && !m()?.filed}>
-          {/* The tip shows on hover, focus and click; iOS doesn't focus a tapped button. */}
-          <span class="tray-saved" classList={{ open: tip() }}>
-            <button type="button" class="tray-check" aria-label={writtenTo()} aria-expanded={tip()} onClick={() => setTip(!tip())}>
-              <Check size={16} aria-hidden="true" />
-            </button>
-            <span class="tray-tip">
-              {writtenTo()}
-              <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
-            </span>
-          </span>
+          {/* Without hover it is a line of its own, except under an entry with
+              an AI line, so its Undo and the AI line's don't stack. */}
+          <Show when={noHover() && !props.fold} fallback={
+            <Popover {...tip.root} placement="top-end">
+              <PopoverTrigger as="button" ref={check} class="tray-check" aria-label={writtenTo()} {...tip.trigger}><Check size={16} aria-hidden="true" /></PopoverTrigger>
+              {/* A press keeps the focus in the write box, whose rows would
+                  otherwise close and move Undo from under the pointer. In a
+                  short tile the entries hide as the tip closes, so Escape
+                  focuses the check while it still shows. */}
+              <PopoverContent class="tray-tip w-auto px-3 py-1.5" aria-label={writtenTo()} arrowKeys {...tip.content}
+                onMouseDown={(e: MouseEvent) => e.preventDefault()} onEscapeKeyDown={() => { if (tipFocused()) check.focus(); }}>{savedLine()}</PopoverContent>
+            </Popover>
+          }>
+            <span class="tray-saved">{savedLine()}</span>
+          </Show>
         </Show>
       </span>
       <Show when={props.fold}>{(f) => (

@@ -99,10 +99,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Today in a short tile, with the day's note under the timeline at any
    width: the note is one line, its write box, so the timeline keeps the
-   room. While the box has focus the latest lines and replies show above it. */
+   room. While the box has focus the latest lines and replies show above it.
+   They stay while the focus is on the Undo of an entry's check, which is
+   drawn on the body. */
 [data-tile-short] .today-timeline > .today-tray { gap: 4px; padding-top: 8px; }
-[data-tile-short] .today-timeline > .today-tray:not(:focus-within) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
-[data-tile-short] .today-timeline > .today-tray:focus-within > .tray-log { max-height: 30cqh; margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
+[data-tile-short] .today-timeline > .today-tray:not(:focus-within, :has(.tray-check[aria-expanded="true"])) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+[data-tile-short] .today-timeline > .today-tray > .tray-log { max-height: 30cqh; margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the count done, the Now task
    with its main action (with none, the first task that fits a gap, with Do
@@ -301,29 +303,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tray-entry > .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; min-height: 0; font-size: var(--text-xs); }
 }
 /* A status that is only the check stays at the end of the words' line. */
-@media (hover: hover) {
-  .tray-entry:not(:has(> .tray-meta > :not(.tray-saved))) > .tray-said { grid-column: 2; }
-  .tray-entry:not(:has(> .tray-meta > :not(.tray-saved))) > .tray-meta { grid-column: 3; }
-}
-.tray-saved { position: relative; display: flex; }
+.tray-entry:not(:has(> .tray-meta > :not(.tray-check))) > .tray-said { grid-column: 2; }
+.tray-entry:not(:has(> .tray-meta > :not(.tray-check))) > .tray-meta { grid-column: 3; }
 .tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
-.tray-saved:hover .tray-check, .tray-check:focus-visible { background: var(--state-hover); color: var(--ink); }
-.tray-tip { position: absolute; right: -6px; bottom: calc(100% + 10px); display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid transparent; border-radius: var(--radius); background: var(--popover); color: var(--ink-2); box-shadow: var(--shadow); white-space: nowrap; visibility: hidden; opacity: 0; transform: translateY(2px); transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out), visibility 0s 120ms; }
-:root[data-eink="on"] .tray-tip { border-color: #000; }
-/* Covers the gap so the pointer can move from the check to Undo. */
-.tray-tip::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; }
-.tray-saved:is(:hover, :focus-within, .open) .tray-tip { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
-@media (prefers-reduced-motion: reduce) { .tray-tip { transition: none; } }
-[data-motion="off"] .tray-tip { transition: none; }
-/* Without hover the tip is a line of its own, except under an entry with an
-   AI line: that keeps the check, so its Undo and the AI line's don't stack. */
-@media (hover: none) {
-  .tray-entry:not(:has(> .tray-ai)) .tray-check { display: none; }
-  .tray-entry:not(:has(> .tray-ai)) .tray-tip { position: static; padding: 0; border: 0; background: none; box-shadow: none; visibility: visible; opacity: 1; transform: none; }
-  .tray-entry:not(:has(> .tray-ai)) .tray-tip::after { content: none; }
-  .tray-entry:has(> .tray-ai):not(:has(> .tray-meta > :not(.tray-saved))) > .tray-said { grid-column: 2; }
-  .tray-entry:has(> .tray-ai):not(:has(> .tray-meta > :not(.tray-saved))) > .tray-meta { grid-column: 3; }
-}
+.tray-check:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--state-hover); color: var(--ink); }
+:is(.tray-saved, .tray-tip) { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.tray-tip { color: var(--ink-2); font-size: var(--text-sm); }
 @media (pointer: coarse) { .tray-check { width: 44px; height: 44px; margin: -12px -12px -12px 0; } }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
 .tray-filed { display: flex; align-items: center; gap: 10px; min-width: 0; }
