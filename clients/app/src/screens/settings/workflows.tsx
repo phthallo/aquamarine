@@ -1132,6 +1132,15 @@ export function Workflows(props: {
           <Show when={editing()?.id ?? "new"} keyed>{(_edited) => (
             <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={allTools() ? "tool" : keyLive() ? "key" : null} invalid={invalid()} />
           )}</Show>
+          <div class="field">
+            <span class="label" id="workflow-changes">Changes</span>
+            <Segmented labelledBy="workflow-changes" options={reviewing() ? LEVELS.slice(1) : LEVELS} value={level()}
+              onChange={(next) => batch(() => { setLevel(next); if (next !== "auto") setSaveAfter(false); })} />
+            <div class="hint">{levelHint(level())}<Show when={level() === "auto" && editing() && autoSinceText(editing()!, store().timezone)}>{(since) => <> {since()}.</>}</Show></div>
+            <Show when={reviewing() && editing()!.proposed_saves}><div class="hint">{editing()!.proposed_by} asked for Auto</div></Show>
+            <Show when={saves()}><div class="hint">{allTools() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div></Show>
+            <Show when={!owned() && risky()}><div class="hint">On Auto, a fetched page could make it leak data.</div></Show>
+          </div>
           <Show when={!owned()}>
           <Show when={more().length}><span class="label" id="workflow-step-1">Step 1</span></Show>
           <div class="checks" role="radiogroup" aria-label={more().length ? "Step 1 kind" : "Step"}>
@@ -1255,27 +1264,12 @@ export function Workflows(props: {
               </div>
             </Show>
           </Show>
-          <div class="field">
-            <span class="label" id="workflow-changes">Changes</span>
-            <Segmented labelledBy="workflow-changes" options={reviewing() ? LEVELS.slice(1) : LEVELS} value={level()}
-              onChange={(next) => batch(() => { setLevel(next); if (next !== "auto") setSaveAfter(false); })} />
+          <Show when={afterReadOffered() || (saves() && granting() && !reviewing())}>
             <div class="check-list">
-              <div class="hint">{levelHint(level())}<Show when={level() === "auto" && editing() && autoSinceText(editing()!, store().timezone)}>{(since) => <> {since()}.</>}</Show></div>
-              <Show when={reviewing() && editing()!.proposed_saves}><div class="hint">{editing()!.proposed_by} asked for Auto</div></Show>
-              <Show when={afterReadOffered()} fallback={
-                <Show when={granting() && saves()}>
-                  <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
-                </Show>
-              }>
-                <label class="check sub"><input type="checkbox" checked={saveAfter()} aria-describedby="workflow-after-read" onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save tasks and events without asking after reading encrypted notes</label>
-                <div class="hint" id="workflow-after-read">Off: saves outside encrypted notes wait for you.</div>
-              </Show>
-              <Show when={saves()}><div class="hint">{allTools() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div></Show>
+              <label class="check"><input type="checkbox" checked={saveAfter()} aria-describedby={afterReadOffered() ? "workflow-after-read" : undefined} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />{afterReadOffered() ? "Save tasks and events without asking after reading encrypted notes" : "Save after reading encrypted data"}</label>
+              <Show when={afterReadOffered()}><div class="hint" id="workflow-after-read">Off: saves outside encrypted notes wait for you.</div></Show>
             </div>
-            <Show when={risky()}>
-              <div class="hint">A fetched page could make it leak data.</div>
-            </Show>
-          </div>
+          </Show>
           <Show when={trustOffered()}>
             <div class="field" role="group" aria-labelledby="workflow-full-access" id="workflow-full-access-group">
               <span class="label" id="workflow-full-access">Full access when started by</span>
