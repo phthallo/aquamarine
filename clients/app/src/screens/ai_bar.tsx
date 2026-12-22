@@ -588,7 +588,9 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           </>
         )}</Match>
         <Match when={block().type === "sources" && (block() as SourcesBlock)}>{(b) => <Sources store={props.store} nav={props.nav} block={b()} />}</Match>
-        <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => <Records store={props.store} nav={props.nav} block={b()} />}</Match>
+        <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
+          <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
+        )}</Match>
         <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => {
           const shown = () => text().split("\n").map(plainText).filter(Boolean).join(" ");
           return <p class="ai-journal" classList={{ whole: !!props.whole }} title={shown()}>Added to today's note: {shown()}</p>;
