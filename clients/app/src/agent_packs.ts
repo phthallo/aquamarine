@@ -3,7 +3,7 @@
 import type { Api } from "./api";
 import type { Members } from "./types";
 import { importFile } from "./workflow_export";
-import { setTier, type Tier } from "./agents";
+import type { Level } from "./workflow_levels";
 import index from "../../../community/agents/index.json";
 
 export interface AgentPack {
@@ -11,7 +11,8 @@ export interface AgentPack {
   name: string;
   kind: string;
   description: string;
-  tier: Tier;
+  // The level its workflows start on.
+  tier: Level;
   workflows: Record<string, unknown>[];
 }
 
@@ -22,15 +23,14 @@ export const PACKS: AgentPack[] = (index as { path: string }[])
   .map((line) => files[`../../../community/agents/${line.path}`])
   .filter((pack): pack is AgentPack => !!pack);
 
-// The workflows a pack adds, read as a workflow file is (W8): paused and
-// asking first until its tier is set.
+// The workflows a pack adds, read as a workflow file is (W8).
 export function packWorkflows(pack: AgentPack) {
   return importFile(JSON.stringify({ workflows: pack.workflows }));
 }
 
-// Adds the agent, then its workflows, then sets the pack's tier, which turns
-// the workflows on (community/agents/README.md). A step that fails removes
-// the agent, and with it the workflows already added.
+// Adds the agent, then its workflows on the pack's tier
+// (community/agents/README.md). A step that fails removes the agent, and
+// with it the workflows already added.
 export async function installPack(api: Api, pack: AgentPack): Promise<string> {
   const workflows = packWorkflows(pack);
   const members: Members = await api.createAgent({ name: pack.name, slug: pack.slug });
@@ -38,8 +38,7 @@ export async function installPack(api: Api, pack: AgentPack): Promise<string> {
   const id = [...(members.agents ?? [])].reverse().find((a) => a.yours && a.name === pack.name)?.user_id;
   if (!id) throw new Error(`${pack.name} wasn't added.`);
   try {
-    for (const w of workflows) await api.createWorkflow({ ...w, agent_id: id });
-    await setTier(api, id, pack.tier);
+    for (const w of workflows) await api.createWorkflow({ ...w, agent_id: id, level: pack.tier });
   } catch (e) {
     await api.deleteAgent(id).catch(() => {});
     throw e;

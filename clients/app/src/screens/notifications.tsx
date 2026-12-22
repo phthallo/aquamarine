@@ -11,8 +11,8 @@ import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access"
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
-import { attempt, errorText, notice, undoNote } from "../notify";
-import { restoreTier, setTier } from "../agents";
+import { attempt, errorText, notice } from "../notify";
+import { setLevel } from "../workflow_levels";
 import { fetchActivity } from "../activity";
 import { dayLabel, fmtRelative, parseTime } from "../format";
 import { dayOf } from "../zone";
@@ -172,17 +172,13 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     if ("go" in a) { read(n); return props.nav.go(a.go); }
     attempt(async () => { await a.run(); props.store.dismissNotice(n.id); read(n); });
   }
-  // An agent's first run on Auto: "Back to Ask" sets its tier as the
-  // Agents screen does, with Undo.
+  // A workflow's first run on Auto.
   const actionsOf = (n: Notification): NoticeAction[] | undefined => {
     if (n.actions) return n.actions;
-    const id = n.kind === "agent_auto" && !n.read_at ? n.data?.agent_id : undefined;
+    const id = n.kind === "workflow_auto" && !n.read_at ? n.data?.workflow_id : undefined;
     if (!id) return undefined;
-    const name = n.data?.agent_name ?? "Agent";
-    return [{ label: "Back to Ask", run: async () => {
-      const { before } = await setTier(props.store.api, id, "ask");
-      undoNote(`${name} set to Ask`, () => restoreTier(props.store.api, id, before));
-    } }];
+    const name = n.data?.workflow_name ?? "Workflow";
+    return [{ label: "Back to Ask", run: () => setLevel(props.store.api, { id, name, level: "auto" }, "ask") }];
   };
   function open(n: Notification, all: Notification[] = [n]) {
     read(...all);

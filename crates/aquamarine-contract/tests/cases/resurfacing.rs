@@ -16,8 +16,8 @@ fn uuid(text: &str) -> Result<Uuid, String> {
     Uuid::parse_str(text).map_err(|e| e.to_string())
 }
 
-/// Kim with AI on and Resurfacing added at `tier`.
-fn with_resurfacing<'e>(env: &'e Env, tier: &str) -> Result<Workspace<'e>, String> {
+/// Kim with AI on and Resurfacing added at `level`, and its workflow's id.
+fn with_resurfacing<'e>(env: &'e Env, level: &str) -> Result<(Workspace<'e>, String), String> {
     let ws = env.workspace()?;
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
     let made = ws.post(
@@ -31,9 +31,12 @@ fn with_resurfacing<'e>(env: &'e Env, tier: &str) -> Result<Workspace<'e>, Strin
         .and_then(|a| a["user_id"].as_str())
         .ok_or_else(|| format!("no agent in {}", made.body))?
         .to_string();
-    ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": tier }))?
-        .ok()?;
-    Ok(ws)
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Resurfacing", "instructions": null, "level": level, "tool": "resurface_notes",
+            "tool_arguments": {}, "agent_id": agent }),
+    )?;
+    Ok((ws, workflow))
 }
 
 fn titles(answer: &Value) -> Vec<String> {
@@ -61,7 +64,7 @@ fn note(ws: &Workspace, title: &str, body: &str, refs: &[String]) -> Result<Stri
 /// words; daily notes, archived notes and passing mentions never show.
 /// Nothing shows without Resurfacing or with it Off.
 fn related(env: &Env) -> Outcome {
-    let ws = with_resurfacing(env, "off")?;
+    let (ws, workflow) = with_resurfacing(env, "off")?;
     let project = ws.create("/projects", json!({ "name": "Open day" }))?;
     let task = ws.create(
         "/tasks",
@@ -115,12 +118,11 @@ fn related(env: &Env) -> Outcome {
     let off = ws.get(&format!("/related?ref=task:{task}"))?;
     off.same("/notes", json!([]))?;
 
-    let agent: Uuid = env.scalar(
-        sqlx::query_scalar("SELECT id FROM users WHERE is_agent AND account_id = $1")
-            .bind(ws.account_id),
-    )?;
-    ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": "auto" }))?
-        .ok()?;
+    ws.patch(
+        &format!("/workflows/{workflow}"),
+        json!({ "level": "auto" }),
+    )?
+    .ok()?;
     let task_answer = ws.get(&format!("/related?ref=task:{task}"))?;
     task_answer.ok()?;
     task_answer.same("/on", json!(true))?;
@@ -141,7 +143,7 @@ fn related(env: &Env) -> Outcome {
 /// 30 minutes before an event, its note's Prep section gets one line
 /// naming the related notes, once however often the pass runs.
 fn prep_line(env: &Env) -> Outcome {
-    let ws = with_resurfacing(env, "auto")?;
+    let (ws, workflow) = with_resurfacing(env, "auto")?;
     note(&ws, "Walkthrough checklist", "Keys, lights.", &[])?;
     let prep = note(
         &ws,
@@ -162,11 +164,6 @@ fn prep_line(env: &Env) -> Outcome {
         json!({ "title": "Venue walkthrough", "starts_at": starts.format("%Y-%m-%dT%H:%M:00Z").to_string(),
             "ends_at": (starts + TimeDelta::hours(1)).format("%Y-%m-%dT%H:%M:00Z").to_string(),
             "record_refs": [format!("aquamarine/note-{prep}")] }),
-    )?;
-    let workflow = ws.create(
-        "/workflows",
-        json!({ "name": "Resurfacing", "instructions": null, "saves": true, "tool": "resurface_notes",
-            "tool_arguments": {} }),
     )?;
     for _ in 0..2 {
         ws.post(&format!("/workflows/{workflow}/run"), json!({}))?

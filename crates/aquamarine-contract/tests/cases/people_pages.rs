@@ -45,7 +45,7 @@ fn aged(env: &Env, page: &str) -> Outcome {
 fn workflow(ws: &Workspace) -> Result<String, String> {
     ws.create(
         "/workflows",
-        json!({ "name": "People pages", "instructions": null, "saves": false,
+        json!({ "name": "People pages", "instructions": null, "level": "ask",
             "tool": "people_last_talked", "tool_arguments": {} }),
     )
 }

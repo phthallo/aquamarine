@@ -198,7 +198,7 @@ describe("Needs you", () => {
 
   it("puts an agent's AI limit and pause beside its name, and an agent with nothing to decide in the status section", async () => {
     const error = "This month's AI token limit for workflows is used up.";
-    const finder = { id: "ag3", name: "Merge finder", tier: "ask" };
+    const finder = { id: "ag3", name: "Merge finder" };
     const needs = [
       { kind: "capped", id: "w2", at: "2026-11-03T07:00:00Z", workflow_name: "Merge finder: tonight", error, agent: { id: finder.id, name: finder.name } },
       { kind: "paused", id: "w3", at: "2026-11-03T07:00:00Z", workflow_name: "Deadline watcher: daily", error: "Timed out.", agent: { id: "ag4", name: "Deadline watcher" } }
@@ -249,19 +249,19 @@ describe("Needs you", () => {
 });
 
 describe("Needs you with agents and the Reviewer", () => {
-  const stuck = { id: "ag1", name: "Stuck detector", tier: "ask" };
+  const stuck = { id: "ag1", name: "Stuck detector" };
   const agentTask = (id: string, title: string, run_id: string, agent: object, review?: object) => ({ ...task(id, title, run_id), agent, ...(review && { review }) });
   const night = [
     ...["s1", "s2", "s3", "s4"].map((run, i) => agentTask(`x${i}`, `Follow up ${i + 1}`, run, stuck)),
     agentTask("h1", "Walk the venue", "h", stuck, { kind: "duplicate", reason: "Already waiting from Merge finder.", held: true, merged_into: null, receipt_id: "rc1" }),
-    agentTask("m1", "Book the caterer", "m", { id: "ag3", name: "Inbox sorter", tier: "ask" }, { kind: "merged", reason: "Both move the venue's due date.", held: true, merged_into: "s1", receipt_id: "rc2" }),
-    agentTask("g1", "Link Budget", "g", { id: "ag2", name: "Link gardener", tier: "suggest" })
+    agentTask("m1", "Book the caterer", "m", { id: "ag3", name: "Inbox sorter" }, { kind: "merged", reason: "Both move the venue's due date.", held: true, merged_into: "s1", receipt_id: "rc2" }),
+    { ...agentTask("g1", "Link Budget", "g", { id: "ag2", name: "Link gardener" }), suggest_only: true }
   ];
 
   // The server quotes "unknown task" when the change's id names no task it
   // holds, as when an agent leaves the id out.
   it("says a task, not “unknown task”, on a folded heading and its change line when the change names no task", async () => {
-    const watcher = { id: "ag4", name: "Deadline watcher", tier: "ask" };
+    const watcher = { id: "ag4", name: "Deadline watcher" };
     const nameless = { id: "d1", run_id: "rd", agent: watcher, tool: "tasks_update", summary: "Change task “unknown task”: priority", arguments: { priority: 3 } };
     const { el } = await open([...["s1", "s2"].map((run, i) => agentTask(`x${i}`, `Follow up ${i + 1}`, run, stuck)), nameless], { needs: [] });
     const head = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Deadline watcher'] .needs-agent");
@@ -271,7 +271,7 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(el.textContent).not.toContain("unknown");
   });
 
-  it("groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out", async () => {
+  it("groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest workflow's out", async () => {
     const undone: string[] = [];
     const { el, store } = await open(night, { needs: [question] }, (fetch) => async (url, init) => {
       const put = /\/ai\/actions\/([^/]+)\/undo$/.exec(String(url));
@@ -315,7 +315,7 @@ describe("Needs you with agents and the Reviewer", () => {
   });
 
   it("starts the first agent with something to decide open and the rest folded to one line, and keeps each as this device left it", async () => {
-    const linker = { id: "ag6", name: "Link checker", tier: "ask" };
+    const linker = { id: "ag6", name: "Link checker" };
     const { el, remount } = await open([agentTask("x1", "Follow up", "s1", stuck), agentTask("k1", "Fix the venue link", "k1", linker), agentTask("k2", "Fix the map link", "k2", linker)], { needs: [] });
     const head = (name: string) => el.querySelector<HTMLButtonElement>(`section.needs-group[aria-label='${name}'] [data-group]`)!;
     const cardsOf = (name: string) => el.querySelectorAll(`section.needs-group[aria-label='${name}'] [data-need]`);
@@ -385,10 +385,10 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(decided).toEqual(["skip x1", "reopen x1"]);
   });
 
-  it("shows the offer of Auto in its agent's group with Turn on Auto, and a dismissed one points to Settings, Agents", async () => {
+  it("shows the offer of Auto in its agent's group with Turn on Auto, and a dismissed one points to its workflow", async () => {
     const decided: string[] = [];
-    const closer = { id: "ag5", name: "Close-out", tier: "ask" };
-    const offer = { id: "o1", run_id: "t1", tool: "agents_set_tier", agent: closer, arguments: { agent: "ag5", tier: "auto", before: "ask" },
+    const closer = { id: "ag5", name: "Close-out" };
+    const offer = { id: "o1", run_id: "t1", tool: "workflows_set_level", agent: closer, arguments: { workflow: "w5", level: "auto", before: "ask" },
       summary: "You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking?" };
     const { el, nav } = await open([offer], { needs: [] }, (fetch) => async (url, init) => {
       if (String(url).includes("/ai/actions/batch")) {
@@ -402,9 +402,9 @@ describe("Needs you with agents and the Reviewer", () => {
     await vi.waitFor(() => expect(card()).toBeTruthy());
     expect(text(card())).toBe("You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking? Turn on Auto Dismiss");
     buttonIn(card()!, "Dismiss").click();
-    await vi.waitFor(() => expect(text(group().querySelector(".needs-done"))).toBe("You can turn on Auto in Settings → Agents Undo"));
-    buttonIn(group().querySelector(".needs-done")!, "Settings → Agents").click();
-    expect(nav.go).toHaveBeenCalledWith("agents");
+    await vi.waitFor(() => expect(text(group().querySelector(".needs-done"))).toBe("You can turn on Auto in Workflows Undo"));
+    buttonIn(group().querySelector(".needs-done")!, "Workflows").click();
+    expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w5");
     buttonIn(group().querySelector(".needs-done")!, "Undo").click();
     await vi.waitFor(() => expect(card()).toBeTruthy());
     buttonIn(card()!, "Turn on Auto").click();
@@ -484,7 +484,7 @@ describe("Needs you with agents and the Reviewer", () => {
   });
 
   it("shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo", async () => {
-    const pages = { id: "ag5", name: "People pages", tier: "ask" };
+    const pages = { id: "ag5", name: "People pages" };
     const talk = (id: string, name: string, topic: string) => ({
       id, run_id: "rp", workflow_name: "People pages", agent: pages, tool: "people_log_interaction",
       summary: `${name} · last talked about: ${topic}, 18 Dec`,
@@ -542,7 +542,7 @@ describe("changeLine", () => {
 });
 
 describe("needsWords", () => {
-  const agent = (id: string, name: string) => ({ id, name, tier: "ask" });
+  const agent = (id: string, name: string) => ({ id, name });
   const from = (id: string, run: string, who: object) => ({ ...task(id, `Task ${id}`, run), agent: who });
   const linker = agent("ag1", "Link checker");
   const tidier = agent("ag2", "Tidier");

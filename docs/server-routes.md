@@ -2061,8 +2061,8 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   "<client>'s change did not run <workflow>" (case
   `ai/workflows-fixed-step-outward-limited`).
   Every limited run (limited or synced reach, fixed steps included, or an
-  outside ask sent `input` or not `Call::trusted`) of a workflow with
-  `saves` gets `context.saves` false and `context.wait_reason` "Waits for
+  outside ask sent `input` or not `Call::trusted`) of a workflow on Auto
+  gets `context.saves` false and `context.wait_reason` "Waits for
   you because <client> started this run with limited access.", where
   <client> is the asking client's name, the limited writer's shown name
   ("A client" for an MCP change with no writer) or the provider's name.
@@ -2131,12 +2131,12 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   which `session_from` reads as unnamed, "MCP client", when it would be
   refused; the same name marks `asked_by`, `<outside_input client>` and the
   notification),
-  `proposed_session_id`, `proposed_at`, and the asked-for `saves` and
-  `fetches` in `proposed_saves` and `proposed_fetches`; the workflow's own
-  `saves` and `fetches` are false. `enabled: true` is ignored. Waiting
-  proposals do not count toward the member's 20 workflows; the review save
-  that clears the mark does, and answers 422 "You can have at most 20
-  workflows. Delete one first." when the member already has 20. An 11th
+  `proposed_session_id`, `proposed_at`, and an asked-for `level` of "auto"
+  and `fetches` in `proposed_saves` and `proposed_fetches`; the workflow
+  itself answers `level` "off" and `fetches` false. Waiting
+  proposals do not count toward the member's 40 workflows; the review save
+  that clears the mark does, and answers 422 "You can have at most 40
+  workflows. Delete one first." when the member already has 40. An 11th
   waiting proposal answers 422 "10 proposed workflows already wait for
   review. Withdraw one first."
 - The count is per token: one token makes at most 10 attempts in 24 hours,
@@ -2154,7 +2154,7 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
 - `PATCH` and `DELETE /workflows/:id` with the token reach only a proposal
   that session made (`find` adds `proposed_session_id`); anything else,
   including the proposal once the member saved it, answers 404. A
-  replacement keeps it paused, keeps `proposed_at`, and moves `saves` and
+  replacement keeps it paused, keeps `proposed_at`, and moves `level` and
   `fetches` into the asked-for columns.
 - It never runs: `begin` refuses a proposal for every trigger (409 "This
   workflow was proposed by an outside client. It runs only after you review
@@ -2162,7 +2162,7 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   no run for a due time or a change), and the job's due and change queries, `GET /workflows/due`, the
   device claim and `workflows_list` leave proposals out.
 - The member's `PATCH` clears the mark only when it sends every one of
-  `name`, `starts`, `conditions`, `saves`, `fetches`, `remote_server_ids`,
+  `name`, `starts`, `conditions`, `level`, `fetches`, `remote_server_ids`,
   and the step the save leaves: `tool` with `tool_arguments` when the
   workflow ends with a tool (the client may have replaced the arguments
   since the member read them), or `instructions` that are not blank when

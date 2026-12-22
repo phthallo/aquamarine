@@ -38,7 +38,14 @@ fn save_pause_restore(env: &Env) -> Outcome {
     listed.same("/0/settings/name", json!("Weekly review"))?;
     listed.same("/0/settings/instructions", json!("List what I finished."))?;
     listed.same("/0/settings/starts/0/days", json!("FR"))?;
-    for state in ["id", "enabled", "last_run", "next_run_at", "writers"] {
+    for state in [
+        "id",
+        "enabled",
+        "level",
+        "last_run",
+        "next_run_at",
+        "writers",
+    ] {
         if listed.at(&format!("/0/settings/{state}")) != &Value::Null {
             return Err(format!("a version kept the run state {state}"));
         }

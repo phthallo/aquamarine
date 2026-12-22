@@ -55,8 +55,8 @@ fn sealed_collection(env: &Env) -> Outcome {
     )?;
     let workflow = ws.put("/workflows/extensions/planner/captions", json!({}))?;
     let id = aquamarine_contract::id_of(&workflow.body)?;
-    ws.patch(&format!("/workflows/{id}"), json!({ "saves": true }))?
-        .same("/saves", json!(true))?;
+    ws.patch(&format!("/workflows/{id}"), json!({ "level": "auto" }))?
+        .same("/level", json!("auto"))?;
     // The drafts are not encrypted, and its tools only add to them.
     ws.get("/workflows")?
         .same("/0/device_context/records", json!([["planner", "posts"]]))?;

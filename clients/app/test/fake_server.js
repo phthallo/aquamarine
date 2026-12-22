@@ -518,7 +518,7 @@ export function fakeServer(options = {}) {
       const id = `agent-${state.agents.length + 1}`;
       // Both shapes: /settings/members' agent and /agents' row.
       state.agents.push({ user_id: id, id, name: body.name.trim(), owner_id: "u1", owner_name: "Ada", yours: true, memory_page_id: null, created_at: "2026-12-18T10:00:00Z", provider_id: body.provider_id ?? null, instructions: body.instructions ?? null,
-        slug: body.slug ?? null, model: null, tier: null, runs_on: [], workflows: [], week: { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 } });
+        slug: body.slug ?? null, model: null, runs_on: [], workflows: [], week: { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 } });
       return json(membersPayload(), 201);
     }
     const agent = path.match(/^\/settings\/agents\/([^/]+)$/);
@@ -1005,17 +1005,10 @@ export function fakeServer(options = {}) {
       const marks = state.marks[`${marksOf[1]}/${marksOf[2]}`] || [];
       return json({ seen_at: null, unseen: marks.length, marks });
     }
-    // routes/agents.rs: the tier sets the workflows; `restore` puts back an
-    // answer's `before`.
-    if (path === "/agents" && method === "GET") return json({ agents: state.agents, next: null, workspace_count: state.agents.length + state.othersAgents });
-    const tiering = path.match(/^\/agents\/([^/]+)\/tiers$/);
-    if (tiering && method === "PUT") {
-      const agent = state.agents.find((/** @type {any} */ a) => a.id === tiering[1]);
-      if (!agent) return json({ error: "not found" }, 404);
-      const before = { tier: agent.tier, workflows: agent.workflows.map((/** @type {any} */ w) => ({ id: w.id, enabled: w.enabled, saves: agent.tier === "auto" })) };
-      agent.tier = body.restore ? body.restore.tier : body.tier;
-      for (const w of agent.workflows) w.enabled = agent.tier !== "off";
-      return json({ ...agent, before });
+    const levelOf = (/** @type {any} */ w) => (w.enabled === false ? "off" : w.level ?? "ask");
+    if (path === "/agents" && method === "GET") {
+      const agents = state.agents.map((/** @type {any} */ a) => ({ ...a, workflows: state.workflows.filter((w) => w.agent_id === a.id).map((w) => ({ id: w.id, name: w.name, level: levelOf(w) })) }));
+      return json({ agents, next: null, workspace_count: agents.length + state.othersAgents });
     }
     if (path === "/related" && method === "GET") {
       const notes = state.related[u.searchParams.get("ref") || ""];
@@ -1133,14 +1126,16 @@ export function fakeServer(options = {}) {
       }
       return { ...w.last_run, changed: [...notes].map(([note_id, created]) => ({ note_id, created })), undoable: applied.some((/** @type {any} */ a) => a.undoable) };
     };
-    const answer = (/** @type {any} */ w) => ({ ...w, last_run: lastRun(w), conditions_gone: conditionsGone(w) });
+    const answer = (/** @type {any} */ w) => ({ ...w, level: levelOf(w), last_run: lastRun(w), conditions_gone: conditionsGone(w) });
+    // As the server stores it: Off pauses, and keeps the level to resume at.
+    const leveled = (/** @type {any} */ { level, ...attrs }) => (level === undefined ? attrs : level === "off" ? { ...attrs, enabled: false } : { enabled: true, ...attrs, level });
     // Sets a workflow's `full_access_clients` and its writers' `full_access`.
     const trust = (/** @type {any} */ w, /** @type {string[]} */ ids) => {
       w.full_access_clients = [...new Set(ids)];
       for (const writer of w.writers || []) writer.full_access = ids.includes(writer.id);
     };
     // A member's own workflows, not an extension's; waiting proposals don't count.
-    const tooMany = () => state.workflows.filter((w) => !w.proposed_by && !w.extension).length >= 20 && json({ error: "You can have at most 20 workflows. Delete one first." }, 422);
+    const tooMany = () => state.workflows.filter((w) => !w.proposed_by && !w.extension).length >= 40 && json({ error: "You can have at most 40 workflows. Delete one first." }, 422);
     if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...answer(w) })));
     if (path === "/workflows/tools" && method === "GET") return json(state.workflowTools);
     // A workflow has instructions or one tool to run, never both. The tool
@@ -1171,14 +1166,14 @@ export function fakeServer(options = {}) {
     });
     // Proposals, from an outside client with propose:workflows: a body with
     // `proposed_by` stands for one here.
-    const REVIEW_EVERY_SETTING = "A proposed workflow is turned on only by a save that sends every setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions or tool with tool_arguments.";
-    const reviewed = (/** @type {any} */ b) => ["name", "starts", "conditions", "saves", "fetches", "remote_server_ids"].every((k) => k in b) && (b.tool != null ? "tool_arguments" in b : "instructions" in b);
+    const REVIEW_EVERY_SETTING = "A proposed workflow is turned on only by a save that sends every setting: name, starts, conditions, level, fetches, remote_server_ids, and instructions or tool with tool_arguments.";
+    const reviewed = (/** @type {any} */ b) => ["name", "starts", "conditions", "level", "fetches", "remote_server_ids"].every((k) => k in b) && (b.tool != null ? "tool_arguments" in b : "instructions" in b);
     if (path === "/workflows" && method === "POST" && body?.proposed_by) {
       if (state.workflows.filter((w) => w.proposed_by).length >= 10) return json({ error: "10 proposed workflows already wait for review. Withdraw one first." }, 422);
-      const workflow = { id: `w${state.workflows.length + 1}`, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, ...body, enabled: false, saves: false, fetches: false, proposed_saves: !!body.saves, proposed_fetches: !!body.fetches };
+      const workflow = { id: `w${state.workflows.length + 1}`, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, ...body, enabled: false, level: "ask", fetches: false, proposed_saves: body.level === "auto", proposed_fetches: !!body.fetches };
       // Stored as sent: nothing it names is looked up until the review save.
       state.workflows.push(workflow);
-      return json({ ...workflow, conditions_gone: [] }, 201);
+      return json({ ...workflow, level: "off", conditions_gone: [] }, 201);
     }
     if (path === "/workflows" && method === "POST") {
       const full = tooMany();
@@ -1187,9 +1182,8 @@ export function fakeServer(options = {}) {
       if (typeof blocks === "string") return json({ error: blocks }, 422);
       const refusal = stepRefusal(body);
       if (refusal) return json({ error: refusal }, 422);
-      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body, starts: [], conditions: null, ...blocks };
+      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, level: "ask", ...leveled(body), starts: [], conditions: null, ...blocks };
       state.workflows.push(workflow);
-      state.agents.find((/** @type {any} */ a) => body.agent_id && a.id === body.agent_id)?.workflows?.push({ id: workflow.id, name: workflow.name, enabled: workflow.enabled });
       return json(answer(workflow), 201);
     }
     if (path === "/workflows/writers" && method === "GET") {
@@ -1212,14 +1206,14 @@ export function fakeServer(options = {}) {
       if (state.members.length > 1 && !["owner", "admin"].includes(me.account.role)) return [403, "Ask an owner or admin: this gives the server a key to everyone's notes."];
       if (w.tool != null) return [422, "A workflow that runs one tool can't read encrypted data."];
       if (w.fetches || w.remote_server_ids?.length) return [422, "A workflow that reads encrypted data can't fetch web pages or use remote servers."];
-      if (g.saves !== w.saves) return [409, "This workflow's Changes setting changed since you confirmed. Confirm again."];
+      if (g.saves !== (w.level === "auto")) return [409, "This workflow's Changes setting changed since you confirmed. Confirm again."];
       const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(g.expires_at ?? "") ? Date.parse(g.expires_at) : NaN;
       // The server allows 90 days and an hour (MAX_AHEAD).
       if (!(at > Date.now() && at <= Date.now() + (90 * 24 + 1) * 3_600_000)) return [422, "Expires at must be a time in UTC such as 2027-01-06T00:00:00Z, within the next 90 days"];
       if (g.provider_host !== "api.anthropic.com") return [422, "Provider host must be api.anthropic.com, the host of your AI model"];
       if (g.web_search && g.search_host !== "api.search.brave.com") return [422, "Search host must be api.search.brave.com, the host of your web search"];
       if (g.search_after_read && !g.web_search) return [422, "Search after read needs web search"];
-      if (g.save_after_read && !w.saves) return [422, "Save after read needs a workflow that saves at once"];
+      if (g.save_after_read && w.level !== "auto") return [422, "Save after read needs a workflow that saves at once"];
       if (!g.collections?.length) return [422, "Collections must list at least one collection"];
       return {
         collections: g.collections.map((/** @type {any} */ c) => ({ extension_id: c.extension_id, collection: c.collection, key_version: c.key_version, label: keyLabel(c.extension_id, c.collection) })),
@@ -1284,10 +1278,10 @@ export function fakeServer(options = {}) {
         return json(Object.assign(found, { enabled: true, failures: 0 }));
       }
       // A manifest names its one start with `trigger` and that kind's fields.
-      const { id: _id, purpose, trigger, days, run_at, every_hours, on_record, on_action, ...fields } = declared;
+      const { id: _id, purpose, saves, trigger, days, run_at, every_hours, on_record, on_action, ...fields } = declared;
       const declaredStarts = !trigger || trigger === "manual" ? [] : [{ kind: trigger, days, run_at, every_hours, on_record, on_action }];
       const workflow = {
-        id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, saves: false, runs_on: "server", ...fields,
+        id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, level: saves ? "auto" : "ask", runs_on: "server", ...fields,
         starts: /** @type {any} */ (workflowBlocks({ starts: declaredStarts })).starts, conditions: null,
         extension: { id: extensionId, key, name: extensionId, purpose }
       };
@@ -1375,7 +1369,7 @@ export function fakeServer(options = {}) {
         // says whether the change was made or waits.
         const tool = state.workflowTools.find((t) => t.name === workflow.tool);
         const step = tool
-          ? { prompt: tool.label, reply: `${workflow.saves ? "Done" : "Waiting for you"}: ${tool.label}.`, actions: [{ id: `wa${runs.length + 1}`, tool: tool.name, summary: tool.label, arguments: workflow.tool_arguments, status: workflow.saves ? "applied" : "proposed", error: null, remote: !!tool.server, server: tool.server, undoable: false, client: null, created_at }] }
+          ? { prompt: tool.label, reply: `${workflow.level === "auto" ? "Done" : "Waiting for you"}: ${tool.label}.`, actions: [{ id: `wa${runs.length + 1}`, tool: tool.name, summary: tool.label, arguments: workflow.tool_arguments, status: workflow.level === "auto" ? "applied" : "proposed", error: null, remote: !!tool.server, server: tool.server, undoable: false, client: null, created_at }] }
           : { prompt: workflow.instructions, reply: "Done.", actions: [] };
         const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, ...step, status: "done", error: null, question: null, created_at };
         runs.unshift(run);
@@ -1384,16 +1378,18 @@ export function fakeServer(options = {}) {
       }
       // Pausing clears the next start; resuming clears a possible loop.
       if (method === "PATCH") {
-        const { key: grant, full_access_clients: full, ...sent } = body;
+        const { key: grant, full_access_clients: full, ...rest } = body;
+        const every = reviewed(rest);
+        const sent = leveled(rest);
         // As `clients`: the whole list, each id one of the member's own writers.
         if (full) {
           if (full.some((/** @type {string} */ id) => !workflow.writers?.some((/** @type {any} */ x) => x.id === id))) return json({ error: "Not found" }, 404);
           trust(workflow, full);
         }
         if (workflow.proposed_by && grant) return json({ error: "A proposed workflow can't hold a key copy. Review and save it first." }, 422);
-        if (workflow.proposed_by && !reviewed(sent) && sent.enabled) return json({ error: REVIEW_EVERY_SETTING }, 422);
-        // The review save looks up all the proposal names, and counts toward 20.
-        const review = workflow.proposed_by && reviewed(sent);
+        if (workflow.proposed_by && !every && sent.enabled) return json({ error: REVIEW_EVERY_SETTING }, 422);
+        // The review save looks up all the proposal names, and counts toward 40.
+        const review = workflow.proposed_by && every;
         if (review) {
           const full = tooMany();
           if (full) return full;
@@ -1412,7 +1408,7 @@ export function fakeServer(options = {}) {
         if (grant) {
           key = grantFor(next, grant);
           if (Array.isArray(key)) return json({ error: key[1] }, key[0]);
-        } else if (key && (next.instructions !== workflow.instructions || next.saves !== workflow.saves || next.tool != null)) {
+        } else if (key && (next.instructions !== workflow.instructions || (next.level === "auto") !== (workflow.level === "auto") || next.tool != null)) {
           key = null;
         } else if (key && (next.fetches || next.remote_server_ids?.length)) {
           return json({ error: "A workflow that reads encrypted data can't fetch web pages or use remote servers." }, 422);

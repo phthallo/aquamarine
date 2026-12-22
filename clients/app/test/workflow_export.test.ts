@@ -5,7 +5,7 @@ import type { Workflow, WorkflowStep } from "../src/types";
 
 const workflow = (over: Partial<Workflow>): Workflow => ({
   id: "w1", name: "Weekly review", instructions: "List what I finished.", tool: null, tool_arguments: null,
-  saves: true, fetches: true, remote_server_ids: ["srv-1"], enabled: true, failures: 0, last_run: null,
+  level: "auto", fetches: true, remote_server_ids: ["srv-1"], enabled: true, failures: 0, last_run: null,
   starts: [{ id: "s1", kind: "schedule", days: "FR", run_at: "16:00", every_hours: null, on_record: null, on_action: null }],
   conditions: null, runs_on: "server", ...over
 } as Workflow);
@@ -22,9 +22,10 @@ describe("workflow files", () => {
     expect(file.workflows[0]).not.toHaveProperty("remote_server_ids");
   });
 
-  it("reads a file back as paused workflows that ask first", () => {
+  it("reads a file back as workflows on Off that ask once they are resumed", () => {
     const [read] = importFile(exportFile([workflow({})]));
-    expect(read).toMatchObject({ name: "Weekly review", instructions: "List what I finished.", saves: false, fetches: false, enabled: false, remote_server_ids: [] });
+    expect(read).toMatchObject({ name: "Weekly review", instructions: "List what I finished.", level: "off", fetches: false, remote_server_ids: [] });
+    expect(read).not.toHaveProperty("saves");
     expect(read.starts).toEqual([{ kind: "schedule", days: "FR", run_at: "16:00", every_hours: null, on_record: null, on_action: null }]);
   });
 

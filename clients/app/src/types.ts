@@ -1,5 +1,6 @@
 // Records as the API serializes them. Fields the client never reads are
 // left to the index signature.
+import type { Level } from "./workflow_levels";
 
 export interface Task {
   id: string;
@@ -390,8 +391,8 @@ export interface Notification {
   // `workflow_limited`: the workflow, the client or connected account whose
   // changes started it and the kinds the run could not reach. `quiet`: over
   // the member's interruption budget, so no system notification.
-  // `agent_auto`: the agent whose first run on Auto it tells of.
-  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean; agent_id?: string; agent_name?: string } | null;
+  // `workflow_auto`: the workflow whose first run on Auto it tells of.
+  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean } | null;
   // Only on the ones this device makes itself; the first is the answer.
   actions?: NoticeAction[];
 }
@@ -899,8 +900,10 @@ export interface AiAction {
   // A device run's change made from a note or record its device sent: that
   // one's updated_at as it was read. Accepting it after it changed is refused.
   read_updated_at?: string;
-  // The agent whose workflow's run made it; its tier is null until set.
-  agent?: { id: string; name: string; tier: "off" | "suggest" | "ask" | "auto" | null };
+  // The agent whose workflow's run made it.
+  agent?: { id: string; name: string };
+  // Its workflow is on Suggest: it shows only where it applies.
+  suggest_only?: boolean;
   // What the Reviewer found about its set (routes/ai/reviewer.rs). `held`:
   // kept out of Needs you until shown; `receipt_id`: the hold, whose Undo
   // puts the set back; `merged_into`: the run whose card shows it.
@@ -1148,8 +1151,8 @@ export interface WorkflowAttrs {
   // The server answers every workflow's steps, a one-step one's too, and
   // keeps a one-step workflow as `instructions` or `tool`.
   steps?: WorkflowStep[] | null;
-  // Changes that can be undone save without asking.
-  saves: boolean;
+  // Left out, a new one is on Ask and an edit keeps the level.
+  level?: Level;
   // May fetch web pages.
   fetches: boolean;
   remote_server_ids: string[];
@@ -1162,7 +1165,7 @@ export interface WorkflowAttrs {
   // Its manifest says "auto": runs_on follows whether what it reaches is
   // end-to-end encrypted. An older server leaves it out.
   runs_on_auto?: boolean;
-  // With "Save at once", tasks and events are still saved without asking
+  // On Auto, tasks and events are still saved without asking
   // after the run read encrypted notes. An older server leaves it out.
   save_after_read?: boolean;
 }
@@ -1196,6 +1199,9 @@ export interface WorkflowTool {
 // An automated job the member set up.
 export interface Workflow extends WorkflowAttrs {
   id: string;
+  level: Level;
+  // When it went to Auto; null on any other level.
+  auto_since?: string | null;
   // False while paused; the server pauses a workflow after 3 failed runs in a row.
   enabled: boolean;
   failures: number;

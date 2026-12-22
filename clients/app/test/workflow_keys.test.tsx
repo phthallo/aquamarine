@@ -14,7 +14,7 @@ beforeAll(() => preload("screens/settings/workflows"));
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
-const saved = { instructions: "Summarise yesterday's notes", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, tool: null, tool_arguments: null };
+const saved = { instructions: "Summarise yesterday's notes", fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, tool: null, tool_arguments: null };
 const notesKey = (expires_at: string, expired = false) => ({
   collections: [{ extension_id: CORE, collection: "pages", key_version: 1, label: "Notes" }], expires_at, expired, web_search: false, search_after_read: false, save_after_read: false, provider_host: "api.anthropic.com", search_host: null
 });
@@ -126,7 +126,7 @@ describe("a workflow's key to encrypted data", () => {
   });
 
   it("offers search and save after reading under their parents, off at first, and sends both with the grant", async () => {
-    const { el, box, sent, type, submit, command, server } = await open({ desktop: true, ai: { web_search: brave } });
+    const { el, box, form, sent, type, submit, command, server } = await open({ desktop: true, ai: { web_search: brave } });
     const searchAfter = () => box("Search after reading encrypted data");
     const saveAfter = () => box("Save after reading encrypted data");
     button(el, "New workflow").click();
@@ -134,7 +134,7 @@ describe("a workflow's key to encrypted data", () => {
     type("#workflow-name", "Morning news");
     type("textarea", "Summarise yesterday's notes");
     box("Notes")!.click();
-    box("Save at once")!.click();
+    button(form(), "Auto").click();
     expect([searchAfter(), saveAfter()!.checked]).toEqual([null, false]);
     box("Allow web search")!.click();
     expect(searchAfter()!.checked).toBe(false);
@@ -143,10 +143,10 @@ describe("a workflow's key to encrypted data", () => {
     searchAfter()!.click();
     saveAfter()!.click();
     box("Allow web search")!.click();
-    box("Ask me first")!.click();
+    button(form(), "Ask").click();
     expect([searchAfter(), saveAfter()]).toEqual([null, null]);
     box("Allow web search")!.click();
-    box("Save at once")!.click();
+    button(form(), "Auto").click();
     expect([searchAfter()!.checked, saveAfter()!.checked]).toEqual([false, false]);
 
     searchAfter()!.click();
@@ -159,7 +159,7 @@ describe("a workflow's key to encrypted data", () => {
 
   it("on Renew starts both permissions from the copy and sends them again with the edit", async () => {
     const key = { ...notesKey("2027-01-06T11:00:00.000+11:00"), web_search: true, search_after_read: true, save_after_read: true, search_host: "api.search.brave.com" };
-    const { box, section, edit, submit, sent, command } = await open({ desktop: true, ai: { web_search: brave }, workflows: [{ ...saved, saves: true, id: "w1", name: "Morning news", key }] });
+    const { box, section, edit, submit, sent, command } = await open({ desktop: true, ai: { web_search: brave }, workflows: [{ ...saved, level: "auto", id: "w1", name: "Morning news", key }] });
     await edit("Morning news");
     expect(box("Search after reading encrypted data")).toBeNull();
     button(section()!, "Renew").click();
@@ -327,14 +327,14 @@ describe("a workflow's key to encrypted data", () => {
     expect(sent("PATCH", "/workflows/w1")[0].key).toBeUndefined();
   });
 
-  it("offers a device workflow that saves at once to save tasks and events after reading encrypted notes, off at first, and sends the choice with the workflow and the copy", async () => {
-    const { el, box, type, submit, sent, command } = await open({ desktop: true });
+  it("offers a device workflow on Auto to save tasks and events after reading encrypted notes, off at first, and sends the choice with the workflow and the copy", async () => {
+    const { el, form, box, type, submit, sent, command } = await open({ desktop: true });
     const label = "Save tasks and events without asking after reading encrypted notes";
     button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Diary");
     type("textarea", "Summarise yesterday's notes");
-    box("Save at once")!.click();
+    button(form(), "Auto").click();
     await wait();
     expect(box(label)).toBeNull();
     box("Run on this device when the app is open")!.click();
@@ -342,7 +342,7 @@ describe("a workflow's key to encrypted data", () => {
     expect(box(label)!.checked).toBe(false);
     box(label)!.click();
     await submit();
-    expect(sent("POST", "/workflows")[0]).toMatchObject({ runs_on: "device", saves: true, save_after_read: true });
+    expect(sent("POST", "/workflows")[0]).toMatchObject({ runs_on: "device", level: "auto", save_after_read: true });
     expect(command.mock.calls.map(([r]) => r.save_after_read)).toEqual([true]);
   });
 
@@ -410,7 +410,7 @@ describe("a workflow's key to encrypted data", () => {
   });
 
   it("says on delete that changes waiting for a device are discarded", async () => {
-    const { pick } = await open({ workflows: [{ ...saved, id: "w1", name: "Diary", saves: true, waiting_for_device: 2 }, { ...saved, id: "w2", name: "Digest" }] });
+    const { pick } = await open({ workflows: [{ ...saved, id: "w1", name: "Diary", level: "auto", waiting_for_device: 2 }, { ...saved, id: "w2", name: "Digest" }] });
     await pick("Diary", "Delete");
     expect(document.body.textContent).toContain("Deleted Diary. Its run history goes with it. Its 2 changes waiting for one of your devices are discarded.");
     await pick("Digest", "Delete");
@@ -418,16 +418,16 @@ describe("a workflow's key to encrypted data", () => {
     expect(document.body.textContent).not.toContain("Digest. Its run history goes with it. Its");
   });
 
-  it("says under Save at once that a workflow run on this device holds changes outside encrypted notes", async () => {
+  it("says under Auto that a workflow run on this device holds changes outside encrypted notes", async () => {
     const helper = "Off: saves outside encrypted notes wait for you.";
     const { el, box, form } = await open({ desktop: true });
     button(el, "New workflow").click();
     await wait();
-    box("Save at once")!.click();
+    button(form(), "Auto").click();
     box("Run on this device when the app is open")!.click();
     await wait();
     expect(form().textContent).toContain(helper);
-    box("Ask me first")!.click();
+    button(form(), "Ask").click();
     await wait();
     expect(form().textContent).not.toContain(helper);
   });

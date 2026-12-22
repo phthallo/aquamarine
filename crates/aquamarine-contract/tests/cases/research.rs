@@ -20,7 +20,7 @@ fn kickoff_once(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Kickoff", "instructions": null, "saves": false, "tool": "tasks_create",
+        json!({ "name": "Kickoff", "instructions": null, "level": "ask", "tool": "tasks_create",
             "tool_arguments": { "title": "First step" },
             "starts": [
                 { "kind": "change", "on_record": "Page", "on_action": "created" },
@@ -175,7 +175,7 @@ fn questions(env: &Env) -> Outcome {
     let q = hash("? when do tomatoes ripen");
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Answer", "instructions": null, "saves": true, "tool": "notes_draft_answer",
+        json!({ "name": "Answer", "instructions": null, "level": "auto", "tool": "notes_draft_answer",
             "tool_arguments": { "page_id": note, "hash": q,
                 "answer": "Late summer [[Sneaky]]\nAbout 60 days #tag", "sources": ["https://example.com/t"] } }),
     )?;
@@ -250,7 +250,7 @@ fn digest(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Digest", "instructions": null, "saves": true, "tool": "notes_reading_digest",
+        json!({ "name": "Digest", "instructions": null, "level": "auto", "tool": "notes_reading_digest",
             "tool_arguments": {} }),
     )?;
     let ran = run(&ws, &workflow)?;

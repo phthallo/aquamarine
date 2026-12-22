@@ -7,7 +7,7 @@
 //! (`workflows.agent_id`). Counts and token sums only: no record text.
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
 use serde::Deserialize;
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::workspace::in_place;
+use super::workflow_levels::Level;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, time};
@@ -36,7 +37,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/agents", get(index))
         .route("/agents/{id}", get(show))
-        .route("/agents/{id}/tiers", put(set_tier))
         .route("/agents/{id}/asks", post(ask))
 }
 
@@ -145,261 +145,6 @@ async fn ask(
     ))
 }
 
-/// How much an agent does without the member (the trust ladder, G5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tier {
-    /// Its workflows don't start.
-    Off,
-    /// Its changes wait as proposals shown only where they apply.
-    Suggest,
-    /// Its changes wait in Needs you.
-    Ask,
-    /// Its changes are saved, each with a receipt.
-    Auto,
-}
-
-impl Tier {
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        match text {
-            "off" => Some(Self::Off),
-            "suggest" => Some(Self::Suggest),
-            "ask" => Some(Self::Ask),
-            "auto" => Some(Self::Auto),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Suggest => "suggest",
-            Self::Ask => "ask",
-            Self::Auto => "auto",
-        }
-    }
-
-    /// The tier an agent's workflows' (enabled, saves) amount to when the
-    /// member set none: None when they disagree.
-    fn of_workflows(workflows: &[(bool, bool)]) -> Option<Self> {
-        let on: Vec<bool> = workflows.iter().filter(|w| w.0).map(|w| w.1).collect();
-        if on.is_empty() {
-            Some(Self::Off)
-        } else if on.iter().all(|saves| *saves) {
-            Some(Self::Auto)
-        } else if on.iter().all(|saves| !saves) {
-            Some(Self::Ask)
-        } else {
-            None
-        }
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct TierSent {
-    tier: Option<String>,
-    /// What an earlier answer's `before` held, to undo that change.
-    restore: Option<Restore>,
-}
-
-/// An agent's tier and workflow switches as they were, to put back.
-#[derive(Deserialize, serde::Serialize, Default)]
-pub(crate) struct Restore {
-    tier: Option<String>,
-    workflows: Vec<WorkflowSwitch>,
-    /// When it went to Auto, for a tier of auto; older answers have none.
-    #[serde(default)]
-    auto_since: Option<NaiveDateTime>,
-}
-
-#[derive(Deserialize, serde::Serialize)]
-struct WorkflowSwitch {
-    id: Uuid,
-    enabled: bool,
-    saves: bool,
-}
-
-const UNKNOWN_TIER: &str = "tier must be off, suggest, ask or auto";
-
-/// What [`change_tier`] does to an agent.
-pub(crate) enum TierChange {
-    To(Tier),
-    Restore(Restore),
-}
-
-/// `PUT /agents/:id/tiers`: sets the agent's tier, and its workflows to
-/// match: off disables them; suggest, ask and auto enable them, and only
-/// auto saves. With `restore`, puts back the tier and workflows an earlier
-/// answer's `before` held. Answers the agent's row and `before`.
-async fn set_tier(
-    ctx: Ctx<AgentsController>,
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    params: Params,
-) -> Result<Json<Value>, ApiError> {
-    let sent: TierSent = params.parse()?;
-    let unknown = || ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, UNKNOWN_TIER);
-    let change = match (sent.restore, sent.tier) {
-        (Some(restore), _) => TierChange::Restore(restore),
-        (None, Some(text)) => TierChange::To(Tier::parse(&text).ok_or_else(unknown)?),
-        (None, None) => return Err(unknown()),
-    };
-    let mut tx = state.pool.begin().await?;
-    let (mut answer, before) =
-        change_tier(&mut tx, (ctx.account.id, ctx.user.id), id, change, None).await?;
-    answer["before"] = json!(before);
-    tx.commit().await?;
-    Ok(Json(answer))
-}
-
-/// Changes agent `id` of member `owner` in workspace `account`, as Settings,
-/// Agents does: `set_tier` and the accepted offer of Auto (`auto_offer.rs`)
-/// both come here. With `from`, refused unless the agent's tier is still
-/// that. Answers the agent's row and what it held before.
-pub(crate) async fn change_tier(
-    conn: &mut PgConnection,
-    (account, owner): (Uuid, Uuid),
-    id: Uuid,
-    change: TierChange,
-    from: Option<&str>,
-) -> Result<(Value, Restore), ApiError> {
-    let agent = sqlx::query(&format!("{AGENTS} AND u.id = $3 FOR UPDATE OF u"))
-        .bind(account)
-        .bind(owner)
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or_else(ApiError::not_found)?;
-    let workflows: Vec<WorkflowSwitch> = sqlx::query(
-        "SELECT id, enabled, saves FROM workflows WHERE agent_id = $1 ORDER BY id FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_all(&mut *conn)
-    .await?
-    .iter()
-    .map(|w| {
-        Ok(WorkflowSwitch {
-            id: w.try_get("id")?,
-            enabled: w.try_get("enabled")?,
-            saves: w.try_get("saves")?,
-        })
-    })
-    .collect::<Result<_, sqlx::Error>>()?;
-    let before = Restore {
-        tier: agent.try_get("agent_tier")?,
-        workflows,
-        auto_since: agent.try_get("agent_auto_since")?,
-    };
-    if let Some(from) = from
-        && before.tier.as_deref() != Some(from)
-    {
-        let name: String = agent.try_get("name")?;
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            format!("{name}'s tier was changed since."),
-        ));
-    }
-    match change {
-        TierChange::Restore(restore) => {
-            if restore
-                .tier
-                .as_deref()
-                .is_some_and(|t| Tier::parse(t).is_none())
-            {
-                return Err(ApiError::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    UNKNOWN_TIER,
-                ));
-            }
-            let auto = restore.tier.as_deref() == Some(Tier::Auto.name());
-            sqlx::query("UPDATE users SET agent_tier = $2, agent_auto_since = $3 WHERE id = $1")
-                .bind(id)
-                .bind(&restore.tier)
-                .bind(auto.then(|| restore.auto_since.unwrap_or_else(time::now)))
-                .execute(&mut *conn)
-                .await?;
-            for w in &restore.workflows {
-                sqlx::query(
-                    "UPDATE workflows SET enabled = $3, saves = $4, updated_at = $5 \
-                     WHERE id = $1 AND agent_id = $2",
-                )
-                .bind(w.id)
-                .bind(id)
-                .bind(w.enabled)
-                .bind(w.saves)
-                .bind(time::now())
-                .execute(&mut *conn)
-                .await?;
-            }
-        }
-        TierChange::To(tier) => set(conn, id, tier).await?,
-    }
-    let since = time::now() - TimeDelta::days(WEEK_DAYS);
-    let agent = sqlx::query(&format!("{AGENTS} AND u.id = $3"))
-        .bind(account)
-        .bind(owner)
-        .bind(id)
-        .fetch_one(&mut *conn)
-        .await?;
-    Ok((row(conn, &agent, since).await?, before))
-}
-
-/// After the member undid change `action`: when an agent's workflow saved
-/// it without asking, the agent drops one step, from Auto to Ask. With no
-/// tier set, only that workflow stops saving. Nothing ever moves up.
-pub(crate) async fn step_down(conn: &mut PgConnection, action: Uuid) -> Result<(), sqlx::Error> {
-    let row = sqlx::query(
-        "SELECT w.id AS workflow, u.id AS agent, u.agent_tier FROM ai_actions a \
-         JOIN ai_runs r ON r.id = a.ai_run_id JOIN workflows w ON w.id = r.workflow_id \
-         JOIN users u ON u.id = w.agent_id \
-         WHERE a.id = $1 AND r.context @> '{\"unattended\": true, \"saves\": true}'::jsonb",
-    )
-    .bind(action)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some(row) = row else { return Ok(()) };
-    match row.try_get::<Option<String>, _>("agent_tier")?.as_deref() {
-        Some("auto") => set(conn, row.try_get("agent")?, Tier::Ask).await,
-        Some(_) => Ok(()),
-        None => {
-            sqlx::query("UPDATE workflows SET saves = false, updated_at = $2 WHERE id = $1")
-                .bind(row.try_get::<Uuid, _>("workflow")?)
-                .bind(time::now())
-                .execute(&mut *conn)
-                .await?;
-            Ok(())
-        }
-    }
-}
-
-/// Sets agent `agent`'s tier and its workflows to match.
-pub(crate) async fn set(
-    conn: &mut PgConnection,
-    agent: Uuid,
-    tier: Tier,
-) -> Result<(), sqlx::Error> {
-    // Auto again keeps the day it first went to Auto.
-    sqlx::query(
-        "UPDATE users SET agent_tier = $2, agent_auto_since = CASE WHEN $2 <> 'auto' THEN NULL \
-         WHEN agent_tier = 'auto' THEN COALESCE(agent_auto_since, $3) ELSE $3 END WHERE id = $1",
-    )
-    .bind(agent)
-    .bind(tier.name())
-    .bind(time::now())
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query(
-        "UPDATE workflows SET enabled = $2, saves = $3, updated_at = $4 WHERE agent_id = $1",
-    )
-    .bind(agent)
-    .bind(tier != Tier::Off)
-    .bind(tier == Tier::Auto)
-    .bind(time::now())
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
 /// The days "this week" covers.
 pub(crate) const WEEK_DAYS: i64 = 7;
 
@@ -412,8 +157,7 @@ struct Sent {
 
 /// The agent columns a row is made from; `$1` is the workspace, `$2` the
 /// member who owns the agents.
-const AGENTS: &str = "SELECT u.id, u.name, u.memory_page_id, u.agent_tier, u.agent_slug, \
-     u.agent_auto_since, p.name AS model \
+const AGENTS: &str = "SELECT u.id, u.name, u.memory_page_id, u.agent_slug, p.name AS model \
      FROM users u LEFT JOIN ai_providers p ON p.id = u.ai_provider_id \
      WHERE u.is_agent AND u.account_id = $1 AND u.owner_id = $2";
 
@@ -544,15 +288,6 @@ pub(crate) fn standing(slug: &str) -> Option<&'static Standing> {
     STANDING.iter().find(|s| s.slug == slug)
 }
 
-/// The tier the member set for `agent`, or the one its workflows'
-/// (enabled, saves) amount to.
-fn tier_of(agent: &PgRow, switches: &[(bool, bool)]) -> Result<Option<String>, sqlx::Error> {
-    Ok(match agent.try_get::<Option<String>, _>("agent_tier")? {
-        Some(tier) => Some(tier),
-        None => Tier::of_workflows(switches).map(|t| t.name().to_string()),
-    })
-}
-
 /// SQL for whether agent `$1` of member `$2` has a workflow an outside
 /// client may start.
 fn can_ask_sql() -> String {
@@ -564,7 +299,8 @@ fn can_ask_sql() -> String {
 }
 
 /// `agents_list` for an MCP client: the member's agents in name order, each
-/// with `can_ask`, true when `ask_agent` may start it.
+/// with `can_ask`, true when `ask_agent` may start it, and `level`, the one
+/// its workflows share.
 pub(crate) async fn for_client(
     conn: &mut PgConnection,
     account: Uuid,
@@ -578,11 +314,15 @@ pub(crate) async fn for_client(
     let mut rows = Vec::with_capacity(agents.len());
     for agent in &agents {
         let id: Uuid = agent.try_get("id")?;
-        let switches: Vec<(bool, bool)> =
-            sqlx::query_as("SELECT enabled, saves FROM workflows WHERE agent_id = $1")
-                .bind(id)
-                .fetch_all(&mut *conn)
-                .await?;
+        let levels: Vec<Level> = sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT enabled, suggest_only, saves FROM workflows WHERE agent_id = $1",
+        )
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|(enabled, suggest_only, saves)| Level::of(enabled, suggest_only, saves))
+        .collect();
         let can_ask: bool = sqlx::query_scalar(&can_ask_sql())
             .bind(id)
             .bind(owner)
@@ -593,7 +333,7 @@ pub(crate) async fn for_client(
             "id": id,
             "name": agent.try_get::<String, _>("name")?,
             "kind": slug.as_deref().and_then(standing).map(|s| &s.kind),
-            "tier": tier_of(agent, &switches)?,
+            "level": Level::shared(&levels).map(Level::name),
             "can_ask": can_ask,
         }));
     }
@@ -644,17 +384,12 @@ async fn row(
 ) -> Result<Value, ApiError> {
     let id: Uuid = agent.try_get("id")?;
     let workflows = sqlx::query(
-        "SELECT id, name, enabled, saves, runs_on FROM workflows WHERE agent_id = $1 \
-         ORDER BY lower(name), id",
+        "SELECT id, name, enabled, suggest_only, saves, runs_on FROM workflows \
+         WHERE agent_id = $1 ORDER BY lower(name), id",
     )
     .bind(id)
     .fetch_all(&mut *conn)
     .await?;
-    let switches: Vec<(bool, bool)> = workflows
-        .iter()
-        .map(|w| Ok((w.try_get("enabled")?, w.try_get("saves")?)))
-        .collect::<Result<_, sqlx::Error>>()?;
-    let tier = tier_of(agent, &switches)?;
     // Where its enabled workflows run, server first.
     let mut runs_on: Vec<String> = Vec::new();
     for w in workflows.iter().filter(|w| w.get::<bool, _>("enabled")) {
@@ -667,10 +402,15 @@ async fn row(
     let workflows: Vec<Value> = workflows
         .iter()
         .map(|w| {
+            let level = Level::of(
+                w.try_get("enabled")?,
+                w.try_get("suggest_only")?,
+                w.try_get("saves")?,
+            );
             Ok(json!({
                 "id": w.try_get::<Uuid, _>("id")?,
                 "name": w.try_get::<String, _>("name")?,
-                "enabled": w.try_get::<bool, _>("enabled")?,
+                "level": level.name(),
             }))
         })
         .collect::<Result<_, sqlx::Error>>()?;
@@ -691,10 +431,6 @@ async fn row(
         "description": standing.and_then(|s| s.description.as_ref()),
         "model": agent.try_get::<Option<String>, _>("model")?,
         "memory_page_id": agent.try_get::<Option<Uuid>, _>("memory_page_id")?,
-        "tier": tier,
-        "auto_since": agent
-            .try_get::<Option<NaiveDateTime>, _>("agent_auto_since")?
-            .map(|at| time::json(at, chrono_tz::UTC)),
         "runs_on": runs_on,
         "workflows": workflows,
         // Offered when the member types `@` over a selection (G38).
@@ -783,26 +519,11 @@ mod tests {
                 assert_eq!(line[key], pack[key], "{path}: {key}");
             }
             assert!(
-                Tier::parse(pack["tier"].as_str().unwrap()).is_some(),
+                Level::parse(pack["tier"].as_str().unwrap()).is_some(),
                 "{path}: tier"
             );
         }
         assert_eq!(standing("daily-brief").unwrap().kind, "notes");
-    }
-
-    #[test]
-    fn an_agent_without_a_set_tier_works_as_its_enabled_workflows_do() {
-        assert_eq!(Tier::of_workflows(&[]), Some(Tier::Off));
-        assert_eq!(Tier::of_workflows(&[(false, true)]), Some(Tier::Off));
-        assert_eq!(
-            Tier::of_workflows(&[(true, true), (false, false)]),
-            Some(Tier::Auto)
-        );
-        assert_eq!(
-            Tier::of_workflows(&[(true, false), (true, false)]),
-            Some(Tier::Ask)
-        );
-        assert_eq!(Tier::of_workflows(&[(true, true), (true, false)]), None);
     }
 
     #[test]

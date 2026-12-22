@@ -75,10 +75,10 @@ pub(super) async fn apply(
     if matches!(action.tool.as_str(), "notes_publish" | "notes_unpublish") {
         return apply_publication(conn, action, by).await;
     }
-    // As `PUT /agents/:id/tiers`, which answers only a full session.
+    // As `PATCH /workflows/:id`, which answers only a full session.
     if action.tool == super::auto_offer::TOOL && !by.full_session {
         return Err(Failure::Refused(
-            "Change an agent's tier from the app, signed in.".into(),
+            "Change a workflow's level from the app, signed in.".into(),
         ));
     }
     refuse_twin(conn, action, ws).await?;
@@ -1570,7 +1570,7 @@ pub(super) async fn undo(
             StatusCode::UNPROCESSABLE_ENTITY => refused("Undo failed: Ai run can't be blank"),
             _ => Failure::Api(error),
         })?;
-    crate::routes::agents::step_down(conn, action.id).await?;
+    crate::routes::workflow_levels::step_down(conn, action.id).await?;
     if kept_ciphertext {
         sqlx::query("UPDATE ai_actions SET undo = NULL WHERE id = $1")
             .bind(action.id)

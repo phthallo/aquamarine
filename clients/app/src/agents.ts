@@ -1,12 +1,7 @@
 // The member's agents as `GET /agents` answers them (routes/agents.rs), and
 // the words the Agents screen shows for them.
 import type { Api } from "./api";
-import { fmtDayMonth, localDay, parseTime } from "./format";
-import { dayOf } from "./zone";
-
-export type Tier = "off" | "suggest" | "ask" | "auto";
-
-export const TIERS: [Tier, string][] = [["off", "Off"], ["suggest", "Suggest"], ["ask", "Ask"], ["auto", "Auto"]];
+import type { Level } from "./workflow_levels";
 
 export interface AgentWeek {
   done: number;
@@ -24,12 +19,8 @@ export interface Agent {
   name: string;
   model: string | null;
   memory_page_id: string | null;
-  // Null when its workflows disagree: some save without asking, some don't.
-  tier: Tier | null;
-  // When it went to Auto; null on any other tier.
-  auto_since?: string | null | undefined;
   runs_on: ("server" | "device")[];
-  workflows: { id: string; name: string; enabled: boolean }[];
+  workflows: { id: string; name: string; level: Level }[];
   // Has instructions of its own, so "@" over a selection offers it (G38).
   askable?: boolean | undefined;
   week: AgentWeek;
@@ -39,20 +30,14 @@ export interface Agent {
   description?: string | null | undefined;
 }
 
-// What `PUT /agents/:id/tiers` held before, to put back on Undo.
-export interface TierBefore {
-  tier: Tier | null;
-  workflows: { id: string; enabled: boolean; saves: boolean }[];
-  auto_since?: string | null;
+// The one level its running workflows share: Off when none runs, null when
+// they differ.
+export function levelOf(agent: Agent): Level | null {
+  const on = new Set(agent.workflows.map((w) => w.level).filter((l) => l !== "off"));
+  return on.size > 1 ? null : [...on][0] ?? "off";
 }
 
-// "Auto since 21 Dec", in the workspace's date format and zone.
-export function autoSinceText(agent: Agent, tz?: string) {
-  const at = agent.tier === "auto" ? parseTime(agent.auto_since) : null;
-  return at ? `Auto since ${fmtDayMonth(localDay(dayOf(at, tz)))}` : null;
-}
-
-// Below this share kept, a row offers a lower tier.
+// Below this share kept, a row offers a lower level.
 export const LOW_KEPT = 50;
 // Fewer decided changes than this say too little to offer one.
 const LOW_KEPT_MIN_DECIDED = 4;
@@ -77,14 +62,6 @@ export async function fetchAgentList(api: Api): Promise<{ agents: Agent[]; works
 
 export async function fetchAgents(api: Api): Promise<Agent[]> {
   return (await fetchAgentList(api)).agents;
-}
-
-export function setTier(api: Api, id: string, tier: Tier): Promise<Agent & { before: TierBefore }> {
-  return api.send("PUT", `/agents/${encodeURIComponent(id)}/tiers`, { body: { tier } });
-}
-
-export function restoreTier(api: Api, id: string, before: TierBefore): Promise<Agent & { before: TierBefore }> {
-  return api.send("PUT", `/agents/${encodeURIComponent(id)}/tiers`, { body: { restore: before } });
 }
 
 export function lowKept(week: AgentWeek) {

@@ -34,7 +34,7 @@ fn setup(env: &Env) -> Result<(Workspace<'_>, String, String), String> {
     age_edits(env, &ws, 10)?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Link gardener", "instructions": null, "saves": true, "tool": "notes_append",
+        json!({ "name": "Link gardener", "instructions": null, "level": "auto", "tool": "notes_append",
             "tool_arguments": { "id": note, "text": "MARK-LINE" } }),
     )?;
     Ok((ws, note, workflow))
@@ -109,7 +109,7 @@ fn open_note(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Link gardener", "instructions": null, "saves": true, "tool": "notes_append",
+        json!({ "name": "Link gardener", "instructions": null, "level": "auto", "tool": "notes_append",
             "tool_arguments": { "id": note, "text": "MARK-LINE" } }),
     )?;
     let edited = run(&ws, &workflow, 1)?;
@@ -237,7 +237,7 @@ fn changed_meanwhile(env: &Env) -> Outcome {
 fn other_writer(ws: &Workspace, note: &str) -> Result<(String, String), String> {
     let other = ws.create(
         "/workflows",
-        json!({ "name": "Budget watcher", "instructions": null, "saves": true, "tool": "notes_append",
+        json!({ "name": "Budget watcher", "instructions": null, "level": "auto", "tool": "notes_append",
             "tool_arguments": { "id": note, "text": "OTHER-LINE" } }),
     )?;
     let first = run(ws, &other, 1)?;
@@ -320,7 +320,7 @@ fn step_waits(env: &Env) -> Outcome {
     let tool = |id: &str, text: &str| json!({ "kind": "tool", "tool": "notes_append", "arguments": { "id": id, "text": text } });
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Link gardener", "saves": true,
+        json!({ "name": "Link gardener", "level": "auto",
             "steps": [tool(&log, "LOG-LINE"), tool(&note, "MARK-LINE")] }),
     )?;
     ws.put(

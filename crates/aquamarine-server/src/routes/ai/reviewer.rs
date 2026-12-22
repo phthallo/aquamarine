@@ -39,7 +39,7 @@ const AI_CHECKS_A_DAY: i64 = 20;
 const REASON_LIMIT: usize = 120;
 const AI_TOKENS: u32 = 300;
 
-/// What the Reviewer may do, from its tier.
+/// What the Reviewer may do, from its workflow's level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     /// Auto: holds sets back and merges them.
@@ -48,33 +48,11 @@ enum Mode {
     Note,
 }
 
-impl Mode {
-    /// From the stored tier, or with none from its workflows'
-    /// (enabled, saves) the way the Agents screen reads them. None is Off.
-    fn of(tier: Option<&str>, workflows: &[(bool, bool)]) -> Option<Self> {
-        match tier {
-            Some("auto") => Some(Self::Hold),
-            Some("ask" | "suggest") => Some(Self::Note),
-            Some(_) => None,
-            None => {
-                let on: Vec<bool> = workflows.iter().filter(|w| w.0).map(|w| w.1).collect();
-                if on.is_empty() {
-                    None
-                } else if on.iter().any(|saves| *saves) {
-                    Some(Self::Hold)
-                } else {
-                    Some(Self::Note)
-                }
-            }
-        }
-    }
-}
-
 struct Reviewer {
     id: Uuid,
     /// The workflow its own changes are filed under, so they show as the
-    /// Reviewer's in Activity and on the Agents screen.
-    workflow: Option<Uuid>,
+    /// Reviewer's in Activity.
+    workflow: Uuid,
     provider: Option<Uuid>,
     mode: Mode,
 }
@@ -84,39 +62,31 @@ async fn reviewer(
     account: Uuid,
     member: Uuid,
 ) -> Result<Option<Reviewer>, sqlx::Error> {
-    let Some(row) = sqlx::query(
-        "SELECT id, agent_tier, ai_provider_id FROM users WHERE is_agent AND account_id = $1 \
-         AND owner_id = $2 AND agent_slug = $3",
+    // The workflow that saves, when the member has it on more than one level.
+    let row = sqlx::query(
+        "SELECT u.id, u.ai_provider_id, w.id AS workflow, w.saves \
+         FROM users u JOIN workflows w ON w.agent_id = u.id \
+         WHERE u.is_agent AND u.account_id = $1 AND u.owner_id = $2 AND u.agent_slug = $3 \
+         AND w.enabled ORDER BY w.saves DESC, w.created_at, w.id LIMIT 1",
     )
     .bind(account)
     .bind(member)
     .bind(SLUG)
     .fetch_optional(&mut *conn)
-    .await?
-    else {
-        return Ok(None);
-    };
-    let id: Uuid = row.try_get("id")?;
-    let workflows = sqlx::query(
-        "SELECT id, enabled, saves FROM workflows WHERE agent_id = $1 ORDER BY created_at, id",
-    )
-    .bind(id)
-    .fetch_all(&mut *conn)
     .await?;
-    let switches: Vec<(bool, bool)> = workflows
-        .iter()
-        .map(|w| Ok((w.try_get("enabled")?, w.try_get("saves")?)))
-        .collect::<Result<_, sqlx::Error>>()?;
-    let tier: Option<String> = row.try_get("agent_tier")?;
-    let Some(mode) = Mode::of(tier.as_deref(), &switches) else {
-        return Ok(None);
-    };
-    Ok(Some(Reviewer {
-        id,
-        workflow: workflows.first().map(|w| w.try_get("id")).transpose()?,
-        provider: row.try_get("ai_provider_id")?,
-        mode,
-    }))
+    row.map(|row| {
+        Ok(Reviewer {
+            id: row.try_get("id")?,
+            workflow: row.try_get("workflow")?,
+            provider: row.try_get("ai_provider_id")?,
+            mode: if row.try_get("saves")? {
+                Mode::Hold
+            } else {
+                Mode::Note
+            },
+        })
+    })
+    .transpose()
 }
 
 /// One change of a set, as the rule pass compares them.
@@ -205,7 +175,7 @@ struct Set {
 }
 
 /// The waiting changes of the agents' runs of `member`, by run, oldest run
-/// first: not held, not saved without asking, not a Suggest agent's or the
+/// first: not held, not saved without asking, not a Suggest workflow's or the
 /// Reviewer's, and not an answer to an ask in place, which the member
 /// reads at once. `only`: just that run's.
 async fn waiting_sets(
@@ -223,7 +193,7 @@ async fn waiting_sets(
          AND ($3::uuid IS NULL OR a.ai_run_id = $3) AND NOT {HELD_SQL} AND NOT {} \
          AND NOT r.context ? 'in_place' \
          AND ag.agent_slug IS DISTINCT FROM '{SLUG}' \
-         AND ag.agent_tier IS DISTINCT FROM 'suggest' \
+         AND NOT w.suggest_only \
          ORDER BY r.created_at, r.id, a.created_at, a.id",
         agent::auto_apply_sql()
     ))
@@ -306,7 +276,7 @@ async fn stale(
 /// before its changes are counted for the notification.
 pub(crate) async fn review(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     let Some(row) = sqlx::query(
-        "SELECT r.account_id, r.user_id, r.created_at, ag.name, ag.agent_slug, ag.agent_tier \
+        "SELECT r.account_id, r.user_id, r.created_at, ag.name, ag.agent_slug, w.suggest_only \
          FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
          JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
          WHERE r.id = $1 AND r.status = 'done' AND NOT r.context ?| array['replay', 'retrying'] \
@@ -319,8 +289,7 @@ pub(crate) async fn review(conn: &mut PgConnection, run: Uuid) -> Result<(), sql
         return Ok(());
     };
     let slug: Option<String> = row.try_get("agent_slug")?;
-    let tier: Option<String> = row.try_get("agent_tier")?;
-    if slug.as_deref() == Some(SLUG) || tier.as_deref() == Some("suggest") {
+    if slug.as_deref() == Some(SLUG) || row.try_get("suggest_only")? {
         return Ok(());
     }
     let account: Uuid = row.try_get("account_id")?;
@@ -785,17 +754,6 @@ mod tests {
         let newer = [change("notes_create", json!({ "title": "Call Maya" }))];
         assert_eq!(relation(&newer, &older), Relation::Apart);
         assert_eq!(relation(&[], &older), Relation::Apart);
-    }
-
-    #[test]
-    fn the_tier_decides_whether_the_reviewer_holds() {
-        assert_eq!(Mode::of(Some("auto"), &[]), Some(Mode::Hold));
-        assert_eq!(Mode::of(Some("ask"), &[(true, true)]), Some(Mode::Note));
-        assert_eq!(Mode::of(Some("suggest"), &[]), Some(Mode::Note));
-        assert_eq!(Mode::of(Some("off"), &[(true, true)]), None);
-        assert_eq!(Mode::of(None, &[(true, true)]), Some(Mode::Hold));
-        assert_eq!(Mode::of(None, &[(true, false)]), Some(Mode::Note));
-        assert_eq!(Mode::of(None, &[(false, true)]), None);
     }
 
     #[test]

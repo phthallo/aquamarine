@@ -857,7 +857,7 @@ const CORE: Record<string, [string, string]> = {
   routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"],
   views_create: ["Add", "saved view"],
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
-  workflows_tune: ["Change", "workflow"], agents_set_tier: ["Change", "agent"]
+  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 
@@ -947,7 +947,7 @@ export function pastOfAll(actions: AiAction[]) {
 // The word on a change's accept button: "Add", "Change", "Delete". "Edit"
 // would read as opening an editor, so a note edit says "Apply".
 export function acceptVerb(action: AiAction) {
-  if (action.tool === "agents_set_tier" && action.arguments.tier === "auto") return "Turn on Auto";
+  if (action.tool === "workflows_set_level" && action.arguments.level === "auto") return "Turn on Auto";
   const verb = verbOf(action)?.[0];
   return verb === "Edit" ? "Apply" : verb || "Accept";
 }

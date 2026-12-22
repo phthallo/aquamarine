@@ -638,7 +638,7 @@ describe("needs widget", () => {
   it("names each change set by its agent, then the set's title, with no second colon", async () => {
     const server = fakeServer({ needs: [], pages: [{ id: "p1", title: "Spring hackathon", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
     server.me.user.ai_enabled = true;
-    const agent = { id: "ag1", name: "Link gardener", tier: "ask" };
+    const agent = { id: "ag1", name: "Link gardener" };
     const line = (id: string, text: string) => ({ id, run_id: "r1", agent, tool: "notes_replace_line", summary: `Edit “Spring hackathon”: “${text}”`, arguments: { id: "p1", text } });
     const ai = fakeAi(server, [line("a1", "Venue"), line("a2", "Catering")], { saved: true });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });

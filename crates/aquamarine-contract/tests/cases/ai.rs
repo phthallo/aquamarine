@@ -477,7 +477,7 @@ fn workflow_device_loop(env: &Env) -> Outcome {
     .ok()?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "level": "auto" }),
     )?;
     let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
     ws.patch(
@@ -667,7 +667,7 @@ fn device_loop_after_read(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "level": "auto" }),
     )?;
     let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
     let start = || -> Result<(String, String), String> {
@@ -822,8 +822,8 @@ fn device_loop_reads_people(env: &Env) -> Outcome {
     .status(200)?;
     let workflow = ws.put("/workflows/extensions/journal/daily", json!({}))?;
     let id = aquamarine_contract::id_of(&workflow.body)?;
-    ws.patch(&format!("/workflows/{id}"), json!({ "saves": true }))?
-        .same("/saves", json!(true))?;
+    ws.patch(&format!("/workflows/{id}"), json!({ "level": "auto" }))?
+        .same("/level", json!("auto"))?;
     let people = "/extensions/people/records/people";
     let anna = Uuid::new_v4().to_string();
     ws.post(
@@ -1098,7 +1098,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         // The step's own task is a change of the kind the workflow watches.
         ws.patch(
             &path,
-            json!({ "saves": true, "starts": [change_start("Task", "created")] }),
+            json!({ "level": "auto", "starts": [change_start("Task", "created")] }),
         )?
         .status(200)?;
         run()?;
@@ -1204,7 +1204,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         )?;
         let by_model = ws.create(
             "/workflows",
-            json!({ "name": "By model", "instructions": "Start my morning.", "saves": true }),
+            json!({ "name": "By model", "instructions": "Start my morning.", "level": "auto" }),
         )?;
         ws.post(&format!("/workflows/{by_model}/run"), json!({}))?
             .status(201)?;
@@ -1241,7 +1241,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         super::keys::encrypt_pages(env, &ws)?;
         let diary = ws.create(
             "/workflows",
-            json!({ "name": "Diary", "instructions": null, "saves": true, "tool": "notes_append",
+            json!({ "name": "Diary", "instructions": null, "level": "auto", "tool": "notes_append",
                 "tool_arguments": { "date": "today", "text": "MARK-LINE" } }),
         )?;
         ws.post(&format!("/workflows/{diary}/run"), json!({}))?
@@ -4562,7 +4562,7 @@ fn upsert_runs_add_each_day_once(env: &Env) -> Outcome {
     ]);
     let made = ws.post(
         "/workflows",
-        json!({ "name": "Climbing log", "instructions": null, "saves": true, "tool": "notes_upsert",
+        json!({ "name": "Climbing log", "instructions": null, "level": "auto", "tool": "notes_upsert",
                 "tool_arguments": { "id": page, "section": "December 2026", "entries": entries } }),
     )?;
     made.status(201)?;
@@ -6801,7 +6801,8 @@ fn other_member(ws: &Workspace) -> Result<String, String> {
 fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Value) -> Value {
     json!({
         "id": id, "name": name, "instructions": "Summarise the news.",
-        "saves": saves, "enabled": enabled, "remote_server_ids": servers, "fetches": false,
+        "level": if saves { "auto" } else { "ask" }, "auto_since": null,
+        "enabled": enabled, "remote_server_ids": servers, "fetches": false,
         "starts": [], "conditions": null, "warning": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
         "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "runs_on_auto": false,
@@ -6948,7 +6949,7 @@ fn workflow_extension_steps(
     }
     ws.patch(
         &path,
-        json!({ "saves": true, "save_after_read": true, "starts": [schedule_start("daily", "06:30")] }),
+        json!({ "level": "auto", "save_after_read": true, "starts": [schedule_start("daily", "06:30")] }),
     )?
     .same("/starts/0/run_at", json!("06:30"))?;
     for refused in [
@@ -6973,7 +6974,7 @@ fn workflow_extension_steps(
     let listed = ws.get("/workflows")?;
     listed.same("/0/instructions", json!("Read every note."))?;
     listed.same("/0/starts/0/run_at", json!("06:30"))?;
-    listed.same("/0/saves", json!(true))?;
+    listed.same("/0/level", json!("auto"))?;
     listed.same("/0/save_after_read", json!(false))?;
 
     // Saved before it listed its scope options, it takes any known scopes.
@@ -7449,7 +7450,7 @@ fn workflow_device_people_save_after_read(env: &Env) -> Outcome {
         let id = aquamarine_contract::id_of(&workflow.body)?;
         ws.patch(
             &format!("/workflows/{id}"),
-            json!({ "saves": true, "save_after_read": true }),
+            json!({ "level": "auto", "save_after_read": true }),
         )?
         .same("/save_after_read", json!(true))?;
         let read = ws
@@ -7556,8 +7557,8 @@ fn workflow_device_people(env: &Env) -> Outcome {
         .status(200)?;
         let workflow = ws.put("/workflows/extensions/journal/daily", json!({}))?;
         let id = aquamarine_contract::id_of(&workflow.body)?;
-        ws.patch(&format!("/workflows/{id}"), json!({ "saves": true }))?
-            .same("/saves", json!(true))?;
+        ws.patch(&format!("/workflows/{id}"), json!({ "level": "auto" }))?
+            .same("/level", json!("auto"))?;
         let listed = ws.get("/workflows")?;
         listed.same("/0/device_context/extension", json!("journal"))?;
         listed.same("/0/device_context/notes", json!(false))?;
@@ -8013,7 +8014,7 @@ fn workflow_device_read_encrypted(env: &Env) -> Outcome {
         )?;
         let id = ws.create(
             "/workflows",
-            json!({ "name": "Diary", "instructions": "File the notes.", "runs_on": "device", "saves": true }),
+            json!({ "name": "Diary", "instructions": "File the notes.", "runs_on": "device", "level": "auto" }),
         )?;
         let run_with = |notes: Value| -> Result<aquamarine_contract::Resp, String> {
             let started = ws.post(
@@ -8128,14 +8129,13 @@ fn workflows(env: &Env) -> Outcome {
         )]),
     )?;
     let path = format!("/workflows/{id}");
-    ws.patch(
+    let evening = ws.patch(
         &path,
-        json!({ "name": "Evening news", "saves": true, "remote_server_ids": [] }),
-    )?
-    .same(
-        "",
-        workflow_json(&id, "Evening news", true, true, json!([])),
+        json!({ "name": "Evening news", "level": "auto", "remote_server_ids": [] }),
     )?;
+    let mut expected = workflow_json(&id, "Evening news", true, true, json!([]));
+    expected["auto_since"] = evening.at("/auto_since").clone();
+    evening.same("", expected)?;
     ws.patch(&path, json!({ "enabled": false }))?
         .same("/enabled", json!(false))?;
     ws.patch(&path, json!({ "enabled": true }))?
@@ -8330,11 +8330,11 @@ fn workflow_refusals(env: &Env) -> Outcome {
     let path = format!("/workflows/{id}");
     ws.patch(&path, json!({ "name": "" }))?
         .refused(422, "Name can't be blank")?;
-    for _ in 0..19 {
+    for _ in 0..39 {
         ws.create("/workflows", body.clone())?;
     }
     ws.post("/workflows", body)?
-        .refused(422, "You can have at most 20 workflows. Delete one first.")?;
+        .refused(422, "You can have at most 40 workflows. Delete one first.")?;
 
     env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
     ws.post(&format!("{path}/run"), json!({}))?
@@ -8542,7 +8542,7 @@ fn workflow_run_now(env: &Env) -> Outcome {
 
         let saves = ws.create(
             "/workflows",
-            json!({ "name": "Weather", "instructions": "Note the weather.", "saves": true }),
+            json!({ "name": "Weather", "instructions": "Note the weather.", "level": "auto" }),
         )?;
         let before = chrono::Utc::now().date_naive();
         let started = ws.post(&format!("/workflows/{saves}/run"), json!({}))?;
@@ -10620,7 +10620,7 @@ fn workflow_on_change(env: &Env) -> Outcome {
 
         let on_change = |record: &str, action: &str| {
             json!({
-                "name": "Seeds", "instructions": "File it.", "saves": true,
+                "name": "Seeds", "instructions": "File it.", "level": "auto",
                 "starts": [{ "kind": "change", "on_record": record, "on_action": action, "days": null, "every_hours": null }],
             })
         };
@@ -10770,7 +10770,7 @@ fn workflow_try(env: &Env) -> Outcome {
         let earlier = ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
         let id = ws.create(
             "/workflows",
-            json!({ "name": "Seeds", "instructions": "File it.", "saves": true, "starts": [change_start("Task", "created")] }),
+            json!({ "name": "Seeds", "instructions": "File it.", "level": "auto", "starts": [change_start("Task", "created")] }),
         )?;
         let later = ws.create("/tasks", json!({ "title": "Water the beds" }))?;
         let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
@@ -10883,7 +10883,7 @@ fn workflow_try(env: &Env) -> Outcome {
 
         let step = ws.create(
             "/workflows",
-            json!({ "name": "Log", "instructions": null, "tool": "tasks_create", "saves": true,
+            json!({ "name": "Log", "instructions": null, "tool": "tasks_create", "level": "auto",
                     "tool_arguments": { "title": "Log ran" }, "starts": [change_start("Task", "created")] }),
         )?;
         let tasks = state()?.0;
@@ -11974,7 +11974,7 @@ fn workflow_session_resumes(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Fares", "instructions": "Compare the fares.", "runs_on": "device", "saves": true, "starts": [interval_start(24)] }),
+        json!({ "name": "Fares", "instructions": "Compare the fares.", "runs_on": "device", "level": "auto", "starts": [interval_start(24)] }),
     )?;
     let id = Uuid::parse_str(&workflow).map_err(|e| e.to_string())?;
     let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
@@ -13695,7 +13695,7 @@ fn workflow_change_mixed(env: &Env) -> Outcome {
         )?;
         let id = ws.create(
             "/workflows",
-            json!({ "name": "Triage", "instructions": "Triage the task.", "saves": true,
+            json!({ "name": "Triage", "instructions": "Triage the task.", "level": "auto",
                     "starts": [change_start("Task", "created")] }),
         )?;
         let on_notes = ws.create(
@@ -14175,7 +14175,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         "/workflows",
         json!({
             "name": "Tidy", "tool": "tasks_create", "tool_arguments": { "title": "Tidy up" },
-            "starts": starts, "saves": true, "fetches": true, "enabled": true,
+            "starts": starts, "level": "auto", "fetches": true, "enabled": true,
         }),
     )?;
     proposed.status(201)?;
@@ -14184,7 +14184,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         ("/proposed_by", json!("Contract")),
         ("/proposed_saves", json!(true)),
         ("/proposed_fetches", json!(true)),
-        ("/saves", json!(false)),
+        ("/level", json!("off")),
         ("/fetches", json!(false)),
     ] {
         proposed.same(pointer, expected)?;
@@ -14226,7 +14226,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         &client,
         "PATCH",
         &path,
-        json!({ "name": "Tidy up", "saves": false, "enabled": true }),
+        json!({ "name": "Tidy up", "level": "ask", "enabled": true }),
     )?;
     replaced.status(200)?;
     replaced.same("/name", json!("Tidy up"))?;
@@ -14238,7 +14238,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
     }
 
     let every_setting = "A proposed workflow is turned on only by a save that sends every \
-        setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions or \
+        setting: name, starts, conditions, level, fetches, remote_server_ids, and instructions or \
         tool with tool_arguments.";
     ws.patch(&path, json!({ "enabled": true }))?
         .refused(422, every_setting)?;
@@ -14247,7 +14247,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         &path,
         json!({
             "name": "Tidy the list", "tool": "tasks_create", "starts": starts,
-            "conditions": null, "saves": false, "fetches": true, "remote_server_ids": [],
+            "conditions": null, "level": "ask", "fetches": true, "remote_server_ids": [],
             "enabled": true,
         }),
     )?
@@ -14257,7 +14257,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         &path,
         json!({
             "name": "Tidy the list", "instructions": null, "starts": starts,
-            "conditions": null, "saves": false, "fetches": true, "remote_server_ids": [],
+            "conditions": null, "level": "ask", "fetches": true, "remote_server_ids": [],
             "enabled": true,
         }),
     )?
@@ -14273,7 +14273,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         &path,
         json!({
             "name": "Tidy the list", "tool": "tasks_create", "tool_arguments": { "title": "Tidy up" },
-            "starts": starts, "conditions": null, "saves": false, "fetches": true,
+            "starts": starts, "conditions": null, "level": "ask", "fetches": true,
             "remote_server_ids": [], "enabled": true,
         }),
     )?;
@@ -14360,7 +14360,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         json!({
             "name": "Probe", "instructions": "Look.", "starts": [change_start("Task", "created")],
             "conditions": { "items": [{ "kind": "tag", "tag": "nowhere" }] },
-            "saves": false, "fetches": false, "remote_server_ids": [],
+            "level": "ask", "fetches": false, "remote_server_ids": [],
         }),
     )?
     .refused(422, "There is no tag named nowhere in this workspace")?;
@@ -14411,7 +14411,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
                 { "kind": "schedule", "days": "MO", "run_at": "08:00" },
                 { "kind": "relative", "anchor": "task_due", "offset_minutes": -60 },
             ],
-            "saves": true,
+            "level": "auto",
         } }),
     )?;
     mcp.same("/result/isError", json!(false))?;
@@ -14430,7 +14430,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
     mcp.same("/result/structuredContent/proposed_by", json!("Contract"))?;
     mcp.same("/result/structuredContent/enabled", json!(false))?;
     mcp.same("/result/structuredContent/proposed_saves", json!(true))?;
-    mcp.same("/result/structuredContent/saves", json!(false))
+    mcp.same("/result/structuredContent/level", json!("off"))
 }
 
 /// Each refusal of a proposal: a token without `propose:workflows`, the
@@ -14440,7 +14440,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
 /// refused and withdrawn ones counted. A propose-only token reads no
 /// settings, tags or extensions. A proposal withdrawn or not reviewed in 30
 /// days is deleted with its notification. Proposals count toward none of
-/// the member's 20 workflows until one is reviewed.
+/// the member's 40 workflows until one is reviewed.
 fn workflow_proposed_refused(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let client = ws.scoped(&["propose:workflows"])?;
@@ -14613,13 +14613,13 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
     tenth.status(201)?;
     let tenth = tenth.at("/id").as_str().ok_or("no id")?.to_string();
 
-    // Waiting proposals take none of the member's 20 workflows, until one
+    // Waiting proposals take none of the member's 40 workflows, until one
     // is reviewed.
-    for n in 0..20 {
+    for n in 0..40 {
         ws.create("/workflows", brief(&format!("Own {n}")))?;
     }
-    ws.post("/workflows", brief("Own 20"))?
-        .refused(422, "You can have at most 20 workflows. Delete one first.")?;
+    ws.post("/workflows", brief("Own 40"))?
+        .refused(422, "You can have at most 40 workflows. Delete one first.")?;
     env.call(
         "DELETE",
         &format!("/workflows/{}", ids[1]),
@@ -14633,10 +14633,10 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
         &format!("/workflows/{tenth}"),
         json!({
             "name": "Brief 10", "instructions": "Write the brief.", "starts": [],
-            "conditions": null, "saves": false, "fetches": false, "remote_server_ids": [],
+            "conditions": null, "level": "ask", "fetches": false, "remote_server_ids": [],
         }),
     )?
-    .refused(422, "You can have at most 20 workflows. Delete one first.")
+    .refused(422, "You can have at most 40 workflows. Delete one first.")
 }
 
 /// A workflow with a key copy and two change starts: a run that a task and
@@ -14950,7 +14950,7 @@ fn workflow_limited_asks_first(env: &Env) -> Outcome {
         )?;
         let id = ws.create(
             "/workflows",
-            json!({ "name": "Triage", "instructions": "Triage the task.", "saves": true,
+            json!({ "name": "Triage", "instructions": "Triage the task.", "level": "auto",
                     "starts": [change_start("Task", "created")] }),
         )?;
         let client = ws.scoped(&["read:tasks", "write:tasks"])?;
@@ -15202,7 +15202,7 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         )?;
         let workflow = ws.create(
             "/workflows",
-            json!({ "name": "Diary", "instructions": "Write the notes.", "saves": true }),
+            json!({ "name": "Diary", "instructions": "Write the notes.", "level": "auto" }),
         )?;
         let before = chrono::Utc::now().date_naive();
         let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
@@ -15866,7 +15866,7 @@ fn keyed_workflow(env: &Env, port: u16, saves: bool) -> Result<KeyedWorkflow<'_>
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Digest", "instructions": "Read the plans.", "saves": saves }),
+        json!({ "name": "Digest", "instructions": "Read the plans.", "level": if saves { "auto" } else { "ask" } }),
     )?;
     let holder = ws.get("/workflows/key_holder")?;
     holder.same("/provider_host", json!(format!("127.0.0.1:{port}")))?;
@@ -16659,7 +16659,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             })?,
         )?
         .refused(422, "Search after read needs web search")?;
-        ws.patch(&format!("/workflows/{workflow}"), json!({ "saves": false }))?
+        ws.patch(&format!("/workflows/{workflow}"), json!({ "level": "ask" }))?
             .ok()?;
         ws.put(
             &keyed.path(),
@@ -16669,8 +16669,11 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             })?,
         )?
         .refused(422, "Save after read needs a workflow that saves at once")?;
-        ws.patch(&format!("/workflows/{workflow}"), json!({ "saves": true }))?
-            .ok()?;
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "level": "auto" }),
+        )?
+        .ok()?;
 
         // Without the permissions.
         let given = ws.put(&keyed.path(), keyed.body(&searching)?)?;
@@ -16991,7 +16994,7 @@ fn workflow_key_text(env: &Env) -> Outcome {
         // note waits for the member.
         let saving = ws.patch(
             &format!("/workflows/{workflow}"),
-            json!({ "saves": true, "key": keyed.body(&keyed.given(true))? }),
+            json!({ "level": "auto", "key": keyed.body(&keyed.given(true))? }),
         )?;
         saving.same("/key/expired", json!(false))?;
         let saved = keyed.run()?;
@@ -17043,6 +17046,14 @@ fn workflow_key_text(env: &Env) -> Outcome {
         if left.contains("MARK-") {
             return Err(format!("a decided change kept text: {left}"));
         }
+
+        // The Undo lowered the workflow to Ask, so Auto needs a new copy.
+        ws.get("/workflows")?.same("/0/level", json!("ask"))?;
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "level": "auto", "key": keyed.body(&keyed.given(true))? }),
+        )?
+        .same("/key/expired", json!(false))?;
 
         // The copy ends when its owner turns AI off, is demoted or leaves.
         if keyed.key()? == Value::Null {
@@ -17236,7 +17247,7 @@ fn workflow_encrypted_cleanup(env: &Env) -> Outcome {
         )?;
         let workflow = ws.create(
             "/workflows",
-            json!({ "name": "Diary", "instructions": "Write the notes.", "saves": true }),
+            json!({ "name": "Diary", "instructions": "Write the notes.", "level": "auto" }),
         )?;
         let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
         let run = started

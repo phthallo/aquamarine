@@ -78,7 +78,7 @@ describe("a workflow_review notification", () => {
     const route: string = nav.go.mock.calls[0][0];
     expect(route).toBe("workflows?workflow=w2");
 
-    const workflow = { instructions: "Sort the inbox", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null };
+    const workflow = { instructions: "Sort the inbox", fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null };
     const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status: "proposed", error: null, remote: false, server: null, undoable: false, client: null };
     const run = { id: "r1", conversation_id: "r1", prompt: "Sort the inbox", reply: "One task to add.", status: "done", error: null, question: null, actions: [action], created_at: "2026-11-03T07:00:00Z" };
     const server = fakeServer({
@@ -111,7 +111,7 @@ const workflowNotices = [
 ];
 describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, paused, hint }) => {
   it("opens from the popover onto the workflow's runs", async () => {
-    const workflow = { instructions: "Sort new tasks", saves: true, fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [{ id: "s1", kind: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created" }], conditions: null, last_run: null };
+    const workflow = { instructions: "Sort new tasks", level: "auto", fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [{ id: "s1", kind: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created" }], conditions: null, last_run: null };
     const run = { id: "r1", conversation_id: "r1", prompt: "Sort new tasks", reply: "Sorted one task.", status: "done", error: null, question: null, actions: [], created_at: "2026-11-03T07:00:00Z" };
     const server = fakeServer({
       ai: {},
@@ -143,7 +143,7 @@ describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, pau
 
 describe("a workflow_proposed notification", () => {
   it("opens from the popover onto the proposal's review", async () => {
-    const proposal = { instructions: "Sort new tasks", saves: false, fetches: false, remote_server_ids: [], enabled: false, failures: 0, starts: [], conditions: null, last_run: null, proposed_by: "Claude", proposed_saves: true, proposed_fetches: false };
+    const proposal = { instructions: "Sort new tasks", fetches: false, remote_server_ids: [], enabled: false, failures: 0, starts: [], conditions: null, last_run: null, proposed_by: "Claude", proposed_saves: true, proposed_fetches: false };
     const server = fakeServer({
       ai: {},
       notifications: [{ id: "n5", kind: "workflow_proposed", title: "Claude proposed a workflow: Sort", body: "It runs only after you review and save it.", path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
@@ -275,12 +275,12 @@ describe("notifications popover", () => {
   });
 });
 
-describe("an agent's first run on Auto", () => {
-  it("carries Back to Ask, which sets the agent to Ask as the Agents screen does, and Undo puts Auto back", async () => {
+describe("a workflow's first run on Auto", () => {
+  it("carries Back to Ask, which sets that workflow to Ask, and Undo puts Auto back", async () => {
     const server = fakeServer({
-      notifications: [{ id: "n9", kind: "agent_auto", title: "Close-out saved 3 changes without asking", body: "Each has Undo in Activity.", path: "/a1/agents",
-        read_at: null, created_at: "2026-12-21T23:00:00Z", data: { agent_id: "g1", agent_name: "Close-out" } }],
-      agents: [{ id: "g1", name: "Close-out", tier: "auto", workflows: [{ id: "w1", name: "Close-out", enabled: true }] }]
+      notifications: [{ id: "n9", kind: "workflow_auto", title: "Close-out saved 3 changes without asking", body: "Each has Undo in Activity.", path: "/a1/settings/ai?workflow=w1",
+        read_at: null, created_at: "2026-12-21T23:00:00Z", data: { workflow_id: "w1", workflow_name: "Close-out" } }],
+      workflows: [{ id: "w1", name: "Close-out", instructions: "Close out", enabled: true, level: "auto", starts: [], conditions: null, last_run: null }]
     });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -291,10 +291,10 @@ describe("an agent's first run on Auto", () => {
     const back = () => [...el.querySelectorAll<HTMLButtonElement>(".notif button")].find((b) => b.textContent === "Back to Ask");
     await vi.waitFor(() => expect(back()).toBeDefined());
     back()!.click();
-    await vi.waitFor(() => expect(server.state.agents[0].tier).toBe("ask"));
+    await vi.waitFor(() => expect(server.state.workflows[0].level).toBe("ask"));
     await vi.waitFor(() => expect(back()).toBeUndefined());
     await undoLast();
-    await vi.waitFor(() => expect(server.state.agents[0].tier).toBe("auto"));
+    await vi.waitFor(() => expect(server.state.workflows[0].level).toBe("auto"));
   });
 });
 
@@ -314,7 +314,7 @@ describe("a workflow_limited notification", () => {
     const server = fakeServer({
       notifications: [note],
       devices: [claude],
-      workflows: [{ id: "w1", name: "Tidy tasks", instructions: "Tidy", saves: false, fetches: true, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null, writers: [{ id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false }], full_access_clients: [] }]
+      workflows: [{ id: "w1", name: "Tidy tasks", instructions: "Tidy", fetches: true, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null, writers: [{ id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false }], full_access_clients: [] }]
     });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
