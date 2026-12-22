@@ -48,6 +48,16 @@
                 android:resource="@xml/widget_today_info" />
         </receiver>
 
+        <!-- Redraws the widgets when the date may have changed: also started by the alarm WidgetDays sets for midnight. -->
+        <receiver
+            android:name=".WidgetClock"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

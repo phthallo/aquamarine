@@ -6,7 +6,8 @@ import { startEink } from "./eink_auto";
 import { canGoBack, replaceHash } from "./history_nav";
 import { closeLayer, holdUnsaved } from "./ui/history-buttons";
 import { compose } from "./ui/composer";
-import { watchTodayWidget } from "./android_widget";
+import { runEntry } from "./android_entry";
+import { watchWidgetDays } from "./android_widget";
 import type { Store } from "./store";
 
 // MainActivity.kt `SHARED_EVENT`.
@@ -29,9 +30,11 @@ declare global {
       // Text shared to the app from another app, once: "" for the
       // widget's write button, null when nothing waits.
       takeShared?(): string | null;
-      // The home-screen widget's day: android_widget.ts.
-      setTodayWidget?(json: string): void;
-      clearTodayWidget?(): void;
+      // What a widget asked to open, once, as JSON: android_entry.ts.
+      takeEntry?(): string | null;
+      // The home-screen widgets' days: android_widget.ts.
+      setWidgetDays?(json: string): void;
+      clearWidgetDays?(): void;
     };
   }
 }
@@ -80,10 +83,12 @@ export function watchAndroid(startRoute: () => string, store: Store) {
   const shared = () => {
     const text = window.aquamarineAndroid?.takeShared?.();
     if (text != null) compose(text);
+    const entry = window.aquamarineAndroid?.takeEntry?.();
+    if (entry != null) runEntry(store, entry);
   };
   shared();
   window.addEventListener(SHARED_EVENT, shared);
-  watchTodayWidget(store);
+  watchWidgetDays(store);
   // A reload drops the canvas that turned the firmware's ink on.
   window.aquamarineAndroid?.setFirmwareInk?.(false, 0, 0);
   const listener = onBackButtonPress(({ canGoBack }) => {

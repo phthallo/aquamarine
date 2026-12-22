@@ -245,7 +245,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Android share and widget
 - **Reach:** Android share sheet > Aquamarine (text and links); the home-screen widget "Today", whose + button opens the composer. Behaviour: `behaviour/shell/android-share-and-widget.md`.
-- **Proof:** `android_widget.test.ts`; Android compile only (`pnpm tauri android build --debug`); not run on a device here
+- **Proof:** `android_widget.test.ts`, `widget_entries.test.tsx`; Android compile only; not run on a device here
 
 ## Settings
 

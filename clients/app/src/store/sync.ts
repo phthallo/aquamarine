@@ -155,6 +155,7 @@ export abstract class StoreSync extends StoreSession {
       if (this.stale(generation)) return;
       this.takeMe(me);
       this.today = today;
+      this.calendarVersion++;
       this.replaceRecords(this.tasks, tasks);
       this.replaceRecords(this.projects, projects);
       this.replaceRecords(this.routines, routines);
@@ -386,6 +387,7 @@ export abstract class StoreSync extends StoreSession {
 
   apply(change: Change): boolean {
     const { type, record_id: id, record } = change;
+    if (type === "Task" || type === "CalendarEvent") this.calendarVersion++;
     if (type === "ExtensionRecord") {
       if (this.recordsHeld) this.recordsWaiting = true;
       else this.extensionRecordsVersion++;
