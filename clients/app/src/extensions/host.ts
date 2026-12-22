@@ -1070,6 +1070,8 @@ export class ExtensionHost extends EventTarget {
       await this.turnOffHere(id);
     } finally {
       this.busy.delete(id);
+      // While busy, screens read it as still arriving.
+      this.changed();
     }
     await this.pauseWorkflows(id);
     const ext = this.installed.get(id);

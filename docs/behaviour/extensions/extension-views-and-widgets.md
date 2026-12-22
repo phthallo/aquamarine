@@ -70,7 +70,7 @@ Extension HTML is cleaned again for each render. What the extension typed into a
 | Widget or tab | A widget has no forms. A tab does. | No effect. |
 | Narrow pane | Gets size class `compact` or `medium`. The extension may lay itself out differently. | Resizing renders again. |
 | Scopes | A widget gets the open note only with `read:notes`, and the route only with `read:workspace`. | No effect. |
-| Extension off | A widget pane shows "Unknown widget". A tab shows "This tab's extension is off." and a "Turn it on" link. | Turning it on again draws it again. |
+| Extension off | A widget pane is titled with the extension's name and says "Word count is off" with a "Turn it on" link, or "Open settings" for a member who can't turn extensions on. A tab shows "This tab's extension is off." and a "Turn it on" link. | Turning it on again draws it again. |
 | Custom CSS in extensions | Applied inside the frame when the preference is on. | Changing the preference restyles open frames. |
 | Desktop app or web app | Same. | No effect. |
 | Dialog open | A bare `data-key` shortcut does nothing. | No effect. |
@@ -123,7 +123,7 @@ The person is left on the tab with the last page drawn, or on the error.
 
 ## Edge cases
 
-- A widget whose extension is off shows "Unknown widget", not a message that the extension is off. Tabs say it is off.
+- A widget pane stays when its extension is off, isn't installed or couldn't start, and says which. It says "Loading" while the extension may still be starting, for up to 15 seconds. It closes only when the person closes it.
 - A form field named like a property of a form element (`name`, `id`) is removed by the cleaning.
 - An extension may register at most 10 widgets, 5 views and 20 commands. Ids are lowercase letters, digits and dashes, up to 40 characters.
 - The tab path accepts letters, digits, dashes and underscores separated by `/`. Any other path shows "That address is not one this tab knows".

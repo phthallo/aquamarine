@@ -17,6 +17,7 @@ import { draggable, dragging, dropTarget, markAt, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
 import { keptView } from "../extensions/kept_views";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
+import { MissingWidget } from "../extensions/missing_widget";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
 import { currentRoute } from "../merged_routes";
@@ -238,7 +239,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (w.kind === SCREEN_WIDGET.kind) return tabName({ route: w.route || "today" });
     const f = w.filter as Record<string, unknown> | undefined;
     if (w.kind === "tasks" && (f?.tag || f?.from || f?.project_id || f?.status === "inbox")) return tabName({ route: "tasks/list", filter: w.filter as Record<string, unknown> });
-    if (w.kind.startsWith("ext:")) return widgetByKind(w.kind)?.name || w.kind;
+    if (w.kind.startsWith("ext:")) return widgetByKind(w.kind)?.name || hostFor(store)?.installed.get(extensionOf(w.kind) ?? "")?.manifest.name || "Extension";
     return builtinTitle(s, w);
   };
 
@@ -901,7 +902,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             const component = createMemo(() => (s(), widgetByKind(w.kind)?.component));
             // A widget that throws says so, with a retry, instead of leaving
             // its body empty; the error goes to the diagnostics log.
-            return <Show when={component()} keyed fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(c) =>
+            return <Show when={component()} keyed fallback={
+              <Show when={extensionOf(w.kind)} fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(id) =>
+                <MissingWidget store={store} extensionId={id()} go={nav.go} close={() => {
+                  if (leaf.widgets.length === 1) return closePane(leaf);
+                  removeWidget(layout, leaf, leaf.widgets.indexOf(w));
+                  changed({ structure: true });
+                }} />}</Show>
+            }>{(c) =>
               <ErrorBoundary fallback={(error, reset) => {
                 recordError(error);
                 return <WidgetBody><WidgetEmpty text="This widget couldn't be shown" action={<Button variant="link" size="sm" onClick={reset}>Try again</Button>} /></WidgetBody>;

@@ -6,6 +6,7 @@ import { workspace } from "../src/screens/workspace";
 import { leaves } from "../src/layout";
 import { begin } from "../src/dnd";
 import { ExtensionHost } from "../src/extensions/host";
+import { ARRIVING_MS } from "../src/extensions/hosts";
 import { inlineSandbox } from "../src/extensions/sandbox";
 import { preload } from "./preload";
 
@@ -58,7 +59,7 @@ async function setup(layout) {
 describe("workspace", () => {
   // Screens and extension widgets load with a dynamic import. A cold import can finish after
   // the file's jsdom is torn down, where Solid's module setup needs `window`.
-  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/link_graph_widget", "extensions/widget"));
+  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/link_graph_widget", "screens/settings/extensions", "extensions/widget"));
 
   it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({
@@ -705,10 +706,15 @@ describe("workspace", () => {
     expect(ws.layout.active).toBe(0);
   });
 
-  it("draws an extension's widget once the extension starts after the pane", async () => {
+  it("keeps an extension's pane while the extension is starting, off or not installed, and says which", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "ext:probe:w" })], sizes: [3, 1] } });
     const pane = () => ws.el.querySelector('[data-kind="ext:probe:w"]');
-    expect(pane().textContent).toContain("Unknown widget");
+    const says = () => pane().querySelector(".leaf-body .empty")?.textContent;
+    const title = () => pane().querySelector(".wtab").textContent;
+    const press = (name) => [...pane().querySelectorAll(".leaf-body button")].find((b) => b.textContent === name).click();
+    const drawn = () => vi.waitFor(() => expect(pane().querySelector(".ext-frame-host")).not.toBeNull());
+    expect(says()).toBe("Loading");
+    expect(pane().outerHTML.replace('data-kind="ext:probe:w"', "")).not.toContain("ext:probe:w");
 
     const files = {
       "index.json": [{ id: "probe", name: "Probe", url: "probe/" }],
@@ -721,10 +727,30 @@ describe("workspace", () => {
     };
     const host = new ExtensionHost(store, { fetch, sandbox: inlineSandbox });
     await host.load();
+    expect(says()).toBe("This widget's extension isn't installedClose");
     await host.install((await host.index())[0]);
     await host.enable("probe");
-    await wait(20);
-    expect(pane().textContent).not.toContain("Unknown widget");
-    expect(pane().querySelector(".ext-frame-host")).not.toBeNull();
+    await drawn();
+    expect(title()).toBe("W");
+
+    // Off for longer than a start may take, which must not count against the next start.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await host.disable("probe");
+    vi.advanceTimersByTime(ARRIVING_MS);
+    vi.useRealTimers();
+    expect(says()).toBe("Probe is offTurn it on");
+    expect(title()).toBe("Probe");
+    const said = new Set();
+    const listener = new MutationObserver(() => said.add(says()));
+    listener.observe(ws.el, { childList: true, subtree: true, characterData: true });
+    press("Turn it on");
+    await drawn();
+    listener.disconnect();
+    expect([...said].filter(Boolean)).toEqual(["Loading"]);
+
+    await host.uninstall("probe");
+    expect(says()).toBe("This widget's extension isn't installedClose");
+    press("Close");
+    expect(kinds(ws)).toEqual(["main"]);
   });
 });

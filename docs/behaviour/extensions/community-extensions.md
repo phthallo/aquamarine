@@ -65,7 +65,7 @@ Word count's widget shows "Loading" while the note body is still being fetched. 
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Extension off | The tab says "This tab's extension is off." Widgets show "Unknown widget". | Turning it on draws it again. |
+| Extension off | The tab says "This tab's extension is off." A widget pane says "Word count is off", with the extension's own name, and "Turn it on". | Turning it on draws it again. |
 | Encrypted workspace | Notes are sealed. Word count and Personal read them decrypted on the device, and a note Personal makes is sealed on the device. Personal's pages are notes, so they follow the workspace's note encryption, where its old records could be encrypted collection by collection. | People and Recipes collections can be encrypted separately. |
 | Notes encrypted and collection plain | Recipes needs no note scope, so it saves as usual. Personal reads notes, so its extension row asks to encrypt its old `pages`, `relationships` and `briefing` collections. "Move" and "Remove" still delete their records, since the server refuses only writes, but Undo after "Remove" fails. | No effect. |
 | Member | Cannot turn extensions on. | Can use ones an admin turned on. Not confirmed: whether another member's turned-on state shows. |
