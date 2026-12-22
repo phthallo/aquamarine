@@ -99,10 +99,12 @@ fn for_person<'a>(
         .find(|(_, _, args)| args["person_ids"] == json!([id]))
 }
 
-/// A note proposes `talked` about its title; a daily note about its line;
-/// a meeting's note `met` about the event. A person with an interaction
-/// that day, a second run, a dismissed proposal and a second note the same
-/// day propose nothing more.
+/// A new note proposes `talked` about its title; a daily note and a line
+/// that names its day about the line, on that day; a meeting's note `met`
+/// about the event. An old note edited today, a line that names several
+/// days or one long ago, a person with an interaction that day, a second
+/// run, a dismissed proposal and a second note the same day propose
+/// nothing.
 fn proposes_once(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     super::extensions::install(&ws, "people")?;
@@ -110,10 +112,39 @@ fn proposes_once(env: &Env) -> Outcome {
     let jordan = person(&ws, "Jordan Blake")?;
     let sam = person(&ws, "Sam Ito")?;
     let ana = person(&ws, "Ana Silva")?;
+    let priya = person(&ws, "Priya Rao")?;
+    let noor = person(&ws, "Noor Haddad")?;
     let today = Utc::now().date_naive();
-    ws.create(
-        "/extensions/people/records/interactions",
-        json!({ "data": { "person_ids": [ana], "date": today.to_string(), "kind": "call" } }),
+    let ago = |days| today - Days::new(days);
+    for (who, day) in [(&ana, today), (&priya, ago(5))] {
+        ws.create(
+            "/extensions/people/records/interactions",
+            json!({ "data": { "person_ids": [who], "date": day.to_string(), "kind": "call" } }),
+        )?;
+    }
+
+    let logged = format!(
+        "- [[{}|{}]]: dinner with Priya\n",
+        ago(5),
+        ago(5).format("%-d %B")
+    );
+    let written = format!("- {}: museum with Priya\n", ago(4).format("%-d %B %Y"));
+    let unclear = format!(
+        "- [[{}]] and [[{}]]: camping with Noor\n- [[{}]]: lunch with Noor\n",
+        ago(4),
+        ago(3),
+        ago(60)
+    );
+    let yearly = note(
+        env,
+        &ws,
+        &today.format("%Y").to_string(),
+        &format!("{logged}{written}{unclear}"),
+    )?;
+    let old = note(env, &ws, "Moving house", "Noor lent me boxes\n")?;
+    env.exec(
+        sqlx::query("UPDATE pages SET created_at = now() - interval '40 days' WHERE id = $1")
+            .bind(uuid(&old)?),
     )?;
 
     let budget = note(
@@ -122,14 +153,11 @@ fn proposes_once(env: &Env) -> Outcome {
         "Budget",
         "# Maya Chen\nLunch with maya, numbers look fine\nMaya's draft is in\nAna called too\n",
     )?;
-    let daily = note(
+    note(
         env,
         &ws,
-        "2026-12-18",
+        &ago(3).to_string(),
         "- coffee with Jordon about the venue move and parking for next week\n",
-    )?;
-    env.exec(
-        sqlx::query("UPDATE pages SET note_date = '2026-12-18' WHERE id = $1").bind(uuid(&daily)?),
     )?;
     let starts = format!("{}T09:00:00Z", today - Days::new(1));
     let ends = format!("{}T10:00:00Z", today - Days::new(1));
@@ -145,13 +173,21 @@ fn proposes_once(env: &Env) -> Outcome {
     )?;
     let flow = workflow(&ws)?;
     let done = run(&ws, &flow)?;
-    if done["reply"].as_str() != Some("3 talks to log.") {
-        return Err(format!("the run answered {done}"));
-    }
-
     let found = proposed(&ws)?;
-    if found.len() != 3 {
-        return Err(format!("proposed {found:?}"));
+    if done["reply"].as_str() != Some("4 talks to log.") || found.len() != 4 {
+        return Err(format!("the run answered {done}, proposed {found:?}"));
+    }
+    let (priya_change, _, args) =
+        for_person(&found, &priya).ok_or_else(|| format!("nothing for Priya: {found:?}"))?;
+    if args["date"] != json!(ago(4).to_string())
+        || args["kind"] != json!("talked")
+        || args["summary"] != json!("museum with Priya")
+        || args["refs"] != json!([format!("aquamarine/note-{yearly}")])
+    {
+        return Err(format!("Priya's talk is {args}"));
+    }
+    if for_person(&found, &noor).is_some() {
+        return Err(format!("Noor's lines and old note name no day: {found:?}"));
     }
     let (maya_change, line, args) =
         for_person(&found, &maya).ok_or_else(|| format!("nothing for Maya: {found:?}"))?;
@@ -176,8 +212,11 @@ fn proposes_once(env: &Env) -> Outcome {
     let (_, line, args) =
         for_person(&found, &jordan).ok_or_else(|| format!("nothing for Jordan: {found:?}"))?;
     if *line
-        != "Jordan Blake · last talked about: coffee with Jordon about the venue move and, 18 Dec"
-        || args["date"] != json!("2026-12-18")
+        != format!(
+            "Jordan Blake · last talked about: coffee with Jordon about the venue move and, {}",
+            ago(3).format("%-d %b")
+        )
+        || args["date"] != json!(ago(3).to_string())
         || args["kind"] != json!("talked")
     {
         return Err(format!("Jordan's talk is {line:?} {args}"));
@@ -195,10 +234,20 @@ fn proposes_once(env: &Env) -> Outcome {
         return Err("Ana got a second interaction on a day she has one".into());
     }
 
-    // Dismissed, Maya's doesn't come back: not on the next run, not when
-    // the note is edited, not from another note the same day.
-    ws.post(&format!("/ai/actions/{maya_change}/reject"), json!({}))?
-        .ok()?;
+    // Dismissed, Maya's and Priya's don't come back: not on the next run,
+    // not when the note is edited, not from another note the same day. A
+    // line for another day in Priya's note is still proposed.
+    for change in [maya_change, priya_change] {
+        ws.post(&format!("/ai/actions/{change}/reject"), json!({}))?
+            .ok()?;
+    }
+    let added = format!("- [[{}]]: ice cream with Priya\n", ago(2));
+    ws.patch(
+        &format!("/pages/{yearly}"),
+        json!({ "body": format!("{logged}{written}{unclear}{added}") }),
+    )?
+    .ok()?;
+    aged(env, &yearly)?;
     ws.patch(
         &format!("/pages/{budget}"),
         json!({ "body": "Lunch with maya, numbers look fine\nMaya again after lunch\n" }),
@@ -207,12 +256,14 @@ fn proposes_once(env: &Env) -> Outcome {
     aged(env, &budget)?;
     note(env, &ws, "Hiring", "Maya Chen joined the interview\n")?;
     let again = run(&ws, &flow)?;
-    if again["reply"].as_str() != Some("No new talks to log.") {
-        return Err(format!("the second run answered {again}"));
-    }
     let after = proposed(&ws)?;
-    if after.len() != 2 || for_person(&after, &maya).is_some() {
-        return Err(format!("after a dismissal, waiting: {after:?}"));
+    if again["reply"].as_str() != Some("1 talk to log.") || after.len() != 3 {
+        return Err(format!(
+            "the second run answered {again}, waiting: {after:?}"
+        ));
+    }
+    if for_person(&after, &priya).is_none_or(|(_, _, a)| a["date"] != json!(ago(2).to_string())) {
+        return Err(format!("Priya's added line is not waiting: {after:?}"));
     }
     Ok(())
 }
