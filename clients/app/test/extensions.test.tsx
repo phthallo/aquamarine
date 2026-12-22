@@ -3281,6 +3281,7 @@ describe("extension tabs", () => {
     const photo = server.state.records[0].data.photo;
     expect(JSON.stringify(server.state.files)).not.toContain(btoa("a loaf"));
     expect(await host.renderView("recipes", "recipes", "")).toContain(`data-image="${photo}"`);
+    await host.viewAction("recipes", "recipes", "view", { value: "steps" }, id);
     const page = await host.renderView("recipes", "recipes", id);
     expect(page).toContain(`data-image="${photo}"`);
     expect(page).toContain(`data-mentions="${id}"`);
@@ -3674,24 +3675,35 @@ describe("extension tabs", () => {
     const typing = await render("new");
     expect([...typing.querySelectorAll(".recipe-parsed li")].map((li) => li.textContent)).toEqual(["1 slice bread"]);
     expect(typing.querySelector(".ext-error")).toBeNull();
-    const groups = [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
-    expect(groups).toEqual([
+    // Up to ten ingredients are one list; more are grouped.
+    const groups = async () => [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
+    expect((await render(bread)).querySelectorAll(".recipe-ingredients li")).toHaveLength(8);
+    expect(await groups()).toEqual([]);
+    ingredients[5] += "\n1/2 cup raisins #baking\n1 tsp cinnamon #spice\n2 tbsp milk #dairy";
+    await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "save" }, `${bread}/edit`);
+    expect(await groups()).toEqual([
       "Produce: 3 ripe bananas, mashed",
-      "Dairy & eggs: ½ cup butter, softened; 2 eggs",
-      "Baking: 1 cup sugar; 2 cup flour; 1 tsp baking soda; ½ cup walnuts, chopped",
-      "Spices & herbs: ¼ tsp salt"
+      "Dairy & eggs: ½ cup butter, softened; 2 eggs; 2 tbsp milk",
+      "Baking: 1 cup sugar; 2 cup flour; 1 tsp baking soda; ½ cup walnuts, chopped; ½ cup raisins",
+      "Spices & herbs: ¼ tsp salt; 1 tsp cinnamon"
     ]);
 
-    const names = async () => [...(await render("")).querySelectorAll(".ext-rows strong")].map((s) => s.textContent);
-    // Under ten recipes the list has no search or filters, unless one is set.
-    const toolbar = async () => (await render("")).querySelector(".ext-toolbar");
-    expect(await toolbar()).toBeNull();
+    const names = async () => [...(await render("")).querySelectorAll(".ext-gallery strong")].map((s) => s.textContent);
+    // Under ten recipes the list has search alone, unless a menu is in use.
+    const controls = async () => [...(await render("")).querySelectorAll(".ext-toolbar :is(input, select)")].map((c) => c.getAttribute("aria-label"));
+    const everything = ["Search recipes", "Tag", "Time", "Sort by"];
+    expect(await controls()).toEqual(["Search recipes"]);
+    await act("list:recipes:search", { query: "nothing like it", op: "search" });
+    expect(await controls()).toEqual(["Search recipes"]);
+    const clears = [...(await render("")).querySelectorAll("button")].filter((b) => b.textContent === "Clear");
+    expect(clears.map((b) => [b.dataset.action, b.previousElementSibling?.textContent])).toEqual([["list:recipes:clear", "Nothing matches"]]);
+    await act("list:recipes:clear", {});
     await act("list:recipes:sort", { value: "name" });
+    expect(await controls()).toEqual(everything);
     expect(await names()).toEqual(["Banana bread", "Toast"]);
     await act("list:recipes:sort", { value: "quickest" });
     expect(await names()).toEqual(["Toast", "Banana bread"]);
     await act("list:recipes:filter-time", { value: "30" });
-    expect(await toolbar()).not.toBeNull();
     expect(await names()).toEqual(["Toast"]);
     await act("list:recipes:clear", {});
     expect(await names()).toEqual(["Toast", "Banana bread"]);
@@ -3702,8 +3714,10 @@ describe("extension tabs", () => {
     expect(await names()).toEqual(["Toast"]);
     expect((await render(toast)).querySelector("button.chip.tag[data-tag=breakfast]")).not.toBeNull();
     await act("list:recipes:clear", {});
+    await act("list:recipes:sort", { value: "recent" });
+    expect(await controls()).toEqual(["Search recipes"]);
     for (let i = 0; i < 8; i++) server.state.records.push({ id: `more${i}`, extension_id: "recipes", collection: "recipes", data: { name: `Recipe ${i}`, steps: [{ instruction: "Cook" }] }, tags: [] });
-    expect(await toolbar()).not.toBeNull();
+    expect(await controls()).toEqual(everything);
   });
 
   // The rule in docs/extensions/components.md: a view's create actions sit in

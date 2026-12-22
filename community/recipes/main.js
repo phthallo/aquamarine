@@ -13,23 +13,31 @@ aquamarine.ui.style(`
 .recipe-scaler span { margin: 0 4px; }
 .recipe-source { margin: 0 0 12px; font-size: var(--text-sm); color: var(--ink-3); }
 .recipe-photo { margin: 0 0 16px; }
-.recipe-photo img { width: 100%; max-height: 360px; object-fit: cover; }
+.recipe-photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); }
+:is([data-tile="compact"], [data-tile="medium"]) .recipe-photo img { aspect-ratio: 16 / 9; }
 .recipe-thumb { flex: none; width: 48px; height: 48px; overflow: hidden; border-radius: var(--radius); background: var(--surface-2); }
 .recipe-thumb img { width: 48px; height: 48px; object-fit: cover; border-radius: 0; }
 .recipe-body { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 32px; align-items: start; }
+.recipe-lead { align-self: stretch; }
 .recipe-ingredients { position: sticky; top: 16px; }
+.recipe-facts { display: inline-flex; flex-wrap: wrap; gap: 4px 20px; }
+.recipe-foot { margin-top: 24px; }
+.recipe-uses-line { margin: 2px 0 0 21px; }
+.recipe-use { display: inline-block; max-width: 100%; }
+[data-tile="compact"] .recipe-bar { column-gap: 8px; }
+[data-tile="compact"] .recipe-scaler { margin-left: -14px; gap: 0; }
+.recipe-photo:not(.recipe-lead *) { max-width: 420px; }
+[data-tile="compact"] .recipe-facts { flex-basis: 100%; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-body { grid-template-columns: 1fr; gap: 20px; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-ingredients { position: static; }
 .recipe-checks { margin: 0; }
-.recipe-step-text { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.recipe-step-text { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: baseline; align-content: center; cursor: pointer; }
 .recipe-step-text input { flex: none; margin: 0; translate: 0 2px; }
 .recipe-steps > li:has(.recipe-step-text :checked) { color: var(--ink-3); }
 .recipe-steps { padding-left: 22px; margin: 0; list-style: decimal; }
 .recipe-steps > li { margin-bottom: 16px; padding-left: 4px; }
 .recipe-steps > li::marker { color: var(--ink-3); font-variant-numeric: tabular-nums; font-weight: 600; }
 .recipe-step-text { margin: 0 0 6px; line-height: 1.5; }
-.recipe-steps .ext-chips { margin: 0 0 0 21px; }
-.recipe-steps .ext-chips > li { font-size: var(--text-xs); }
 .recipe-table-wrap { overflow-x: auto; margin-top: 12px; }
 .recipe-ingredients h3 { margin: 14px 0 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
 .recipe-ingredients h2 + h3 { margin-top: 0; }
@@ -47,8 +55,8 @@ aquamarine.ui.style(`
 .ext-row > .recipe-import-go { align-self: flex-end; }
 .recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .recipe-uses legend { float: left; margin-right: 4px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); }
-.recipe-use { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--ink); cursor: pointer; }
-.recipe-use input { margin: 0; }
+.recipe-uses .recipe-use { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--ink); cursor: pointer; }
+.recipe-uses input { margin: 0; }
 .recipe-table { border-collapse: separate; border-spacing: 2px; margin: -2px; font-size: var(--text-base); }
 .recipe-table td { padding: 6px 10px; border-radius: var(--radius-sm); vertical-align: middle; }
 .recipe-table .recipe-ingredient { background: var(--surface); min-width: 12em; }
@@ -210,7 +218,7 @@ function layout(steps) {
 }
 
 function stepText(step) {
-  return `${escape(step.instruction)}${step.minutes ? ` <span class="muted">${minutesText(step.minutes)}</span>` : ""}`;
+  return `${escape(step.instruction)}${step.minutes ? ` <span class="muted recipe-use">${minutesText(step.minutes)}</span>` : ""}`;
 }
 
 function tableView(recipe, scale) {
@@ -230,6 +238,9 @@ function tableView(recipe, scale) {
   return `<div class="recipe-table-wrap"><table class="recipe-table">${head}${body}</table></div>${legend}`;
 }
 
+// Up to this many ingredients read as one list; more are grouped by category.
+const MANY = 10;
+
 // Ticking an ingredient or step is only a mark while cooking: it lives in the
 // page and clears on the next redraw.
 function stepsView(recipe, scale) {
@@ -237,24 +248,27 @@ function stepsView(recipe, scale) {
   const all = steps.flatMap((s) => s.ingredients || []);
   const groups = CATEGORIES.map(([id, label]) => [id, label, all.filter((i) => categoryOf(i) === id)]).filter(([, , items]) => items.length);
   const list = all.length
-    ? `<section class="recipe-ingredients"><h2 class="ext-subhead">Ingredients</h2>${groups.map(([id, label, items]) =>
-        `<h3 class="${dot(id)}">${escape(label)}</h3><ul class="ext-checklist recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
+    ? `<section class="recipe-ingredients"><h2 class="ext-subhead">Ingredients</h2>${(all.length > MANY ? groups : [["", "", all]]).map(([id, label, items]) =>
+        `${label ? `<h3 class="${dot(id)}">${escape(label)}</h3>` : ""}<ul class="ext-checklist recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
     : "";
   const method = `<section class="recipe-method"><h2 class="ext-subhead">Method</h2><ol class="recipe-steps">${steps.map((step) => {
-    const ings = (step.ingredients || []).map((i) => `<li class="${dot(categoryOf(i))}">${ingredientText(i, scale)}</li>`).join("");
-    return `<li><label class="recipe-step-text"><input type="checkbox" aria-label="Done"><span>${stepText(step)}</span></label>${ings ? `<ul class="ext-chips">${ings}</ul>` : ""}</li>`;
+    // An ingredient's own note can have commas. The separator is inside the
+    // span, so no line can start with it.
+    const ings = (step.ingredients || []).map((i, n, { length }) => `<span class="recipe-use">${ingredientText(i, scale)}${n < length - 1 ? ";" : ""}</span>`).join(" ");
+    return `<li><label class="recipe-step-text"><input type="checkbox" aria-label="Done"><span>${stepText(step)}</span></label>${ings ? `<p class="recipe-uses-line muted">${ings}</p>` : ""}</li>`;
   }).join("")}</ol></section>`;
-  return `<div class="recipe-body">${list}${method}</div>`;
+  const photo = recipe.photo ? `<div class="recipe-photo">${aquamarine.ui.image(recipe.photo, { alt: recipe.name })}</div>` : "";
+  return list
+    ? `<div class="recipe-body"><div class="recipe-lead">${photo}${list}</div>${method}</div>`
+    : `${photo}${method}`;
 }
-
-// Search, filters and sort show from this many recipes, as on People.
-const SEARCH_FROM = 10;
 
 // Recipes with no times set are left out by a time limit and sort last by
 // time, since how long they take is unknown.
 const recipeList = aquamarine.ui.list({
   id: "recipes",
   placeholder: "Search recipes",
+  pageSize: 48,
   text: (r) => [r.data.name, r.data.description, ...(r.tags || []),
     ...(r.data.steps || []).flatMap((s) => [s.instruction, ...(s.ingredients || []).map((i) => i.food)])],
   sorts: [
@@ -280,30 +294,26 @@ const recipeList = aquamarine.ui.list({
   ]
 });
 
-function listPage(everyone, size) {
-  const compact = size === "compact";
-  const { items: shown, active: filtering, toolbar } = recipeList.apply(everyone);
+function listPage(everyone) {
+  const { items: shown, toolbar, more } = recipeList.apply(everyone);
   const items = shown.map((r) => {
     const d = r.data;
     const time = minutesText(totalMinutes(d));
-    const tags = compact ? [] : (r.tags || []).slice(0, 3);
-    const menu = aquamarine.ui.rowMenu([
+    const menu = aquamarine.ui.contextMenu([
       { label: "Edit", go: `${r.id}/edit` },
       { label: "Delete recipe", action: "delete", value: r.id, danger: true }
     ]);
-    return `<li data-record="${COLLECTION}/${escape(r.id)}"><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
-      (d.photo ? `<span class="recipe-thumb" aria-hidden="true">${aquamarine.ui.image(d.photo)}</span>` : "") +
-      `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description && !compact ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
-      `${tags.length ? `<span class="ext-tags">${tags.map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : ""}` +
-      `<span class="ext-aside">${escape(time)}</span></button>${menu}</li>`;
+    return `<li data-record="${COLLECTION}/${escape(r.id)}"><button type="button" data-go="${escape(r.id)}">` +
+      (d.photo ? aquamarine.ui.image(d.photo) : '<span class="ext-gallery-blank" data-icon="chef-hat"></span>') +
+      `<strong>${escape(d.name)}</strong><span class="muted">${escape(time)}</span></button>${menu}</li>`;
   }).join("");
   const empty = String(everyone.length
-    ? emptyState("Nothing matches these filters", { label: "Clear filters", action: recipeList.clearAction })
+    ? emptyState("Nothing matches", { label: "Clear", action: recipeList.clearAction })
     : emptyState("No recipes yet"));
   const actions = `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>`;
   return `<header><h1>Recipes</h1>${actions}</header>` +
-    (everyone.length >= SEARCH_FROM || filtering ? String(toolbar) : "") +
-    (items ? `<ul class="ext-rows">${items}</ul>` : empty);
+    toolbar +
+    (items ? `<ul class="ext-gallery ext-gallery-covers">${items}</ul>${more}` : empty);
 }
 
 function recipePage(record) {
@@ -331,7 +341,7 @@ function recipePage(record) {
     : "";
   const from = /^https?:\/\//.test(d.source_url || "") ? `From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button>` : "";
   const credit = (d.credits || []).length ? `by ${d.credits.map((r) => aquamarine.ui.recordLink(r)).join(", ")}` : "";
-  const origin = from || credit ? `<p class="recipe-source">${[from, credit].filter(Boolean).join(" · ")}</p>` : "";
+  const origin = from || credit ? `<p class="recipe-source">${[from, credit].filter(Boolean).join(", ")}</p>` : "";
   return aquamarine.ui.recordHeader({
       back: { label: "Recipes", go: "" },
       title: d.name,
@@ -341,18 +351,16 @@ function recipePage(record) {
         { label: "Delete recipe", action: "delete", danger: true }
       ]
     }) +
-    (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
     (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
-    ((record.tags || []).length ? `<p class="ext-tag-chips">${record.tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
-    origin +
-    `<div class="recipe-bar">${facts}${scaler}` +
+    `<div class="recipe-bar">${facts ? `<span class="recipe-facts">${facts}</span>` : ""}${scaler}` +
       `<div class="ext-toggle" role="group" aria-label="Layout">` +
         `<button data-action="view" data-value="steps" aria-pressed="${view === "steps"}">Steps</button>` +
         `<button data-action="view" data-value="table" aria-pressed="${view === "table"}">Table</button>` +
       `</div>` +
     `</div>` +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id)}</section>`;
+    ((record.tags || []).length || origin ? `<div class="recipe-foot">${origin}${(record.tags || []).length ? `<p class="ext-tag-chips">${record.tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : ""}</div>` : "") +
+    String(aquamarine.ui.section("Linked from", aquamarine.ui.mentions(record.id, { empty: "" })));
 }
 
 function hostname(url) {
@@ -412,12 +420,12 @@ function shortText(text, n = 40) {
 function stepFieldset(step, i, steps, inputs) {
   const earlier = steps.slice(0, i).map((s, j) =>
     `<label class="recipe-use"><input type="checkbox" name="step_uses_${i}[]" value="${j}"${inputs[i].includes(j) ? " checked" : ""}><span>${j + 1}. ${escape(shortText(s.instruction))}</span></label>`).join("");
-  const button = (op, glyph, aria) => `<button class="btn-quiet small ext-icon-btn" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}" title="${aria}">${glyph}</button>`;
+  const button = (op, sign, aria) => `<button class="btn-quiet small ext-icon-btn" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}" title="${aria}">${sign}</button>`;
   return `<li class="ext-card recipe-edit-step">` +
     `<div class="recipe-edit-head"><h3 class="ext-subhead">Step ${i + 1}</h3><span class="recipe-edit-tools">` +
       (i > 0 ? button("up", "↑", "Move up") : "") +
       (i < steps.length - 1 ? button("down", "↓", "Move down") : "") +
-      button("remove", `<span class="ext-icon" data-icon="x"></span>`, "Remove") +
+      button("remove", '<span class="ext-icon" data-icon="x"></span>', "Remove") +
     `</span></div>` +
     `<input type="hidden" name="step_index[]" value="${i}">` +
     `<div class="ext-row">` +
@@ -466,7 +474,7 @@ function editPage(record, draft) {
       `<label class="ext-field"><span>Description</span><textarea name="description" rows="2" maxlength="2000">${escape(d.description || "")}</textarea></label>` +
       `<div class="ext-row">` +
         field("servings", "Makes", d.servings, "number", " min=\"0\" step=\"any\"") +
-        field("servings_unit", "Of", d.servings_unit, "text", " placeholder=\"servings\" maxlength=\"40\"") +
+        field("servings_unit", "Unit", d.servings_unit, "text", " placeholder=\"servings\" maxlength=\"40\"") +
         field("prep_minutes", "Prep, minutes", d.prep_minutes, "number", " min=\"0\" step=\"1\"") +
         field("cook_minutes", "Cook, minutes", d.cook_minutes, "number", " min=\"0\" step=\"1\"") +
       `</div>` +
@@ -727,12 +735,12 @@ aquamarine.views.register({
   id: "recipes",
   name: "Recipes",
   icon: "chef-hat",
-  async render({ path, size }) {
+  async render({ path }) {
     const [id, sub] = path.split("/");
     if (!(id === "new" || sub === "edit")) drafts.clear();
     try {
       if (!id) {
-        return listPage(await aquamarine.records.list(COLLECTION), size);
+        return listPage(await aquamarine.records.list(COLLECTION));
       }
       if (id === "new") return editPage(null, drafts.get(path));
       const record = await aquamarine.records.get(COLLECTION, id).catch((e) => {
