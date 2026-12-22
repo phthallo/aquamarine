@@ -212,6 +212,27 @@ describe("workspace", () => {
     }
   });
 
+  it("draws the saved layout again after its panes were put in screen order", async () => {
+    // Drawn as main, tags, links, calendar; the calendar starts higher up than links.
+    const layout = (size) => ({ root: { type: "split", dir: "row", sizes: [size, 1 - size], children: [{ type: "main" },
+      { type: "split", dir: "row", sizes: [0.5, 0.5], children: [{ type: "split", dir: "col", sizes: [0.5, 0.5], children: [leaf({ kind: "tags" }), leaf({ kind: "links" })] }, leaf({ kind: "calendar" })] }] } });
+    HTMLElement.prototype.moveBefore = function (node, ref) { this.insertBefore(node, ref); };
+    try {
+      const { store, ws } = await setup(layout(0.3));
+      ws.update();
+      const panes = () => [...ws.el.querySelectorAll(".panes > .leaf")];
+      const order = () => panes().map((l) => l.dataset.kind ?? "main");
+      expect(order()).toEqual(["main", "tags", "calendar", "links"]);
+      const old = panes();
+      await store.updatePreferences({ layout: layout(0.4) });
+      ws.update();
+      expect(order()).toEqual(["main", "tags", "calendar", "links"]);
+      expect(panes().some((l) => old.includes(l))).toBe(false);
+    } finally {
+      delete HTMLElement.prototype.moveBefore;
+    }
+  });
+
   it("keeps the layout as a preference when a pane is closed", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
     expect(rect(ws.el.querySelector('[data-kind="tags"]'))[2]).toBe("30 -0.6");

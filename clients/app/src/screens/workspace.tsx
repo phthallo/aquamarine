@@ -743,6 +743,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   let drawn: (LeafNode | MainNode)[] = [];
   const drawOrder = () => {
     const live = panes();
+    // Solid adds new panes in front of the element after its last old one. In
+    // screen order that element can be a pane it has just removed.
+    if (drawn.some((n) => !live.includes(n))) arrangePanes(drawn);
     drawn = [...drawn.filter((n) => live.includes(n)), ...live.filter((n) => !drawn.includes(n))];
     return drawn;
   };
@@ -761,10 +764,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // `moveBefore` moves an element without taking it out of the document, so
   // it keeps its scroll position, focus and frames. Where it is missing the
   // drawing order stays, and the keys follow `visualOrder` instead.
-  function sortPanes(box: HTMLElement) {
+  let box!: HTMLDivElement;
+  const sortPanes = () => arrangePanes(visualOrder());
+  function arrangePanes(order: LayoutNode[]) {
     const move = (box as HTMLElement & { moveBefore?: (node: Node, ref: Node | null) => void }).moveBefore;
     if (!move) return;
-    const want = visualOrder().map((n) => paneEls.get(n)).filter((e): e is HTMLElement => !!e);
+    const want = order.map((n) => paneEls.get(n)).filter((e): e is HTMLElement => !!e);
     want.forEach((el, i) => { if (box.children[i] !== el) move.call(box, el, box.children[i] || null); });
   }
 
@@ -973,8 +978,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
     createEffect(() => el.classList.toggle("inside", inside()));
-    let box!: HTMLDivElement;
-    createEffect(() => { structure(); sortPanes(box); });
+    createEffect(() => { structure(); sortPanes(); });
     return (
       <div class="tiles">
         <div class="panes" ref={box}>
