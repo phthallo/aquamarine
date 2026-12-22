@@ -3,7 +3,7 @@
 //! Plain rules, no model, so it works with AI off: notes the item links or
 //! that link it, notes that share its people, notes of its project, then
 //! notes matching its title's words. Answers nothing unless the member
-//! added Resurfacing and its tier isn't Off.
+//! added Resurfacing and its workflow isn't Off.
 use std::collections::HashMap;
 
 use axum::extract::{Query, State};
@@ -90,22 +90,22 @@ async fn index(
     Ok(Json(json!({ "on": true, "notes": notes })))
 }
 
-/// Whether member `user` added Resurfacing and hasn't set it to Off.
+/// Whether member `user` added Resurfacing and its workflow isn't Off.
 pub(crate) async fn on(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query_scalar::<_, bool>(
-        "SELECT true FROM users WHERE is_agent AND account_id = $1 AND owner_id = $2 \
-         AND agent_slug = $3 AND COALESCE(agent_tier, 'auto') <> 'off' LIMIT 1",
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users u JOIN workflows w ON w.agent_id = u.id \
+         WHERE u.is_agent AND u.account_id = $1 AND u.owner_id = $2 AND u.agent_slug = $3 \
+         AND w.enabled)",
     )
     .bind(account)
     .bind(user)
     .bind(SLUG)
-    .fetch_optional(conn)
-    .await?
-    .is_some())
+    .fetch_one(conn)
+    .await
 }
 
 /// The notes in `aquamarine/note-<id>` refs.

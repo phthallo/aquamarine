@@ -4,19 +4,20 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { agentsScreen } from "../src/screens/agents";
 import { undoLast } from "../src/notify";
-import { setDateFormat } from "../src/format";
 import type { Nav } from "../src/screens/shell";
 import type { Agent } from "../src/agents";
 import index from "../../../community/agents/index.json";
 
 const week = { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 };
 const agent = (over: Partial<Agent>): Agent => ({
-  id: "g1", name: "Link gardener", model: "llama3", memory_page_id: "p1", tier: "auto", runs_on: ["server"],
-  workflows: [{ id: "w1", name: "Link notes", enabled: true }], week, ...over
+  id: "g1", name: "Link gardener", model: "llama3", memory_page_id: "p1", runs_on: ["server"],
+  workflows: [{ id: "w1", name: "Link notes", level: "auto" }], week, ...over
 });
+const asking = [{ id: "w2", name: "Distill notes", level: "ask" as const }];
 
 async function open(agents: Agent[], preferences: Record<string, unknown> = {}, othersAgents = 0) {
-  const server = fakeServer({ agents, preferences, othersAgents });
+  const workflows = agents.flatMap((a) => a.workflows.map((w) => ({ ...w, agent_id: a.id })));
+  const server = fakeServer({ agents, workflows, preferences, othersAgents });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav;
@@ -29,33 +30,20 @@ async function open(agents: Agent[], preferences: Record<string, unknown> = {}, 
 }
 
 describe("Agents", () => {
-  it("shows each agent's tier, week and tokens, with a cost once the member set prices", async () => {
+  it("shows each agent's level, week and tokens, with a cost once the member set prices", async () => {
     const { rows, pressed } = await open([
       agent({ week: { ...week, done: 41, undone: 1, kept: 98, input_tokens: 12000, output_tokens: 400 } }),
-      agent({ id: "g2", name: "Distiller", tier: "ask", runs_on: ["server", "device"], week: { ...week, waiting: 3 } })
+      agent({ id: "g2", name: "Distiller", workflows: asking, runs_on: ["server", "device"], week: { ...week, waiting: 3 } })
     ], { ai_price_input: "3", ai_price_output: "15" });
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
     expect(rows().map((r) => [pressed(r), r.querySelector(".agents-watch")!.textContent, r.querySelector(".agents-week")!.textContent, r.querySelector(".agents-cost")!.textContent])).toEqual([
       ["Auto", "Link notes · Server", "41 done", "12.4k tokens, about 0.04"],
-      ["Ask", "Link notes · Server and your devices", "3 waiting", "No tokens"]
+      ["Ask", "Distill notes · Server and your devices", "3 waiting", "No tokens"]
     ]);
   });
 
-  it("says since when an agent on Auto has been on it, in the workspace's date format", async () => {
-    onTestFinished(() => setDateFormat("day_month"));
-    const { rows } = await open([
-      agent({ auto_since: "2026-12-21T01:00:00Z" }),
-      agent({ id: "g2", name: "Distiller", tier: "ask", auto_since: null })
-    ], { date_format: "month_day" });
-    await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows().map((r) => [...r.querySelectorAll(".agents-watch")].map((w) => w.textContent))).toEqual([
-      ["Link notes · Server", "Auto since Dec 21"],
-      ["Link notes · Server"]
-    ]);
-  });
-
-  it("offers Suggest for an agent that kept under half, and Undo puts the tier back", async () => {
-    const { rows, pressed, server } = await open([agent({ name: "Distiller", tier: "ask", week: { ...week, done: 4, undone: 2, dismissed: 2, kept: 33 } })]);
+  it("offers Suggest for an agent that kept under half, and Undo puts the level back", async () => {
+    const { rows, pressed, server } = await open([agent({ name: "Distiller", workflows: asking, week: { ...week, done: 4, undone: 2, dismissed: 2, kept: 33 } })]);
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     const lower = [...rows()[0].querySelectorAll("button")].find((b) => b.textContent === "Lower to Suggest")!;
     expect(rows()[0].querySelector(".agents-warn")!.textContent).toBe("33% kept");
@@ -64,7 +52,7 @@ describe("Agents", () => {
     expect(rows()[0].textContent).not.toContain("Lower to Suggest");
     await undoLast();
     await vi.waitFor(() => expect(pressed(rows()[0])).toBe("Ask"));
-    expect(server.state.requests.filter((r: { path: string }) => r.path === "/agents/g1/tiers")).toHaveLength(2);
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/workflows/w2").map((r: { body?: unknown }) => r.body)).toEqual([{ level: "suggest" }, { level: "ask" }]);
   });
 
   it("adds a standing agent with its workflows, at Ask, and stops offering it", async () => {
@@ -78,8 +66,7 @@ describe("Agents", () => {
     expect(pressed(added)).toBe("Ask");
     expect(offered()).not.toContain("Meeting prep");
     const made = server.state.workflows.filter((w: { agent_id?: string }) => w.agent_id === "agent-2");
-    expect(made.map((w: { name: string; saves: boolean }) => [w.name, w.saves])).toEqual([["Prep before meetings", false], ["Recap after meetings", false]]);
-    expect(server.state.requests.filter((r: { path: string; body?: { tier?: string } }) => r.path === "/agents/agent-2/tiers").map((r: { body?: { tier?: string } }) => r.body?.tier)).toEqual(["ask"]);
+    expect(made.map((w: { name: string; level: string }) => [w.name, w.level])).toEqual([["Prep before meetings", "ask"], ["Recap after meetings", "ask"]]);
   });
 
   it("at the workspace's agent limit, counting other members' agents, keeps the packs listed but disables Add and says why", async () => {
@@ -108,7 +95,7 @@ describe("Agents", () => {
   });
 
   it("opens an agent in a sheet that stays open while the budget changes", async () => {
-    const { rows, el, server } = await open([agent({ name: "Distiller", tier: "ask", week: { ...week, done: 5, undone: 1, dismissed: 3, kept: 50, waiting: 2 } })]);
+    const { rows, el, server } = await open([agent({ name: "Distiller", workflows: asking, week: { ...week, done: 5, undone: 1, dismissed: 3, kept: 50, waiting: 2 } })]);
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     rows()[0].querySelector<HTMLElement>(".agents-name")!.click();
     const sheet = () => document.querySelector(".agents-sheet");
@@ -122,7 +109,7 @@ describe("Agents", () => {
   });
 
   it("leaves a quiet week alone: too few decided changes say nothing about how many were kept", async () => {
-    const { rows } = await open([agent({ tier: "ask", week: { ...week, done: 1, undone: 1, kept: 0 } })]);
+    const { rows } = await open([agent({ workflows: asking, week: { ...week, done: 1, undone: 1, kept: 0 } })]);
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     expect(rows()[0].querySelector(".agents-low")).toBeNull();
   });

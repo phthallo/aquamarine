@@ -12,7 +12,7 @@ import { kindSummary, summaryText } from "./ai_session";
 import { fmtDate, fmtFullDate, noteTitle } from "./format";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
-// A Suggest agent's show only where they apply, as change marks. Sets the
+// A Suggest workflow's show only where they apply, as change marks. Sets the
 // Reviewer held back are left out (`heldSets`), except a merged one, which
 // joins the set it was merged into.
 export function proposalSets(store: Store): AiAction[][] {
@@ -21,7 +21,7 @@ export function proposalSets(store: Store): AiAction[][] {
   for (const action of store.ai.proposals) {
     if (hidden.has(action.id)) continue;
     // A tuning proposal has no note to show in, so it always asks.
-    if (action.agent?.tier === "suggest" && action.tool !== "workflows_tune") continue;
+    if (action.suggest_only && action.tool !== "workflows_tune") continue;
     const into = mergedInto(action);
     if (action.review?.held && !into) continue;
     const key = into ?? action.run_id ?? action.id;
@@ -39,7 +39,7 @@ function mergedInto(action: AiAction): string | null {
 export function heldSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
   for (const action of store.ai.proposals) {
-    if (!action.review?.held || mergedInto(action) || action.agent?.tier === "suggest") continue;
+    if (!action.review?.held || mergedInto(action) || action.suggest_only) continue;
     const key = action.run_id ?? action.id;
     sets.set(key, [...(sets.get(key) ?? []), action]);
   }

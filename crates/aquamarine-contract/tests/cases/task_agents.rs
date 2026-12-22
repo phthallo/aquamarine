@@ -108,7 +108,7 @@ fn stuck(env: &Env) -> Outcome {
         .ok()?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Stuck", "instructions": null, "saves": false, "tool": "tasks_find_stuck",
+        json!({ "name": "Stuck", "instructions": null, "level": "ask", "tool": "tasks_find_stuck",
             "tool_arguments": {} }),
     )?;
     let ran = run(&ws, &workflow)?;
@@ -198,7 +198,7 @@ fn close_out(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Close-out", "instructions": null, "saves": false, "tool": "tasks_close_out",
+        json!({ "name": "Close-out", "instructions": null, "level": "ask", "tool": "tasks_close_out",
             "tool_arguments": {} }),
     )?;
     let task = |task: &str| -> Result<Value, String> {
@@ -304,7 +304,7 @@ fn commitments(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Commitment catcher", "instructions": null, "saves": false,
+        json!({ "name": "Commitment catcher", "instructions": null, "level": "ask",
             "tool": "tasks_find_commitments", "tool_arguments": {} }),
     )?;
     run(&ws, &workflow)?;
@@ -412,7 +412,7 @@ fn follow_ups(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Waiting-on", "instructions": null, "saves": false,
+        json!({ "name": "Waiting-on", "instructions": null, "level": "ask",
             "tool": "tasks_draft_follow_ups", "tool_arguments": {} }),
     )?;
     run(&ws, &workflow)?;
@@ -461,7 +461,7 @@ fn best_hours(env: &Env) -> Outcome {
     .ok()?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Best hours", "instructions": null, "saves": false,
+        json!({ "name": "Best hours", "instructions": null, "level": "ask",
             "tool": "tasks_best_hours", "tool_arguments": {} }),
     )?;
     ws.get("/best_hours")?.same("/best_hours", Value::Null)?;
@@ -539,7 +539,7 @@ fn week_defender(env: &Env) -> Outcome {
     }));
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Week defender", "instructions": null, "saves": false,
+        json!({ "name": "Week defender", "instructions": null, "level": "ask",
             "tool": "events_defend_focus", "tool_arguments": {},
             "starts": [
                 { "kind": "change", "on_record": "CalendarEvent", "on_action": "created" },

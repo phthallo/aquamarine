@@ -63,8 +63,8 @@ function newCopy(store: Store, w: Workflow, holder: WorkflowKeyHolder, shared: b
     workflow: w,
     ask: {
       workflow_id: w.id, workflow_name: w.name, collections, days: FALLBACK_DAYS, provider_host: holder.provider_host ?? "",
-      holder_public_key: holder.public_key, web_search: false, search_host: holder.search_host, saves: w.saves, shared,
-      search_after_read: false, save_after_read: !!w.save_after_read && w.saves
+      holder_public_key: holder.public_key, web_search: false, search_host: holder.search_host, saves: w.level === "auto", shared,
+      search_after_read: false, save_after_read: !!w.save_after_read && w.level === "auto"
     }
   };
 }
@@ -85,8 +85,8 @@ function renewal(store: Store, w: Workflow, holder: WorkflowKeyHolder, shared: b
     workflow: w,
     ask: {
       workflow_id: w.id, workflow_name: w.name, collections, days: FALLBACK_DAYS, provider_host: holder.provider_host ?? "",
-      holder_public_key: holder.public_key, web_search: key.web_search, search_host: holder.search_host, saves: w.saves, shared,
-      search_after_read: key.search_after_read && key.web_search, save_after_read: key.save_after_read && w.saves
+      holder_public_key: holder.public_key, web_search: key.web_search, search_host: holder.search_host, saves: w.level === "auto", shared,
+      search_after_read: key.search_after_read && key.web_search, save_after_read: key.save_after_read && w.level === "auto"
     }
   };
 }

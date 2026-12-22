@@ -11,7 +11,7 @@ pub const CASES: &[Case] = &[
     case("agents/managed-by-their-owner", managed),
     case("agents/workspace-count", workspace_count),
     case("agents/assignment-starts-their-workflow", assignment_starts),
-    case("agents/tiers", tiers),
+    case("agents/workflow-levels", workflow_levels),
     case("agents/handoffs", handoffs),
     case("agents/ask-in-place", ask_in_place),
     case("agents/asked-from-outside", asked_from_outside),
@@ -29,6 +29,17 @@ fn agent_workflow(ws: &Workspace, agent: &str) -> Result<Uuid, String> {
         .and_then(|w| w["id"].as_str())
         .ok_or_else(|| format!("no workflow acts for {agent}: {}", listed.body))?;
     uuid(id)
+}
+
+/// The workflow as the member's list answers it.
+fn listed_workflow(ws: &Workspace, id: Uuid) -> Result<Value, String> {
+    let listed = ws.get("/workflows")?;
+    listed
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|w| w["id"] == json!(id.to_string())))
+        .cloned()
+        .ok_or_else(|| format!("no workflow {id}: {}", listed.body))
 }
 
 /// A finished run of `workflow` with `context`, and a waiting change of it
@@ -77,11 +88,9 @@ fn self_tuning(env: &Env) -> Outcome {
     // As the agents gallery installs the pack: the agent, then its workflow.
     ws.create(
         "/workflows",
-        json!({ "name": "Tune dismissed workflows", "instructions": "Tune.", "saves": false,
+        json!({ "name": "Tune dismissed workflows", "instructions": "Tune.", "level": "auto",
                 "agent_id": tuner }),
     )?;
-    ws.put(&format!("/agents/{tuner}/tiers"), json!({ "tier": "auto" }))?
-        .same("/tier", json!("auto"))?;
     let sorter = add_agent(&ws, json!({ "name": "Sorter", "instructions": "Sort." }))?;
     let workflow = agent_workflow(&ws, &sorter)?;
     let before: String = env.scalar(
@@ -185,25 +194,22 @@ fn self_tuning(env: &Env) -> Outcome {
     instructions("undone", &before)
 }
 
-/// The member accepts every change of an agent on Ask: once 5 sets are a
-/// day past their Undo, the agent is offered Auto, in Needs you, once.
-/// Dismissed, it isn't offered again for 60 days; accepted, the agent is
-/// on Auto since today, and Undo puts it back on Ask. An undone change
-/// stops the offer and takes a waiting one away. An agent that publishes,
-/// or whose changes went to another service, is never offered Auto.
+/// The member accepts every change of a workflow on Ask: once 5 sets are a
+/// day past their Undo, the workflow is offered Auto, in Needs you, once.
+/// Dismissed, it isn't offered again for 60 days; accepted, that workflow
+/// alone is on Auto since today, and Undo puts it back on Ask. An undone
+/// change stops the offer and takes a waiting one away. A workflow that
+/// publishes, fetches web pages, or whose changes went to another service,
+/// is never offered Auto.
 fn auto_offer(env: &Env) -> Outcome {
     let (ws, _) = with_model(env)?;
-    // An agent of one tool step on Ask, as the gallery installs a pack.
-    let agent_of = |name: &str, tool: &str, arguments: Value| -> Result<(String, Uuid), String> {
-        let agent = add_agent(&ws, json!({ "name": name }))?;
-        let workflow = ws.create(
+    // A workflow of one tool step on Ask.
+    let workflow_of = |name: &str, tool: &str, arguments: Value| -> Result<Uuid, String> {
+        uuid(&ws.create(
             "/workflows",
-            json!({ "name": name, "instructions": null, "saves": false, "tool": tool,
-                    "tool_arguments": arguments, "agent_id": agent }),
-        )?;
-        ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": "ask" }))?
-            .same("/tier", json!("ask"))?;
-        Ok((agent, uuid(&workflow)?))
+            json!({ "name": name, "instructions": null, "level": "ask", "tool": tool,
+                    "tool_arguments": arguments }),
+        )?)
     };
     // A set of one change the member accepts; `old` puts it past its Undo.
     let accept = |workflow: Uuid, title: &str, old: bool| -> Result<Uuid, String> {
@@ -228,44 +234,60 @@ fn auto_offer(env: &Env) -> Outcome {
         }
         Ok(change)
     };
-    let offers = |agent: &str| -> Result<Vec<Value>, String> {
+    let offers = |workflow: Uuid| -> Result<Vec<Value>, String> {
         env.scalar(
             sqlx::query_scalar(
                 "SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'status', status, \
                  'summary', summary, 'arguments', arguments) ORDER BY created_at), '[]'::jsonb) \
-                 FROM ai_actions WHERE tool = 'agents_set_tier' AND arguments->>'agent' = $1",
+                 FROM ai_actions WHERE tool = 'workflows_set_level' \
+                 AND arguments->>'workflow' = $1",
             )
-            .bind(agent),
+            .bind(workflow.to_string()),
         )
         .map(|all: Value| all.as_array().cloned().unwrap_or_default())
     };
-    let offer = |agent: &str| run_job(env, "AutoOfferJob", json!({ "agent": agent }));
-    let waiting = |agent: &str| -> Result<Option<Uuid>, String> {
-        Ok(offers(agent)?
+    let offer = |workflow: Uuid| {
+        run_job(
+            env,
+            "AutoOfferJob",
+            json!({ "workflow": workflow.to_string() }),
+        )
+    };
+    let waiting = |workflow: Uuid| -> Result<Option<Uuid>, String> {
+        Ok(offers(workflow)?
             .iter()
             .find(|o| o["status"] == "proposed")
             .and_then(|o| o["id"].as_str())
             .and_then(|id| Uuid::parse_str(id).ok()))
     };
 
-    let (closer, workflow) = agent_of("Closer", "tasks_close_out", json!({}))?;
+    // Closer's agent has a second workflow, on assigned tasks, that stays
+    // on Ask throughout.
+    let agent = add_agent(&ws, json!({ "name": "Closing" }))?;
+    let assigned = agent_workflow(&ws, &agent)?;
+    let closer = workflow_of("Closer", "tasks_close_out", json!({}))?;
+    ws.patch(
+        &format!("/workflows/{closer}"),
+        json!({ "agent_id": agent }),
+    )?
+    .ok()?;
     for n in 0..4 {
-        accept(workflow, &format!("Close {n}"), true)?;
+        accept(closer, &format!("Close {n}"), true)?;
     }
-    offer(&closer)?;
-    if !offers(&closer)?.is_empty() {
+    offer(closer)?;
+    if !offers(closer)?.is_empty() {
         return Err("offered Auto after 4 sets".into());
     }
     // The fifth can still be undone for a day, so the offer waits for it.
-    accept(workflow, "Close 4", false)?;
+    accept(closer, "Close 4", false)?;
     let later: bool = env.scalar(
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = 'AutoOfferJob' \
-             AND args->>'agent' = $1 AND run_at > (now() AT TIME ZONE 'UTC') + interval '23 hours')",
+             AND args->>'workflow' = $1 AND run_at > (now() AT TIME ZONE 'UTC') + interval '23 hours')",
         )
-        .bind(&closer),
+        .bind(closer.to_string()),
     )?;
-    if !later || !offers(&closer)?.is_empty() {
+    if !later || !offers(closer)?.is_empty() {
         return Err(format!("the fifth set's offer: queued for later {later}"));
     }
     env.exec(
@@ -275,12 +297,12 @@ fn auto_offer(env: &Env) -> Outcome {
         )
         .bind(ws.account_id),
     )?;
-    offer(&closer)?;
-    let found = offers(&closer)?;
+    offer(closer)?;
+    let found = offers(closer)?;
     let expected = json!([{
         "status": "proposed",
         "summary": "You accepted all of Closer's changes 5 times in 2 weeks. Let it save without asking?",
-        "arguments": { "agent": closer, "tier": "auto", "before": "ask" },
+        "arguments": { "workflow": closer.to_string(), "level": "auto", "before": "ask" },
     }]);
     let shown: Vec<Value> = found
         .iter()
@@ -289,26 +311,26 @@ fn auto_offer(env: &Env) -> Outcome {
     if json!(shown) != expected {
         return Err(format!("the offers are {shown:?}, not {expected}"));
     }
-    // It waits in Needs you, under the agent.
+    // It waits in Needs you, under the workflow and its agent.
     let needs = ws.get("/needs")?;
     let listed = needs.body.to_string();
-    if !listed.contains("agents_set_tier") || !listed.contains(&closer) {
+    if !listed.contains("workflows_set_level") || !listed.contains(&agent) {
         return Err(format!(
             "Needs you doesn't list the offer under Closer: {listed}"
         ));
     }
     // One at a time.
-    offer(&closer)?;
-    if offers(&closer)?.len() != 1 {
-        return Err(format!("offers: {:?}", offers(&closer)?));
+    offer(closer)?;
+    if offers(closer)?.len() != 1 {
+        return Err(format!("offers: {:?}", offers(closer)?));
     }
 
     // Dismissed, it stays away for 60 days.
-    let first = waiting(&closer)?.ok_or("no offer waits")?;
+    let first = waiting(closer)?.ok_or("no offer waits")?;
     ws.post(&format!("/ai/actions/{first}/reject"), json!({}))?
         .ok()?;
-    offer(&closer)?;
-    if waiting(&closer)?.is_some() {
+    offer(closer)?;
+    if waiting(closer)?.is_some() {
         return Err("offered again right after a dismiss".into());
     }
     env.exec(
@@ -318,23 +340,20 @@ fn auto_offer(env: &Env) -> Outcome {
         )
         .bind(first),
     )?;
-    offer(&closer)?;
-    let second = waiting(&closer)?.ok_or("no offer 60 days after the dismiss")?;
+    offer(closer)?;
+    let second = waiting(closer)?.ok_or("no offer 60 days after the dismiss")?;
 
-    // Accepted: Auto since today, as Settings, Agents sets it; Undo puts Ask back.
+    // Accepted: Auto since today, for this workflow only; Undo puts Ask back.
     let (status, error) = applied(&ws, second)?;
     if status != "applied" {
         return Err(format!("accepting the offer: {status} {error:?}"));
     }
-    let on = ws.get(&format!("/agents/{closer}"))?;
-    on.same("/tier", json!("auto"))?;
-    if !on.at("/auto_since").is_string() {
-        return Err(format!("no auto_since: {}", on.body));
+    let on = listed_workflow(&ws, closer)?;
+    if on["level"] != json!("auto") || !on["auto_since"].is_string() {
+        return Err(format!("after the offer was accepted: {on}"));
     }
-    let saves: bool =
-        env.scalar(sqlx::query_scalar("SELECT saves FROM workflows WHERE id = $1").bind(workflow))?;
-    if !saves {
-        return Err("on Auto, the workflow doesn't save".into());
+    if listed_workflow(&ws, assigned)?["level"] != json!("ask") {
+        return Err("accepting Closer's offer changed the agent's other workflow".into());
     }
     // Its first run on Auto that saves tells the member, once.
     ws.patch(
@@ -366,17 +385,16 @@ fn auto_offer(env: &Env) -> Outcome {
         env.scalar(
             sqlx::query_scalar(
                 "SELECT COALESCE(jsonb_agg(jsonb_build_object('title', title, 'data', data)), '[]') \
-                 FROM notifications WHERE account_id = $1 AND kind = 'agent_auto'",
+                 FROM notifications WHERE account_id = $1 AND kind = 'workflow_auto'",
             )
             .bind(ws.account_id),
         )
     };
     for _ in 0..2 {
         let before: i64 = env.scalar(
-            sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE workflow_id = $1")
-                .bind(workflow),
+            sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE workflow_id = $1").bind(closer),
         )?;
-        ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+        ws.post(&format!("/workflows/{closer}/run"), json!({}))?
             .status(201)?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
@@ -384,7 +402,7 @@ fn auto_offer(env: &Env) -> Outcome {
                 sqlx::query_scalar(
                     "SELECT count(*) FROM ai_runs WHERE workflow_id = $1 AND status <> 'running'",
                 )
-                .bind(workflow),
+                .bind(closer),
             )?;
             if ended > before {
                 break;
@@ -396,45 +414,44 @@ fn auto_offer(env: &Env) -> Outcome {
         }
         let told = notices()?;
         let told = told.as_array().cloned().unwrap_or_default();
-        if told.len() != 1 || told[0]["data"]["agent_id"] != json!(closer) {
+        if told.len() != 1 || told[0]["data"]["workflow_id"] != json!(closer.to_string()) {
             return Err(format!("the first run on Auto told: {told:?}"));
         }
     }
     ws.post(&format!("/ai/actions/{second}/undo"), json!({}))?
         .ok()?;
-    let off = ws.get(&format!("/agents/{closer}"))?;
-    off.same("/tier", json!("ask"))?;
-    off.same("/auto_since", Value::Null)?;
-
-    // An undone change takes the waiting offer away and stops another.
-    let (keeper, kept) = agent_of("Keeper", "tasks_find_stuck", json!({}))?;
-    for n in 0..5 {
-        accept(kept, &format!("Keep {n}"), true)?;
+    let off = listed_workflow(&ws, closer)?;
+    if off["level"] != json!("ask") || !off["auto_since"].is_null() {
+        return Err(format!("after the offer was undone: {off}"));
     }
-    offer(&keeper)?;
-    waiting(&keeper)?.ok_or("Keeper wasn't offered Auto")?;
-    let undone = accept(kept, "Keep 5", false)?;
+
+    // An undone change takes the waiting offer away and stops another. This
+    // workflow has no agent.
+    let keeper = workflow_of("Keeper", "tasks_find_stuck", json!({}))?;
+    for n in 0..5 {
+        accept(keeper, &format!("Keep {n}"), true)?;
+    }
+    offer(keeper)?;
+    waiting(keeper)?.ok_or("Keeper wasn't offered Auto")?;
+    let undone = accept(keeper, "Keep 5", false)?;
     ws.post(&format!("/ai/actions/{undone}/undo"), json!({}))?
         .ok()?;
-    offer(&keeper)?;
-    if waiting(&keeper)?.is_some() {
+    offer(keeper)?;
+    if waiting(keeper)?.is_some() {
         return Err("an offer waits after a change was undone".into());
     }
 
-    // Publishing, or a change sent to another service, keeps an agent on Ask.
+    // Publishing, fetching, or a change sent to another service, keeps a
+    // workflow on Ask.
     let post = ws.create("/pages", json!({ "title": "Launch post" }))?;
-    let (publisher, publishes) = agent_of("Publisher", "notes_publish", json!({ "id": post }))?;
-    let (mailer, mails) = agent_of("Mailer", "tasks_draft_follow_ups", json!({}))?;
-    // Its assigned-tasks workflow may fetch web pages.
-    let (fetcher, fetches) = agent_of("Fetcher", "tasks_find_stuck", json!({}))?;
-    env.exec(
-        sqlx::query("UPDATE workflows SET fetches = true WHERE agent_id = $1 AND tool IS NULL")
-            .bind(uuid(&fetcher)?),
-    )?;
+    let publisher = workflow_of("Publisher", "notes_publish", json!({ "id": post }))?;
+    let mailer = workflow_of("Mailer", "tasks_draft_follow_ups", json!({}))?;
+    let fetcher = workflow_of("Fetcher", "tasks_find_stuck", json!({}))?;
+    env.exec(sqlx::query("UPDATE workflows SET fetches = true WHERE id = $1").bind(fetcher))?;
     for n in 0..5 {
-        accept(publishes, &format!("Publish {n}"), true)?;
-        accept(mails, &format!("Mail {n}"), true)?;
-        accept(fetches, &format!("Fetch {n}"), true)?;
+        accept(publisher, &format!("Publish {n}"), true)?;
+        accept(mailer, &format!("Mail {n}"), true)?;
+        accept(fetcher, &format!("Fetch {n}"), true)?;
     }
     env.exec(
         sqlx::query(
@@ -443,12 +460,14 @@ fn auto_offer(env: &Env) -> Outcome {
         )
         .bind(ws.account_id),
     )?;
-    for agent in [&publisher, &mailer, &fetcher] {
-        offer(agent)?;
-        if !offers(agent)?.is_empty() {
-            return Err(format!(
-                "offered Auto to an agent that reaches others: {agent}"
-            ));
+    for (name, workflow) in [
+        ("Publisher", publisher),
+        ("Mailer", mailer),
+        ("Fetcher", fetcher),
+    ] {
+        offer(workflow)?;
+        if !offers(workflow)?.is_empty() {
+            return Err(format!("{name} reaches others and was offered Auto"));
         }
     }
     Ok(())
@@ -674,11 +693,9 @@ fn ask_in_place(env: &Env) -> Outcome {
             json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
         )?;
         let writer = add_agent(&ws, json!({ "name": "Writer", "instructions": "Write." }))?;
-        ws.put(
-            &format!("/agents/{writer}/tiers"),
-            json!({ "tier": "auto" }),
-        )?
-        .ok()?;
+        let writing = agent_workflow(&ws, &writer)?;
+        ws.patch(&format!("/workflows/{writing}"), json!({ "level": "auto" }))?
+            .ok()?;
         let listed = ws.get(&format!("/agents/{writer}"))?;
         listed.same("/askable", json!(true))?;
         // The Reviewer and Self-tuning have instructions workflows, as their
@@ -687,7 +704,7 @@ fn ask_in_place(env: &Env) -> Outcome {
             let agent = add_agent(&ws, json!({ "name": name, "slug": slug }))?;
             ws.create(
                 "/workflows",
-                json!({ "name": name, "instructions": "Look.", "saves": false, "agent_id": agent }),
+                json!({ "name": name, "instructions": "Look.", "agent_id": agent }),
             )?;
             ws.get(&format!("/agents/{agent}"))?
                 .same("/askable", json!(false))?;
@@ -826,78 +843,88 @@ fn agent_change(ws: &Workspace, workflow: Uuid, saves: bool, title: &str) -> Res
     )
 }
 
-/// The Agents screen's list: an agent's tier comes from its workflows
-/// until the member sets one. Suggest keeps its proposals out of Needs
-/// you, an answer's `before` puts back what was there, and undoing a
-/// change an Auto agent saved moves it back to Ask; nothing moves it up.
-fn tiers(env: &Env) -> Outcome {
-    let (ws, provider) = with_model(env)?;
-    let agent = add_agent(
+/// Each workflow has its own level. One on Suggest, with no agent, keeps
+/// its changes out of Needs you and sends no notification, and still marks
+/// the note it would edit. An agent's workflow on Ask waits there beside
+/// the same agent's one on Suggest. Undoing a change saved on Auto moves
+/// only the workflow that made it to Ask. Off keeps the level to resume.
+fn workflow_levels(env: &Env) -> Outcome {
+    use super::reviewer::{reviews, run};
+
+    let (ws, _) = with_model(env)?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Trip", "body": "# Venue\n\nWe need a hall." }),
+    )?;
+    let set = |workflow: &str, level: &str| {
+        ws.patch(&format!("/workflows/{workflow}"), json!({ "level": level }))?
+            .same("/level", json!(level))
+    };
+    let task = |title: &str| json!([{ "id": "a", "name": "tasks_create", "arguments": { "title": title } }]);
+
+    let plain = ws.create(
+        "/workflows",
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "level": "suggest" }),
+    )?;
+    run(
         &ws,
-        json!({ "name": "Scout", "instructions": "Sort mail.", "provider_id": provider }),
+        &plain,
+        json!([
+            { "id": "a", "name": "tasks_create", "arguments": { "title": "Call Ana" } },
+            { "id": "b", "name": "notes_replace_line", "arguments":
+                { "id": note, "line": "We need a hall.", "text": "We need a hall for 60." } },
+        ]),
+        || Ok(()),
     )?;
-    let listed = ws.get("/agents")?;
-    listed.same("/agents/0/id", json!(agent))?;
-    listed.same("/agents/0/tier", json!("ask"))?;
-    listed.same("/agents/0/runs_on", json!(["server"]))?;
-    listed.same("/agents/0/week/done", json!(0))?;
-    listed.same("/next", Value::Null)?;
-    let workflow = uuid(
-        listed
-            .at("/agents/0/workflows/0/id")
-            .as_str()
-            .ok_or_else(|| format!("the agent lists no workflow: {}", listed.body))?,
-    )?;
-
-    agent_change(&ws, workflow, false, "Reply to Ana")?;
-    ws.get("/needs")?.same("/count", json!(1))?;
-    let suggest = ws.put(
-        &format!("/agents/{agent}/tiers"),
-        json!({ "tier": "suggest" }),
-    )?;
-    suggest.same("/tier", json!("suggest"))?;
-    suggest.same("/week/waiting", json!(1))?;
-    suggest.same("/before/tier", Value::Null)?;
     ws.get("/needs")?.same("/count", json!(0))?;
-    let before = suggest.at("/before").clone();
-    ws.put(
-        &format!("/agents/{agent}/tiers"),
-        json!({ "restore": before }),
-    )?
-    .same("/tier", json!("ask"))?;
+    if reviews(env, &ws)? != 0 {
+        return Err("a workflow on Suggest notified the member".into());
+    }
+    let marks = ws.get(&format!("/records/page/{note}/marks"))?;
+    marks.same("/marks/0/tool", json!("notes_replace_line"))?;
+    let actions = ws.get("/ai/actions?status=proposed")?;
+    actions.same("/0/suggest_only", json!(true))?;
+
+    let scout = add_agent(&ws, json!({ "name": "Scout" }))?;
+    let suggests = agent_workflow(&ws, &scout)?.to_string();
+    let asks = ws.create(
+        "/workflows",
+        json!({ "name": "Scout tonight", "instructions": "Propose today's changes.",
+                "runs_on": "device", "agent_id": scout }),
+    )?;
+    set(&suggests, "suggest")?;
+    agent_change(&ws, uuid(&suggests)?, false, "Reply to Ana")?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    run(&ws, &asks, task("Call Maya"), || Ok(()))?;
     ws.get("/needs")?.same("/count", json!(1))?;
+    if reviews(env, &ws)? != 1 {
+        return Err("a workflow on Ask didn't notify the member".into());
+    }
 
-    let off = ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": "off" }))?;
-    off.same("/tier", json!("off"))?;
-    off.same("/runs_on", json!([]))?;
-    off.same("/workflows/0/enabled", json!(false))?;
-
-    ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": "auto" }))?
-        .same("/workflows/0/enabled", json!(true))?;
-    let saved = agent_change(&ws, workflow, true, "File receipt")?;
+    set(&suggests, "auto")?;
+    set(&asks, "auto")?;
+    let saved = agent_change(&ws, uuid(&suggests)?, true, "File receipt")?;
     ws.post(&format!("/ai/actions/{saved}/apply"), json!({}))?
         .ok()?;
     ws.post(&format!("/ai/actions/{saved}/undo"), json!({}))?
         .ok()?;
-    let after = ws.get(&format!("/agents/{agent}"))?;
-    after.same("/tier", json!("ask"))?;
-    after.same("/week/undone", json!(1))?;
-    let saves: bool =
-        env.scalar(sqlx::query_scalar("SELECT saves FROM workflows WHERE id = $1").bind(workflow))?;
-    if saves {
-        return Err("the workflow still saves after the agent moved to Ask".into());
+    let lowered = listed_workflow(&ws, uuid(&suggests)?)?;
+    if lowered["level"] != json!("ask") || !lowered["auto_since"].is_null() {
+        return Err(format!("the undone change's workflow: {lowered}"));
     }
+    if listed_workflow(&ws, uuid(&asks)?)?["level"] != json!("auto") {
+        return Err("the Undo lowered the agent's other workflow".into());
+    }
+    let after = ws.get(&format!("/agents/{scout}"))?;
+    after.same("/week/undone", json!(1))?;
+    after.same("/week/waiting", json!(2))?;
 
-    ws.put(
-        &format!("/agents/{agent}/tiers"),
-        json!({ "tier": "always" }),
-    )?
-    .refused(422, "tier must be off, suggest, ask or auto")?;
-    ws.put(
-        &format!("/agents/{}/tiers", Uuid::new_v4()),
-        json!({ "tier": "ask" }),
-    )?
-    .refused(404, "not found")
+    let path = format!("/workflows/{plain}");
+    set(&plain, "off")?;
+    ws.patch(&path, json!({ "enabled": true }))?
+        .same("/level", json!("suggest"))?;
+    ws.patch(&path, json!({ "level": "always" }))?
+        .refused(422, "Level must be off, suggest, ask or auto")
 }
 
 /// Kim, with AI on and a model, in a workspace of her own.
@@ -923,10 +950,8 @@ fn asked_from_outside(env: &Env) -> Outcome {
         "/workflows",
         json!({ "name": "Take a request", "tool": "tasks_create",
                 "tool_arguments": { "title": "Asked for" }, "starts": [{ "kind": "call" }],
-                "agent_id": clerk }),
+                "level": "auto", "agent_id": clerk }),
     )?;
-    ws.put(&format!("/agents/{clerk}/tiers"), json!({ "tier": "auto" }))?
-        .ok()?;
     let client = ws.scoped(&["run:workflows"])?;
     let tool = |name: &str, arguments: Value| {
         super::mcp::rpc(
@@ -936,14 +961,12 @@ fn asked_from_outside(env: &Env) -> Outcome {
             json!({ "name": name, "arguments": arguments }),
         )
     };
-    let tier = |agent: &str| -> Result<Value, String> {
-        Ok(ws.get(&format!("/agents/{agent}"))?.body["tier"].clone())
-    };
+    // Clerk's two workflows, one on Auto and one on Ask, share no level.
     tool("agents_list", json!({}))?.same(
         "/result/structuredContent/items",
         json!([
-            { "id": clerk, "name": "Clerk", "kind": null, "tier": tier(&clerk)?, "can_ask": true },
-            { "id": writer, "name": "Writer", "kind": null, "tier": tier(&writer)?, "can_ask": false },
+            { "id": clerk, "name": "Clerk", "kind": null, "level": null, "can_ask": true },
+            { "id": writer, "name": "Writer", "kind": null, "level": "ask", "can_ask": false },
         ]),
     )?;
 
@@ -1254,8 +1277,8 @@ fn assignment_starts(env: &Env) -> Outcome {
         .and_then(|all| all.iter().find(|w| w["agent_id"] == json!(agent)))
         .ok_or_else(|| format!("no workflow acts for the agent: {}", listed.body))?
         .clone();
-    if workflow["saves"] != json!(false) {
-        return Err(format!("the agent's workflow saves at once: {workflow}"));
+    if workflow["level"] != json!("ask") {
+        return Err(format!("the agent's workflow isn't on Ask: {workflow}"));
     }
     let id = workflow["id"].as_str().ok_or("the workflow has no id")?;
     let runs = || -> Result<i64, String> {

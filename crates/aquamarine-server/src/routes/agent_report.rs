@@ -22,7 +22,7 @@ use crate::{ApiError, preferences, time};
 
 /// The local hour on Sunday from which the report is written.
 const REPORT_HOUR: u32 = 18;
-/// Below this share kept, the report offers a lower tier.
+/// Below this share kept, the report offers a lower level.
 const LOW_KEPT: i64 = 50;
 /// Fewer decided changes than this say too little to offer one.
 const LOW_KEPT_MIN_DECIDED: i64 = 4;

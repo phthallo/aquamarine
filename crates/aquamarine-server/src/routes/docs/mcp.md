@@ -62,13 +62,13 @@ A client can reach the member's workflows only through the two scopes the member
 
 - `workflows_list` lists the workflows that writes may start: those with a change start, with what they watch, and those the member lets outside clients ask to run (`can_run`). Call it before writing in response to a change you saw.
 - `workflows_run` (`run:workflows`) asks a workflow to run. Only a workflow the member gave the start "An outside client asks" can be asked; any other answers that it is not callable. `input` reaches only its AI steps, as data; a workflow whose steps are all tools, whose tool step uses an AI step's output, or that holds a key copy takes none.
-- `workflows_propose` (`propose:workflows`) proposes a workflow. It takes instructions, one tool, or up to 8 `steps`, and any start: schedule, interval, change, relative to an event or a task's due time, a change of the member's presence, or an outside ask. A proposal stays paused and never runs until the member reviews and saves it, with "Save at once" and web pages off. When the member changes it as they save, the proposal as sent is kept in the workflow's history.
+- `workflows_propose` (`propose:workflows`) proposes a workflow. It takes instructions, one tool, or up to 8 `steps`, and any start: schedule, interval, change, relative to an event or a task's due time, a change of the member's presence, or an outside ask. A proposal stays paused and never runs until the member reviews and saves it, with web pages off and "Auto" only shown as asked for. When the member changes it as they save, the proposal as sent is kept in the workflow's history.
 
 ## Agents
 
-- `agents_list` lists the member's agents with `id`, `name`, `kind`, `tier` and `can_ask`. Any write scope or `run:workflows` lists them.
+- `agents_list` lists the member's agents with `id`, `name`, `kind`, `level` and `can_ask`. `level` is what its workflows may do without asking: `off`, `suggest`, `ask` or `auto`, or null when they differ. Any write scope or `run:workflows` lists them.
 - `ask_agent` (`run:workflows`) asks an agent whose `can_ask` is true: one with a workflow that has the start "An outside client asks". It starts that workflow as `workflows_run` would, with the same input rules and limits, and answers `run_id`. Any other agent, and an id that is no agent, gets the same refusal.
-- Until the member allows the client for that workflow, the run's changes wait for the member whatever the agent's tier. No tool changes a tier or accepts a change.
+- Until the member allows the client for that workflow, the run's changes wait for the member whatever the workflow's level. No tool changes a level or accepts a change.
 
 ## Tools
 

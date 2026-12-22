@@ -31,7 +31,7 @@ fn day(offset: u64) -> NaiveDate {
 fn pass(ws: &Workspace, name: &str, tool: &str) -> Result<String, String> {
     ws.create(
         "/workflows",
-        json!({ "name": name, "instructions": null, "saves": false, "tool": tool,
+        json!({ "name": name, "instructions": null, "level": "ask", "tool": tool,
             "tool_arguments": {} }),
     )
 }

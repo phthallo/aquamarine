@@ -43,7 +43,7 @@ fn steps_run_on_device(env: &Env) -> Outcome {
     ]);
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Party", "steps": steps, "runs_on": "device", "saves": true }),
+        json!({ "name": "Party", "steps": steps, "runs_on": "device", "level": "auto" }),
     )?;
     ws.patch(
         &format!("/workflows/{workflow}"),
@@ -153,7 +153,7 @@ fn single_tool_on_device(env: &Env) -> Outcome {
         "/workflows",
         json!({
             "name": "Venue", "tool": "tasks_create", "tool_arguments": { "title": "Book the venue" },
-            "runs_on": "device", "saves": true,
+            "runs_on": "device", "level": "auto",
         }),
     )?;
     let offer = drive(&ws, &workflow)?;

@@ -24,6 +24,8 @@ import { onDevice, startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
 import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
+import { levelHint, LEVELS, type Level } from "../../workflow_levels";
+import { Segmented } from "~/ui/segmented";
 
 const WorkflowHistory = lazy(() => import("./workflow_history"));
 
@@ -238,13 +240,14 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const usesAi = () => !allTools();
   const [fetches, setFetches] = createSignal(false);
   const [servers, setServers] = createSignal<string[]>([]);
-  const [saves, setSaves] = createSignal(false);
+  const [level, setLevel] = createSignal<Level>("ask");
+  const saves = () => level() === "auto";
   const [device, setDevice] = createSignal(false);
   // The clients whose changes start the workflow with its whole reach.
   const [fullAccess, setFullAccess] = createSignal<ReadonlySet<string>>(new Set());
   // The connected accounts' providers whose syncs start it with its whole reach.
   const [fullIntegrations, setFullIntegrations] = createSignal<ReadonlySet<string>>(new Set());
-  // An extension's workflow takes only "Ask first" and the time of day from the form.
+  // An extension's workflow takes only its level and the time of day from the form.
   const owned = () => !!editing()?.extension;
   // An outside client's proposal, opened for review. Saving turns it on,
   // except one that follows instructions while AI is off, which stays paused.
@@ -311,10 +314,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setFixed(first ? first.kind === "tool" : !!w?.tool);
       setMore(moreOf(first ? w!.steps : null, tools()));
       setName(w?.name ?? ""); setDraft(draftOf(w));
-      // A proposal comes with "Save at once" and "Fetch web pages" off and no
-      // remote servers, whatever the client asked for.
+      // A proposal comes on Ask, with "Fetch web pages" off and no remote
+      // servers, whatever the client asked for.
       setInstructions(first?.kind === "ai" ? first.instructions : w?.instructions ?? ""); setFetches(!w?.proposed_by && (w?.fetches ?? false));
-      setServers(w?.proposed_by ? [] : w?.remote_server_ids ?? []); setSaves(!w?.proposed_by && (w?.saves ?? false));
+      setServers(w?.proposed_by ? [] : w?.remote_server_ids ?? []); setLevel(!w || w.proposed_by ? "ask" : w.level);
       setDevice(w?.runs_on === "device");
       setFullAccess(new Set(w?.full_access_clients ?? []));
       setFullIntegrations(new Set(w?.full_access_integrations ?? []));
@@ -417,11 +420,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         ? { instructions: null, tool: step.tool.name, tool_arguments: step.arguments, fetches: false, remote_server_ids: step.tool.server_id ? [step.tool.server_id] : [] }
         : { instructions: instructions().trim(), tool: null, tool_arguments: null, fetches: !outboundLocked() && fetches(), remote_server_ids: own };
     return {
-      name: name().trim(), saves: saves(),
+      name: name().trim(), level: level(),
       ...what,
       starts: startsOf(draft), conditions: conditionsOf(draft),
       runs_on: deviceOffered() && device() ? "device" : "server",
-      save_after_read: savesAfterRead()
+      // Off keeps the choice for when it is resumed.
+      ...(level() !== "off" && { save_after_read: savesAfterRead() })
     };
   }
   // True while the native dialog that gives the server a key is open.
@@ -442,17 +446,21 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const extra = readMore(more(), tools());
     if ("error" in extra) return notice({ kind: "failed", text: extra.error });
     const current = editing();
+    if (current?.extension && current.enabled && level() === "off" && !(await confirmPause(current))) return;
     const full = attrs(step, extra);
     // A proposal's save sends every setting, which the server needs to turn it on.
-    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean; enabled?: boolean; full_access_clients?: string[] } = current?.extension
-      ? { name: current.name, saves: saves(), starts: startsOf(draft), ...(afterReadOffered() ? { save_after_read: saveAfter() } : {}) }
-      : reviewing() && turnsOn() ? { ...full, enabled: true } : { ...full };
+    const sent: Partial<WorkflowAttrs> & { name: string; enabled?: boolean; full_access_clients?: string[] } = current?.extension
+      ? { name: current.name, level: level(), starts: startsOf(draft), ...(afterReadOffered() ? { save_after_read: saveAfter() } : {}) }
+      : { ...full, ...(reviewing() && !turnsOn() && { enabled: false }) };
+    // An unchanged level isn't sent, so an edit doesn't undo a level set
+    // elsewhere or resume a workflow the server has paused since.
+    if (current && !reviewing() && level() === current.level) delete sent.level;
     // The list replaces the server's, so it goes only when a tick changed.
     const before = new Set(current?.full_access_clients ?? []);
     if (trustOffered() && (before.size !== fullAccess().size || [...fullAccess()].some((id) => !before.has(id)))) sent.full_access_clients = [...fullAccess()];
     // Read now: closing the form clears them.
     const search = !!props.webSearch && keySearch();
-    const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
+    const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: saves() && saveAfter() };
     // The dialog opened by default: cancelling it still saves the edit, with no copy.
     const byDefault = chosenKeys() === null;
     if (!scope.collections.length) {
@@ -472,7 +480,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       // An edit is sent once, with the grant, so a cancelled dialog changes
       // nothing. A new workflow needs its id for the grant, so it is made first.
       if (current) {
-        const grant = await giveKey(current.id, sent.name, sent.saves, scope);
+        const grant = await giveKey(current.id, sent.name, saves(), scope);
         if (grant === "cancelled" && byDefault && !current.key) {
           if (await attempt(async () => {
             replace(await api().updateWorkflow(current.id, sent));
@@ -502,7 +510,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       const keyless = (why: string) => created.runs_on === "device"
         ? `Created ${created.name}. It runs only on your devices: ${why}`
         : `Created ${created.name}. It can't read encrypted data: ${why}`;
-      const grant = await giveKey(created.id, created.name, created.saves, scope, holder);
+      const grant = await giveKey(created.id, created.name, created.level === "auto", scope, holder);
       if (grant === "cancelled") return notice({ text: keyless("you cancelled giving the server the key.") });
       if ("error" in grant) return notice({ kind: "failed", text: keyless(grant.error) });
       try {
@@ -576,7 +584,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // The row goes at once and the DELETE is sent when the Undo window ends,
   // so Undo brings the workflow back with its runs.
   function remove(w: Workflow) {
-    // "Save at once" writes to encrypted notes still waiting for a device go with the workflow.
+    // An Auto workflow's writes to encrypted notes still waiting for a device go with the workflow.
     const waitingWrites = w.waiting_for_device ?? (open() === w.id ? runs().flatMap((r) => r.actions).filter((a) => a.auto_apply && store().ai.latest(a).status === "proposed").length : 0);
     if (editing()?.id === w.id) reset();
     if (open() === w.id) setOpen(null);
@@ -668,7 +676,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // Saving would delete the copy, because what it was given for changed.
   const changesCopy = () => {
     const w = editing();
-    return !!w?.key && (noKey() || instructions().trim() !== (w.instructions ?? "") || saves() !== w.saves || savesAfterRead() !== !!w.save_after_read);
+    if (!w?.key) return false;
+    if (noKey() || instructions().trim() !== (w.instructions ?? "")) return true;
+    // Off changes nothing the copy was given for.
+    return level() !== "off" && (saves() !== (w.level === "auto") || savesAfterRead() !== !!w.save_after_read);
   };
   // "Save after read" of a device workflow in a workspace whose notes are
   // encrypted. A copy granted for it is given the same choice.
@@ -676,8 +687,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const savesAfterRead = () => afterReadOffered() && saveAfter();
   // The collection choices show on a desktop that holds keys, for a new
   // grant or a renewal. A device workflow whose edit would delete its copy
-  // is offered a new one at once.
-  const choosing = () => !noKey() && grants() && offered().length > 0 && (!copy() || renewing() || (runsOnDevice() && changesCopy()));
+  // is offered a new one at once. One on Off doesn't run, so it needs none.
+  const choosing = () => level() !== "off" && !noKey() && grants() && offered().length > 0 && (!copy() || renewing() || (runsOnDevice() && changesCopy()));
   // The held collections whose switch "Run workflows while my devices are
   // off" is on: the only ones a copy may be given for.
   const offered = () => heldKeys().filter(([e, c]) => (store(), fallbackOn(props.store, e, c)));
@@ -1055,12 +1066,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               </div>
             </Show>
           </Show>
-          <div class="field" role="group" aria-labelledby="workflow-changes">
+          <div class="field">
             <span class="label" id="workflow-changes">Changes</span>
+            <Segmented labelledBy="workflow-changes" options={reviewing() ? LEVELS.slice(1) : LEVELS} value={level()}
+              onChange={(next) => batch(() => { setLevel(next); if (next !== "auto") setSaveAfter(false); })} />
             <div class="check-list">
-              <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => batch(() => { setSaves(false); setSaveAfter(false); })} />Ask me first</label>
-              <label class="check"><input type="radio" name="workflow-saves" checked={saves()} onChange={() => setSaves(true)} />Save at once</label>
-              <Show when={reviewing() && editing()!.proposed_saves}><div class="hint sub">{editing()!.proposed_by} asked for this</div></Show>
+              <div class="hint">{levelHint(level())}</div>
+              <Show when={reviewing() && editing()!.proposed_saves}><div class="hint">{editing()!.proposed_by} asked for Auto</div></Show>
               <Show when={afterReadOffered()} fallback={
                 <Show when={granting() && saves()}>
                   <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
@@ -1069,7 +1081,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                 <label class="check sub"><input type="checkbox" checked={saveAfter()} aria-describedby="workflow-after-read" onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save tasks and events without asking after reading encrypted notes</label>
                 <div class="hint" id="workflow-after-read">Off: saves outside encrypted notes wait for you.</div>
               </Show>
-              <div class="hint">{allTools() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
+              <Show when={saves()}><div class="hint">{allTools() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div></Show>
             </div>
             <Show when={risky()}>
               <div class="hint">A fetched page could make it leak data.</div>

@@ -13,7 +13,7 @@ afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
 const TRIGGERS = ["manual", "schedule", "interval", "change", "call", "relative", "presence"];
-const saved = { saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, conditions: null, tool: null, tool_arguments: null };
+const saved = { fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, conditions: null, tool: null, tool_arguments: null };
 const relative = (offset_minutes: number) => ({ id: "st1", kind: "relative", anchor: "task_due", offset_minutes, days: null, run_at: null, every_hours: null, on_record: null, on_action: null });
 
 async function open(workflows: object[] = []) {

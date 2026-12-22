@@ -140,9 +140,10 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     const ids = actions.map((a) => a.id);
     const key = `needs:${ids.join(",")}`;
     // A dismissed offer of Auto says where the member can still turn it on.
-    if (actions[0]?.tool === "agents_set_tier") {
+    if (actions[0]?.tool === "workflows_set_level") {
+      const path = `workflows?workflow=${String(actions[0].arguments.workflow)}`;
       if (await bulk(key, actions, "reject")) {
-        addLine({ key, agent, text: "You can turn on Auto in", link: { label: "Settings → Agents", go: () => props.nav.go("agents") }, undo: () => bulk(`${key}:back`, actions, "reopen") });
+        addLine({ key, agent, text: "You can turn on Auto in", link: { label: "Workflows", go: () => props.nav.go(path) }, undo: () => bulk(`${key}:back`, actions, "reopen") });
       }
       return;
     }
@@ -502,7 +503,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune";
   // An offer of Auto says why in its title.
   const whyLink = () => (
-    <Show when={!first().booking && first().tool !== "agents_set_tier"}>
+    <Show when={!first().booking && first().tool !== "workflows_set_level"}>
       <Button variant="link" size="sm" tone="quiet" aria-expanded={why()} onClick={() => setWhy(!why())}>Why?</Button>
       <button type="button" hidden data-key="e" onClick={() => props.nav.ai?.()} />
     </Show>

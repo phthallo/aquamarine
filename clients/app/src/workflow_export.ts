@@ -9,7 +9,7 @@ export interface WorkflowVersion { id: string; replaced_at: string; settings: Re
 
 // Keys of an answered workflow that are its state, as the server leaves them out.
 const STATE = new Set([
-  "id", "enabled", "warning", "next_run_at", "failures", "may_loop", "last_run", "waiting", "device_context",
+  "id", "level", "enabled", "auto_since", "warning", "next_run_at", "failures", "may_loop", "last_run", "waiting", "device_context",
   "waiting_for_device", "due", "writers", "full_access_clients", "full_access_integrations", "key", "conditions_gone",
   "proposed_by", "proposed_saves", "proposed_fetches", "extension"
 ]);
@@ -26,7 +26,7 @@ export function settingsOf(workflow: Workflow | Record<string, unknown>): Record
 }
 
 // The keys whose values differ, in the order the form shows them.
-const ORDER = ["name", "instructions", "tool", "tool_arguments", "steps", "starts", "conditions", "saves", "save_after_read", "fetches", "remote_server_ids", "runs_on", "send_rules", "agent_id"];
+const ORDER = ["name", "instructions", "tool", "tool_arguments", "steps", "starts", "conditions", "save_after_read", "fetches", "remote_server_ids", "runs_on", "send_rules", "agent_id"];
 export function changedKeys(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
   const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !same(a[k], b[k]));
   const rank = (k: string) => (ORDER.includes(k) ? ORDER.indexOf(k) : ORDER.length);
@@ -45,7 +45,7 @@ function sorted(v: unknown): unknown {
 
 export const LABELS: Record<string, string> = {
   name: "Name", instructions: "Instructions", tool: "Tool", tool_arguments: "Tool settings", steps: "Steps",
-  saves: "Saves without asking", save_after_read: "Saves after reading encrypted notes",
+  save_after_read: "Saves after reading encrypted notes",
   fetches: "Reads web pages", remote_server_ids: "Tool servers", runs_on: "Runs on", send_rules: "Send rules", agent_id: "Agent"
 };
 
@@ -103,7 +103,7 @@ export function exportEntry(w: Workflow, taken = new Set<string>()): Record<stri
   const rest = settingsOf(w);
   delete rest.remote_server_ids;
   delete rest.agent_id;
-  return { id, purpose: `run “${w.name}”`, ...rest, ...trigger, starts: rest.starts ?? [] };
+  return { id, purpose: `run “${w.name}”`, ...rest, saves: w.level === "auto", ...trigger, starts: rest.starts ?? [] };
 }
 
 export function exportFile(workflows: Workflow[]): string {
@@ -113,11 +113,11 @@ export function exportFile(workflows: Workflow[]): string {
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
 
-// The workflows a file describes, as new workflows to save, paused and
-// asking first: a file's `saves` and `fetches` are not taken, as a
-// proposal's are not, so the member turns them on after reading it. A
-// manifest's `workflows` list, or a whole manifest, reads too.
-export function importFile(raw: string): (WorkflowAttrs & { enabled: false })[] {
+// The workflows a file describes, as new workflows on Off. A file's `saves`
+// and `fetches` are not taken, as a proposal's are not, so the member turns
+// them on after reading it. A manifest's `workflows` list, or a whole
+// manifest, reads too.
+export function importFile(raw: string): WorkflowAttrs[] {
   let data: unknown;
   try { data = JSON.parse(raw); } catch { throw new Error("This file is not JSON."); }
   const list = Array.isArray(data) ? data : (data as { workflows?: unknown })?.workflows;
@@ -136,13 +136,12 @@ export function importFile(raw: string): (WorkflowAttrs & { enabled: false })[] 
       tool,
       tool_arguments: tool && entry.tool_arguments && typeof entry.tool_arguments === "object" ? (entry.tool_arguments as Record<string, unknown>) : null,
       ...(steps && { steps }),
-      saves: false,
+      level: "off",
       fetches: false,
       remote_server_ids: [],
       starts: starts.map((s) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== "id" && k !== "missing")) as unknown as WorkflowStart),
       conditions: (entry.conditions as WorkflowAttrs["conditions"]) ?? null,
-      ...(entry.runs_on === "device" || entry.runs_on === "server" ? { runs_on: entry.runs_on } : {}),
-      enabled: false
+      ...(entry.runs_on === "device" || entry.runs_on === "server" ? { runs_on: entry.runs_on } : {})
     };
   });
 }

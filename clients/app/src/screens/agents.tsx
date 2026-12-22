@@ -8,7 +8,8 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { attempt, notice, undoNote } from "../notify";
 import { installPack, PACKS, type AgentPack } from "../agent_packs";
-import { AGENT_LIMIT, autoSinceText, costText, fetchAgentList, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
+import { AGENT_LIMIT, costText, fetchAgentList, groups, levelOf, lowKept, placeText, weekText, type Agent } from "../agents";
+import { levelHint, levelName, LEVELS, type Level } from "../workflow_levels";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { Segmented } from "~/ui/segmented";
@@ -47,19 +48,22 @@ export function Agents(props: { store: Store; nav: Nav }) {
   const workspace = createMemo(() => store().generation);
   createEffect(on(workspace, () => { setOpen(null); void load(); }));
 
-  const replace = (next: Agent) => setAgents((all) => all?.map((a) => (a.id === next.id ? { ...next, kind: a.kind, description: a.description } : a)) ?? null);
   const chosen = () => agents()?.find((a) => a.id === open()) ?? null;
 
-  const change = async (agent: Agent, tier: Tier) => {
+  // The level is each workflow's own; this sets every one of the agent's.
+  const change = async (agent: Agent, level: Level) => {
+    const set = async (levels: { id: string; level: Level }[]) => {
+      try {
+        for (const w of levels) await props.store.api.updateWorkflow(w.id, { level: w.level });
+      } finally {
+        await load();
+      }
+    };
     setBusy(agent.id);
     try {
       await attempt(async () => {
-        const { before, ...next } = await setTier(props.store.api, agent.id, tier);
-        replace(next);
-        undoNote(`${agent.name} set to ${TIERS.find(([t]) => t === tier)![1]}`, async () => {
-          const { before: _, ...back } = await restoreTier(props.store.api, agent.id, before);
-          replace(back);
-        });
+        await set(agent.workflows.map((w) => ({ id: w.id, level })));
+        undoNote(`${agent.name} set to ${levelName(level)}`, () => set(agent.workflows));
       });
     } finally {
       setBusy(null);
@@ -75,7 +79,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
       await attempt(async () => {
         await installPack(props.store.api, pack);
         await load();
-        notice({ text: `${pack.name} added, set to ${TIERS.find(([t]) => t === pack.tier)?.[1] ?? pack.tier}` });
+        notice({ text: `${pack.name} added, set to ${levelName(pack.tier)}` });
       });
     } finally {
       setBusy(null);
@@ -121,7 +125,7 @@ export function Agents(props: { store: Store; nav: Nav }) {
               <Show when={kind}><h2>{kind}</h2></Show>
               <ul class="agents-list">
                 <For each={members}>{(agent) => (
-                  <AgentRow agent={agent} prices={prefs()} busy={busy() === agent.id} since={(store(), autoSinceText(agent, props.store.timezone))}
+                  <AgentRow agent={agent} prices={prefs()} busy={busy() === agent.id}
                     onOpen={() => setOpen(agent.id)} onTier={(tier) => change(agent, tier)} />
                 )}</For>
               </ul>
@@ -161,19 +165,20 @@ function watches(agent: Agent) {
   return agent.description || agent.workflows.map((w) => w.name).join(", ") || "No workflows yet";
 }
 
-function TierControl(props: { agent: Agent; busy: boolean; onTier: (tier: Tier) => void }) {
+function TierControl(props: { agent: Agent; busy: boolean; onTier: (tier: Level) => void }) {
   return (
-    <Segmented label={`${props.agent.name}'s tier`} options={TIERS} value={props.agent.tier ?? undefined}
-      disabled={props.busy} onChange={props.onTier} class="agents-tier" />
+    <Segmented label={`${props.agent.name}'s level`} options={LEVELS} value={levelOf(props.agent) ?? undefined}
+      disabled={props.busy || !props.agent.workflows.length} onChange={props.onTier} class="agents-tier" />
   );
 }
 
-function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: boolean; since: string | null; onOpen: () => void; onTier: (tier: Tier) => void }) {
+function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: boolean; onOpen: () => void; onTier: (tier: Level) => void }) {
+  const level = () => levelOf(props.agent);
   const watch = createMemo(() => [watches(props.agent), placeText(props.agent)].filter(Boolean).join(" · "));
   // A right-click offers Open and the tier control's choices.
   const menu = (): MenuEntry[] => [
     { label: "Open", glyph: FileText, run: props.onOpen },
-    { label: "Tier", glyph: Gauge, items: TIERS.map(([tier, label]) => ({ label, disabled: props.busy || props.agent.tier === tier, run: () => props.onTier(tier) })) }
+    { label: "Changes", glyph: Gauge, items: LEVELS.map(([tier, label]) => ({ label, disabled: props.busy || level() === tier, run: () => props.onTier(tier) })) }
   ];
   return (
     <li class="agents-row" ref={(el) => ownMenu(el, menu)}>
@@ -183,8 +188,7 @@ function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: 
           {props.agent.name}
         </button>
         <span class="agents-watch" title={watch()}>{watch()}</span>
-        <Show when={props.since}>{(since) => <span class="agents-watch">{since()}</span>}</Show>
-        <Show when={lowKept(props.agent.week) && props.agent.tier !== "off" && props.agent.tier !== "suggest"}>
+        <Show when={lowKept(props.agent.week) && level() !== "off" && level() !== "suggest"}>
           <span class="agents-low">
             <span class="agents-warn">{props.agent.week.kept}% kept</span>
             <Button variant="link" size="sm" disabled={props.busy} onClick={() => props.onTier("suggest")}>Lower to Suggest</Button>
@@ -198,7 +202,7 @@ function AgentRow(props: { agent: Agent; prices: Record<string, unknown>; busy: 
   );
 }
 
-function Details(props: { nav: Nav; agent: Agent | null; prices: Record<string, unknown>; busy: boolean; onClose: () => void; onTier: (tier: Tier) => void }) {
+function Details(props: { nav: Nav; agent: Agent | null; prices: Record<string, unknown>; busy: boolean; onClose: () => void; onTier: (tier: Level) => void }) {
   return (
     <Sheet open={Boolean(props.agent)} onClose={props.onClose} title={props.agent?.name ?? "Agent"} class="agents-sheet"
       actions={
@@ -209,7 +213,7 @@ function Details(props: { nav: Nav; agent: Agent | null; prices: Record<string, 
       <Show when={props.agent}>{(a) => (
         <>
           <TierControl agent={a()} busy={props.busy} onTier={props.onTier} />
-          <p class="hint">{tierHint(a().tier)}</p>
+          <Show when={levelOf(a())}>{(level) => <p class="hint">{levelHint(level())}</p>}</Show>
           <dl class="agents-facts">
             <dt>Watches</dt><dd>{watches(a())}</dd>
             <dt>Runs on</dt><dd>{placeText(a()) || "Nowhere while off"}</dd>
@@ -223,7 +227,7 @@ function Details(props: { nav: Nav; agent: Agent | null; prices: Record<string, 
               <For each={a().workflows}>{(w) => (
                 <li>
                   <Button variant="link" onClick={() => props.nav.go(`workflows?workflow=${w.id}`)}>{w.name}</Button>
-                  <Show when={!w.enabled}><span class="hint"> · off</span></Show>
+                  <span class="hint"> · {levelName(w.level)}</span>
                 </li>
               )}</For>
             </ul>
@@ -233,16 +237,6 @@ function Details(props: { nav: Nav; agent: Agent | null; prices: Record<string, 
       )}</Show>
     </Sheet>
   );
-}
-
-function tierHint(tier: Tier | null) {
-  switch (tier) {
-    case "off": return "Doesn't run.";
-    case "suggest": return "Its changes wait as suggestions where they apply.";
-    case "ask": return "Its changes wait in Needs you.";
-    case "auto": return "Saves its changes, each with Undo. An Undo moves it back to Ask.";
-    default: return "Some of its workflows save without asking and some don't.";
-  }
 }
 
 // Every count, for the sheet: "41 done, 98% kept, 1 undone, 3 waiting".

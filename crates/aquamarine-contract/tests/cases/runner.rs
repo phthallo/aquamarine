@@ -394,7 +394,7 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
     )?;
     let workflow = ws.create(
         "/workflows",
-        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "level": "auto" }),
     )?;
     make_due(&ws, &workflow)?;
 
@@ -624,7 +624,7 @@ fn runs_a_steps_workflow(env: &Env) -> Outcome {
     let workflow = ws.create(
         "/workflows",
         json!({
-            "name": "Party", "runs_on": "device", "saves": true,
+            "name": "Party", "runs_on": "device", "level": "auto",
             "steps": [
                 { "kind": "ai", "instructions": "Name the party." },
                 { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "{{step 1}}" } },

@@ -65,7 +65,9 @@ fn columns() -> String {
          a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, s.name AS server_name, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
-         (SELECT jsonb_build_object('id', ag.id, 'name', ag.name, 'tier', ag.agent_tier) \
+         COALESCE((SELECT w.suggest_only FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+          WHERE r.id = a.ai_run_id), false) AS suggest_only, \
+         (SELECT jsonb_build_object('id', ag.id, 'name', ag.name) \
           FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
           JOIN users ag ON ag.id = w.agent_id AND ag.is_agent WHERE r.id = a.ai_run_id) AS agent, \
          (SELECT jsonb_build_object('kind', h.kind, 'reason', h.reason, 'held', h.held, \
@@ -121,7 +123,9 @@ pub(super) struct Action {
     pub(super) workflow_name: Option<String>,
     /// A booking request's run: its title, "Booking request from <name>".
     booking: Option<String>,
-    /// The agent whose workflow's run made the change: id, name, tier.
+    /// Its workflow is on Suggest, so it shows only where it applies.
+    suggest_only: bool,
+    /// The agent whose workflow's run made the change: id and name.
     agent: Option<Value>,
     /// What the Reviewer found about the change's set (`reviewer.rs`).
     review: Option<Value>,
@@ -205,6 +209,7 @@ impl Action {
             "client": self.client,
             "created_at": time::json(self.created_at, zone),
             "auto_apply": self.auto_apply,
+            "suggest_only": self.suggest_only,
             "wait_reason": self.wait_reason,
             "run_id": self.ai_run_id.map(|id| id.to_string()),
             "depends_on": self.depends_on.iter().map(Uuid::to_string).collect::<Vec<_>>(),

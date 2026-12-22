@@ -12,7 +12,7 @@
 //! when the model gives nothing usable, a rule line is added instead.
 //!
 //! The proposal (`workflows_tune {id, instructions, before}`) always waits
-//! for the member, whatever the agent's tier: nothing saves it at once.
+//! for the member, whatever the workflow's level: nothing saves it at once.
 //! Accepting it saves the instructions as the workflow editor does, keeping
 //! the old ones as a version; Undo puts `before` back.
 use std::collections::BTreeMap;
@@ -212,7 +212,7 @@ async fn tuner(
     let row = sqlx::query(
         "SELECT w.id, u.ai_provider_id FROM users u JOIN workflows w ON w.agent_id = u.id \
          WHERE u.is_agent AND u.account_id = $1 AND u.owner_id = $2 AND u.agent_slug = $3 \
-         AND u.agent_tier IS DISTINCT FROM 'off' AND w.enabled \
+         AND w.enabled \
          ORDER BY w.created_at, w.id LIMIT 1",
     )
     .bind(account)

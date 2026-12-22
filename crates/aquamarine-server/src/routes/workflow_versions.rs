@@ -26,7 +26,9 @@ const KEPT: i64 = 50;
 /// Keys of the answered workflow that are its state, not its settings.
 const STATE: &[&str] = &[
     "id",
+    "level",
     "enabled",
+    "auto_since",
     "warning",
     "next_run_at",
     "failures",

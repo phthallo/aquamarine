@@ -565,7 +565,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "workflows_propose",
             "propose:workflows",
-            "Propose a workflow to the owner. It is saved paused and never runs until the owner reviews every setting and saves it in the app; the owner is notified. Give `instructions` for the owner's AI, a `tool` and its `tool_arguments` to run one tool with no AI, or up to 8 `steps` run one after another in one run. A proposal cannot use remote servers, hold a key copy or run on a device. `saves` and `fetches` are shown to the owner as asked for and take effect only if the owner turns them on. At most 10 proposals wait for review at once, and one not reviewed in 30 days is deleted. Answers the proposed workflow.",
+            "Propose a workflow to the owner. It is saved paused and never runs until the owner reviews every setting and saves it in the app; the owner is notified. Give `instructions` for the owner's AI, a `tool` and its `tool_arguments` to run one tool with no AI, or up to 8 `steps` run one after another in one run. A proposal cannot use remote servers, hold a key copy or run on a device. A `level` of auto and `fetches` are shown to the owner as asked for and take effect only if the owner turns them on. At most 10 proposals wait for review at once, and one not reviewed in 30 days is deleted. Answers the proposed workflow.",
             json!({
                 "name": { "type": "string", "maxLength": 80 },
                 "starts": { "type": "array", "maxItems": 5, "items": { "type": "object" }, "description": "What starts it, each `{kind, ...}`: `schedule {days, run_at}`, `interval {every_hours}`, `change {on_record, on_action}` (with `extension_id` and `collection` for ExtensionRecord), `relative {anchor, offset_minutes}` (anchor `event_start`, `event_end`, `task_due` or `task_overdue`; minutes after it, negative for before, at most a week either way), `presence {on_presence}` (`back`, `away`, `asleep`, `focus_start` or `focus_end`: when the owner's presence changes so) or `call`. None: it runs only when the owner runs it" },
@@ -589,7 +589,7 @@ pub(super) fn tools() -> Vec<Tool> {
                     },
                     "description": "In place of `instructions` or `tool`: each `{kind: \"tool\", tool, arguments}` or `{kind: \"ai\", instructions}`. A later step uses an earlier one's output by writing `{{step N}}` in an argument or its instructions. Tool steps alone run with AI off",
                 },
-                "saves": { "type": "boolean", "description": "Asks for \"Save at once\": the run's changes are saved without asking the owner" },
+                "level": { "type": "string", "enum": ["ask", "auto"], "description": "\"auto\" asks that the run's changes are saved without asking the owner; \"ask\", the default, has them wait" },
                 "fetches": { "type": "boolean", "description": "Asks for \"Fetch web pages\"" },
             }),
             &["name"],
@@ -597,7 +597,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "agents_list",
             ANY_WRITE,
-            "List the owner's agents, in name order: each one's `id`, `name`, `kind` (notes, tasks, people, research or team for an agent added from the built-in packs, null for one the owner made), `tier` (off, suggest, ask or auto: what the agent may do without asking; null when its workflows disagree) and `can_ask`, true when you may ask it with `ask_agent`.",
+            "List the owner's agents, in name order: each one's `id`, `name`, `kind` (notes, tasks, people, research or team for an agent added from the built-in packs, null for one the owner made), `level` (off, suggest, ask or auto: what its workflows may do without asking; null when they differ) and `can_ask`, true when you may ask it with `ask_agent`.",
             json!({}),
             &[],
         ),
@@ -924,7 +924,7 @@ pub(super) fn tools() -> Vec<Tool> {
             "write:settings",
             super::auto_offer::DESCRIPTION,
             super::auto_offer::input_schema(),
-            &["agent", "tier", "before"],
+            &["workflow", "level", "before"],
         ),
         tool(
             results::TOOL,

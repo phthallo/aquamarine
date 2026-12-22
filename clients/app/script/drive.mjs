@@ -209,7 +209,7 @@ async function seed(options) {
   if (sealed) {
     await api(session, "POST", "/workflows", {
       name: "Lecture follow-up", instructions: "Read the lecture notes changed since the last run and add a task for each thing to do before the next class.",
-      tool: null, tool_arguments: null, saves: true, fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "device", save_after_read: true
+      tool: null, tool_arguments: null, level: "auto", fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "device", save_after_read: true
     });
   }
   const mcp = options.includes("--mcp") ? options[options.indexOf("--mcp") + 1] : null;
@@ -257,18 +257,16 @@ async function seedAgentsNight(session) {
       await api(session, "POST", "/settings/agents", { name, ...(slug && { slug }) });
       return (await api(session, "GET", "/agents")).agents.find((a) => !before.has(a.id) && a.name === name).id;
     };
-    const workflowOf = async (agent, name, instructions, starts = []) => (await api(session, "POST", "/workflows", {
-      name, instructions, tool: null, tool_arguments: null, saves: false, fetches: false, remote_server_ids: [], starts, conditions: null, agent_id: agent
+    const workflowOf = async (agent, level, name, instructions) => (await api(session, "POST", "/workflows", {
+      name, instructions, tool: null, tool_arguments: null, level, fetches: false, remote_server_ids: [], starts: [], conditions: null, agent_id: agent
     })).id;
     const reviewer = await agentOf("Reviewer", "reviewer");
-    await workflowOf(reviewer, "Review waiting changes", "Look at another agent's change set when its run ends.");
-    await api(session, "PUT", `/agents/${reviewer}/tiers`, { tier: "auto" });
+    await workflowOf(reviewer, "auto", "Review waiting changes", "Look at another agent's change set when its run ends.");
     const agents = [["A", "Stuck detector"], ["B", "Merge finder"], ["C", "Deadline watcher"], ["D", "Inbox sorter"]];
     const flows = {};
     for (const [letter, name] of agents) {
       const id = await agentOf(name);
-      flows[letter] = await workflowOf(id, `${name}: tonight`, `DRIVE-NIGHT-${letter} Propose today's changes.`);
-      await api(session, "PUT", `/agents/${id}/tiers`, { tier: "ask" });
+      flows[letter] = await workflowOf(id, "ask", `${name}: tonight`, `DRIVE-NIGHT-${letter} Propose today's changes.`);
     }
     // Notes agents writing to one note, for its marks: two on Auto change
     // lines, two on Ask suggest. The note's own edit is aged past the 5
@@ -276,10 +274,9 @@ async function seedAgentsNight(session) {
     for (const title of ["Pebblebed", "Hackathon budget"]) await api(session, "POST", "/pages", { title, body: "" });
     night.records.note = (await api(session, "POST", "/pages", { title: "Spring hackathon", body: NIGHT_NOTE })).id;
     psql(`UPDATE changes SET created_at = created_at - interval '10 minutes' WHERE account_id = '${session.account}';`);
-    for (const [letter, name, tier] of [["E", "Link gardener", "auto"], ["F", "Distiller", "auto"], ["G", "Contradiction check", "ask"], ["H", "Question queue", "ask"]]) {
+    for (const [letter, name, level] of [["E", "Link gardener", "auto"], ["F", "Distiller", "auto"], ["G", "Contradiction check", "ask"], ["H", "Question queue", "ask"]]) {
       const id = await agentOf(name);
-      flows[letter] = await workflowOf(id, `${name}: tonight`, `DRIVE-NIGHT-${letter} Tend the notes.`);
-      await api(session, "PUT", `/agents/${id}/tiers`, { tier });
+      flows[letter] = await workflowOf(id, level, `${name}: tonight`, `DRIVE-NIGHT-${letter} Tend the notes.`);
     }
     for (const letter of ["A", "B", "C", "D", "A", "A", "A", "E", "F", "G", "H"]) {
       const { run_id } = await api(session, "POST", `/workflows/${flows[letter]}/run`);
@@ -301,8 +298,8 @@ async function seedAgentsNight(session) {
 
 // `seed --packs <group or slug,…>`: installs the agent packs in those
 // folders of community/agents (study, studio, dev, …) or with those slugs,
-// as the app does (agent_packs.ts installPack): the agent, its workflows,
-// then its tier. Then it adds what each pack's pass needs to propose
+// as the app does (agent_packs.ts installPack): the agent, then its
+// workflows on the pack's tier. Then it adds what each pack's pass needs to propose
 // something (from the contract cases named in PACK_DATA), runs each
 // workflow once and fails naming any pack that changed nothing. A
 // workspace holds at most 10 agents (members.rs MAX_AGENTS), so the 33
@@ -324,12 +321,11 @@ async function seedPacks(session, wanted) {
       const tool = w.tool || null;
       const made = await api(session, "POST", "/workflows", {
         name: w.name, instructions: tool ? null : w.instructions, tool, tool_arguments: tool ? (w.tool_arguments ?? {}) : null,
-        saves: false, fetches: false, remote_server_ids: [], starts: w.starts ?? [], conditions: w.conditions ?? null,
-        ...(w.runs_on && { runs_on: w.runs_on }), enabled: false, agent_id: agent
+        level: pack.tier, fetches: false, remote_server_ids: [], starts: w.starts ?? [], conditions: w.conditions ?? null,
+        ...(w.runs_on && { runs_on: w.runs_on }), agent_id: agent
       });
       workflows.push({ slug: pack.slug, id: made.id });
     }
-    await api(session, "PUT", `/agents/${agent}/tiers`, { tier: pack.tier });
   }
   for (const line of packs) await PACK_DATA[line.slug]?.(session);
   // Past the 5 minutes edit etiquette waits after a person's edit (ai/etiquette.rs).

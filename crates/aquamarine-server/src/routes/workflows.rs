@@ -29,6 +29,7 @@ use super::extensions;
 use super::notifications::{self, ForMember};
 use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
+use super::workflow_levels::{self, Level};
 use super::workflow_sessions as sessions;
 use super::workflow_starts::{self, Kind, Start, Watch};
 use super::workflow_tries;
@@ -112,7 +113,7 @@ pub(crate) const MODEL_FREE: &str = "(w.tool IS NOT NULL OR (w.steps IS NOT NULL
 const STEPS_ON_DEVICE: &str =
     "A device runs a workflow's steps or tool itself: send loop: device, not notes";
 /// Per member, per workspace.
-const MAX_WORKFLOWS: i64 = 20;
+const MAX_WORKFLOWS: i64 = 40;
 /// Consecutive failed runs after which a workflow is paused.
 const MAX_FAILURES: i32 = 3;
 /// The body of the notification that a failure paused a workflow.
@@ -147,7 +148,7 @@ const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remot
     w.fetches, w.failures, w.may_loop_client, w.tool, w.tool_arguments, w.steps, w.extension_id, \
     w.extension_key, w.runs_on, w.save_after_read, w.conditions, w.proposed_by, \
     w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules, w.agent_id, \
-    w.runs_on_auto";
+    w.runs_on_auto, w.suggest_only, w.auto_since";
 
 /// Whether the owner of the workflow `w` turned on "Pause all background
 /// work" (`background_paused`).
@@ -245,8 +246,12 @@ struct Workflow {
     tool_arguments: Option<Value>,
     /// Two or more steps, in place of `instructions` or `tool`.
     steps: Option<Vec<Step>>,
+    /// With `suggest_only` and `enabled`, its [`Level`].
     saves: bool,
+    suggest_only: bool,
     enabled: bool,
+    /// When it last went to Auto. Every write of `saves` sets the column.
+    auto_since: Option<NaiveDateTime>,
     remote_server_ids: Vec<Uuid>,
     fetches: bool,
     failures: i32,
@@ -282,7 +287,7 @@ struct Proposal {
     by: String,
     /// The session that proposed it, which alone may replace or withdraw it.
     session: Option<Uuid>,
-    /// "Save at once" and "Fetch web pages" as the client asked for them.
+    /// Auto and "Fetch web pages" as the client asked for them.
     /// The workflow's own stay off until the member's save turns them on.
     saves: bool,
     fetches: bool,
@@ -324,7 +329,9 @@ impl Workflow {
             tool_arguments: None,
             steps: None,
             saves: false,
+            suggest_only: false,
             enabled: true,
+            auto_since: None,
             remote_server_ids: Vec::new(),
             fetches: false,
             failures: 0,
@@ -355,7 +362,9 @@ impl Workflow {
             tool_arguments: row.try_get("tool_arguments")?,
             steps: steps_of(row.try_get("steps")?),
             saves: row.try_get("saves")?,
+            suggest_only: row.try_get("suggest_only")?,
             enabled: row.try_get("enabled")?,
+            auto_since: row.try_get("auto_since")?,
             remote_server_ids: row.try_get("remote_server_ids")?,
             fetches: row.try_get("fetches")?,
             failures: row.try_get("failures")?,
@@ -385,6 +394,10 @@ impl Workflow {
             },
             agent_id: row.try_get("agent_id")?,
         })
+    }
+
+    fn level(&self) -> Level {
+        Level::of(self.enabled, self.suggest_only, self.saves)
     }
 
     /// Its clock conditions.
@@ -547,8 +560,12 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "id": workflow.id.to_string(),
         "name": workflow.name,
         "instructions": workflow.instructions,
-        "saves": workflow.saves,
+        "level": workflow.level().name(),
         "enabled": workflow.enabled,
+        "auto_since": workflow
+            .auto_since
+            .filter(|_| workflow.level() == Level::Auto)
+            .map(|at| time::json(at, zone)),
         "remote_server_ids": servers,
         "fetches": workflow.fetches,
         "starts": workflow.starts.iter().map(Start::json).collect::<Vec<_>>(),
@@ -734,7 +751,8 @@ struct WorkflowPatch {
     tool: Patch<String>,
     tool_arguments: Patch<Value>,
     steps: Patch<Value>,
-    saves: Patch<bool>,
+    level: Patch<String>,
+    /// Pauses and resumes it, at the level it has.
     enabled: Patch<bool>,
     fetches: Patch<bool>,
     runs_on: Patch<String>,
@@ -756,7 +774,7 @@ struct Sent {
     tool: Patch<Value>,
     tool_arguments: Patch<Value>,
     steps: Patch<Value>,
-    saves: Patch<Value>,
+    level: Patch<Value>,
     fetches: Patch<Value>,
     starts: Patch<Value>,
     conditions: Patch<Value>,
@@ -887,8 +905,15 @@ impl Workflow {
         } else if self.tool_arguments.is_none() {
             self.tool_arguments = Some(json!({}));
         }
-        if let Some(Some(saves)) = p.saves.sent() {
-            self.saves = saves;
+        if let Some(Some(level)) = p.level.sent() {
+            let level = Level::parse(&level)
+                .ok_or_else(|| params::invalid(&[workflow_levels::UNKNOWN.to_string()]))?;
+            self.enabled = level != Level::Off;
+            // Off keeps the rest, for when it is resumed.
+            if self.enabled {
+                self.saves = level == Level::Auto;
+                self.suggest_only = level == Level::Suggest;
+            }
         }
         if let Some(Some(enabled)) = p.enabled.sent() {
             self.enabled = enabled;
@@ -1166,7 +1191,7 @@ const PROPOSAL_LIFETIME: TimeDelta = TimeDelta::days(30);
 const NOT_REVIEWED: &str = "This workflow was proposed by an outside client. It runs only after \
     you review and save it.";
 const REVIEW_EVERY_SETTING: &str = "A proposed workflow is turned on only by a save that sends \
-    every setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions \
+    every setting: name, starts, conditions, level, fetches, remote_server_ids, and instructions \
     or tool with tool_arguments.";
 
 /// A workflow's send settings as stored: only the two keys, each a rule;
@@ -1387,7 +1412,7 @@ fn reviewed(sent: &Sent, after: &Workflow) -> bool {
         &sent.name,
         &sent.starts,
         &sent.conditions,
-        &sent.saves,
+        &sent.level,
         &sent.fetches,
         &sent.remote_server_ids,
     ]
@@ -1407,7 +1432,7 @@ fn reviewed(sent: &Sent, after: &Workflow) -> bool {
 }
 
 /// Saves an outside client's proposal for the member `user`: paused,
-/// marked with the client's name, its "Save at once" and "Fetch web pages"
+/// marked with the client's name, its ask for Auto and "Fetch web pages"
 /// kept as asked for and off on the workflow. Its shape is checked as the
 /// member's own save is; what it names in the workspace is not, so that an
 /// answer tells the client nothing about the workspace, and is checked at
@@ -1441,6 +1466,7 @@ pub(crate) async fn propose(
         fetches: workflow.fetches,
     });
     workflow.saves = false;
+    workflow.suggest_only = false;
     workflow.fetches = false;
     workflow.enabled = false;
     if !workflow.model_free() {
@@ -1502,7 +1528,7 @@ fn for_proposer(out: &mut Value) {
 /// The member's own workflows in the workspace and their waiting
 /// proposals. Those an extension set up count toward neither. Holds the
 /// member's lock until the transaction ends: two creates at once would each
-/// count 19 and each add one.
+/// count one below the limit and each add one.
 async fn counts(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1543,7 +1569,7 @@ async fn add(
 }
 
 /// The agent workflow a new agent starts with: on a task made or changed
-/// so that it is assigned to the agent, with "Ask me first". Made in the
+/// so that it is assigned to the agent, on Ask. Made in the
 /// transaction that makes the agent.
 pub(crate) async fn add_for_agent(
     tx: &mut PgConnection,
@@ -1559,7 +1585,7 @@ pub(crate) async fn add_for_agent(
         json!({
             "name": format!("{name}: assigned tasks"),
             "instructions": AGENT_INSTRUCTIONS,
-            "saves": false,
+            "level": Level::Ask.name(),
             "agent_id": agent.to_string(),
             "starts": [
                 { "kind": "change", "on_record": "Task", "on_action": "created" },
@@ -1615,9 +1641,11 @@ async fn add_in(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
          remote_server_ids, fetches, created_at, updated_at, tool, tool_arguments, runs_on, \
          conditions, proposed_by, proposed_session_id, proposed_at, proposed_saves, \
-         proposed_fetches, save_after_read, agent_id, steps) VALUES ($1, $2, $3, $4, $5, $6, $7, \
+         proposed_fetches, save_after_read, agent_id, steps, suggest_only, auto_since) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, \
          $8, $9, $10, $10, $11, $12, $13, $14, $15, $16, \
-         CASE WHEN $15 IS NULL THEN NULL ELSE $10 END, $17, $18, $19, $20, $21)",
+         CASE WHEN $15 IS NULL THEN NULL ELSE $10 END, $17, $18, $19, $20, $21, $22, \
+         CASE WHEN $6 THEN $10 END)",
     )
     .bind(workflow.id)
     .bind(account)
@@ -1640,6 +1668,7 @@ async fn add_in(
     .bind(workflow.save_after_read)
     .bind(workflow.agent_id)
     .bind(workflow.steps.as_ref().map(|steps| json!(steps)))
+    .bind(workflow.suggest_only)
     .execute(&mut *tx)
     .await?;
     let clock = workflow.clock().to_vec();
@@ -1680,7 +1709,8 @@ async fn read_from_now(conn: &mut PgConnection, workflow: Uuid) -> Result<(), sq
     Ok(())
 }
 
-/// `PATCH /workflows/:id`. Pausing and resuming are `enabled`; resuming
+/// `PATCH /workflows/:id`. `level` sets its [`Level`]. Pausing and resuming
+/// are `enabled`, and resuming returns to the level it had; resuming
 /// starts the count of failed runs again and clears `may_loop`. A time
 /// start's next start is worked out again only when the start is new, the
 /// workflow is resumed or its clock conditions change, so that renaming a
@@ -1760,6 +1790,7 @@ async fn update_once<C>(
         asked.saves = workflow.saves;
         asked.fetches = workflow.fetches;
         workflow.saves = false;
+        workflow.suggest_only = false;
         workflow.fetches = false;
         workflow.enabled = false;
     } else if before.proposal.is_some() {
@@ -1824,7 +1855,8 @@ async fn update_once<C>(
          proposed_session_id = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_session_id END, \
          proposed_at = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_at END, \
          proposed_saves = $15, proposed_fetches = $16, save_after_read = $18, agent_id = $19, \
-         steps = $20 WHERE id = $1",
+         steps = $20, suggest_only = $21, \
+         auto_since = CASE WHEN $4 THEN COALESCE(auto_since, $9) END WHERE id = $1",
     )
     .bind(workflow.id)
     .bind(&workflow.name)
@@ -1846,6 +1878,7 @@ async fn update_once<C>(
     .bind(workflow.save_after_read)
     .bind(workflow.agent_id)
     .bind(workflow.steps.as_ref().map(|steps| json!(steps)))
+    .bind(workflow.suggest_only)
     .execute(&mut *tx)
     .await?;
     // New clock conditions may let through a time they held back before.
@@ -2021,7 +2054,7 @@ async fn client_access(
 }
 
 /// Why a write to a workflow an extension set up is refused: its manifest
-/// owns everything but "Ask first", the time of day and pausing.
+/// owns everything but its level, the time of day and pausing.
 fn extension_refusal(before: &Workflow, after: &Workflow) -> Option<String> {
     let (_, key) = before.extension.as_ref()?;
     let same = after.name == before.name
@@ -2047,7 +2080,7 @@ fn extension_refusal(before: &Workflow, after: &Workflow) -> Option<String> {
         && after.conditions == before.conditions;
     (!same).then(|| {
         format!(
-            "The workflow {key} belongs to an extension: only Ask first, the time of day and \
+            "The workflow {key} belongs to an extension: only its level, the time of day and \
              pausing can be changed"
         )
     })
@@ -2860,8 +2893,8 @@ fn manifest_key(text: &str) -> bool {
 }
 
 /// The fields of a manifest's workflow the server takes. It has no tool,
-/// no web pages and no remote servers.
-const MANIFEST_FIELDS: [&str; 4] = ["name", "instructions", "saves", "runs_on"];
+/// no web pages and no remote servers. Its `saves` is read apart.
+const MANIFEST_FIELDS: [&str; 3] = ["name", "instructions", "runs_on"];
 /// A manifest's workflow names its one start with `trigger` and that
 /// kind's fields, which the app checks in this form.
 const MANIFEST_START_FIELDS: [&str; 7] = [
@@ -2938,9 +2971,16 @@ fn from_manifest(entry: &Value) -> Result<(String, Workflow), Vec<String>> {
         Ok(starts) => workflow.starts = starts,
         Err(errors) => problems.extend(errors),
     }
-    match workflow.assign(&given) {
-        Ok(()) => problems.extend(workflow.problems()),
-        Err(_) => problems.push("has a field of the wrong type".to_string()),
+    let saves = match fields.get("saves") {
+        None | Some(Value::Null) => Some(false),
+        Some(saves) => params::boolean(saves),
+    };
+    match (workflow.assign(&given), saves) {
+        (Ok(()), Some(saves)) => {
+            workflow.saves = saves;
+            problems.extend(workflow.problems());
+        }
+        _ => problems.push("has a field of the wrong type".to_string()),
     }
     if auto {
         // Where it runs is decided when it is set up ([`resolve_auto`]).
@@ -3027,8 +3067,9 @@ async fn ensure(
     let made: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
          runs_on, extension_id, extension_key, created_at, updated_at, extension_scopes, \
-         runs_on_auto) \
-         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $10, $11, $12) \
+         runs_on_auto, auto_since) \
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $10, $11, $12, \
+         CASE WHEN $6 THEN $10 END) \
          ON CONFLICT (account_id, user_id, extension_id, extension_key) \
          WHERE extension_id IS NOT NULL DO NOTHING RETURNING id",
     )
@@ -4303,7 +4344,7 @@ async fn begin(
     if let Trigger::HandedOff(handoff) = trigger {
         context["handoff"] = json!(handoff);
     }
-    // Whatever the agent's tier, an ask's changes wait beside the selection
+    // Whatever the workflow's level, an ask's changes wait beside the selection
     // (`agent::propose` marks them `margin_only`).
     if let Trigger::AskedInPlace(asked) = trigger {
         context["in_place"] = json!(asked);
@@ -6780,13 +6821,14 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
 }
 
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    // A change the app applies without asking is not one to review. An ask
-    // in place is answered in the note the member has open: it notifies
+    // A change the app applies without asking is not one to review, and
+    // neither is one of a workflow on Suggest, which waits where it applies.
+    // An ask in place is answered in the note the member has open: it notifies
     // nobody, and its failures pause nothing.
     let row = sqlx::query(&format!(
         "SELECT ended.status, ended.error, w.id, w.account_id, w.user_id, w.name, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = ended.id \
-          AND a.status = 'proposed' AND NOT {} AND NOT {}) AS waiting \
+          AND a.status = 'proposed' AND NOT w.suggest_only AND NOT {} AND NOT {}) AS waiting \
          FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
          AND NOT ended.context ?| array['replay', 'retrying', 'in_place']",
         agent::auto_apply_sql(),

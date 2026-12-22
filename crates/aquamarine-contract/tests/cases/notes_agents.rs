@@ -372,7 +372,7 @@ fn age_edits(env: &Env, ws: &Workspace) -> Outcome {
 fn workflow(ws: &Workspace, tool: &str, saves: bool) -> Result<String, String> {
     ws.create(
         "/workflows",
-        json!({ "name": tool, "instructions": null, "saves": saves, "tool": tool, "tool_arguments": {} }),
+        json!({ "name": tool, "instructions": null, "level": if saves { "auto" } else { "ask" }, "tool": tool, "tool_arguments": {} }),
     )
 }
 

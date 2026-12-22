@@ -3448,7 +3448,7 @@ describe("extension tabs", () => {
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
-    expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: true, enabled: true, extension: { id: "personal", key: "daily" } });
+    expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", level: "auto", enabled: true, extension: { id: "personal", key: "daily" } });
     expect(await status()).toEqual(["", "true", ["turn_off"], true]);
 
     const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();

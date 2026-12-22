@@ -186,7 +186,7 @@ describe("settings sections", () => {
         type(inCard("Start 1", "Time"), "06:30");
         tick("Fetch web pages");
         tick("Notion");
-        tick("Save at once");
+        button(form(), "Auto").click();
       });
       await add("Often", async () => {
         await addStart("interval");
@@ -197,10 +197,10 @@ describe("settings sections", () => {
         await addStart("change:CalendarEvent");
         choose(inCard("Start 1", "Change"), "deleted");
       });
-      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, starts: [], conditions: null, runs_on: "server", save_after_read: false };
+      const plain = { level: "ask", fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, starts: [], conditions: null, runs_on: "server", save_after_read: false };
       expect(sent("POST", "/workflows")).toEqual([
         { ...plain, name: "By hand", instructions: "Do By hand" },
-        { ...plain, name: "Mornings", instructions: "Do Mornings", starts: [start("schedule", { days: "MO,WE", run_at: "06:30" })], saves: true, fetches: true, remote_server_ids: ["s1"] },
+        { ...plain, name: "Mornings", instructions: "Do Mornings", starts: [start("schedule", { days: "MO,WE", run_at: "06:30" })], level: "auto", fetches: true, remote_server_ids: ["s1"] },
         { ...plain, name: "Often", instructions: "Do Often", starts: [start("interval", { every_hours: 12 })], runs_on: "device" },
         { ...plain, name: "On change", instructions: "Do On change", starts: [start("change", { on_record: "CalendarEvent", on_action: "deleted" })] }
       ]);
@@ -241,7 +241,7 @@ describe("settings sections", () => {
     }
   });
 
-  const saved = { instructions: "Do it", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null };
+  const saved = { instructions: "Do it", fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null };
   const taskAdded = { id: "st1", ...start("change", { on_record: "Task", on_action: "created" }) };
   const daily = (at = "07:00") => ({ id: `st-${at}`, ...start("schedule", { days: "daily", run_at: at }) });
 
@@ -653,7 +653,7 @@ describe("settings sections", () => {
   });
 
   // A function: the fake server changes the workflows it is given.
-  const proposal = (more: object = {}) => ({ ...saved, id: "p1", name: "Tidy inbox", starts: [taskAdded], enabled: false, saves: false, fetches: false, proposed_by: "Claude", proposed_saves: true, proposed_fetches: true, ...more });
+  const proposal = (more: object = {}) => ({ ...saved, id: "p1", name: "Tidy inbox", starts: [taskAdded], enabled: false, fetches: false, proposed_by: "Claude", proposed_saves: true, proposed_fetches: true, ...more });
 
   it.each([
     ["task:t1", "Plan the trip", "Task", { kind: "task_project", project_id: "pr1" }],
@@ -741,9 +741,9 @@ describe("settings sections", () => {
       expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours"]);
       expect(formButton("Discard")[0].dataset.variant).toBe("danger-quiet");
       const check = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!;
-      expect(check("Save at once").checked).toBe(false);
+      expect([...form().querySelectorAll(".segment button")].map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["Suggest", "false"], ["Ask", "true"], ["Auto", "false"]]);
       expect(check("Fetch web pages").checked).toBe(false);
-      expect([...form().querySelectorAll(".hint.sub")].map((h) => h.textContent)).toEqual(["Claude asked for this", "Claude asked for this"]);
+      expect([...form().querySelectorAll(".hint")].map((h) => h.textContent).filter((t) => t!.startsWith("Claude asked"))).toEqual(["Claude asked for this", "Claude asked for Auto"]);
       expect(field<HTMLTextAreaElement>("Instructions").value).toBe("Do it");
       // A proposal runs on the server, so a timed one offers no device.
       expect(form().textContent).not.toContain("Run on this device");
@@ -751,8 +751,8 @@ describe("settings sections", () => {
       formButton("Save and turn on")[0].click();
       await wait();
       expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/p1").map((r) => r.body)).toEqual([{
-        name: "Tidy inbox", saves: false, instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
-        starts: [{ kind: "schedule", days: "daily", run_at: "07:00", on_record: null, on_action: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false, enabled: true
+        name: "Tidy inbox", level: "ask", instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
+        starts: [{ kind: "schedule", days: "daily", run_at: "07:00", on_record: null, on_action: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false
       }]);
       expect(el.querySelector(".workflows h3")).toBeNull();
       expect(hint("Tidy inbox")).toBe("Every day at 07:00");
@@ -771,7 +771,7 @@ describe("settings sections", () => {
       formButton("Save")[0].click();
       await wait();
       const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/p1")!.body as Record<string, unknown>;
-      expect("enabled" in patch).toBe(false);
+      expect(patch).toMatchObject({ level: "ask", enabled: false });
       expect(server.state.workflows.find((w: { id: string }) => w.id === "p1")).toMatchObject({ proposed_by: null, enabled: false });
 
       const discard = async (name: string) => {
@@ -811,8 +811,8 @@ describe("settings sections", () => {
       formButton("Save and turn on")[0].click();
       await wait();
       expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/p1").map((r) => r.body)).toEqual([{
-        name: "Tidy inbox", saves: false, instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, fetches: false, remote_server_ids: [],
-        starts: [{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false, enabled: true
+        name: "Tidy inbox", level: "ask", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, fetches: false, remote_server_ids: [],
+        starts: [{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false
       }]);
       expect(server.state.workflows[0]).toMatchObject({ proposed_by: null, enabled: true });
     } finally {
@@ -820,10 +820,10 @@ describe("settings sections", () => {
     }
   });
 
-  it("refuses a proposal's review save that names a missing tag, and one past 20 workflows", async () => {
+  it("refuses a proposal's review save that names a missing tag, and one past 40 workflows", async () => {
     vi.useFakeTimers();
     try {
-      const mine = Array.from({ length: 19 }, (_, i) => ({ ...saved, id: `m${i}`, name: `Mine ${i}` }));
+      const mine = Array.from({ length: 39 }, (_, i) => ({ ...saved, id: `m${i}`, name: `Mine ${i}` }));
       const { server, el, wait, form, formButton } = await workflows({
         workflows: [...mine, proposal({ conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "nowhere" }] } }), proposal({ id: "p2", name: "Sort mail" })]
       });
@@ -837,11 +837,11 @@ describe("settings sections", () => {
       expect(document.getElementById("note")?.textContent).toContain("There is no tag named nowhere in this workspace");
       expect(form()).not.toBeNull();
 
-      server.state.workflows.push({ ...saved, id: "m19", name: "Mine 19" });
+      server.state.workflows.push({ ...saved, id: "m39", name: "Mine 39" });
       formButton("Cancel")[0].click();
       await wait();
       await review("Sort mail");
-      expect(document.getElementById("note")?.textContent).toContain("You can have at most 20 workflows. Delete one first.");
+      expect(document.getElementById("note")?.textContent).toContain("You can have at most 40 workflows. Delete one first.");
       expect(server.state.workflows.find((w: { id: string }) => w.id === "p2")).toMatchObject({ proposed_by: "Claude" });
     } finally {
       vi.useRealTimers();
@@ -1102,10 +1102,10 @@ describe("settings sections", () => {
       const edit = el.querySelector<HTMLFormElement>("form.ai-form")!;
       expect(edit.querySelector("#workflow-name, textarea, [aria-label=Step]")).toBeNull();
       type(edit.querySelector<HTMLInputElement>("input[type=time]")!, "07:15");
-      [...edit.querySelectorAll("label")].find((l) => l.textContent === "Save at once")!.querySelector("input")!.click();
+      button(edit, "Auto").click();
       submit(edit);
       await wait();
-      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ name: "Morning brief", saves: true, starts: [start("schedule", { days: "daily", run_at: "07:15" })] }]);
+      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ name: "Morning brief", level: "auto", starts: [start("schedule", { days: "daily", run_at: "07:15" })] }]);
       server.state.requests.length = 0;
 
       const answer = async (label: string) => {
@@ -1155,7 +1155,7 @@ describe("settings sections", () => {
       submit(edit());
       await wait();
       const body = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/e1").map((r: { body: unknown }) => r.body);
-      expect(body).toEqual([{ name: "Morning brief", saves: false, starts: [start("schedule", { days: "daily", run_at: "07:15" })] }]);
+      expect(body).toEqual([{ name: "Morning brief", starts: [start("schedule", { days: "daily", run_at: "07:15" })] }]);
     } finally {
       vi.useRealTimers();
     }
@@ -1586,7 +1586,7 @@ describe("settings sections", () => {
       const { server, el, wait, form, field, pick } = await workflows({ ai: { servers: [notion] }, workflowTools });
       const { choose, box, hints } = stepForm(form, field);
       const posted = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows").map((r) => r.body);
-      const plain = { saves: false, fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "server", save_after_read: false };
+      const plain = { level: "ask", fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "server", save_after_read: false };
 
       button(el, "New workflow").click();
       type(field("Name"), "Morning");
@@ -1595,7 +1595,7 @@ describe("settings sections", () => {
       await wait();
       expect(field("Instructions")).toBeUndefined();
       expect(box("Fetch web pages")).toBeUndefined();
-      expect(box("Save at once")).toBeDefined();
+      expect(button(form(), "Auto")).toBeDefined();
       expect([...field<HTMLSelectElement>("Tool").querySelectorAll("optgroup")].map((g) => [g.label, ...[...g.children].map((o) => o.textContent)])).toEqual([["Notion", "Search"]]);
 
       choose("Tool", "routines_start");

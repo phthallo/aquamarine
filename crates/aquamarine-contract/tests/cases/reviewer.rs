@@ -34,14 +34,14 @@ fn agent(ws: &Workspace, body: Value) -> Result<(String, String), String> {
         "/workflows",
         json!({ "name": format!("{} tonight", body["name"].as_str().unwrap_or("")),
                 "instructions": "Propose today's changes.", "runs_on": "device",
-                "saves": false, "agent_id": id }),
+                "level": "ask", "agent_id": id }),
     )?;
     Ok((id, workflow))
 }
 
 /// One run of `workflow` on the member's device that proposes `calls`,
 /// with `meanwhile` done before it finishes. Answers the run's id.
-fn run(
+pub(super) fn run(
     ws: &Workspace,
     workflow: &str,
     calls: Value,
@@ -82,7 +82,7 @@ fn review_of(ws: &Workspace, run: &str) -> Result<Value, String> {
         .ok_or_else(|| format!("run {run} has no waiting change: {}", waiting.body))
 }
 
-fn reviews(env: &Env, ws: &Workspace) -> Result<i64, String> {
+pub(super) fn reviews(env: &Env, ws: &Workspace) -> Result<i64, String> {
     env.scalar(
         sqlx::query_scalar(
             "SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = 'workflow_review'",
@@ -100,17 +100,14 @@ fn holds(env: &Env) -> Outcome {
     let ws = with_model(env)?;
     let (_, sorter) = agent(&ws, json!({ "name": "Sorter" }))?;
     let (_, planner) = agent(&ws, json!({ "name": "Planner" }))?;
-    let (reviewer, _) = agent(&ws, json!({ "name": "Reviewer", "slug": "reviewer" }))?;
+    let (reviewer, reviewing) = agent(&ws, json!({ "name": "Reviewer", "slug": "reviewer" }))?;
     ws.post(
         "/settings/agents",
         json!({ "name": "Second", "slug": "reviewer" }),
     )?
     .refused(422, "You already have this agent")?;
-    ws.put(
-        &format!("/agents/{reviewer}/tiers"),
-        json!({ "tier": "auto" }),
-    )?
-    .ok()?;
+    let reviewing = format!("/workflows/{reviewing}");
+    ws.patch(&reviewing, json!({ "level": "auto" }))?.ok()?;
     let task = ws.create("/tasks", json!({ "title": "Sponsor packets" }))?;
     let create = |title: &str| json!([{ "id": "a", "name": "tasks_create", "arguments": { "title": title } }]);
 
@@ -162,11 +159,7 @@ fn holds(env: &Env) -> Outcome {
     week.same("/week/done", json!(2))?;
     week.same("/week/undone", json!(1))?;
 
-    ws.put(
-        &format!("/agents/{reviewer}/tiers"),
-        json!({ "tier": "ask" }),
-    )?
-    .ok()?;
+    ws.patch(&reviewing, json!({ "level": "ask" }))?.ok()?;
     let noted = run(&ws, &planner, create("Call Maya"), || Ok(()))?;
     // Planner's own earlier " call maya " is replaced by this run's, so
     // Sorter's and this one wait.
