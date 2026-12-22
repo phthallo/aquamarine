@@ -739,7 +739,7 @@ describe("settings sections", () => {
       const check = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!;
       expect([...form().querySelectorAll(".segment button")].map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["Suggest", "false"], ["Ask", "true"], ["Auto", "false"]]);
       expect(check("Fetch web pages").checked).toBe(false);
-      expect([...form().querySelectorAll(".hint")].map((h) => h.textContent).filter((t) => t!.startsWith("Claude asked"))).toEqual(["Claude asked for this", "Claude asked for Auto"]);
+      expect([...form().querySelectorAll(".hint")].map((h) => h.textContent).filter((t) => t!.startsWith("Claude asked"))).toEqual(["Claude asked for Auto", "Claude asked for this"]);
       expect(field<HTMLTextAreaElement>("Instructions").value).toBe("Do it");
       // A proposal runs on the server, so a timed one offers no device.
       expect(form().textContent).not.toContain("Run on this device");
