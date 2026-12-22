@@ -286,6 +286,25 @@ is enabled. Records are scoped to the workspace. The person can encrypt a
 collection end to end. The extension's code does not change, because the app
 seals and opens the records on the device.
 
+A collection may have a `listing` beside its `schema`, which describes it for
+the app's Collections screen. That screen is not in the app yet: for now
+the app only checks and keeps the listing.
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `name`, `singular` | yes | What the collection and one record are called, such as "Films" and "film"; at most 40 characters each |
+| `icon` | yes | One of the icons `views.register` takes. Any other shows as a puzzle piece |
+| `view` | yes | The id of the registered view the collection opens in. It must open a record at the record's id. Each listing needs its own view |
+| `title` | yes | The text field that names a record |
+| `subtitle` | no | A second field to show with it |
+| `filters` | no | At most 3 fields to filter by, each a boolean or one with an `enum`. A boolean that is not set counts as false |
+| `new` | no | The path in `view` of the form for a new record |
+
+The app refuses a manifest whose listing lacks a required key or names a
+field the schema does not have, and the error names the field. A view id is
+only known once the extension runs, so a listing whose view is never
+registered is left out without an error.
+
 Registering (`PUT`) and removing (`DELETE`) an extension need a workspace owner
 or admin as well as the scope, so a plain member cannot enable or uninstall one.
 Listing needs `read:settings`.
