@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::blocks::{
     self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
+use super::browser::suggest::{self, SUGGEST_BROWSER_TASK};
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::workspace::{self, Writes};
@@ -44,6 +45,7 @@ const RESERVED: &[&str] = &[
     JOURNAL_NOTE,
     NOT_JOURNAL,
     SUGGEST_FILING,
+    SUGGEST_BROWSER_TASK,
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -530,6 +532,8 @@ pub(super) struct Toolbox {
     journal: bool,
     /// With `suggest_filing`, for a capture run whose filing is not off.
     files: bool,
+    /// With `suggest_browser_task`, where the member could start one.
+    browser: bool,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
     /// Set once a read of this run opened a key copy, or from the run's row
@@ -837,6 +841,7 @@ impl Toolbox {
             bare: false,
             journal: false,
             files: false,
+            browser: false,
             reads: None,
             read: AtomicBool::new(false),
             read_kinds: Vec::new(),
@@ -1086,6 +1091,9 @@ impl Toolbox {
             if self.files {
                 out.push(blocks::filing_definition());
             }
+            if self.suggests_browser() {
+                out.push(suggest::definition());
+            }
         }
         out.extend(
             self.tools
@@ -1230,6 +1238,18 @@ impl Toolbox {
 
     pub(super) fn files(&self) -> bool {
         self.files && !self.bare
+    }
+
+    pub(super) fn suggesting_browser(&mut self) {
+        self.browser = true;
+    }
+
+    /// Whether `suggest_browser_task` is offered now. A rule that asks lets
+    /// it through, as the member starts the task themselves.
+    pub(super) fn suggests_browser(&self) -> bool {
+        self.browser
+            && !self.bare
+            && labels::decide(&self.standing(), Sink::Outbound, Kind::Browser).rule != Rule::Block
     }
 
     /// For a run of a workflow an extension's manifest declares: only the

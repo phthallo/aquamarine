@@ -4,7 +4,8 @@
 //! `POST /working/:id/stop` stops one.
 //!
 //! A row names its record only by kind and id, and its steps by the
-//! summaries of the changes the run has made, which hold no sealed text.
+//! summaries of the changes the run has made, which hold no sealed text. A
+//! browser task's row also has `browser`, as `GET /ai/runs/:id` answers it.
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -148,9 +149,11 @@ async fn index(
         })?),
     };
     let fresh = time::now() - TimeDelta::minutes(STALE_MINUTES);
-    // A workflow's try (`workflow_tries`) shows only in its runs pane.
+    // A workflow's try (`workflow_tries`) shows only in its runs pane. A
+    // browser task may wait a day for the member and ends itself.
     let running = "r.account_id = $1 AND r.user_id = $2 AND r.status = 'running' \
-         AND r.updated_at > $3 AND NOT r.context ? 'replay'";
+         AND NOT r.context ? 'replay' AND (r.updated_at > $3 OR EXISTS ( \
+           SELECT 1 FROM browser_tasks b WHERE b.run_id = r.id AND b.phase <> 'ended'))";
     let waiting = "w.account_id = $1 AND w.user_id = $2 AND w.enabled \
          AND w.session_next_at IS NOT NULL \
          AND NOT EXISTS (SELECT 1 FROM ai_runs o WHERE o.workflow_id = w.id \
@@ -214,6 +217,7 @@ async fn index(
     .bind(ctx.user.id)
     .fetch_all(&mut *conn)
     .await?;
+    let mut browser_tasks = browser::infos(&mut conn, &runs).await?;
     let mut items = Vec::new();
     let mut last = None;
     for row in shown {
@@ -249,6 +253,13 @@ async fn index(
         }
         if kind == "session" || kind == "waiting" {
             item["run_number"] = json!(row.try_get::<i64, _>("number")?);
+        }
+        if let Some(task) = browser_tasks.remove(&id) {
+            // Empty until the plan names the task.
+            if task["title"].as_str().is_some_and(|name| !name.is_empty()) {
+                item["title"] = task["title"].clone();
+            }
+            item["browser"] = task;
         }
         if let Some(next) = row.try_get::<Option<NaiveDateTime>, _>("next_at")? {
             item["next_at"] = json!(time::json(next, ctx.zone));

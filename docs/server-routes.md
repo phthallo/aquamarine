@@ -804,7 +804,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
 - [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments, step?, outputs? }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`. A run of steps takes a tool step's call alone, with `step` and `outputs`, checked against the saved step; cases `ai/workflows-device-loop`, `device/steps-run-on-device`)
 - [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
-- [x] POST /api/v1/browser/tasks (full session; `{ prompt, sites?, canvas_id?, page_id? }`, answered 202 with the run; cases `browser/`)
+- [x] POST /api/v1/browser/tasks (full session; `{ prompt, sites?, canvas_id?, page_id? }`, answered 202 with the run, whose `browser` lists each site's state and last step; cases `browser/`. An ask's answer can suggest a task in a `browser_task` block, which starts nothing)
 - [x] POST /api/v1/browser/tasks/:id/pause (full session)
 - [x] GET /api/v1/browser/tasks/:id (this and the four below need `browser:tasks`; the last three also need the header `X-Aquamarine-Task-Key`)
 - [x] POST /api/v1/browser/tasks/:id/start (once; answers the key)
@@ -2644,7 +2644,7 @@ note the assistant makes with `notes_create` is saved with `draft: true`;
 every page JSON answers `draft` (boolean), and `PATCH /pages/:id` sets or
 clears it. The model cannot set or clear the flag.
 
-- [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps` and `step_count`; the first page also has `finished`, up to 10 runs ended in the last 7 days, each with `id`, `writer`, `title`, `status` (`done`, `failed`, `stopped`), `at`, `target`, `workflow_id`, `made`, `waiting` and `summary`)
+- [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes, their browser tasks that have not ended (with the run's `browser`), and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps` and `step_count`; the first page also has `finished`, up to 10 runs ended in the last 7 days, each with `id`, `writer`, `title`, `status` (`done`, `failed`, `stopped`), `at`, `target`, `workflow_id`, `made`, `waiting` and `summary`)
 - [x] POST /api/v1/working/{id}/stop (full session; cancels the run, or ends the session of a workflow id, clears its next run and drops sealed text held for it; 404 when nothing was running)
 
 ### Unit 35: Push notifications (new in Rust)
