@@ -810,6 +810,12 @@ export class Api {
   claimWorkflow(id: string) { return this.post<{ id: string; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }
   // 10 runs, newest first; with `before`, the 10 older than that run.
   workflowRuns(id: string, before?: string) { return this.get<AiRun[]>(`/workflows/${id}/runs${before ? `?before=${encodeURIComponent(before)}` : ""}`); }
+  // 30 runs of the member's workflows, newest first; with `before`, those older than that run.
+  allWorkflowRuns(filter: { before?: string; workflow?: string; result?: string; days?: number; q?: string }) {
+    const query: Record<string, string> = {};
+    for (const [key, value] of Object.entries(filter)) if (value) query[key] = String(value);
+    return this.send<AiRun[]>("GET", "/workflows/runs", { query });
+  }
   // A try saves nothing: its changes come back as `tried`. Only the latest
   // try is kept, for a day.
   tryWorkflow(id: string, on: { on: "last_week" } | { on: "record"; record: "Task" | "Page"; id: string }) { return this.post<{ run_id: string }>(`/workflows/${id}/try`, on); }
@@ -859,7 +865,7 @@ export class Api {
   aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
   // Changes applied in the last day that can still be undone.
   aiUndoable() { return this.get<AiAction[]>("/ai/actions?status=undoable"); }
-  // Note writes of "Save at once" workflow runs that wait for a device to
+  // Note writes of workflow runs on Auto that wait for a device to
   // encrypt them, oldest first.
   aiAutoApply() { return this.get<AiAction[]>("/ai/actions?auto_apply=1"); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }

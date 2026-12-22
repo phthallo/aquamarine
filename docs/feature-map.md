@@ -107,13 +107,13 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `palette.test.tsx`; `node script/drive.mjs go server-stats screenshot /tmp/x.png`
 
 ### Agents
-- **Reach:** the sidebar's More group, Agents; the palette's Agents command.
-- **Route:** `go agents`
-- **Behaviour:** [agents screen](behaviour/ai/agents-screen.md), [notes agents](behaviour/ai/notes-agents.md).
-- **Proof:** `agents.test.tsx`; contract cases `agents/tiers`, `notifications/interruption-budget-quiets-the-rest`; `node script/drive.mjs go agents screenshot /tmp/x.png`
+- **Reach:** the Agents and Ready-made tabs of "Workflows and agents" (sidebar, palette).
+- **Route:** `go 'workflows?tab=agents'` (the old `agents` opens it), `go 'workflows?tab=ready-made'`
+- **Behaviour:** [workflows](behaviour/workflows.md#the-agents-tab), [notes agents](behaviour/ai/notes-agents.md).
+- **Proof:** `workflows_and_agents.test.tsx`; contract cases `agents/workflow-levels`, `agents/runs-of-every-workflow`, `notifications/interruption-budget-quiets-the-rest`; `node script/drive.mjs go 'workflows?tab=agents' screenshot /tmp/x.png`
 
 ### Reviewer
-- **Reach:** Today, the Needs you tab: "Reviewer held back N" and Show at the end of an agent's group; Settings, Models and tools, Agents.
+- **Reach:** Today, the Needs you tab: "Reviewer held back N" and Show at the end of an agent's group; the Agents tab of "Workflows and agents".
 - **Route:** `go today`
 - **Behaviour:** [reviewer](behaviour/ai/reviewer.md).
 - **Proof:** `needs_you.test.tsx`; contract case `reviewer/holds-repeated-and-stale-sets`; `node script/drive.mjs seed --agents-night`, then `go today click 'Needs you 5' click Show screenshot /tmp/x.png`
@@ -138,10 +138,10 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `instructions_diff.test.tsx`; contract case `agents/self-tuning`
 
 ### Offering Auto
-- **Reach:** Today, the Needs you tab: in an agent's group, "You accepted all of <agent>'s changes N times in 2 weeks. Let it save without asking?" with "Turn on Auto"; "Auto since <day>" on the Agents screen; "Back to Ask" on the notification of the agent's first run on Auto.
-- **Route:** `go today`, `go agents`
+- **Reach:** Today, the Needs you tab: "You accepted all of <workflow>'s changes N times in 2 weeks. Let it save without asking?" with "Turn on Auto"; "Auto since <day>" under Changes in the open workflow; "Back to Ask" on the notification of the workflow's first run on Auto.
+- **Route:** `go today`, `go workflows`
 - **Behaviour:** [standing agents](behaviour/agents/standing.md#offering-auto).
-- **Proof:** `needs_you.test.tsx`, `agents.test.tsx`, `notifications.test.tsx`; contract case `agents/auto-offer`
+- **Proof:** `needs_you.test.tsx`, `notifications.test.tsx`; contract case `agents/auto-offer`
 
 ### People pages
 - **Reach:** Today, the Needs you tab: a row "<person> · last talked about: <topic>, <day>" with Add and ✕, from the People pages agent (agents gallery, people). Add shows on the person's page under Last talked.
@@ -292,7 +292,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Workflows
 - **Route:** `go workflows` (its own screen; the old `settings/workflows` opens it). Also from the sidebar's optional links, the palette and "Automate…" in a task's or note's menu (`go workflows?automate=task:<id>`), and the composer's Workflow reading (`workflows?draft=<json>`).
-- **Contains:** the member's workflows, their runs and key copies, in a pane beside the list, with "Try on last week" and "Try on this record" above the runs (`POST /workflows/:id/try`). "History" and "Export" links above Try open the workflow's earlier settings with Restore (`GET /workflows/:id/versions`) and save it as a file; "Import" in the header adds workflows from a file, paused (`docs/behaviour/workflow-history.md`). A run may go on in a session of up to 8 runs that share a plan note in `System/Sessions` (no screen of its own). Up to 8 steps per workflow (`steps`, `{{step N}}`), relative starts (minutes, hours or days before or after an event or due date, with a "Before each event" shortcut), presence starts ("You come or go": back, away, quiet hours, focus start or end), the "Calendar is free" clock condition, `notify_me`, one retry after provider errors, tokens per run, a monthly token limit and a "Runs a day" limit with today's use under Settings > Models and tools > "Workflow usage", and a "Pause all" switch in the Workflows header that stops everything but the member from starting a workflow; a paused workflow shows in Needs you with "Resume". On a runner with coding turned on, a device run that reads and changes tasks can use `code_change` to open a draft pull request for a task in an allowlisted GitHub repository (`aquamarine-runner coding`, no screen; `docs/behaviour/ai/coding-on-runners.md`). An extension's device workflow is sent the records of its end-to-end encrypted collections and may propose updates to them (`device_context.records`, no screen). An extension's workflow declared `runs_on: "auto"` runs on the member's devices while a collection it reaches is end-to-end encrypted, and on the server otherwise, with the line "Runs on your devices while Posts are encrypted" in its pane. A device or runner walks a workflow's steps, or its one tool, itself, and the server checks each tool step's call against the saved step (`steps` in the claim and offer, `step` and `outputs` on a tool call).
+- **Contains:** the tabs Workflows, Agents, Runs and Ready-made. The Workflows tab lists the member's workflows with what each runs with and its level (Off, Suggest, Ask, Auto), and opens one in a pane beside the list, with "Try on last week" and "Try on this record" above its runs (`POST /workflows/:id/try`). The Runs tab lists the runs of every workflow (`GET /workflows/runs`). "History" and "Export" in a workflow's menu open the workflow's earlier settings with Restore (`GET /workflows/:id/versions`) and save it as a file; "Import" in the header's More menu adds workflows from a file, paused (`docs/behaviour/workflow-history.md`). A run may go on in a session of up to 8 runs that share a plan note in `System/Sessions` (no screen of its own). Up to 8 steps per workflow (`steps`, `{{step N}}`), relative starts (minutes, hours or days before or after an event or due date, with a "Before each event" shortcut), presence starts ("You come or go": back, away, quiet hours, focus start or end), the "Calendar is free" clock condition, `notify_me`, one retry after provider errors, tokens per run, a monthly token limit and a "Runs a day" limit with today's use under Settings > Models and tools > "Workflow usage", and "Pause all" in the header that stops everything but the member from starting a workflow; a paused workflow shows in Needs you with "Resume". On a runner with coding turned on, a device run that reads and changes tasks can use `code_change` to open a draft pull request for a task in an allowlisted GitHub repository (`aquamarine-runner coding`, no screen; `docs/behaviour/ai/coding-on-runners.md`). An extension's device workflow is sent the records of its end-to-end encrypted collections and may propose updates to them (`device_context.records`, no screen). An extension's workflow declared `runs_on: "auto"` runs on the member's devices while a collection it reaches is end-to-end encrypted, and on the server otherwise, with the line "Runs on your devices while Posts are encrypted" in its pane. A device or runner walks a workflow's steps, or its one tool, itself, and the server checks each tool step's call against the saved step (`steps` in the claim and offer, `step` and `outputs` on a tool call).
 - **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `workflow_steps.test.tsx`, `device_workflows.test.ts`; `workflow_export.test.ts`; contract cases `ai/workflows-session-resumes`, `ai/workflows-try`, `ai/workflows-steps`, `ai/workflows-relative-starts`, `ai/workflows-presence-starts`, `ai/workflows-token-cap`, `ai/workflows-daily-runs-and-pause`, `ai/workflows-pause-after-failures`, `workflow_versions/save-pause-restore`, `workflow_versions/steps-restore`, `device_records/sealed-collection`, `workflows/runs-on-auto`, `workflows/runs-on-auto-notes`, `device/steps-run-on-device`, `device/single-tool-on-device`, `runner/runs-a-steps-workflow`; `device_run_text.test.ts` with `cargo test -p aquamarine-core --all-features --lib device_run_text` (one fixture); `cargo test -p aquamarine-core --all-features --lib workflow_steps`; `cargo test -p aquamarine-runner coding`; `node script/drive.mjs go workflows screenshot /tmp/x.png`
 
 ### History
@@ -380,17 +380,17 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** contract cases `research/watches`, `research/draft-answer-and-discard`, `research/reading-digest`, `research/kickoff-once`; `page_tree.test.tsx` "offers Watch page in a listed web clip's row menu…"; `pages.test.tsx` "offers Stop watching while…"; `actions.test.tsx` "watching a web clip"; `needs_you.test.tsx` "shows a quiet line for each watched page…"; `editor.test.ts` "a draft answer".
 
 ### Study agents
-- **Reach:** the agent packs in `community/agents/study/`, added from the Agents screen: Lecture flashcards, Exam practice and Study sessions. Their changes wait in Needs you: cards in a lecture note's Flashcards section, a "Practice quiz: <exam>" task, and times for Study's session tasks.
+- **Reach:** the agent packs in `community/agents/study/`, added from the Ready-made tab: Lecture flashcards, Exam practice and Study sessions. Their changes wait in Needs you: cards in a lecture note's Flashcards section, a "Practice quiz: <exam>" task, and times for Study's session tasks.
 - **Behaviour:** [study agents](behaviour/agents/study.md).
 - **Proof:** `cargo test -p aquamarine-server --lib study_agents`; contract cases `audience-agents/study-lecture-cards`, `audience-agents/study-exam-practice`, `audience-agents/study-sessions`.
 
 ### Studio agents
-- **Reach:** the agent packs in `community/agents/studio/`, added from the Agents screen: Image palettes and Moodboard offers. Their changes wait in Needs you: a palette tag on a library image or a new palette of its colours, and a file card for the image on a moodboard's canvas.
+- **Reach:** the agent packs in `community/agents/studio/`, added from the Ready-made tab: Image palettes and Moodboard offers. Their changes wait in Needs you: a palette tag on a library image or a new palette of its colours, and a file card for the image on a moodboard's canvas.
 - **Behaviour:** [studio agents](behaviour/agents/studio.md).
 - **Proof:** `cargo test -p aquamarine-server --lib studio_agents`; contract cases `audience-agents/studio-image-palettes`, `audience-agents/studio-moodboard-offers`.
 
 ### Dev agents
-- **Reach:** the agent packs in `community/agents/dev/`, added from the Agents screen: Dev log and Pull requests. Their changes wait in Needs you: a Journal line in the daily note for a finished task with a pull request, a ticked task when its pull request merges, and a "Fix CI on <branch>" task when checks fail. Pull requests runs only on a runner with coding on.
+- **Reach:** the agent packs in `community/agents/dev/`, added from the Ready-made tab: Dev log and Pull requests. Their changes wait in Needs you: a Journal line in the daily note for a finished task with a pull request, a ticked task when its pull request merges, and a "Fix CI on <branch>" task when checks fail. Pull requests runs only on a runner with coding on.
 - **Behaviour:** [dev agents](behaviour/agents/dev.md); [code changes on a runner](behaviour/ai/coding-on-runners.md).
 - **Proof:** `cargo test -p aquamarine-server --lib dev_agents`; `cargo test -p aquamarine-runner`; contract case `audience-agents/dev-log`.
 

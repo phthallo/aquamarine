@@ -47,17 +47,15 @@ import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type S
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
 const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
 
-// A row with `href` opens that screen instead of a subpage. An `unlisted`
-// one has no row among the links; its tab opens it from elsewhere.
-export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string; href?: string; unlisted?: boolean }[]>> = {
+// An `unlisted` one has no row among the links; its tab opens it from elsewhere.
+export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string; unlisted?: boolean }[]>> = {
   Appearance: [
     { id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" },
     { id: "custom-css", label: "Custom CSS" }, { id: "eink", label: "E-ink display" }
   ],
   "Models and tools": [
     { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" },
-    { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" },
-    { id: "agents", label: "Agents", href: "#/agents" }
+    { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
   ],
   // The services open from the Integrations list, by the server's keys.
   Integrations: [
@@ -112,17 +110,10 @@ function SubpageLinks(props: { title?: string }) {
     <div class="group">
       <Show when={props.title}><h2>{props.title}</h2></Show>
       <For each={(SUBPAGES[tab()] || []).filter((p) => !p.unlisted)}>{(page) => (
-        <Show when={page.href} fallback={
-          <button type="button" class="row subpage-link" data-subpage={page.id} onClick={(e) => openSub(page.id, e.currentTarget)}>
-            <span class="label">{page.label}</span>
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        }>{(href) => (
-          <a class="row subpage-link" href={href()}>
-            <span class="label">{page.label}</span>
-            <ChevronRight size={16} aria-hidden="true" />
-          </a>
-        )}</Show>
+        <button type="button" class="row subpage-link" data-subpage={page.id} onClick={(e) => openSub(page.id, e.currentTarget)}>
+          <span class="label">{page.label}</span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
       )}</For>
     </div>
   );

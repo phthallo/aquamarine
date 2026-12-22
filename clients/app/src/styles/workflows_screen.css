@@ -1,25 +1,75 @@
-/* The Workflows screen (screens/workflows_screen.tsx); its rows and form are
-   screens/settings/workflows.tsx, styled in app.css under .workflows. */
-.workflows-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
-.workflows-head h1 { flex: 1; min-width: 0; }
-.workflows-pause { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--ink-2); }
-/* A row's actions sit at its end, under "New workflow", as they did in Settings. */
-.workflows-screen .workflows .row:not(.block):has(> .row) { justify-content: space-between; flex-wrap: nowrap; }
-.workflows-screen .workflows h3 { margin: 20px 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
-/* The phone's top bar or a widget's tab names the screen (.repeats-bar). */
-:is(:root[data-phone="on"], .widget-body.screen) .workflows-head { justify-content: flex-end; }
-/* The open workflow's pane sits beside the list and scrolls on its own; in a
-   narrow tile or on a phone it takes the list's place until closed. */
+/* Workflows and agents (screens/workflows_screen.tsx, screens/workflows).
+   The workflow form is screens/settings/workflows.tsx, styled in
+   app/workflows.css. */
 .workflows-screen { container-type: inline-size; }
-.workflows-screen .workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); column-gap: 32px; align-items: start; }
-/* The header keeps the list's width, so "New workflow" stays over the rows' actions. */
-.workflows-screen .workflows > :not(.workflow-pane) { grid-column: 1; }
-.workflow-pane { grid-column: 2; grid-row: 1 / span 99; position: sticky; top: 0; max-height: calc(100dvh - 96px); overflow-y: auto; padding-left: 24px; border-left: 1px solid var(--line); }
-.workflow-pane-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.workflow-pane-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+.workflows-screen h3 { margin: 20px 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+/* The phone's top bar or a widget's tab names the screen (.repeats-bar). */
+.workflows-screen > header .actions { margin-left: auto; }
+.workflows-tabs { margin-bottom: 12px; }
+
+.workflows-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 8px; }
+.workflows-filters .search-box { flex: 1 1 140px; max-width: 240px; margin-right: 8px; padding: 6px 10px; font-size: var(--text-base); }
+/* Its text lines up with the column head above it. */
+.workflows-level .workflows-pick { margin-left: calc(-1 * var(--btn-pad-sm)); }
+.workflows-pick { font-weight: 400; color: var(--ink-2); }
+
+.workflows-paused { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; font-size: var(--text-sm); }
+.workflows-paused > button { display: none; font-size: inherit; }
+.workflow-examples { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.workflows-tab { container-type: inline-size; }
+.workflows-table tr > :first-child { padding-left: 0; }
+.workflows-table tr > :last-child { padding-right: 0; }
+.workflows-table td { height: 46px; padding-block: 6px; vertical-align: middle; color: var(--ink-2); }
+.workflows-table .workflows-name { width: 26%; color: var(--ink); overflow-wrap: anywhere; }
+.workflows-name > .hint { display: block; }
+.workflows-name b { font-weight: 500; }
+.workflows-name > .workflows-under { display: none; }
+.workflows-attention { color: var(--ink-2); }
+.workflows-attention > button { min-height: 24px; margin-left: 8px; font-size: inherit; font-weight: 400; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.workflows-attention > button:hover { text-decoration-color: currentColor; }
+.workflows-table .gview-open { display: inline-flex; align-items: center; min-height: 24px; }
+.workflows-failed { min-height: 24px; font-size: inherit; font-weight: inherit; text-align: left; white-space: normal; }
+.workflows-result > span > .workflows-failed { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflows-review { display: flex; width: fit-content; min-height: 24px; margin-left: -1px; font-size: var(--text-sm); font-weight: 500; color: var(--ink); }
+.workflows-table :is(.num, .workflows-level, .workflows-with) { white-space: nowrap; }
+.workflows-with { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.workflows-more, .workflows-act { width: 1%; white-space: nowrap; text-align: right; }
+.workflows-result { max-width: 0; width: 60%; }
+.workflows-result > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The button cuts its own text, and its focus outline must show whole. */
+.workflows-result > span:has(> .workflows-failed) { overflow: visible; }
+.workflows-row.off :is(td, .gview-open) { color: var(--ink-3); }
+.workflows-table .workflows-row[aria-current="true"] { background: var(--surface); }
+.workflows-group h2 { margin: 20px 0 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+
+/* The open record sits beside its list, which keeps its name and level. */
+.workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); column-gap: 28px; align-items: start; }
+.workflows-list { min-width: 0; }
+.workflow-pane { min-width: 0; }
+/* The name, Run now and Close stay in view over a long form and its runs, and
+   above the form's own sticky buttons as those scroll under it. */
+.workflow-pane-head { position: sticky; top: 0; z-index: calc(var(--z-sticky) + 1); display: flex; align-items: center; gap: 4px; margin: -8px 0 4px; padding-block: 8px; background: var(--pane-bg, var(--bg)); }
+.workflow-pane :is(h3, summary, input, select, textarea, button, .run-row) { scroll-margin-top: 72px; }
+.workflow-pane-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; outline: none; }
+.workflow-pane-back { display: none; }
 /* A field stack with 16px between fields. The kit's `block` utility would
    otherwise make the form's .row.block a plain block with no gap. */
-.workflow-pane .ai-form { display: flex; flex-direction: column; align-items: stretch; gap: 16px; padding: 0; }
+.workflow-pane .row.ai-form { display: flex; flex-direction: column; align-items: stretch; gap: 16px; max-width: 680px; padding: 0; }
+.workflow-pane .ai-form > .ai-fields > .field { font-weight: 400; }
+.workflow-pane .ai-fields .field:has(> textarea) { grid-column: 1 / -1; }
+.workflows:has(> .workflow-pane) :is(.workflows-starts, .workflows-with, .workflows-last, .workflows-more) { display: none; }
+.workflows:has(> .workflow-pane) .workflows-level { width: 1%; }
+.workflows:has(> .workflow-pane) .workflows-under { display: block; }
+/* Save stays in view while the form is longer than the pane. */
+.workflow-pane .ai-form > .form-actions { position: sticky; bottom: 0; z-index: var(--z-sticky); padding-block: 10px; background: var(--pane-bg, var(--bg)); }
+.workflow-pane .ai-form :is(input, select, textarea, button) { scroll-margin-bottom: 64px; }
+.workflows-fact { display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 8px; min-height: 40px; margin: 0; padding-inline: 0; border: 0; font-size: var(--text-base); font-weight: 400; color: var(--ink); }
+.workflows-fact > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+p.workflows-fact > span:first-child { flex: 1 0 auto; }
+p.workflows-fact > .hint { text-align: right; }
+.workflows-fact > svg { flex: none; width: 16px; height: 16px; color: var(--ink-3); }
+
 .workflow-try { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .workflow-try-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workflow-try-row select { flex: 1 1 10em; min-width: 0; }
@@ -30,8 +80,38 @@
 .workflow-step-head { display: flex; align-items: center; gap: 4px; }
 .workflow-step-head > .label { flex: 1; }
 .workflow-step-head > button { margin-block: -6px; }
-@container (max-width: 760px) {
-  .workflows-screen .workflows:has(> .workflow-pane) { display: block; }
-  .workflows-screen .workflows:has(> .workflow-pane) > :not(.workflow-pane) { display: none; }
-  .workflow-pane { position: static; max-height: none; overflow: visible; padding-left: 0; border-left: 0; }
+
+/* Narrow: each row is a name over what the hidden columns said, and an open
+   record takes the whole page until closed. */
+@container (max-width: 720px) {
+  .workflows-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; }
+  .workflows-tabs > button { flex: none; }
+  .workflows-table thead, .workflows-table :is(.workflows-starts, .workflows-with, .workflows-last, .workflows-result) { display: none; }
+  .workflows-table .workflows-name { width: auto; }
+  .workflows-name > .workflows-under { display: block; }
+  .workflows-paused > button { display: inline-flex; }
+  .workflows-table td.workflows-level { width: 1%; }
+  .workflows:has(> .workflow-pane) { display: block; }
+  .workflows:has(> .workflow-pane) > .workflows-list { display: none; }
+  .workflows-screen:has(.workflows-tab:not([hidden]) .workflow-pane) > :is(header, .workflows-tabs) { display: none; }
+  .workflow-pane-close { order: -1; margin-left: -8px; }
+  .workflow-pane-back { display: block; }
+  .workflow-pane-x { display: none; }
 }
+@media (pointer: coarse) {
+  .workflows-table td { height: 60px; }
+  /* The whole row opens the record. */
+  :root .workflows-table .gview-open { display: inline; min-height: 0; }
+  :is(.workflows-attention, .workflows-paused) > button, .workflows-review, .workflows-row .workflows-failed { min-height: 44px; }
+  /* In the Runs tab the whole row does the same, and the name above keeps its area. */
+  :root .workflows-under > .workflows-failed::after { content: none; }
+  .workflows-fact { min-height: 44px; }
+  .workflow-pane .run-row > summary { padding-block: 12px; }
+}
+:root[data-eink="on"] :is(.workflow-pane select, .workflows-attention > button, .workflows-paused > button, .workflows-review, .workflows-row .workflows-failed, .workflows-fact) { min-height: 48px; }
+/* The open record has the same menu. */
+:root[data-phone="on"] .workflows-more { display: none; }
+:root[data-phone="on"] td.workflows-level { padding-right: 0; text-align: right; }
+:root[data-phone="on"] .workflows-level > .workflows-pick { margin: 0; padding-right: 0; }
+:root[data-phone="on"] .workflows-filters .search-box { flex-basis: 100%; max-width: none; margin-right: 0; }
+:root[data-phone="on"] .workflows-pick:first-of-type { margin-left: calc(-1 * var(--btn-pad-sm)); }

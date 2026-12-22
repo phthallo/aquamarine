@@ -1,6 +1,7 @@
-//! `GET /agents`: the member's agents (agent users, A4) for the Agents
-//! screen, in name order, each with its workflows, where they run and what
-//! it did in the last 7 days, and `workspace_count`, every member's agents.
+//! `GET /agents`: the member's agents (agent users, A4), in name order,
+//! each with its workflows, where they run and what it did in the last 7
+//! days, `workspace_count`, every member's agents, and
+//! `weekly_report_page_id`, the note of the member's latest weekly report.
 //! `GET /agents/:id` answers one.
 //!
 //! An agent's work is the changes its workflows' runs made or proposed
@@ -226,6 +227,29 @@ impl Week {
     }
 }
 
+/// The decided changes of workflow `w` in the last [`WEEK_DAYS`], counted as
+/// [`WEEK`] counts an agent's, for [`workflow_week`] to read.
+pub(super) const WORKFLOW_WEEK: &str = "(SELECT jsonb_build_object( \
+       'done', count(*) FILTER (WHERE a.status IN ('applied', 'undone')), \
+       'undone', count(*) FILTER (WHERE a.status = 'undone'), \
+       'dismissed', count(*) FILTER (WHERE a.status = 'rejected')) \
+     FROM ai_actions a JOIN ai_runs k ON k.id = a.ai_run_id \
+     WHERE k.workflow_id = w.id AND NOT k.context ? 'tier_offer' \
+       AND a.created_at >= (now() AT TIME ZONE 'UTC') - interval '7 days')";
+
+/// `{done, dismissed, kept}` from the [`WORKFLOW_WEEK`] of `row`.
+pub(super) fn workflow_week(row: &PgRow) -> Result<Value, sqlx::Error> {
+    let counts: Value = row.try_get("week")?;
+    let count = |key: &str| counts[key].as_i64().unwrap_or(0);
+    let week = Week {
+        done: count("done"),
+        undone: count("undone"),
+        dismissed: count("dismissed"),
+        ..Week::default()
+    };
+    Ok(json!({ "done": week.done, "dismissed": week.dismissed, "kept": week.kept() }))
+}
+
 /// Agent `agent`'s work since `since`.
 pub(crate) async fn week(
     conn: &mut PgConnection,
@@ -376,7 +400,7 @@ pub(crate) async fn ask_from_outside(
     super::workflows::ask(pool, session, account, user, &workflow.to_string(), input).await
 }
 
-/// One agent as the Agents screen lists it.
+/// One agent as the Agents tab lists it.
 async fn row(
     conn: &mut PgConnection,
     agent: &PgRow,
@@ -475,9 +499,21 @@ async fn index(
     }
     let next = more.then(|| rows.last().map(|r| r["id"].clone())).flatten();
     let workspace_count = workspace_count(&mut conn, ctx.account.id).await?;
-    Ok(Json(
-        json!({ "agents": rows, "next": next, "workspace_count": workspace_count }),
-    ))
+    let report: Option<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM agent_weekly_reports w JOIN pages p ON p.id = w.page_id \
+         WHERE w.account_id = $1 AND w.user_id = $2 AND p.archived_at IS NULL \
+         ORDER BY w.week DESC LIMIT 1",
+    )
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(Json(json!({
+        "agents": rows,
+        "next": next,
+        "workspace_count": workspace_count,
+        "weekly_report_page_id": report,
+    })))
 }
 
 async fn show(

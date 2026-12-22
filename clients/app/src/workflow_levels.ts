@@ -12,9 +12,17 @@ export const LEVELS: [Level, string][] = [["off", "Off"], ["suggest", "Suggest"]
 
 export const levelName = (level: Level) => LEVELS.find(([l]) => l === level)?.[1] ?? level;
 
+// Under each level in its menu.
+export const LEVEL_NOTES: Record<Level, string> = {
+  off: "Starts only with Run now",
+  suggest: "Changes wait as suggestions, not in Needs you",
+  ask: "Changes wait in Needs you",
+  auto: "Saves what can be undone, asks for the rest"
+};
+
 const HINTS: Record<Level, string> = {
-  off: "Doesn't run.",
-  suggest: "Its changes wait as suggestions where they apply.",
+  off: "Starts only with Run now.",
+  suggest: "Its changes wait as suggestions, not in Needs you.",
   ask: "Its changes wait in Needs you.",
   auto: "Saves its changes, each with Undo. An Undo moves it back to Ask."
 };

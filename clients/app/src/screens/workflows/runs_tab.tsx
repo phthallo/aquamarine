@@ -1,0 +1,161 @@
+// Every run of the member's workflows, newest first, each with the one
+// thing to do about it: Stop, Review, Retry or Undo.
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import type { Store } from "../../store";
+import type { AiRun, Workflow } from "../../types";
+import { useStore } from "../../solid";
+import { attempt, notice } from "../../notify";
+import { startWorkflowRun } from "../../device_workflows";
+import { noticeWhenDone } from "../../background_notices";
+import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
+import { MoreButton } from "~/ui/more-list";
+import { LoadState } from "../load_state";
+import { FilterMenu, runState, SearchBox, shortWhen, Table } from "./shared";
+
+// The server sends 30 at a time.
+const PAGE = 30;
+const POLL_MS = 3000;
+
+const RESULTS = [["review", "To review"], ["running", "Running"], ["done", "Done"], ["failed", "Failed"], ["cancelled", "Stopped"]] as const;
+const DATES = [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]] as const;
+
+// `onOpen`: opens a workflow, at `run` when it is given.
+export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (workflow: string, run?: string) => void; onChanged: () => void }) {
+  const store = useStore(props.store);
+  const [typed, setTyped] = createSignal("");
+  const [q, setQ] = createSignal("");
+  const [workflow, setWorkflow] = createSignal("");
+  const [result, setResult] = createSignal("");
+  const [days, setDays] = createSignal("");
+  const [runs, setRuns] = createSignal<AiRun[]>([]);
+  const [older, setOlder] = createSignal(false);
+  const [loading, setLoading] = createSignal(true);
+  const [error, setError] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal<string | null>(null);
+  let asked = 0;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(on(typed, (text) => { clearTimeout(timer); timer = setTimeout(() => setQ(text.trim()), 250); }, { defer: true }));
+  onCleanup(() => clearTimeout(timer));
+
+  const filter = () => ({ workflow: workflow(), result: result(), q: q(), ...(days() && { days: Number(days()) }) });
+  const load = async (before?: string) => {
+    const ask = ++asked;
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await props.store.api.allWorkflowRuns({ ...filter(), ...(before && { before }) });
+      if (ask !== asked) return;
+      setRuns((had) => (before ? [...had, ...page] : page));
+      setOlder(page.length === PAGE);
+    } catch (e) {
+      if (ask === asked) setError((e as Error).message || "Runs didn't load.");
+    } finally {
+      if (ask === asked) setLoading(false);
+    }
+  };
+  // The newest page again, keeping the older ones shown. A failure waits for the next read.
+  const refresh = async () => {
+    const ask = asked;
+    const page = await props.store.api.allWorkflowRuns(filter()).catch(() => null);
+    if (!page || ask !== asked) return;
+    const seen = new Set(page.map((r) => r.id));
+    const oldest = page.at(-1)?.created_at ?? "";
+    setRuns((had) => [...page, ...(page.length < PAGE ? [] : had.filter((r) => !seen.has(r.id) && r.created_at < oldest))]);
+  };
+  createEffect(on([q, workflow, result, days], () => void load()));
+  createEffect(() => {
+    if (!runs().some((r) => r.status === "running")) return;
+    const poll = setInterval(() => void refresh(), POLL_MS);
+    onCleanup(() => clearInterval(poll));
+  });
+  // A run that started or ended changes its workflow's row in the other tab.
+  const states = createMemo(() => runs().map((r) => `${r.id} ${r.status}`).join());
+  createEffect(on(states, (now) => { if (now) props.onChanged(); }));
+
+  const filtered = () => !!(q() || workflow() || result() || days());
+  const undoable = (r: AiRun) => r.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable && !a.remote);
+  const summary = (r: AiRun) => {
+    const state = runState(store(), r);
+    if (r.status === "failed" && r.error) return `${state.text}: ${r.error}`;
+    return state.text === "Done" && r.reply ? r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]! : state.text;
+  };
+
+  async function act(r: AiRun, run: () => Promise<unknown>) {
+    setBusy(r.id);
+    try { await attempt(run); } finally { setBusy(null); }
+    await refresh();
+    props.onChanged();
+  }
+  const undo = (r: AiRun) => act(r, async () => {
+    const actions = undoable(r);
+    await props.store.ai.bulk(`run:${r.id}`, actions, "undo");
+    const undone = actions.filter((a) => props.store.ai.latest(a).status === "undone").length;
+    if (undone < actions.length) throw new Error(props.store.ai.bulks.get(`run:${r.id}`)?.failed[0]?.error ?? "That didn't work.");
+    notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
+  });
+  const retry = (r: AiRun, w: Workflow) => act(r, async () => {
+    const id = await startWorkflowRun(props.store, w);
+    notice({ text: `Started ${w.name}` });
+    void noticeWhenDone(props.store, w, id);
+  });
+
+  const action = (r: AiRun) => {
+    const w = props.workflows.find((x) => x.id === r.workflow?.id);
+    if (r.status === "running") return { label: "Stop", run: () => act(r, () => props.store.api.cancelAiRun(r.id)) };
+    if (w && r.actions.some((a) => { const now = store().ai.latest(a); return now.status === "proposed" && !now.auto_apply; })) return { label: "Review", run: () => props.onOpen(w.id, r.id) };
+    if (w && r.status === "failed" && !r.retrying) return { label: "Retry", run: () => retry(r, w) };
+    return undoable(r).length ? { label: "Undo", run: () => undo(r) } : null;
+  };
+
+  return (
+    <>
+      <div class="workflows-filters">
+        <SearchBox label="Search runs" value={typed()} onInput={setTyped} />
+        <FilterMenu label="Workflow" all="Any workflow" options={props.workflows.filter((w) => !w.proposed_by).map((w) => [w.id, w.name] as const)} value={workflow()} onChange={setWorkflow} />
+        <FilterMenu label="Result" all="Any result" showAll options={RESULTS} value={result()} onChange={setResult} />
+        <FilterMenu label="Date" all="Any date" showAll options={DATES} value={days()} onChange={setDays} />
+      </div>
+      <Show when={!error()} fallback={<LoadState error={error()} retry={() => void load()} />}>
+        <Show when={runs().length} fallback={
+          <Show when={!loading()} fallback={<LoadState retry={() => void load()} />}><EmptyState size="line" title={filtered() ? "No runs match" : "No runs yet"} /></Show>
+        }>
+          <Table label="Runs">
+            <thead><tr>
+              <th scope="col">Workflow</th><th scope="col" class="workflows-result">Result</th><th scope="col" class="num">Started</th><th scope="col" class="workflows-act"><span class="sr-only">Action</span></th>
+            </tr></thead>
+            <tbody>
+              <For each={runs()}>{(r) => {
+                const open = (run?: string) => { if (r.workflow) props.onOpen(r.workflow.id, run); };
+                const failed = () => runState(store(), r).tone === "error";
+                // A failed run's row and text open the workflow at that run.
+                const outcome = () => (
+                  <Show when={failed()} fallback={summary(r)}>
+                    <Button variant="link" data-tone="danger" class="workflows-failed" aria-label={`${summary(r)}, ${r.workflow?.name ?? "Workflow"}`} onClick={() => open(r.id)}>{summary(r)}</Button>
+                  </Show>
+                );
+                return (
+                  <tr onClick={(e) => { if (!(e.target as Element).closest("button, a")) open(failed() ? r.id : undefined); }}>
+                    <td class="workflows-name">
+                      <button type="button" class="gview-open" onClick={() => open()}>{r.workflow?.name ?? "Workflow"}</button>
+                      <span class="hint workflows-under">{outcome()}</span>
+                    </td>
+                    <td class="workflows-result" title={summary(r)}><span>{outcome()}</span></td>
+                    <td class="num">{shortWhen(r.created_at, store().timeFormat, store().timezone)}</td>
+                    <td class="workflows-act"><Show when={action(r)}>{(a) => (
+                      <Button size="sm" variant="ghost" disabled={busy() === r.id} aria-label={`${a().label} ${r.workflow?.name ?? ""}`} onClick={() => void a().run()}>{a().label}</Button>
+                    )}</Show></td>
+                  </tr>
+                );
+              }}</For>
+            </tbody>
+          </Table>
+          <Show when={older()}>
+            <MoreButton label="Older runs" shown={runs().length} disabled={loading()} onMore={() => { if (!loading()) void load(runs().at(-1)!.id); }} />
+          </Show>
+        </Show>
+      </Show>
+    </>
+  );
+}

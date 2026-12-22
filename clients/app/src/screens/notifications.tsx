@@ -30,11 +30,11 @@ function target(path: string | null | undefined): ((nav: Pick<Nav, "go" | "task"
   if ((m = rest.match(/^routines\/([^/]+)/))) { const id = m[1]; return (nav) => nav.go(`routines/${id}`); }
   if ((m = rest.match(/^pages\/([^/]+)$/))) { const id = m[1]; return (nav) => nav.go(`page/${id}`); }
   if ((m = rest.match(/^tasks\/([^/]+)$/))) { const id = m[1]; return (nav) => nav.task(id); }
-  // The server's "settings/ai?workflow=" is the Workflows screen here.
+  // The server's "settings/ai?workflow=" is Workflows and agents here.
   if ((m = rest.match(/^settings\/ai\?workflow=([^&]+)$/))) { const id = m[1]; return (nav) => nav.go(`workflows?workflow=${id}`); }
   if (rest === "settings/encryption" || rest === "settings/workspace" || rest === "settings/extensions") return (nav) => nav.go(rest);
   if (rest.startsWith("settings")) return (nav) => nav.go("settings");
-  if (["today", "tasks", "inbox", "agents", "activity"].includes(rest)) return (nav) => nav.go(rest);
+  if (["today", "tasks", "inbox", "workflows?tab=agents", "activity"].includes(rest)) return (nav) => nav.go(rest);
   return null;
 }
 

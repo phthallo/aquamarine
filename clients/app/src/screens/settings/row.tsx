@@ -15,7 +15,7 @@ export function MoreMenu(props: { label: string; actions: (MenuAction | false | 
   const actions = () => props.actions.filter((a): a is MenuAction => !!a);
   // Right-clicking the entry opens the same actions at the pointer.
   const onRow = (button: HTMLElement) => onMount(() => {
-    const row = button.parentElement?.closest(".row, li");
+    const row = button.parentElement?.closest(".row, li, tr");
     if (row) ownMenu(row, actions);
   });
   return (

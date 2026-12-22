@@ -605,9 +605,9 @@ The token and the workflow runs get `scopes` plus the picked option's
 `scopes`. Write the workflow's instructions so they still work with the
 smallest option, for example "Skip this when those tools are not offered".
 
-The person sees the workflow in Workflows, under "Set up by
-extensions". They can change Ask first and the time, and pause it, but not
-delete it. Turning the extension off pauses its workflows, and `ensure`
+The person sees the workflow in Workflows, with "From" and the extension's
+name under it. They can change its level and the time, and turn it off, but
+not delete it. Turning the extension off pauses its workflows, and `ensure`
 resumes them. A new version rewrites each workflow's name, instructions
 and start, keeps the person's choices, and deletes the ones it no longer
 declares. Deleting the extension's registration deletes them.

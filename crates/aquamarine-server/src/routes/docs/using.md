@@ -65,9 +65,9 @@ The assistant proposes changes and does not make them. Proposals show in the AI 
 
 ## Workflows
 
-A workflow is a job you set up for yourself on the "Workflows" screen. It starts at a time on chosen days, every few hours, or when a task, event, note or extension record changes. It either follows written instructions with the AI or runs one tool with no AI.
+A workflow is a job you set up for yourself on the "Workflows and agents" screen. It starts at a time on chosen days, every few hours, or when a task, event, note or extension record changes. It either follows written instructions with the AI or runs one tool with no AI.
 
-Runs happen on the server while you are away. By default every change a run wants to make waits under "Ask me first" until you press "Accept" or "Dismiss".
+Runs happen on the server while you are away. A new workflow is set to "Ask": every change a run wants to make waits until you press "Accept" or "Dismiss".
 
 ## Extensions
 

@@ -84,7 +84,7 @@ Disconnecting the service in Settings dismisses the drafts that wait for it, and
 
 Edit changes the text and nothing else: "Done" saves it and "Restore draft" brings back the saved text. The recipient and the thread can't be edited. Text not saved yet is kept on this device for 30 days. On a phone, Edit opens a sheet with "Cancel" and "Done".
 
-**Agent and workflow groups.** Each group has a heading: a chevron, a dot for an agent (a blank of the same width for a workflow, so the names line up), and the agent's or workflow's name in bold. A plain workflow's sets of every run share its group. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent or workflow. A Suggest-tier agent's sets show only as change marks.
+**Agent and workflow groups.** Each group has a heading: a chevron, a dot for an agent (a blank of the same width for a workflow, so the names line up), and the agent's or workflow's name in bold. A plain workflow's sets of every run share its group. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent or workflow. The sets of a workflow on "Suggest" show only as change marks.
 
 - **Open or folded.** The first group with something to decide starts open. Every other group starts folded. A folded heading also shows the title of the first item waiting and, when two or more wait, how many (a plain number; screen readers hear ", N waiting").
 - **Remembered.** Which groups are open or folded is kept on this device (local storage), for each agent and each workflow (by its name), and stays as the member left it on the next visit. It is not synced.

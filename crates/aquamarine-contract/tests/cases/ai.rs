@@ -6811,6 +6811,7 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "starts": [], "conditions": null, "warning": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
         "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "runs_on_auto": false,
+        "week": { "done": 0, "dismissed": 0, "kept": null },
         "save_after_read": false, "due": false, "extension": null, "device_context": null, "proposed_by": null,
         "proposed_saves": false, "proposed_fetches": false, "conditions_gone": [],
         "full_access_clients": [], "full_access_integrations": [], "writers": [],

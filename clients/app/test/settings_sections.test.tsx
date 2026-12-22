@@ -28,7 +28,7 @@ async function open() {
   return { server, el, show };
 }
 
-const rowOf = (el: HTMLElement, text: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === text)!;
+const rowOf = (el: HTMLElement, text: string) => [...el.querySelectorAll<HTMLElement>(".row, .workflows-row")].find((r) => r.querySelector("label, .gview-open")?.textContent === text)!;
 const button = (el: HTMLElement, text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
 const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit", { cancelable: true }));
 const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
@@ -115,24 +115,21 @@ describe("settings sections", () => {
     // The menu's item runs once the menu has closed, which jsdom never
     // reports, so after the 400 ms fallback in ui/menu-defer. An earlier
     // menu stays in the document for the same reason; the open one is last.
-    // Run now and Stop are buttons on the row; the rest are in its menu.
-    const pick = async (name: string, item: string) => {
-      const onRow = [...rowOf(el, name).querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === item);
-      if (onRow) {
-        onRow.click();
-        await wait(450);
-        return;
-      }
-      const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
+    const pickFrom = async (trigger: HTMLElement, role: string, item: string) => {
       trigger.focus();
       trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await wait();
-      const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].filter((i) => i.textContent === item).at(-1)!;
+      // A level says what it does on a second line.
+      const entry = [...document.querySelectorAll<HTMLElement>(`[role=${role}]`)].filter((i) => (role === "menuitemradio" ? i.textContent!.startsWith(item) : i.textContent === item)).at(-1)!;
       entry.focus();
       entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await wait(450);
     };
-    const hint = (name: string) => rowOf(el, name)?.querySelector(".hint")?.textContent;
+    const pick = (name: string, item: string) => pickFrom(el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!, "menuitem", item);
+    const setLevel = (name: string, level: string) => pickFrom(el.querySelector<HTMLElement>(`[aria-label^="Changes for ${name}:"]`)!, "menuitemradio", level);
+    const cell = (name: string, column: string) => rowOf(el, name)?.querySelector(`.workflows-${column}`)?.textContent;
+    // The whole of what the "Starts" cell says in short.
+    const hint = (name: string) => rowOf(el, name)?.querySelector<HTMLElement>(".workflows-starts")?.title;
     // A start or condition card by its name ("Start 2", "Condition 1", "Group 1, any of").
     const card = (name: string) => form().querySelector<HTMLElement>(`[role=group][aria-label="${name}"]`)!;
     const inCard = <T extends HTMLElement = HTMLSelectElement>(name: string, label: string) =>
@@ -144,7 +141,7 @@ describe("settings sections", () => {
     const formButton = (text: string) => [...form().querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === text);
     const starts = () => [...inCard("Start 1", "Start").options].map((o) => o.textContent);
     const hints = () => [...form().querySelectorAll(".hint")].map((h) => h.textContent);
-    return { server, screen, el, nav, wait, form, field, pick, hint, card, inCard, choose, formButton, starts, hints };
+    return { server, screen, el, nav, wait, form, field, pick, setLevel, cell, hint, card, inCard, choose, formButton, starts, hints };
   }
   const plainStart = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
   const start = (kind: string, more: Record<string, unknown> = {}) => ({ ...plainStart, kind, ...more });
@@ -153,7 +150,7 @@ describe("settings sections", () => {
     // The Undo window of a delete is 10 seconds.
     vi.useFakeTimers();
     try {
-      const { server, screen, el, wait, form, field, pick, hint, inCard, choose, formButton, starts } = await workflows({
+      const { server, screen, el, wait, form, field, pick, setLevel, hint, inCard, choose, formButton, starts } = await workflows({
         ai: { servers: [{ id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] }] }
       });
       const tick = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!.click();
@@ -211,8 +208,8 @@ describe("settings sections", () => {
       expect(sent("POST", "/workflows/w1/run")).toHaveLength(1);
       expect(hint("By hand")).toMatch(/^Only when you run it · ran today at \d\d:\d\d$/);
 
-      await pick("By hand", "Pause");
-      expect(sent("PATCH", "/workflows/w1")).toEqual([{ enabled: false }]);
+      await setLevel("By hand", "Off");
+      expect(sent("PATCH", "/workflows/w1")).toEqual([{ level: "off" }]);
       expect(hint("By hand")).toBe("Paused · only when you run it");
 
       await pick("By hand", "Delete");
@@ -427,6 +424,8 @@ describe("settings sections", () => {
       expect(inCard("Start 1", "Change").value).toBe("completed");
       button(el, "Cancel").click();
       await wait();
+      [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Discard")!.click();
+      await wait(450);
       expect(sent("PATCH")).toEqual([]);
 
       await edit();
@@ -478,9 +477,6 @@ describe("settings sections", () => {
         "Every day at 12:30 or when a note is added or a note is changed or a task is completed or an outside client asks · only between 09:00 and 18:00 · only on weekdays · "
         + `only if made by a person or API client and tagged ${tag} and in ${folder} and title contains “draft” and not a daily note and (in Thesis or high priority or due within 7 days)`
       );
-      // The list cuts it to two lines; the whole text stays as the title.
-      const rowHint = [...el.querySelectorAll<HTMLElement>(".workflows .row .hint.clamp")].find((h) => h.textContent === hint("Thesis tracker"))!;
-      expect(rowHint.title).toBe(rowHint.textContent);
 
       await pick("Thesis tracker", "Edit");
       await wait();
@@ -709,8 +705,8 @@ describe("settings sections", () => {
   it("tries a workflow on last week from its runs and shows what it would change, with nothing to accept", async () => {
     vi.useFakeTimers();
     try {
-      const { server, el, wait, pick } = await workflows({ workflows: [{ ...saved, id: "w1", name: "Seeds", starts: [taskAdded] }] });
-      await pick("Seeds", "Runs");
+      const { server, el, wait } = await workflows({ workflows: [{ ...saved, id: "w1", name: "Seeds", starts: [taskAdded] }] });
+      button(rowOf(el, "Seeds"), "Seeds").click();
       await wait(50);
       const trySection = () => el.querySelector<HTMLElement>(".workflow-try")!;
       button(trySection(), "Try on last week").click();
@@ -724,21 +720,21 @@ describe("settings sections", () => {
     }
   });
 
-  it("lists a proposal apart, reviews it with what the client asked for left off, and turns it on with every setting", async () => {
+  it("lists a proposal first, reviews it with what the client asked for left off, and turns it on with every setting", async () => {
     vi.useFakeTimers();
     try {
-      const { server, el, wait, form, field, hint, formButton } = await workflows({ workflows: [{ ...saved, id: "w1", name: "Mine" }, proposal({ starts: [daily()] })] });
-      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours", "Proposed"]);
-      expect(hint("Tidy inbox")).toBe("Proposed by Claude · not running");
+      const { server, el, wait, form, field, cell, hint, formButton } = await workflows({ workflows: [{ ...saved, id: "w1", name: "Mine" }, proposal({ starts: [daily()] })] });
+      const names = () => [...el.querySelectorAll(".workflows-row .gview-open")].map((b) => b.textContent);
+      expect(names()).toEqual(["Tidy inbox", "Mine"]);
+      expect(cell("Tidy inbox", "attention")).toBe("Proposed by Claude");
       const row = rowOf(el, "Tidy inbox")!;
-      expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Review"]);
+      expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Tidy inbox", "Review"]);
 
       button(row, "Review").click();
       await wait();
       expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("Review Tidy inbox");
       // Its row is hidden while the form shows it, and Discard is the quiet danger button.
-      expect(rowOf(el, "Tidy inbox")).toBeFalsy();
-      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours"]);
+      expect(names()).toEqual(["Mine"]);
       expect(formButton("Discard")[0].dataset.variant).toBe("danger-quiet");
       const check = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!;
       expect([...form().querySelectorAll(".segment button")].map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["Suggest", "false"], ["Ask", "true"], ["Auto", "false"]]);
@@ -754,7 +750,7 @@ describe("settings sections", () => {
         name: "Tidy inbox", level: "ask", instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
         starts: [{ kind: "schedule", days: "daily", run_at: "07:00", on_record: null, on_action: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false
       }]);
-      expect(el.querySelector(".workflows h3")).toBeNull();
+      expect(cell("Tidy inbox", "attention")).toBeUndefined();
       expect(hint("Tidy inbox")).toBe("Every day at 07:00");
     } finally {
       vi.useRealTimers();
@@ -780,10 +776,10 @@ describe("settings sections", () => {
         formButton("Discard")[0].click();
         await wait();
       };
-      // Focus goes to the next proposal's Review, else to New workflow.
+      // Focus goes to the next proposal, else to New workflow.
       await discard("Sort mail");
       expect(rowOf(el, "Sort mail")).toBeUndefined();
-      expect(document.activeElement).toBe(button(rowOf(el, "Tidy mail")!, "Review"));
+      expect(document.activeElement).toBe(button(rowOf(el, "Tidy mail")!, "Tidy mail"));
       expect(document.getElementById("note")?.textContent).toContain("Discarded Sort mail");
       document.querySelector<HTMLButtonElement>("#note button")!.click();
       await wait();
@@ -1083,17 +1079,17 @@ describe("settings sections", () => {
     }
   });
 
-  it("lists an extension's workflows apart with no Delete, and asks before pausing one, sending nothing on Keep running", async () => {
+  it("names the extension of its workflow with no Delete, and asks before pausing one, sending nothing on Keep running", async () => {
     vi.useFakeTimers();
     try {
       const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
-      const { server, el, wait, pick, hint } = await workflows({
+      const { server, el, wait, pick, setLevel, hint } = await workflows({
         workflows: [
           { ...saved, id: "u1", name: "Tidy" },
           { ...saved, id: "e1", name: "Morning brief", starts: [daily("06:30")], runs_on: "device", extension }
         ]
       });
-      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours", "Set up by extensions"]);
+      expect(rowOf(el, "Morning brief").querySelector(".workflows-name .hint")!.textContent).toBe("From Daily brief");
       expect(hint("Morning brief")).toBe("From Daily brief. Every day at 06:30. Runs when the app is open.");
 
       const patches = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/e1");
@@ -1109,7 +1105,7 @@ describe("settings sections", () => {
       server.state.requests.length = 0;
 
       const answer = async (label: string) => {
-        await pick("Morning brief", "Pause");
+        await setLevel("Morning brief", "Off");
         await wait();
         const ask = document.querySelector<HTMLElement>(".confirm")!;
         expect(ask.textContent).toContain("Pause Morning brief?");
@@ -1120,9 +1116,9 @@ describe("settings sections", () => {
       await answer("Keep running");
       expect(patches()).toEqual([]);
       // The menu just used stays in the document under jsdom.
-      expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Edit", "Pause"]);
+      expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Run now", "Edit"]);
       await answer("Pause");
-      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ enabled: false }]);
+      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ level: "off" }]);
     } finally {
       vi.useRealTimers();
     }
@@ -1169,7 +1165,7 @@ describe("settings sections", () => {
       const timed = { ...saved, starts: [daily()] };
       const run = (status: string, more = {}) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0, ...more });
       const overloaded = "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts";
-      const { el, pick, hint } = await workflows({
+      const { setLevel, cell, hint } = await workflows({
         workflows: [
           { ...timed, id: "n1", name: "New", next_run_at: at(8, 7) },
           { ...timed, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
@@ -1177,7 +1173,7 @@ describe("settings sections", () => {
           { ...saved, id: "n3", name: "Often", starts: [{ id: "st-6h", ...start("interval", { every_hours: 6 }) }], next_run_at: at(7, 18), last_run: run("failed", { error: overloaded }) },
           { ...timed, id: "n4", name: "Due", next_run_at: at(7, 7) },
           { ...timed, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") },
-          { ...timed, id: "n6", name: "Waiting", next_run_at: at(8, 7), last_run: run("done", { waiting: 1284 }) },
+          { ...timed, id: "n6", name: "Waiting", next_run_at: at(8, 7), last_run: run("done", { waiting: 1284 }), waiting: 1284 },
           { ...timed, id: "n7", name: "Failing", enabled: false, failures: 3, last_run: run("failed", { error: overloaded }) }
         ]
       });
@@ -1191,13 +1187,12 @@ describe("settings sections", () => {
         "1,284 changes to review · every day at 07:00 · next tomorrow at 07:00",
         "Paused after 3 failures"
       ]);
-      // The runs list, where the changes are reviewed, opens from "Review".
-      const runsButton = (name: string) => [...rowOf(el, name).querySelectorAll("button")].find((b) => b.getAttribute("aria-expanded") != null)!.textContent;
-      expect(["Ran", "Waiting"].map(runsButton)).toEqual(["Runs", "Review"]);
-      // A workflow that failures paused shows one button, Resume, beside its menu.
-      expect([...rowOf(el, "Failing").querySelectorAll("button")].map((b) => b.textContent || b.getAttribute("aria-label"))).toEqual(["Resume", "Failing actions"]);
+      // The row itself shows how the last run went, and why one needs the member.
+      expect(["New", "Ran", "Often", "Running"].map((name) => cell(name, "last"))).toEqual(["", "07:00", "Failed 07:00", "Running"]);
+      expect(["Ran", "Waiting", "Failing"].map((name) => cell(name, "attention"))).toEqual([undefined, undefined, "Paused after 3 failures"]);
+      expect(["Ran", "Waiting", "Failing"].map((name) => cell(name, "review"))).toEqual([undefined, "1,284 changes to review", undefined]);
 
-      await pick("New", "Pause");
+      await setLevel("New", "Off");
       expect(hint("New")).toBe("Paused · every day at 07:00");
     } finally {
       vi.useRealTimers();
@@ -1283,7 +1278,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: runs } });
-      button(rowOf(el, "News"), "Runs").click();
+      button(rowOf(el, "News"), "News").click();
       await wait();
       const shown = () => el.querySelectorAll(".ai-history-thread .run-row").length;
       expect(shown()).toBe(10);
@@ -1305,7 +1300,7 @@ describe("settings sections", () => {
       const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied"), held], created_at: "2026-12-07T07:00:00Z" };
       const bare = { ...run, reply: null, actions: [] };
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3", asked_by: "Claude" }] } });
-      button(rowOf(el, "News"), "Runs").click();
+      button(rowOf(el, "News"), "News").click();
       await wait();
       expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app", reason]);
       // Each run's row says how it stands beside its start time, and a run an
@@ -1438,7 +1433,7 @@ describe("settings sections", () => {
         });
         const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body.access]);
         const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
-        button(rowOf(el, "Tidy tasks"), "Runs").click();
+        button(rowOf(el, "Tidy tasks"), "Tidy tasks").click();
         await wait();
         const runs = () => [...el.querySelectorAll<HTMLElement>(".ai-history-thread .run-row")];
         expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist", " · asked by Zed"]);
@@ -1491,7 +1486,7 @@ describe("settings sections", () => {
         run("r5", null)
       ];
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Brief", starts: [], runs_on: "device", due: true }], workflowRuns: { e1: runs } });
-      button(rowOf(el, "Brief"), "Runs").click();
+      button(rowOf(el, "Brief"), "Brief").click();
       await wait();
       expect(el.querySelector(".ai-history-thread > .hint")!.textContent).toBe("Waiting for one of your devices");
       expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((r) => r.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([
@@ -1509,7 +1504,7 @@ describe("settings sections", () => {
       const run = { id: "r1", conversation_id: "r1", prompt: "Create an event", reply: null, status: "failed", error: "Starts at is not a time", question: null, actions: [failed], created_at: "2026-12-07T07:00:00Z" };
       const other = { ...run, id: "r2", error: "Local returned an error (500).", actions: [] };
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Event" }], workflowRuns: { e1: [run, other] } });
-      button(rowOf(el, "Event"), "Runs").click();
+      button(rowOf(el, "Event"), "Event").click();
       await wait();
       expect(el.querySelector(".ai-history-thread")!.textContent!.split("Starts at is not a time")).toHaveLength(2);
       expect([...el.querySelectorAll(".ai-history-thread .ai-error")].map((p) => p.textContent)).toEqual(["Local returned an error (500)."]);
@@ -1533,7 +1528,7 @@ describe("settings sections", () => {
         step("r6", "Waiting for one of your devices: Add to the daily note for 8 Dec.", { ...change("x6", "applied", true), tool: "notes_append", summary: "Add to a note" })
       ];
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Water" }], workflowRuns: { e1: runs } });
-      button(rowOf(el, "Water"), "Runs").click();
+      button(rowOf(el, "Water"), "Water").click();
       await wait();
       expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.querySelector(".ai-reply")?.textContent!.trim() ?? null)).toEqual([
         null, null, null,
@@ -1658,7 +1653,7 @@ describe("settings sections", () => {
 
       // Its run is headed by when it started, and has the one change.
       await pick("Morning", "Run now");
-      button(rowOf(el, "Morning"), "Runs").click();
+      button(rowOf(el, "Morning"), "Morning").click();
       await wait();
       const run = el.querySelector(".ai-history-thread .run-row")!;
       expect(run.querySelector(".ai-run-when")!.textContent).toMatch(/^Today at \d\d:\d\d$/);
@@ -1754,7 +1749,7 @@ describe("settings sections", () => {
     }
   });
 
-  it("puts focus on the workflow's name when the form opens, and back where the form was opened from when it closes", async () => {
+  it("puts focus on a new workflow's name field or an opened one's heading, and back where the form was opened from when it closes", async () => {
     vi.useFakeTimers();
     try {
       const { el, wait, form, field, pick } = await workflows({ workflows: [{ ...saved, id: "w1", name: "News" }] });
@@ -1767,10 +1762,10 @@ describe("settings sections", () => {
 
       await pick("News", "Edit");
       await wait();
-      expect(document.activeElement).toBe(field("Name"));
+      expect(document.activeElement).toBe(el.querySelector("#workflow-pane-title"));
       submit(form());
       await wait();
-      expect(document.activeElement).toBe(el.querySelector('[aria-label="News actions"]'));
+      expect(document.activeElement).toBe(button(rowOf(el, "News"), "News"));
     } finally {
       vi.useRealTimers();
     }
@@ -1786,10 +1781,10 @@ describe("settings sections", () => {
     const el = workflowsScreen(store, {} as Nav, "").el;
     document.body.append(el);
     await vi.waitFor(() => expect(button(el, "Try again")).toBeDefined());
-    expect(button(el, "New workflow")).toBeUndefined();
+    expect(button(el, "New workflow").disabled).toBe(true);
     failing = false;
     button(el, "Try again").click();
-    await vi.waitFor(() => expect(button(el, "New workflow")).toBeDefined());
+    await vi.waitFor(() => expect(button(el, "New workflow").disabled).toBe(false));
   });
 
   it("shows a new webhook's secret once", async () => {

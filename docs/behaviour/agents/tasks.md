@@ -2,7 +2,7 @@
 
 ## Summary
 
-Standing agents in `community/agents/tasks/` that watch the member's tasks and time. Each one is a workflow whose tool step is a rule pass (`ai/workspace/task_agents.rs`): it needs no model, so it runs with AI off and sends nothing to a provider. A pass records each change it makes as a change of its run, with the workspace's own tools, so a run's changes are one set with an Undo for each, and the agent's tier decides whether they wait in Needs you. The passes are offered only to workflow tool steps; the in-app AI and MCP clients never see them.
+Standing agents in `community/agents/tasks/` that watch the member's tasks and time. Each one is a workflow whose tool step is a rule pass (`ai/workspace/task_agents.rs`): it needs no model, so it runs with AI off and sends nothing to a provider. A pass records each change it makes as a change of its run, with the workspace's own tools, so a run's changes are one set with an Undo for each, and the workflow's level decides whether they wait in Needs you. The passes are offered only to workflow tool steps; the in-app AI and MCP clients never see them.
 
 | Agent | Starts | Tier | Needs AI |
 |---|---|---|---|
@@ -51,7 +51,7 @@ First up: Call Sam
 
 "Slipped" names the tasks with no time that were left, and is there only when there are some. "First up" is the first task already timed for tomorrow, else the first task moved. Task titles are escaped so nothing in them links, tags or formats.
 
-Close-out starts on Ask, so the moves and the note wait as one set in Needs you. On the Auto tier they are saved, each with its receipt and Undo. A task edited in the last 5 minutes is held until it goes idle (edit etiquette). Where notes are end-to-end encrypted, the note waits for one of the member's devices.
+Close-out starts on Ask, so the moves and the note wait as one set in Needs you. On Auto they are saved, each with its receipt and Undo. A task edited in the last 5 minutes is held until it goes idle (edit etiquette). Where notes are end-to-end encrypted, the note waits for one of the member's devices.
 
 ## Commitment catcher
 
@@ -67,7 +67,7 @@ Close-out starts on Ask, so the moves and the note wait as one set in Needs you.
 
 The promise can be written "I'll", "ill", "I will", "I'm going to", "gonna", "I promised to", "I need to", "I should", "let me", "imma" and close spellings. The person may come first: "promised Sam to …", "told Sam I'd …" or "told Sam that I would …"; then the rest of the line names no one else. Names match in any case, by full name, first name or nickname, and a name of 5 or more letters with one letter wrong still matches. These lines are left: questions, headings, quotes, code, tables and checklist items; lines naming no one or two people; negations ("I won't"); and lines where someone else promises ("Will Maya send it", "she'll call").
 
-The task names its line, so on the Suggest tier it waits as a suggestion on that line of the note, with Add; on Ask it waits in Needs you. Each line is read once, so a dismissed task does not come back. A line whose task title matches an open task, up to case and outer spaces, makes none, so editing a line after its task was added does not add it again. Notes and People records that are end-to-end encrypted are not read.
+The task names its line, so on Suggest it waits as a suggestion on that line of the note, with Add; on Ask it waits in Needs you. Each line is read once, so a dismissed task does not come back. A line whose task title matches an open task, up to case and outer spaces, makes none, so editing a line after its task was added does not add it again. Notes and People records that are end-to-end encrypted are not read.
 
 ## Waiting-on
 
@@ -103,6 +103,6 @@ Each run adds up this week's Focus blocks: events titled "Focus" (any case), wit
 - One at a time: while a block this agent proposed still waits in Needs you, a run proposes nothing.
 - A block the member declined or undid keeps the agent off that day for the rest of the week.
 
-The pack's tier is Ask, so the block waits in Needs you. Accepting it adds the event as a change by the AI, and the AI's changes start no workflow, so an accepted block does not start Week defender again. The next run comes on the member's next calendar change or at 07:00.
+The pack starts on Ask, so the block waits in Needs you. Accepting it adds the event as a change by the AI, and the AI's changes start no workflow, so an accepted block does not start Week defender again. The next run comes on the member's next calendar change or at 07:00.
 
 Where calendar events are end-to-end encrypted, their titles can't be read, and the run proposes nothing.

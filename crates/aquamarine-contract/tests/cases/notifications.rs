@@ -60,7 +60,7 @@ fn limited_run_and_weekly_report_read(env: &Env) -> Outcome {
         )
         .bind(kim.account_id)
         .bind(kim.user_id)
-        .bind(format!("/{}/agents", kim.account_id))
+        .bind(format!("/{}/workflows?tab=agents", kim.account_id))
         .bind(now()),
     )?;
 

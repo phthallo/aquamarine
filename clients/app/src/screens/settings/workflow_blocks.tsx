@@ -243,7 +243,7 @@ function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
 }
 
 // The starts joined by "or", times first: "Every day at 07:00 or when a task is added".
-function startsPhrase(starts: WorkflowStart[], timeFormat?: string, records = RECORDS) {
+export function startsPhrase(starts: WorkflowStart[], timeFormat?: string, records = RECORDS) {
   if (!starts.length) return "Only when you run it";
   const clocked = (s: WorkflowStart) => s.kind === "schedule" || s.kind === "interval" || s.kind === "relative";
   const timed = starts.filter(clocked).map((s) => startPhrase(s, timeFormat));

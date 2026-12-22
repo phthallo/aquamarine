@@ -1,5 +1,5 @@
 // A workflow's earlier settings, export and import (plan W8). Loaded only
-// when a workflow's pane opens or Import is pressed. History follows the
+// when History, Export or Import is chosen. History follows the
 // note history dialog: versions on the left, the chosen one shown against
 // the workflow as it is now. Restoring saves the version's settings, which
 // keeps the replaced ones as a version in turn, with Undo.
@@ -34,18 +34,9 @@ function when(store: Store, iso: string) {
 
 const fileName = (name: string) => `${name.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "workflow"}.workflow.json`;
 
-// The links under a workflow's runs: History and Export.
-export default function WorkflowHistory(props: { store: Store; workflow: Workflow; saved: (w: Workflow) => void }) {
-  const exportOne = async () => {
-    const bytes = new TextEncoder().encode(exportFile([props.workflow]));
-    try { await saveFile(fileName(props.workflow.name), bytes, "application/json"); } catch (e) { notice({ kind: "failed", text: errorText(e) }); }
-  };
-  return (
-    <div class="row gap-4 mb-3">
-      <Button variant="link" size="sm" class="h-auto p-0" onClick={() => openWorkflowHistory(props.store, props.workflow, props.saved)}>History</Button>
-      <Button variant="link" size="sm" class="h-auto p-0" onClick={() => void exportOne()}>Export</Button>
-    </div>
-  );
+export async function exportWorkflow(workflow: Workflow) {
+  const bytes = new TextEncoder().encode(exportFile([workflow]));
+  try { await saveFile(fileName(workflow.name), bytes, "application/json"); } catch (e) { notice({ kind: "failed", text: errorText(e) }); }
 }
 
 export function openWorkflowHistory(store: Store, workflow: Workflow, saved: (w: Workflow) => void) {

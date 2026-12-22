@@ -4,13 +4,13 @@
 
 Three standing agents in `community/agents/study/` help a student: flashcards from lecture notes, a practice quiz before each exam, and times for study sessions. Each one is a workflow whose tool step is a rule pass (`ai/workspace/study_agents.rs`). They need no model, so they run with AI off and send nothing to a provider. A pass records each change it makes with the workspace's own tools, so the changes wait in Needs you as one set per run, each with Undo. The passes are offered only to workflow tool steps; the in-app AI and MCP clients never see them.
 
-| Agent | Starts | Tier | Needs AI |
+| Agent | Starts | Level | Needs AI |
 |---|---|---|---|
 | Lecture flashcards | Every hour | Ask | No |
 | Exam practice | Daily at 07:00 | Ask | No |
 | Study sessions | Daily at 07:30 | Ask | No |
 
-The plan's row for these agents (G39) names no tier, so each starts on Ask: every change is a proposal the member accepts or dismisses. The Agents screen changes the tier.
+The plan's row for these agents (G39) names no level, so each starts on Ask: every change is a proposal the member accepts or dismisses.
 
 A change an agent proposed before is never proposed again, whatever became of it. A dismissed card, quiz or session time stays dismissed. The passes compare against the agent's earlier changes (`ai_actions`), so they keep no state of their own.
 

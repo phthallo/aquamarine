@@ -2,12 +2,13 @@
 //! zone, each member who has agents gets a draft note in
 //! "System/Agents/Weekly" with what each agent did in the last 7 days, and
 //! a notification. Rule-only: counts from the same queries as the Agents
-//! screen, so it is written with AI off too. Where notes are end-to-end
+//! tab, so it is written with AI off too. Where notes are end-to-end
 //! encrypted the server can't write the note, and the notification alone
 //! carries the summary.
 //!
 //! An agent that kept under half of its decided changes is named under
-//! "Kept under half"; the Agents screen offers "Lower to Suggest" for it.
+//! "Kept under half"; the list of workflows offers "Lower to Suggest" for
+//! each workflow that did.
 use chrono::{Datelike, NaiveDate, TimeDelta, TimeZone, Timelike, Weekday};
 use serde_json::{Map, json};
 use sqlx::{PgConnection, PgPool, Row};
@@ -216,7 +217,7 @@ async fn write(
     let _ = changes.save(&mut *conn).await?;
     let path = match page {
         Some(page) => format!("/{account}/pages/{page}"),
-        None => format!("/{account}/agents"),
+        None => format!("/{account}/workflows?tab=agents"),
     };
     notifications::notify_member(
         conn,

@@ -35,6 +35,7 @@ const STATE: &[&str] = &[
     "may_loop",
     "last_run",
     "waiting",
+    "week",
     "device_context",
     "waiting_for_device",
     "due",
@@ -164,6 +165,7 @@ mod tests {
             "last_run": { "status": "done" },
             "next_run_at": "2026-12-20T09:00:00+11:00",
             "waiting": 2,
+            "week": { "done": 4, "dismissed": 1, "kept": 80 },
             "starts": [{ "id": "s1", "kind": "schedule", "days": "fri", "missing": false }],
             "steps": [{ "tool": "notify_me" }],
         });

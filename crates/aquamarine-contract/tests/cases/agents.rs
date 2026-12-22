@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("agents/workspace-count", workspace_count),
     case("agents/assignment-starts-their-workflow", assignment_starts),
     case("agents/workflow-levels", workflow_levels),
+    case("agents/runs-of-every-workflow", runs_of_every_workflow),
     case("agents/handoffs", handoffs),
     case("agents/ask-in-place", ask_in_place),
     case("agents/asked-from-outside", asked_from_outside),
@@ -843,6 +844,80 @@ fn agent_change(ws: &Workspace, workflow: Uuid, saves: bool, title: &str) -> Res
     )
 }
 
+/// `GET /workflows/runs` answers the member's own runs with their workflow,
+/// newest first and without tries, and each of its filters.
+fn runs_of_every_workflow(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    let add = |name: &str| {
+        ws.create(
+            "/workflows",
+            json!({ "name": name, "instructions": "Work." }),
+        )
+    };
+    let tidy = add("Tidy notes")?;
+    let brief = add("Daily brief")?;
+    let change = |workflow: &str, context: Value| {
+        run_change(
+            &ws,
+            uuid(workflow)?,
+            context,
+            "tasks_create",
+            json!({ "title": "Call Ana" }),
+        )
+    };
+    let skipped = change(&tidy, json!({ "unattended": true }))?;
+    ws.post(&format!("/ai/actions/{skipped}/reject"), json!({}))?
+        .ok()?;
+    change(&brief, json!({ "unattended": true }))?;
+    change(&tidy, json!({ "unattended": true, "replay": {} }))?;
+
+    let all = ws.get("/workflows/runs")?;
+    if all.pluck("", "workflow")
+        != [
+            json!({ "id": brief, "name": "Daily brief" }),
+            json!({ "id": tidy, "name": "Tidy notes" }),
+        ]
+    {
+        return Err(format!("newest first, without the try: {}", all.body));
+    }
+    all.same("/0/actions/0/status", json!("proposed"))?;
+    let newest = all
+        .at("/0/id")
+        .as_str()
+        .ok_or("a run has no id")?
+        .to_string();
+    for (query, names) in [
+        (format!("before={newest}"), vec!["Tidy notes"]),
+        (format!("workflow={tidy}"), vec!["Tidy notes"]),
+        ("q=BRIEF".into(), vec!["Daily brief"]),
+        ("result=review".into(), vec!["Daily brief"]),
+        ("result=failed".into(), vec![]),
+        ("days=1".into(), vec!["Daily brief", "Tidy notes"]),
+    ] {
+        let found = ws.get(&format!("/workflows/runs?{query}"))?;
+        let got: Vec<Value> = found
+            .pluck("", "workflow")
+            .iter()
+            .map(|w| w["name"].clone())
+            .collect();
+        if json!(got) != json!(names) {
+            return Err(format!("{query}: {got:?} instead of {names:?}"));
+        }
+    }
+    ws.get("/workflows/runs?result=lost")?.status(422)?;
+
+    let (_, lee, _, lee_token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("Lee has no user")?, 0)?;
+    env.call(
+        "GET",
+        "/workflows/runs",
+        Some(&lee_token),
+        Some(&ws.account()),
+        Body::Json(&json!({})),
+    )?
+    .same("", json!([]))
+}
+
 /// Each workflow has its own level. One on Suggest, with no agent, keeps
 /// its changes out of Needs you and sends no notification, and still marks
 /// the note it would edit. An agent's workflow on Ask waits there beside
@@ -911,6 +986,9 @@ fn workflow_levels(env: &Env) -> Outcome {
     let lowered = listed_workflow(&ws, uuid(&suggests)?)?;
     if lowered["level"] != json!("ask") || !lowered["auto_since"].is_null() {
         return Err(format!("the undone change's workflow: {lowered}"));
+    }
+    if lowered["week"] != json!({ "done": 1, "dismissed": 0, "kept": 0 }) {
+        return Err(format!("the undone change's workflow this week: {lowered}"));
     }
     if listed_workflow(&ws, uuid(&asks)?)?["level"] != json!("auto") {
         return Err("the Undo lowered the agent's other workflow".into());

@@ -20,8 +20,6 @@ import { handwritingOn, saveHandwriting } from "../../ink/setting";
 import { fitText } from "~/lib/fit_text";
 import { checkFields } from "~/ui/check_fields";
 
-export const Workflows = lazy(() => import("./workflows").then((m) => ({ default: m.Workflows })));
-
 // The server refuses a longer About me.
 const ABOUT_ME_LIMIT = 2000;
 
@@ -120,19 +118,16 @@ export function AiSettingsPanel(props: { store: Store }) {
   );
 }
 
-export type ModelsPart = "workflows" | "models" | "web-search" | "mcp-servers";
+export type ModelsPart = "models" | "web-search" | "mcp-servers";
 
 // One list of the Models and tools tab: what the AI runs on and what it can
-// reach. `workflow`: the workflow whose runs open, for a link to one.
-export function ModelsPanel(props: { store: Store; part: ModelsPart; workflow?: string | undefined; automate?: string | undefined; draft?: string | undefined }) {
+// reach.
+export function ModelsPanel(props: { store: Store; part: ModelsPart }) {
   const { value: state, setValue: setState, error, load } = useAiSettings(props.store);
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
         <WatchEndpoints settings={s()} />
-        <Show when={props.part === "workflows"}>
-          <Workflows store={props.store} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search} triggers={s().workflow_triggers} blocks={s().workflow_blocks} focus={props.workflow} automate={props.automate} draft={props.draft} />
-        </Show>
         <Show when={props.part === "models"}>
           <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(providers) => setState({ ...state()!, providers })} reload={load} />
           <div class="group">

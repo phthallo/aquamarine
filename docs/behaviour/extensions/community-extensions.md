@@ -51,7 +51,7 @@ Cancel on any form returns to the tab and changes nothing. Closing the tab with 
 
 ### While extended
 
-Word count's widget shows "Loading" while the note body is still being fetched. Recipes and People show list, detail, edit and delete paths. Personal's "Update Personal pages" workflow starts every day at 07:00 and runs on a device ([workflows](../workflows.md), "Runs on a device" and "Set up by extensions"). An open app that is signed in, has synced and has "Use AI" on sends the notes changed since the last successful run, at most 40, and the model proposes changes with the note tools: a summary paragraph first on each page, source notes cited as `[[wikilinks]]`, no new note with a title already in use, no section cut to under half its length, and never a change to the note titled "memory". What a person is to the member goes to their People record's `close` through People's `update` tool, unless the member picked "No other extensions": then the run is not offered People's tools and skips this. Every change waits under "Ask me first" until the member changes that in Workflows.
+Word count's widget shows "Loading" while the note body is still being fetched. Recipes and People show list, detail, edit and delete paths. Personal's "Update Personal pages" workflow starts every day at 07:00 and runs on a device ([workflows](../workflows.md), "Runs on a device" and "Set up by extensions"). An open app that is signed in, has synced and has "Use AI" on sends the notes changed since the last successful run, at most 40, and the model proposes changes with the note tools: a summary paragraph first on each page, source notes cited as `[[wikilinks]]`, no new note with a title already in use, no section cut to under half its length, and never a change to the note titled "memory". What a person is to the member goes to their People record's `close` through People's `update` tool, unless the member picked "No other extensions": then the run is not offered People's tools and skips this. Every change waits on "Ask" until the member changes the level in Workflows.
 
 ### Finishing
 
@@ -122,7 +122,7 @@ The pick limits the "Update Personal pages" runs, which get only the tools of th
 
 **Notifications and webhooks.** None.
 
-**Preferences.** Word count's widget has no setting. Personal keeps no setting: Ask first and the time of its update are the member's, in Workflows.
+**Preferences.** Word count's widget has no setting. Personal keeps no setting: the level and the time of its update are the member's, in Workflows.
 
 ## Edge cases
 

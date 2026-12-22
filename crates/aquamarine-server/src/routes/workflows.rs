@@ -88,6 +88,7 @@ pub fn router() -> Router<AppState> {
         .route("/workflows/writers", get(writers))
         .route("/workflows/tools", get(tools))
         .route("/workflows/due", get(due))
+        .route("/workflows/runs", get(member_runs))
         .route(
             "/workflows/extensions/{extension_id}",
             patch(pause_extension),
@@ -192,6 +193,7 @@ const NOTES_MARK: &str = "\n\n<device_notes>";
 /// [`run_changes`] reads them: ids and kinds only, never their text.
 fn select() -> String {
     let auto_apply = agent::auto_apply_sql();
+    let week = super::agents::WORKFLOW_WEEK;
     format!(
         "SELECT {COLUMNS}, r.id AS run_id, \
          r.status AS run_status, r.created_at AS run_started_at, r.error AS run_error, \
@@ -209,6 +211,7 @@ fn select() -> String {
          (SELECT COUNT(*) FROM ai_actions a JOIN ai_runs wr ON wr.id = a.ai_run_id \
           WHERE wr.workflow_id = w.id AND a.status = 'proposed' AND {auto_apply}) \
          AS waiting_for_device, \
+         {week} AS week, \
          ei.name AS extension_name, (SELECT e->>'purpose' FROM \
           jsonb_array_elements(COALESCE(ei.declaration->'workflows', '[]'::jsonb)) e \
           WHERE e->>'id' = w.extension_key LIMIT 1) AS purpose, \
@@ -579,6 +582,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "may_loop": workflow.may_loop.map(|client| json!({ "client": client })),
         "last_run": last_run,
         "waiting": row.try_get::<i64, _>("waiting")?,
+        "week": super::agents::workflow_week(row)?,
         // Filled in by the list and the claim only, as `device_context`.
         "device_context": Value::Null,
         "waiting_for_device": row.try_get::<i64, _>("waiting_for_device")?,
@@ -3433,6 +3437,42 @@ struct RunsQuery {
     before: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct MemberRunsQuery {
+    before: Option<Uuid>,
+    workflow: Option<Uuid>,
+    result: Option<String>,
+    days: Option<i32>,
+    q: Option<String>,
+}
+
+/// `GET /workflows/runs`: the runs of all the member's workflows, newest
+/// first, 30 at a time ([`runs::RunFilter`]).
+async fn member_runs(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Query(sent): Query<MemberRunsQuery>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let result = sent.result.as_deref().filter(|r| !r.is_empty());
+    if result.is_some_and(|r| !runs::RunFilter::is_result(r)) {
+        return Err(params::invalid(&[
+            "Result must be running, done, failed, cancelled or review".into(),
+        ]));
+    }
+    let filter = runs::RunFilter {
+        before: sent.before,
+        workflow: sent.workflow,
+        result,
+        days: sent.days.map(|days| days.clamp(1, 366)),
+        q: sent.q.as_deref().map(str::trim).filter(|q| !q.is_empty()),
+    };
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(
+        runs::of_member(&mut conn, ctx.account.id, ctx.user.id, &filter, ctx.zone).await?,
+    ))
+}
+
 /// `GET /workflows/:id/runs?before=<run id>`: ten runs, newest first, with
 /// their actions; with `before`, the ten older than that run.
 async fn runs_index(
@@ -4360,7 +4400,7 @@ async fn begin(
             context["device_context"] = sent.stored();
         }
         // What the device decrypted for the run: from the start the run has
-        // read encrypted data, so with "Save at once" its changes to what the
+        // read encrypted data, so on Auto its changes to what the
         // server keeps readable wait for the member (`Toolbox::already_read`).
         let mut read = Vec::new();
         let sends_notes = !notes.notes.is_empty()

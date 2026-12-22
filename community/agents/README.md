@@ -1,6 +1,6 @@
 # Agents
 
-Standing agents a member can install from the Agents screen. Each one is a JSON file in `standing/`:
+Standing agents a member can add from the "Ready-made" tab of "Workflows and agents". Each one is a JSON file in `standing/`:
 
 ```json
 {
@@ -14,8 +14,8 @@ Standing agents a member can install from the Agents screen. Each one is a JSON 
 ```
 
 - `slug`: the file's name without `.json`, and its key in `index.json`.
-- `kind`: one of `notes`, `tasks`, `research`, `people` or `team`. The Agents screen groups by it when a workspace has more than 8 agents.
-- `description`: one line of about 60 characters, shown as what the agent watches.
+- `kind`: one of `notes`, `tasks`, `research`, `people` or `team`. The tab groups the agents by it.
+- `description`: one line of about 60 characters, shown under the agent's name.
 - `tier`: the level its workflows start on. Standing agents start on `ask`, except the Reviewer, which starts on `auto`: it only holds other agents' changes back, each with Undo, and asking first would put its own holds in Needs you (`docs/behaviour/ai/reviewer.md`).
 - `askable`: `false` for an agent whose instructions the server runs itself, such as the Reviewer and Self-tuning, so ask in place (`POST /agents/{id}/asks`) does not offer it. Left out, it is `true`. The index line says the same.
 - `workflows`: workflows in the workflow export format (`clients/app/src/workflow_export.ts`).

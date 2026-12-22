@@ -6,7 +6,7 @@ import * as today from "./today";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
-  focus: "Focus", search: "Search", "server-stats": "Server stats", activity: "Activity", workflows: "Workflows", agents: "Agents"
+  focus: "Focus", search: "Search", "server-stats": "Server stats", activity: "Activity", workflows: "Workflows and agents"
 };
 
 // The route of a tag's summary screen. Tag names may contain "/".
@@ -36,7 +36,6 @@ const LOAD = {
   serverStats: () => import("./server_stats"),
   activity: () => import("./activity"),
   workflows: () => import("./workflows_screen"),
-  agents: () => import("./agents"),
   extensionView: () => import("../extensions/view")
 };
 
@@ -44,7 +43,7 @@ const LOAD = {
 const ROUTE_MODULES: Record<string, keyof typeof LOAD> = {
   today: "today", calendar: "calendar", pages: "pages", page: "pages", search: "search", tasks: "views", tag: "tag",
   routines: "routines", focus: "focus", settings: "settings", "server-stats": "serverStats", ext: "extensionView",
-  view: "savedView", activity: "activity", workflows: "workflows", agents: "agents"
+  view: "savedView", activity: "activity", workflows: "workflows"
 };
 
 export function preloadRoutes(paths: string[]) {
@@ -120,10 +119,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "settings") return lazyScreen(async () => (await LOAD.settings()).settingsScreen(store, path.slice("settings/".length)));
   // `activity/<record type>/<id>` is one record's History.
   if (head === "activity") return lazyScreen(async () => (await LOAD.activity()).activityScreen(store, nav, path.split("/").slice(1)));
-  // `workflows?workflow=<id>` opens one; `workflows?automate=<task|note>:<id>`
-  // opens a new one that starts when that record changes.
   if (head.split("?")[0] === "workflows") return lazyScreen(async () => (await LOAD.workflows()).workflowsScreen(store, nav, path.split("?")[1] ?? ""));
-  if (head === "agents") return lazyScreen(async () => (await LOAD.agents()).agentsScreen(store, nav));
   if (head === "server-stats") return lazyScreen(async () => (await LOAD.serverStats()).serverStatsScreen(store));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "pages" && id) return lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav, id));
