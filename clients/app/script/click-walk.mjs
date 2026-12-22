@@ -153,18 +153,27 @@ async function installExtension(context, url, seeded, ext) {
   if ((await seeded.api("GET", "/extensions")).some((install) => install.extension_id === ext.id)) return;
   const page = await context.newPage();
   await page.goto(`${url}/${seeded.account}/app#/settings/extensions`);
-  // Its tab shows in the sidebar once it has installed and started. Only an
-  // extension that asks for permissions asks to confirm.
-  const tabs = page.locator("nav[aria-labelledby='side-extensions'] a:not(.nav-add)");
+  // Its own tab shows in the sidebar once it has installed and started. In a
+  // new context, tabs of extensions the account has already can appear at any
+  // moment. Only an extension that asks for permissions asks to confirm.
+  const tab = page.locator(`nav[aria-labelledby='side-extensions'] a[href='#/ext/${ext.id}']`);
   try {
-    const row = page.locator(".row").filter({ hasText: ext.description.slice(0, 40) });
-    await row.getByRole("button", { name: "Install", exact: true }).waitFor({ timeout: 30000 });
-    const before = await tabs.count();
-    await row.getByRole("button", { name: "Install", exact: true }).click();
+    const install = page.locator(".row").filter({ hasText: ext.description.slice(0, 40) }).getByRole("button", { name: "Install", exact: true });
+    await install.waitFor({ timeout: 30000 });
+    // The account's other devices install it from the approval the server keeps.
+    const approval = page.waitForResponse((res) => {
+      const req = res.request();
+      return req.method() === "PATCH" && new URL(req.url()).pathname === "/api/v1/me" && !!req.postDataJSON()?.extension_approvals?.[ext.id];
+    }, { timeout: 60000 });
+    // Awaited below; an earlier step may fail first.
+    approval.catch(() => {});
+    await install.click();
     const confirm = page.getByRole("dialog").getByRole("button", { name: "Install", exact: true });
-    await confirm.or(tabs.nth(before)).first().waitFor({ timeout: 30000 });
+    await confirm.or(tab).first().waitFor({ timeout: 30000 });
     if (await confirm.isVisible()) await confirm.click();
-    await tabs.nth(before).waitFor({ timeout: 30000 });
+    await tab.waitFor({ timeout: 30000 });
+    const answer = await approval;
+    if (!answer.ok()) throw new Error(`the server answered its approval with ${answer.status()}`);
   } catch (e) {
     await page.screenshot({ path: join(out, `install-${ext.id}.png`) }).catch(() => {});
     throw new Error(`installing ${ext.name}: ${e.message.split("\n")[0]}`);
