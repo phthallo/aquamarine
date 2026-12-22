@@ -2596,6 +2596,23 @@ clears it. The model cannot set or clear the flag.
 - [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps` and `step_count`)
 - [x] POST /api/v1/working/{id}/stop (full session; cancels the run, or ends the session of a workflow id, clears its next run and drops sealed text held for it; 404 when nothing was running)
 
+### Unit 35: Push notifications (new in Rust)
+
+Cases: `push/reminder-reaches-its-members-device-once`,
+`push/held-one-is-sent-at-its-release`, `push/digest-sends-one`,
+`push/quietened-and-other-kinds-send-none`,
+`push/ends-with-the-session-or-the-device`, `push/moves-with-the-device`,
+`push/refused`. A subscription belongs to one session and one workspace
+(`push_subscriptions`, migration `20261222034700`). When a reminder, digest
+or review becomes visible to a member, a `PushDeliveryJob` is queued for
+each of their devices in the same transaction (`src/push.rs`). Push is off
+unless `AQUAMARINE_VAPID_PRIVATE_KEY` and `AQUAMARINE_VAPID_SUBJECT` are
+both set. Unit tests in `src/push.rs`.
+
+- [x] GET /api/v1/push/key (the app's own session only; `public_key`, null when push is off)
+- [x] PUT /api/v1/push/subscription (the app's own session only; a browser's `PushSubscription` as JSON; replaces the session's row and any other session's row for the same endpoint; 204; 422 when push is off, a key is malformed, or the endpoint is not https to a public address)
+- [x] DELETE /api/v1/push/subscription (the app's own session only; 204, also when there was none)
+
 ## Not yet covered by contract cases
 
 ### Crypto

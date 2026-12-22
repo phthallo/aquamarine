@@ -1,7 +1,9 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use aquamarine_server::{Config, app, check, migrate, queue, sweep_files, warn_of_private_hosts};
+use aquamarine_server::{
+    Config, app, check, migrate, queue, sweep_files, warn_of_private_hosts, warn_of_push_settings,
+};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
@@ -41,6 +43,7 @@ async fn main() -> ExitCode {
 async fn run() -> Result<(), String> {
     let config = Config::from_env()?;
     warn_of_private_hosts();
+    warn_of_push_settings();
     let pool = PgPoolOptions::new()
         .max_connections(config.pool_size)
         .connect(&config.database_url)

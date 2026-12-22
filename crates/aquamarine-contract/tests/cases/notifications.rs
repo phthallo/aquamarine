@@ -214,18 +214,18 @@ fn interruption_budget(env: &Env) -> Outcome {
     Ok(())
 }
 
-const REMINDERS: &str = "RemindersDueJob";
+pub(super) const REMINDERS: &str = "RemindersDueJob";
 
-fn now() -> NaiveDateTime {
+pub(super) fn now() -> NaiveDateTime {
     Utc::now().naive_utc()
 }
 
-fn clock(at: NaiveDateTime) -> String {
+pub(super) fn clock(at: NaiveDateTime) -> String {
     at.format("%H:%M").to_string()
 }
 
 /// Lee, a second member of `owner`'s workspace, with no preferences set.
-fn second_member<'a>(env: &'a Env, owner: &Workspace) -> Result<Workspace<'a>, String> {
+pub(super) fn second_member<'a>(env: &'a Env, owner: &Workspace) -> Result<Workspace<'a>, String> {
     let (identity, user, email, token) = env.identity("lee", Some("Lee"))?;
     let user = user.ok_or("no user")?;
     env.member(owner.account_id, user, 0)?;
@@ -241,7 +241,7 @@ fn second_member<'a>(env: &'a Env, owner: &Workspace) -> Result<Workspace<'a>, S
 
 /// An event row starting at `starts`, sealed as a device seals one: the
 /// text columns blank and the text in `ciphertext`.
-fn event(
+pub(super) fn event(
     env: &Env,
     account: Uuid,
     title: &str,
@@ -331,7 +331,7 @@ fn quiet_hours(env: &Env) -> Outcome {
 }
 
 /// A held notification for one member, made `ago` before now.
-fn held(ws: &Workspace, title: &str, ago: TimeDelta) -> Result<Uuid, String> {
+pub(super) fn held(ws: &Workspace, title: &str, ago: TimeDelta) -> Result<Uuid, String> {
     let made = now() - ago;
     let id = ws.env.insert(
         sqlx::query(

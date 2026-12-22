@@ -29,6 +29,7 @@ mod people_pages;
 mod presence;
 mod projects;
 mod published;
+mod push;
 mod reports;
 mod research;
 mod resurfacing;
@@ -99,6 +100,7 @@ pub fn all() -> Vec<Case> {
         sync::CASES,
         diagnostics::CASES,
         notifications::CASES,
+        push::CASES,
         web::CASES,
         activity::CASES,
         working::CASES,

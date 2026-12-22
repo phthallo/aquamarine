@@ -21,7 +21,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
 use crate::webhooks::Events;
-use crate::{ApiError, AppState, preferences, presence, time};
+use crate::{ApiError, AppState, preferences, presence, push, time};
 
 pub struct NotificationsController;
 
@@ -49,6 +49,9 @@ pub(crate) const DIGEST: &str = "digest";
 const QUIET: &str = "quiet";
 /// Kinds tied to a time, which a digest never waits for.
 const URGENT: &[&str] = &[TASK_REMINDER, EVENT_REMINDER];
+/// Kinds that devices show as a system notification: here by web push, and
+/// by the client's own list in `reminder_alerts.ts`, which must match.
+pub(crate) const ALERTED: &[&str] = &[TASK_REMINDER, EVENT_REMINDER, DIGEST, "workflow_review"];
 /// An invited person joined; sent to the owner and admins (`accounts`).
 pub(crate) const MEMBER_JOINED: &str = "member_joined";
 
@@ -264,8 +267,8 @@ pub(crate) async fn retitle(
 
 /// Holds a new notification back from each member whose quiet hours or
 /// digest it falls in ([`hold`]), and logs it in `changes`, so that a
-/// client that syncs shows it without reloading. No workflow watches
-/// notifications.
+/// client that syncs shows it without reloading, and queues its pushes.
+/// No workflow watches notifications.
 pub(crate) async fn logged(
     conn: &mut PgConnection,
     account: Uuid,
@@ -276,7 +279,7 @@ pub(crate) async fn logged(
     changes.created("Notification", id);
     // A notification causes no webhook event and no provider push.
     let _ = changes.save(conn).await?;
-    Ok(())
+    push::enqueue(conn, id, None).await
 }
 
 /// The notifications member `$2` of workspace `$1` sees, with their own
@@ -408,6 +411,36 @@ async fn find(
         .bind(id)
         .fetch_optional(&mut *conn)
         .await
+}
+
+/// What a push of notification `id` tells `user`'s device, and when it
+/// became visible to them. `None` when it should not alert them: it is gone,
+/// held back, read or quietened, or of a kind that never alerts.
+pub(crate) async fn alert(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    id: Uuid,
+) -> Result<Option<(Value, NaiveDateTime)>, sqlx::Error> {
+    let Some(row) = find(conn, account, user, id).await? else {
+        return Ok(None);
+    };
+    let read = row
+        .try_get::<Option<NaiveDateTime>, _>("read_at")?
+        .is_some();
+    let quiet = row
+        .try_get::<Option<Value>, _>("data")?
+        .is_some_and(|data| data["quiet"] == Value::Bool(true));
+    if read || quiet || !ALERTED.contains(&row.try_get::<String, _>("kind")?.as_str()) {
+        return Ok(None);
+    }
+    let payload = serde_json::json!({
+        "id": id,
+        "title": row.try_get::<String, _>("title")?,
+        "body": row.try_get::<Option<String>, _>("body")?,
+        "path": row.try_get::<Option<String>, _>("path")?,
+    });
+    Ok(Some((payload, row.try_get("created_at")?)))
 }
 
 #[derive(Deserialize, Default)]
@@ -760,8 +793,11 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
                 .bind(now)
                 .execute(&mut *tx)
                 .await?;
-            } else if d.interrupting {
-                interrupt(&mut tx, account, user, d.id).await?;
+            } else {
+                if d.interrupting {
+                    interrupt(&mut tx, account, user, d.id).await?;
+                }
+                push::enqueue(&mut tx, d.id, Some(user)).await?;
             }
             changes.created("Notification", d.id);
         }
@@ -780,6 +816,7 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
             .bind(now)
             .fetch_one(&mut *tx)
             .await?;
+            push::enqueue(&mut tx, id, Some(user)).await?;
             changes.created("Notification", id);
         }
         let _ = changes.save(&mut tx).await?;

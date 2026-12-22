@@ -20,10 +20,12 @@ ureq = "3"
 uuid = { version = "1.29.2", features = ["v4"] }
 
 [dev-dependencies]
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
 aquamarine-core = { path = "../aquamarine-core", features = ["agent"] }
 getrandom = "0.2.17"
+hkdf = "0.12.4"
 hmac = "0.12.1"
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # A runner of its own, not libtest: the cases share one database.
