@@ -189,6 +189,27 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   }
   onCleanup(() => clearTimeout(saveTimer));
 
+  // Makes the active tab of `next`, a layout from the server, the screen open
+  // in this window: the tab that shows it, else one on the same route, else
+  // the active one with its screen replaced. True when `next` changed.
+  // `first`: a screen opened from its address alone has no filter yet, so a
+  // saved tab on its route keeps its own.
+  function keepScreen(next: Layout, first = false) {
+    const current = route();
+    if (!current) return false;
+    const open = layout.tabs[layout.active];
+    // The filter of the open screen is not in the address.
+    const filter = open?.route === current ? open.filter : undefined;
+    const shows = (t: Tab) => t.route === current && stable(t.filter) === stable(filter);
+    const active = next.tabs[next.active];
+    if (shows(active) || (first && !filter && active.route === current)) return false;
+    let at = next.tabs.findIndex(shows);
+    if (at < 0 && active.route !== current) at = next.tabs.findIndex((t) => t.route === current && !(first && t.filter));
+    if (at >= 0) next.active = at;
+    next.tabs[next.active] = { route: current, ...(filter ? { filter } : {}) };
+    return true;
+  }
+
   function selectWidget(leaf: LeafNode, i: number) {
     if (leaf.active === i) return;
     leaf.active = i;
@@ -1091,37 +1112,22 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         dirty = false;
         held = false;
         if (!fresh) kept = stable(fromServer);
-        const open = layout.tabs[layout.active];
+        const moved = !restore && keepScreen(fromServer, true);
         layout = fromServer;
-        const tab = layout.tabs[layout.active];
-        const current = route();
-        // The filter of the screen that is open is not in the address, so it
-        // comes along, also over the filter of a saved tab on the same route.
-        const filter = !restore && open?.route === current ? open.filter : undefined;
-        if (current && tab.route !== current) {
-          const other = restore ? -1 : tabShowing(layout, current);
-          if (restore) {
-            nav.go(tab.route);
-          } else if (other >= 0) {
-            layout.active = other;
-            save({ route: true });
-          } else {
-            tab.route = current;
-            delete tab.filter;
-            save({ route: true });
-          }
-        }
-        if (filter) {
-          layout.tabs[layout.active].filter = filter;
-          save({ route: true });
-        }
+        const saved = layout.tabs[layout.active].route;
+        if (restore && route() && saved !== route()) nav.go(saved);
+        if (moved) save({ route: true });
         restore = false;
         setStructure((n) => n + 1);
-      } else if (fresh && !dirty && !resizing && stable(fromServer) !== stable(normalizeLayout(layout))) {
+      } else if (fresh && !dirty && !resizing) {
+        // Not saved: two open windows would replace each other's tab without end.
+        keepScreen(fromServer);
         // Both sides normalized: the saved copy has its split sizes rescaled,
         // and that float difference alone must not rebuild every pane.
-        layout = fromServer;
-        setStructure((n) => n + 1);
+        if (stable(fromServer) !== stable(normalizeLayout(layout))) {
+          layout = fromServer;
+          setStructure((n) => n + 1);
+        }
       }
       setTick((n) => n + 1);
     },

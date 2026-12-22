@@ -94,7 +94,7 @@ The saved layout is written after 400 ms with no further change.
 | Server unreachable | The strip works; the saved layout is queued like any preference. | Same. |
 | Signed out | The strip is gone. | Same. |
 | Key unavailable | A tab on a locked note stays and opens to a message. | Same. |
-| Changed elsewhere | The layout from another device replaces this strip only when this device has no unsaved layout change and no divider drag is in progress. | Same. |
+| Changed elsewhere | The layout from another device replaces this strip only when this device has no unsaved layout change and no divider drag is in progress. The screen open here stays open with its filter, and its tab is the active one. If the other strip has no tab for it, it takes the place of that strip's active tab in this window. Nothing is saved until the user next changes the layout here. | Same. |
 | Deleted elsewhere | A tab on a deleted note keeps its place and shows "This page was deleted." | Same. |
 | Input changes | No effect. | A pointer cancel ends the drag with nothing moved. |
 
@@ -106,7 +106,7 @@ The saved layout is written after 400 ms with no further change.
 
 **Offline and sync.** Works offline. The layout write waits in the outbox.
 
-**Other devices and members.** The `layout` preference is the member's own, so the strip follows them across their devices and other members have their own ([navigation](../foundations/navigation.md#interactions-with-other-systems)).
+**Other devices and members.** The `layout` preference is the member's own, so the strip follows them across their devices and other members have their own ([navigation](../foundations/navigation.md#interactions-with-other-systems)). Tabs, panes and widgets changed in one window arrive in the others that are open, but each window keeps its own screen and its own active tab.
 
 **History and undo.** A closed tab cannot be reopened. Not confirmed whether the interface has a way to restore one; none was found.
 
@@ -138,6 +138,6 @@ The saved layout is written after 400 ms with no further change.
 
 - **Looks unintended:** closing the only tab opens Today rather than the start page (also in [navigation](../foundations/navigation.md#open-questions-and-verification)).
 - **Not confirmed:** whether a tab can be restored after closing.
-- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "saves a local tab's filter and view in the layout"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced". `clients/app/test/layout.test.js` "opens and closes tabs, keeping one open"; "retargets an open tab with the same route and filter keys instead of adding one"; "resizes within limits and reorders tabs"; "fills in a default layout and drops malformed parts"; "reopens tabs saved on screens merged into Today and Tasks"; "reopens a tab saved on the old Settings address %s at %s". `clients/app/test/shell_routes.test.tsx` "switches to that tab instead of copying it into the current one, with double-click new tab %s"; "switches to that tab when the app opens at its address, with double-click new tab %s". The drop-onto-a-pane tests are listed by [panes and widgets](panes-and-widgets.md#open-questions-and-verification).
+- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "saves a local tab's filter and view in the layout"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced"; "keeps two open windows on their own screens as each opens another, and saves nothing back"; "takes tabs and widgets from another window while its own filtered list stays open". `clients/app/test/layout.test.js` "opens and closes tabs, keeping one open"; "retargets an open tab with the same route and filter keys instead of adding one"; "resizes within limits and reorders tabs"; "fills in a default layout and drops malformed parts"; "reopens tabs saved on screens merged into Today and Tasks"; "reopens a tab saved on the old Settings address %s at %s". `clients/app/test/shell_routes.test.tsx` "switches to that tab instead of copying it into the current one, with double-click new tab %s"; "switches to that tab when the app opens at its address, with double-click new tab %s". The drop-onto-a-pane tests are listed by [panes and widgets](panes-and-widgets.md#open-questions-and-verification).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
