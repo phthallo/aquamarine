@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before Android 12 the widget picker shows a picture; bars stand for the text. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="180dp"
+    android:viewportWidth="250"
+    android:viewportHeight="180">
+    <path android:fillColor="@color/widget_background" android:pathData="M24,0H226a24,24 0 0 1 24,24V156a24,24 0 0 1 -24,24H24a24,24 0 0 1 -24,-24V24a24,24 0 0 1 24,-24z" />
+    <path android:fillColor="@color/widget_ink_3" android:pathData="M18,20h70v8h-70zM18,66h40v8h-40zM18,108h32v8h-32zM18,142h32v8h-32z" />
+    <path android:fillColor="@color/widget_ink" android:pathData="M18,38h140v16h-140zM90,107h110v10h-110zM90,141h80v10h-80z" />
+    <path android:fillColor="@color/widget_blue" android:pathData="M68,112a4,4 0 1 0 8,0a4,4 0 1 0 -8,0" />
+    <path android:fillColor="@color/widget_green" android:pathData="M68,146a4,4 0 1 0 8,0a4,4 0 1 0 -8,0" />
+</vector>

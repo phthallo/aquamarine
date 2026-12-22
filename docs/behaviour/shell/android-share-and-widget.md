@@ -2,13 +2,13 @@
 
 ## Summary
 
-The Android app takes text and links from other apps' share sheets, and has a home-screen widget that shows the day. A share opens the app with the shared text in Today's write box, unsent ([quick capture](quick-capture.md)). The widget "Today" lists up to five of the day's events and tasks and has a + button that opens the same box empty. Both exist only in the Android app. The widget shows what the app last read from the server, so it works while the phone is offline and is only as new as the app's last read.
+The Android app takes text and links from other apps' share sheets, and has six home-screen widgets. A share opens the app with the shared text in Today's write box, unsent ([quick capture](quick-capture.md)). "Today", "Next event" and "Week" show the member's events and tasks. "Add to today's note", "Ask Aquamarine" and "Note and AI" open the app's write box or the AI's box. All of it exists only in the Android app. The widgets show what the app last read from the server, so they work while the phone is offline and are only as new as the app's last read.
 
 ## The simple case
 
 In a browser the user picks Share, then Aquamarine. The app opens on its start page with Today's tray open and the page's title and address in the write box, on two lines. The user adds a few words and presses Send; the entry goes to today's note as any capture does.
 
-On the home screen the widget reads, for example, "Fri 18 Dec", then "All day  Conference", "09:00  Standup", "Overdue  Pay rent". A tap on the widget opens the app. A tap on + opens the app with the cursor in Today's write box.
+On the home screen the Today widget reads, for example, "Fri 18 Dec", then "All day  Conference", "09:00  Standup", "Overdue  Pay rent". A tap on the widget opens the app. A tap on + opens the app with the cursor in Today's write box.
 
 ## The interaction, event by event
 
@@ -44,11 +44,29 @@ Send writes it as any capture is written. Nothing is sent without Send.
 
 The app keeps 21 days for its home-screen widgets: the whole current week, days already past included, and the two weeks after it. It sends them again when a task, an event or a setting they show changes, and reads the server's calendar again only when a task or an event changes, after a full read such as sign-in, or once 30 minutes have passed. The widget never reads the server itself.
 
-The Today widget shows the entry for the current date in the workspace's time zone. At midnight there it moves to the next day without the app running, up to ten minutes late, and on a sleeping phone when it next wakes. It also redraws when the phone's clock or time zone is set. On a later day, open tasks whose day and time have passed are listed as "Overdue". A date the app has not read shows "Open Aquamarine to show today here."
+The Today widget shows the entry for the current date in the workspace's time zone. At midnight there it moves to the next day without the app running, up to ten minutes late, and on a sleeping phone when it next wakes. It also redraws when the phone's clock or time zone is set. On a later day, open tasks whose day and time have passed are listed as "Overdue". When the app has not read today, the Today widget shows "Open the app to load your day", and the Next event and Week widgets show "Aquamarine" above the same line; a tap opens the app.
+
+### The Next event widget
+
+It shows what is on now or next today: the time, the title and the place. An item with a time comes first, then an event that lasts the day, then a task with no time. An event leaves when it ends, and a task when its time comes, up to ten minutes late. Below it are the rest of today and then the next six days' events and timed tasks, labelled "Tomorrow", "Thu" or "Wed 09:00". An event that carries on from the day before is listed once. With nothing left today it shows the date and "Nothing planned", or "Nothing else today" if there was something, above the later days.
+
+A tap on an item opens it, and a tap elsewhere opens today in the calendar. A widget under 240dp wide shows a shorter title of up to two lines, and each time above its item instead of beside it.
+
+### The Week widget
+
+It shows the seven days of the current week, up to three dots a day in the colours of its events, and the events and tasks of one day. That day is today until the user taps another, which stays shown until midnight. Each Week widget keeps its own chosen day. A tap on a row opens that item, and a tap elsewhere opens the shown day in the calendar. The title above the list is left out when the widget is short. With no room for a single row, a tap on a day opens it in the calendar instead. A widget under 240dp wide has no week and shows today.
+
+### The button widgets
+
+"Add to today's note" and "Ask Aquamarine" are one button each: the icon and its label, or the icon alone under 200dp wide. "Note and AI" has both, and under them "Plan my day", "What is due this week?" and "Ask something else", which opens the AI's box empty. A shorter widget has fewer questions, and under 200dp wide it is two icons.
+
+### Sizes
+
+Every widget can be resized, and is redrawn for its new size. Lists show as many whole rows as fit, then "N more" for the rest of the day; they do not scroll. With room for only one row, the row is shown without the count. Fewer rows fit with a large font. A row is 48dp high.
 
 ### What a widget can open
 
-The app accepts three actions from its widgets. Only the first has a button so far, the + on the Today widget; the other two are for widgets still to come.
+The app accepts three actions from its widgets.
 
 - **Write** opens Today's write box, set to write to the note even if it was last left asking the AI.
 - **Ask** opens the AI's box: the composer in ask mode on a narrow window, the box beside the page on a wide one. It can carry a prepared question of up to 500 characters, such as "Plan my day". The question is put in the box after any draft there, and is never sent without Send. A question the box already holds is not added twice. With the AI off, Today's write box opens without the question, because Send would write it to the note.
@@ -64,7 +82,7 @@ As with a share, each waits for sign-in and the shell, and only the last of its 
 | App open on another screen | The tray opens over the current screen, docked, with the text. | No effect. |
 | Signed out | The text waits until the person signs in and the shell is shown. | No effect. |
 | Encrypted events | The widget shows such an event's time with the word "Event" in place of its title. Events from a connected calendar, which are not encrypted, keep their titles. | No effect. |
-| Dark theme on the phone | The widget follows the phone's dark mode, in the app's dark colours. | Follows the next redraw. |
+| Dark theme on the phone | The widgets follow the phone's dark mode, in the app's dark colours. | Follows the next redraw. |
 
 ## Cancel and interrupt
 
@@ -76,7 +94,7 @@ As with a share, each waits for sign-in and the shell, and only the last of its 
 | Switch workspace | The text goes to the workspace that opens. | The text is lost with the tray, as for typed text. Every stored day is cleared, days still being read are dropped, and the widget shows the new workspace's day once the app reads it. |
 | Window hidden or closed | The activity keeps the text until the page asks, as long as Android keeps the app's process. | Text only in the box is lost, as for typed text. |
 | Server unreachable | No effect. | No effect: a sent entry queues as any capture does. The widget keeps the last days it was sent. |
-| Signed out | The text waits for the next sign-in in this app session. | The text is lost with the screen. Every stored day is cleared, days still being read are dropped, and the widget shows "Open Aquamarine to show today here." |
+| Signed out | The text waits for the next sign-in in this app session. | The text is lost with the screen. Every stored day and each Week widget's chosen day are cleared, days still being read are dropped, and the widgets show "Open the app to load your day". |
 | Key unavailable | No effect. | No effect on the text. The widget shows encrypted events as "Event" anyway. |
 | Changed elsewhere | No effect. | No effect on the box. The widget changes at the app's next read. |
 | Deleted elsewhere | No effect. | No effect on the box. A deleted task or event leaves the widget at the app's next read. |
@@ -84,7 +102,7 @@ As with a share, each waits for sign-in and the shell, and only the last of its 
 
 ## Interactions with other systems
 
-**Permissions.** Any member who can capture can share into the app. The widget shows the member's own `/today`, and on other days the tasks that are theirs or nobody's. The app asks for no Android permission for the redraw at midnight. Any app on the phone can send the Write, Ask and Open actions, so none of them sends or changes anything.
+**Permissions.** Any member who can capture can share into the app. The widget shows the member's own `/today`, and on other days the tasks that are theirs or nobody's. The app asks for no Android permission for its timed redraws. Any app on the phone can send the Write, Ask and Open actions, so none of them sends or changes anything.
 
 **Encryption.** The widget keeps its days in the app's private storage on the phone. Task titles go there, as they are plain on the server. An encrypted event goes there as its times and "Event", never its title, place, colour or id ([privacy model](../../privacy-model.md)). No session token is copied for the widget.
 
@@ -108,18 +126,20 @@ As with a share, each waits for sign-in and the shell, and only the last of its 
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** The widget's times follow the member's time format and time zone.
+**Preferences.** The widgets' times and dates follow the member's time format, date format and time zone, and the Week widget the first day of the week.
 
 ## Edge cases
 
 - Two shares before the page loads keep only the second.
 - A share of a file, an image or several items is not offered to Aquamarine.
 - With no time zone set for the workspace, the server splits the days in UTC, and so does the widget.
-- Days with more than five items show the first five and "N more".
+- On a day with more than five items the Today widget shows the first five and "N more".
+- The app keeps at most nine events and nine other lines a day. When today has more, the Next event widget lists no later days, and "N more" counts the rest.
+- On a phone's narrowest grid a day of the week is under 48dp wide, though it is 72dp high.
 
 ## Open questions and verification
 
-- The share target, the widget, its redraw at midnight and the Ask and Open actions were compiled but not run on a device. Not confirmed: how each launcher draws the widget at its smallest size, and how late the midnight redraw comes on each phone.
+- The share target, the widgets, their timed redraws and the Ask and Open actions were compiled but not run on a device. Not confirmed: how each launcher draws the widgets at their smallest sizes and in its widget picker, and how late the redraws come on each phone.
 - Kept tests: `clients/app/test/android_widget.test.ts` for the days, what an encrypted event leaves out, when the calendar is read again, and clearing; `clients/app/test/widget_entries.test.tsx` for the Ask and Open actions.
 - When the single composer replaces the tray (U10), the shell registers the new composer with `setComposeEntry` (`clients/app/src/ui/composer.tsx`), and shares go there.
 

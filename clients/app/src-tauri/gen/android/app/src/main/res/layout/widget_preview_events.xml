@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Next event widget with example text, for the widget picker. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView style="@style/WidgetText.Quiet.Time" android:text="@string/widget_sample_at" />
+    <TextView style="@style/WidgetText.Next" android:text="@string/widget_sample_text" />
+    <TextView style="@style/WidgetText.Quiet" android:text="@string/widget_sample_place" />
+
+    <LinearLayout style="@style/WidgetLine" android:layout_marginTop="8dp">
+        <TextView style="@style/WidgetText.Quiet.Time" android:text="@string/widget_sample_at1" />
+        <ImageView style="@style/WidgetDot" android:importantForAccessibility="no" />
+        <TextView style="@style/WidgetText" android:text="@string/widget_sample_text1" />
+    </LinearLayout>
+</LinearLayout>

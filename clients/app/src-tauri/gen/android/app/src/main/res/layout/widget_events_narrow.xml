@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- EventsWidget.kt counts the height of what is here. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:id="@+id/widget_next"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:minHeight="48dp"
+        android:orientation="vertical">
+
+        <TextView android:id="@+id/widget_at" style="@style/WidgetText.Quiet.Time" android:layout_width="match_parent" />
+        <TextView android:id="@+id/widget_text" style="@style/WidgetText.Next" android:maxLines="2" android:textSize="21sp" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/widget_list" style="@style/WidgetList" android:gravity="bottom" />
+    <TextView android:id="@+id/widget_more" style="@style/WidgetText.Quiet" />
+</LinearLayout>
