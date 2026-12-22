@@ -2584,7 +2584,8 @@ with `operator`. See `docs/privacy-model.md`, section 5.
 
 Cases: `live/changes-notice-ids-and-kinds`,
 `live/changes-follow-token-scopes`,
-`live/run-text-for-its-member-with-ai-on`, `live/refusals`,
+`live/run-text-for-its-member-with-ai-on`,
+`live/working-notice-for-its-member`, `live/refusals`,
 `live/local-model-runs-on-the-device`. Triggers on `changes` (once per
 statement) and `ai_runs` send `pg_notify('aquamarine_live', …)` with ids,
 cursor and record types only. One listener per process, on its own
@@ -2594,7 +2595,7 @@ text. After the listener's connection drops it connects again and every
 stream gets `missed`. Streams end on SIGTERM and ctrl-c like
 `/live_reload`, and send `x-accel-buffering: no`.
 
-- [x] GET /api/v1/live (`text/event-stream`; `ready`, `changes` `{cursor, types}` filtered by the token's read scopes, `run` `{id, status, error, actions, at, text}` for a full token whose user has AI on, where `text` is the reply from UTF-16 offset `at`, and `missed`; a comment every 15 s; ends after 5 min; 4 streams per session (429), 200 per process (503))
+- [x] GET /api/v1/live (`text/event-stream`; `ready` `{working}`, whether this session gets `working` events; `working` `{}` for a full token when what `/working` answers its member changed (triggers in migration `20261222190000`); `changes` `{cursor, types}` filtered by the token's read scopes, `run` `{id, status, error, actions, at, text}` for a full token whose user has AI on, where `text` is the reply from UTF-16 offset `at`, and `missed`; a comment every 15 s; ends after 5 min; 4 streams per session (429), 200 per process (503))
 - [x] POST /api/v1/ai/runs with a `local` provider: 422 outside the app's own session; otherwise no job is queued and the answer has `device_loop` (`agent::device_offer` plus `run_id`)
 - [x] `ai_providers.local` (POST and PATCH `/ai/providers`): any http or https URL without userinfo; `POST /ai/providers/:id/test` answers 422
 
@@ -2635,12 +2636,13 @@ members' AI changes are left out.
 ### Unit 34: Working now and draft notes (new in Rust)
 
 Cases: `working/running-runs-with-steps-and-target`,
-`working/stop-ends-a-run-and-its-session`, `ai/make-note-saves-a-draft`. A
+`working/last-finished-runs`, `working/stop-ends-a-run-and-its-session`,
+`live/working-notice-for-its-member`, `ai/make-note-saves-a-draft`. A
 note the assistant makes with `notes_create` is saved with `draft: true`;
 every page JSON answers `draft` (boolean), and `PATCH /pages/:id` sets or
 clears it. The model cannot set or clear the flag.
 
-- [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps` and `step_count`)
+- [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps` and `step_count`; the first page also has `finished`, up to 10 runs ended in the last 7 days, each with `id`, `writer`, `title`, `status` (`done`, `failed`, `stopped`), `at`, `target`, `workflow_id`, `made`, `waiting` and `summary`)
 - [x] POST /api/v1/working/{id}/stop (full session; cancels the run, or ends the session of a workflow id, clears its next run and drops sealed text held for it; 404 when nothing was running)
 
 ### Unit 35: Push notifications (new in Rust)

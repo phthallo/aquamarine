@@ -2,13 +2,13 @@
 
 ## Summary
 
-"Working now" is a section above Today's timeline that lists what is running for the member: AI runs and workflow sessions that wait for their next run. It shows only while something runs. Each row names the writer and the title, how far the run is, its latest steps, and a "Stop" button. A task an AI works on shows "<writer> is on it" in its timeline meta and in the Now row. A widget "Working now" shows the same rows in a tile.
+"Working now" is a section above Today's timeline that lists what is running for the member: AI runs and workflow sessions that wait for their next run. It shows only while something runs. Each row names the writer and the title, how far the run is, its latest steps, and a "Stop" button. A task an AI works on shows "<writer> is on it" in its timeline meta and in the Now row. A widget "Working now" shows the same rows in a tile, with the last few runs that ended under them.
 
 The list comes from the server (`GET /api/v1/working`). It needs a full session; a scoped token gets 403.
 
 ## The simple case
 
-The user asks the AI bar to plan next week and goes to Today. On the Timeline tab, above the timeline, a section "Working now" has one row: a violet dot, "AI" and "Plan next week", the line "run 1 · 2 changes · just now", an outline "Stop" button and a moving bar. Under it are two step lines. The user does nothing. When the run ends, the row goes, and the section goes with it.
+The user asks the AI bar to plan next week and goes to Today. On the Timeline tab, above the timeline, a section "Working now" has one row: a violet dot, "AI" and "Plan next week", the facts "2 changes" and "just now", an outline "Stop" button and a moving bar. Under it are two step lines. The user does nothing. When the run ends, the row goes, and the section goes with it.
 
 ## The interaction, event by event
 
@@ -16,7 +16,7 @@ The user asks the AI bar to plan next week and goes to Today. On the Timeline ta
 stateDiagram-v2
     [*] --> Hidden: nothing runs
     Hidden --> Running: a run or a waiting session appears
-    Running --> Running: refresh (4 s)
+    Running --> Running: the server tells of a change
     Running --> Stopping: Stop
     Stopping --> Running: the run is still going
     Stopping --> Hidden: the server cancels the run (commit)
@@ -28,13 +28,15 @@ stateDiagram-v2
 The section shows on Today's "Timeline" tab, above the timeline, only while something runs. It holds up to 3 rows. Each row has:
 
 - the writer's dot: violet for AI and agents, teal for workflows;
-- the writer and the title;
-- a line like "run 3 · 4 changes · 2 min", or "just now", plus "on <device>"; a waiting session shows "next run 16:00" instead;
+- the writer and the title: what was asked of the AI, or the task or note a workflow or an agent works on, else the workflow's name;
+- how far along it is, as separate facts on one line: "run 3" for a session, "4 changes", "2 min" or "just now", and "on <device>"; a waiting session shows "next run 16:00" instead; a fact with no room is left out;
 - an outline "Stop" button;
-- a moving bar while it runs (a solid line on e-ink, still under reduced motion);
+- a moving bar while it runs; on e-ink and under reduced motion there is no bar, and "Running" is the first fact;
 - up to 3 step lines, with "N earlier" before them when there are more, the latest in bold while the run goes.
 
-"+N running" below the rows opens a sheet "Working now" with every row and "Show more". The title opens what the run is on.
+"+N more" below the rows opens a sheet "Working now" with every row, "Show more", and the last runs that ended under "Recently finished". The title opens what the run is on.
+
+A refresh changes a row in place: the focus in it and its bar stay as they are.
 
 A task an AI works on shows "<writer> is on it" in its timeline meta and in the Now row.
 
@@ -52,17 +54,33 @@ The row stays until the server answers. The list keeps refreshing.
 
 ### Finishing
 
-The server cancels the run and the row goes. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
+The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. In the widget, after the last running row it goes to the first finished one. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
 
-The list refreshes every 4 seconds while something runs and every 30 seconds otherwise. It pauses while the app is hidden.
+The list refreshes when the server's live stream ([records and sync](../foundations/records-and-sync.md)) tells of a change: a run started, ended or was stopped, a change was proposed, made or decided, or a session's next run was set or cleared. Changes within 0.3 seconds are read with one request. The text of a reply being written causes no refresh. The list also refreshes when the stream opens, when the server may have dropped notices, after "Run now", and when the app becomes visible.
+
+While no stream is open, or the server's stream does not send these notices, the list refreshes every 4 seconds while something runs and every 30 seconds otherwise. The same timer tries again after a failed refresh. Refresh pauses while the app is hidden.
 
 ## The widget
 
-"Working now" is a widget ([panes and widgets](../shell/panes-and-widgets.md)). It shows as many rows as fit the tile. Under 420 px wide the rows are compact: the meta line is above the title and the steps are left out. With nothing running it reads "Nothing running". It has a button that opens Today.
+"Working now" is a widget ([panes and widgets](../shell/panes-and-widgets.md)). It shows as many rows as fit the tile, and "+N more" for the rest. Under 640 px wide the rows are compact: the title is above the facts and the writer, and the steps and the line "From <agent>" are left out. Wider, a row shows its latest step. It has a button that opens Today.
+
+Under the running rows, the heading "Recently finished" lists the last runs that ended, the latest first, as many as fit the room left. A tile 280 px tall or more keeps room for one of them while work runs. With nothing running the list has the tile to itself and shows at least one row. "Show all" beside the heading opens the sheet when some are left out. Where no finished row fits under the running rows, the heading and "Show all" show alone, if that line fits. Today's section does not list finished runs.
+
+The widget is blank until the first answer. When that request fails it reads "Working now didn't load". With nothing running and nothing finished in the last 7 days it reads "Nothing running". After a good answer, a failed refresh leaves the last rows.
+
+A finished row has two lines. The first is the title, by the same rule as a running row's, and when the run ended ("5 min ago"). The second is what came of it, after the name of the agent or the workflow where the title is not that name. What came of it is the first of these that applies:
+
+1. "Failed: " and the first line of the error, or "Failed, 2 changes to review" while changes it made wait for a review, in bold red;
+2. "2 changes to review", in bold;
+3. "Stopped";
+4. the first line of the reply;
+5. "3 changes made", or "Done" when it made none.
+
+Pressing a workflow's or an agent's row opens that workflow with its runs. An AI run's row opens Today's "Needs you" tab while changes wait, else its conversation when this device has it, else Settings, History.
 
 ## The server
 
-`GET /api/v1/working` lists the member's running AI runs (updated in the last 15 minutes) and waiting workflow sessions, newest first. It answers `count`, `items` and a `next` cursor. Each item has:
+`GET /api/v1/working` lists the member's running AI runs (updated in the last 15 minutes) and waiting workflow sessions, newest first. It answers `count`, `items` and a `next` cursor, and on the first page `finished`. Each item has:
 
 | Field | Meaning |
 |---|---|
@@ -70,12 +88,26 @@ The list refreshes every 4 seconds while something runs and every 30 seconds oth
 | `writer` | `{kind, name}` with kind `ai`, `workflow` or `agent`. |
 | `title` | The prompt's first line cut to 120 characters, or the workflow's name. |
 | `at` | When the run last changed. |
-| `target` | The task asked about; else the note; else the first task or note the run changed. |
+| `target` | The note asked in or the task handed on; else the task or note asked about; for a workflow, the first task or note whose change started it. |
 | `ran_on` | The device the run ran on. |
 | `run_number` | The run's number, for sessions. |
 | `next_at` | The next run, for a waiting session. |
 | `steps` | The latest 20 change summaries, oldest first. |
 | `step_count` | The number of steps in all. |
+
+`finished` holds up to 10 runs that ended in the last 7 days, the latest first, one for each conversation or session. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, and records of changes made without a run. Each has:
+
+| Field | Meaning |
+|---|---|
+| `id`, `writer`, `title`, `target` | As for a running item. |
+| `status` | `done`, `failed` or `stopped`. |
+| `at` | When the run ended. |
+| `workflow_id` | The workflow it was a run of, or null. |
+| `made` | How many changes it made. |
+| `waiting` | How many of its changes wait for a review in "Needs you". The changes of a workflow on Suggest are not counted: they show where they apply. |
+| `summary` | The first line of the error of a failed run, else of the reply, cut to 120 characters. |
+
+`GET /api/v1/live` sends the event `working` with no contents to the member's full sessions when the answer changed, with AI on or off. Its `ready` event has `working: true` for a session that gets them.
 
 `POST /api/v1/working/:id/stop` cancels the run. Given a workflow's id, it ends the workflow's session. It also clears a session's next run and drops sealed text held for it. It answers 404 when nothing was running. Both routes need a full session; tokens get 403.
 
@@ -83,10 +115,10 @@ The list refreshes every 4 seconds while something runs and every 30 seconds oth
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Touch screen | "Stop" is 44 px high. | No effect. |
-| Narrow window or phone | The same rows, with the meta line above the title. | No effect. |
-| E-ink | A solid line in place of the moving bar. | No effect. |
-| Reduced motion | The bar is still. | No effect. |
+| Touch screen | "Stop" and "plan note" are 44 px high, and the whole first line beside "Stop" opens the record. | No effect. |
+| Narrow window or phone | The same rows, with the title above the facts and the writer. | No effect. |
+| E-ink | "Running" in place of the moving bar. | No effect. |
+| Reduced motion | "Running" in place of the moving bar. | No effect. |
 | Not today | The Timeline tab of another day shows no section. | No effect. |
 | Scoped token | The routes are refused, and the section does not show. | No effect. |
 
@@ -110,7 +142,7 @@ The list refreshes every 4 seconds while something runs and every 30 seconds oth
 
 **Permissions.** The member sees only their own runs. Full sessions only; tokens get 403.
 
-**Encryption.** The title and steps are the summaries the server holds. "Stop" drops sealed text the server held for a session.
+**Encryption.** The title and steps are the summaries the server holds. A finished run whose text the server no longer holds has the writer's name as its title and "Done" in place of the reply's line. "Stop" drops sealed text the server held for a session.
 
 **Offline and sync.** The list needs the server. Offline, the last list stays.
 
@@ -136,16 +168,18 @@ The list refreshes every 4 seconds while something runs and every 30 seconds oth
 
 ## Edge cases
 
-- With more than 3 rows, the first 3 show and "+N running" opens the rest.
-- A run with no update for 15 minutes is no longer listed.
+- With more than 3 rows, the first 3 show and "+N more" opens the rest.
+- A run with no update for 15 minutes is no longer listed. No notice is sent for this, so its row can stay up to 5 minutes longer, until the stream opens again.
+- A run that started and ended between two refreshes shows under "Recently finished".
+- Turning on encryption clears the text of older runs, which can count as their last change: they can then show as finished just now.
 - A waiting session shows no moving bar.
 
 ## Design choices
 
-The design screen draws only the desktop row. The compact tile and the phone rows follow the same row with the meta line above the title, chosen for one focal point.
+The design screen draws only the desktop row. The compact tile and the phone rows follow the same row with the title first, as a finished row has it, so a row looks the same before and after its run ends.
 
 ## Open questions and verification
 
-- Contract cases: `working/running-runs-with-steps-and-target`, `working/stop-ends-a-run-and-its-session`.
+- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

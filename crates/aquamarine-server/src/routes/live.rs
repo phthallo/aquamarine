@@ -8,8 +8,11 @@
 //! connection of its own, hands them to the open streams. A change notice
 //! holds the newest change id and the record types only; a run's text goes
 //! only to its own member's full sessions with AI on, as
-//! `GET /ai/runs/:id` would answer it.
-use std::collections::{BTreeSet, HashMap};
+//! `GET /ai/runs/:id` would answer it. Those of
+//! `create_live_notify_working_triggers` say that what `GET /working`
+//! answers a member may have changed, to their full sessions with AI on or
+//! off: a workflow that asks no model runs with AI off too.
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
@@ -70,6 +73,10 @@ enum Notice {
         types: Arc<[String]>,
     },
     Run(Arc<RunText>),
+    Working {
+        account: Uuid,
+        user: Uuid,
+    },
     /// The listener lost its connection, so notices may have been missed.
     Missed,
 }
@@ -96,6 +103,10 @@ enum Raw {
     },
     Run {
         id: Uuid,
+        user: Uuid,
+    },
+    Working {
+        account: Uuid,
         user: Uuid,
     },
 }
@@ -268,11 +279,12 @@ async fn listen(pool: PgPool) {
     }
 }
 
-/// Folds a burst of notices into one per workspace and one per run, and
-/// sends them to the streams.
+/// Folds a burst of notices into one per workspace, one per run and one per
+/// member's work, and sends them to the streams.
 async fn pass_on(pool: &PgPool, payloads: &[String]) {
     let mut changes: HashMap<Uuid, (i64, BTreeSet<String>)> = HashMap::new();
     let mut runs: Vec<Uuid> = Vec::new();
+    let mut working: HashSet<(Uuid, Uuid)> = HashSet::new();
     for payload in payloads {
         match serde_json::from_str::<Raw>(payload) {
             Ok(Raw::Changes {
@@ -289,8 +301,14 @@ async fn pass_on(pool: &PgPool, payloads: &[String]) {
                     runs.push(id);
                 }
             }
+            Ok(Raw::Working { account, user }) => {
+                working.insert((account, user));
+            }
             Err(error) => tracing::warn!(%error, "live: unreadable notice"),
         }
+    }
+    for (account, user) in working {
+        let _ = HUB.sender.send(Notice::Working { account, user });
     }
     for (account, (cursor, types)) in changes {
         let _ = HUB.sender.send(Notice::Changes {
@@ -326,6 +344,8 @@ async fn run_text(pool: &PgPool, id: Uuid) -> Result<Option<RunText>, sqlx::Erro
 struct Reader {
     session: Session,
     account: Uuid,
+    /// The member, when the session is a full one, as `/working` asks for.
+    member: Option<Uuid>,
     /// The member, when the stream takes their runs' text.
     runs: Option<Uuid>,
 }
@@ -357,12 +377,14 @@ struct Live {
     _slot: Slot,
 }
 
-/// `GET /live`: `ready` first, then `changes`, `run` and `missed` events.
+/// `GET /live`: `ready` first, then `changes`, `run`, `working` and
+/// `missed` events.
 async fn live(
     ctx: Ctx<LiveController>,
     State(state): State<AppState>,
 ) -> Result<Response, ApiError> {
-    let runs = (ctx.session.full() && ctx.user.ai_enabled).then_some(ctx.user.id);
+    let member = ctx.session.full().then_some(ctx.user.id);
+    let runs = member.filter(|_| ctx.user.ai_enabled);
     let slot = HUB.take(ctx.session.id, runs)?;
     HUB.start(&state.pool);
     let live = Live {
@@ -371,6 +393,7 @@ async fn live(
         reader: Reader {
             session: ctx.session,
             account: ctx.account.id,
+            member,
             runs,
         },
         ends: Instant::now() + LIFETIME,
@@ -407,7 +430,9 @@ fn events(live: Live) -> impl Stream<Item = Result<Event, Infallible>> {
             if up {
                 live.receiver = HUB.sender.subscribe();
             }
-            let event = Event::default().event("ready").data("{}");
+            // An app that is not told `working` comes keeps polling.
+            let data = json!({ "working": live.reader.member.is_some() });
+            let event = Event::default().event("ready").data(data.to_string());
             return Some((Ok(event), live));
         }
         loop {
@@ -439,6 +464,9 @@ impl Live {
     fn event(&mut self, notice: &Notice) -> Option<Event> {
         match notice {
             Notice::Missed => Some(missed()),
+            Notice::Working { account, user } => (*account == self.reader.account
+                && self.reader.member == Some(*user))
+            .then(|| Event::default().event("working").data("{}")),
             Notice::Changes {
                 account,
                 cursor,

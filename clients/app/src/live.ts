@@ -29,6 +29,8 @@ export interface LiveHandlers {
   down(): void;
   changes(cursor: number): void;
   run(piece: RunPiece): void;
+  // What `GET /working` answers changed.
+  working(): void;
   // The server may have dropped notices.
   missed(): void;
 }
@@ -47,6 +49,9 @@ const hasDocument = typeof document !== "undefined";
 export class Live {
   // Whether the stream is open now.
   up = false;
+  // Whether the open stream sends `working`: an older server doesn't, and
+  // no server does for a scoped session.
+  tellsWorking = false;
   private controller: AbortController | null = null;
   private running = false;
   private failures = 0;
@@ -154,7 +159,7 @@ export class Live {
       if (silent) clearTimeout(silent);
       if (this.controller === controller) this.controller = null;
       if (this.up) {
-        this.up = false;
+        this.up = this.tellsWorking = false;
         this.handlers.down();
       }
     }
@@ -169,10 +174,12 @@ export class Live {
     }
     if (event === "ready") {
       this.up = true;
+      this.tellsWorking = body.working === true;
       this.failures = 0;
       this.handlers.up();
     } else if (event === "changes" && typeof body.cursor === "number") this.handlers.changes(body.cursor);
     else if (event === "run" && typeof body.id === "string") this.handlers.run(body as RunPiece);
+    else if (event === "working") this.handlers.working();
     else if (event === "missed") this.handlers.missed();
   }
 

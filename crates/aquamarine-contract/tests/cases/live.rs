@@ -1,6 +1,6 @@
 //! `GET /live`: the event stream the app syncs from instead of asking every
 //! few seconds, and the device-driven run of a local model it follows.
-use aquamarine_contract::{Env, Outcome};
+use aquamarine_contract::{Env, Events, Outcome};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -10,6 +10,7 @@ pub const CASES: &[Case] = &[
     case("live/changes-notice-ids-and-kinds", changes_notice),
     case("live/changes-follow-token-scopes", changes_follow_scopes),
     case("live/run-text-for-its-member-with-ai-on", run_text),
+    case("live/working-notice-for-its-member", working_notice),
     case("live/refusals", refusals),
     case("live/local-model-runs-on-the-device", local_model),
 ];
@@ -79,17 +80,13 @@ fn run_text(env: &Env) -> Outcome {
         )
     };
 
-    // AI off: the next event after the run's write is a change notice.
+    // AI off: the run's write sends only the notice that holds no text.
     let mut off = env.events("/live", &ws.token, &ws.account())?;
     off.next_named("ready")?;
     insert_run(ws.user_id)?;
     ws.create("/tasks", json!({ "title": "Weed" }))?;
-    let (name, data) = off.event()?;
-    if name != "changes" {
-        return Err(format!(
-            "AI off, expected a change notice, got {name}: {data}"
-        ));
-    }
+    next_is(&mut off, "working")?;
+    next_is(&mut off, "changes")?;
     drop(off);
 
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
@@ -104,6 +101,81 @@ fn run_text(env: &Env) -> Outcome {
     set_reply(run, "Hello")?;
     let grown = on.next_named("run")?;
     expect(&grown, json!({ "at": 3, "text": "lo" }))?;
+    Ok(())
+}
+
+/// Each write that changes what `GET /working` answers a member sends their
+/// full sessions one notice, with AI off too; a write of the reply sends
+/// none, and neither a scoped token nor another member hears any.
+fn working_notice(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account();
+    let (_, lee_user, _, lee_token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee_user.ok_or("no user")?, 0)?;
+    let mut mine = env.events("/live", &ws.token, &account)?;
+    expect(&mine.next_named("ready")?, json!({ "working": true }))?;
+    let mut scoped = env.events("/live", &ws.scoped(&["read:tasks"])?, &account)?;
+    expect(&scoped.next_named("ready")?, json!({ "working": false }))?;
+    let mut lee = env.events("/live", &lee_token, &account)?;
+    lee.next_named("ready")?;
+
+    let run = Uuid::new_v4();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, status, \
+             created_at, updated_at) VALUES ($1, $2, $3, $1, 'Hi', 'running', now(), now())",
+        )
+        .bind(run)
+        .bind(ws.user_id)
+        .bind(ws.account_id),
+    )?;
+    next_is(&mut mine, "working")?;
+    env.exec(sqlx::query("UPDATE ai_runs SET reply = 'Hello' WHERE id = $1").bind(run))?;
+    ws.create("/tasks", json!({ "title": "Weed" }))?;
+    next_is(&mut mine, "changes")?;
+    next_is(&mut scoped, "changes")?;
+    next_is(&mut lee, "changes")?;
+
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, \
+             status, created_at, updated_at) VALUES ($1, $2, $3, 'tasks_create', '{}', \
+             'Create task', 'proposed', now(), now())",
+        )
+        .bind(run)
+        .bind(ws.user_id)
+        .bind(ws.account_id),
+    )?;
+    next_is(&mut mine, "working")?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET status = 'dismissed' WHERE ai_run_id = $1").bind(run),
+    )?;
+    next_is(&mut mine, "working")?;
+    env.exec(sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(run))?;
+    next_is(&mut mine, "working")?;
+    let workflow: Uuid = env.insert(
+        sqlx::query(
+            "INSERT INTO workflows (account_id, user_id, name, instructions, created_at, \
+             updated_at) VALUES ($1, $2, 'Recap', 'Recap', now(), now()) RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflows SET session_next_at = now() + interval '1 minute' WHERE id = $1",
+        )
+        .bind(workflow),
+    )?;
+    next_is(&mut mine, "working")
+}
+
+/// The stream's next event, skipping none, is `name`.
+fn next_is(events: &mut Events, name: &str) -> Outcome {
+    let (got, data) = events.event()?;
+    if got != name {
+        return Err(format!("expected a {name} event, got {got}: {data}"));
+    }
     Ok(())
 }
 
