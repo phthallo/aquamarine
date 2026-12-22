@@ -23,6 +23,7 @@
 .page-bar > :first-child { justify-self: start; }
 .page-bar > :last-child { justify-self: end; }
 .page-bar-count { font-size: var(--text-base); text-align: center; }
+.page-bar > :last-child { margin-right: var(--ai-pill-room, 0px); }
 .scroll-page-bar { flex: none; padding: 8px 16px; background: var(--bg); }
 /* Paged: the bar sits at the bottom of the pane and nothing scrolls. */
 .note-gallery.paged { min-height: 0; }

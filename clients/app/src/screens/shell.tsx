@@ -60,6 +60,7 @@ import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { EINK_NO_TABS, einkOn, onDisplayChange } from "../eink";
+import { hideCutRows } from "../eink_rows";
 import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 import { nextTask } from "../next_task";
@@ -511,6 +512,7 @@ export function Shell(props: { store: Store }) {
   followLauncher(nav);
   const [eink, setEink] = createSignal(einkOn());
   onCleanup(onDisplayChange(() => setEink(einkOn())));
+  createEffect(() => { if (eink()) onCleanup(hideCutRows()); });
   // Back and Forward show in every client, browser tabs included. A phone
   // has its own Back, so its bar leaves them out for the title's room, but
   // the history still starts: Android's Back steps through it. An e-ink

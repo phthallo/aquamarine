@@ -120,7 +120,7 @@ ${E}[data-theme] {
   --btn-h: 56px; --btn-h-sm: 52px; --btn-h-lg: 56px; --row: 56px; --check-size: 24px;
   /* As tall as the 56 px icon buttons, so the tab strip and the Notes
      panel's action row end on one line. */
-  --bar: 56px;
+  --bar: 56px; --head: 48px; --foot: 48px;
   --text-2xs: 15px; --text-xs: 15px; --text-sm: 16px; --text-base: 17px; --text-md: 17px; --text-lg: 18px; --text-xl: 20px;
   color-scheme: light;
 }
@@ -131,6 +131,10 @@ ${E}[data-theme] { --gsi-logo-bg: transparent; }
 /* !important outranks the coarse-pointer 44 px minimum in application.css. */
 ${E} .icon-btn { min-width: 56px !important; min-height: 56px !important; }
 ${E} .segment button { min-width: 56px; min-height: 56px; }
+${E} .app > .status :is(button, a) { min-width: 48px; height: 48px; justify-content: center; }
+${E} button.workspace { min-height: 48px; }
+${E} .side-rail nav :is(a, button.nav) { width: 48px; min-height: 48px; }
+${E} .workspace-list :is(button, [role="option"]) { min-height: 48px; }
 /* The drawer covers the page in white: an e-ink panel has no dimmed scrim. */
 ${E} .app.drawer-open > .drawer-scrim { background: #fff; }
 ${E} .app.drawer-open .side { box-shadow: 1px 0 0 #000; }
