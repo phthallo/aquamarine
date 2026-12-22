@@ -2934,8 +2934,11 @@ async fn handle(
             .await?;
         return Ok(result(
             &call.id,
-            format!(
-                "Waiting as change {action}: {summary}. {reason} It runs only if the person accepts it. Don't make it again."
+            waiting_text(
+                action,
+                &summary,
+                &format!("{reason} It runs only if the person accepts it."),
+                "",
             ),
             false,
         ));
@@ -2962,8 +2965,13 @@ async fn handle(
             .await?;
         return Ok(result(
             &call.id,
-            format!(
-                "Waiting as change {action}: {summary}. It waits for the user: this run read a web page, so its changes are not saved at once.{replaced} Don't make it again.{use_it}"
+            waiting_text(
+                action,
+                &summary,
+                &format!(
+                    "It waits for the user: this run read a web page, so its changes are not saved at once.{replaced}"
+                ),
+                &use_it,
             ),
             false,
         ));
@@ -2995,8 +3003,13 @@ async fn handle(
         }
         return Ok(result(
             &call.id,
-            format!(
-                "Waiting as change {action}: {summary}. It waits for the person: this run has read encrypted data, so its changes outside encrypted records are not saved at once.{replaced} Don't make it again.{use_it}"
+            waiting_text(
+                action,
+                &summary,
+                &format!(
+                    "It waits for the person: this run has read encrypted data, so its changes outside encrypted records are not saved at once.{replaced}"
+                ),
+                &use_it,
             ),
             false,
         ));
@@ -3010,7 +3023,12 @@ async fn handle(
         } else if mode(&run.context).unattended {
             "The app saves it: the notes are end-to-end encrypted, and one of the person's devices encrypts it."
         } else {
-            "It waits for the user to add it: the notes are end-to-end encrypted, and the person's device encrypts it when they do."
+            let why = "It waits for the user to add it: the notes are end-to-end encrypted, and the person's device encrypts it when they do.";
+            return Ok(result(
+                &call.id,
+                waiting_text(action, &summary, why, &use_it),
+                false,
+            ));
         };
         return Ok(result(
             &call.id,
@@ -3026,7 +3044,7 @@ async fn handle(
     {
         return Ok(result(
             &call.id,
-            format!("Waiting as change {action}: {summary}. {why} Don't make it again.{use_it}"),
+            waiting_text(action, &summary, why, &use_it),
             false,
         ));
     }
@@ -3075,8 +3093,11 @@ async fn handle(
                 tx.rollback().await?;
                 return Ok(result(
                     &call.id,
-                    format!(
-                        "Waiting as change {action}: {summary}. It waits for the user ({message}). Don't make it again.{use_it}"
+                    waiting_text(
+                        action,
+                        &summary,
+                        &format!("It waits for the user ({message})."),
+                        &use_it,
                     ),
                     false,
                 ));
@@ -3100,14 +3121,24 @@ async fn handle(
             Err(executor::Failure::Api(error)) => return Err(error.into()),
         }
     }
+    let why = if unattended {
+        "It waits for the user to accept it; a reply that mentions it says so."
+    } else {
+        "The user sees it under your reply with its own buttons, so don't describe it there."
+    };
     Ok(result(
         &call.id,
-        format!(
-            "Proposed as change {action}: {summary}. Nothing has changed yet; the user sees it under your reply with its own buttons, so don't describe it in your reply.{replaced} \
-             Do not propose it again.{use_it}"
-        ),
+        waiting_text(action, &summary, &format!("{why}{replaced}"), &use_it),
         false,
     ))
+}
+
+/// What the model is told of a change that waits for the member. It says
+/// first that nothing is saved: a reply otherwise says "Added".
+fn waiting_text(action: Uuid, summary: &str, why: &str, use_it: &str) -> String {
+    format!(
+        "Waiting as change {action}: {summary}. Nothing has changed yet, so never write that it was added, logged or changed. {why} Don't make it again.{use_it}"
+    )
 }
 
 /// Whether `tool` changes the text of a note that has a live publication.
@@ -3857,7 +3888,7 @@ Write the reply in normal sentence case, starting each sentence with a capital l
 2026-12-15 at 09:30; the app shows it in the user's date format.
 Proposed changes show their own summary and buttons, so never restate them: when you proposed changes, the whole reply
 is at most twelve words, such as a guess you made about them (\"Left out rent; the event doesn't list it.\"), or nothing
-at all. Never say that a change is proposed, name its buttons, or tell the user to tap, click or accept anything.
+at all. Never say that one is saved or proposed, name its buttons, or tell the user to tap, click or accept anything.
 The reply is shown with parts the user can click:
 - Tasks, events or notes you looked up and refer to: call show_records with their ids instead of naming them in the reply.
   For a period with nothing in it, call it with no records.

@@ -714,7 +714,7 @@ fn device_loop_after_read(env: &Env) -> Outcome {
         return Err(format!("the device was not told its saves wait: {system}"));
     }
     let told = create(&held, "MARK-HELD")?;
-    if !told.contains("It waits for the person") {
+    if !told.contains("Nothing has changed yet") || !told.contains("It waits for the person") {
         return Err(format!("the held change was answered {told:?}"));
     }
     if statuses(&held)? != "proposed MARK-HELD" {
@@ -3107,7 +3107,8 @@ fn change_set_project_and_task(env: &Env) -> Outcome {
             0 => calls("projects_create", json!({ "name": "Trip" })),
             1 => {
                 // The id the project's proposal was given, from its tool result.
-                let at = request.body.find("Proposed as change ").map(|at| at + 19).unwrap_or(0);
+                let named = "Waiting as change ";
+                let at = request.body.find(named).map_or(0, |at| at + named.len());
                 let project = request.body.get(at..at + 36).unwrap_or_default();
                 calls("tasks_create", json!({ "title": "Book train", "project_id": format!("new:{project}") }))
             }
@@ -4455,7 +4456,7 @@ fn run_against_local_model(env: &Env) -> Outcome {
                 .unwrap_or_default()
                 .contains("Water beds")
             || proposed["tool_call_id"] != json!("call_make")
-            || !proposed_text.starts_with("Proposed as change ")
+            || !proposed_text.starts_with("Waiting as change ")
             || !proposed_text.contains("Create task “Weed”. Nothing has changed yet")
         {
             return Err(format!("tool results: {listed} {proposed}"));
