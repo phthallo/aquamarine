@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cssFiles, declarations, repoRoot as root } from "./css_rules";
 
-// The owner ruled out decorative left accent bars. Quotes in Markdown and the
-// tab drop marker are the only rules that may draw one.
-const ALLOWED = [/\.prose\s+blockquote/, /\.drop-line/];
+// The owner ruled out decorative left accent bars. Quotes in Markdown are the
+// only rule that may draw one.
+const ALLOWED = [/\.prose\s+blockquote/];
 
 function isLeftBar(declaration: string): boolean {
   const side = /^border-(?:left|inline-start)(?:-width)?\s*:(.*)$/is.exec(declaration);

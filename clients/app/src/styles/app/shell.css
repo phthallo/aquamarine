@@ -162,7 +162,7 @@
 .doc .toolbar.folded .page-actions .publish-trigger { width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; overflow: hidden; visibility: hidden; }
 /* The tab strip sits on the module; space, not a rule, parts it from the screen. */
 .workspace .tabs { display: flex; align-items: center; gap: 2px; height: var(--bar); box-sizing: border-box; padding: 0 6px; background: var(--bg); min-width: 0; position: relative; }
-.workspace .tabs .tab-list { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.workspace .tabs .tab-list { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline: -2px; padding-inline: 2px; overflow-x: auto; scrollbar-width: none; }
 .workspace .tabs .spacer { flex: 1; }
 .workspace .tabs .icon-btn { min-width: 24px; min-height: 24px; }
 .workspace .tabs .sidebar-toggle { flex: none; color: var(--ink-3); }
@@ -193,7 +193,7 @@
 
 /* A widget leaf: its widgets as tabs in the header, the active one below. */
 .leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: var(--bar); box-sizing: border-box; font-size: var(--text-xs); font-weight: 500; color: var(--ink-2); background: var(--bg); }
-.leaf-head .wtabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
+.leaf-head .wtabs { display: flex; flex: 1; min-width: 0; margin-inline: -1px; padding-inline: 1px; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
 .leaf-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 /* Under 200 px the header's buttons fold into one ··· button, so the
    widget's title keeps the row (workspace.tsx LeafActions). */
@@ -222,6 +222,10 @@
   :root:not([data-eink="on"]) .leaf-head .icon-btn { min-width: 24px; min-height: 24px; }
   :root:not([data-eink="on"]) .wtab { height: 24px; }
 }
+/* A pane with one widget drags by its whole bar, up to the buttons: the
+   title fills it. */
+.leaf:not(.many) .wtab-item { flex: 1; }
+:root .leaf:not(.many) .wtabs .wtab { flex: 1; height: 100%; }
 /* A bar in the layout (tabs, full screen) shows its buttons while the
    pointer is on the pane or the focus is in it, keeping their places so
    nothing moves. Touch and e-ink, with no hover, always show them. */
@@ -253,10 +257,11 @@
   :root:not([data-eink="on"]) .leaf-head.over:hover:not([data-shut]) { --wait: 120ms; }
   .leaf-head.over.drop-active { --bar-bg: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
   :root .leaf > .leaf-head.over > * { opacity: var(--shown, 1); transition: opacity var(--t-state) var(--ease-out) var(--wait, 0s); }
-  /* Keeps a press on the closed or closing bar off its unseen buttons. */
-  .leaf-head.over::before { content: ""; position: absolute; inset: 0; z-index: 1; visibility: var(--shield, hidden); transition: visibility 0s var(--wait, 0s); }
-  /* The handle that marks the strip while the pointer is on the pane. */
-  .leaf-head.over::after { content: ""; position: absolute; top: 3px; left: calc(50% - 12px); width: 24px; height: 3px; border-radius: 2px; background: var(--ink-3); opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
+  /* Keeps a press on the closed or closing bar off its unseen buttons. The
+     title stays free, so a drag can start before the bar has opened. */
+  .leaf-head.over > .leaf-actions::before { content: ""; position: absolute; inset: 0; z-index: 1; visibility: var(--shield, hidden); transition: visibility 0s var(--wait, 0s); }
+  /* The chevron that marks the strip while the pointer is on the pane. */
+  .leaf-head.over::after { content: ""; position: absolute; top: 0; left: calc(50% - 3px); width: 6px; height: 6px; box-sizing: border-box; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; rotate: 45deg; pointer-events: none; opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
   .leaf:hover > .leaf-head.over::after { opacity: calc(1 - var(--shown, 1)); }
 }
 /* One pane over the whole window, until the toggle or Esc turns it off. */

@@ -23,8 +23,7 @@
 :root[data-eink="on"] :is([data-pressed], [data-lifted]) { box-shadow: none; outline: 2px solid var(--ink); outline-offset: -2px; scale: none; }
 :root[data-eink="on"] [data-lifted] { background-color: var(--bg); }
 :root[data-eink="on"] .drop-into { background-color: transparent !important; outline: 2px solid var(--ink); outline-offset: -2px; }
-:root[data-eink="on"] .drop-line { box-shadow: inset calc(var(--drop-x, 0) * 3px) calc((1 - var(--drop-x, 0)) * 3px) 0 var(--ink); }
-:root[data-eink="on"] .drop-line.drop-end { box-shadow: inset calc(var(--drop-x, 0) * -3px) calc((var(--drop-x, 0) - 1) * 3px) 0 var(--ink); }
+:root[data-eink="on"] .drop-line::before { background: var(--ink); }
 :root[data-eink="on"] .drag-source { opacity: 1; outline: 2px dashed var(--ink); outline-offset: -2px; }
 :root[data-eink="on"] .drag-ghost { background: var(--bg); color: var(--ink); border: 1px solid var(--ink); box-shadow: none; }
 :root[data-eink="on"] .week .block[data-chosen] { outline: 3px solid var(--ink); outline-offset: -3px; }

@@ -155,14 +155,18 @@
 .drop-into, .ai-drop, .ai-hot { background-color: color-mix(in srgb, var(--accent) 14%, transparent) !important; }
 /* A finger's press and lift: ui/press.css. */
 .drag-source { opacity: 0.5; }
-/* Where a drag lands (dnd.ts markAt). A line on the item it lands before,
-   or after with .drop-end; inset, as tab lists scroll and clip anything
-   drawn outside a tab. Strips of tabs and chips (--drop-x: 1) take it on
-   the side. A list of rows opens a gap the height of the dragged row; the
-   rows slide apart unless motion is off. */
-.drop-line { box-shadow: inset calc(var(--drop-x, 0) * 3px) calc((1 - var(--drop-x, 0)) * 2px) 0 var(--accent); }
-.drop-line.drop-end { box-shadow: inset calc(var(--drop-x, 0) * -3px) calc((var(--drop-x, 0) - 1) * 2px) 0 var(--accent); }
-:is(.tabs, .leaf-head, .project-bar) { --drop-x: 1; }
+/* Where a drag lands (dnd.ts markAt). A straight line in the space before
+   the item it lands before, or after the last with .drop-end: upright in a
+   strip of tabs or chips, whose gap is --drop-gap, level between rows. A
+   list of tasks opens a gap the height of the dragged row; the rows slide
+   apart unless motion is off. */
+.drop-line { position: relative; }
+.drop-line::before { content: ""; position: absolute; inset: -1px 4px auto; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.drop-line.drop-end::before { inset: auto 4px -1px; }
+:is(.tabs, .leaf-head, .project-bar) .drop-line::before { inset: calc(50% - 10px) auto auto calc(var(--drop-gap, 0px) / -2 - 1px); width: 2px; height: 20px; }
+:is(.tabs, .leaf-head, .project-bar) .drop-line.drop-end::before { left: auto; right: calc(var(--drop-gap, 0px) / -2 - 1px); }
+.tabs { --drop-gap: 2px; }
+.project-bar { --drop-gap: 6px; }
 .drag-gap { margin-top: var(--drag-gap); }
 .drag-gap.drop-end { margin-top: 0; margin-bottom: var(--drag-gap); }
 @media (prefers-reduced-motion: no-preference) { :root:not([data-motion="off"], [data-eink="on"]) [data-lift] { transition: margin var(--t-state) var(--ease-out); } }
