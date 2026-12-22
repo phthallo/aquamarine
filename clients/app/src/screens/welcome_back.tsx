@@ -1,10 +1,10 @@
 // Welcome back (G4): what happened while the member was away, as one
-// collapsible card above Today's timeline. Others' changes come from
+// collapsible, dismissable section above Today's timeline. Others' changes come from
 // `/activity?away=1`, one line per writer; held notifications and changes
 // waiting for a device from `/presence/away`; then Needs you. Loaded with
 // Today's timeline tab; shows nothing until the member has been away.
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
-import { ChevronDown, ChevronUp } from "lucide-solid";
+import { ChevronDown, ChevronUp, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -72,7 +72,7 @@ export function byWriter(receipts: Receipt[]): Receipt[][] {
   return [...groups.values()];
 }
 
-type State = { since: string; collapsed: boolean };
+type State = { since: string; collapsed: boolean; dismissed?: boolean };
 
 export function WelcomeBack(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
@@ -81,7 +81,8 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
   const [state, setState] = createSignal(saved());
   const [data, { mutate }] = createResource(async () => {
     const away = await props.store.api.get<AwaySummary>("/presence/away");
-    if (!away.away_since) return null;
+    const last = saved();
+    if (!away.away_since || (last?.dismissed && last.since === away.away_since)) return null;
     const page = await fetchActivity(props.store.api, { away: true, limit: RECEIPTS });
     return { away, receipts: page.receipts, more: !!page.next };
   });
@@ -94,6 +95,10 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
     const next = { since: since()!, collapsed: !collapsed() };
     setState(next);
     props.store.write(key, JSON.stringify(next));
+  };
+  const dismiss = () => {
+    props.store.write(key, JSON.stringify({ since: since()!, collapsed: true, dismissed: true }));
+    mutate(null);
   };
   const groups = createMemo(() => byWriter(loaded()?.receipts ?? []));
   const needs = () => (store(), needsCount(props.store));
@@ -130,6 +135,7 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
           <IconButton size="sm" label={collapsed() ? "Show what happened" : "Hide what happened"} aria-expanded={!collapsed()} onClick={toggle}>
             <Show when={collapsed()} fallback={<ChevronUp size={16} aria-hidden="true" />}><ChevronDown size={16} aria-hidden="true" /></Show>
           </IconButton>
+          <IconButton size="sm" class="wb-dismiss" label="Dismiss" onClick={dismiss}><X size={16} aria-hidden="true" /></IconButton>
         </header>
         <Show when={!collapsed()}>
           <Show when={brief()}>{(line) => <p class="wb-brief">{line()}</p>}</Show>

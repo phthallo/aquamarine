@@ -140,4 +140,21 @@ describe("Welcome back", () => {
     const later = await open({ away: { ...away, away_since: hoursAgo(2) }, storage: saved });
     await vi.waitFor(() => expect(later.lines()).toEqual(["Digest held 2 notifications"]));
   });
+
+  it("stays dismissed for this time away, and shows again for the next", async () => {
+    const away = { away_since: since, held: [{ reason: "digest", count: 2 }], waiting_for_device: 0 };
+    const first = await open({ away });
+    await vi.waitFor(() => expect(first.lines()).toHaveLength(1));
+    first.el.querySelector<HTMLButtonElement>("[aria-label=Dismiss]")!.click();
+    expect(first.el.textContent).toBe("");
+    const saved = { "welcome_back:a1": first.storage.getItem("welcome_back:a1")! };
+
+    const again = await open({ away, storage: saved });
+    await vi.waitFor(() => expect(again.server.state.requests.some((r: { path: string }) => r.path === "/presence/away")).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(again.el.textContent).toBe("");
+
+    const later = await open({ away: { ...away, away_since: hoursAgo(2) }, storage: saved });
+    await vi.waitFor(() => expect(later.lines()).toEqual(["Digest held 2 notifications"]));
+  });
 });
