@@ -2,7 +2,7 @@
 
 ## Summary
 
-When the member comes back after time away, Today's Timeline tab shows one card above the timeline: what others changed while they were away, one line per writer, then the notifications that were held back and the changes that wait for one of their devices, then "Needs you N" with Open. The card can be collapsed. It shows nothing until the member has been away once, and nothing when there is nothing to list.
+When the member comes back after time away, Today's Timeline tab shows one card above the timeline: what others changed while they were away, one line per writer, then the notifications that were held back and the changes that wait for one of their devices, then "Needs you N" with Open. The card can be collapsed or dismissed. It shows nothing until the member has been away once, and nothing when there is nothing to list.
 
 "Away" has one definition, `presence::away_since()` ([presence](../shell/presence.md)): the last use of a device before the member's latest break that lasted their idle time or reached outside work hours.
 
@@ -10,7 +10,7 @@ When the member comes back after time away, Today's Timeline tab shows one card 
 
 The member stops at 22:40 and opens the app at 07:40. Overnight, the Link gardener agent updated 11 notes, the Lecture recap workflow updated the note "COMP2310", quiet hours held 3 notifications and a workflow left 2 changes to encrypted notes for a device to save. The card reads:
 
-- **Since yesterday 22:40**, with a collapse button on the right. The card names no length of time away: `away_since` stays set after the member is back, and the moment they came back isn't stored.
+- "Since yesterday 22:40" in grey, with a collapse button beside it and Dismiss on the right. The card has no border or background, and names no length of time away: `away_since` stays set after the member is back, and the moment they came back isn't stored.
 - A violet dot, "Link gardener updated 11 notes", and Activity.
 - A teal dot, "Lecture recap updated note COMP2310", and Open.
 - A grey dot, "Quiet hours held 3 notifications".
@@ -43,11 +43,15 @@ The collapse button keeps the card collapsed on this device for this time away. 
 
 In a window narrower than 600 px the card starts collapsed for each time away, so the Now card stays on the first screen. Opening it there is kept the same way.
 
+## Dismiss
+
+Dismiss removes the card on this device for this time away. The next time away shows it again. Activity's "While you were away" still lists the changes.
+
 ## Edge cases
 
 - **Never away:** `away_since` is null, so the card isn't shown and Activity isn't asked.
 - **Nothing to list:** no receipts, holds or waiting changes, so the card isn't shown. Needs you alone doesn't show it, because the Needs you tab already carries the count.
-- **The card stays** for as long as `away_since` stays the same, so it can show all day. Collapsing it is the way to put it away.
+- **The card stays** for as long as `away_since` stays the same, so it can show all day until it is dismissed.
 - **A read fails** (offline, a server error): the card isn't shown. Activity still has everything.
 - **The app preview on the public site** draws Today with a fixed clock and no server, so it shows no card.
 - **Past the interruption limit:** the interruption budget doesn't hold a notification; it marks it `quiet`, so devices don't pop it up. Those are counted under "Past the interruption limit".
