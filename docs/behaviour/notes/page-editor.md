@@ -113,7 +113,7 @@ The first change to the text or the title makes the editor dirty. The save state
 | Server unreachable | No effect. | The save works on this device, the state reads "Saved", and the write waits in the outbox. |
 | Signed out | The editor is gone. | A queued save is kept on this device and sent when the same person signs in to the same workspace again. |
 | Key unavailable | Edit and source mode are not offered. | A save the server refuses reverts the page and shows an error note. A missing key on this device is caught before the save: the text stays in the editor with an "Open settings" link. |
-| Changed elsewhere | The editor shows the new text and title. | The text typed here stays and is merged with the other device's on save. When both changed the same text, the text typed here wins and the other device's body is kept as a conflict copy ([conflict copies](conflict-copies.md)). |
+| Changed elsewhere | The editor shows the new text and title. The cursor or selection stays beside the same words, or goes to the nearest text that is left. | The text typed here stays and is merged with the other device's on save. When both changed the same text, the text typed here wins and the other device's body is kept as a conflict copy ([conflict copies](conflict-copies.md)). |
 | Deleted elsewhere | The editor shows "This page was deleted." | The typed text is lost. Not confirmed whether the save is attempted. |
 | Input changes | No effect. | No effect. |
 

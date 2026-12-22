@@ -16,6 +16,7 @@ import { cleanPastedHtml, pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { DESCRIBE_EVENT, type Described } from "./marks";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
+import { keptPosition } from "./kept_position";
 import { fillPill } from "../ui/record_card";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
@@ -871,18 +872,16 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
 }
 
 // A state for `doc`, which replaces the one in `before`. The text
-// selection stays where it was when the two documents are the same up to
-// its end, as when lines were added after it.
+// selection stays beside the same words.
 export function replaceState(before: EditorState, doc: Node, options: Parameters<typeof createState>[1]) {
   const next = createState(doc, options);
   const { selection } = before;
-  const differs = before.doc.content.findDiffStart(doc.content);
-  if (!(selection instanceof TextSelection) || (differs != null && selection.to > differs)) return next;
-  try {
-    return next.apply(next.tr.setSelection(TextSelection.create(next.doc, selection.anchor, selection.head)));
-  } catch {
-    return next;
-  }
+  if (!(selection instanceof TextSelection)) return next;
+  const kept = keptPosition(before.doc, doc);
+  // Each end of a selection stays with the words selected.
+  const [anchor, head] = [selection.anchor, selection.head].map((pos) => next.doc.resolve(kept(pos, pos < selection.to)));
+  // Where no text can be, the end of the text before it is nearest.
+  return next.apply(next.tr.setSelection(TextSelection.between(anchor, head, -1)));
 }
 
 // What in a note has a right-click menu of its own (`onObjectMenu`).

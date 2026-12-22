@@ -806,15 +806,28 @@ describe("structural selection", () => {
 });
 
 describe("a text replaced from outside the rich editor", () => {
-  it("keeps the caret when the new text only adds after it, and not when the text before it changed", () => {
+  // `|` is the caret, or the two ends of the selection.
+  it.each([
+    ["a paragraph added after it", "Lunch| with Carl", "Lunch with Carl\n\nNews: rain", "Lunch| with Carl"],
+    ["a sentence added before it", "Bring cash.\n\nLunch with Carl|", "Bring cash.\n\nMeet early. Lunch with Carl", "Meet early. Lunch with Carl|"],
+    ["words added on both sides", "Lunch with| Carl", "Late lunch. Lunch with| Carl and Bo", "Late lunch. Lunch with| Carl and Bo"],
+    ["a paragraph added above, at the start of its own", "|Lunch with Carl", "News: rain\n\nLunch with Carl", "|Lunch with Carl"],
+    ["the selection's own words kept", "Lunch |with| Carl", "Late lunch with Bo", "Late lunch |with| Bo"],
+    ["the word it is in replaced", "Meet for lu|nch with Carl", "Meet early for dinner with Carl", "Meet early for |dinner with Carl"],
+    ["its paragraph removed", "Bring cash.\n\nLunch|\n\nNews: rain", "Bring cash.\n\nNews: rain", "|News: rain"]
+  ])("keeps the caret in place: %s", (_, before, after, want) => {
     const options = { placeholder: "" };
-    const before = createState(fromMarkdown("Lunch with Carl").doc, options);
-    const caret = before.apply(before.tr.setSelection(TextSelection.create(before.doc, 6)));
-    const at = (markdown: string) => replaceState(caret, fromMarkdown(markdown).doc, options).selection.head;
+    const start = createState(fromMarkdown(before.replaceAll("|", "")).doc, options);
+    const marks: number[] = [];
+    fromMarkdown(before).doc.descendants((node, pos) => {
+      if (node.isText) for (const m of node.text!.matchAll(/\|/g)) marks.push(pos + m.index - marks.length);
+    });
+    const caret = start.apply(start.tr.setSelection(TextSelection.create(start.doc, marks[0], marks.at(-1))));
 
-    expect(at("Lunch with Carl\n\nNews: rain\n")).toBe(6);
-    expect(at("Lunch with Carl and Bo")).toBe(6);
-    expect(at("Dinner with Carl\n\nNews: rain\n")).not.toBe(6);
+    const { $from, $to } = replaceState(caret, fromMarkdown(after.replaceAll("|", "")).doc, options).selection;
+    const text = $from.parent.textContent;
+    const between = $from.pos === $to.pos ? "" : `${text.slice($from.parentOffset, $to.parentOffset)}|`;
+    expect(`${text.slice(0, $from.parentOffset)}|${between}${text.slice($to.parentOffset)}`).toBe(want);
   });
 });
 
