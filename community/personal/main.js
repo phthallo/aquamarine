@@ -21,7 +21,6 @@ const OLD_APP_ROWS = `
 @media (hover: hover) and (pointer: fine) { .ext-rows > li > button.personal-row:hover { background: var(--state-hover); } }`;
 
 aquamarine.ui.style(`
-.personal-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; }
 .personal-main > .ext-lede { margin: 0 0 28px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
 .personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
 .personal-main > .muted { margin: 0 0 28px; font-size: var(--text-sm); }
@@ -34,22 +33,16 @@ ${aquamarine.ui.undo ? "" : OLD_APP_ROWS}
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
-.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--text-sm); }
-.personal-person { display: inline-flex; align-items: center; gap: 8px; margin-left: -4px; padding: 2px 6px 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .personal-person:hover { background: var(--state-hover); } }
-.personal-person:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.personal-side .ext-link:not(.danger) { color: var(--ink); }
+.personal-side .ext-link:not(.danger, .personal-ask) { color: var(--ink); }
 .personal-side .ext-link:focus-visible { text-decoration: underline; }
-@container ext-view (width < 900px) {
-  .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .personal-para { -webkit-line-clamp: 1; }
-  .personal-side > .section:first-child { margin-top: 28px; }
-}
+@container ext-view (width < 900px) { .personal-para { -webkit-line-clamp: 1; } }
 .ext-rows > li.personal-copy { display: block; padding: 8px 0 16px; }
 .personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
 .personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
 .personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
 .personal-copy .personal-para { display: block; white-space: pre-wrap; }
+[data-eink="on"] .personal-para { display: block; }
+[data-eink="on"] .personal-row > strong, [data-eink="on"] .personal-row-head > strong { white-space: normal; overflow-wrap: anywhere; }
 .personal-questions { display: flex; flex-direction: column; gap: 24px; }
 `);
 
@@ -62,7 +55,7 @@ const { ui } = aquamarine;
 const { html } = ui;
 // ui.back and ui.empty, drawn by hand on an app older than them.
 const back = () => (ui.back ? ui.back({ label: "Personal", go: "" }) : html`<button type="button" class="ext-back" data-go="" data-key="Escape">Personal</button>`);
-const empty = (text) => (ui.empty ? ui.empty(text) : html`<div class="ext-empty"><p>${text}</p></div>`);
+const empty = (text, clear) => (ui.empty ? ui.empty(text, clear) : html`<div class="ext-empty"><p>${text}</p>${clear ? html`<button type="button" class="btn" data-action="${clear.action}">${clear.label}</button>` : null}</div>`);
 
 // First paragraphs by note id, for the `updated_at` they were read at.
 const paragraphs = new Map();
@@ -231,7 +224,7 @@ function readParagraphs(notes) {
 // per-member "About me" goes here for a workspace with more than one member,
 // where the assistant skips the memory note; the SDK tells neither yet.
 function introduction(memory) {
-  if (!memory) return html`<p class="ext-lede"><button type="button" class="btn small" data-action="write_memory">Write a memory note</button></p>`;
+  if (!memory) return null;
   const read = paragraphOf(memory);
   const long = read?.long ? html`<p class="muted">The assistant reads the first 2,000 characters.</p>` : null;
   return html`<p class="ext-lede"><button type="button" class="personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button></p>${long}`;
@@ -313,8 +306,8 @@ function undoToast(undone, failed) {
 // extensions" chosen.
 function closePeople(close) {
   if (!close?.length) return null;
-  return ui.section("People close to you", html`<ul class="personal-close">${close.map((p) =>
-    html`<li><button type="button" class="personal-person" data-action="open_person" data-value="${p.id}">${ui.avatar({ name: p.name }, { size: "small" })}<span>${p.name}</span></button> <span class="muted">${p.label}</span></li>`)}</ul>`);
+  return ui.section("People close to you", html`<ul class="ext-rows">${close.map((p) =>
+    html`<li><button type="button" class="ext-item" data-action="open_person" data-value="${p.id}">${ui.avatar({ name: p.name }, { size: "small" })}<span class="ext-item-text"><strong>${p.name}</strong><span class="muted">${p.label}</span></span></button></li>`)}</ul>`);
 }
 
 function moveNotice(old) {
@@ -326,9 +319,34 @@ function moveNotice(old) {
   return html`<p class="ext-notice">${move}${copy}</p>`;
 }
 
+const pageList = ui.list({
+  id: "personal",
+  placeholder: "Search personal notes",
+  text: (note) => [note.title, paragraphOf(note)?.text]
+});
+
+// What the index shows around its notes, and the search it was last drawn for.
+let surroundings = null;
+let drawnSearch = "";
+
+function loadSurroundings() {
+  // Offline, the index still lists the notes this device has synced.
+  const none = { pages: [], relationships: [], briefing: [] };
+  return Promise.all([
+    oldRecords().catch(() => none),
+    aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
+    // An app from before workspace.dateFormat has no such method.
+    Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month"),
+    // Unsynced, such as offline, the block is left out.
+    solo().then((alone) => (alone ? loadAsked().then((asked) => unanswered(asked).length) : 0)).catch(() => 0),
+    Promise.resolve().then(() => aquamarine.people.closeness()).catch(() => null)
+  ]);
+}
+
 function indexPage(notes, old, status, unread, left, close) {
   const mine = notes.filter(isPage);
-  const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
+  const { items, active: searching, toolbar } = pageList.apply(mine);
+  const sections = SECTIONS.map(([id, label]) => [label, sorted(items.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
   const memory = memoryNote(notes);
   const always = (label, action) => ({ label, action, collapse: "always" });
   const menu = ui.overflowMenu([
@@ -340,10 +358,11 @@ function indexPage(notes, old, status, unread, left, close) {
     always("Folder for new pages", "folder_settings")
   ]);
   const groups = sections.length
-    ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="ext-rows ext-rows-no-dividers personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
-    : empty("No notes tagged personal yet");
-  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
-    html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
+    ? sections.map(([label, of]) => ui.section(label, html`<ul class="ext-rows ext-rows-no-dividers personal-rows">${of.map((n) => row(n, unread))}</ul>`, { count: of.length.toLocaleString() }))
+    : mine.length ? empty("Nothing matches", { label: "Clear", action: pageList.clearAction }) : empty("No notes tagged personal yet");
+  const intro = searching && mine.length ? "" : html`${moveNotice(old)}${introduction(memory)}`;
+  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` + toolbar +
+    html`<div class="ext-split"><div class="ext-main personal-main">${intro}${groups}</div><aside class="ext-side personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
 }
 
 function relationshipsPage(relationships) {
@@ -589,7 +608,7 @@ function linkAnswer({ id, added, undone }) {
 
 function questionsBlock(left) {
   if (!left) return null;
-  return ui.section("Questions", null, { count: left.toLocaleString(), action: { label: "Answer", go: "questions" } });
+  return html`<p class="section"><button type="button" class="ext-link personal-ask" data-go="questions">Answer ${plural(left, "question")} about you</button></p>`;
 }
 
 // Every question, each answer read back from the memory note into its field.
@@ -744,19 +763,11 @@ aquamarine.views.register({
       const { folder } = await savedValues();
       return settingsPage(folder || "", folder ? await folderState(folder) : "ok");
     }
-    // Offline, the index still lists the notes this device has synced.
-    const none = { pages: [], relationships: [], briefing: [] };
-    const [notes, old, status, saved, dates, left, close] = await Promise.all([
-      aquamarine.notes.list(),
-      oldRecords().catch(() => none),
-      aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
-      savedValues(),
-      // An app from before workspace.dateFormat has no such method.
-      Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month"),
-      // Unsynced, such as offline, the block is left out.
-      solo().then((alone) => (alone ? loadAsked().then((asked) => unanswered(asked).length) : 0)).catch(() => 0),
-      Promise.resolve().then(() => aquamarine.people.closeness()).catch(() => null)
-    ]);
+    // A draw for new search text keeps the rest of the page as it was, so
+    // typing doesn't ask the server for the workflow each time.
+    if (!surroundings || pageList.search === drawnSearch) surroundings = loadSurroundings();
+    drawnSearch = pageList.search;
+    const [notes, saved, [old, status, dates, left, close]] = await Promise.all([aquamarine.notes.list(), savedValues(), surroundings]);
     dateFormat = dates;
     fileNewPages(notes, status);
     fileMemory(notes);
@@ -872,3 +883,5 @@ aquamarine.views.register({
 // An app from before tray.offer has no tray, and asks nothing.
 if (aquamarine.tray) offerQuestion().catch(() => {});
 aquamarine.events.on("people", (data) => { linkAnswer(data || {}).catch(() => {}); });
+// Synced records changed, such as a person close to you or the workflow's run.
+aquamarine.events.on("change", () => { surroundings = null; });
