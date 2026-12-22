@@ -339,13 +339,17 @@ export function watchDeviceWorkflows(store: Store) {
   let checked: string | null = null;
   let seen: string | null = null;
   let sent: string | null = null;
+  // The Android "Needs you" widget's requests keep this session in use while
+  // the app is closed, so the server would hold due runs for a phone that can't take them.
+  const widget = () => window.aquamarineAndroid?.needsPlaced?.() === true;
+  let placed = widget();
   // Tells the server whether this session can take a device run. An older
   // server has no such route.
   async function report() {
     const session = `${store.token}|${store.accountId}`;
     // A workflow that asks no model can't hold a key copy, so the server's
     // fallback, which this report decides, never runs one.
-    const runs = (await ready(store)) && (await modelUsable(store));
+    const runs = (await ready(store)) && (await modelUsable(store)) && !placed;
     const state = `${session}|${runs}`;
     if (sent === state) return;
     // Android stops a backgrounded app, so the phone takes runs only while
@@ -362,7 +366,7 @@ export function watchDeviceWorkflows(store: Store) {
   const changed = () => {
     if (!store.syncedAt) return;
     // Cheap to read on every change; `ready` itself may load the keys.
-    const state = `${store.token}|${store.accountId}|${store.aiEnabled}|${store.holdsNotesKey}`;
+    const state = `${store.token}|${store.accountId}|${store.aiEnabled}|${store.holdsNotesKey}|${placed}`;
     if (seen !== state) {
       seen = state;
       void report();
@@ -375,6 +379,11 @@ export function watchDeviceWorkflows(store: Store) {
     void runDueWorkflows(store);
   };
   store.subscribe(changed);
+  // A widget is added or removed while the app is hidden.
+  document.addEventListener("visibilitychange", () => {
+    placed = widget();
+    changed();
+  });
   // Loaded after startup, so the first sync may already be done.
   changed();
   setInterval(() => {

@@ -14,6 +14,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.lang.ref.WeakReference
 import org.json.JSONObject
 
@@ -96,6 +97,13 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     web = WeakReference(webView)
     webView.addJavascriptInterface(Host(), "aquamarineAndroid")
+    // The Needs you widget's sign-in: src/android_needs.ts. The interface
+    // above is in every frame of any origin; this is in the app's page alone.
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+      WebViewCompat.addWebMessageListener(webView, "aquamarineNeeds", setOf("http://tauri.localhost")) { _, message, _, isMainFrame, _ ->
+        if (isMainFrame) NeedsStore.signIn(applicationContext, message.data.orEmpty())
+      }
+    }
   }
 
   private var web: WeakReference<WebView>? = null
@@ -162,6 +170,10 @@ class MainActivity : TauriActivity() {
     fun clearWidgetDays() {
       WidgetDays.save(this@MainActivity, null)
     }
+
+    // Whether a Needs you widget wants the sign-in.
+    @JavascriptInterface
+    fun needsPlaced(): Boolean = NeedsStore.placed(this@MainActivity)
 
     // Android 15 ignores status bar colours: the page draws behind the
     // bars, and only the icons' shade can follow the app's theme.

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NeedsWidget.kt `Drawing` counts the height of what is here. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:paddingStart="4dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="4dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingStart="14dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView style="@style/WidgetText.Title" android:text="@string/widget_needs_name" />
+            <TextView android:id="@+id/widget_note" style="@style/WidgetText.Quiet" android:textSize="13sp" />
+        </LinearLayout>
+
+        <ImageView android:id="@+id/widget_refresh" style="@style/WidgetButton" android:contentDescription="@string/widget_refresh" android:src="@drawable/widget_refresh" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/widget_list" style="@style/WidgetList" />
+    <TextView android:id="@+id/widget_more" style="@style/WidgetText.Quiet" android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginBottom="12dp" android:textSize="13sp" />
+</LinearLayout>
