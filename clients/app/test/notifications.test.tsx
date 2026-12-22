@@ -4,7 +4,7 @@ import { preload } from "./preload";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
-import { follow, Notifications } from "../src/screens/notifications";
+import { follow, followClicked, Notifications } from "../src/screens/notifications";
 import { workflowsScreen } from "../src/screens/workflows_screen";
 import type { Nav } from "../src/screens/shell";
 import type { OnboardingUpdate } from "../src/types";
@@ -36,6 +36,35 @@ describe("follow", () => {
     expect(nav.task).toHaveBeenCalledWith("t1");
     expect(follow(nav, "/a1/report")).toBe(false);
     expect(follow(nav, null)).toBe(false);
+  });
+});
+
+describe("a clicked system notification", () => {
+  const open = async () => {
+    const server = fakeServer({});
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    return { store, nav: { go: vi.fn(), task: vi.fn() } };
+  };
+
+  it("fetches a task that isn't on this device before opening it", async () => {
+    const { store, nav } = await open();
+    const sync = vi.spyOn(store, "sync").mockImplementation(async () => { store.tasks.set("t9", { id: "t9", title: "Call" } as never); });
+    nav.task.mockImplementation((id: string) => expect(store.tasks.has(id)).toBe(true));
+    await followClicked(store, nav, "/a1/tasks/t9");
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(nav.task).toHaveBeenCalledWith("t9");
+  });
+
+  it("switches to the notification's workspace, but only to one the person is in", async () => {
+    const { store, nav } = await open();
+    await followClicked(store, nav, "/a3/today");
+    expect(store.accountId).toBe("a1");
+    expect(nav.go).not.toHaveBeenCalled();
+    await followClicked(store, nav, "/a2/today");
+    expect(store.accountId).toBe("a2");
+    expect(nav.go).toHaveBeenCalledWith("today");
   });
 });
 

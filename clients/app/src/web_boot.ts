@@ -53,6 +53,18 @@ export function adoptPathRoute() {
   history.replaceState(history.state, "", `${found.base}${location.search}${hash}`);
 }
 
+// The path of the notification whose click opened this window (sw/notify.ts),
+// taken out of the address so a reload doesn't open it again.
+export function takeNotificationPath(): string | null {
+  const query = new URLSearchParams(location.search);
+  const path = query.get("notification");
+  if (path === null) return null;
+  query.delete("notification");
+  const rest = query.toString();
+  history.replaceState(history.state, "", `${location.pathname}${rest && `?${rest}`}${location.hash}`);
+  return path;
+}
+
 // iOS draws the page under the notch and home indicator only with
 // viewport-fit=cover, and its safe-area insets then pad the bars. Android
 // browsers report the system bars as insets with cover even when the page

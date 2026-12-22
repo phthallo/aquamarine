@@ -1,10 +1,10 @@
-// What the web app's service worker (sw.ts) answers, and how. Only sw.ts
-// imports this file, so the worker builds to one script with no imports.
+// What the web app's service worker (sw.ts) answers, and how. Only files in
+// sw/ import this one, so the worker builds to one script with no imports.
 
 export const CACHE_PREFIX = "aquamarine-shell-";
 
 // The web app's page: /<workspace id>/app and its deep links.
-const PAGE = /^\/([^/]+)\/app(?:\/|$)/;
+export const PAGE = /^\/([^/]+)\/app(?:\/|$)/;
 
 export type Kind = "page" | "asset" | null;
 

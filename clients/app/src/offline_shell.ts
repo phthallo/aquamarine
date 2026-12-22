@@ -1,7 +1,7 @@
 // The web app's side of its service worker (src/sw/sw.ts), which keeps the
 // app's files so a reload or a new tab opens with no network. The desktop
 // and Android apps load their files from the device and skip all of this.
-import { inTauri } from "./platform";
+import { inTauri, OPEN_NOTIFICATION } from "./platform";
 import { pathAccount } from "./web_boot";
 
 const SCRIPT = "/client/sw.js";
@@ -16,6 +16,11 @@ const supported = () => !inTauri() && typeof navigator !== "undefined" && "servi
 // registers: the scope "/" needs the server's Service-Worker-Allowed header.
 export function registerOfflineShell() {
   if (!supported() || !import.meta.env.PROD || !pathAccount()) return;
+  // The worker of an earlier visit may post before this page registers.
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    const { type, path } = (e.data ?? {}) as { type?: unknown; path?: unknown };
+    if (type === "open-notification" && typeof path === "string") window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
+  });
   const register = () => { navigator.serviceWorker.register(SCRIPT, { scope: "/" }).catch(() => {}); };
   const whenIdle = () => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(register, { timeout: 10_000 });

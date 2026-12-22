@@ -28,7 +28,7 @@ import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
 import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
-import { askToNotify } from "../platform";
+import { askForAlerts } from "../push_state";
 import { nextTask } from "../next_task";
 import { PRIORITIES, REPEATS, durationChoices } from "../task_choices";
 import { parseLine } from "../quick_parse";
@@ -735,7 +735,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Field id="task-reminder" label="Reminder">
                 <select id="task-reminder" value={reminder()} onInput={(e) => {
                   typed("reminder", setReminder)(e.currentTarget.value);
-                  if (e.currentTarget.value) void askToNotify().catch(() => false);
+                  if (e.currentTarget.value) void askForAlerts(props.store);
                 }}>
                   <option value="">No reminder</option>
                   <For each={[...new Set([...REMINDERS, ...(reminder() ? [Number(reminder())] : [])])].sort((a, b) => a - b)}>

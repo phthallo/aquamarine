@@ -11,7 +11,9 @@ import { confirm, withUnopenedKeys } from "./confirm";
 import { deleteWorkspace } from "./takedown";
 import { hostFor } from "../extensions/hosts";
 import { DangerRow, Row, SwitchRow } from "./settings/row";
-import { askToNotify, desktopKeys, inTauri } from "../platform";
+import { desktopKeys, inTauri } from "../platform";
+import { askForAlerts } from "../push_state";
+import { DeviceNotifications } from "./settings/device_notifications";
 import { TOKENS } from "../theme";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
@@ -212,11 +214,12 @@ function Notifications(props: { store: Store }) {
   // A browser asks for leave to notify only from a user's own change.
   const ask = (e: Event) => {
     const target = e.target as HTMLSelectElement;
-    if (target.id === "pref-event_reminder" && target.value !== "off") void askToNotify();
+    if (target.id === "pref-event_reminder" && target.value !== "off") void askForAlerts(props.store);
   };
   return (
     <div class="group" onChange={ask}>
       <h2>Notifications</h2>
+      <DeviceNotifications store={props.store} />
       <PrefRow store={props.store} name="event_reminder" />
       <PrefRow store={props.store} name="quiet_hours" />
       <Show when={on("quiet_hours")}>

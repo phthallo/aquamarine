@@ -32,7 +32,7 @@ function scopeSummary(scopes: string[]) {
 }
 
 // "Firefox on Linux" from a user agent; the raw string is kept for its tooltip.
-function browserName(agent: string | null) {
+export function browserName(agent: string | null) {
   if (!agent) return "Browser";
   const browser = /Edg\//.test(agent) ? "Edge" : /OPR\/|Opera/.test(agent) ? "Opera" : /Firefox\//.test(agent) ? "Firefox"
     : /Chrome\/|CriOS\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : "Browser";

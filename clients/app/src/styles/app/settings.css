@@ -214,6 +214,7 @@
    by space, not boxes. */
 .settings .switch-cell { display: inline-flex; align-items: center; flex: none; }
 .settings .group-hint { margin: -2px 0 4px; font-size: var(--text-sm); color: var(--ink-3); }
+.settings .steps { margin: 4px 0 12px; padding-left: 20px; list-style: decimal; font-size: var(--text-sm); color: var(--ink-2); }
 .settings .row .hint { max-width: 60ch; }
 .settings .row .hint.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .settings .settings-title { display: flex; align-items: center; gap: 4px; min-height: 32px; }
