@@ -12,6 +12,7 @@ import { Store } from "../src/store";
 import { BATCH_PAGES, ImportStopped } from "../src/vault_import";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError, manifestChanges } from "../src/extensions/host";
+import { keptViews, keptViewsKey } from "../src/extensions/kept_views";
 import { keysFor, CORE } from "../src/collection_keys";
 import { Sealing } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
@@ -97,7 +98,7 @@ async function workspace(ai?: (path: string, body: unknown) => unknown, options:
   await store.refresh();
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
   await host.load();
-  return { server, store, host, session };
+  return { server, store, host, session, storage };
 }
 
 // Installs an extension made of `code` with `scopes`, enabled, and returns a
@@ -916,6 +917,44 @@ describe("install, enable, disable, uninstall", () => {
       for (const id of ["people", "recipes"]) await h.install(index.find((e) => e.id === id)!);
     });
     await vi.waitFor(() => expect(viewOrder(b.host)).toEqual(["recipes", "people"]));
+  });
+
+  describe("extension views before the first sync of a start", () => {
+    // People was installed first and turned on second. The app starts again
+    // from the same storage and runs both before it has synced.
+    async function startAgain(before: (store: Store) => void = () => {}) {
+      const { server, store, host, storage } = await workspace();
+      const index = await host.index();
+      for (const id of ["people", "recipes"]) await host.install(index.find((e) => e.id === id)!);
+      for (const id of ["recipes", "people"]) {
+        await host.enable(id);
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      await store.flush();
+      before(store);
+      const again = new Store(storage, { fetch: server.fetch });
+      const started = new ExtensionHost(again, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+      await started.load();
+      await vi.waitFor(() => expect(started.states().filter((s) => s.running).length).toBe(2));
+      for (let i = 0; i < 4; i++) await settle();
+      const ids = (views: { extensionId: string }[]) => [...new Set(views.map((v) => v.extensionId))];
+      return { again, shown: () => ids(started.views()), kept: () => ids(keptViews(again)) };
+    }
+
+    it("stay in the order the last run showed", async () => {
+      const { again, shown, kept } = await startAgain();
+      expect(shown()).toEqual(["recipes", "people"]);
+      expect(kept()).toEqual(["recipes", "people"]);
+      await again.refresh();
+      expect(shown()).toEqual(["recipes", "people"]);
+    });
+
+    it("take the synced order for the next start when another one was kept", async () => {
+      const { again, kept } = await startAgain((store) => store.write(keptViewsKey("a1"), JSON.stringify(keptViews(store).reverse())));
+      expect(kept()).toEqual(["people", "recipes"]);
+      await again.refresh();
+      expect(kept()).toEqual(["recipes", "people"]);
+    });
   });
 
   it("turns on by itself on another device with the same code, and off everywhere from its note", async () => {

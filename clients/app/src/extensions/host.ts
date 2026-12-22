@@ -347,6 +347,7 @@ export class ExtensionHost extends EventTarget {
       this.rescan();
     } else if (this.loaded) {
       this.followApprovals();
+      this.keepOrder();
       void this.autoUpdate();
     }
     if (this.syncWaiters.length && this.syncedState()) {
@@ -1671,14 +1672,34 @@ export class ExtensionHost extends EventTarget {
     if (this.store.read(keptViewsKey(this.store.accountId)) !== next) this.store.write(keptViewsKey(this.store.accountId), next);
   }
 
+  // The approvals the kept tabs were last put in order by.
+  private orderedBy: unknown = null;
+
+  // Every extension may have run before the first sync, so the kept tabs
+  // take the order of the approvals that came with it, or with a later one.
+  private keepOrder() {
+    if (!this.startedEnabled || !this.approvals()) return;
+    const extensions = this.store.me!.account!.preferences?.extensions;
+    if (extensions === this.orderedBy) return;
+    this.orderedBy = extensions;
+    const order = this.ordered();
+    const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+    const kept = keptViews(this.store);
+    const next = [...kept].sort((a, b) => place(a.extensionId) - place(b.extensionId));
+    if (next.some((v, i) => v !== kept[i])) this.store.write(keptViewsKey(this.store.accountId), JSON.stringify(next));
+  }
+
   // Installed ids in the order they were first turned on in the workspace,
   // the same on every device and every load. A new device installs them in
   // the order their downloads finish, so that order is used only for ones
   // never turned on. Ones turned on before the time was kept come first,
-  // by name.
+  // by name. Until the approvals have come from the server, the tabs keep
+  // the order they were last shown in here.
   ordered(): string[] {
-    const approved = this.approvals() ?? {};
+    const approved = this.approvals();
+    const last = approved ? [] : [...new Set(keptViews(this.store).map((v) => v.extensionId))];
     const key = (id: string, i: number): [number, string | number] => {
+      if (!approved) return last.includes(id) ? [0, last.indexOf(id)] : [1, i];
       const a = approved[id];
       if (!a) return [2, i];
       return a.at ? [1, a.at] : [0, this.installed.get(id)?.manifest.name.toLowerCase() ?? id];
