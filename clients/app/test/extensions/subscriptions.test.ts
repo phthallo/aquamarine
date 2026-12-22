@@ -215,11 +215,11 @@ describe("subscriptions extension", () => {
     const uncounted = list.querySelector<HTMLElement>(".ext-figures [data-go]")!;
     expect([uncounted.textContent, uncounted.dataset.go]).toEqual(["1 not counted: unknown currency", "unknown"]);
     const only = new DOMParser().parseFromString(await s.view("unknown"), "text/html");
-    expect([...only.querySelectorAll(".ext-rows strong")].map((b) => b.textContent)).toEqual(["Svenska Dagbladet"]);
+    expect([...only.querySelectorAll(".ext-item-text strong")].map((b) => b.textContent)).toEqual(["Svenska Dagbladet"]);
 
     const edit = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
     const select = edit.querySelector<HTMLSelectElement>("select[name=currency]")!;
-    expect(select.selectedOptions[0].textContent).toBe("KRO · not a currency");
+    expect(select.selectedOptions[0].textContent).toBe("KRO (not a currency)");
     const form = { sub_name: "Svenska Dagbladet", amount: "99", cycle: "monthly", next_renewal: "2030-01-20", remind_days: "0", active: "1" };
     expect(await s.act("save", { ...form, currency: "KRO" }, `${kro}/edit`)).toBe(`${kro}/edit`);
     const refused = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
@@ -234,18 +234,37 @@ describe("subscriptions extension", () => {
     today("2026-03-10");
     const s = await subscriptions();
     for (const [name, next_renewal, category] of [
-      ["Newspaper", "2027-01-05", "News"], ["Cloud", "2026-04-02", null], ["Music", "2026-03-25", "Streaming"],
+      ["Newspaper", "2027-01-05", "News"], ["Phone", "2026-05-01", null], ["Cloud", "2026-04-02", null], ["Music", "2026-03-25", "Streaming"],
       ["Video", "2026-03-12", "Streaming"], ["Gym", "2026-03-16", null]
     ] as const) s.add({ name, amount: 5, currency: "USD", cycle: "yearly", next_renewal, remind_days: 0, ...(category ? { category } : {}) });
     s.add({ name: "Old gym", amount: 5, currency: "USD", cycle: "monthly", next_renewal: "2026-03-11", remind_days: 0, active: false });
     const groups = async () => {
       const page = new DOMParser().parseFromString(await s.list(), "text/html");
-      return [...page.querySelectorAll("section")].map((sec) => `${sec.querySelector("h2")!.textContent}: ${[...sec.querySelectorAll("strong")].map((b) => b.textContent).join(", ")}`);
+      return [...page.querySelectorAll("section")].map((sec) => `${sec.querySelector("h2")!.textContent}: ${[...sec.querySelectorAll(".ext-item-text strong")].map((b) => b.textContent).join(", ")}`);
     };
 
-    expect(await groups()).toEqual(["This week: Video, Gym", "Later in March: Music", "April: Cloud", "January 2027: Newspaper", "Paused: Old gym"]);
+    expect(await groups()).toEqual(["Next 7 days: Video, Gym", "Later in March: Music", "April: Cloud", "Later: Phone, Newspaper", "Paused: Old gym"]);
     await s.act("group", { value: "category" });
-    expect(await groups()).toEqual(["News: Newspaper", "Streaming: Music, Video", "Other: Cloud, Gym", "Paused: Old gym"]);
+    expect(await groups()).toEqual(["News: Newspaper", "Streaming: Music, Video", "Other: Cloud, Gym, Phone", "Paused: Old gym"]);
+  });
+
+  it("shows only the matching rows in a search, with no groups or totals, and says which are paused", async () => {
+    const s = await subscriptions();
+    s.add({ name: "Netflix", amount: 16.99, currency: "USD", cycle: "monthly", next_renewal: "2030-01-20", category: "Streaming" });
+    s.add({ name: "Mubi", amount: 9, currency: "USD", cycle: "monthly", next_renewal: "2030-01-10", notes: "Better than most streaming", active: false });
+    s.add({ name: "Rent", amount: 900, currency: "USD", cycle: "monthly", next_renewal: "2030-01-01" });
+    const page = async () => new DOMParser().parseFromString(await s.list(), "text/html");
+    expect((await page()).querySelector("header + .ext-toolbar input")!.getAttribute("aria-label")).toBe("Search subscriptions");
+
+    await s.act("list:subscriptions:search", { query: "stream", op: "search" });
+    const found = await page();
+    const rows = [...found.querySelectorAll(".ext-item-text")].map((t) => [t.querySelector("strong")!.textContent, t.querySelector(".muted")!.textContent!.startsWith("Paused")]);
+    expect(rows).toEqual([["Mubi", true], ["Netflix", false]]);
+    // A button here would take its own row on a phone and move the list.
+    expect(found.querySelector(".ext-summary, h2, .ext-toolbar button")).toBeNull();
+
+    await s.act("list:subscriptions:clear", {});
+    expect((await page()).querySelector(".ext-summary")).not.toBeNull();
   });
 
   it("marks a paused subscription by its name with Resume beside Edit, and keeps a reminder saved outside the menu", async () => {
@@ -275,13 +294,15 @@ describe("subscriptions extension", () => {
     page.innerHTML = await s.list();
     const totals = [...page.querySelectorAll(".ext-figures p")].map((p) => p.textContent);
     // 10 + 12 × 52 / 12 + 120 / 12 + 30 / 3 = 82 a month, the one large figure.
-    expect(page.querySelector(".ext-figure")!.textContent).toMatch(/^≈ \D*82\.00$/);
-    expect(totals[0]).toMatch(/≈ \D*82\.00 \/ month · \D*984 \/ year/);
-    expect(totals[1]).toMatch(/≈ \D*5\.00 \/ month · \D*60 \/ year/);
+    expect(page.querySelector(".ext-figure")!.textContent).toMatch(/^\D*82\.00$/);
+    expect(totals[0]).toMatch(/82\.00 a month, about \D*984 a year$/);
+    expect(totals[1]).toMatch(/^and \D*5\.00 a month, about \D*60 a year$/);
     expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["April", "Paused"]);
-    // Rows are markup, not escaped text.
-    expect([...page.querySelectorAll(".ext-rows button.ext-item strong")].map((b) => b.textContent))
+    // Rows are markup, not escaped text, each with what one renewal costs at the right.
+    expect([...page.querySelectorAll(".ext-rows button.ext-item .ext-item-text strong")].map((b) => b.textContent))
       .toEqual(["Backup", "Domain", "Lunch box", "Netflix", "Zeitung", "Old gym"]);
+    expect([...page.querySelectorAll(".ext-rows .ext-aside strong")].map((b) => b.textContent!.replace(/[^\d.]/g, "")))
+      .toEqual(["30.00", "120.00", "12.00", "10.00", "5.00", "100.00"]);
     expect(page.textContent).not.toContain("<");
     expect(s.events().map((e) => e.title).some((t) => t.startsWith("Old gym"))).toBe(false);
   });
