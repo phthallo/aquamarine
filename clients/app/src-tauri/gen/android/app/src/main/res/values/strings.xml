@@ -4,7 +4,39 @@
     <string name="widget_today_name">Today</string>
     <string name="widget_today_description">Today\'s events and tasks</string>
     <string name="widget_write">Write</string>
-    <string name="widget_not_loaded">Open Aquamarine to show today here.</string>
-    <string name="widget_nothing">Nothing planned.</string>
+    <string name="widget_not_loaded">Open the app to load your day</string>
+    <string name="widget_nothing">Nothing planned</string>
+    <string name="widget_nothing_else">Nothing else today</string>
     <string name="widget_more">%1$d more</string>
+    <string name="widget_from_to">%1$s to %2$s</string>
+    <string name="widget_then">Then %1$s</string>
+    <string name="widget_tomorrow">Tomorrow</string>
+    <string name="widget_task">Task</string>
+    <string name="widget_shown">%1$s, shown</string>
+    <plurals name="widget_events">
+        <item quantity="one">%1$s, %2$d event</item>
+        <item quantity="other">%1$s, %2$d events</item>
+    </plurals>
+    <string name="widget_events_name">Next event</string>
+    <string name="widget_events_description">What is on next, and what follows it</string>
+    <string name="widget_calendar_name">Week</string>
+    <string name="widget_calendar_description">This week, and the day you tap in it</string>
+    <string name="widget_add_note">Add to today\'s note</string>
+    <string name="widget_add_note_description">Opens Today\'s write box</string>
+    <string name="widget_ask">Ask Aquamarine</string>
+    <string name="widget_ask_description">Opens the AI\'s box</string>
+    <string name="widget_prompts_name">Note and AI</string>
+    <string name="widget_prompts_description">Today\'s note, and questions for the AI</string>
+    <string name="widget_prompt_plan">Plan my day</string>
+    <string name="widget_prompt_due">What is due this week?</string>
+    <string name="widget_prompt_other">Ask something else</string>
+    <!-- The example shown in the widget picker. -->
+    <string name="widget_sample_day">Tuesday 22 Dec</string>
+    <string name="widget_sample_at">10:30 to 11:15</string>
+    <string name="widget_sample_text">Design review</string>
+    <string name="widget_sample_place">Room 4</string>
+    <string name="widget_sample_at1">13:00</string>
+    <string name="widget_sample_text1">Lunch with Maya</string>
+    <string name="widget_sample_at2">16:00</string>
+    <string name="widget_sample_text2">Dentist</string>
 </resources>

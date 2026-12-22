@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Week widget with example text, for the widget picker. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <TextView style="@style/WidgetSampleDate" android:text="21" />
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1">
+            <TextView
+                style="@style/WidgetNumber"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/widget_today_circle"
+                android:text="22"
+                android:textColor="@color/white" />
+        </FrameLayout>
+        <TextView style="@style/WidgetSampleDate" android:text="23" />
+        <TextView style="@style/WidgetSampleDate" android:text="24" />
+        <TextView style="@style/WidgetSampleDate" android:text="25" />
+        <TextView style="@style/WidgetSampleDate" android:text="26" />
+        <TextView style="@style/WidgetSampleDate" android:text="27" />
+    </LinearLayout>
+
+    <TextView style="@style/WidgetText.Title" android:layout_marginTop="8dp" android:text="@string/widget_sample_day" />
+
+    <LinearLayout style="@style/WidgetLine" android:minHeight="36dp">
+        <TextView style="@style/WidgetText.Quiet.Time" android:text="@string/widget_sample_at1" />
+        <ImageView style="@style/WidgetDot" android:importantForAccessibility="no" />
+        <TextView style="@style/WidgetText" android:text="@string/widget_sample_text1" />
+    </LinearLayout>
+    <LinearLayout style="@style/WidgetLine" android:minHeight="36dp">
+        <TextView style="@style/WidgetText.Quiet.Time" android:text="@string/widget_sample_at2" />
+        <ImageView style="@style/WidgetDot" android:importantForAccessibility="no" />
+        <TextView style="@style/WidgetText" android:text="@string/widget_sample_text2" />
+    </LinearLayout>
+</LinearLayout>

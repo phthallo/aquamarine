@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="horizontal"
+    android:paddingEnd="8dp">
+
+    <TextView
+        android:id="@+id/widget_write"
+        style="@style/WidgetText.Quiet.Action"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="8dp"
+        android:text="@string/widget_add_note" />
+
+    <ImageView
+        android:id="@+id/widget_ask"
+        android:layout_width="56dp"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/widget_ask"
+        android:scaleType="center"
+        android:src="@drawable/widget_speech" />
+</LinearLayout>

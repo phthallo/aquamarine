@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A title, a line under it and a list. WidgetViews.kt `Message` counts the height of what is here. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView android:id="@+id/widget_day" style="@style/WidgetText.Title" />
+    <TextView android:id="@+id/widget_note" style="@style/WidgetText.Quiet" android:maxLines="3" />
+    <LinearLayout android:id="@+id/widget_list" style="@style/WidgetList" />
+    <TextView android:id="@+id/widget_more" style="@style/WidgetText.Quiet" android:visibility="gone" />
+</LinearLayout>

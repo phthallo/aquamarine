@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ButtonWidgets.kt counts the height of what is here. It is also the picker's preview, so it has its text. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/widget_write"
+        style="@style/WidgetPrompt"
+        android:layout_height="56dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/widget_tinted"
+        android:drawableStart="@drawable/widget_pencil"
+        android:drawableTint="@color/widget_ink"
+        android:text="@string/widget_add_note"
+        android:textColor="@color/widget_ink"
+        android:textSize="16sp" />
+
+    <TextView android:id="@+id/widget_prompt0" style="@style/WidgetPrompt" android:text="@string/widget_prompt_plan" />
+    <TextView android:id="@+id/widget_prompt1" style="@style/WidgetPrompt" android:text="@string/widget_prompt_due" />
+    <TextView android:id="@+id/widget_prompt2" style="@style/WidgetPrompt" android:text="@string/widget_prompt_other" />
+</LinearLayout>

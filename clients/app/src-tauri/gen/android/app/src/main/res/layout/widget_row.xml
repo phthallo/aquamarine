@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_row"
+    style="@style/WidgetLine">
+
+    <TextView android:id="@+id/widget_at" style="@style/WidgetText.Quiet.Time" />
+    <ImageView android:id="@+id/widget_dot" style="@style/WidgetDot" />
+    <TextView android:id="@+id/widget_text" style="@style/WidgetText" />
+</LinearLayout>

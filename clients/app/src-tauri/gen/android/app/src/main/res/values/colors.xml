@@ -9,8 +9,18 @@
     <color name="white">#FFFFFFFF</color>
     <color name="app_background">#FFF7F7F5</color>
     <color name="app_background_dark">#FF1C1E21</color>
-    <!-- The home-screen widget, from the app's bg, ink and ink-2 tokens; values-night has the dark ones. -->
+    <!-- The home-screen widgets, from the app's colour tokens; values-night has the dark ones. -->
     <color name="widget_background">#FFF7F7F5</color>
     <color name="widget_ink">#FF1C1D20</color>
     <color name="widget_ink_2">#FF4A4D53</color>
+    <color name="widget_ink_3">#FF5D6067</color>
+    <color name="widget_tint">#FFE6E6E2</color>
+    <color name="widget_today">#FFC4520F</color>
+    <color name="widget_gray">#FF6B6B66</color>
+    <color name="widget_blue">#FF2F5FD0</color>
+    <color name="widget_teal">#FF0F7F82</color>
+    <color name="widget_green">#FF2B7A45</color>
+    <color name="widget_amber">#FFA35F07</color>
+    <color name="widget_rose">#FFBF3A5A</color>
+    <color name="widget_violet">#FF6243C9</color>
 </resources>

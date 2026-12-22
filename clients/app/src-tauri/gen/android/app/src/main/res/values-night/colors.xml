@@ -3,4 +3,13 @@
     <color name="widget_background">#FF1C1E21</color>
     <color name="widget_ink">#FFECECEA</color>
     <color name="widget_ink_2">#FFC1C3C8</color>
+    <color name="widget_ink_3">#FFA6A9B0</color>
+    <color name="widget_tint">#FF2E3035</color>
+    <color name="widget_gray">#FFA8A8A2</color>
+    <color name="widget_blue">#FF8FB0FF</color>
+    <color name="widget_teal">#FF6FD0D3</color>
+    <color name="widget_green">#FF7CCF9C</color>
+    <color name="widget_amber">#FFF0B85A</color>
+    <color name="widget_rose">#FFF29AB0</color>
+    <color name="widget_violet">#FFB4A3F5</color>
 </resources>

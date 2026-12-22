@@ -48,7 +48,67 @@
                 android:resource="@xml/widget_today_info" />
         </receiver>
 
-        <!-- Redraws the widgets when the date may have changed: also started by the alarm WidgetDays sets for midnight. -->
+        <receiver
+            android:name=".EventsWidget"
+            android:exported="false"
+            android:label="@string/widget_events_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_events_info" />
+        </receiver>
+
+        <receiver
+            android:name=".CalendarWidget"
+            android:exported="false"
+            android:label="@string/widget_calendar_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_calendar_info" />
+        </receiver>
+
+        <receiver
+            android:name=".WriteWidget"
+            android:exported="false"
+            android:label="@string/widget_add_note">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_write_info" />
+        </receiver>
+
+        <receiver
+            android:name=".AskWidget"
+            android:exported="false"
+            android:label="@string/widget_ask">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_ask_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PromptsWidget"
+            android:exported="false"
+            android:label="@string/widget_prompts_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_prompts_info" />
+        </receiver>
+
+        <!-- Redraws the widgets when the date may have changed: also started by the alarm WidgetDays sets. -->
         <receiver
             android:name=".WidgetClock"
             android:exported="false">
