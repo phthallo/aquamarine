@@ -1,5 +1,7 @@
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { unwrap } from "solid-js/store";
 import type { Store } from "../../store";
+import { keptEdits } from "../../kept_edits";
 import type { AiAction, AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
@@ -13,7 +15,7 @@ import { CORE, keysFor } from "../../collection_keys";
 import { KeyError, type WorkflowKeyGrant } from "../../account_keys";
 import { AiRunView } from "../ai_bar";
 import { WorkflowTry } from "./workflow_try";
-import { Field, FormActions, LoadState, MoreMenu, NEEDS_AI, type MenuAction } from "./row";
+import { Field, FormActions, LoadState, MoreMenu, NEEDS_AI, UNSAVED, UnsavedStatus, type MenuAction } from "./row";
 import { EmptyState } from "~/ui/empty-state";
 import { capital, dayAndTime, FilterMenu, LevelMenu, Pane, runState, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
 import { lowKept, type Agent } from "../../agents";
@@ -21,7 +23,7 @@ import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm, unsavedGuard } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
-import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, startsPhrase, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
+import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, startsPhrase, WorkflowBlocksForm, type BlocksDraft, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
 import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, type Level } from "../../workflow_levels";
 import { Segmented } from "~/ui/segmented";
@@ -43,6 +45,9 @@ const EXAMPLES: Example[] = [
 // How a fixed step's reply starts (`fixed_step::run` on the server).
 const DEVICE_REPLY = "Waiting for one of your devices";
 const SAVE_FIRST = "Save your edits first";
+// How the kept edits of a new workflow, and of a duplicate, are filed.
+const NEW = "new:";
+const COPY = "copy:";
 const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
 
 const failed = (w: Workflow) => !w.enabled && w.failures >= FAILURES_TO_PAUSE;
@@ -367,14 +372,18 @@ export function Workflows(props: {
   const [renewing, setRenewing] = createSignal(false);
 
   // The saved arguments for the saved tool, the schema's defaults for another.
-  function chooseTool(name: string) {
+  function valuesFor(name: string): ToolValues {
     const chosen = tools()?.find((t) => t.name === name);
     const from = editing() ?? copied();
     const first = from?.steps?.[0];
     const saved = from?.tool === name ? from.tool_arguments : first?.kind === "tool" && first.tool === name ? first.arguments : null;
+    return chosen ? toolValues(chosen, saved) : {};
+  }
+  function chooseTool(name: string) {
+    const chosen = tools()?.find((t) => t.name === name);
     batch(() => {
       setToolName(name);
-      setValues(chosen ? toolValues(chosen, saved) : {});
+      setValues(valuesFor(name));
       // The server refuses a remote tool of a server the workflow was not given.
       if (chosen?.server_id && !servers().includes(chosen.server_id)) setServers([...servers(), chosen.server_id]);
     });
@@ -387,23 +396,32 @@ export function Workflows(props: {
     void attempt(async () => {
       const list = await api().workflowTools();
       if (!current) return;
+      const steps = untrack(() => editing() ?? copied())?.steps;
+      const [untyped, typed] = [moreOf(steps, null), moreOf(steps, list)];
+      // Only a saved step the member hasn't changed is read again.
+      const read = (all: MoreStep[]) => all.map((s, i) => (JSON.stringify(s) === JSON.stringify(untyped[i]) ? typed[i]! : s));
       keepClean(() => {
+        const was = JSON.parse(untrack(filled)) as Fields;
         setTools(list);
         chooseTool(toolName());
-        const steps = untrack(() => editing() ?? copied())?.steps;
-        if (steps && steps.length > 1) setMore(moreOf(steps, list));
+        setMore(read(more()));
+        if (restored) putBack(restored, ["values"]);
+        setFilled(JSON.stringify({ ...was, values: valuesFor(was.toolName), more: read(was.more) }));
       });
     });
   });
 
   // What the form holds, to tell whether the member changed it since it was filled.
+  const fields = () => ({
+    name: name(), starts: startsOf(draft), conditions: conditionsOf(draft), agent: agent(), instructions: instructions(), fixed: fixed(), toolName: toolName(), values: values(), more: more(),
+    fetches: fetches(), servers: servers(), level: level(), device: device(), fullAccess: [...fullAccess()], fullIntegrations: [...fullIntegrations()],
+    chosenKeys: chosenKeys() && [...chosenKeys()!], keyDays: keyDays(), keySearch: keySearch(), searchAfter: searchAfter(), saveAfter: saveAfter()
+  });
+  type Fields = ReturnType<typeof fields>;
   const formState = () => {
     // Tracks every field of the draft: `startsOf` and `conditionsOf` read it untracked.
     JSON.stringify(draft);
-    return JSON.stringify([
-      name(), startsOf(draft), conditionsOf(draft), agent(), instructions(), fixed(), toolName(), values(), more(), fetches(), servers(), level(), device(),
-      [...fullAccess()], [...fullIntegrations()], chosenKeys() && [...chosenKeys()!], keyDays(), keySearch(), searchAfter(), saveAfter()
-    ]);
+    return JSON.stringify(fields());
   };
   const [filled, setFilled] = createSignal("");
   const unsaved = () => formOpen() && formState() !== filled();
@@ -416,9 +434,53 @@ export function Workflows(props: {
     });
   }
   // Runs `go`, which fills the form again or closes it, asking first when it holds an edit.
-  const leave = (go: () => unknown) => void unsavedGuard(go, unsaved).dismiss();
+  const leave = (go: () => unknown) => void unsavedGuard(() => { forget(); go(); }, unsaved).dismiss();
+
+  // Edits outlast the screen: it is drawn anew each time the member comes to
+  // it. `from` is what the form was filled with, so only what the member
+  // changed goes back over a workflow that changed since.
+  interface Edits { from: string; now: string; draft: BlocksDraft }
+  const kept = keptEdits<Edits>(props.store, "workflow");
+  // What a new workflow was started from, by the words `add` takes; "" for nothing.
+  const [source, setSource] = createSignal("");
+  const record = () => editing()?.id ?? NEW + source();
+  const forget = () => { if (formOpen()) kept.set(record(), null); };
+  createEffect(() => {
+    if (!formOpen()) return;
+    const now = formState();
+    kept.set(record(), now === filled() ? null : { from: filled(), now, draft: structuredClone(unwrap(draft)) });
+  });
+  // The edits put back since the form was filled, until its tools have loaded.
+  let restored: Edits | null = null;
+  function putBack(edits: Edits, only?: (keyof Fields)[]) {
+    const [from, now] = [JSON.parse(edits.from), JSON.parse(edits.now)] as [Fields, Fields];
+    const put: { [F in keyof Fields]: (value: Fields[F]) => void } = {
+      name: setName, agent: setAgent, instructions: setInstructions, fixed: setFixed, toolName: setToolName, values: (v) => { setToolName(now.toolName); setValues(v); }, more: setMore, fetches: setFetches,
+      servers: setServers, level: setLevel, device: setDevice, keyDays: setKeyDays, keySearch: setKeySearch, searchAfter: setSearchAfter, saveAfter: setSaveAfter,
+      starts: () => setDraft(structuredClone(edits.draft)), conditions: () => setDraft(structuredClone(edits.draft)),
+      fullAccess: (v) => setFullAccess(new Set(v)), fullIntegrations: (v) => setFullIntegrations(new Set(v)), chosenKeys: (v) => setChosenKeys(v && new Set(v))
+    };
+    const one = <F extends keyof Fields>(field: F) => { if (JSON.stringify(from[field]) !== JSON.stringify(now[field])) put[field](now[field]); };
+    batch(() => { for (const field of only ?? (Object.keys(put) as (keyof Fields)[])) one(field); });
+  }
+  // Puts the kept edits of the record just filled in back, and answers whether there were any.
+  function restore() {
+    const edits = kept.get(untrack(record));
+    if (!edits) return false;
+    batch(() => {
+      if (editing()) putBack(edits);
+      else {
+        // A new one is put back whole: what it was filled from isn't saved anywhere.
+        putBack({ ...edits, from: formState() });
+        setFilled(edits.from);
+      }
+    });
+    restored = edits;
+    return true;
+  }
 
   function fill(w: Workflow | null) {
+    restored = null;
     batch(() => {
       // A workflow of several steps comes as `steps`; the first goes in the
       // form's first step.
@@ -448,18 +510,26 @@ export function Workflows(props: {
   // Closing the form puts focus back where it was opened from.
   function reset() {
     const edited = editing()?.id;
+    forget();
     batch(() => { setAdding(false); setEditing(null); setCopied(null); setOpen(null); setRuns([]); setTools(null); fill(null); setInvalid(null); });
     requestAnimationFrame(() => (edited ? rowButton(edited) : newButton())?.focus());
   }
   const rowButton = (id: string) => rows.get(id)?.querySelector<HTMLElement>("button");
   // The page's "New workflow", where focus goes when there is no row for it.
   const newButton = () => group.closest(".page")?.querySelector<HTMLElement>(".workflows-new");
-  function add() {
-    // With AI off a workflow can only run one tool.
-    batch(() => { setOpen(null); setEditing(null); setCopied(null); fill(null); setAdding(true); });
-    keepClean(() => setFixed(!props.enabled));
+  // `from`: "copy:<id>" of a duplicate, or what else the caller fills it
+  // from. Answers whether that one's kept edits are back, so the caller must not.
+  function add(from = "") {
+    let back = false;
+    batch(() => {
+      setOpen(null); setEditing(null); setCopied((from.startsWith(COPY) && byId(from.slice(COPY.length))) || null); setSource(from); fill(null); setAdding(true);
+      // With AI off a workflow can only run one tool.
+      keepClean(() => setFixed(!props.enabled));
+      back = restore();
+    });
     readKeys();
     focusName();
+    return back;
   }
   // One that is open already keeps its form as it is.
   function openRow(w: Workflow) {
@@ -469,7 +539,7 @@ export function Workflows(props: {
     if (editing()?.id === w.id) void refresh().then(() => landOnRuns(run));
     else leave(() => edit(w).then(() => landOnRuns(run)));
   }
-  props.bindAdd(() => leave(add));
+  props.bindAdd(() => leave(() => add()));
   props.bindOpen((id, run) => {
     const w = byId(id);
     if (!w) return;
@@ -478,12 +548,10 @@ export function Workflows(props: {
     openRow(w);
   });
   function duplicate(w: Workflow) {
-    add();
-    batch(() => { setCopied(w); fill({ ...w, name: `${w.name.slice(0, 75)} copy`, full_access_clients: [], full_access_integrations: [] }); });
+    if (!add(COPY + w.id)) fill({ ...w, name: `${w.name.slice(0, 75)} copy`, full_access_clients: [], full_access_integrations: [] });
   }
   function startFrom(example: Example) {
-    add();
-    keepClean(() => {
+    if (!add(`example:${example.name}`)) keepClean(() => {
       setName(example.name);
       setInstructions(example.instructions);
       setDraft(draftOf({ starts: example.starts, conditions: null }));
@@ -502,8 +570,7 @@ export function Workflows(props: {
       if (!task && !page) return;
       const start: WorkflowStart = { kind: "change", days: null, run_at: null, every_hours: null, on_record: task ? "Task" : "Page", on_action: "updated" };
       const narrow = task?.project_id ? { kind: "task_project", project_id: task.project_id } : page?.parent_id ? { kind: "note_folder", page_id: page.parent_id } : null;
-      add();
-      keepClean(() => {
+      if (!add(`automate:${props.automate}`)) keepClean(() => {
         setName((task ? task.title : noteTitle(page!)).slice(0, 80));
         setDraft(draftOf({ starts: [start], conditions: narrow ? { clock: [], match: "all", items: [narrow] } : null }));
       });
@@ -525,8 +592,7 @@ export function Workflows(props: {
       every_hours: s.kind === "interval" ? s.every_hours ?? 24 : null, on_record: s.kind === "change" ? s.on_record ?? null : null, on_action: s.kind === "change" ? s.on_action ?? null : null
     };
     untrack(() => {
-      add();
-      batch(() => {
+      if (!add(`draft:${props.draft}`)) batch(() => {
         setName(text.slice(0, 80));
         setInstructions(text);
         setDraft(draftOf({ starts: [start], conditions: null }));
@@ -534,11 +600,28 @@ export function Workflows(props: {
     });
   });
   async function edit(w: Workflow) {
-    batch(() => { setOpen(null); setRuns([]); setAdding(false); setCopied(null); setTools(null); setEditing(w); fill(w); });
+    batch(() => { setOpen(null); setRuns([]); setAdding(false); setCopied(null); setTools(null); setEditing(w); fill(w); restore(); });
     readKeys();
     focusTitle();
     if (!w.proposed_by) await showRuns(w.id);
   }
+  // The form the member left with edits opens again, unless the address
+  // names what to open.
+  let reopened = false;
+  createEffect(() => {
+    if (reopened || !loaded()) return;
+    reopened = true;
+    if (props.focus || props.automate || props.draft) return;
+    untrack(() => {
+      for (const id of kept.records()) {
+        const w = byId(id);
+        if (w) return void edit(w);
+        if (id.startsWith(NEW)) { add(id.slice(NEW.length)); return focusTitle(); }
+        // Deleted since.
+        kept.set(id, null);
+      }
+    });
+  });
   const toggled = (set: ReadonlySet<string>, value: string, on: boolean) => new Set([...set].filter((x) => x !== value).concat(on ? [value] : []));
 
   // `step`: the tool to run and its arguments, or null to follow the instructions.
@@ -1011,6 +1094,7 @@ export function Workflows(props: {
           <Show when={toReview(w())}>{(n) => (
             <Button variant="link" class="workflows-review" aria-label={`${waitingText(n())}, ${w().name}`} onClick={() => review(w())}>{waitingText(n())}</Button>
           )}</Show>
+          <Show when={editing()?.id === id ? unsaved() : kept.get(id)}><span class="hint workflows-attention">{UNSAVED}</span></Show>
           <Show when={attention(w())}>{(text) => <span class="hint workflows-attention">{text()}</span>}</Show>
           <Show when={w().week && lowKept(w().week!) && (w().level === "ask" || w().level === "auto")}>
             <span class="hint workflows-attention">{w().week!.kept}% kept <Button variant="link" onClick={() => void changeLevel(w(), "suggest")}>Lower to Suggest</Button></span>
@@ -1305,12 +1389,13 @@ export function Workflows(props: {
               Saving removes the server's copy of the key, because {more().length ? "this workflow would have more than one step" : fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!noKey() && grants() && offered().length ? " Renew to keep it." : ""}
             </div>
           </Show>
-          <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={() => leave(reset)} />}>
+          <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} unsaved={unsaved()} onCancel={() => leave(reset)} />}>
             <Show when={!turnsOn()}><div class="hint">Paused while Use AI is off.</div></Show>
             <div class="form-actions">
               <Button size="sm" type="submit">{turnsOn() ? "Save and turn on" : "Save"}</Button>
               <Button size="sm" variant="outline" type="button" onClick={() => leave(reset)}>Cancel</Button>
               <Button size="sm" variant="danger-quiet" type="button" onClick={() => remove(editing()!)}>Discard</Button>
+              <UnsavedStatus unsaved={unsaved()} />
             </div>
           </Show>
         </form>

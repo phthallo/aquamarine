@@ -54,11 +54,17 @@ export function Field(props: { label: string; children: JSX.Element }) {
   return <label class="field"><span class="label">{props.label}</span>{props.children}</label>;
 }
 
-export function FormActions(props: { submit: string; onCancel: () => void }) {
+// Beside a form's buttons and under its row in a list. The status stays in the
+// page while empty, or a screen reader would not say it when it fills.
+export const UNSAVED = "Unsaved edits";
+export const UnsavedStatus = (props: { unsaved: boolean }) => <span class="hint" role="status">{props.unsaved ? UNSAVED : ""}</span>;
+
+export function FormActions(props: { submit: string; unsaved?: boolean | undefined; onCancel: () => void }) {
   return (
     <div class="form-actions">
       <Button size="sm" type="submit">{props.submit}</Button>
       <Button size="sm" variant="outline" type="button" onClick={() => props.onCancel()}>Cancel</Button>
+      <Show when={props.unsaved !== undefined}><UnsavedStatus unsaved={!!props.unsaved} /></Show>
     </div>
   );
 }

@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeAll, onTestFinished, vi } from "vitest";
+import { render } from "solid-js/web";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { Shell } from "../src/screens/shell";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/today", "screens/workflows_screen"));
+
+const start = { kind: "schedule", days: "daily", run_at: "07:00", every_hours: null, on_record: null, on_action: null };
+const workflow = (over: Record<string, unknown> = {}) => ({
+  id: "w1", name: "Water plants", level: "ask", enabled: true, agent_id: null, instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
+  failures: 0, last_run: null, next_run_at: null, starts: [start], conditions: null, ...over
+});
+const week = { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 };
+const agent = { id: "g1", user_id: "g1", name: "Scout", model: null, instructions: "Find flights", yours: true, memory_page_id: null, runs_on: ["server"], workflows: [], week };
+const tool = { name: "tasks_create", description: "Add a task", server_id: null, input_schema: { type: "object", properties: { title: { type: "string" }, notes: { type: "string" } }, required: ["title"] } };
+
+async function shell(options: Record<string, unknown>) {
+  const server = fakeServer({ ai: {}, workflowTools: [tool], ...options });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  location.hash = "#/today";
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Shell store={store} />, root);
+  onTestFinished(() => { dispose(); root.remove(); store.stop(); });
+  const pane = () => root.querySelector<HTMLElement>(".workflows-tab:not([hidden]) .workflow-pane");
+  const go = async (route: string) => {
+    location.hash = `#/${route}`;
+    const shown = route.split("?")[0] === "workflows" ? ".workflows-tab tbody tr" : ".today-timeline";
+    await vi.waitFor(() => expect(root.querySelector(shown)).not.toBeNull(), 3000);
+  };
+  const button = (el: ParentNode, text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+  const openRow = async (name: string) => {
+    button(root.querySelector(".workflows-tab:not([hidden])")!, name).click();
+    await vi.waitFor(() => expect(pane()?.querySelector("form")).toBeTruthy());
+  };
+  const type = (el: HTMLInputElement | HTMLTextAreaElement, text: string) => {
+    el.value = text;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  // Away to Today and back, where the screen is drawn anew.
+  const leaveAndReturn = async (route: string) => {
+    await go("today");
+    expect(root.querySelector(".workflow-pane")).toBeNull();
+    await go(route);
+  };
+  return { server, store, root, pane, go, button, openRow, type, leaveAndReturn };
+}
+
+describe("edits in a form whose screen the member left", () => {
+  it("come back with the workflow: its time and its tool's arguments, over what changed elsewhere since", async () => {
+    const { server, pane, go, button, openRow, type, leaveAndReturn } = await shell({ workflows: [workflow({ instructions: null, tool: "tasks_create", tool_arguments: { title: "Water" } })] });
+    await go("workflows");
+    await openRow("Water plants");
+    const name = () => pane()!.querySelector<HTMLInputElement>("#workflow-name")!;
+    const time = () => pane()!.querySelector<HTMLInputElement>("input[type=time]")!;
+    const titled = (value: string) => [...pane()!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].find((i) => i.value === value);
+    await vi.waitFor(() => expect(titled("Water")).toBeDefined());
+    type(titled("Water")!, "Water the ferns");
+    type(time(), "09:30");
+    server.state.workflows[0].name = "Water everything";
+
+    await leaveAndReturn("workflows");
+    await vi.waitFor(() => expect(pane() && titled("Water the ferns")).toBeTruthy());
+    expect([name().value, time().value]).toEqual(["Water everything", "09:30"]);
+    const says = () => [pane()?.querySelector(".form-actions [role=status]"), pane()?.parentElement?.querySelector(".workflows-list .workflows-attention")].map((el) => el?.textContent);
+    expect(says()).toEqual(["Unsaved edits", "Unsaved edits"]);
+
+    // They still count as edits, and Discard drops them for good.
+    button(pane()!, "Cancel").click();
+    await vi.waitFor(() => expect(document.querySelector("[role=alertdialog], [role=dialog]")?.textContent).toContain("Discard changes?"));
+    button(document.querySelector("[role=alertdialog], [role=dialog]")!, "Discard").click();
+    await vi.waitFor(() => expect(pane()).toBeNull());
+    await leaveAndReturn("workflows");
+    await openRow("Water everything");
+    expect(time().value).toBe("07:00");
+  });
+
+  it("come back in a new workflow, once", async () => {
+    const { server, root, pane, go, type, leaveAndReturn } = await shell({ workflows: [workflow()] });
+    await go("workflows");
+    root.querySelector<HTMLButtonElement>(".workflows-new")!.click();
+    await vi.waitFor(() => expect(pane()).not.toBeNull());
+    type(pane()!.querySelector<HTMLInputElement>("#workflow-name")!, "Weekly shop");
+    type(pane()!.querySelector<HTMLTextAreaElement>("textarea")!, "List what we need");
+
+    await leaveAndReturn("workflows");
+    await vi.waitFor(() => expect(pane()?.querySelector<HTMLInputElement>("#workflow-name")?.value).toBe("Weekly shop"));
+    expect(pane()!.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("List what we need");
+    pane()!.querySelector("form")!.requestSubmit();
+    await vi.waitFor(() => expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Water plants", "Weekly shop"]));
+    await vi.waitFor(() => expect(pane()).toBeNull());
+
+    await leaveAndReturn("workflows");
+    expect(pane()).toBeNull();
+  });
+
+  it("come back with the agent, and are gone after a sign-out", async () => {
+    const { store, root, pane, go, button, openRow, type, leaveAndReturn } = await shell({ agents: [agent], workflows: [workflow()] });
+    await go("workflows?tab=agents");
+    await openRow("Scout");
+    const instructions = () => pane()?.querySelector<HTMLTextAreaElement>("textarea")?.value;
+    type(pane()!.querySelector("textarea")!, "Find trains");
+
+    // The sidebar's address names no tab.
+    await leaveAndReturn("workflows");
+    await vi.waitFor(() => expect(instructions()).toBe("Find trains"));
+    expect(pane()!.querySelector(".form-actions [role=status]")?.textContent).toBe("Unsaved edits");
+    expect(root.querySelector(".workflows-tab:not([hidden]) .workflows-attention")?.textContent).toBe("Unsaved edits");
+
+    // The tab whose form was edited last opens.
+    button(root.querySelector(".workflows-tabs")!, "Workflows").click();
+    await openRow("Water plants");
+    type(pane()!.querySelector<HTMLInputElement>("#workflow-name")!, "Water ferns");
+    await leaveAndReturn("workflows");
+    await vi.waitFor(() => expect(pane()?.querySelector<HTMLInputElement>("#workflow-name")?.value).toBe("Water ferns"));
+
+    await go("today");
+    store.dispatchEvent(new CustomEvent("copy-forgotten", { detail: null }));
+    await go("workflows?tab=agents");
+    expect(pane()).toBeNull();
+    await openRow("Scout");
+    expect(instructions()).toBe("Find flights");
+  });
+});

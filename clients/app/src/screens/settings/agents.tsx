@@ -1,5 +1,6 @@
-import { createResource, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
+import type { KeptEdits } from "../../kept_edits";
 import type { Agent, AiProvider, Members } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt, errorText, holdDelete } from "../../notify";
@@ -10,15 +11,23 @@ const INSTRUCTIONS_LIMIT = 4000;
 
 // An agent's name, model and instructions. `agent` null makes a new one.
 // The form is filled once, so the caller keys it by the agent. `unsaved` gets
-// the check for edits that a close would lose.
-export function AgentForm(props: { store: Store; agent: Agent | null; providers: Pick<AiProvider, "id" | "name">[]; unsaved?: (check: () => boolean) => void; onSaved: (list: Members) => void; onCancel: () => void }) {
-  const [name, setName] = createSignal(props.agent?.name ?? "");
-  const [provider, setProvider] = createSignal(props.agent?.provider_id ?? "");
-  const [instructions, setInstructions] = createSignal(props.agent?.instructions ?? "");
+// the check for edits that a close would lose. With `kept`, edits outlast the
+// screen, under the agent's id or "new"; the caller drops them when it closes the form.
+export type AgentEdits = Record<"from" | "now", { name: string; provider: string; instructions: string }>;
+export function AgentForm(props: { store: Store; agent: Agent | null; providers: Pick<AiProvider, "id" | "name">[]; unsaved?: (check: () => boolean) => void; kept?: KeptEdits<AgentEdits>; onSaved: (list: Members) => void; onCancel: () => void }) {
+  const record = props.agent?.user_id ?? "new";
+  const from = { name: props.agent?.name ?? "", provider: props.agent?.provider_id ?? "", instructions: props.agent?.instructions ?? "" };
+  const back = props.kept?.get(record);
+  // Only what the member changed goes back over an agent that changed since.
+  const first = (field: keyof typeof from) => (back && back.from[field] !== back.now[field] ? back.now[field] : from[field]);
+  const [name, setName] = createSignal(first("name"));
+  const [provider, setProvider] = createSignal(first("provider"));
+  const [instructions, setInstructions] = createSignal(first("instructions"));
   const [problem, setProblem] = createSignal<string | null>(null);
-  const state = () => JSON.stringify([name(), provider(), instructions()]);
-  const filled = untrack(state);
-  props.unsaved?.(() => state() !== filled);
+  const now = () => ({ name: name(), provider: provider(), instructions: instructions() });
+  const unsaved = () => JSON.stringify(now()) !== JSON.stringify(from);
+  props.unsaved?.(unsaved);
+  createEffect(() => props.kept?.set(record, unsaved() ? { from, now: now() } : null));
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -48,7 +57,7 @@ export function AgentForm(props: { store: Store; agent: Agent | null; providers:
         </Field>
       </div>
       <Show when={problem()}><p class="form-error" role="alert">{problem()}</p></Show>
-      <FormActions submit={props.agent ? "Save" : "Add agent"} onCancel={props.onCancel} />
+      <FormActions submit={props.agent ? "Save" : "Add agent"} unsaved={props.kept && unsaved()} onCancel={props.onCancel} />
     </form>
   );
 }
