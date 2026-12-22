@@ -31,7 +31,7 @@ export interface Bulk {
 const BATCH = 100;
 
 // Tools that change a note's body, which a sync does not bring.
-const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_upsert", "notes_replace_section"]);
+const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_upsert", "notes_replace_section", "notes_add_results"]);
 
 // How long a waiting change the server refused is left before it is tried again.
 const PARKED_RETRY_MS = 5 * 60 * 1000;

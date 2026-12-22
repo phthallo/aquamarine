@@ -197,7 +197,9 @@ async function permit(kind, step, site, { label, total, details }) {
   const verdict = decide(kind, record.permissions, remembered[site]);
   if (verdict === "run") return;
   if (verdict !== "ask") throw failure(verdict);
-  const { allowed } = await approval(kind, step, { site, label, total, details, title: `${QUESTIONS[kind]} ${site}?` });
+  // The app asks in the same words (askText in clients/app/src/browser_task.ts).
+  const title = kind === "commit" && label ? `Press “${AquamarineLogins.scrub(label)}” on ${site}?` : `${QUESTIONS[kind]} ${site}?`;
+  const { allowed } = await approval(kind, step, { site, label, total, details, title });
   if (!allowed) throw failure("refused");
 }
 
@@ -409,7 +411,8 @@ async function control(step, action, args, extra = {}) {
   // Filling in a form is allowed once for that form, until the page is left.
   const form = `${action === "click" ? "" : found.kind}:${found.group}`;
   if (action === "click" || found.kind === "look" || !tab.approved.has(form)) {
-    const details = [ found.kind === "pay"
+    // The title of a commit names its button already.
+    const details = found.kind === "commit" && found.label ? [] : [ found.kind === "pay"
       ? facts([ "Seller", tab.site ], [ "Total", found.total ])
       : facts([ action === "click" ? "Button" : found.label || "Field", action === "click" ? found.label || "No name" : extra.text ?? extra.option ]) ];
     await permit(found.kind, step, tab.site, { label: found.label, total: found.total, details });

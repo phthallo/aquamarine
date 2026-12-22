@@ -743,6 +743,10 @@ export class Api {
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.
   cancelAiRun(id: string) { return this.post<AiRun>(`/ai/runs/${id}/cancel`); }
+  // A task in the member's own browser: its run, which chooses the sites and
+  // then waits for the member to open its tab.
+  startBrowserTask(attrs: { prompt: string; sites?: string[]; canvas_id?: string }) { return this.post<AiRun>("/browser/tasks", attrs); }
+  pauseBrowserTask(id: string) { return this.post<AiRun>(`/browser/tasks/${id}/pause`); }
   // Clears a finished run's plain reply once its answer is kept sealed.
   forgetAiReply(id: string) { return this.post<null>(`/ai/runs/${id}/forget_reply`); }
   // A watch for the same url answers the one already there.

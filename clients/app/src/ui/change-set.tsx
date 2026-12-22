@@ -56,11 +56,15 @@ export type ChangeSetProps = {
   // row of their own after them, Dismiss without "all", and `trailing` at
   // the row's end. "head" (the default): label and buttons in one line.
   layout?: "head" | "foot"
+  // With "foot": the buttons go above the rows, for rows that can be long.
+  buttonsFirst?: boolean
   // "quiet": neutral ticks, ink on the strong line, for a page where the
   // buttons must outrank them.
   ticks?: "accent" | "quiet"
   // Accepting is the filled button: the page's focal action.
   primary?: boolean
+  // The two buttons' own words, for a set of one change.
+  verbs?: { accept: string; dismiss: string } | undefined
   // False: no rows, as when the one change is the title itself.
   list?: boolean
   trailing?: JSX.Element
@@ -101,7 +105,8 @@ export function ChangeSet(props: ChangeSetProps) {
       />
     )
   }
-  const acceptLabel = () => (ticked().length !== proposed().length ? `Accept ${ticked().length}` : allVerb(proposed()))
+  const acceptLabel = () => props.verbs?.accept ?? (ticked().length !== proposed().length ? `Accept ${ticked().length}` : allVerb(proposed()))
+  const dismissLabel = () => props.verbs?.dismiss ?? (foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all")
   const buttons = () => (
     <>
       <Show when={!settled() && applied().length}>
@@ -115,7 +120,7 @@ export function ChangeSet(props: ChangeSetProps) {
       <Show when={!props.busy && proposed().length}>
         <span class="uc-decide">
           <Button variant={props.inDialog || props.primary ? "default" : "outline"} size="sm" class="accept" disabled={!ticked().length} onClick={() => props.decide(ticked(), "apply")}>{acceptLabel()}</Button>
-          <Button variant="ghost" size="sm" onClick={() => props.decide(proposed(), "reject")}>{foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all"}</Button>
+          <Button variant="ghost" size="sm" onClick={() => props.decide(proposed(), "reject")}>{dismissLabel()}</Button>
         </span>
       </Show>
     </>
@@ -141,7 +146,7 @@ export function ChangeSet(props: ChangeSetProps) {
     const out: MenuEntry[] = []
     if (proposed().length) {
       if (ticked().length) out.push({ label: acceptLabel(), glyph: Check, run: () => props.decide(ticked(), "apply") })
-      out.push({ label: foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all", glyph: X, run: () => props.decide(proposed(), "reject") })
+      out.push({ label: dismissLabel(), glyph: X, run: () => props.decide(proposed(), "reject") })
     }
     if (undoable().length) out.push({ label: undoable().length > 1 ? "Undo all" : "Undo", glyph: Undo2, run: () => props.decide(undoable(), "undo") })
     return out
@@ -158,13 +163,14 @@ export function ChangeSet(props: ChangeSetProps) {
         {rows()}
       </>}>
         <p class="uc-label">{title()}</p>
-        <Show when={props.list !== false}>{rows()}</Show>
+        <Show when={props.list !== false && !props.buttonsFirst}>{rows()}</Show>
         <div class="uc-foot">
           {buttons()}
           {review()}
           <Show when={props.trailing}><span class="uc-trailing">{props.trailing}</span></Show>
         </div>
         {props.status}
+        <Show when={props.list !== false && props.buttonsFirst}>{rows()}</Show>
       </Show>
     </section>
   )

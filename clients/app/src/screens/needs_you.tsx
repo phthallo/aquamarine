@@ -20,7 +20,8 @@ import { summaryText, type BulkVerb } from "../ai_session";
 import { noteTitle } from "../format";
 import { askLater, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
-import { agentGroups, cappedWorkflows, changeLine, decides, dropPaused, dropRemoteQuestion, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTitle, setTrayAnswering, todayOf, type AgentGroup, type AgentRef, type PausedWorkflow } from "../needs";
+import { askText, resultCards, stateLine } from "../browser_task";
+import { agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dropPaused, dropRemoteQuestion, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTitle, setTrayAnswering, todayOf, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow } from "../needs";
 import { needsWords } from "../needs_words";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
@@ -69,7 +70,10 @@ const NeedsContext = createContext<Needs>();
 const useNeeds = () => useContext(NeedsContext)!;
 
 const ReplyCard = lazy(() => import("./reply_card"));
+const BrowserResults = lazy(() => import("./browser_task").then((m) => ({ default: m.Results })));
 const idOf = (g: AgentGroup) => g.agent?.id ?? "";
+// A browser task's results, which are added or discarded as under its answer.
+const isResults = (actions: AiAction[]) => actions.length === 1 && actions[0]!.tool === "notes_add_results";
 
 // A card's element and whether its accept is the filled one.
 function usePrimary() {
@@ -98,6 +102,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const statusOnly = createMemo(() => groups().filter((g) => g.agent && !decides(g) && !lined(g)));
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
+  const browsing = () => (store(), browserNeeds(props.store));
   const offers = () => host()?.trayRows(today()) ?? [];
   const people = () => host()?.peopleProposals(today()) ?? [];
   // Mounted from the first proposal on, so the Added line and its Undo
@@ -115,7 +120,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   };
   const watches = () => (store(), failingWatches(props.store));
   const status = () => statusOnly().length || watches().length;
-  const decisions = () => deciding().length || asked().length || remote().length || offers().length || proposing() || found().length || toFile().length || asks().length;
+  const decisions = () => deciding().length || asked().length || remote().length || browsing().length || offers().length || proposing() || found().length || toFile().length || asks().length;
 
   // The first agent or workflow with something to decide starts open,
   // unless this device folded it; a group stays as this device left it.
@@ -152,7 +157,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
       }
       return;
     }
-    const text = `Dismissed “${title}”`;
+    const text = `${isResults(actions) ? "Discarded" : "Dismissed"} “${title}”`;
     // The server can't put back what a dismiss strips: changes of runs
     // that read encrypted records (`read_updated_at` marks a device's) or
     // that write an encrypted note.
@@ -273,6 +278,9 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
                 props.store.ai.track(run);
                 return true;
               }} />
+          )}</For>
+          <For each={browsing().map((b) => b.id)}>{(id) => (
+            <Show when={browsing().find((b) => b.id === id)}>{(item) => <BrowserAsk store={props.store} nav={props.nav} item={item()} />}</Show>
           )}</For>
           <For each={offers()}>{(offer) => (
             <Show when={!hidden(laterKey.offer(offer))} fallback={<DismissedLine line={lineOf(laterKey.offer(offer))} />}>
@@ -526,7 +534,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   };
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune";
+  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results";
   // An offer of Auto says why in its title.
   const whyLink = () => (
     <Show when={!first().booking && first().tool !== "workflows_set_level"}>
@@ -538,6 +546,10 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     <section class="needs-card needs-set" data-need tabindex="-1" ref={ref}>
       <Show when={!props.agent}><p class="needs-from">{from()}</p></Show>
       <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" primary={primary()} list={rows()} trailing={whyLink()}
+        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : undefined} buttonsFirst={isResults(props.actions)}
+        status={<Show when={why()}>
+          <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
+        </Show>}
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}
             <span class="needs-change-text">{props.actions.length > 1 ? changeLine(a) : null}
@@ -545,12 +557,10 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
               <Show when={a.tool === "workflows_tune"}>
                 <InstructionsDiff before={String(a.arguments.before ?? "")} after={String(a.arguments.instructions ?? "")} />
               </Show>
+              <Show when={a.tool === "notes_add_results"}><Suspense><BrowserResults cards={resultCards(a)} /></Suspense></Show>
             </span>
           </li>
         )} />
-      <Show when={why()}>
-        <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
-      </Show>
       <Show when={review()}>{(line) => (
         <p class="needs-review">
           {line()}{" "}
@@ -655,6 +665,23 @@ function Asked(props: { title: string; from: string; options: string[]; answer: 
           <Button variant={i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
         )}</For>
         <Show when={props.open}><Button variant="ghost" size="sm" data-key="e" onClick={() => props.open?.()}>Reply</Button></Show>
+      </div>
+    </section>
+  );
+}
+
+// A browser task that waits. It is answered in the browser's own Task tab,
+// so the card only opens the task.
+function BrowserAsk(props: { store: Store; nav: Nav; item: BrowserNeed }) {
+  const [ref, primary] = usePrimary();
+  const title = () => props.item.browser.title || "Browser task";
+  return (
+    <section class="needs-card" data-need tabindex="-1" ref={ref}>
+      <p class="needs-from">{title()}</p>
+      <For each={props.item.browser.waiting}>{(ask) => <p class="needs-question" data-untrusted="true">{askText(ask)}</p>}</For>
+      <p class="needs-why">{stateLine(props.item.browser)}</p>
+      <div class="needs-actions">
+        <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={() => void attempt(async () => { void (await import("./browser_task")).showBrowserTask(props.store, props.nav, props.item.id, title()); })}>Open task</Button>
       </div>
     </section>
   );

@@ -1080,6 +1080,38 @@ export interface AiRun {
   // Only in the answer to starting a run with a local model: this device
   // calls the model and drives the run.
   device_loop?: DeviceLoopOffer;
+  // Only on the run of a task in the member's own browser.
+  browser?: BrowserTask;
+}
+
+// How far a browser task is (routes/ai/browser/progress.rs). `ready`: its
+// sites are chosen and it waits for the member to open its tab.
+export interface BrowserTask {
+  state: "planning" | "ready" | "running" | "paused" | "ended";
+  title: string;
+  sites: BrowserSite[];
+  steps: number;
+  step_limit: number;
+  // What the browser's tab asks the member. `label` and `total` can come
+  // from the site, so they show as plain text only.
+  waiting: { kind: string; site: string | null; label: string | null; total: string | null }[];
+  paused_by: string | null;
+  // The page on the server that opens the tab, or opens it again, until the
+  // task ends. It opens nothing while `planning`.
+  start_path?: string | null;
+  // False also for an open tab where the member has yet to allow the sites.
+  connected: boolean;
+  ended_reason?: "finished" | "stopped" | "step_limit" | "time_limit" | "paused_too_long" | "failed" | null;
+}
+
+export interface BrowserSite {
+  url: string;
+  site: string;
+  note?: string | null;
+  // The member may untick a site before the start.
+  ticked: boolean;
+  state: "next" | "now" | "waiting" | "done" | null;
+  step: string | null;
 }
 
 export interface AiRecordItem {
@@ -1107,6 +1139,9 @@ export type AiBlock =
   // Where a search-first answer came from: the notes it showed, and the
   // web. None of either: not from the notes.
   | { type: "sources"; notes: { id: string; title: string | null }[]; web: boolean; urls: string[] }
+  // A task the AI suggests for the member's own browser. Nothing runs until
+  // the member starts it. `sites`: addresses it named, which may be none.
+  | { type: "browser_task"; title: string; prompt: string; sites: string[] }
   // A capture run's guess at where an entry belongs besides the daily note,
   // which the app files itself. `anchor`: the entry's stamp. `destination_id`:
   // a folder or note for "note" (null for the top level), a note for

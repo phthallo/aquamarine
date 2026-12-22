@@ -1,0 +1,55 @@
+/* A task in the member's own browser (screens/browser_task.tsx): in an
+   answer, and in a sheet. */
+.browser-task { margin: 6px 0; padding: 12px 14px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); min-width: 0; }
+.browser-task, .browser-task-view { display: flex; flex-direction: column; gap: 10px; }
+.browser-task p { margin: 0; }
+.browser-task-view p { margin: 0; }
+.browser-task-title { font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
+.browser-task-prompt { color: var(--ink-2); font-size: var(--text-base); overflow-wrap: anywhere; }
+.browser-task-facts { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: var(--text-sm); }
+.browser-task-facts dt { color: var(--ink-2); }
+.browser-task-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.browser-task-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.browser-task-cancelled { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; overflow-wrap: anywhere; }
+.browser-task-status { display: flow-root; }
+.browser-task-count { float: right; margin-left: 12px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.browser-task-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: var(--text-sm); color: var(--ink-2); }
+.browser-task-line[data-waiting] { color: var(--ink); }
+.browser-task-reply { color: var(--ink); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.browser-task-view .ai-error { color: var(--danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+/* What the browser's tab asks, before the sites. */
+.browser-task-asks { clear: right; list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; color: var(--ink); font-weight: 600; }
+.browser-task-asks > li { overflow-wrap: anywhere; }
+
+.browser-sites, .browser-results { list-style: none; margin: 0; padding: 0; }
+.browser-site { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 0; }
+.browser-site + .browser-site, .browser-result + .browser-result { border-top: 1px solid var(--line); }
+.browser-site-text, .browser-result-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.browser-site-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-site-step { font-size: var(--text-xs); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-site-state { flex: none; display: inline-flex; font-size: var(--text-xs); color: var(--ink-2); }
+.browser-site-state > svg { color: var(--ok); }
+.browser-site:is([data-state="now"], [data-state="waiting"]) :is(.browser-site-name, .browser-site-state) { color: var(--ink); font-weight: 600; }
+
+.browser-result { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
+.browser-result-text { align-items: flex-start; }
+.browser-result-name { font-weight: 600; overflow-wrap: anywhere; }
+.browser-result-parts { font-size: var(--text-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.browser-result-link { max-width: 100%; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-result-total { flex: none; max-width: 45%; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+
+/* The answer's panel is --surface too, and in the dark casts no shadow. */
+[data-theme="dark"] .browser-task { background: var(--surface-2); }
+@media (prefers-color-scheme: dark) { [data-theme="system"] .browser-task { background: var(--surface-2); } }
+
+@media (pointer: coarse) {
+  .browser-site { min-height: 56px; }
+  .browser-task-actions[data-even] > button { flex: 1 1 0; }
+  .browser-result-link { line-height: 44px; }
+  .browser-task-line [data-variant="link"] { min-width: 44px; min-height: 44px; }
+}
+
+:root[data-eink="on"] .browser-task { border-color: var(--ink); background: var(--bg); }
+:root[data-eink="on"] .browser-task-actions > button { min-height: 48px; }
+:root[data-eink="on"] .browser-result-link { line-height: 48px; }
+:root[data-eink="on"] .browser-task-line [data-variant="link"] { min-width: 48px; min-height: 48px; }
