@@ -512,8 +512,10 @@ export function Shell(props: { store: Store }) {
   const historyShown = () => eink() || !(narrow() && coarse());
   // Loading starts the numbering again, so after a sign-in Back stops there.
   let historyModule: Promise<typeof import("../ui/history-buttons")> | undefined;
+  let closed = false;
+  onCleanup(() => { closed = true; });
   const loadHistory = () => (historyModule ??= import("../ui/history-buttons").then((m) => {
-    pushRoute = m.startHistory(isMac(), desktopKeys(), s);
+    if (!closed) pushRoute = m.startHistory(isMac(), desktopKeys(), s);
     return m;
   }));
   void loadHistory();
