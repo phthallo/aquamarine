@@ -387,6 +387,26 @@ describe("projects widget", () => {
     expect(nav.openTab).toHaveBeenCalledWith("project/pr1");
     done();
   });
+
+  it("gives the room a small project does not need to one with more tasks", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: 300, height: 300 }) as DOMRect; queueMicrotask(this.cb); }
+      disconnect() {}
+    });
+    const task = (id: string, project_id: string) => ({ id, title: id, status: "planned", project_id, tags: [] });
+    const { container, done } = await mountWidget("projects", {
+      projects: [
+        { id: "pr1", name: "Garden", color: "green", keyword: null, archived_at: null, position: 1 },
+        { id: "pr2", name: "Shed", color: "blue", keyword: null, archived_at: null, position: 2 }
+      ],
+      tasks: [task("Paint", "pr2"), ...Array.from({ length: 8 }, (_, i) => task(`Bed ${i}`, "pr1"))]
+    }, {}, "compact");
+    const listed = () => [...container.querySelectorAll(".project-next")].map((l) => l.children.length);
+    await vi.waitFor(() => expect(listed()).toEqual([8, 1]));
+    done();
+    vi.unstubAllGlobals();
+  });
 });
 
 // Today's compact tile is CSS only (container queries); Lists also swaps
@@ -437,6 +457,28 @@ describe("task list widget", () => {
     const { head, done } = await mountWidget("tasks", { tasks: [] });
     expect(await openSettings(head)).toEqual(["Simple", ...screenViews, "Filters"]);
     done();
+  });
+
+  it.each([
+    ["short", { width: 700, height: 200 }, false],
+    ["narrow", { width: 450, height: 500 }, false],
+    ["roomy", { width: 700, height: 500 }, true]
+  ])("draws a month of cards only where it fits: %s", async (_, box, month) => {
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => box as DOMRect; queueMicrotask(this.cb); }
+      disconnect() {}
+    });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
+    const view = { id: "v1", name: "Month", source: { kind: "tasks" }, kind: "calendar", date: "due_on", created_at: "2026-11-01T00:00:00Z" };
+    for (const [kind, config] of [["tasks", { detailed: true, view: "calendar" }], ["saved-view", { view_id: "v1" }]] as const) {
+      const { container, done } = await mountWidget(kind, { tasks, preferences: { saved_views: { v1: view } } }, config);
+      await vi.waitFor(() => expect(container.textContent).toContain("Dig"));
+      expect(!!container.querySelector(".vcal"), kind).toBe(month);
+      done();
+    }
+    vi.unstubAllGlobals();
   });
 
   it("marks List in use in a tile too small for the board picked, names the board as needing more room, and keeps List when picked", async () => {

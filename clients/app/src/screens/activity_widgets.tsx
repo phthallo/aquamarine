@@ -50,13 +50,17 @@ export function NeedsWidget(props: WidgetProps) {
     ];
   };
   const n = () => (store(), needsCount(props.store));
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
+  // 46 px is the body's padding and the count above the lines.
+  const shown = () => rowsThatFit(box().height - 46, 36, 4);
   return (
-    <WidgetBody class="needs-widget">
+    <WidgetBody ref={setRoot} class="needs-widget">
       <OpenButton head={props.head} label="Open Needs you" onOpen={open} />
       <Show when={n()} fallback={<WidgetEmpty text="Nothing needs you" />}>
         <button type="button" class="needs-widget-count" onClick={open}>{countLabel(n())} need{n() === 1 ? "s" : ""} you</button>
         <ul class="needs-widget-list">
-          <For each={lines().slice(0, 4)}>{(line) => <li><button type="button" onClick={open}>{line}</button></li>}</For>
+          <For each={lines().slice(0, shown())}>{(line) => <li><button type="button" onClick={open}>{line}</button></li>}</For>
         </ul>
       </Show>
     </WidgetBody>

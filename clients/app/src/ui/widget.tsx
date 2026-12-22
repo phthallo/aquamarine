@@ -11,12 +11,12 @@ import { EmptyState } from "./empty-state";
 //   unless the body has WidgetHeading sections, where it stays under its heading.
 // - Only a list of rows scrolls. A board, a grid or a month fits its tile at
 //   every size: its rows and columns share the room (`minmax(0, 1fr)`), and a
-//   small tile shows less in each. Matrix and Kanban are fitted by `board` in
-//   application.css, the Calendar by screens/month_fit.ts.
+//   small tile shows less in each. The task boards are fitted by `board` in
+//   application.css, the months by screens/month_fit.ts.
 // - A list keeps its rows at the top. A fixed set of rows (days, counts)
 //   goes in a direct child with the `fill-rows` class and a
-//   `grid-auto-rows: minmax(min-content, <cap>)`, so the rows use a tall
-//   tile without drifting apart.
+//   `grid-auto-rows` of `minmax(min-content, 1fr)`, or a length in place of
+//   `1fr` to stop the rows growing past it in a tall tile.
 // - Columns are `minmax(0, 1fr)`, never `1fr`, so a narrow tile shrinks
 //   them instead of clipping the last one.
 // - Check it with script/widget-sweep.mjs at every size, in every theme.

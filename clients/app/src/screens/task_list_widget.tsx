@@ -13,16 +13,17 @@ import { isViewId, taskDay } from "../views/task_views";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { CheckButton } from "~/ui/check-button";
 import { isClosed } from "../task_status";
-import { atLeast, type TileSize } from "~/ui/responsive";
+import { atLeast, useBox, type TileSize } from "~/ui/responsive";
+import { fitsMonthOfCards } from "./month_fit";
 import { OpenButton, WidgetMenu, type WidgetProps } from "./widgets";
 
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
 const TaskViewsMenuItems = lazy(() => import("./views").then((m) => ({ default: m.TaskViewsMenuItems })));
 
-// The least tile a Lists view fits: the boards with more than four columns
-// need a full one, the month a medium one. Kanban and Matrix fit any tile
-// (styles/application.css, `board`).
-const LEAST_TILE: Record<string, TileSize> = { planner: "full", grid: "full", skyline: "full", stream: "full", workload: "full", calendar: "medium" };
+// The least tile a Lists view fits: Planner's eight columns need a full one,
+// the other boards with more than four and the month a medium one. The rest
+// fit any tile (styles/application.css, `board`).
+const LEAST_TILE: Record<string, TileSize> = { planner: "full", grid: "medium", skyline: "medium", workload: "medium", calendar: "medium" };
 
 // The widget's settings: the format, its filter and, in a shared workspace,
 // whose tasks. Kept in the widget's config, so each Task list keeps its own
@@ -38,7 +39,13 @@ export function TasksWidget(props: WidgetProps) {
   const [filterOpen, setFilterOpen] = createSignal(false);
   // A tile too small for the format picked shows the list; the format stays
   // saved for when the tile grows.
-  const shownFormat = () => { const least = LEAST_TILE[format()]; return least && !atLeast(props.size(), least) ? "list" : format(); };
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
+  const shownFormat = () => {
+    const least = LEAST_TILE[format()];
+    const fits = (!least || atLeast(props.size(), least)) && (format() !== "calendar" || fitsMonthOfCards(box()));
+    return fits ? format() : "list";
+  };
   const pickFormat = (next: string) => {
     setFormat(next);
     if (next === "simple") delete config.detailed;
@@ -48,7 +55,7 @@ export function TasksWidget(props: WidgetProps) {
   const changeFilter = (next: TaskFilter) => { setFilter(next); config.filter = next; props.tools.save(); };
   const pickOwner = (next: TaskOwner) => { setOwner(next); config.owner = next; props.tools.save(); };
   return (
-    <WidgetBody class="tasks">
+    <WidgetBody ref={setRoot} class="tasks">
       <WidgetMenu head={props.head}>
         <TaskViewsMenuItems view={format()} shown={shownFormat()} onView={pickFormat} extra={[["simple", "Simple"]]}
           filterOpen={filterOpen()} onFilterOpen={setFilterOpen} filterCount={filterCount(filter())}

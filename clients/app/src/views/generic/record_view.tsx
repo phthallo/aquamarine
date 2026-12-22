@@ -198,7 +198,7 @@ function Board(props: Drawn) {
                   onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) props.source.open(item); }}
                   {...(movable() ? { "data-lift": "", ...draggable(payloadOf(props, item), item.title) } : {})}>
                   <div class="vbody">
-                    <div class="vtitle">{item.title}</div>
+                    <div class="vtitle"><span class="vtext">{item.title}</span></div>
                     <Meta field={subtitle()} item={item} tagColors={props.tagColors} />
                   </div>
                 </div>
