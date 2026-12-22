@@ -18,15 +18,22 @@ const AquamarineApi = {
     await ext.storage.local.set(values.token ? { ...values, signedOut: false } : values);
   },
 
-  async request(method, path, body) {
+  async request(method, path, body, extra) {
+    const response = await this.fetch(method, path, { body, headers: extra });
+    if (response.status === 204) return null;
+    return response.json().catch(() => ({}));
+  },
+
+  // The answer itself, for one that is read as it arrives.
+  async fetch(method, path, { body, headers: extra, signal } = {}) {
     const { server, token, account, signedOut } = await this.settings();
     if (!server || !token) throw new Error(server && signedOut ? "unauthorized" : "not_connected");
-    const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
+    const headers = { Accept: "application/json", Authorization: `Bearer ${token}`, ...extra };
     if (account) headers["X-Aquamarine-Account"] = account;
     if (body) headers["Content-Type"] = "application/json";
     let response;
     try {
-      response = await fetch(`${server}/api/v1${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+      response = await fetch(`${server}/api/v1${path}`, { method, headers, signal, body: body ? JSON.stringify(body) : undefined });
     } catch {
       throw new Error("unreachable");
     }
@@ -35,10 +42,11 @@ const AquamarineApi = {
       if ((await this.settings()).token === token) await ext.storage.local.set({ token: "", signedOut: true });
       throw new Error("unauthorized");
     }
-    if (response.status === 204) return null;
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(data.error || `http_${response.status}`), { status: response.status });
-    return data;
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw Object.assign(new Error(data.error || `http_${response.status}`), { status: response.status });
+    }
+    return response;
   },
 
   // Before sign-in: which methods the server offers, and GitHub's device flow.
