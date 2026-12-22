@@ -48,20 +48,39 @@
 .gview-picture { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); background: var(--surface); }
 
 /* Timeline */
-.gview-lanes { display: flex; flex-direction: column; gap: 4px; min-width: calc(var(--days) * 36px); }
+.gview-lanes { display: flex; flex-direction: column; gap: 4px; min-width: calc(var(--days) * 36px); font-size: var(--text-sm); }
 /* In a tile the days share the width and the tile scrolls the rows, so the
    dates stay at its top. */
 .saved-view-widget .gview-lanes { min-width: 0; }
 .saved-view-widget .gview[data-kind="timeline"] .gview-scroll { overflow: visible; }
+.saved-view-widget .vnav > .range { margin: 0 auto 0 0; }
 .gview-lane-head, .gview-lane { display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); }
 .gview-lane-head { position: sticky; top: 0; background: var(--bg); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 .gview-lane-head span { display: flex; flex-direction: column; align-items: center; font-size: var(--text-xs); color: var(--ink-3); }
 .gview-lane-head span b { font-weight: 500; color: var(--ink-2); }
 .gview-lane-head span.today b { color: var(--accent-text); }
-.gview-bar { all: unset; box-sizing: border-box; min-width: 0; min-height: 32px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.gview-bar:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
-.gview-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.gview-bar.done { background: var(--surface); color: var(--ink-3); text-decoration: line-through; }
+:root[data-eink="on"] .gview-lane-head span.today b { padding: 0 4px; border-radius: var(--radius-sm); background: var(--ink); color: var(--bg); }
+/* One item: its bar, and its title in the free days beside a bar too short
+   for it. Those days hold more than the title, so only the bar and the title
+   take a press. */
+.gview-span { all: unset; display: grid; color: var(--ink); pointer-events: none; }
+.gview-bar, .gview-bar-title { display: flex; align-items: center; min-width: 0; }
+.gview-bar { box-sizing: border-box; min-height: 32px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-2); pointer-events: auto; cursor: pointer; }
+:root[data-eink="on"] .gview-bar { border-color: var(--ink); }
+/* An item that goes on past the days shown has an open end there. */
+.gview-bar.cut-start { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.gview-bar.cut-end { border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.gview-bar-title { padding: 4px 8px; overflow-wrap: anywhere; pointer-events: auto; cursor: pointer; }
+/* A title beside its bar can wrap. The bar keeps its height, level with the
+   first line. */
+.gview-bar.beside { align-self: start; height: 32px; }
+.gview-bar-title.beside { justify-self: start; padding-block: calc((var(--span-bar, 32px) - 1.5em) / 2); line-height: 1.5; }
+.gview-bar-title.beside:first-child { justify-self: end; }
+.gview-span:hover .gview-bar { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }
+.gview-span:focus-visible .gview-bar { outline: 2px solid var(--focus); outline-offset: 1px; }
+.gview-span.done { color: var(--ink-3); }
+.gview-span.done .gview-bar { background: none; }
+.gview-span.done .gview-bar-title { text-decoration: line-through; }
 
 /* Chart */
 .gview-chart { margin: 0; }
@@ -84,6 +103,7 @@
 
 @media (pointer: coarse) {
   :root :is(.gview-bar, .gview-setting select, .gview-columns label, .gview-table th button, .gview-open) { min-height: 44px; }
+  .gview-span { --span-bar: 44px; }
   :root .gview-open { display: inline-flex; align-items: center; }
   :root .gview-kinds button { min-height: 56px; }
 }

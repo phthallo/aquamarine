@@ -16,6 +16,7 @@
 .widget-body .tag-cloud { display: flex; flex-wrap: wrap; gap: 4px; }
 .widget-body.ext p { margin: 0 0 6px; color: var(--ink-2); }
 .widget-body.ext button { font: inherit; font-size: var(--text-xs); padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: none; color: var(--ink-2); cursor: pointer; }
+.widget-body.ext .ext-more-items > button { padding: 6px 8px; border: 0; border-radius: var(--radius-sm); font-size: var(--text-sm); }
 @media (hover: hover) and (pointer: fine) { .widget-body.ext button:hover { color: var(--ink); } }
 .ext-index { display: grid; gap: 8px; }
 .ext-entry { justify-content: space-between; }

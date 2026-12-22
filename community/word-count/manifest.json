@@ -1,9 +1,9 @@
 {
   "id": "word-count",
   "name": "Word count",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minAppVersion": "0.1.0",
-  "description": "A widget with the word, character and reading-time count of the open note, its progress to the note's word goal, and the words you wrote today against a daily goal.",
+  "description": "A widget with the word count and reading time of the open note, its progress to the note's word goal, and the words you wrote today against a daily goal.",
   "author": "Aquamarine",
   "scopes": ["read:notes"],
   "main": "main.js"

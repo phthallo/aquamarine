@@ -80,6 +80,17 @@ export function fmtShortRange(a: Date, b: Date, format = dateFormat) {
   return monthFirst ? `${day(a)}–${b.getDate()}` : `${a.getDate()}–${day(b)}`;
 }
 
+// "21 to 27 Dec" or "21 Dec to 3 Jan 2027", with the year when it isn't this
+// year's. The numeric formats write both dates in full.
+export function fmtSpan(a: Date, b: Date, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+  if (numeric(format) || a.getFullYear() !== b.getFullYear()) return `${fmtDayLabel(a, todayYmd, format)} to ${fmtDayLabel(b, todayYmd, format)}`;
+  const year = b.getFullYear() === Number(todayYmd.slice(0, 4)) ? "" : ` ${b.getFullYear()}`;
+  const sameMonth = a.getMonth() === b.getMonth();
+  const from = sameMonth && format !== "month_day" ? a.getDate() : fmtDayMonth(a, format);
+  const to = sameMonth && format === "month_day" ? b.getDate() : fmtDayMonth(b, format);
+  return `${from} to ${to}${year}`;
+}
+
 export function fmtMonth(d: Date) {
   return MONTHS[d.getMonth()];
 }

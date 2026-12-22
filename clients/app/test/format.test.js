@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { dayLabel, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, noteTitle, setDateFormat } from "../src/format";
+import { dayLabel, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, fmtSpan, noteTitle, setDateFormat } from "../src/format";
 
 describe("format", () => {
   // Today is Tue 3 Nov 2026 on the workspace's clock.
@@ -38,6 +38,17 @@ describe("format", () => {
     ["mdy", 29, 35, "Dec 29–Jan 4"]
   ])("shortens a range for a narrow calendar header in %s order: Dec %i to day %i", (format, from, to, shown) => {
     expect(fmtShortRange(new Date(2026, 11, from), new Date(2026, 11, to), format)).toBe(shown);
+  });
+
+  it.each([
+    ["day_month", "2026-12-21", "2026-12-27", "21 to 27 Dec"],
+    ["month_day", "2026-12-21", "2026-12-27", "Dec 21 to 27"],
+    ["day_month", "2026-11-30", "2026-12-06", "30 Nov to 6 Dec"],
+    ["day_month", "2026-12-21", "2027-01-03", "21 Dec to 3 Jan 2027"],
+    ["month_day", "2027-01-04", "2027-01-10", "Jan 4 to 10 2027"],
+    ["dmy", "2026-12-21", "2026-12-27", "21/12/2026 to 27/12/2026"]
+  ])("names the month of a span of days in %s: %s to %s", (format, from, to, shown) => {
+    expect(fmtSpan(new Date(`${from}T00:00`), new Date(`${to}T00:00`), "2026-12-22", format)).toBe(shown);
   });
 
   it("follows the workspace's date format", () => {

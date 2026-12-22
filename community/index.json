@@ -2,11 +2,11 @@
   {
     "id": "word-count",
     "name": "Word count",
-    "description": "A widget with the word, character and reading-time count of the open note, its progress to the note's word goal, and the words you wrote today against a daily goal.",
+    "description": "A widget with the word count and reading time of the open note, its progress to the note's word goal, and the words you wrote today against a daily goal.",
     "author": "Aquamarine",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "url": "word-count/",
-    "sha256": "e0a501ad0ddb817dbe813feaa9c6e2496606d594bef0b3f9c8aeff6d17bbcd07"
+    "sha256": "1799674e47c122093217233c76645dd667e9702db2304658a0fcbe2daacbd6aa"
   },
   {
     "id": "recipes",

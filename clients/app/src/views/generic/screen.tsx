@@ -141,7 +141,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
       <Show when={isTasks() && filterOpen()}>
         <FilterBar filter={filter()} projects={s().projectList} tags={tagNames([...s().tasks.values()])} onChange={(next) => editFilter({ ...next })} />
       </Show>
-      <RecordView view={view()} source={source()} size={size()} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
+      <RecordView view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
         tagColors={s().tagColors} onAnchor={setAnchor} onSort={sort} image={image} />
     </>
   );

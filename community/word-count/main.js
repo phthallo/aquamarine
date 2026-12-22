@@ -12,7 +12,7 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 function count(body) {
   const text = body.replace(FRONTMATTER, "");
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-  return { words, characters: text.length, minutes: Math.max(1, Math.round(words / WORDS_PER_MINUTE)) };
+  return { words, minutes: Math.max(1, Math.round(words / WORDS_PER_MINUTE)) };
 }
 
 function noteGoal(body) {
@@ -21,10 +21,11 @@ function noteGoal(body) {
   return m ? Number(m[1]) : 0;
 }
 
-function today() {
-  const d = new Date();
+function dayOf(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+
+const today = () => dayOf(new Date());
 
 // The day's words after counting `words` in note `id`, saving the note's
 // starting point and latest count when they change.
@@ -40,32 +41,56 @@ async function dayWords(settings, id, words) {
   return Object.keys(latest).reduce((sum, key) => sum + Math.max(0, latest[key] - (start[key] ?? latest[key])), 0);
 }
 
-const { escape } = aquamarine.ui;
+const { html } = aquamarine.ui;
 const n = (value) => value.toLocaleString();
+
+// A narrow tile leaves out the reading time. One that is short too shows
+// today's goal alone when both goals are set. The auto margins centre a
+// one-line title on the menu button, which stays at the top beside two lines.
+aquamarine.ui.style(`
+.word-count-head:is(header) { flex-wrap: nowrap; align-items: flex-start; gap: 8px; margin-bottom: 2px; }
+.word-count-head .word-count-title { flex: 1; min-width: 0; margin: auto 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--text-base); font-weight: 600; overflow-wrap: anywhere; }
+.word-count-head > p:first-child { flex: 1; min-width: 0; margin: auto 0; }
+.word-count-figures { margin-bottom: 8px; }
+@media (width < 300px) {
+  .word-count-minutes { display: none; }
+  .widget-body .word-count-goals .ext-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .word-count-goals .ext-progress > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .word-count-goals progress { grid-area: 2 / 1 / auto / -1; width: 100%; }
+}
+@media (width < 300px) and (height < 260px) {
+  .word-count-goals .ext-progress:not(:last-child) { display: none; }
+}
+@media (width >= 300px) {
+  .word-count-goals { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px 10px; margin-bottom: 8px; }
+  .word-count-goals .ext-progress { display: contents; }
+  .word-count-goals progress { width: 100%; }
+}
+`);
 
 aquamarine.widgets.register({
   kind: "count",
   name: "Word count",
   async render({ note }) {
     const settings = await aquamarine.settings.get();
-    const { lastTotal } = settings;
+    const { lastTotal, countedAt } = settings;
     const daily = DAILY_GOALS.includes(settings.dailyGoal) ? settings.dailyGoal : 0;
-    const total = typeof lastTotal === "number" ? `<p>Every note: <strong>${n(lastTotal)}</strong> words</p>` : "";
-    const button = aquamarine.ui.adaptiveButton({ label: "Count every note", icon: "file", command: "total", iconOnly: "never" });
-    if (!note) return `<p class="empty">Open a note to count it</p>${total}${button}`;
-    if (note.body == null) return '<p class="empty">Loading</p>';
+    const total = typeof lastTotal === "number" ? html`<p class="muted">Every note: <strong>${n(lastTotal)}</strong> words on ${aquamarine.ui.date(dayOf(new Date(countedAt)))}</p>` : "";
+    const menu = aquamarine.ui.overflowMenu([
+      { label: "Count every note", icon: "file", command: "total", collapse: "always" },
+      { label: `Daily goal: ${daily ? n(daily) : "off"}`, icon: "star", command: "goal", collapse: "always" }
+    ], { label: "Word count options" });
+    const head = (title) => html`<header class="word-count-head">${title}<div class="actions">${menu}</div></header>`;
+    if (!note) return html`${head(html`<p class="muted">Open a note to count it</p>`)}${total}`;
+    if (note.body == null) return head(html`<p class="muted">Loading</p>`);
     const c = count(note.body);
     const done = await dayWords(settings, note.id, c.words);
-    const stats = aquamarine.ui.stats([
-      { label: "Words", value: n(c.words) },
-      { label: "Characters", value: n(c.characters) },
-      { label: "Reading time", value: `${c.minutes} min` }
-    ]);
     const goal = noteGoal(note.body);
     const noteBar = goal ? aquamarine.ui.progress(c.words, goal, { label: "Note goal", text: `${n(c.words)} / ${n(goal)}` }) : "";
     const dayBar = daily ? aquamarine.ui.progress(done, daily, { label: "Today", text: `${n(done)} / ${n(daily)}` }) : "";
-    const goalButton = aquamarine.ui.adaptiveButton({ label: daily ? "Change daily goal" : "Set a daily goal", icon: "star", command: "goal", iconOnly: "never" });
-    return `<p>${escape(note.title)}</p>${stats}${noteBar}${dayBar}${total}${button}${goalButton}`;
+    return html`${head(html`<h2 class="word-count-title" title="${note.title}">${note.title}</h2>`)}
+      <p class="word-count-figures"><strong class="ext-figure">${n(c.words)}</strong> <span class="muted">words<span class="word-count-minutes">, ${c.minutes} min read</span></span></p>
+      <div class="word-count-goals">${noteBar}${dayBar}</div>${total}`;
   }
 });
 
