@@ -14,6 +14,8 @@ let status = 200;
 let popup = [];
 let clipStatus = 201;
 const clips = [];
+const moved = [];
+const POPUP = { id: "ext", url: "chrome-extension://ext/popup.html" };
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
@@ -30,8 +32,8 @@ beforeAll(async () => {
       setTitle: async ({ title }) => { badge.title = title; },
       setIcon: async ({ path }) => { badge.icon = path[16]; }
     },
-    runtime: { sendMessage: async () => ({ ok: true }), openOptionsPage: () => {}, onInstalled: on("installed"), onStartup: on("startup"), onMessage: on("message") },
-    tabs: { query: async () => [{ title: "An article", url: "https://example.com/a" }] },
+    runtime: { id: "ext", getURL: (path) => `chrome-extension://ext/${path}`, sendMessage: async () => ({ ok: true }), openOptionsPage: () => {}, onInstalled: on("installed"), onStartup: on("startup"), onMessage: on("message") },
+    tabs: { query: async () => [{ title: "An article", url: "https://example.com/a" }], update: async (id, { url }) => { moved.push([id, url]); }, onUpdated: on("tab") },
     contextMenus: { create: () => {}, onClicked: on("menu") },
     commands: { onCommand: on("command") },
     alarms: { onAlarm: on("alarm"), clear: async () => {}, create: () => {} }
@@ -46,6 +48,7 @@ beforeAll(async () => {
       if (clipStatus === 403) return Response.json({ error: "This token lacks write:notes" }, { status: 403 });
       return Response.json({ id: "p1", title: "An article", untrusted: true }, { status: clipStatus });
     }
+    if (path.startsWith("/api/v1/browser/tasks/t")) return Response.json({ kind: "browser_task", id: "t1", state: path.endsWith("t1") ? "ready" : "ended" });
     if (init?.method === "POST") {
       inbox += 1;
       return Response.json({ id: "t2", tasks: [{ id: "t2" }] }, { status: 201 });
@@ -56,6 +59,7 @@ beforeAll(async () => {
   document.body.innerHTML = html.slice(html.indexOf("<body>") + 6, html.indexOf("<script"));
   await import("../../extension/api.js");
   await import("../../extension/popup.js");
+  await import("../../extension/connection.js");
   await import("../../extension/background.js");
   await wait();
   popup = [...document.body.childNodes];
@@ -108,13 +112,24 @@ describe("browser extension badge", () => {
     status = 200;
     const before = inbox;
     await globalThis.AquamarineApi.save({ token: "tok2" });
-    await new Promise((done) => listeners.message({ type: "sync" }, {}, done));
+    await new Promise((done) => listeners.message({ type: "sync" }, POPUP, done));
     expect(inbox).toBe(before + 2);
     expect(stored.outbox).toHaveLength(0);
     expect(badge).toEqual({ text: "", title: `Aquamarine: ${inbox} waiting`, icon: "icons/icon-dot-16.png" });
 
     inbox = 0;
-    await new Promise((done) => listeners.message({ type: "sync" }, {}, done));
+    await new Promise((done) => listeners.message({ type: "sync" }, POPUP, done));
     expect(badge).toEqual({ text: "", title: "Aquamarine", icon: "icons/icon-16.png" });
+  });
+
+  it("opens the Task tab only for a running task on the member's own server", async () => {
+    for (const url of ["https://s/browser/start/none", "https://s/browser/start/t2", "https://s/browser/start/t1/x", "https://s.example.com/browser/start/t1", "https://example.com/?https://s/browser/start/t1"]) await listeners.tab(4, { url });
+    expect(moved).toEqual([]);
+    await listeners.tab(5, { url: "https://s/browser/start/t1" });
+    expect(moved).toEqual([[5, "chrome-extension://ext/task.html#t1"]]);
+  });
+
+  it("takes no message from a script in a web page's tab", () => {
+    expect(listeners.message({ type: "sync" }, { id: "ext", url: "https://example.com/" }, () => {})).toBe(false);
   });
 });

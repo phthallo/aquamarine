@@ -54,8 +54,19 @@
         </details>
       </div>
     </form>
+    <section id="sites-section" hidden>
+      <h2>Always allowed</h2>
+      <ul id="sites" class="tasks"></ul>
+    </section>
+    <section id="logins-section" hidden>
+      <h2>Saved logins</h2>
+      <ul id="logins" class="tasks"></ul>
+      <button type="button" id="remove-logins" class="btn">Remove all logins</button>
+    </section>
   </main>
   <script src="api.js"></script>
+  <script src="logins.js"></script>
+  <script src="connection.js"></script>
   <script type="module" src="options.js"></script>
 </body>
 </html>

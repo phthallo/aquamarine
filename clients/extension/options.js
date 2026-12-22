@@ -59,7 +59,9 @@ function cleanServer() {
 }
 
 async function allowServer(server) {
-  const granted = await ext.permissions.request({ origins: [ `${new URL(server).origin}/*` ] });
+  // Firefox never matches a pattern with a port in it.
+  const { protocol, hostname } = new URL(server);
+  const granted = await ext.permissions.request({ origins: [ `${protocol}//${hostname}/*` ] });
   if (!granted) setStatus("Allow access to the server to continue", "error");
   return granted;
 }
@@ -197,4 +199,37 @@ function setStatus(text, kind = "") {
   $("status").className = kind;
 }
 
+// What browser tasks keep: choices remembered for a site, and saved logins.
+const CHOICES = { send: "Send forms", commit: "Add to basket, accept terms", sign_in: "Sign in", delete: "Delete" };
+
+function rows(list, entries) {
+  $(list).replaceChildren(...entries.map(([ name, detail, remove ]) => {
+    const row = document.createElement("li");
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "btn", textContent: "Remove", ariaLabel: `Remove ${name}` });
+    button.addEventListener("click", async () => {
+      await remove();
+      await showBrowserTasks();
+    });
+    row.append(Object.assign(document.createElement("span"), { className: "title", textContent: name }), Object.assign(document.createElement("span"), { textContent: detail }), button);
+    return row;
+  }));
+  $(`${list}-section`).hidden = entries.length === 0;
+}
+
+async function showBrowserTasks() {
+  const { browserSites = {} } = await ext.storage.local.get([ "browserSites" ]);
+  rows("sites", Object.entries(browserSites).map(([ site, kinds ]) => [ site, Object.keys(kinds).map((kind) => CHOICES[kind]).join(", "), async () => {
+    const { browserSites: { [site]: _, ...rest } } = await ext.storage.local.get([ "browserSites" ]);
+    await ext.storage.local.set({ browserSites: rest });
+    const kept = AquamarineTasks.patterns((await AquamarineApi.settings()).server || "http://localhost");
+    await ext.permissions.remove({ origins: AquamarineTasks.patterns(`http://${site}`).filter((pattern) => !kept.includes(pattern)) }).catch(() => {});
+  } ]));
+  rows("logins", (await AquamarineLogins.list()).map(({ origin, username }) => [ new URL(origin).host, username, () => AquamarineLogins.remove(origin) ]));
+}
+$("remove-logins").addEventListener("click", async () => {
+  await AquamarineLogins.removeAll();
+  await showBrowserTasks();
+});
+
 init();
+showBrowserTasks();

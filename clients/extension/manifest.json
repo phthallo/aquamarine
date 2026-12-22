@@ -21,9 +21,10 @@
   "options_ui": { "page": "options.html", "open_in_tab": false },
   "background": {
     "service_worker": "background.js",
-    "scripts": [ "api.js", "background.js" ]
+    "scripts": [ "api.js", "connection.js", "background.js" ]
   },
   "permissions": [ "storage", "alarms", "contextMenus", "activeTab" ],
+  "optional_permissions": [ "scripting", "tabGroups" ],
   "optional_host_permissions": [ "http://*/*", "https://*/*" ],
   "commands": {
     "capture-page": {

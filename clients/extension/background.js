@@ -1,6 +1,6 @@
 // Chrome runs this as a service worker; Firefox loads api.js first from the
 // manifest's scripts list.
-if (typeof importScripts === "function") importScripts("api.js");
+if (typeof importScripts === "function") importScripts("api.js", "connection.js");
 
 const MENU_ID = "aquamarine-capture";
 
@@ -10,6 +10,7 @@ ext.runtime.onInstalled.addListener(async () => {
 });
 
 ext.runtime.onStartup?.addListener(scheduleSync);
+ext.runtime.onStartup?.addListener(() => AquamarineTasks.forgetOld());
 
 ext.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID) return;
@@ -26,7 +27,23 @@ ext.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === "sync") await sync();
 });
 
-ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+// Opens the Task tab in place of /browser/start/<id> on the member's server,
+// once that server says that the id is a task of theirs. The address is only
+// visible here through the permission for the server's own site.
+ext.tabs.onUpdated.addListener(async (tabId, change) => {
+  if (!change.url?.includes("/browser/start/")) return;
+  const { server } = await AquamarineApi.settings();
+  if (!server || !change.url.startsWith(`${server}/browser/start/`)) return;
+  const id = change.url.slice(`${server}/browser/start/`.length).split(/[?#]/)[0];
+  if (!AquamarineTasks.TASK_ID.test(id)) return;
+  const task = await AquamarineTasks.look(id).catch(() => null);
+  if (task?.kind !== "browser_task" || task.state === "ended") return;
+  await ext.tabs.update(tabId, { url: `${ext.runtime.getURL("task.html")}#${id}` });
+});
+
+ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // A script in a web page's tab has that page's address here.
+  if (sender.id !== ext.runtime.id || !sender.url?.startsWith(ext.runtime.getURL(""))) return false;
   if (message?.type === "sync") {
     sync().then(() => sendResponse({ ok: true })).catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;

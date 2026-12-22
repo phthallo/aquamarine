@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" data-theme="system" data-accent="orange">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Task</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="task.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1 id="title">Browser task</h1>
+        <p id="request"></p>
+      </div>
+      <div class="actions">
+        <span id="state" role="status"></span>
+        <button type="button" id="resume" class="btn btn-primary" hidden>Resume</button>
+        <button type="button" id="pause" class="btn" hidden>Pause</button>
+        <button type="button" id="stop" class="btn" hidden>Stop</button>
+      </div>
+    </header>
+
+    <section id="question" aria-labelledby="question-title" hidden>
+      <h2 id="question-title" tabindex="-1"></h2>
+      <div id="question-body"></div>
+    </section>
+
+    <section id="steps-section" hidden>
+      <h2>Steps</h2>
+      <ol id="steps" class="rows"></ol>
+    </section>
+
+    <form id="setup" hidden>
+      <section>
+        <h2>Sites</h2>
+        <ul id="sites" class="rows"></ul>
+      </section>
+      <section id="permissions">
+        <h2>Permissions</h2>
+      </section>
+      <div class="actions" id="setup-actions">
+        <button type="submit" id="allow" class="btn btn-primary">Allow</button>
+        <button type="button" id="any" class="btn">Any site this time</button>
+        <button type="button" id="cancel" class="btn">Cancel</button>
+      </div>
+    </form>
+  </main>
+  <p id="announce" class="sr-only" aria-live="polite"></p>
+  <script src="api.js"></script>
+  <script src="logins.js"></script>
+  <script src="connection.js"></script>
+  <script src="rules.js"></script>
+  <script src="task.js"></script>
+</body>
+</html>
