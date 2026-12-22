@@ -2221,10 +2221,10 @@ for the member, without the ones the app applies by itself (`auto_apply`).
 `waiting_for_device` counts those, across all its runs: deleting the
 workflow deletes them before a device saves them. A failed run adds 1 to
 `failures`, pauses the workflow at 3 (its `next_run_at` is then null) and saves a
-`workflow_failed` notification: "<name> failed" with the error as its body,
-or, for the failure that paused it, "<name> was paused after 3 failures" with
-the body "Resume it from its menu in Workflows. Last error:
-<error>". Both are for the owner only. Every notification the server makes is
+`workflow_failed` notification: "<name> failed" with the error as its body.
+The failure that paused it saves a `workflow_paused` notification instead:
+"<name> was paused after 3 failures" with the body "Resume it from its menu
+in Workflows. Last error: <error>". Both are for the owner only. Every notification the server makes is
 logged in `changes` as a created `Notification`, so a client that syncs shows
 it without reloading; another member's feed carries the row with a null
 `record`. No workflow watches notifications. Resuming a workflow sets

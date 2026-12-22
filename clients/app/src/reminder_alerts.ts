@@ -1,8 +1,8 @@
-// Shows a task or event reminder, a digest or a workflow run's changes to
-// review that the server sent as a system notification, once per device. They reach the device with the next sync,
-// so one shows up to a sync late; one older than FRESH_MS (the device was
-// off or offline) only stays in the notifications list. One held for quiet
-// hours is dated from its release.
+// Shows the notifications of the kinds below as system notifications, once
+// per device. They reach the device with the next sync, so one shows up to a
+// sync late; one older than FRESH_MS (the device was off or offline) only
+// stays in the notifications list. One held for quiet hours is dated from its
+// release.
 
 import type { Store } from "./store";
 import type { Notification } from "./types";
@@ -10,8 +10,11 @@ import { systemNotify } from "./platform";
 import { syncStaysQuiet } from "./push_state";
 
 export const TASK_REMINDER = "task_reminder";
+// The same list as `ALERTED` in the server's routes/notifications.rs.
 // `workflow_review`: a workflow run's changes wait in Needs you.
-const ALERTED = [TASK_REMINDER, "event_reminder", "digest", "workflow_review"];
+// `workflow_notice`: what a "Notify me" step says. `workflow_paused`: a
+// workflow was paused because its runs kept failing.
+const ALERTED = [TASK_REMINDER, "event_reminder", "digest", "workflow_review", "workflow_notice", "workflow_paused"];
 const FRESH_MS = 10 * 60 * 1000;
 const KEPT = 200;
 const shownKey = (account: string) => `reminders_shown:${account}`;

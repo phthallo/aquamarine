@@ -89,7 +89,7 @@ The server makes the record, and a device can show it as a system notification i
 | Installed web app | As in a browser. | As in a browser. | "On this device" in the installed app. On an iPhone or iPad, add the app to the Home Screen first. | As in a browser. |
 | Linux desktop app | From a sync. This includes when the window is closed, because closing it hides the app in the tray. | None after the app is quit. | Nothing. The app has no switch and does not prompt for leave. | The item, after the window is shown. A digest only shows the window. |
 | Windows and macOS | No desktop app is built for them. Use the browser rows. | As in a browser. | As in a browser. | As in a browser. |
-| Android app | By push, else from a sync. | By push only. None on a phone with no push service, or a server with no push key. | "On this device" in Settings. | The task, Today for an event, or the workflow under review, in its workspace. A digest opens the app. |
+| Android app | By push, else from a sync. | By push only. None on a phone with no push service, or a server with no push key. | "On this device" in Settings. | The task, Today for an event, the workflow under review or paused, or Activity for "Notify me", in its workspace. A digest opens the app. |
 
 Push needs `AQUAMARINE_VAPID_PRIVATE_KEY` (a key) and `AQUAMARINE_VAPID_SUBJECT` (a contact address) set on the server. From a sync, a notification shows only while it is unread and at most 10 minutes old, and once per device. A hidden browser tab asks the server every 30 seconds, less often when the browser slows its timers.
 
@@ -110,7 +110,7 @@ Picking a reminder asks for leave too, but does not turn a switch that is off ba
 
 ### Which events alert
 
-Four kinds show as system notifications. Every other kind is in the list only.
+Six kinds show as system notifications. Every other kind is in the list only.
 
 | Kind | Title and line under it | Opens |
 |---|---|---|
@@ -118,10 +118,12 @@ Four kinds show as system notifications. Every other kind is in the list only.
 | Event reminder (`event_reminder`) | The event's title. "Starts at HH:MM" in the workspace's time zone. | Today. |
 | Digest (`digest`) | "Digest · N notifications". Their titles, joined by " · ". | No link. |
 | Changes to review (`workflow_review`), when a workflow run ends with changes waiting in Needs you | "<workflow> has 2 changes to review", with up to three of the changes under it. | The workflow. |
+| Notify me (`workflow_notice`), when a workflow's "Notify me" step runs | The step's title, and its line when it has one. | Activity. |
+| Workflow paused (`workflow_paused`), when a third failure in a row pauses a workflow | "<workflow> was paused after 3 failures". How to resume it, then the last error. | The workflow's runs. |
 
 An end-to-end encrypted event's title is never on the server, so its reminder is titled "Event", with only the start time under it. An event with a blank title is titled "Event" too. Task titles are not sealed. A push is encrypted for the device, so the push service cannot read the title, the line or the link. The server cuts the title and the line to 200 characters each.
 
-**Changes to review** past the member's interruption budget for the day (3 unless changed, [workflows](../workflows.md#the-interruption-budget)) are listed but show no system notification.
+**The interruption budget.** The three workflow kinds share the member's interruptions for the day (3 unless changed, [workflows](../workflows.md#the-interruption-budget)), and each one shown takes one. Past the budget they are listed but show no system notification. A run that both notifies the member and leaves changes to review takes two.
 
 **Task reminders.** A task with a reminder ("Reminder" in the task editor's Add row: at the time, 5, 10, 15 or 30 minutes, 1 or 2 hours, or 1 or 2 days before) reminds its assignee. With no assignee it reminds the member who last set the reminder, or every member when an API client, the AI or an integration set it. A task assigned to an agent reminds nobody. The time is the task's scheduled time, or the workspace's "Work starts" time (09:00 unless changed) on its due date in the workspace's time zone. The editor's options name the moment each gives, such as "At 17:45 on Fri 18 Dec · 15 min before". A reminder is sent once per time the task is set to: moving the task, changing its due date or changing the reminder sends it again. A task that is done or marked "won't do" gets none, and one found more than 12 hours late (the server was down, or the time was already past when it was set) is skipped.
 
@@ -129,7 +131,7 @@ An end-to-end encrypted event's title is never on the server, so its reminder is
 
 The server checks for due reminders once a minute.
 
-**Kinds that are only listed** include a member joining, an extension update, a failed integration sync ("<provider> sync failed"), an agent's change on Auto, the weekly agent report, a workflow's "Notify me", and the other workflow notices ([workflows](../workflows.md)). The daily and weekly reports go by email ([week report](../today/week-report.md)).
+**Kinds that are only listed** include a member joining, an extension update, a failed integration sync ("<provider> sync failed"), an agent's change on Auto, the weekly agent report, one failed run of a workflow (`workflow_failed`), and the other workflow notices ([workflows](../workflows.md)). The daily and weekly reports go by email ([week report](../today/week-report.md)).
 
 ### Push
 
@@ -138,7 +140,7 @@ The server checks for due reminders once a minute.
 - *Time limit.* The push service keeps a push until 10 minutes after the notification became visible to the member. A device that is unreachable for longer gets no system notification, and the record stays in the list.
 - *Reading one* in the app, on any device, closes its system notification at the next sync here.
 - *Android push service.* Pushes come through the phone's UnifiedPush app when it has one, and otherwise through Google Play services. With several UnifiedPush apps, Android can ask which one to use when the switch is turned on or a reminder is first picked.
-- *Android channels.* Android's settings list two: "Reminders", for task and event reminders, and "Reviews and digests".
+- *Android channels.* Android's settings list two: "Reminders", for task and event reminders, and "Reviews and digests", for the digest and the three workflow kinds.
 
 ### Sign-out, workspace switch and a changed push address
 
@@ -216,7 +218,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **AI and MCP.** The "Not by you" section lists changes the AI, a workflow or an MCP client made, with Undo for those the member's own AI made ([activity](activity.md)).
 
-**Notifications and webhooks.** Reminders, digests and changes to review also show as system notifications ([system notifications](#system-notifications)). The server marks a notification of any kind read or unread.
+**Notifications and webhooks.** Reminders, digests and three kinds of workflow notification also show as system notifications ([which events alert](#which-events-alert)). The server marks a notification of any kind read or unread.
 
 *Quiet hours and the digest.* Both are each member's own ("Notifications" on the Workday tab, [preferences](../settings/preferences.md)), in a shared workspace too, and their times are read in the workspace's time zone.
 
@@ -238,6 +240,7 @@ Design: options compared were (A) a switch for each that shows its times only wh
 - A member who leaves while a notification is held for them never gets it; the hold is dropped at the next check.
 - Sync errors, which integrations save on their own, are held the same way.
 - In the desktop app, a click on a system notification sent before the app was restarted or reloaded does nothing.
+- A click on a system notification opens its item and does not mark the notification read in the list. Opening a paused workflow's runs marks its pause read, and opening a workflow with nothing left to review marks its review read. A "Notify me" stays unread until it is opened or marked read in the list.
 - No system notification has an Undo button: the client receives no receipt to undo yet.
 
 ## Open questions and verification

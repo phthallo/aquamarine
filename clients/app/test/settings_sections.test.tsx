@@ -1808,14 +1808,25 @@ describe("settings sections", () => {
     ]);
   });
 
-  it("opens a workflow's runs from its own Workflows tab", async () => {
-    const server = fakeServer({ ai: {}, workflows: [{ ...saved, id: "w1", name: "Sort" }] });
+  it("opens a workflow's runs from its own Workflows tab, which marks its pause read and keeps what is still to review unread", async () => {
+    const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status: "proposed", error: null, remote: false, server: null, undoable: false, client: null };
+    const failed = { id: "r1", conversation_id: "r1", prompt: "Do it", reply: "", status: "failed", error: "The model stopped answering", question: null, actions: [action], created_at: "2026-11-03T07:00:00Z" };
+    const notice = (id: string, kind: string, workflow: string) => ({ id, kind, title: id, body: "", path: `/a1/settings/ai?workflow=${workflow}`, read_at: null, created_at: "2026-11-03T07:05:00Z" });
+    const paused = { ...saved, enabled: false, failures: 3 };
+    const server = fakeServer({
+      ai: {},
+      workflows: [{ ...paused, id: "w1", name: "Sort" }, { ...paused, id: "w2", name: "Other" }],
+      workflowRuns: { w1: [failed] },
+      notifications: [notice("pause", "workflow_paused", "w1"), notice("review", "workflow_review", "w1"), notice("other", "workflow_paused", "w2")]
+    });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const screen = workflowsScreen(store, {} as Nav, "workflow=w1");
     document.body.append(screen.el);
     try {
       await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "GET" && r.path === "/workflows/w1/runs")).toBe(true));
+      await vi.waitFor(() => expect(screen.el.textContent).toContain("Call the bank"));
+      expect(store.notificationList.filter((n) => !n.read_at).map((n) => n.id).sort()).toEqual(["other", "review"]);
     } finally {
       screen.dispose!();
     }
