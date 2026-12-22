@@ -1,5 +1,5 @@
 import type {
-  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, FocusSession, FocusThen, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
@@ -705,6 +705,9 @@ export class Api {
   }
   syncConnection(provider: string) { return this.post(`/settings/connections/${provider}/sync`); }
   disconnect(provider: string) { return this.delete(`/settings/connections/${provider}`); }
+  googleCalendars() { return this.get<GoogleCalendars>("/settings/connections/google_calendar/calendars"); }
+  earlierEvents() { return this.get<EarlierEvents>("/settings/connections/google_calendar/events"); }
+  sendEarlierEvents() { return this.post<EarlierEvents>("/settings/connections/google_calendar/events"); }
 
   // A public page read by the server (POST /web/read). Its text is outside text.
   webRead<A extends WebReadAs>(url: string, as: A) { return this.post<WebReading[A]>("/web/read", { url, as }); }
