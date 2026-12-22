@@ -11,6 +11,8 @@ export interface MonthRoom {
   // A full tile names the items in each day when its rows are tall enough.
   full: boolean;
   touch: boolean;
+  // The line height of an item's name in a day.
+  line: number;
 }
 
 export interface MonthLayout {
@@ -33,23 +35,26 @@ const LEAST_ROW = 16;
 const DOT_ROW = 22;
 const NUMBER = 24;
 const WEEKDAYS = 18;
+// A row of the list: --row-widget, or a touch target (widgets.css).
 const AGENDA_ROW = 32;
+const TOUCH_ROW = 44;
 const AGENDA_GAP = 8;
 // From this width the coming items fit beside a short month. styles/app/widgets.css
 // gives the month the same share.
 const BESIDE_WIDTH = 390;
 const BESIDE_HEIGHT = 300;
 const BESIDE_SHARE = 0.56;
-// A full tile's weekday row, and a day's number, padding and line of an item.
+// A full tile's weekday row, a day's number and padding, and the gap between
+// the names in a day.
 const FULL_WEEKDAYS = 25;
-const FULL_DAY = 32;
-const FULL_LINE = 17;
+const FULL_DAY = 33;
+const FULL_GAP = 1;
 
-export function monthLayout({ width, height, weeks, items, full, touch }: MonthRoom): MonthLayout {
+export function monthLayout({ width, height, weeks, items, full, touch, line }: MonthRoom): MonthLayout {
   if (!width || !height) return { shape: "month", row: 40, number: NUMBER, gap: 2, weekdays: true, dots: true, small: false, agenda: "none", lines: full ? 4 : 0 };
   if (full) {
     const row = Math.floor((height - FULL_WEEKDAYS - (weeks - 1)) / weeks);
-    const lines = Math.floor((row - FULL_DAY) / FULL_LINE);
+    const lines = Math.floor((row - FULL_DAY) / (line + FULL_GAP));
     if (lines > 0) return { shape: "month", row, number: NUMBER, gap: 1, weekdays: true, dots: false, small: false, agenda: "none", lines };
   }
   const beside = items > 0 && width >= BESIDE_WIDTH && height < BESIDE_HEIGHT;
@@ -58,21 +63,22 @@ export function monthLayout({ width, height, weeks, items, full, touch }: MonthR
   const agenda = beside ? "beside" : "none";
   if (column < 18) return { shape: "strip", row: Math.floor(height / 7), number: NUMBER, gap: 2, weekdays: true, dots: true, small, agenda: "none", lines: 0 };
 
+  const agendaRow = touch ? TOUCH_ROW : AGENDA_ROW;
   const rowIn = (room: number, gap: number, weekdays: boolean) => Math.floor((room - (weekdays ? WEEKDAYS : 0) - gap * (weeks - 1)) / weeks);
   const gap = !small && rowIn(height, 2, true) >= DOT_ROW ? 2 : 0;
   const weekdays = rowIn(height, gap, true) >= LEAST_ROW;
   const most = rowIn(height, gap, weekdays);
   if (most < LEAST_ROW) {
-    const list = !beside && items > 0 && height >= 48 + AGENDA_GAP + AGENDA_ROW;
+    const list = !beside && items > 0 && height >= 48 + AGENDA_GAP + agendaRow;
     return { shape: "week", row: Math.min(48, height), number: Math.min(NUMBER, height), gap: 2, weekdays: height >= 40, dots: height >= 48, small, agenda: list ? "under" : agenda, lines: 0 };
   }
   // Rows as tall as a day is wide, within limits, then the list under them.
   // Rows take what the list leaves, up to a height that keeps weeks together.
-  const usual = Math.min(touch ? 44 : 40, Math.max(NUMBER, Math.floor(column)));
+  const usual = Math.min(touch ? TOUCH_ROW : 40, Math.max(NUMBER, Math.floor(column)));
   const tallest = Math.min(56, Math.max(usual, Math.floor(column * 1.5)));
-  const under = !beside && items > 0 && height - (weekdays ? WEEKDAYS : 0) - (usual + gap) * weeks - AGENDA_GAP >= AGENDA_ROW;
+  const under = !beside && items > 0 && height - (weekdays ? WEEKDAYS : 0) - (usual + gap) * weeks - AGENDA_GAP >= agendaRow;
   const row = under
-    ? Math.max(usual, Math.min(tallest, rowIn(height - AGENDA_GAP - items * AGENDA_ROW, gap, weekdays)))
+    ? Math.max(usual, Math.min(tallest, rowIn(height - AGENDA_GAP - items * agendaRow, gap, weekdays)))
     : Math.min(tallest, most);
   const dots = row >= DOT_ROW;
   return { shape: "month", row, number: Math.min(NUMBER, dots ? row - 6 : row), gap, weekdays, dots, small, agenda: under ? "under" : agenda, lines: 0 };

@@ -222,8 +222,9 @@
 .cal-agenda { flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
 .cal-agenda button { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: var(--row-widget); padding: 4px 6px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink); text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .cal-agenda button:hover { background: var(--state-hover); } }
-.cal-agenda .day { flex: none; width: 48px; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.cal-agenda .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .cal-agenda button { min-height: 44px; padding-block: 12px; } }
+.cal-agenda .day { flex: none; width: 4.25em; white-space: nowrap; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.cal-agenda .title { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .cal-agenda .time { flex: none; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 @container pane (width < 260px) { .cal-agenda .time { display: none; } }
 .cal-widget .cal-full .cal-grid { flex: 1 1 0; min-height: 0; align-content: stretch; grid-auto-rows: minmax(0, 1fr); background: var(--line); border-radius: var(--radius-sm); overflow: hidden; }
@@ -231,8 +232,9 @@
 .cal-widget .cal-full .cal-grid .dow { padding: 4px 0; }
 .cal-widget .cal-full .cal-grid button { display: flex; flex-direction: column; place-content: flex-start; align-items: stretch; gap: 2px; padding: 4px; border-radius: 0; }
 @media (hover: hover) and (pointer: fine) { .cal-widget .cal-full .cal-grid button:hover { background: color-mix(in srgb, var(--ink) 4%, var(--bg)); } }
-.cal-items { display: grid; gap: 1px; min-width: 0; }
-.cal-items .cal-item { padding: 0 4px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-2xs); line-height: 16px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-widget .cal-full .cal-grid .n { flex: none; }
+.cal-items { display: grid; gap: 1px; min-width: 0; line-height: var(--cal-line); }
+.cal-items .cal-item { padding: 0 4px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-2xs); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-items .cal-more { color: var(--ink-3); font-size: var(--text-2xs); text-align: left; padding-left: 4px; }
 .compact-views { padding: 6px 8px; }
 .compact-views .vfilter { margin: 0 0 6px; }

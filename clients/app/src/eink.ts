@@ -199,10 +199,7 @@ ${E} .vmatrix > .vcol > h2 > span:first-child { white-space: normal; line-height
 /* The coming events beside a month: the title has a line of its own. */
 ${E} .cal-widget [data-agenda="beside"] .cal-agenda button { flex-wrap: wrap; gap: 0 8px; }
 ${E} .cal-widget [data-agenda="beside"] .cal-agenda .title { flex: 0 0 100%; order: 1; }
-${E} .cal-agenda .day { width: auto; min-width: 48px; white-space: nowrap; }
-/* 15 px type is taller than a month's 16 px lines: the padding shows the
-   descenders and the margin keeps the lines' distance. */
-${E} .cal-items .cal-item { padding-block: 3px; margin-block: -3px; background: none; }
+${E} .cal-items .cal-item { background: none; }
 ${E} [data-tile-short] > .widget-body > .counts .count { padding-block: 0; }
 /* On its side the panel's seven controls need 28 px more than the row has. */
 ${E} .calendar-page > header .actions .icon-btn { min-width: 48px !important; }
