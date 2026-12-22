@@ -32,7 +32,7 @@ The tiles are drawn at once, before the extensions have started, from the tabs t
 The first 50 rows are then read, newest change first across all collections. "Loading" shows when they take longer than 300 ms.
 
 - **A row.** The collection's icon, the record's title or "Untitled", the collection's name, and the day the record last changed ("Today", "Yesterday" or a date) in the workspace's time zone. With one collection chosen, the middle column shows the listing's subtitle field instead. On a phone this column is a second line under the title, and a record with an empty subtitle has one line.
-- **New.** With one collection that has a form for a new record, the button reads "New film" and opens it. With several, "New" opens a menu with one entry for each; once one of them is chosen in the Collection filter, the button names that one and opens its form. With none, there is no button. While the extensions start, "New" is disabled when there are several tiles.
+- **New.** With one collection that has a form for a new record, the button reads "New film" and opens it. With several, "New" opens a menu with one entry for each; once one of them is chosen in the Collection filter, the button names that one and opens its form. With none, there is no button. While the extensions start, "New" is disabled whenever there is a tile.
 - **No collections.** The screen says "No collections yet", with the link "Add extensions" for members who can manage the workspace.
 
 ### Ending at once
