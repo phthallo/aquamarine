@@ -145,6 +145,9 @@ export interface CalendarEvent {
   // Only on an event from a calendar feed (source "feed"), which can't be changed here.
   feed?: { id: string; name: string; colour: string };
   read_only?: boolean;
+  // Where the event stands with Google. Only while the workspace sends its
+  // events there, and never on a feed's event or one standing for a task.
+  google_sync?: "synced" | "pending" | "refused" | "repeating" | "encrypted" | "not_sent" | undefined;
 }
 
 // A calendar subscribed to by ICS or webcal link. The link itself is never

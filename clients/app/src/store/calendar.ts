@@ -68,8 +68,9 @@ export abstract class StoreCalendar extends StoreHolds {
     return id;
   }
 
-  updateEvent(id: string, attrs: Partial<CalendarEvent>) {
-    const known = this.findEvent(id, []);
+  // `known`: the event as the caller read it. One opened from a link or a tag
+  // may not be among the days this device holds.
+  updateEvent(id: string, attrs: Partial<CalendarEvent>, known = this.findEvent(id, [])) {
     if (known) this.placeOnToday(id, { ...writtenEvent(known, attrs), id });
     const external = known != null && this.plainEvent(known);
     // An encrypted event's text is sealed as a whole, so a change to one
