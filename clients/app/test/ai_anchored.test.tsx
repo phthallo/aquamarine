@@ -347,27 +347,53 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
-  it("a card folds to its head on another screen, so it covers nothing there, and opens again back on its own screen or on Show", async () => {
+  it("on another screen only the newest card shows, folded to its head, and all open again back on their own screen or one on Show", async () => {
     const { store } = await open("inbox", { pages: [{ id: "p1", title: "Plans", body: "Hello", updated_at: "2026-11-01T10:00:00Z" }] });
-    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "what's on this week?");
-    await wait(400);
-    const card = () => document.querySelector<HTMLElement>(".ai-card")!;
-    expect(card().hasAttribute("data-folded")).toBe(false);
+    for (const question of ["what's overdue?", "what's on this week?"]) {
+      type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, question);
+      await wait(400);
+    }
+    const shown = () => [...document.querySelectorAll<HTMLElement>(".ai-card")].filter((c) => !c.hidden);
+    const card = () => shown()[0]!;
+    expect(shown().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false]);
+    const places = () => shown().map((c) => c.style.transform);
+    const home = places();
 
     location.hash = "#/page/p1";
     await wait(50);
-    expect(card().hasAttribute("data-folded")).toBe(true);
+    expect(shown().map((c) => c.hasAttribute("data-folded"))).toEqual([true]);
     expect(card().querySelector(".ai-card-head .ctx")!.textContent).toBe("what's on this week?");
 
     location.hash = "#/inbox";
     await wait(50);
-    expect(card().hasAttribute("data-folded")).toBe(false);
+    expect(shown().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false]);
 
     location.hash = "#/page/p1";
     await wait(50);
     button(card(), "Show the conversation").click();
     await wait();
     expect(card().hasAttribute("data-folded")).toBe(false);
+
+    // Opened there, it can be moved and folded again.
+    const head = card().querySelector(".ai-card-head")!;
+    fireEvent.pointerDown(head, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(head, { pointerId: 1, clientX: 140, clientY: 90 });
+    fireEvent.pointerUp(head, { pointerId: 1 });
+    await wait(50);
+    expect(card().style.transform).toBe("translate(140px, 90px)");
+    button(card(), "Fold").click();
+    await wait(50);
+    expect(card().hasAttribute("data-folded")).toBe(true);
+    expect(document.activeElement).toBe(button(card(), "Show the conversation"));
+
+    // The title opens it too, and the link names the screen it goes to.
+    fireEvent.click(card().querySelector(".ctx")!);
+    await wait(50);
+    expect(card().hasAttribute("data-folded")).toBe(false);
+    button(card(), "Open Lists").click();
+    await wait(50);
+    expect(shown().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false]);
+    expect(places()).toEqual(home);
     store.stop();
   });
 
