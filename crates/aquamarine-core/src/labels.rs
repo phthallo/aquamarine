@@ -221,22 +221,34 @@ pub const SETTINGS: &str = "Settings › Behaviour";
 
 /// The words a receipt or a refusal gives for a verdict that held a call.
 pub fn reason(verdict: Verdict) -> Option<String> {
+    let why = why(verdict)?;
+    match verdict.rule {
+        Rule::Allow => None,
+        Rule::Ask => Some(format!("Waits for you because {why}")),
+        Rule::Block => Some(format!("Blocked because {why}")),
+    }
+}
+
+/// The words a run gets for a read that Ask holds back. Nobody would get
+/// the answer of a read accepted later, so it is refused.
+pub fn read_refused(verdict: Verdict) -> Option<String> {
+    let why = why(verdict)?;
+    Some(format!(
+        "Not done: a read can't wait for the person's answer, and {why}"
+    ))
+}
+
+fn why(verdict: Verdict) -> Option<String> {
     let setting = verdict.setting?;
     let read = match setting {
         Setting::AfterOutside => "this run read outside text",
         _ => "this run read encrypted data",
     };
-    Some(match verdict.rule {
-        Rule::Allow => return None,
-        Rule::Ask => format!(
-            "Waits for you because {read} ({SETTINGS}: {}: Ask).",
-            setting.name()
-        ),
-        Rule::Block => format!(
-            "Blocked because {read} ({SETTINGS}: {}: Block).",
-            setting.name()
-        ),
-    })
+    Some(format!(
+        "{read} ({SETTINGS}: {}: {}).",
+        setting.name(),
+        verdict.rule.word()
+    ))
 }
 
 #[cfg(test)]

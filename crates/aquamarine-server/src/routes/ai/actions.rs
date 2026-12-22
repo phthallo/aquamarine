@@ -26,7 +26,7 @@ use crate::routes::sealed;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, AppState, time};
 
-mod reply;
+pub(super) mod reply;
 pub(crate) mod service_text;
 
 pub struct ActionsController;
@@ -242,8 +242,8 @@ impl Action {
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));
         }
-        if let Some((service, _)) = self.sends() {
-            out["summary"] = json!(reply::summary(service));
+        if let Some((service, sends)) = self.sends() {
+            out["summary"] = json!(reply::summary(service, sends));
             out["reply"] = json!(self.reply_json(zone));
         }
         out
@@ -841,8 +841,11 @@ async fn decide_in<C: Controller>(
 ) -> Result<Outcome, ApiError> {
     let ws = Ws::of(ctx);
     let proposed = action.status == ActionStatus::Proposed;
-    if matches!(step, Step::Apply(_)) && proposed && action.sends().is_some() {
-        return Ok(Outcome::Refused(reply::FROM_ITS_CARD.into()));
+    if matches!(step, Step::Apply(_))
+        && proposed
+        && let Some((_, sends)) = action.sends()
+    {
+        return Ok(Outcome::Refused(reply::FROM_ITS_CARD.of(sends).into()));
     }
     // Unlike the check below, the base stays: the run never read the record
     // as it is now, so the change cannot be accepted after it changed.
@@ -1318,8 +1321,8 @@ async fn edit(
     if let Some((service, sends)) = action.sends() {
         let refused = match action.claim() {
             reply::Claim::None => None,
-            reply::Claim::Sending => Some(reply::IN_PROGRESS),
-            reply::Claim::Unconfirmed => Some(reply::NOT_CONFIRMED),
+            reply::Claim::Sending => Some(reply::IN_PROGRESS.of(sends)),
+            reply::Claim::Unconfirmed => Some(reply::NOT_CONFIRMED.of(sends)),
         };
         if let Some(error) = refused {
             let body = json!({ "error": error, "action": action.json(ctx.zone) });
@@ -1331,7 +1334,7 @@ async fn edit(
         )
         .bind(action.id)
         .bind(args)
-        .bind(reply::summary(service))
+        .bind(reply::summary(service, sends))
         .bind(time::now())
         .execute(&mut *tx)
         .await?;
@@ -1406,8 +1409,10 @@ async fn reject_action(
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
     }
-    if action.claim() == reply::Claim::Sending {
-        return Err(Failure::Refused(reply::IN_PROGRESS.into()));
+    if action.claim() == reply::Claim::Sending
+        && let Some((_, sends)) = action.sends()
+    {
+        return Err(Failure::Refused(reply::IN_PROGRESS.of(sends).into()));
     }
     skip(conn, action.id, account).await?;
     super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;

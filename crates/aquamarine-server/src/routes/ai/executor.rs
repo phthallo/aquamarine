@@ -16,10 +16,11 @@ use super::actions::{
     forget_sealed_record, forget_sealed_text, saved,
 };
 use super::browser::results::TOOL as RESULTS;
+use super::catalog::Service;
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
-use super::{existing_records, internal, merges, servers};
+use super::{existing_records, internal, mail, merges, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
@@ -901,6 +902,12 @@ async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Fa
     }
     let _ = owner;
     let called = servers::call_tool(conn, &server, remote_name, action.arguments.clone()).await?;
+    let called = match server.reached().is_some_and(Service::mail) {
+        true => mail::answer(&server, called)
+            .map(|text| (text, false))
+            .map_err(|failed| failed.message),
+        false => called,
+    };
     let now = time::now();
     let applied = format!(
         "UPDATE ai_actions SET status = $2, applied_at = $3, result = $4, error = $5, \

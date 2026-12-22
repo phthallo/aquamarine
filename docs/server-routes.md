@@ -65,7 +65,9 @@ The Slack cases need `AQUAMARINE_SLACK_CLIENT_ID`,
 `AQUAMARINE_SLACK_CLIENT_SECRET` and `AQUAMARINE_SLACK_SIGNING_SECRET` set on
 the server to the values in
 `crates/aquamarine-contract/tests/cases/integrations.rs`, as the contract job
-in `.github/workflows/ci.yml` does.
+in `.github/workflows/ci.yml` does. The Gmail cases need
+`AQUAMARINE_GMAIL_CLIENT_ID` and `AQUAMARINE_GMAIL_CLIENT_SECRET` with the
+values there.
 
 - Without `CONTRACT_BASE_URL` the suite skips.
 - It refuses a database whose name does not contain "contract".
@@ -820,7 +822,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/actions/:id/undo
 - [x] POST /api/v1/ai/actions/:id/reopen (Rust only: puts a dismissed change back to waiting within 24 hours; refused with 409 for a keyed or device run's change and a write to an end-to-end encrypted collection, whose dismiss stripped it; case `ai/reopen-dismissed-change`)
 - [x] GET /api/v1/ai/actions/:id/thread (Rust only: the conversation that a held message to another person answers, read from its service now and not stored; 409 with a `code` when it can't be read; case `slack/reply-sent-once`)
-- [x] POST /api/v1/ai/actions/:id/send (Rust only: `{ text, seen, again }` sends that message once; 409 with `code: "newer"` and the conversation when a message came since `seen`; cases `slack/reply-sent-once`, `slack/reply-newer-message`, `slack/reply-not-confirmed`)
+- [x] POST /api/v1/ai/actions/:id/send (Rust only: `{ text, seen, again }` sends that message, or saves that mail draft, once; 409 with `code: "newer"` and the conversation when a message came since `seen`; cases `slack/reply-sent-once`, `slack/reply-newer-message`, `slack/reply-not-confirmed`, `mail/draft-saved-once`, `mail/draft-not-confirmed`)
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
 - [x] POST /api/v1/ai/suggestions (Rust only, no Rails counterpart)
 

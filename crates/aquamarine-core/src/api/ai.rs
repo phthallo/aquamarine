@@ -76,8 +76,8 @@ pub struct Service {
     pub summary: String,
     /// Connecting needs the person's own app, as this server has none.
     pub needs_app: bool,
-    /// What the person's own app is made from; null for a service that
-    /// needs no app.
+    /// What the person pastes to make their own app: Slack's manifest, or
+    /// the redirect address for Gmail; null for a service that needs no app.
     pub manifest: Option<String>,
     pub reads: Vec<ServiceReads>,
     /// What asks every time.

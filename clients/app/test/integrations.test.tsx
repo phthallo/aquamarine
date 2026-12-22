@@ -99,6 +99,14 @@ describe("a service's page", () => {
     expect(calls[0].body).toEqual({ preset: "slack", oauth_client_id: "12.34", oauth_client_secret: "shh" });
   });
 
+  it("gives Gmail's own steps, with the redirect address to copy", async () => {
+    const redirect = "https://aq.test/integrations/mcp/callback";
+    const { el } = await open("integrations/gmail", { services: [service("gmail", { needs_app: true, manifest: redirect })] });
+    expect(el.querySelector(".token")!.textContent).toBe(redirect);
+    expect(el.querySelector("form .steps")!.textContent).toContain("enable Gmail API and Gmail MCP API");
+    expect(el.textContent).not.toContain("Slack");
+  });
+
   it("allows one group of reading tools and keeps the others as they were", async () => {
     const { el, calls } = await open("integrations/slack", { services: [service("slack", {
       asks: ["Send messages"],

@@ -199,7 +199,7 @@ function OwnConnection(props: { store: Store; service: AiService; load: () => Pr
         <Show when={props.service.manifest}>{(manifest) => (
           <>
             <Show when={!noApp()}>
-              <Row label="Use your own Slack app" hint={server()?.oauth_client_id ? `Client ID ${server()!.oauth_client_id}` : null}>
+              <Row label={`Use your own ${props.service.name} app`} hint={server()?.oauth_client_id ? `Client ID ${server()!.oauth_client_id}` : null}>
                 <Button size="sm" variant="outline" aria-expanded={settingUp()} onClick={() => setSettingUp(!settingUp())}>{server()?.oauth_client_id ? "Change" : "Set up"}</Button>
               </Row>
             </Show>
@@ -225,7 +225,31 @@ function OwnConnection(props: { store: Store; service: AiService; load: () => Pr
   );
 }
 
-// The steps for making an internal Slack app and connecting with it.
+const SlackSteps = (props: { manifest: string }) => (
+  <ol class="steps">
+    <li>
+      Copy this manifest.
+      <Secret value={props.manifest} />
+    </li>
+    <li>At <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a>, choose Create New App, then From a manifest, and paste it. An admin may have to approve the app.</li>
+    <li>In the app's Agents settings, check that Slack Model Context Protocol (MCP) Server is on.</li>
+    <li>From Basic Information, copy the client ID and client secret.</li>
+  </ol>
+);
+
+const GmailSteps = (props: { manifest: string }) => (
+  <ol class="steps">
+    <li>In the <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Google Cloud console</a>, make a new project. In its API library, enable Gmail API and Gmail MCP API.</li>
+    <li>Open Personal mode onboarding from <a href="https://developers.google.com/workspace/guides/configure-mcp-servers" target="_blank" rel="noreferrer">Google's guide</a>, signed in with the account whose mail you want to use, and pick that project.</li>
+    <li>
+      Keep Web application and Use this client for an AI-powered agent selected, and add this redirect address.
+      <Secret value={props.manifest} />
+    </li>
+    <li>Copy the client ID and client secret.</li>
+  </ol>
+);
+
+// The steps for making an app at the service and connecting with it.
 function OwnApp(props: { store: Store; service: AiService; manifest: string; connect: Connect; load: () => Promise<void>; onDone: () => Promise<void>; onCancel?: (() => void) | undefined }) {
   const store = useStore(props.store);
   const api = () => props.store.api;
@@ -250,16 +274,8 @@ function OwnApp(props: { store: Store; service: AiService; manifest: string; con
     if (await attempt(() => api().updateAiServer(server()!.id, { oauth_client_id: "" }))) await props.onDone();
   }
   return (
-    <form class="row block ai-form" onSubmit={save} noValidate aria-label="Your own Slack app">
-      <ol class="steps">
-        <li>
-          Copy this manifest.
-          <Secret value={props.manifest} />
-        </li>
-        <li>At <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a>, choose Create New App, then From a manifest, and paste it. An admin may have to approve the app.</li>
-        <li>In the app's Agents settings, check that Slack Model Context Protocol (MCP) Server is on.</li>
-        <li>From Basic Information, copy the client ID and client secret.</li>
-      </ol>
+    <form class="row block ai-form" onSubmit={save} noValidate aria-label={`Your own ${props.service.name} app`}>
+      <Show when={props.service.key === "gmail"} fallback={<SlackSteps manifest={props.manifest} />}><GmailSteps manifest={props.manifest} /></Show>
       <div class="ai-fields">
         <Field label="Client ID">
           <input type="text" required autocomplete="off" spellcheck={false} value={id()} onInput={(e) => setId(e.currentTarget.value)} />

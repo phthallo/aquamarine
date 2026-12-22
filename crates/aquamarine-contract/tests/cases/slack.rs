@@ -36,7 +36,7 @@ struct Answers {
     drop_sends: bool,
 }
 
-struct Slack {
+pub(super) struct Slack {
     port: u16,
     answers: Arc<Mutex<Answers>>,
     requests: Arc<Mutex<Vec<Delivery>>>,
@@ -53,7 +53,7 @@ impl Drop for Slack {
     }
 }
 
-fn http(body: &Value) -> String {
+pub(super) fn http(body: &Value) -> String {
     let body = body.to_string();
     format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -62,7 +62,7 @@ fn http(body: &Value) -> String {
 }
 
 impl Slack {
-    fn start() -> Result<Self, String> {
+    pub(super) fn start() -> Result<Self, String> {
         let port = free_port()?;
         let answers: Arc<Mutex<Answers>> = Arc::default();
         let requests: Arc<Mutex<Vec<Delivery>>> = Arc::default();
@@ -114,7 +114,7 @@ impl Slack {
 
     /// Connects it to the workspace as the listed service, without its
     /// sign-in.
-    fn connect(&self, ws: &Workspace) -> Result<Uuid, String> {
+    pub(super) fn connect(&self, ws: &Workspace) -> Result<Uuid, String> {
         let id = ws.create(
             "/ai/servers",
             json!({ "name": "Slack", "url": format!("http://127.0.0.1:{}/mcp", self.port), "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
@@ -128,19 +128,19 @@ impl Slack {
         Ok(row)
     }
 
-    /// The arguments of the sends that arrived.
-    fn sent(&self) -> Vec<Value> {
+    /// The arguments of the calls of `tool` that arrived.
+    pub(super) fn called(&self, tool: &str) -> Vec<Value> {
         let requests = self.requests.lock().unwrap();
         requests
             .iter()
             .filter_map(|r| serde_json::from_str::<Value>(&r.body).ok())
-            .filter(|b| b["params"]["name"] == "slack_send_message")
+            .filter(|b| b["params"]["name"] == tool)
             .map(|b| b["params"]["arguments"].clone())
             .collect()
     }
 
     fn sent_exactly(&self, expected: &[Value]) -> Outcome {
-        let sent = self.sent();
+        let sent = self.called("slack_send_message");
         match sent == expected {
             true => Ok(()),
             false => Err(format!("sent {sent:?}, expected {expected:?}")),
@@ -166,13 +166,13 @@ fn drafted(ws: &Workspace, server: Uuid, run: Uuid) -> Result<Uuid, String> {
     Ok(action)
 }
 
-fn seen(ws: &Workspace, action: Uuid) -> Result<Value, String> {
+pub(super) fn seen(ws: &Workspace, action: Uuid) -> Result<Value, String> {
     let thread = ws.get(&format!("/ai/actions/{action}/thread"))?;
     thread.status(200)?;
     Ok(thread.at("/seen").clone())
 }
 
-fn send(ws: &Workspace, action: Uuid, body: Value) -> Result<Resp, String> {
+pub(super) fn send(ws: &Workspace, action: Uuid, body: Value) -> Result<Resp, String> {
     ws.post(&format!("/ai/actions/{action}/send"), body)
 }
 

@@ -495,10 +495,11 @@ async fn finish(
         Ok(info) => info,
         Err(message) => fail!(message),
     };
-    let client_information = match server.service() {
-        Ok(service) => server.client_information(service, client_information),
+    let service = match server.service() {
+        Ok(service) => service,
         Err(message) => fail!(message),
     };
+    let client_information = server.client_information(service, client_information);
 
     if let Some(error) = callback_param(callback, "error") {
         let error = bounded(&error, 128);
@@ -552,6 +553,20 @@ async fn finish(
         Ok(tokens) => tokens,
         Err(error) => fail!(error.message()),
     };
+    // Google shows a checkbox for each permission.
+    if let Some(service) = service.filter(|s| s.google) {
+        let granted = tokens
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let missing = |scope: &&str| !granted.split_whitespace().any(|g| g == *scope);
+        if service.scopes.iter().any(missing) {
+            fail!(format!(
+                "{} needs both permissions. Sign in again and select each one.",
+                service.name
+            ));
+        }
+    }
     if !issuer.is_null() {
         tokens.insert("issuer".into(), issuer);
     }
@@ -732,7 +747,10 @@ fn run(
     if let Some(scope) = &scope {
         own.push(("scope", scope.clone()));
     }
-    own.push(("resource", resource.clone()));
+    let resource = service.is_none_or(|s| !s.google).then_some(resource);
+    if let Some(resource) = &resource {
+        own.push(("resource", resource.clone()));
+    }
     if let Some(service) = service {
         for &(key, value) in service.authorize_params {
             own.push((key, value.to_string()));
@@ -777,6 +795,8 @@ pub(super) struct Provider {
     server_url: String,
     /// A listed service, whose sign-in only starts from its settings page.
     preset: bool,
+    /// Whether a refresh names the server as its `resource`.
+    names_resource: bool,
     with_secret: bool,
     tokens: Option<Value>,
     client_information: Option<Value>,
@@ -787,6 +807,7 @@ impl Provider {
     pub(super) fn new(
         server_url: &str,
         preset: bool,
+        names_resource: bool,
         with_secret: bool,
         tokens: Option<Value>,
         client_information: Option<Value>,
@@ -794,6 +815,7 @@ impl Provider {
         Self {
             server_url: server_url.to_string(),
             preset,
+            names_resource,
             with_secret,
             tokens,
             client_information,
@@ -952,11 +974,13 @@ impl Provider {
                  authorization server; re-registration is required (SEP-2352).",
             ));
         }
-        let form = vec![
+        let mut form = vec![
             ("grant_type".to_string(), "refresh_token".to_string()),
             ("refresh_token".to_string(), refresh_token.clone()),
-            ("resource".to_string(), resource),
         ];
+        if self.names_resource {
+            form.push(("resource".to_string(), resource));
+        }
         let mut tokens = post_to_token_endpoint(&metadata, &client, form)?;
         if matches!(
             tokens.get("refresh_token"),
@@ -1183,13 +1207,23 @@ fn fetch_authorization_server_metadata(issuer: &str) -> Result<Value, Error> {
     fetch_metadata_json(&urls, "authorization server metadata")
 }
 
+/// `url` without the slash after a host; a slash after a path stays.
+fn bare_root(url: &str) -> &str {
+    match url.strip_suffix('/') {
+        Some(root) if root.matches('/').count() == 2 => root,
+        _ => url,
+    }
+}
+
 fn ensure_issuer_matches(expected: &str, returned: &Value) -> Result<(), Error> {
     if matches!(returned, Value::Null | Value::Bool(false)) {
         return Err(authorization(
             "Authorization server metadata is missing the `issuer` field.",
         ));
     }
-    if params::to_s(returned) == expected {
+    // Google's MCP server names "https://accounts.google.com/", whose
+    // metadata has no slash at the end.
+    if bare_root(&params::to_s(returned)) == bare_root(expected) {
         return Ok(());
     }
     Err(authorization(format!(

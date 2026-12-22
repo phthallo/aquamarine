@@ -21,6 +21,7 @@ mod ink;
 mod integrations;
 mod keys;
 mod live;
+mod mail;
 mod marks;
 mod mcp;
 mod meetings;
@@ -120,6 +121,7 @@ pub fn all() -> Vec<Case> {
         audience_agents::CASES,
         search_first::CASES,
         slack::CASES,
+        mail::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

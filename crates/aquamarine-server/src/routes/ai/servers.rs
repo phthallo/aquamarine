@@ -163,12 +163,25 @@ impl Stored {
         self.name.as_deref().unwrap_or("")
     }
 
+    /// Whether `error`, from `call_tool`, says that no call was made because
+    /// the member has to sign in.
+    pub(super) fn signed_out(&self, error: &str) -> bool {
+        error == format!("Sign in to {} first.", self.name())
+            || error == format!("{} needs you to sign in again.", self.name())
+    }
+
     pub(super) fn host(&self) -> String {
         super::providers::url_host(&self.url)
     }
 
     fn service(&self) -> Option<&'static Service> {
         catalog::service(self.preset.as_deref()?)
+    }
+
+    /// The listed service this server's calls reach, also when it was added
+    /// by that service's address.
+    pub(super) fn reached(&self) -> Option<&'static Service> {
+        catalog::reached(self.preset.as_deref(), &self.url)
     }
 
     /// Whether the member may allow `name` to run without asking. For a
@@ -186,6 +199,18 @@ impl Stored {
     /// only reads.
     pub(super) fn only_reads(&self, name: &str) -> bool {
         self.service().is_some_and(|s| s.only_reads(name))
+    }
+
+    /// What a run is told when it calls a listed read the member has not
+    /// allowed, or `None` for any other tool.
+    pub(super) fn read_is_off(&self, name: &str) -> Option<String> {
+        let service = self.service()?;
+        let switch = service.read_switch(name)?;
+        let service = service.name;
+        Some(format!(
+            "Not done: \"{switch}\" is off for {service}. Tell the person that they can turn it on under \
+             \"Allowed without asking\" in Settings › Integrations › {service}."
+        ))
     }
 
     /// The team a Slack sign-in answered with.
@@ -288,6 +313,9 @@ impl Stored {
             if let Some(problem) = problem {
                 errors.push(format!("Url {problem}"));
             }
+            if let Some(service) = self.reached().filter(|s| !s.own.is_empty()) {
+                errors.push(format!("Connect {} from Integrations", service.name));
+            }
         }
         if let Some(service) = self.service() {
             errors.extend(self.app_problem(service));
@@ -336,8 +364,12 @@ impl Stored {
     }
 
     fn access_token(&self) -> Option<String> {
+        self.token("access_token")
+    }
+
+    fn token(&self, key: &str) -> Option<String> {
         let tokens: Value = serde_json::from_str(self.oauth_tokens.as_deref()?).ok()?;
-        let token = tokens.get("access_token")?;
+        let token = tokens.get(key)?;
         params::present(token).then(|| params::to_s(token))
     }
 
@@ -370,6 +402,7 @@ impl Stored {
         oauth::Provider::new(
             &self.url,
             self.preset.is_some(),
+            self.service().is_none_or(|s| !s.google),
             with_secret,
             read(&self.oauth_tokens),
             client,
@@ -661,15 +694,25 @@ async fn destroy(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    // Only for the member's own app: the operator's app may also hold the
-    // workspace's connection, which revoking could end.
+    // Only for the member's own app: the operator's Slack app may also hold
+    // the workspace's connection, which revoking could end. The operator's
+    // Gmail app is a Google project of its own.
     if let Some(service) = server.service()
         && service.app()
-        && server.oauth_client_id.is_some()
+        && (server.oauth_client_id.is_some() || service.google)
         && let Some(token) = server.access_token()
     {
         let token = encrypted(Some(&token))?;
-        crate::routes::integrations::oauth::revoke(service.key, token, None).await;
+        // Google ends the sign-in by either token, and an access token may
+        // have expired.
+        let (provider, refresh) = match service.google {
+            true => (
+                crate::integrations::google::KEY,
+                encrypted(server.token("refresh_token").as_deref())?,
+            ),
+            false => (service.key, None),
+        };
+        crate::routes::integrations::oauth::revoke(provider, token, refresh).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -731,7 +774,13 @@ pub(super) async fn refresh_tools(
             return Ok(Err(error));
         }
     };
-    let tools: Vec<Value> = listed.iter().take(TOOL_LIMIT).map(cached).collect();
+    let tools: Vec<Value> = match server.reached().filter(|s| !s.own.is_empty()) {
+        Some(service) => {
+            let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
+            service.own_tools(&names)
+        }
+        None => listed.iter().take(TOOL_LIMIT).map(cached).collect(),
+    };
     let mut before = std::collections::HashMap::new();
     for tool in server.tools.as_array().into_iter().flatten() {
         before.insert(
@@ -816,13 +865,24 @@ pub(super) async fn load(
 /// `Ai::RemoteSession#call`: the tool's text content and whether the
 /// server marked it an error, or the session's error message. The OAuth
 /// columns are read again first, as an earlier call may have refreshed the
-/// tokens, and what the session wrote to them is saved.
+/// tokens, and what the session wrote to them is saved. Every remote call
+/// goes through here, so a tool that `catalog` does not list for a service
+/// with its own list is refused here, before anything is sent.
 pub(super) async fn call_tool(
     conn: &mut PgConnection,
     server: &Stored,
     name: &str,
     arguments: Value,
 ) -> Result<Result<(String, bool), String>, ApiError> {
+    let service = server.reached();
+    let structured = service.is_some_and(Service::mail);
+    let (name, arguments) = match service {
+        Some(service) => match service.call(name, arguments) {
+            Ok(call) => call,
+            Err(refused) => return Ok(Err(refused)),
+        },
+        None => (name.to_string(), arguments),
+    };
     let mut server = server.clone();
     let stored: Option<(Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT oauth_tokens, oauth_client_information FROM remote_mcp_servers WHERE id = $1",
@@ -835,18 +895,18 @@ pub(super) async fn call_tool(
         server.oauth_client_information = decrypt(information)?;
     }
     let id = server.id;
-    let name = name.to_string();
     let (called, writes) = tokio::task::spawn_blocking(move || {
         session(&server, |client| client.call_tool(&name, &arguments))
     })
     .await
     .map_err(|_| internal("the remote tool call panicked"))?;
     oauth::save(&mut *conn, id, writes).await?;
-    Ok(called.map(|response| tool_text(&response)))
+    Ok(called.map(|response| tool_text(&response, structured)))
 }
 
-/// The text and error flag of a `tools/call` answer.
-fn tool_text(response: &Value) -> (String, bool) {
+/// The text and error flag of a `tools/call` answer. Its structured content
+/// stands in for a blank text, or for any text when `structured`.
+fn tool_text(response: &Value, structured: bool) -> (String, bool) {
     let empty = json!({});
     let result = response
         .get("result")
@@ -858,12 +918,12 @@ fn tool_text(response: &Value) -> (String, bool) {
         .filter_map(|c| c.get("text").filter(|t| !t.is_null()).map(params::to_s))
         .collect::<Vec<_>>()
         .join("\n");
-    if params::blank(&text)
-        && let Some(structured) = result.get("structuredContent").filter(|s| !s.is_null())
-    {
-        text = structured.to_string();
-    }
     let error = result.get("isError") == Some(&Value::Bool(true));
+    if (params::blank(&text) || (structured && !error))
+        && let Some(content) = result.get("structuredContent").filter(|s| !s.is_null())
+    {
+        text = content.to_string();
+    }
     (
         if params::blank(&text) {
             "(no content)".into()

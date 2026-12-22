@@ -462,13 +462,13 @@ function Reply(props: { store: Store; nav: Nav; id: string; agent: AgentRef | nu
   const needs = useNeeds();
   const [ref, primary] = usePrimary();
   const action = props.store.ai.actions.get(props.id)!;
-  const { service } = action.reply!;
+  const { service, draft } = action.reply!;
   const agent = props.agent;
   return (
     <Suspense>
       <ReplyCard store={props.store} action={action} primary={primary()} ref={ref} go={(route) => props.nav.go(route)}
         dismiss={(title) => void needs.dismissSet([action], agent, title)}
-        sent={(name, url) => needs.addLine({ key: `sent:${props.id}`, agent, text: `Sent to ${name}`, ...(url && { out: { label: `Edit or delete in ${service}`, url } }) })} />
+        sent={(text, url) => needs.addLine({ key: `sent:${props.id}`, agent, text, ...(url && { out: { label: `${draft ? "Open" : "Edit or delete"} in ${service}`, url } }) })} />
     </Suspense>
   );
 }

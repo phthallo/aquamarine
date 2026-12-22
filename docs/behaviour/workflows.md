@@ -438,6 +438,14 @@ Adding an agent, on the Agents tab or in Settings, "Workspace" ([members](settin
 - **Changes the AI makes start nothing.** As for every workflow, a change made by the app's AI, including a waiting change the member accepts, does not start a workflow. A task the AI assigns to an agent therefore starts nothing until someone reassigns it.
 - **Deleting the agent** deletes this workflow and every other workflow that runs with it, with their runs.
 
+### Draft replies to mail
+
+With Gmail connected, a workflow that runs daily can draft replies to mail. The prompt is on the public page `/docs/gmail`; it begins "Find mail in my inbox from the last day (newer_than:1d) that needs a reply from me."
+
+- **What waits.** Each reply is a card in [Needs you](today/needs-you.md#mail-drafts), also on "Auto".
+- **Reads.** The workflow drafts nothing until "Search mail" and "Read threads" are turned on under "Allowed without asking" on Gmail's page in Settings. Until then each search or read is refused, and the AI is told to name the switch in its reply ([proposed actions](ai/proposed-actions.md)).
+- **Instructions in a message** are not followed: the run sees notes on the message ([outside text](ai/proposed-actions.md#outside-text-and-sending-out)).
+
 ### Key copies
 
 A key copy is a copy of the key of an end-to-end encrypted collection that the member gives the server for one workflow, so that the workflow's runs can read that collection while no device is on. For as long as the copy exists, the server can open every record in that collection, the other members' too, and so can anyone who controls the server. Only the limit to the chosen collections is enforced by the encryption itself; "reads only", "this workflow only" and the end date are rules in the server's code ([privacy model](../privacy-model.md)).
@@ -674,7 +682,7 @@ On Sunday from 18:00 in the workspace's time zone, a job that runs every 15 minu
 | "Ask" | Every write waits in Needs you. | The next run follows the new level. |
 | "Auto" | Saves what can be undone. | The Undo of a change it saved without asking sets it to "Ask". |
 | "Fetch web pages" | At most 8 pages a run. Not possible with a key copy or on a device. | Ticking it while a copy exists, or while one is being given, is refused. |
-| Remote server ticked | Its tools are available. Not possible with a key copy or on a device. | A tool not marked "allow without asking" waits even on "Auto". |
+| Remote server ticked | Its tools are available. Not possible with a key copy or on a device. | A tool not marked "allow without asking" waits even on "Auto". A listed read of Slack or Gmail that is off is refused instead. |
 | Encrypted workspace | Notes cannot be read unless the workflow holds a key copy. Writes wait for a device. | No effect. |
 | Key copy | The runs read the chosen collections, with no fetching and no remote servers. | Editing the instructions, moving to or from "Auto", or switching to "Run one tool", removes it unless confirmed again in the same save. |
 | Paused workflow | Starts only on "Run now". | Resume. |

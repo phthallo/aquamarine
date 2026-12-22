@@ -42,11 +42,16 @@ pub(super) struct Page {
 }
 
 /// `DocsController::PAGES`, in the nav's order.
-pub(super) const PAGES: [Page; 11] = [
+pub(super) const PAGES: [Page; 12] = [
     Page {
         slug: "using",
         title: "Using Aquamarine",
         summary: "What each part of the app does: Today, notes, tasks, calendar, AI, workflows, extensions and the `@`, `[[`, `%` and `Ctrl+J` triggers.",
+    },
+    Page {
+        slug: "gmail",
+        title: "Gmail",
+        summary: "Drafted replies to your mail, and what Aquamarine reads and keeps.",
     },
     Page {
         slug: "api",
@@ -102,13 +107,14 @@ pub(super) const PAGES: [Page; 11] = [
 
 /// The pages written for these docs. `{origin}` and `{host}` stand for the
 /// request's; see `split` for the `{{…}}` lines.
-const BUILT_IN: [(&str, &str); 6] = [
+const BUILT_IN: [(&str, &str); 7] = [
     ("api", include_str!("docs/api.md")),
     ("mcp", include_str!("docs/mcp.md")),
     ("publishing", include_str!("docs/publishing.md")),
     ("self-hosting", include_str!("docs/self-hosting.md")),
     ("install", include_str!("docs/install.md")),
     ("using", include_str!("docs/using.md")),
+    ("gmail", include_str!("docs/gmail.md")),
 ];
 
 /// `DocsController::MARKDOWN`: page, repo path and source.

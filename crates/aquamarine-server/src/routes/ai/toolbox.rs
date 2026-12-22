@@ -11,14 +11,16 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::actions::reply;
 use super::blocks::{
     self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
 use super::browser::suggest::{self, SUGGEST_BROWSER_TASK};
+use super::catalog::Service;
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::workspace::{self, Writes};
-use super::{existing_records, internal, servers, web_fetch, web_search};
+use super::{existing_records, internal, mail, servers, web_fetch, web_search};
 use crate::auth::Session;
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
@@ -892,23 +894,30 @@ impl Toolbox {
     /// What a call held or blocked by `verdict` is told, and what its
     /// change's receipt says: the setting that decided it.
     pub(super) fn reason(&self, verdict: Verdict) -> Option<String> {
-        let reason = labels::reason(verdict)?;
+        Some(self.naming_settings(verdict, labels::reason(verdict)?))
+    }
+
+    /// What a read held by `verdict` is told in place of waiting.
+    pub(super) fn read_refused(&self, verdict: Verdict) -> Option<String> {
+        Some(self.naming_settings(verdict, labels::read_refused(verdict)?))
+    }
+
+    /// `reason` with the workflow's own settings named where they decided.
+    fn naming_settings(&self, verdict: Verdict, reason: String) -> String {
         let key = match verdict.setting {
             Some(Setting::AfterOutside) => "after_outside",
             Some(Setting::AfterSealed) => "after_sealed",
             _ => "",
         };
-        Some(
-            if self
-                .workflow_rules
-                .get(key)
-                .is_some_and(|rule| rule.is_string())
-            {
-                reason.replace(labels::SETTINGS, "this workflow's settings")
-            } else {
-                reason
-            },
-        )
+        if self
+            .workflow_rules
+            .get(key)
+            .is_some_and(|rule| rule.is_string())
+        {
+            reason.replace(labels::SETTINGS, "this workflow's settings")
+        } else {
+            reason
+        }
     }
 
     /// Marks the run as having read outside text from `source`.
@@ -1524,6 +1533,28 @@ impl Toolbox {
             .collect()
     }
 
+    /// Runs `tool` now if it reads mail: what the run gets of the answer, or
+    /// why it gets nothing. `None` for any other tool, which `call` runs.
+    pub(super) async fn read_mail(
+        &self,
+        conn: &mut PgConnection,
+        tool: &Tool,
+        input: &Value,
+    ) -> Result<Option<Result<mail::Read, String>>, ApiError> {
+        let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) else {
+            return Ok(None);
+        };
+        if !server.reached().is_some_and(Service::mail) {
+            return Ok(None);
+        }
+        if self.reads.is_some() {
+            return Ok(Some(Err(format!("There is no tool called {}.", tool.name))));
+        }
+        let args = Value::Object(tool.sent_args(input));
+        let called = servers::call_tool(conn, server, remote, args).await?;
+        Ok(Some(mail::read(server, called)))
+    }
+
     /// Runs a read now: the text, cut to `RESULT_LIMIT`, and whether it
     /// failed.
     pub(super) async fn call(
@@ -1701,6 +1732,18 @@ pub(super) async fn summary(
         return extension_tools::summary(conn, account, zone, keys_from, declared, args).await;
     }
     if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
+        // The line outlives the arguments of a message, and a search of mail
+        // can name a person.
+        if let Some(service) = server.reached() {
+            if let Some(sends) = service.sends.filter(|sends| sends.tool == remote) {
+                return Ok(reply::summary(service, sends));
+            }
+            if service.mail() {
+                let what = service.reads.iter().find(|r| r.tools.contains(&&**remote));
+                let what = what.map_or("Use a tool", |r| r.label);
+                return Ok(format!("{what} in {}", service.name));
+            }
+        }
         let hint = args
             .values()
             .find(|v| v.as_str().is_some_and(|s| !params::blank(s)))

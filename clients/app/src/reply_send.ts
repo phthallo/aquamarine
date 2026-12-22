@@ -3,7 +3,8 @@
 // before anything goes to the server; closing the tab or going offline in
 // that time cancels it. While no card shows the wait, a notice does. The
 // server makes sure that one message is sent once, whatever a second tab
-// or device does.
+// or device does. A mail draft goes to the member's own mailbox, so it is
+// saved without the wait.
 import { batch, createSignal } from "solid-js";
 import type { Store } from "./store";
 import type { AiAction, ReplyThread } from "./types";
@@ -33,7 +34,7 @@ export interface Conversation { thread?: ReplyThread | undefined; error?: string
 // Only the service's page in Settings can put these right.
 export const signedOut = (talk: Conversation | undefined) => ["sign_in", "off", "gone"].includes(talk?.code ?? "");
 
-interface Pending { store: Store; id: string; name: string; text: string; seen: string; again: string | undefined; generation: number; started: number; end: () => void }
+interface Pending { store: Store; id: string; name: string; draft: boolean; text: string; seen: string; again: string | undefined; generation: number; started: number; end: () => void }
 type Sent = (name: string, link: string) => void;
 
 const [flows, setFlows] = createSignal<ReadonlyMap<string, Flow>>(new Map());
@@ -103,7 +104,8 @@ export async function saveDraft(store: Store, action: AiAction) {
 
 // Who a message goes to, as far as its service's answer says.
 export function nameOf(action: AiAction, thread: ReplyThread | undefined): string {
-  const { service, direct } = action.reply!;
+  const { service, direct, draft } = action.reply!;
+  if (draft && thread?.person) return thread.person;
   if (thread?.person) return `${thread.person} in ${direct ? "a direct message" : thread.channel ? `#${thread.channel}` : service}`;
   return thread?.channel ? `#${thread.channel}` : service;
 }
@@ -113,6 +115,9 @@ export function titleOf(action: AiAction, thread: ReplyThread | undefined): stri
   // A new post in a channel comes with no messages.
   return `${thread.messages.length ? "Reply in a thread in" : "Message to"} #${thread.channel}`;
 }
+
+export const sentTo = (draft: boolean, name: string) => (draft ? `Draft to ${name} saved` : `Sent to ${name}`);
+const notSentTo = (p: Pick<Pending, "draft" | "name">) => (p.draft ? `Draft to ${p.name} not saved` : `Not sent to ${p.name}`);
 
 export async function loadConversation(store: Store, id: string) {
   if (conversationOf(id)?.loading) return;
@@ -160,24 +165,26 @@ function showAway() {
   });
 }
 
-// Starts the wait for what the card shows now. `again`: the member decided
-// to repeat a send that got no answer.
+// Starts the wait for what the card shows now, or saves it as a draft.
+// `again`: the member decided to repeat a send that got no answer.
 export function startSend(store: Store, action: AiAction, text: string, thread: ReplyThread) {
   const { id, reply } = action;
   if (pending.has(id) || flowOf(id)?.at === "sending") return;
+  const p: Pending = {
+    store, id, text, name: nameOf(action, thread), draft: reply!.draft, seen: thread.seen, generation: store.generation, started: Date.now(),
+    again: reply!.state === "unconfirmed" ? reply!.started_at ?? undefined : undefined,
+    end: () => {}
+  };
+  if (p.draft) return void fire(p);
   const timer = setTimeout(() => void fire(p), WAIT_MS);
   const forget = undoFirst(() => {
     undoSend(id);
-    tell(p, `Not sent to ${p.name}`, "done");
+    tell(p, notSentTo(p), "done");
   });
-  const p: Pending = {
-    store, id, text, name: nameOf(action, thread), seen: thread.seen, generation: store.generation, started: Date.now(),
-    again: reply!.state === "unconfirmed" ? reply!.started_at ?? undefined : undefined,
-    end: () => {
-      clearTimeout(timer);
-      forget();
-      pending.delete(id);
-    }
+  p.end = () => {
+    clearTimeout(timer);
+    forget();
+    pending.delete(id);
   };
   pending.set(id, p);
   setFlow(id, { at: "waiting" });
@@ -206,7 +213,7 @@ function tell(p: Pending, text: string, kind: "warning" | "done" = "warning") {
 
 function fail(p: Pending, error: string) {
   setFlow(p.id, { at: "failed", error });
-  tell(p, `Not sent to ${p.name}. ${error}`);
+  tell(p, `${notSentTo(p)}. ${error}`);
 }
 
 async function fire(p: Pending) {
@@ -216,7 +223,7 @@ async function fire(p: Pending) {
   if (store.stale(p.generation)) {
     setFlow(id, null);
     showAway();
-    return tell(p, `Not sent to ${p.name}. You left its workspace.`);
+    return tell(p, `${notSentTo(p)}. You left its workspace.`);
   }
   if (late) {
     showAway();
@@ -235,7 +242,7 @@ async function fire(p: Pending) {
       }
       if (store.stale(p.generation)) {
         setFlow(id, null);
-        return tell(p, `Not sent to ${p.name}. You left its workspace.`);
+        return tell(p, `${notSentTo(p)}. You left its workspace.`);
       }
     }
     sent(p, await store.api.sendAiReply(id, { text: p.text, seen: p.seen, again: p.again }));
@@ -248,10 +255,10 @@ async function fire(p: Pending) {
 export async function follow(store: Store, action: AiAction) {
   const generation = store.generation;
   const now = await recheck(store, action.id);
-  if (now?.status === "applied") sent({ store, id: action.id, generation, name: nameOf(action, conversationOf(action.id)?.thread) }, now);
+  if (now?.status === "applied") sent({ store, id: action.id, generation, draft: action.reply!.draft, name: nameOf(action, conversationOf(action.id)?.thread) }, now);
 }
 
-function sent(p: Pick<Pending, "store" | "id" | "name" | "generation">, done: AiAction) {
+function sent(p: Pick<Pending, "store" | "id" | "name" | "draft" | "generation">, done: AiAction) {
   const link = done.result?.link || conversationOf(p.id)?.thread?.link || "";
   const show = cards.get(p.id);
   batch(() => {
@@ -262,7 +269,7 @@ function sent(p: Pick<Pending, "store" | "id" | "name" | "generation">, done: Ai
     show?.(p.name, link);
     p.store.ai.set(done);
   });
-  if (!show) notice({ text: `Sent to ${p.name}` });
+  if (!show) notice({ text: sentTo(p.draft, p.name) });
 }
 
 async function refused(p: Pending, e: unknown) {
@@ -279,7 +286,7 @@ async function refused(p: Pending, e: unknown) {
       setConversation(id, { thread: data.thread as ReplyThread });
       setFlow(id, { at: "newer", from: before?.[before.length - 1]?.id ?? null, text: p.text });
     });
-    return tell(p, `Not sent to ${p.name}. There’s a newer message.`);
+    return tell(p, `${notSentTo(p)}. There’s a newer message.`);
   }
   if (now) store.ai.set(now);
   // The conversation could not be read, so this send did not go out. An
@@ -288,7 +295,7 @@ async function refused(p: Pending, e: unknown) {
   if (signedOut(talk) || (data?.code && now?.reply?.state === "unconfirmed")) {
     setConversation(id, talk);
     setFlow(id, null);
-    return tell(p, `Not sent to ${p.name}. ${errorText(e)}`);
+    return tell(p, `${notSentTo(p)}. ${errorText(e)}`);
   }
   // The card shows a send that got no answer from the action itself.
   if (now && (now.status !== "proposed" || now.reply?.state !== "waiting")) {
@@ -298,7 +305,7 @@ async function refused(p: Pending, e: unknown) {
   fail(p, errorText(e));
 }
 
-const notConfirmed = (p: Pending) => `Your message to ${p.name} may not have been sent.`;
+const notConfirmed = (p: Pending) => (p.draft ? `Your draft to ${p.name} may not have been saved.` : `Your message to ${p.name} may not have been sent.`);
 
 async function unanswered(p: Pending) {
   setFlow(p.id, { at: "unanswered" });
