@@ -295,6 +295,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 
 - browser-extension/capture-from-the-browser.md: the popup, Alt+Shift+A, what is captured.
 - browser-extension/extension-sign-in-and-options.md: connecting it to a server and its options page.
+- browser-extension/browser-tasks.md: a task the AI does in the member's own browser: starting, watching, stopping, results.
 
 ### External
 
@@ -439,6 +440,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | workspace-folder/workspace-folder | drafted |
 | browser-extension/capture-from-the-browser | drafted |
 | browser-extension/extension-sign-in-and-options | drafted |
+| browser-extension/browser-tasks | drafted |
 | external/api-tokens | drafted |
 | external/mcp-server | drafted |
 | external/integrations | drafted |

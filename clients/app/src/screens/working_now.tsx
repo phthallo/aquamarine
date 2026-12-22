@@ -5,6 +5,8 @@ import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
+import type { BrowserTask } from "../types";
+import { sitesDone } from "../browser_task";
 import { fmtMinutes, fmtRelative, fmtTime } from "../format";
 import { plainText } from "../markdown";
 import { setTodayTab } from "../needs";
@@ -33,6 +35,18 @@ function where(item: WorkItem) {
   return on.platform === "runner" ? `on ${on.device_name || "a runner"}` : `on ${on.device_name || "a device"}`;
 }
 
+// A browser task's place: "2 of 4 sites", or what holds it up.
+function browserMeta(task: BrowserTask) {
+  if (task.state === "planning") return "finding sites";
+  if (task.state === "ready") return "ready to open";
+  if (task.state === "paused") return "paused";
+  return task.waiting.length ? "needs you" : sitesDone(task);
+}
+
+// What a browser task does now, with the site it is on.
+const browserSteps = (task: BrowserTask) =>
+  task.sites.filter((s) => s.step && (s.state === "now" || s.state === "waiting")).map((s) => `${s.site}: ${s.step}`);
+
 // "2 changes" and "3 min", "run 2" and "1 min", or "next run 16:00", with
 // where it runs.
 function metaOf(store: Store, item: WorkItem, now: number) {
@@ -40,6 +54,7 @@ function metaOf(store: Store, item: WorkItem, now: number) {
   if (item.kind === "waiting") {
     parts.push(`next run ${fmtTime(item.next_at, store.timeFormat, store.timezone)}`);
   } else {
+    if (item.browser) parts.push(browserMeta(item.browser));
     if (item.kind === "session" && item.run_number) parts.push(`run ${item.run_number}`);
     if (item.step_count) parts.push(changes(item.step_count));
     const minutes = Math.max(0, Math.floor((now - Date.parse(item.at)) / 60_000));
@@ -66,11 +81,20 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; compact: boolean; 
   const title = () => titleOf(store(), item());
   const writer = () => (item().writer.kind === "ai" ? writerName(item()) : item().writer.name ?? item().title);
   const open = () => {
+    if (item().browser) return () => void attempt(() => import("./browser_task").then((m) => { void m.showBrowserTask(props.store, props.nav, item().id, title()); }));
     const t = item().target;
     if (!t) return undefined;
     return () => (t.kind === "task" ? props.nav.task(t.id) : props.nav.page(t.id));
   };
-  const steps = () => (props.steps == null ? item().steps : item().steps.slice(-props.steps));
+  const steps = () => {
+    const browser = item().browser;
+    if (browser) return browserSteps(browser);
+    return props.steps == null ? item().steps : item().steps.slice(-props.steps);
+  };
+  const live = () => {
+    const browser = item().browser;
+    return browser ? browser.state === "planning" || (browser.state === "running" && !browser.waiting.length) : item().kind !== "waiting";
+  };
   return (
     <WorkRow
       hue={writerHue(item().writer.kind)}
@@ -78,9 +102,9 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; compact: boolean; 
       title={title() === writer() ? "" : title()}
       meta={metaOf(store(), item(), now())}
       onOpen={open()}
-      live={item().kind !== "waiting"}
+      live={live()}
       steps={steps()}
-      earlierSteps={item().step_count - steps().length}
+      earlierSteps={item().browser ? 0 : item().step_count - steps().length}
       compact={props.compact}
       from={item().handed_by && {
         name: item().handed_by!.name,

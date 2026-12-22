@@ -38,6 +38,7 @@ export abstract class StoreSync extends StoreSession {
       this.syncSoon();
       this.ai.heard();
       this.workWatch?.changed();
+      this.tellRuns(null);
     },
     down: () => {
       this.ai.heard();
@@ -51,12 +52,14 @@ export abstract class StoreSync extends StoreSession {
     // follows it: what Needs you counts may have changed.
     run: (piece) => {
       if (!this.ai.piece(piece) && piece.status !== "running") this.needsChanged();
+      this.tellRuns(piece.id);
     },
     missed: () => {
       this.syncSoon();
       this.ai.heard();
       this.needsChanged();
       this.workWatch?.changed();
+      this.tellRuns(null);
     }
     // Reminders come over the stream, so the desktop app keeps it while its
     // window is hidden. The launcher window and a second running copy don't:
@@ -64,6 +67,12 @@ export abstract class StoreSync extends StoreSession {
   }, () => desktopKeys() && !this._secondCopy);
   // Set by working.ts, which loads later, while something shows its rows.
   workWatch: { changed(): void; down(): void } | null = null;
+  // Told the id of each run the stream names, or null when any of them may
+  // have changed.
+  readonly runWatch = new Set<(id: string | null) => void>();
+  private tellRuns(id: string | null) {
+    for (const tell of [...this.runWatch]) tell(id);
+  }
   private needsAsked = false;
 
   // Proposals and `GET /needs` asked again, once for a burst of run ends.

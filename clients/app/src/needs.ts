@@ -3,7 +3,7 @@
 // this device already holds, so it shows with no request.
 import { createSignal } from "solid-js";
 import type { Store } from "./store";
-import type { AiAction, AiRun, FollowUp, StuckTask } from "./types";
+import type { AiAction, AiRun, BrowserTask, FollowUp, StuckTask } from "./types";
 import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { dayOf } from "./zone";
@@ -179,10 +179,13 @@ export interface RemoteQuestion { id: string; at: string; workflow_name: string 
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.
 export interface PausedWorkflow { id: string; at: string; workflow_name: string; error: string | null; agent?: AgentRef }
 
+// A task in the member's own browser that waits for them; `id` is its run's.
+export interface BrowserNeed { id: string; at: string; browser: BrowserTask }
+
 // With the store generation they were fetched in, so another workspace's
 // questions never show. `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }>({ generation: -1, items: [], paused: [], capped: [] });
+const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[] }>({ generation: -1, items: [], paused: [], capped: [], browser: [] });
 
 export function pausedWorkflows(store: Store): PausedWorkflow[] {
   const { generation, paused } = remote();
@@ -205,14 +208,21 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
   return items.filter((q) => !local.has(q.id));
 }
 
+// Browser tasks that wait for the member's approval or answer.
+export function browserNeeds(store: Store): BrowserNeed[] {
+  const { generation, browser } = remote();
+  return store.stale(generation) ? [] : browser;
+}
+
 // Fetched when Today shows and after an answer; a failure keeps the last.
 export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   try {
-    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "changes" })[] }>("/needs", { limit: "50" });
+    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "changes" })[] }>("/needs", { limit: "50" });
     if (store.stale(generation)) return;
     setRemote({
       generation,
+      browser: page.items.filter((i): i is { kind: "browser" } & BrowserNeed => i.kind === "browser"),
       items: page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind === "question"),
       paused: page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused"),
       capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
@@ -241,6 +251,7 @@ export function needsCount(store: Store): number {
     + remoteQuestions(store).length
     + pausedWorkflows(store).length
     + cappedWorkflows(store).length
+    + browserNeeds(store).length
     + (host?.trayRows(today).filter((o) => !hidden.has(laterKey.offer(o))).length ?? 0)
     + (host?.peopleProposals(today).length ? 1 : 0)
     + chat.found.filter((f) => !f.added && !hidden.has(laterKey.found(f))).length

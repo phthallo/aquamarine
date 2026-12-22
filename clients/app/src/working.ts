@@ -5,8 +5,9 @@
 // with the first of them.
 import { createSignal } from "solid-js";
 import type { Store } from "./store";
-import type { RanOn } from "./types";
+import type { BrowserTask, RanOn } from "./types";
 import { ApiError } from "./api";
+import { refreshNeeds } from "./needs";
 import { setWorkingOn } from "./views/task_meta";
 import { takeEarly } from "./today_early";
 export interface WorkItem {
@@ -26,6 +27,8 @@ export interface WorkItem {
   // The summaries of the changes the run has made, oldest first.
   steps: string[];
   step_count: number;
+  // Only on a task in the member's own browser.
+  browser?: BrowserTask | null;
 }
 
 // A run that ended.
@@ -80,7 +83,13 @@ export function writerName(item: Pick<WorkItem, "writer">) {
   return item.writer.name || "AI";
 }
 
+// How many approvals the browser tasks wait for, which Needs you counts.
+let asks = 0;
+
 function publish(items: WorkItem[]) {
+  const now = items.reduce((n, item) => n + (item.browser?.waiting.length ?? 0), 0);
+  if (now !== asks && watched) void refreshNeeds(watched);
+  asks = now;
   const on = new Map<string, string>();
   for (const item of items) if (item.target && item.kind !== "waiting" && !on.has(item.target.id)) on.set(item.target.id, writerName(item));
   setWorkingOn(on);
@@ -174,6 +183,11 @@ function changed() {
   }, GROUP_MS);
 }
 
+// The stream sends no `working` for a browser task's steps, only its run.
+function runChanged(id: string | null) {
+  if (state().items.some((item) => item.browser && item.id === id)) changed();
+}
+
 function onVisible() {
   if (visible()) void tick();
 }
@@ -186,6 +200,7 @@ export function watchWorking(store: Store): () => void {
   watchers++;
   watched = store;
   store.workWatch = { changed, down: arm };
+  store.runWatch.add(runChanged);
   if (watchers === 1) {
     document.addEventListener("visibilitychange", onVisible);
     void tick();
@@ -196,7 +211,10 @@ export function watchWorking(store: Store): () => void {
     clearTimeout(timer);
     clearTimeout(grouped);
     grouped = undefined;
-    if (watched) watched.workWatch = null;
+    if (watched) {
+      watched.workWatch = null;
+      watched.runWatch.delete(runChanged);
+    }
     watched = null;
   };
 }

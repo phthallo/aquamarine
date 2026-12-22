@@ -24,7 +24,7 @@
 .needs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .needs-change { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-base); }
 .needs-change[data-status="rejected"] { color: var(--ink-3); text-decoration: line-through; }
-.needs-change-text { min-width: 0; overflow-wrap: anywhere; }
+.needs-change-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* A booking visitor's message: outside text, quiet, two lines until More. */
 .needs-message { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; color: var(--ink-2); }
 .needs-message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }

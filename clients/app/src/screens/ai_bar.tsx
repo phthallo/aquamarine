@@ -28,6 +28,7 @@ import { Chip } from "~/ui/chip";
 import "../styles/related.css";
 
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
+const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
 
 const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
 const LIST_NAMES: [RefKey, string][] = [["task_ids", "task"], ["event_ids", "event"], ["page_ids", "note"], ["project_ids", "project"], ["days", "day"], ["records", "record"]];
@@ -592,6 +593,9 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
             <span class="title">{link().title}</span>
             <span class="site">{link().site}</span>
           </a>
+        )}</Match>
+        <Match when={block().type === "browser_task" && (block() as Extract<AiBlock, { type: "browser_task" }>)}>{(b) => (
+          <SuggestedTask store={props.store} nav={props.nav} route={props.route} run={props.run} at={blockIndex(props.run, block())} block={b()} />
         )}</Match>
         <Match when={block().type === "proposals"}>
           <Index each={groupActions(props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} />}</Index>
