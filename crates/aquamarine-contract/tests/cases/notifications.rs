@@ -1,6 +1,6 @@
 //! Quiet hours, digests and event reminders (`src/routes/notifications.rs`,
 //! `src/reminders.rs`).
-use aquamarine_contract::{Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use chrono::{NaiveDateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -22,7 +22,79 @@ pub const CASES: &[Case] = &[
         "notifications/focus-and-meetings-hold-until-they-end",
         focus_and_meetings,
     ),
+    case(
+        "notifications/limited-run-and-weekly-report-marked-read",
+        limited_run_and_weekly_report_read,
+    ),
 ];
+
+/// The notices of a workflow a limited client could not run and of the
+/// agents' weekly report are marked read one by one, and both by Mark all
+/// read.
+fn limited_run_and_weekly_report_read(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let note = kim.create("/pages", json!({ "title": "Plan", "body": "Beans" }))?;
+    kim.create(
+        "/workflows",
+        json!({ "name": "Share", "instructions": null, "tool": "notes_publish",
+            "tool_arguments": { "id": note, "confirm": true },
+            "starts": [{ "kind": "change", "on_record": "Task", "on_action": "created" }] }),
+    )?;
+    let client = kim.scoped(&["read:tasks", "write:tasks"])?;
+    env.call(
+        "POST",
+        "/tasks",
+        Some(&client),
+        Some(&kim.account()),
+        Body::Json(&json!({ "title": "From the client" })),
+    )?
+    .status(201)?;
+    run_job(env, "WorkflowsDueJob", json!({}))?;
+    // Stored as `AgentsWeeklyJob` stores it. The job itself writes one only
+    // on a Sunday evening.
+    env.insert(
+        sqlx::query(
+            "INSERT INTO notifications (account_id, user_id, kind, title, body, path, \
+             created_at, updated_at) VALUES ($1, $2, 'agents_weekly', 'Agents this week', \
+             '3 done by 1 agents', $3, $4, $4) RETURNING id",
+        )
+        .bind(kim.account_id)
+        .bind(kim.user_id)
+        .bind(format!("/{}/agents", kim.account_id))
+        .bind(now()),
+    )?;
+
+    let list = kim.get("/notifications")?;
+    let mut wrong = Vec::new();
+    for kind in ["workflow_limited", "agents_weekly"] {
+        let id = list
+            .body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|n| n["kind"] == json!(kind))
+            .and_then(|n| n["id"].as_str())
+            .ok_or_else(|| format!("no {kind} notification: {}", list.body))?;
+        let path = format!("/notifications/{id}");
+        let read = kim.patch(&path, json!({ "read": true }))?;
+        if read.status != 200 || read.at("/read_at").is_null() {
+            wrong.push(format!("{kind}: {} {}", read.status, read.body));
+        }
+        let unread = kim.patch(&path, json!({ "read": false }))?;
+        if unread.status != 200 || !unread.at("/read_at").is_null() {
+            wrong.push(format!("{kind} unread: {} {}", unread.status, unread.body));
+        }
+    }
+    let all = kim.post("/notifications/read_all", json!({}))?;
+    if all.status != 200 || all.pluck("", "read_at").iter().any(Value::is_null) {
+        wrong.push(format!("read_all: {} {}", all.status, all.body));
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(wrong.join("; "))
+    }
+}
 
 /// Runs Kim's one-step `notify_me` workflow `id` and waits for the run to end.
 fn ping(ws: &Workspace, id: &str, runs: usize) -> Outcome {

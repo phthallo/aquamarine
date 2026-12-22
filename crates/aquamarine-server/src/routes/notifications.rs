@@ -60,30 +60,6 @@ pub(crate) const EXTENSION_UPDATED: &str = "extension_updated";
 /// What a workflow's `notify_me` step tells its owner.
 pub(crate) const WORKFLOW_NOTICE: &str = "workflow_notice";
 
-const KINDS: &[&str] = &[
-    super::ai::auto_offer::NOTICE,
-    MEMBER_JOINED,
-    EVENT_REMINDER,
-    DIGEST,
-    EXTENSION_UPDATED,
-    "routine_due",
-    "sync_error",
-    TASK_REMINDER,
-    "workflow_failed",
-    "workflow_fallback",
-    "workflow_key",
-    "workflow_key_ending",
-    "workflow_key_removed",
-    "workflow_key_saved",
-    "workflow_key_search",
-    "workflow_limit",
-    "workflow_loop",
-    WORKFLOW_NOTICE,
-    "workflow_proposed",
-    "workflow_review",
-    "workflow_waiting",
-];
-
 /// What a notification for one member says.
 pub(crate) struct ForMember<'a> {
     pub(crate) account: Uuid,
@@ -328,27 +304,6 @@ pub(crate) async fn list(
     .collect()
 }
 
-/// `Notification`'s validations, which every `update!` runs.
-fn validate(row: &PgRow) -> Result<(), ApiError> {
-    let kind: String = row.try_get("kind")?;
-    let title: String = row.try_get("title")?;
-    let mut errors = Vec::new();
-    if !KINDS.contains(&kind.as_str()) {
-        errors.push("Kind is not included in the list".to_string());
-    }
-    if params::blank(&title) {
-        errors.push("Title can't be blank".to_string());
-    }
-    if title.chars().count() > 200 {
-        errors.push("Title is too long (maximum is 200 characters)".to_string());
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(params::invalid(&errors))
-    }
-}
-
 /// Marks `row` read or unread for `user`. The update is logged either way.
 async fn set_read_at(
     conn: &mut PgConnection,
@@ -356,8 +311,7 @@ async fn set_read_at(
     row: &PgRow,
     user: Uuid,
     read_at: Option<NaiveDateTime>,
-) -> Result<(), ApiError> {
-    validate(row)?;
+) -> Result<(), sqlx::Error> {
     let id: Uuid = row.try_get("id")?;
     changes.updated("Notification", id);
     if row.try_get::<Option<NaiveDateTime>, _>("read_at")? == read_at {
