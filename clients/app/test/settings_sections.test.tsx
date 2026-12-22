@@ -1308,7 +1308,7 @@ describe("settings sections", () => {
       // review starts open.
       const rows = [...el.querySelectorAll<HTMLDetailsElement>(".ai-history-thread .run-row")];
       expect(rows.map((r) => [r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""), r.querySelector(".run-state")!.textContent, r.open])).toEqual([
-        ["", "1 to review", true], ["", "Running", false], [" · asked by Claude", "No changes", false]
+        ["", "1 to review", true], ["", "Running", false], [". Asked by Claude", "No changes", false]
       ]);
     } finally {
       vi.useRealTimers();
@@ -1436,7 +1436,7 @@ describe("settings sections", () => {
         button(rowOf(el, "Tidy tasks"), "Tidy tasks").click();
         await wait();
         const runs = () => [...el.querySelectorAll<HTMLElement>(".ai-history-thread .run-row")];
-        expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist", " · asked by Zed"]);
+        expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([". Started by Claude", ". Asked by Claude", ". Started by Cursor", ". Started by Todoist", ". Asked by Zed"]);
         expect(runs().map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
           "Ran with Claude's access (tasks only) Give full access",
           "Ran with limited access (tasks only)",
@@ -1490,7 +1490,7 @@ describe("settings sections", () => {
       await wait();
       expect(el.querySelector(".ai-history-thread > .hint")!.textContent).toBe("Waiting for one of your devices");
       expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((r) => r.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([
-        " · On this device", " · On Work laptop", " · On a device", " · On your runner Home server", " · On the server", ""
+        ". On this device", ". On Work laptop", ". On a device", ". On your runner Home server", ". On the server", ""
       ]);
     } finally {
       vi.useRealTimers();
@@ -1808,14 +1808,18 @@ describe("settings sections", () => {
     ]);
   });
 
-  it("opens a workflow's runs from its own Workflows tab, which marks its pause read and keeps what is still to review unread", async () => {
-    const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status: "proposed", error: null, remote: false, server: null, undoable: false, client: null };
+  it.each([
+    { waits: "in the newest run", status: "proposed", waiting: 1, unread: ["other", "review"] },
+    { waits: "only in a run older than the ones loaded", status: "dismissed", waiting: 1, unread: ["other", "review"] },
+    { waits: "nowhere", status: "dismissed", waiting: 0, unread: ["other"] }
+  ])("opens a workflow's runs from its own Workflows tab, which marks its pause read, and its review only when no change waits: one waits $waits", async ({ status, waiting, unread }) => {
+    const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status, error: null, remote: false, server: null, undoable: false, client: null };
     const failed = { id: "r1", conversation_id: "r1", prompt: "Do it", reply: "", status: "failed", error: "The model stopped answering", question: null, actions: [action], created_at: "2026-11-03T07:00:00Z" };
     const notice = (id: string, kind: string, workflow: string) => ({ id, kind, title: id, body: "", path: `/a1/settings/ai?workflow=${workflow}`, read_at: null, created_at: "2026-11-03T07:05:00Z" });
     const paused = { ...saved, enabled: false, failures: 3 };
     const server = fakeServer({
       ai: {},
-      workflows: [{ ...paused, id: "w1", name: "Sort" }, { ...paused, id: "w2", name: "Other" }],
+      workflows: [{ ...paused, id: "w1", name: "Sort", waiting }, { ...paused, id: "w2", name: "Other" }],
       workflowRuns: { w1: [failed] },
       notifications: [notice("pause", "workflow_paused", "w1"), notice("review", "workflow_review", "w1"), notice("other", "workflow_paused", "w2")]
     });
@@ -1826,7 +1830,7 @@ describe("settings sections", () => {
     try {
       await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "GET" && r.path === "/workflows/w1/runs")).toBe(true));
       await vi.waitFor(() => expect(screen.el.textContent).toContain("Call the bank"));
-      expect(store.notificationList.filter((n) => !n.read_at).map((n) => n.id).sort()).toEqual(["other", "review"]);
+      await vi.waitFor(() => expect(store.notificationList.filter((n) => !n.read_at).map((n) => n.id).sort()).toEqual(unread));
     } finally {
       screen.dispose!();
     }

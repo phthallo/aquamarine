@@ -16,7 +16,8 @@ const RECENT = 12;
 
 type Pick = { record: "Task" | "Page"; id: string; label: string; at: string };
 
-export function WorkflowTry(props: { store: Store; workflow: Workflow }) {
+// `blocked`: why nothing can be tried now, such as edits that aren't saved.
+export function WorkflowTry(props: { store: Store; workflow: Workflow; blocked?: string | undefined }) {
   const api = () => props.store.api;
   const [run, setRun] = createSignal<AiRun | null>(null);
   const [error, setError] = createSignal("");
@@ -68,13 +69,13 @@ export function WorkflowTry(props: { store: Store; workflow: Workflow }) {
     <section class="workflow-try" aria-label="Try">
       <div class="workflow-try-row">
         <Show when={changeStarts().length}>
-          <Button size="sm" variant="outline" disabled={running()} onClick={() => void start({ on: "last_week" })}>Try on last week</Button>
+          <Button size="sm" variant="outline" disabled={running() || !!props.blocked} title={props.blocked} onClick={() => void start({ on: "last_week" })}>Try on last week</Button>
         </Show>
         <select aria-label="Record to try on" value={picked()} onChange={(e) => setPicked(e.currentTarget.value)}>
           <option value="">Pick a record</option>
           <For each={recent()}>{(p) => <option value={`${p.record}:${p.id}`}>{p.label || "Untitled"}</option>}</For>
         </select>
-        <Button size="sm" variant="outline" disabled={running() || !picked()} onClick={tryRecord}>Try on this record</Button>
+        <Button size="sm" variant="outline" disabled={running() || !picked() || !!props.blocked} title={props.blocked} onClick={tryRecord}>Try on this record</Button>
       </div>
       <p class="hint" role="status">{error() || (running() ? "Trying…" : run() ? "Nothing from a try is saved." : "")}</p>
       <Show when={run() && !running() ? run() : null}>{(r) => <AiRunView run={r()} store={props.store} bare />}</Show>

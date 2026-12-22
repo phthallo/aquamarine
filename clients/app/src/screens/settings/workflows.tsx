@@ -42,6 +42,7 @@ const EXAMPLES: Example[] = [
 
 // How a fixed step's reply starts (`fixed_step::run` on the server).
 const DEVICE_REPLY = "Waiting for one of your devices";
+const SAVE_FIRST = "Save your edits first";
 const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
 
 const failed = (w: Workflow) => !w.enabled && w.failures >= FAILURES_TO_PAUSE;
@@ -264,7 +265,10 @@ export function Workflows(props: {
   }, { defer: true }));
   // Its open runs show why it was paused. With nothing left to review, its
   // "changes to review" notification is done too.
-  createEffect(on([open, waiting], ([id, now]) => {
+  // A change can wait in a run older than the ones loaded, which only the
+  // workflow's own count has.
+  const toDecide = createMemo(() => Math.max(waiting(), byId(open() ?? "")?.waiting ?? 0));
+  createEffect(on([open, toDecide], ([id, now]) => {
     if (!id) return;
     const seen = now > 0 ? ["workflow_paused"] : ["workflow_paused", "workflow_review"];
     const done = store().notificationList.filter((n) => seen.includes(n.kind) && !n.read_at && n.path?.endsWith(`?workflow=${id}`));
@@ -393,10 +397,14 @@ export function Workflows(props: {
   });
 
   // What the form holds, to tell whether the member changed it since it was filled.
-  const formState = () => JSON.stringify([
-    name(), startsOf(draft), conditionsOf(draft), agent(), instructions(), fixed(), toolName(), values(), more(), fetches(), servers(), level(), device(),
-    [...fullAccess()], [...fullIntegrations()], chosenKeys() && [...chosenKeys()!], keyDays(), keySearch(), searchAfter(), saveAfter()
-  ]);
+  const formState = () => {
+    // Tracks every field of the draft: `startsOf` and `conditionsOf` read it untracked.
+    JSON.stringify(draft);
+    return JSON.stringify([
+      name(), startsOf(draft), conditionsOf(draft), agent(), instructions(), fixed(), toolName(), values(), more(), fetches(), servers(), level(), device(),
+      [...fullAccess()], [...fullIntegrations()], chosenKeys() && [...chosenKeys()!], keyDays(), keySearch(), searchAfter(), saveAfter()
+    ]);
+  };
   const [filled, setFilled] = createSignal("");
   const unsaved = () => formOpen() && formState() !== filled();
   // Runs `change`, which fills the form without the member, so it isn't an edit.
@@ -861,7 +869,7 @@ export function Workflows(props: {
   // Set while AI is off for a workflow that uses a model.
   const needsAi = (w: Workflow) => (props.enabled || !usesModel(w) ? {} : { disabled: true, title: NEEDS_AI });
   // A run uses the saved workflow, not the open form's edits.
-  const needsSave = (w: Workflow) => (unsaved() ? { disabled: true, title: "Save your edits first" } : needsAi(w));
+  const needsSave = (w: Workflow) => (unsaved() ? { disabled: true, title: SAVE_FIRST } : needsAi(w));
   // Tasks are handed to an agent through this workflow, so it stays with it.
   const takesTasks = () => !!editing()?.agent_id && JSON.stringify(editing()!.conditions ?? null).includes('"task_assignee"');
   const runsWith = () => (allTools() ? "none" : agent());
@@ -884,7 +892,8 @@ export function Workflows(props: {
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
-    return [capital(text), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "retry", usageText(r)].filter(Boolean).join(" · ");
+    return [text, by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "retry", usageText(r)]
+      .filter((p): p is string => !!p).map(capital).join(". ");
   };
   // "1,240 tokens, about 0.02" from the member's prices per million tokens.
   const usageText = (r: AiRun) => {
@@ -1042,7 +1051,7 @@ export function Workflows(props: {
     <section class="ai-history-thread workflow-runs" aria-labelledby="workflow-runs">
       <h3 id="workflow-runs">Runs</h3>
       <Show when={facts(w)}>{(text) => <p class="hint">{text()}</p>}</Show>
-      <Show when={w.runs_on !== "device"}><WorkflowTry store={props.store} workflow={w} /></Show>
+      <Show when={w.runs_on !== "device"}><WorkflowTry store={props.store} workflow={w} blocked={unsaved() ? SAVE_FIRST : undefined} /></Show>
       <Show when={waitingForDevice(w)}><p class="hint">{DEVICE_REPLY}</p></Show>
       <For each={runs()} fallback={<Show when={!waitingForDevice(w)}><p class="muted">No runs yet</p></Show>}>{(r) => {
         const state = () => runState(store(), r);
@@ -1142,7 +1151,7 @@ export function Workflows(props: {
             <Show when={!owned() && risky()}><div class="hint">On Auto, a fetched page could make it leak data.</div></Show>
           </div>
           <Show when={!owned()}>
-          <Show when={more().length}><span class="label" id="workflow-step-1">Step 1</span></Show>
+          <span class="label">{more().length ? "Step 1" : "Step"}</span>
           <div class="checks" role="radiogroup" aria-label={more().length ? "Step 1 kind" : "Step"}>
             <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>
               <input type="radio" name="workflow-step" checked={!fixed()} disabled={instructionsOff()} onChange={() => setFixed(false)} />Instructions

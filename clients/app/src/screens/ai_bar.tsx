@@ -23,7 +23,7 @@ import type { RefKey } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
 import { placedViews } from "../extensions/placed";
-import { ActionArgs } from "./ai_args";
+import { ActionArgs, hasDetails } from "./ai_args";
 import { Chip } from "~/ui/chip";
 import "../styles/related.css";
 
@@ -124,7 +124,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
             return (
               <li data-status={action().status}>
                 <span class="summary">{summaryText(action())}</span>
-                <Show when={Object.keys(action().arguments || {}).length}>
+                <Show when={hasDetails(action(), props.store)}>
                   <details class="ai-args">
                     <summary>{action().remote && !action().reply ? `Sent to ${action().server}` : "Details"}</summary>
                     <ActionArgs action={action()} store={props.store} />
@@ -247,7 +247,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       state={
         <>
           <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
-          <Show when={!editable() && !props.icons && Object.keys(action().arguments || {}).length}>
+          <Show when={!editable() && !props.icons && hasDetails(action(), props.store)}>
             <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote && !action().reply ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
         </>

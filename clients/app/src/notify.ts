@@ -327,7 +327,7 @@ export function clearNote() {
 // data-bottom-chrome. Screens change under a note that stays, so it is
 // placed again on resize and when a bar comes, goes or changes, once that
 // has stopped for QUIET_MS.
-const BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog], [data-bottom-chrome], .doc-status, .ai-pill-ask";
+const BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog], [data-bottom-chrome], .doc-status, .ai-pill-ask, .workflow-pane .form-actions";
 // Under a modal dialog only the dialog counts: the page behind takes no
 // pointer events and the dialog's scrim covers it.
 const DIALOGS = "[role=dialog], [role=alertdialog]";
