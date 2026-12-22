@@ -34,7 +34,7 @@ function target(path: string | null | undefined): ((nav: Pick<Nav, "go" | "task"
   if ((m = rest.match(/^settings\/ai\?workflow=([^&]+)$/))) { const id = m[1]; return (nav) => nav.go(`workflows?workflow=${id}`); }
   if (rest === "settings/encryption" || rest === "settings/workspace" || rest === "settings/extensions") return (nav) => nav.go(rest);
   if (rest.startsWith("settings")) return (nav) => nav.go("settings");
-  if (["today", "tasks", "inbox", "agents"].includes(rest)) return (nav) => nav.go(rest);
+  if (["today", "tasks", "inbox", "agents", "activity"].includes(rest)) return (nav) => nav.go(rest);
   return null;
 }
 
