@@ -34,6 +34,7 @@ pub(crate) mod oauth;
 pub mod onboarding;
 pub mod people;
 pub mod providers;
+mod record_changes;
 mod references;
 pub(crate) mod reviewer;
 pub(crate) mod rule_passes;
