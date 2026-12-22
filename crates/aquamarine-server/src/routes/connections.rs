@@ -95,6 +95,11 @@ pub(crate) const PROVIDERS: &[Provider] = &[
                 kind: Kind::Boolean(true),
             },
             Setting {
+                key: "push_events",
+                label: "Send calendar events to Google",
+                kind: Kind::Boolean(false),
+            },
+            Setting {
                 key: "calendar_id",
                 label: "Calendar",
                 kind: Kind::Text("primary"),
@@ -319,24 +324,28 @@ async fn update(
         // Rails calls `permit` on it and answers 500.
         Some(_) => return Err(params::bad_request()),
     };
-    let mut merged = connection.settings.as_object().cloned().unwrap_or_default();
+    let mut changed = Map::new();
     for setting in provider.settings {
         if let Some(value) = sent
             .get(setting.key)
             .filter(|v| !matches!(v, Value::Array(_) | Value::Object(_)))
+            .filter(|v| connection.settings.get(setting.key) != Some(v))
         {
-            merged.insert(setting.key.into(), value.clone());
+            changed.insert(setting.key.into(), value.clone());
         }
     }
-    let merged = Value::Object(merged);
-    if merged != connection.settings {
-        sqlx::query("UPDATE connections SET settings = $2, updated_at = $3 WHERE id = $1")
-            .bind(connection.id)
-            .bind(&merged)
-            .bind(time::now())
-            .execute(&state.pool)
-            .await?;
-        connection.settings = merged;
+    if !changed.is_empty() {
+        // Merged in the database, as a sync may be saving keys of its own.
+        connection.settings = sqlx::query_scalar(
+            "UPDATE connections SET settings = settings || $2, updated_at = $3 WHERE id = $1 \
+             RETURNING settings",
+        )
+        .bind(connection.id)
+        .bind(Value::Object(changed))
+        .bind(time::now())
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     }
     Ok(Json(entry(provider, Some(&connection), ctx.zone)))
 }

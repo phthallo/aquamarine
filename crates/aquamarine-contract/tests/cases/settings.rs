@@ -81,6 +81,7 @@ pub const CASES: &[Case] = &[
         "settings/connections-settings-must-be-an-object",
         connection_settings_object,
     ),
+    case("settings/connections-google-calendar", google_calendar),
 ];
 
 fn devices(env: &Env) -> Outcome {
@@ -2170,6 +2171,43 @@ fn connection_lifecycle(env: &Env) -> Outcome {
         return Err("the connection and its sync links should be gone".into());
     }
     ws.delete("/settings/connections/todoist")?.status(404)
+}
+
+/// `push_events` stays off throughout, so nothing here calls Google.
+fn google_calendar(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let base = "/settings/connections/google_calendar";
+    ws.get(&format!("{base}/calendars"))?.status(404)?;
+    ws.post(
+        "/calendar_events",
+        json!({ "title": "Dentist", "starts_at": "2030-01-08T09:00:00Z", "ends_at": "2030-01-08T10:00:00Z" }),
+    )?
+    .status(201)?;
+    env.exec(
+        sqlx::query("INSERT INTO connections (account_id, provider, created_at, updated_at) VALUES ($1, 'google_calendar', now(), now()), ($1, 'todoist', now(), now())")
+            .bind(ws.account_id),
+    )?;
+    let updated = ws.patch(base, json!({ "settings": { "push_tasks": "0" } }))?;
+    updated.same("/connection/settings/push_events", json!(false))?;
+    let calendars = ws.get(&format!("{base}/calendars"))?;
+    calendars.status(200)?;
+    calendars.same("", json!({ "calendars": [], "sign_in_again": true }))?;
+    let events = ws.get(&format!("{base}/events"))?;
+    events.status(200)?;
+    events.same("", json!({ "ready": 1, "repeating": 0, "encrypted": 0 }))?;
+    ws.post(&format!("{base}/events"), json!({}))?
+        .refused(422, "Turn on sending calendar events to Google first.")?;
+    ws.get("/settings/connections/todoist/calendars")?
+        .status(404)?;
+    let reader = ws.scoped(&["read:settings"])?;
+    env.call(
+        "POST",
+        &format!("{base}/events"),
+        Some(&reader),
+        Some(&ws.account()),
+        Body::Json(&json!({})),
+    )?
+    .status(403)
 }
 
 fn connection_refusals(env: &Env) -> Outcome {

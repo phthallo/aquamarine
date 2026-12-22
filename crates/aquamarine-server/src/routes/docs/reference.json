@@ -1023,7 +1023,7 @@
           "scope": [
             "read:calendar"
           ],
-          "description": "An event. An extension's own token reads only its own events."
+          "description": "An event. An extension's own token reads only its own events. While the workspace sends its events to Google Calendar, `google_sync` is `synced`, `pending`, `refused`, `repeating`, `encrypted` or `not_sent`; events from a feed or for a task do not have it."
         },
         {
           "verbs": [
@@ -2407,6 +2407,36 @@
             "write:settings"
           ],
           "description": "Queues a sync of the connection. Answers 202."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/connections/google_calendar/calendars",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "The Google account's `calendars`, each with `id`, `name`, `primary` and `writable`. An `id` is a value of the `calendar_id` setting. `sign_in_again` is true, and the list empty, when the connection may not list them. For the owner and admins."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/connections/google_calendar/events",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "Counts the events made in Aquamarine that have not ended and are not in Google: `ready` ones can be sent, `repeating` and `encrypted` ones cannot. For the owner and admins."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/connections/google_calendar/events",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Sends the `ready` events to Google in the background. Answers 202 with the same counts, or 422 while the `push_events` setting is off. For the owner and admins."
         },
         {
           "verbs": [

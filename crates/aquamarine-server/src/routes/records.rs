@@ -239,6 +239,7 @@ pub(crate) async fn events(
     feed_ids.sort_unstable();
     feed_ids.dedup();
     let feeds = crate::integrations::feeds::labels(conn, &feed_ids).await?;
+    let google = crate::integrations::google::events::states(conn, &ids).await?;
     let mut out = Vec::with_capacity(events.len());
     for (event, id) in events.iter().zip(&ids) {
         let row = &event.row;
@@ -291,6 +292,10 @@ pub(crate) async fn events(
         if let Some(feed) = feed {
             value["feed"] = feed.clone();
             value["read_only"] = json!(true);
+        }
+        // Only while events are sent to Google Calendar.
+        if let Some(state) = google.get(id) {
+            value["google_sync"] = json!(state);
         }
         if sealed(&ciphertext) {
             for field in [

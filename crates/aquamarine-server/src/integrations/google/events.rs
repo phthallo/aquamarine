@@ -1,0 +1,2076 @@
+//! Calendar events sent to Google Calendar, once an admin turns on
+//! `push_events`.
+//!
+//! A change to an event writes a `calendar_pushes` row in its own
+//! transaction ([`record`]), and [`flush`] sends the rows. A row goes only
+//! when Google has the change, has refused it, or has nothing left to change,
+//! so a send that fails is tried again by the push job and by every pull.
+//!
+//! - A new event gets an id made from its own, stored before the first try,
+//!   so trying again finds the first copy.
+//! - An update or a delete names the version it knows (`If-Match`). When
+//!   Google's copy is newer (412), it is read into Aquamarine first, except
+//!   for the fields changed here, and only those are sent.
+//! - A repeating event is not sent: a pull reads single occurrences, so it
+//!   would come back as separate events.
+//! - The text of an end-to-end encrypted event is never sent.
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use chrono::{Days, NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Row as _};
+use url::Url;
+use uuid::Uuid;
+
+use super::{
+    KEY, Reply, apply_remote, calendar_id, events_url, expire, failure, iso8601, message, reply,
+    send_if_match, text,
+};
+use crate::integrations::{Answer, Body, Connection, Error};
+use crate::queue::{self, Job};
+use crate::routes::connections;
+use crate::routes::tasks::Ws;
+use crate::{jobs, params, time};
+
+const TITLE: &str = "title";
+const LOCATION: &str = "location";
+const DESCRIPTION: &str = "description";
+/// The start, the end and whether the event lasts all day, which Google
+/// takes together.
+const TIME: &str = "time";
+const RECURRENCE: &str = "recurrence";
+/// A change to the text of an encrypted event.
+const ENCRYPTED_TEXT: &str = "encrypted_text";
+
+/// What Google's copy holds of an event.
+const FIELDS: [&str; 4] = [TITLE, LOCATION, DESCRIPTION, TIME];
+
+const SEALED: &str = "COALESCE(btrim(e.ciphertext), '') <> ''";
+const REPEATING: &str = "(e.recurrence IS NOT NULL OR e.series_id IS NOT NULL)";
+
+/// Whether an admin lets Aquamarine write its events to Google.
+fn on(settings: &Value) -> bool {
+    params::boolean(&connections::setting_of(KEY, settings, "push_events")).unwrap_or(false)
+}
+
+pub(super) fn enabled(connection: &Connection) -> bool {
+    on(&connection.settings)
+}
+
+/// The outbox names of an event's changed fields. A change that Google's
+/// copy does not hold, such as a tag or the time zone alone, has none.
+fn sent_names(changed: &[&'static str]) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for field in changed {
+        let name = match *field {
+            "starts_at" | "ends_at" | "all_day" => TIME,
+            name @ (TITLE | LOCATION | DESCRIPTION | RECURRENCE | ENCRYPTED_TEXT) => name,
+            _ => continue,
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The fields of Google's copy that `names` changes. Encrypted text covers
+/// every text field, since which one changed is not known.
+fn changed(names: &[String]) -> Vec<&'static str> {
+    let has = |name: &str| names.iter().any(|n| n == name);
+    FIELDS
+        .into_iter()
+        .filter(|field| has(field) || (*field != TIME && has(ENCRYPTED_TEXT)))
+        .collect()
+}
+
+/// The changed fields that can be sent, and those an encrypted event keeps.
+fn sendable(names: &[String], sealed: bool) -> (Vec<&'static str>, Vec<&'static str>) {
+    changed(names)
+        .into_iter()
+        .partition(|field| !sealed || *field == TIME)
+}
+
+const ID_PREFIX: &str = "aq";
+
+/// The Google id of an event made here: base32hex digits only, as Google
+/// asks. `copy` counts the ids Google has used up by deleting their events.
+fn own_id(account: Uuid, event: Uuid, copy: u32) -> String {
+    let id = format!("{ID_PREFIX}{}{}", account.simple(), event.simple());
+    if copy == 0 { id } else { format!("{id}{copy}") }
+}
+
+/// The event of `account` that [`own_id`] made `id` for.
+pub(super) fn own_event(account: Uuid, id: &str) -> Option<Uuid> {
+    let rest = id
+        .strip_prefix(ID_PREFIX)?
+        .strip_prefix(&account.simple().to_string())?;
+    let (event, copy) = rest.split_at_checked(32)?;
+    copy.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| Uuid::parse_str(event).ok())
+        .flatten()
+}
+
+/// Writes the outbox row of an event change, in the change's transaction.
+pub(crate) async fn record(
+    conn: &mut PgConnection,
+    account: Uuid,
+    event: Uuid,
+    action: &str,
+    changed: &[&'static str],
+) -> Result<(), sqlx::Error> {
+    // A new event is sent whole.
+    let fields = if action == "created" {
+        Vec::new()
+    } else {
+        sent_names(changed)
+    };
+    if action == "updated" && fields.is_empty() {
+        return Ok(());
+    }
+    // Waits for a send that is storing its result, so its link is read below.
+    sqlx::query("SELECT 1 FROM calendar_pushes WHERE event_id = $1 FOR UPDATE")
+        .bind(event)
+        .execute(&mut *conn)
+        .await?;
+    let Some(row) = sqlx::query(
+        "SELECT c.id, c.settings, l.external_id, l.external_calendar_id, l.external_version, \
+         p.id IS NOT NULL AS waiting FROM connections c \
+         LEFT JOIN sync_links l ON l.connection_id = c.id \
+         AND l.record_type = 'CalendarEvent' AND l.record_id = $2 \
+         LEFT JOIN calendar_pushes p ON p.connection_id = c.id AND p.event_id = $2 \
+         WHERE c.account_id = $1 AND c.provider = $3",
+    )
+    .bind(account)
+    .bind(event)
+    .bind(KEY)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(());
+    };
+    let external: Option<String> = row.try_get("external_id")?;
+    let known = external.is_some() || row.try_get("waiting")?;
+    if !on(&row.try_get("settings")?) || (action != "created" && !known) {
+        return Ok(());
+    }
+    let connection: Uuid = row.try_get("id")?;
+    let deleted = action == "deleted";
+    sqlx::query(
+        "INSERT INTO calendar_pushes AS p (account_id, connection_id, event_id, action, fields, \
+         external_id, external_calendar_id, external_version, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) \
+         ON CONFLICT (connection_id, event_id) DO UPDATE SET \
+         action = CASE WHEN EXCLUDED.action = 'updated' THEN p.action ELSE EXCLUDED.action END, \
+         fields = ARRAY(SELECT DISTINCT unnest(p.fields || EXCLUDED.fields)), \
+         external_id = COALESCE(EXCLUDED.external_id, p.external_id), \
+         external_calendar_id = COALESCE(EXCLUDED.external_calendar_id, p.external_calendar_id), \
+         external_version = COALESCE(EXCLUDED.external_version, p.external_version), \
+         revision = p.revision + 1, refused = NULL, updated_at = EXCLUDED.updated_at",
+    )
+    .bind(account)
+    .bind(connection)
+    .bind(event)
+    .bind(action)
+    .bind(&fields)
+    .bind(external.filter(|_| deleted))
+    .bind(
+        row.try_get::<Option<String>, _>("external_calendar_id")?
+            .filter(|_| deleted),
+    )
+    .bind(
+        row.try_get::<Option<String>, _>("external_version")?
+            .filter(|_| deleted),
+    )
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    if deleted {
+        // Never tried, so Google has nothing to delete.
+        sqlx::query(
+            "DELETE FROM calendar_pushes WHERE connection_id = $1 AND event_id = $2 \
+             AND external_id IS NULL",
+        )
+        .bind(connection)
+        .bind(event)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+const LEASE: TimeDelta = TimeDelta::minutes(5);
+const RENEW: Duration = Duration::from_secs(60);
+
+/// The right to sync a connection, which one job holds at a time. It is
+/// committed rather than a lock, as no transaction stays open across a
+/// request to Google.
+pub(super) struct Lease {
+    connection: Uuid,
+    holder: Uuid,
+    renewed: Instant,
+}
+
+impl Lease {
+    /// `None` while another job syncs the connection.
+    pub(super) async fn take(pool: &PgPool, connection: Uuid) -> Result<Option<Self>, sqlx::Error> {
+        let holder = Uuid::new_v4();
+        let now = time::now();
+        let taken = sqlx::query(
+            "UPDATE connections SET sync_lease = $2, sync_lease_until = $3 \
+             WHERE id = $1 AND (sync_lease IS NULL OR sync_lease_until < $4)",
+        )
+        .bind(connection)
+        .bind(holder)
+        .bind(now + LEASE)
+        .bind(now)
+        .execute(pool)
+        .await?;
+        Ok((taken.rows_affected() > 0).then(|| Self {
+            connection,
+            holder,
+            renewed: Instant::now(),
+        }))
+    }
+
+    /// Keeps the lease through a long sync. False when it ran out and
+    /// another job took it.
+    pub(super) async fn renew(&mut self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+        if self.renewed.elapsed() < RENEW {
+            return Ok(true);
+        }
+        let kept = sqlx::query(
+            "UPDATE connections SET sync_lease_until = $3 WHERE id = $1 AND sync_lease = $2",
+        )
+        .bind(self.connection)
+        .bind(self.holder)
+        .bind(time::now() + LEASE)
+        .execute(pool)
+        .await?;
+        self.renewed = Instant::now();
+        Ok(kept.rows_affected() > 0)
+    }
+
+    pub(super) async fn release(self, pool: &PgPool) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE connections SET sync_lease = NULL, sync_lease_until = NULL \
+             WHERE id = $1 AND sync_lease = $2",
+        )
+        .bind(self.connection)
+        .bind(self.holder)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// Syncs the connection again in `seconds`, unless a sync already waits.
+pub(super) async fn sync_later(
+    pool: &PgPool,
+    connection: Uuid,
+    seconds: i64,
+) -> Result<(), sqlx::Error> {
+    let waiting: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = $1 \
+         AND args->>'connection_id' = $2 AND claimed_at IS NULL AND failed_at IS NULL)",
+    )
+    .bind(jobs::SYNC)
+    .bind(connection.to_string())
+    .fetch_one(pool)
+    .await?;
+    if waiting {
+        return Ok(());
+    }
+    let job = Job::new(jobs::SYNC, json!({ "connection_id": connection }))
+        .at(time::now() + TimeDelta::seconds(seconds));
+    queue::enqueue_now(pool, job).await
+}
+
+/// The local side of an outbox row, read with it.
+struct Event {
+    title: String,
+    location: Option<String>,
+    description: Option<String>,
+    starts_at: NaiveDateTime,
+    ends_at: NaiveDateTime,
+    all_day: bool,
+    timezone: Option<String>,
+    sealed: bool,
+    repeating: bool,
+    /// From a calendar feed, or standing for a task.
+    foreign: bool,
+    from_google: bool,
+}
+
+struct Linked {
+    id: Uuid,
+    external_id: String,
+    version: Option<String>,
+    calendar: Option<String>,
+}
+
+struct Row {
+    id: Uuid,
+    event_id: Uuid,
+    action: String,
+    fields: Vec<String>,
+    external_id: Option<String>,
+    calendar: Option<String>,
+    version: Option<String>,
+    revision: i32,
+    settings: Value,
+    event: Option<Event>,
+    link: Option<Linked>,
+}
+
+impl Row {
+    /// The next row to send, read with its event, link and settings in one
+    /// statement so they agree.
+    async fn next(
+        pool: &PgPool,
+        connection: Uuid,
+        tried: &[Uuid],
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let row = sqlx::query(&format!(
+            "SELECT p.id, p.event_id, p.action, p.fields, p.external_id, p.external_calendar_id, \
+             p.external_version, p.revision, c.settings, e.id AS found, e.title, e.location, \
+             e.description, e.starts_at, e.ends_at, e.all_day, e.timezone, e.source, e.task_id, \
+             {SEALED} AS sealed, {REPEATING} AS repeating, l.id AS link_id, \
+             l.external_id AS link_external_id, l.external_version AS link_version, \
+             l.external_calendar_id AS link_calendar \
+             FROM calendar_pushes p JOIN connections c ON c.id = p.connection_id \
+             LEFT JOIN calendar_events e ON e.id = p.event_id \
+             LEFT JOIN sync_links l ON l.connection_id = p.connection_id \
+             AND l.record_type = 'CalendarEvent' AND l.record_id = p.event_id \
+             WHERE p.connection_id = $1 AND p.id <> ALL($2) AND (p.refused IS NULL \
+             OR (p.refused = 'repeating' AND NOT {REPEATING}) \
+             OR (p.refused = 'encrypted' AND NOT {SEALED})) \
+             ORDER BY p.attempted_at NULLS FIRST, p.created_at LIMIT 1"
+        ))
+        .bind(connection)
+        .bind(tried)
+        .fetch_optional(pool)
+        .await?;
+        row.as_ref().map(Self::from).transpose()
+    }
+
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        let event = match row.try_get::<Option<Uuid>, _>("found")? {
+            None => None,
+            Some(_) => {
+                let source: String = row.try_get("source")?;
+                Some(Event {
+                    title: row.try_get("title")?,
+                    location: row.try_get("location")?,
+                    description: row.try_get("description")?,
+                    starts_at: row.try_get("starts_at")?,
+                    ends_at: row.try_get("ends_at")?,
+                    all_day: row.try_get("all_day")?,
+                    timezone: row.try_get("timezone")?,
+                    sealed: row.try_get("sealed")?,
+                    repeating: row.try_get("repeating")?,
+                    foreign: source == "feed"
+                        || row.try_get::<Option<Uuid>, _>("task_id")?.is_some(),
+                    from_google: source == "google",
+                })
+            }
+        };
+        let link = match row.try_get::<Option<Uuid>, _>("link_id")? {
+            None => None,
+            Some(id) => Some(Linked {
+                id,
+                external_id: row.try_get("link_external_id")?,
+                version: row.try_get("link_version")?,
+                calendar: row.try_get("link_calendar")?,
+            }),
+        };
+        Ok(Self {
+            id: row.try_get("id")?,
+            event_id: row.try_get("event_id")?,
+            action: row.try_get("action")?,
+            fields: row.try_get("fields")?,
+            external_id: row.try_get("external_id")?,
+            calendar: row.try_get("external_calendar_id")?,
+            version: row.try_get("external_version")?,
+            revision: row.try_get("revision")?,
+            settings: row.try_get("settings")?,
+            event,
+            link,
+        })
+    }
+
+    /// Removes the row, unless the event changed again since it was read.
+    async fn finish(&self, conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM calendar_pushes WHERE id = $1 AND revision = $2")
+            .bind(self.id)
+            .bind(self.revision)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Keeps the row, not to be sent until the event changes again.
+    async fn refuse(&self, conn: &mut PgConnection, why: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE calendar_pushes SET refused = $3, attempted_at = $4 \
+             WHERE id = $1 AND revision = $2",
+        )
+        .bind(self.id)
+        .bind(self.revision)
+        .bind(why)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+}
+
+/// `date` or `dateTime` as Google takes it. A patch clears the other one,
+/// which it would keep.
+fn time_part(at: NaiveDateTime, day: Option<chrono::NaiveDate>, zone: Tz, patch: bool) -> Value {
+    let mut part = match day {
+        Some(day) => json!({ "date": day.to_string() }),
+        None => json!({ "dateTime": iso8601(at), "timeZone": zone.name() }),
+    };
+    if patch {
+        for key in ["date", "dateTime", "timeZone"] {
+            if part.get(key).is_none() {
+                part[key] = Value::Null;
+            }
+        }
+    }
+    part
+}
+
+/// `fields` of the event as Google holds them. An all-day event's days are
+/// those of its own time zone, the last one exclusive.
+fn body(event: &Event, fields: &[&str], zone: Tz, patch: bool) -> Map<String, Value> {
+    let mut out = Map::new();
+    let filled = |text: &Option<String>| text.clone().filter(|t| !params::blank(t));
+    for field in fields {
+        match *field {
+            TITLE => {
+                out.insert("summary".into(), json!(event.title));
+            }
+            LOCATION | DESCRIPTION => {
+                let text = filled(if *field == LOCATION {
+                    &event.location
+                } else {
+                    &event.description
+                });
+                if patch || text.is_some() {
+                    out.insert((*field).into(), json!(text));
+                }
+            }
+            TIME => {
+                let zone = event
+                    .timezone
+                    .as_deref()
+                    .and_then(|z| z.parse().ok())
+                    .unwrap_or(zone);
+                let (first, end) = if event.all_day {
+                    let last = time::date_in(event.ends_at - TimeDelta::seconds(1), zone);
+                    (
+                        Some(time::date_in(event.starts_at, zone)),
+                        last.checked_add_days(Days::new(1)),
+                    )
+                } else {
+                    (None, None)
+                };
+                out.insert(
+                    "start".into(),
+                    time_part(event.starts_at, first, zone, patch),
+                );
+                out.insert("end".into(), time_part(event.ends_at, end, zone, patch));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Why a row was not sent.
+enum Halt {
+    /// Google will not take the event as it is.
+    Refused,
+    /// Tried again on the next push or sync.
+    Later(String),
+    /// Google asked for fewer requests.
+    Wait,
+    /// The connection's permissions do not cover writing.
+    SignIn,
+    /// Google no longer takes the access token.
+    Token,
+    Other(Error),
+}
+
+impl From<Error> for Halt {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Provider(message) => Halt::Later(message),
+            // One event that cannot be saved must not stop the others.
+            Error::Api(error) => Halt::Later(
+                error.body()["error"]
+                    .as_str()
+                    .unwrap_or("Google's copy of an event could not be saved.")
+                    .to_string(),
+            ),
+            other => Halt::Other(other),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Halt {
+    fn from(error: sqlx::Error) -> Self {
+        Halt::Other(error.into())
+    }
+}
+
+/// What a caller does with an answer it has no case for.
+fn halt(answer: &Answer) -> Halt {
+    match reply(answer) {
+        Reply::Refused => Halt::Refused,
+        Reply::SignIn => Halt::SignIn,
+        Reply::Token => Halt::Token,
+        Reply::Wait => Halt::Wait,
+        _ => Halt::Later(message(answer)),
+    }
+}
+
+/// Whether a row is done with for now, or has to be read and sent again.
+enum Next {
+    Done,
+    Again,
+}
+
+/// Google's copy of an event.
+enum Copy {
+    Live(Value),
+    Cancelled,
+    Missing,
+}
+
+/// The URL of a write that mails no guests.
+fn write_url(calendar: &str, more: &[&str]) -> String {
+    format!("{}?sendUpdates=none", events_url(calendar, more))
+}
+
+async fn fetch(connection: &Connection, calendar: &str, id: &str) -> Result<Copy, Halt> {
+    let url = events_url(calendar, &[id]);
+    let answer = send_if_match(connection, "GET", url, Body::Empty, None).await?;
+    match reply(&answer) {
+        Reply::Done if answer.body["status"] == "cancelled" => Ok(Copy::Cancelled),
+        Reply::Done => Ok(Copy::Live(answer.body)),
+        Reply::Gone => {
+            // Google answers the same for a calendar that is gone or no
+            // longer shared, which says nothing about the event.
+            let url = format!("{}?maxResults=1", events_url(calendar, &[]));
+            let answer = send_if_match(connection, "GET", url, Body::Empty, None).await?;
+            match reply(&answer) {
+                Reply::Done => Ok(Copy::Missing),
+                _ => Err(halt(&answer)),
+            }
+        }
+        _ => Err(halt(&answer)),
+    }
+}
+
+/// How a run of [`flush`] ended.
+pub(super) enum Flushed {
+    Done,
+    /// Some rows wait for another try, for this reason.
+    Failed(String),
+    /// Another job took over the connection.
+    Lost,
+}
+
+/// How long one run sends before it lets the queue do other work.
+const RUN: Duration = Duration::from_secs(120);
+const FAILURES: usize = 3;
+const PASSES: usize = 4;
+
+/// Sends the waiting changes, oldest first. An error means the connection
+/// itself cannot be used.
+pub(super) async fn flush(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    lease: &mut Lease,
+) -> Result<Flushed, Error> {
+    let started = Instant::now();
+    let mut connection = connection.clone();
+    let mut tried: Vec<Uuid> = Vec::new();
+    let mut passes: HashMap<Uuid, usize> = HashMap::new();
+    let mut failures = Vec::new();
+    while failures.len() < FAILURES {
+        if !lease.renew(pool).await? {
+            return Ok(Flushed::Lost);
+        }
+        let Some(row) = Row::next(pool, connection.id, &tried).await? else {
+            break;
+        };
+        if !on(&row.settings) {
+            break;
+        }
+        if started.elapsed() > RUN {
+            sync_later(pool, connection.id, 30).await?;
+            break;
+        }
+        connection = connection.ensure_fresh(pool).await?;
+        let mut result = send_row(pool, ws, &connection, &row).await;
+        if let Ok(Next::Again) = result {
+            let count = passes.entry(row.id).or_default();
+            *count += 1;
+            if *count < PASSES {
+                continue;
+            }
+            result = Err(Halt::Later("The event kept changing in Google.".into()));
+        }
+        tried.push(row.id);
+        match result {
+            Ok(_) => {}
+            Err(Halt::Refused) => row.refuse(&mut *pool.acquire().await?, "refused").await?,
+            Err(Halt::Later(message)) => {
+                // Behind the rows that were not tried yet.
+                sqlx::query("UPDATE calendar_pushes SET attempted_at = $2 WHERE id = $1")
+                    .bind(row.id)
+                    .bind(time::now())
+                    .execute(pool)
+                    .await?;
+                failures.push(message);
+            }
+            Err(Halt::Wait) => {
+                sync_later(pool, connection.id, 300).await?;
+                break;
+            }
+            Err(Halt::SignIn) => return Err(expire(pool, &connection).await?),
+            Err(Halt::Token) => return Err(super::renew_token(pool, &connection).await?),
+            Err(Halt::Other(error)) => return Err(error),
+        }
+    }
+    Ok(match failures.into_iter().next() {
+        Some(message) => Flushed::Failed(message),
+        None => Flushed::Done,
+    })
+}
+
+/// Sends the waiting changes for the push job.
+pub(super) async fn push(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
+    if !enabled(&connection) {
+        return Ok(());
+    }
+    let Some(mut lease) = Lease::take(pool, connection.id).await? else {
+        sync_later(pool, connection.id, 30).await?;
+        return Ok(());
+    };
+    let flushed = flush(pool, ws, &connection, &mut lease).await;
+    lease.release(pool).await?;
+    match flushed? {
+        Flushed::Done | Flushed::Lost => Ok(()),
+        Flushed::Failed(message) => Err(Error::Provider(message)),
+    }
+}
+
+async fn send_row(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    row: &Row,
+) -> Result<Next, Halt> {
+    if row.action == "deleted" {
+        return delete(pool, ws, connection, row).await;
+    }
+    let mut conn = pool.acquire().await?;
+    let created = row.action == "created";
+    let event = match &row.event {
+        // An event Google gave, whose link is gone, is Google's already.
+        Some(event)
+            if !event.foreign
+                && (row.link.is_some()
+                    || (created && (row.external_id.is_some() || !event.from_google))) =>
+        {
+            event
+        }
+        _ => {
+            row.finish(&mut conn).await?;
+            return Ok(Next::Done);
+        }
+    };
+    if event.repeating {
+        row.refuse(&mut conn, "repeating").await?;
+        return Ok(Next::Done);
+    }
+    drop(conn);
+    match &row.link {
+        None => {
+            let tried = row.external_id.as_deref();
+            insert(pool, ws, connection, row, event, tried).await
+        }
+        Some(link) => match &link.version {
+            Some(version) if !created => {
+                patch(pool, ws, connection, row, event, link, version).await
+            }
+            _ => reread(pool, ws, connection, row, event, link).await,
+        },
+    }
+}
+
+/// Reads Google's copy into Aquamarine, except for the fields changed here,
+/// so the row can be sent against the version it then knows.
+async fn reread(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    row: &Row,
+    event: &Event,
+    link: &Linked,
+) -> Result<Next, Halt> {
+    let calendar = link
+        .calendar
+        .clone()
+        .unwrap_or_else(|| calendar_id(connection));
+    match fetch(connection, &calendar, &link.external_id).await? {
+        Copy::Live(copy) => {
+            // An undone delete: Google still has the event, so only what
+            // changed since is sent.
+            sqlx::query(
+                "UPDATE calendar_pushes SET action = 'updated', external_id = NULL \
+                 WHERE id = $1 AND action = 'created'",
+            )
+            .bind(row.id)
+            .execute(pool)
+            .await?;
+            apply_remote(pool, ws, connection, &calendar, &copy).await?;
+            Ok(Next::Again)
+        }
+        Copy::Cancelled | Copy::Missing => {
+            let mut tx = pool.begin().await?;
+            sqlx::query("DELETE FROM sync_links WHERE id = $1")
+                .bind(link.id)
+                .execute(&mut *tx)
+                .await?;
+            if row.action == "created" {
+                // An undone delete that Google already has: the event is
+                // made there again.
+                tx.commit().await?;
+                return insert(pool, ws, connection, row, event, None).await;
+            }
+            // Deleted in Google while it was changed here: the event stays
+            // here, and Google is not given it again.
+            row.finish(&mut tx).await?;
+            tx.commit().await?;
+            Ok(Next::Done)
+        }
+    }
+}
+
+async fn patch(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    row: &Row,
+    event: &Event,
+    link: &Linked,
+    version: &str,
+) -> Result<Next, Halt> {
+    let (send, kept) = sendable(&row.fields, event.sealed);
+    if send.is_empty() {
+        let mut conn = pool.acquire().await?;
+        if kept.is_empty() {
+            row.finish(&mut conn).await?;
+        } else {
+            row.refuse(&mut conn, "encrypted").await?;
+        }
+        return Ok(Next::Done);
+    }
+    let calendar = link
+        .calendar
+        .clone()
+        .unwrap_or_else(|| calendar_id(connection));
+    let answer = send_if_match(
+        connection,
+        "PATCH",
+        write_url(&calendar, &[&link.external_id]),
+        Body::Json(Value::Object(body(event, &send, ws.zone, true))),
+        Some(version.to_string()),
+    )
+    .await?;
+    match reply(&answer) {
+        Reply::Done => {}
+        Reply::Changed | Reply::Gone => {
+            return reread(pool, ws, connection, row, event, link).await;
+        }
+        _ => return Err(halt(&answer)),
+    }
+    let version = text(answer.body.get("etag"));
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE sync_links SET external_version = $2, external_calendar_id = $3, pushed_at = $4, \
+         updated_at = $4 WHERE id = $1",
+    )
+    .bind(link.id)
+    .bind(&version)
+    .bind(&calendar)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    if kept.is_empty() {
+        row.finish(&mut tx).await?;
+    } else {
+        sqlx::query(
+            "UPDATE calendar_pushes SET fields = $3, refused = 'encrypted' \
+             WHERE id = $1 AND revision = $2",
+        )
+        .bind(row.id)
+        .bind(row.revision)
+        .bind(&kept)
+        .execute(&mut *tx)
+        .await?;
+    }
+    deleted_since(&mut tx, row, &version).await?;
+    tx.commit().await?;
+    Ok(Next::Done)
+}
+
+/// An event deleted here during the send is deleted in Google at the
+/// version the send made.
+async fn deleted_since(
+    conn: &mut PgConnection,
+    row: &Row,
+    version: &Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE calendar_pushes SET external_version = $2 WHERE id = $1 AND action = 'deleted'",
+    )
+    .bind(row.id)
+    .bind(version)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Makes the event in Google. `tried` is the id of an earlier try, which
+/// may have reached Google without its answer arriving.
+async fn insert(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    row: &Row,
+    event: &Event,
+    tried: Option<&str>,
+) -> Result<Next, Halt> {
+    if let Some(id) = tried {
+        let calendar = row
+            .calendar
+            .clone()
+            .unwrap_or_else(|| calendar_id(connection));
+        match fetch(connection, &calendar, id).await? {
+            Copy::Live(copy) => {
+                return adopt(pool, ws, connection, row, &calendar, id, &copy).await;
+            }
+            Copy::Cancelled => {
+                row.finish(&mut *pool.acquire().await?).await?;
+                return Ok(Next::Done);
+            }
+            Copy::Missing => {}
+        }
+    }
+    if event.sealed {
+        row.refuse(&mut *pool.acquire().await?, "encrypted").await?;
+        return Ok(Next::Done);
+    }
+    let calendar = calendar_id(connection);
+    for copy in 0..20 {
+        let id = match tried {
+            Some(id) => id.to_string(),
+            None => own_id(connection.account_id, row.event_id, copy),
+        };
+        // Committed before the request, so a lost answer is looked up. The
+        // request sends every field, so only later edits count as changed.
+        let stored = sqlx::query(
+            "UPDATE calendar_pushes SET external_id = $3, external_calendar_id = $4, \
+             fields = '{}', attempted_at = $5 WHERE id = $1 AND revision = $2",
+        )
+        .bind(row.id)
+        .bind(row.revision)
+        .bind(&id)
+        .bind(&calendar)
+        .bind(time::now())
+        .execute(pool)
+        .await?;
+        if stored.rows_affected() == 0 {
+            return Ok(Next::Again);
+        }
+        let mut made = body(event, &FIELDS, ws.zone, false);
+        made.insert("id".into(), json!(id));
+        let answer = send_if_match(
+            connection,
+            "POST",
+            write_url(&calendar, &[]),
+            Body::Json(Value::Object(made)),
+            None,
+        )
+        .await?;
+        match reply(&answer) {
+            Reply::Done => {
+                let version = text(answer.body.get("etag"));
+                created(pool, connection, row, &calendar, &id, version).await?;
+                return Ok(Next::Done);
+            }
+            Reply::Exists => match fetch(connection, &calendar, &id).await? {
+                Copy::Live(copy) if tried.is_some() => {
+                    return adopt(pool, ws, connection, row, &calendar, &id, &copy).await;
+                }
+                // Sent before a disconnect. Which side is newer is not
+                // known, so neither is changed.
+                Copy::Live(copy) => {
+                    let version = text(copy.get("etag"));
+                    created(pool, connection, row, &calendar, &id, version).await?;
+                    return Ok(Next::Done);
+                }
+                // Google keeps a deleted event's id. An undone delete needs
+                // the next one.
+                Copy::Cancelled if tried.is_none() => {}
+                Copy::Cancelled => {
+                    row.finish(&mut *pool.acquire().await?).await?;
+                    return Ok(Next::Done);
+                }
+                Copy::Missing => return Err(Halt::Later(message(&answer))),
+            },
+            _ => return Err(halt(&answer)),
+        }
+    }
+    Err(Halt::Later("Google has no free id for the event.".into()))
+}
+
+/// Links an event to the copy Google just made of it.
+async fn created(
+    pool: &PgPool,
+    connection: &Connection,
+    row: &Row,
+    calendar: &str,
+    id: &str,
+    version: Option<String>,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    if edited(&mut tx, row).await? {
+        link(&mut tx, connection, row.event_id, calendar, id, &version).await?;
+    }
+    row.finish(&mut tx).await?;
+    deleted_since(&mut tx, row, &version).await?;
+    tx.commit().await
+}
+
+/// Makes a created row an update of the copy Google has. False when the
+/// event was deleted here since.
+async fn edited(conn: &mut PgConnection, row: &Row) -> Result<bool, sqlx::Error> {
+    let kept = sqlx::query(
+        "UPDATE calendar_pushes SET action = 'updated', external_id = NULL, \
+         external_calendar_id = NULL WHERE id = $1 AND action = 'created'",
+    )
+    .bind(row.id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(kept.rows_affected() > 0)
+}
+
+async fn link(
+    conn: &mut PgConnection,
+    connection: &Connection,
+    event: Uuid,
+    calendar: &str,
+    id: &str,
+    version: &Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, \
+         external_calendar_id, external_version, pushed_at, created_at, updated_at) \
+         VALUES ($1, $2, 'CalendarEvent', $3, $4, $5, $6, $7, $7, $7) ON CONFLICT DO NOTHING",
+    )
+    .bind(connection.account_id)
+    .bind(connection.id)
+    .bind(event)
+    .bind(id)
+    .bind(calendar)
+    .bind(version)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Takes over the copy an earlier try made, which may have changed in
+/// Google since: what changed there is read in, and only the fields edited
+/// here since the event was made are sent.
+async fn adopt(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    row: &Row,
+    calendar: &str,
+    id: &str,
+    copy: &Value,
+) -> Result<Next, Halt> {
+    let mut tx = pool.begin().await?;
+    if !edited(&mut tx, row).await? {
+        return Ok(Next::Again);
+    }
+    link(&mut tx, connection, row.event_id, calendar, id, &None).await?;
+    tx.commit().await?;
+    apply_remote(pool, ws, connection, calendar, copy).await?;
+    Ok(Next::Again)
+}
+
+async fn delete(pool: &PgPool, ws: &Ws, connection: &Connection, row: &Row) -> Result<Next, Halt> {
+    let Some(id) = &row.external_id else {
+        row.finish(&mut *pool.acquire().await?).await?;
+        return Ok(Next::Done);
+    };
+    // An undone delete: the event is back under another id.
+    let back: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sync_links l JOIN calendar_events e ON e.id = l.record_id \
+         WHERE l.connection_id = $1 AND l.external_id = $2 AND l.record_type = 'CalendarEvent')",
+    )
+    .bind(connection.id)
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+    if back {
+        row.finish(&mut *pool.acquire().await?).await?;
+        return Ok(Next::Done);
+    }
+    let calendar = row
+        .calendar
+        .clone()
+        .unwrap_or_else(|| calendar_id(connection));
+    let version = match &row.version {
+        Some(version) => Some(version.clone()),
+        None => match fetch(connection, &calendar, id).await? {
+            Copy::Live(copy) => text(copy.get("etag")),
+            Copy::Cancelled | Copy::Missing => {
+                deleted(pool, connection, row, id).await?;
+                return Ok(Next::Done);
+            }
+        },
+    };
+    let answer = send_if_match(
+        connection,
+        "DELETE",
+        write_url(&calendar, &[id]),
+        Body::Empty,
+        version,
+    )
+    .await?;
+    match reply(&answer) {
+        Reply::Done => deleted(pool, connection, row, id).await?,
+        Reply::Changed | Reply::Gone => {
+            let copy = fetch(connection, &calendar, id).await?;
+            deleted(pool, connection, row, id).await?;
+            // Changed in Google since it was last read: the newer copy
+            // stays there and comes back here.
+            if let Copy::Live(copy) = copy {
+                apply_remote(pool, ws, connection, &calendar, &copy).await?;
+            }
+        }
+        _ => return Err(halt(&answer)),
+    }
+    Ok(Next::Done)
+}
+
+/// Forgets a deleted event's row and link.
+async fn deleted(
+    pool: &PgPool,
+    connection: &Connection,
+    row: &Row,
+    id: &str,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM sync_links l WHERE l.connection_id = $1 AND l.external_id = $2 \
+         AND l.record_type = 'CalendarEvent' \
+         AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = l.record_id)",
+    )
+    .bind(connection.id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    row.finish(&mut tx).await?;
+    tx.commit().await
+}
+
+/// What a pull must know of a linked event before it writes to it.
+pub(super) struct Local {
+    pub(super) zone: Option<Tz>,
+    from_google: bool,
+    sealed: bool,
+    /// Whether the event stays when Google's copy is deleted: a change made
+    /// here is not in Google yet, or it repeats and Google has one of it.
+    pub(super) outlives: bool,
+    held: Vec<&'static str>,
+}
+
+impl Local {
+    /// Whether Google's value of `field` is left out: it was changed here
+    /// since, it is encrypted here, or it is the time of a repeating event,
+    /// which stands for more than Google's copy.
+    fn holds(&self, field: &str) -> bool {
+        self.held.contains(&field)
+    }
+
+    /// Removes the values Google's copy may not overwrite.
+    pub(super) fn keep(&self, fields: &mut Map<String, Value>) {
+        fields.retain(|name, value| match name.as_str() {
+            "starts_at" | "ends_at" | "all_day" => !self.holds(TIME),
+            // Never sent to Google, so a missing one says nothing.
+            "meeting_url" => self.from_google || (!self.sealed && !value.is_null()),
+            name => !self.holds(name),
+        });
+    }
+}
+
+/// The fields a pull leaves alone.
+fn held(
+    action: Option<&str>,
+    names: &[String],
+    sealed: bool,
+    repeating: bool,
+) -> Vec<&'static str> {
+    let waiting = changed(names);
+    FIELDS
+        .into_iter()
+        .filter(|field| {
+            action == Some("created")
+                || waiting.contains(field)
+                || (sealed && *field != TIME)
+                || (repeating && *field == TIME)
+        })
+        .collect()
+}
+
+/// Locks the event and reads what is waiting to be sent, so an edit made
+/// meanwhile is either seen here or made on top of what the pull writes.
+pub(super) async fn lock(
+    conn: &mut PgConnection,
+    connection: Uuid,
+    event: Uuid,
+) -> Result<Option<Local>, sqlx::Error> {
+    let Some(row) = sqlx::query(&format!(
+        "SELECT e.timezone, e.source, {SEALED} AS sealed, {REPEATING} AS repeating \
+         FROM calendar_events e WHERE e.id = $1 FOR UPDATE"
+    ))
+    .bind(event)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let push: Option<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT action, fields FROM calendar_pushes WHERE connection_id = $1 AND event_id = $2",
+    )
+    .bind(connection)
+    .bind(event)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (action, fields) = push.unzip();
+    let sealed = row.try_get("sealed")?;
+    let repeating = row.try_get("repeating")?;
+    Ok(Some(Local {
+        zone: row
+            .try_get::<Option<String>, _>("timezone")?
+            .and_then(|z| z.parse().ok()),
+        from_google: row.try_get::<String, _>("source")? == "google",
+        sealed,
+        outlives: action.is_some() || repeating,
+        held: held(
+            action.as_deref(),
+            &fields.unwrap_or_default(),
+            sealed,
+            repeating,
+        ),
+    }))
+}
+
+/// Deleted in Google: the event stays here and is no longer linked.
+pub(super) async fn keep_here(
+    conn: &mut PgConnection,
+    connection: Uuid,
+    event: Uuid,
+) -> Result<(), sqlx::Error> {
+    for table in [
+        "sync_links WHERE record_type = 'CalendarEvent' AND record_id",
+        "calendar_pushes WHERE event_id",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table} = $2 AND connection_id = $1"))
+            .bind(connection)
+            .bind(event)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Whether an unlinked copy in Google belongs to an event still being made
+/// there, or deleted here and not there yet.
+pub(super) async fn in_flight(
+    conn: &mut PgConnection,
+    connection: Uuid,
+    external_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM calendar_pushes WHERE connection_id = $1 \
+         AND external_id = $2)",
+    )
+    .bind(connection)
+    .bind(external_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Links an event made here to its copy in Google again, after a disconnect
+/// removed the link. Nothing is overwritten: which side is newer is not
+/// known. False when the event is gone.
+pub(super) async fn relink(
+    conn: &mut PgConnection,
+    connection: &Connection,
+    calendar: &str,
+    external_id: &str,
+    version: &Option<String>,
+) -> Result<bool, sqlx::Error> {
+    let Some(event) = own_event(connection.account_id, external_id) else {
+        return Ok(false);
+    };
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM calendar_events WHERE id = $1 AND account_id = $2)",
+    )
+    .bind(event)
+    .bind(connection.account_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if found {
+        link(conn, connection, event, calendar, external_id, version).await?;
+    }
+    Ok(found)
+}
+
+/// Where an event stands with Google, as `google_sync` answers it.
+fn state(linked: bool, push: Option<Option<&str>>, sealed: bool, repeating: bool) -> &'static str {
+    match push {
+        _ if repeating => "repeating",
+        Some(Some("refused")) => "refused",
+        Some(Some("encrypted")) if sealed => "encrypted",
+        Some(_) => "pending",
+        None if linked => "synced",
+        None if sealed => "encrypted",
+        None => "not_sent",
+    }
+}
+
+/// `google_sync` of the events in workspaces that send theirs to Google.
+/// Events from a feed and events standing for a task have none.
+pub(crate) async fn states(
+    conn: &mut PgConnection,
+    events: &[Uuid],
+) -> Result<HashMap<Uuid, &'static str>, sqlx::Error> {
+    if events.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT e.id, c.settings, l.id IS NOT NULL AS linked, p.id IS NOT NULL AS waiting, \
+         p.refused, {SEALED} AS sealed, {REPEATING} AS repeating FROM calendar_events e \
+         JOIN connections c ON c.account_id = e.account_id AND c.provider = $2 \
+         AND c.settings ? 'push_events' \
+         LEFT JOIN sync_links l ON l.connection_id = c.id \
+         AND l.record_type = 'CalendarEvent' AND l.record_id = e.id \
+         LEFT JOIN calendar_pushes p ON p.connection_id = c.id AND p.event_id = e.id \
+         WHERE e.id = ANY($1) AND e.source <> 'feed' AND e.task_id IS NULL"
+    ))
+    .bind(events)
+    .bind(KEY)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = HashMap::new();
+    for row in rows {
+        if !on(&row.try_get("settings")?) {
+            continue;
+        }
+        let refused: Option<String> = row.try_get("refused")?;
+        let push = row
+            .try_get::<bool, _>("waiting")?
+            .then_some(refused.as_deref());
+        out.insert(
+            row.try_get("id")?,
+            state(
+                row.try_get("linked")?,
+                push,
+                row.try_get("sealed")?,
+                row.try_get("repeating")?,
+            ),
+        );
+    }
+    Ok(out)
+}
+
+/// The events made in Aquamarine before the option was turned on, that have
+/// not ended.
+const EARLIER: &str = "FROM calendar_events e WHERE e.account_id = $1 AND e.source = 'aquamarine' \
+     AND e.task_id IS NULL AND (e.ends_at > $3 OR e.recurrence IS NOT NULL) \
+     AND NOT EXISTS (SELECT 1 FROM sync_links l WHERE l.connection_id = $2 \
+     AND l.record_type = 'CalendarEvent' AND l.record_id = e.id) \
+     AND NOT EXISTS (SELECT 1 FROM calendar_pushes p WHERE p.connection_id = $2 \
+     AND p.event_id = e.id)";
+
+/// How many earlier events can be sent, and how many cannot.
+pub(crate) struct Earlier {
+    pub(crate) ready: i64,
+    pub(crate) repeating: i64,
+    pub(crate) encrypted: i64,
+}
+
+pub(crate) async fn earlier(
+    conn: &mut PgConnection,
+    connection: &Connection,
+) -> Result<Earlier, sqlx::Error> {
+    let row = sqlx::query(&format!(
+        "SELECT count(*) FILTER (WHERE NOT {REPEATING} AND NOT {SEALED}) AS ready, \
+         count(*) FILTER (WHERE {REPEATING}) AS repeating, \
+         count(*) FILTER (WHERE {SEALED} AND NOT {REPEATING}) AS encrypted {EARLIER}"
+    ))
+    .bind(connection.account_id)
+    .bind(connection.id)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(Earlier {
+        ready: row.try_get("ready")?,
+        repeating: row.try_get("repeating")?,
+        encrypted: row.try_get("encrypted")?,
+    })
+}
+
+/// Queues the earlier events that can be sent, and a sync to send them.
+/// `None` while the option is off.
+pub(crate) async fn send_earlier(
+    pool: &PgPool,
+    connection: &Connection,
+) -> Result<Option<Earlier>, sqlx::Error> {
+    if !enabled(connection) {
+        return Ok(None);
+    }
+    let mut tx = pool.begin().await?;
+    let mut counts = earlier(&mut tx, connection).await?;
+    let queued = sqlx::query(&format!(
+        "INSERT INTO calendar_pushes (account_id, connection_id, event_id, action, created_at, \
+         updated_at) SELECT e.account_id, $2::uuid, e.id, 'created', $3::timestamp, $3::timestamp {EARLIER} \
+         AND NOT {REPEATING} AND NOT {SEALED} ON CONFLICT DO NOTHING"
+    ))
+    .bind(connection.account_id)
+    .bind(connection.id)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    counts.ready = i64::try_from(queued.rows_affected()).unwrap_or(i64::MAX);
+    if counts.ready > 0 {
+        let job = Job::new(jobs::SYNC, json!({ "connection_id": connection.id }));
+        queue::enqueue(&mut tx, job).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(counts))
+}
+
+/// One calendar of the connected Google account.
+pub(crate) struct Calendar {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) primary: bool,
+    pub(crate) writable: bool,
+}
+
+/// The permissions that let Aquamarine list the account's calendars.
+const LIST_SCOPES: [&str; 4] = [
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.calendarlist",
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/calendar",
+];
+
+/// The account's calendars, or `None` when the connection has to sign in
+/// again to read them.
+pub(crate) async fn calendars(
+    pool: &PgPool,
+    connection: Connection,
+) -> Result<Option<Vec<Calendar>>, Error> {
+    let granted = connection
+        .scopes
+        .as_deref()
+        .is_some_and(|s| s.split_whitespace().any(|s| LIST_SCOPES.contains(&s)));
+    if !granted || connection.status == "expired" {
+        return Ok(None);
+    }
+    let connection = connection.ensure_fresh(pool).await?;
+    let mut out = Vec::new();
+    let mut page: Option<String> = None;
+    loop {
+        let mut url = Url::parse(&format!("{}/users/me/calendarList", super::api()))
+            .map_err(|_| Error::Provider(super::UNREACHABLE.into()))?;
+        url.query_pairs_mut().append_pair("maxResults", "250");
+        if let Some(page) = &page {
+            url.query_pairs_mut().append_pair("pageToken", page);
+        }
+        let answer = send_if_match(&connection, "GET", url.into(), Body::Empty, None).await?;
+        match reply(&answer) {
+            Reply::Done => {}
+            Reply::SignIn => return Ok(None),
+            Reply::Token => return Err(super::renew_token(pool, &connection).await?),
+            _ => return Err(failure(&answer)),
+        }
+        for item in answer.body["items"].as_array().into_iter().flatten() {
+            let Some(id) = item["id"].as_str() else {
+                continue;
+            };
+            let primary = item["primary"] == true;
+            let name = item["summaryOverride"]
+                .as_str()
+                .or_else(|| item["summary"].as_str());
+            out.push(Calendar {
+                id: if primary { "primary" } else { id }.into(),
+                name: name.unwrap_or(id).into(),
+                primary,
+                writable: matches!(item["accessRole"].as_str(), Some("owner" | "writer")),
+            });
+        }
+        page = text(answer.body.get("nextPageToken"));
+        if page.is_none() {
+            return Ok(Some(out));
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::collections::BTreeMap;
+    use std::str::FromStr;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use axum::Json;
+    use axum::body::Bytes;
+    use axum::extract::State;
+    use axum::http::{HeaderMap, Method, StatusCode, Uri};
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+    use super::*;
+    use crate::changes::Changes;
+    use crate::params::Params;
+    use crate::routes::calendar;
+
+    /// Where the flow test's Google is.
+    pub(in crate::integrations::google) static API_BASE: OnceLock<String> = OnceLock::new();
+
+    fn at(text: &str) -> NaiveDateTime {
+        text.parse().unwrap()
+    }
+
+    fn event() -> Event {
+        Event {
+            title: "Dentist".into(),
+            location: Some(" ".into()),
+            description: Some("Bring the form".into()),
+            starts_at: at("2026-12-22T23:00:00"),
+            ends_at: at("2026-12-23T00:30:00"),
+            all_day: false,
+            timezone: None,
+            sealed: false,
+            repeating: false,
+            foreign: false,
+            from_google: false,
+        }
+    }
+
+    #[test]
+    fn an_encrypted_event_sends_only_its_time() {
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        type Names = &'static [&'static str];
+        let cases: [(Names, bool, Names, Names); 5] = [
+            (&["title", "time"], false, &["title", "time"], &[]),
+            (&["title", "time"], true, &["time"], &["title"]),
+            (
+                &["encrypted_text"],
+                true,
+                &[],
+                &["title", "location", "description"],
+            ),
+            // Decrypted since: which text changed is not known.
+            (
+                &["encrypted_text"],
+                false,
+                &["title", "location", "description"],
+                &[],
+            ),
+            (&["recurrence"], false, &[], &[]),
+        ];
+        for (changed, sealed, sent, kept) in cases {
+            assert_eq!(
+                sendable(&names(changed), sealed),
+                (sent.to_vec(), kept.to_vec()),
+                "{changed:?}, sealed: {sealed}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_id_made_here_names_its_event_in_its_own_workspace_only() {
+        let (account, event) = (Uuid::new_v4(), Uuid::new_v4());
+        for copy in [0, 1, 12] {
+            let id = own_id(account, event, copy);
+            // The characters and lengths Google takes.
+            assert!(id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'v')));
+            assert!((5..=1024).contains(&id.len()));
+            assert_eq!(own_event(account, &id), Some(event));
+            assert_eq!(own_event(Uuid::new_v4(), &id), None);
+        }
+        assert_ne!(own_id(account, event, 0), own_id(account, event, 1));
+        // One occurrence of an event made to repeat in Google.
+        let occurrence = format!("{}_20261222t090000z", own_id(account, event, 0));
+        assert_eq!(own_event(account, &occurrence), None);
+        assert_eq!(own_event(account, "7kukuqrfedlm2f9t"), None);
+    }
+
+    #[test]
+    fn google_answers_are_told_apart() {
+        let because = |reason: &str| json!({ "error": { "errors": [{ "reason": reason }] } });
+        let cases = [
+            (200, Value::Null, Reply::Done),
+            (204, Value::Null, Reply::Done),
+            (400, because("invalid"), Reply::Refused),
+            (401, because("authError"), Reply::Token),
+            (403, because("insufficientPermissions"), Reply::SignIn),
+            (
+                403,
+                json!({ "error": { "details": [{ "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } }),
+                Reply::SignIn,
+            ),
+            (403, because("rateLimitExceeded"), Reply::Wait),
+            (403, because("forbiddenForNonOrganizer"), Reply::Refused),
+            (404, because("notFound"), Reply::Gone),
+            (409, because("duplicate"), Reply::Exists),
+            (410, because("deleted"), Reply::Gone),
+            (412, because("conditionNotMet"), Reply::Changed),
+            (429, because("rateLimitExceeded"), Reply::Wait),
+            (503, Value::Null, Reply::Later),
+        ];
+        for (status, body, expected) in cases {
+            let answer = Answer { status, body };
+            assert_eq!(reply(&answer), expected, "{status} {}", answer.body);
+        }
+    }
+
+    #[test]
+    fn an_event_is_written_as_google_holds_it() {
+        let sydney: Tz = "Australia/Sydney".parse().unwrap();
+        assert_eq!(
+            Value::Object(body(&event(), &FIELDS, sydney, false)),
+            json!({
+                "summary": "Dentist",
+                "description": "Bring the form",
+                "start": { "dateTime": "2026-12-22T23:00:00Z", "timeZone": "Australia/Sydney" },
+                "end": { "dateTime": "2026-12-23T00:30:00Z", "timeZone": "Australia/Sydney" },
+            })
+        );
+        // A patch clears what the event no longer has.
+        assert_eq!(
+            Value::Object(body(&event(), &[LOCATION], sydney, true)),
+            json!({ "location": null })
+        );
+        // 23 and 24 December in Sydney, whatever the workspace's zone.
+        let days = Event {
+            starts_at: at("2026-12-22T13:00:00"),
+            ends_at: at("2026-12-24T13:00:00"),
+            all_day: true,
+            timezone: Some("Australia/Sydney".into()),
+            ..event()
+        };
+        assert_eq!(
+            Value::Object(body(&days, &[TIME], Tz::UTC, true)),
+            json!({
+                "start": { "date": "2026-12-23", "dateTime": null, "timeZone": null },
+                "end": { "date": "2026-12-25", "dateTime": null, "timeZone": null },
+            })
+        );
+    }
+
+    #[test]
+    fn google_sync_says_why_an_event_is_not_in_google() {
+        let cases = [
+            (true, None, false, false, "synced"),
+            (true, Some(None), false, false, "pending"),
+            (true, Some(Some("refused")), false, false, "refused"),
+            (true, Some(Some("encrypted")), true, false, "encrypted"),
+            // Decrypted since, so the next sync sends it.
+            (true, Some(Some("encrypted")), false, false, "pending"),
+            (false, None, true, false, "encrypted"),
+            (false, None, false, true, "repeating"),
+            (false, None, false, false, "not_sent"),
+        ];
+        for (linked, push, sealed, repeating, expected) in cases {
+            assert_eq!(state(linked, push, sealed, repeating), expected);
+        }
+    }
+
+    /// Google Calendar with one calendar, `primary`.
+    #[derive(Default)]
+    struct Google {
+        events: BTreeMap<String, Value>,
+        edits: u32,
+        /// Every write as it was sent.
+        writes: Vec<(Method, Value)>,
+        /// Makes the next new event, but answers 503.
+        lose_answer: bool,
+        read_only: bool,
+    }
+
+    impl Google {
+        /// Merges `fields` into an event, which gets a new version.
+        fn edit(&mut self, id: &str, fields: &Value) -> Value {
+            self.edits += 1;
+            let event = self
+                .events
+                .entry(id.into())
+                .or_insert_with(|| json!({ "id": id, "status": "confirmed" }));
+            for (name, value) in fields.as_object().unwrap() {
+                event[name] = value.clone();
+            }
+            event["etag"] = json!(format!("\"{}\"", self.edits));
+            event.clone()
+        }
+
+        fn live(&self) -> Vec<&Value> {
+            self.events
+                .values()
+                .filter(|e| e["status"] != "cancelled")
+                .collect()
+        }
+
+        fn posts(&self) -> usize {
+            self.writes.iter().filter(|w| w.0 == Method::POST).count()
+        }
+    }
+
+    type Shared = Arc<Mutex<Google>>;
+
+    async fn answer(
+        State(google): State<Shared>,
+        method: Method,
+        uri: Uri,
+        headers: HeaderMap,
+        sent: Bytes,
+    ) -> (StatusCode, Json<Value>) {
+        let mut google = google.lock().unwrap();
+        let error = |status: StatusCode, reason: &str| {
+            let body = json!({ "error": { "message": reason, "errors": [{ "reason": reason }] } });
+            (status, Json(body))
+        };
+        let id = uri
+            .path()
+            .strip_prefix("/calendars/primary/events")
+            .expect("only events are asked for")
+            .trim_start_matches('/')
+            .to_string();
+        if method == Method::GET {
+            if id.is_empty() {
+                let items: Vec<Value> = google.events.values().cloned().collect();
+                let list = json!({ "items": items, "nextSyncToken": "token" });
+                return (StatusCode::OK, Json(list));
+            }
+            return match google.events.get(&id) {
+                Some(event) => (StatusCode::OK, Json(event.clone())),
+                None => error(StatusCode::NOT_FOUND, "notFound"),
+            };
+        }
+        let body: Value = serde_json::from_slice(&sent).unwrap_or(Value::Null);
+        google.writes.push((method.clone(), body.clone()));
+        if google.read_only {
+            return error(StatusCode::FORBIDDEN, "insufficientPermissions");
+        }
+        if method == Method::POST {
+            let id = body["id"].as_str().expect("an id made here").to_string();
+            if google.events.contains_key(&id) {
+                return error(StatusCode::CONFLICT, "duplicate");
+            }
+            let made = google.edit(&id, &body);
+            if std::mem::take(&mut google.lose_answer) {
+                return error(StatusCode::SERVICE_UNAVAILABLE, "backendError");
+            }
+            return (StatusCode::OK, Json(made));
+        }
+        let version = headers
+            .get("if-match")
+            .expect("a version")
+            .to_str()
+            .unwrap();
+        if google.events[&id]["etag"] != version {
+            return error(StatusCode::PRECONDITION_FAILED, "conditionNotMet");
+        }
+        if method == Method::DELETE {
+            google.edit(&id, &json!({ "status": "cancelled" }));
+            return (StatusCode::NO_CONTENT, Json(Value::Null));
+        }
+        (StatusCode::OK, Json(google.edit(&id, &body)))
+    }
+
+    /// A workspace connected to the fake Google.
+    struct Flow {
+        pool: PgPool,
+        ws: Ws,
+        connection: Uuid,
+    }
+
+    impl Flow {
+        async fn connect(&mut self, settings: Value) {
+            self.connection = sqlx::query_scalar(
+                "INSERT INTO connections (account_id, provider, settings, created_at, updated_at) \
+                 VALUES ($1, 'google_calendar', $2, now(), now()) RETURNING id",
+            )
+            .bind(self.ws.account_id)
+            .bind(settings)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        async fn run(&self, sql: &str, id: Uuid) {
+            sqlx::query(sql).bind(id).execute(&self.pool).await.unwrap();
+        }
+
+        async fn load(&self) -> Connection {
+            Connection::load(&self.pool, self.connection)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        /// Sends and reads changes as the sync job does.
+        async fn sync(&self) -> Result<(), String> {
+            let connection = self.load().await;
+            match super::super::pull(&self.pool, &self.ws, connection).await {
+                Ok(()) => Ok(()),
+                Err(Error::Provider(message)) => Err(message),
+                Err(Error::Database(error)) => panic!("{error}"),
+                Err(Error::Api(error)) => panic!("{}", error.body()),
+            }
+        }
+
+        async fn create(&self, fields: Value) -> Uuid {
+            let mut tx = self.pool.begin().await.unwrap();
+            let mut changes = Changes::new(self.ws.account_id);
+            let Value::Object(fields) = fields else {
+                panic!("an object");
+            };
+            let made = calendar::create_event(
+                &mut tx,
+                &mut changes,
+                self.ws.account_id,
+                self.ws.zone,
+                &Params(fields),
+                None,
+                None,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{}", error.body()));
+            let _ = changes.save(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+            made["id"].as_str().unwrap().parse().unwrap()
+        }
+
+        async fn rename(&self, event: Uuid, title: &str) {
+            let mut tx = self.pool.begin().await.unwrap();
+            let mut changes = Changes::new(self.ws.account_id);
+            calendar::update_event(
+                &mut tx,
+                &mut changes,
+                self.ws.account_id,
+                self.ws.zone,
+                &event.to_string(),
+                &Params(Map::from_iter([("title".to_string(), json!(title))])),
+                None,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{}", error.body()));
+            let _ = changes.save(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn delete(&self, event: Uuid) {
+            let mut tx = self.pool.begin().await.unwrap();
+            let mut changes = Changes::new(self.ws.account_id);
+            calendar::destroy_event(
+                &mut tx,
+                &mut changes,
+                self.ws.account_id,
+                self.ws.zone,
+                &event.to_string(),
+                None,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{}", error.body()));
+            let _ = changes.save(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// The title and location of every event here.
+        async fn here(&self) -> Vec<(String, Option<String>)> {
+            sqlx::query_as("SELECT title, location FROM calendar_events ORDER BY created_at")
+                .fetch_all(&self.pool)
+                .await
+                .unwrap()
+        }
+
+        async fn state(&self, event: Uuid) -> Option<&'static str> {
+            let mut conn = self.pool.acquire().await.unwrap();
+            states(&mut conn, &[event])
+                .await
+                .unwrap()
+                .get(&event)
+                .copied()
+        }
+    }
+
+    /// Runs in a database it makes and drops. `DATABASE_URL` names a
+    /// Postgres server whose user may do that, and the fake Google on
+    /// 127.0.0.1 needs `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=true`.
+    #[tokio::test]
+    #[ignore = "needs Postgres"]
+    async fn events_reach_google_once_and_nothing_is_lost() {
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+        let server = PgConnectOptions::from_str(&url).unwrap();
+        let admin = PgPool::connect_with(server.clone()).await.unwrap();
+        let name = format!("aquamarine_calendar_{}", Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(server.database(&name))
+            .await
+            .unwrap();
+        // Its own task, so a failed assertion still drops the database.
+        let ran = tokio::task::LocalSet::new()
+            .run_until(async { tokio::task::spawn_local(flow(pool.clone())).await })
+            .await;
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        ran.unwrap();
+    }
+
+    async fn flow(pool: PgPool) {
+        crate::migrate::run(&pool).await.unwrap();
+        let google = Shared::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        API_BASE.set(base).unwrap();
+        let app = axum::Router::new()
+            .fallback(answer)
+            .with_state(google.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let account: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounts (name, created_at, updated_at) VALUES ('Kim', now(), now()) \
+             RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let (_, ws) = crate::integrations::workspace(&mut pool.acquire().await.unwrap(), account)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut flow = Flow {
+            pool,
+            ws,
+            connection: Uuid::nil(),
+        };
+        let times = |title: &str| json!({ "title": title, "starts_at": "2030-01-08T09:00:00Z", "ends_at": "2030-01-08T10:00:00Z" });
+
+        // Off by default: nothing is written to Google.
+        flow.connect(json!({})).await;
+        let dentist = flow.create(times("Dentist")).await;
+        flow.rename(dentist, "Dentist at nine").await;
+        flow.sync().await.unwrap();
+        assert!(google.lock().unwrap().writes.is_empty());
+        assert_eq!(flow.state(dentist).await, None);
+        assert!(
+            send_earlier(&flow.pool, &flow.load().await)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Turned on: earlier events go when asked for. An answer that gets
+        // lost does not make a second copy.
+        flow.run(
+            "UPDATE connections SET settings = '{\"push_events\": true}' WHERE id = $1",
+            flow.connection,
+        )
+        .await;
+        flow.sync().await.unwrap();
+        assert!(google.lock().unwrap().writes.is_empty());
+        let sent = send_earlier(&flow.pool, &flow.load().await)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sent.ready, 1);
+        google.lock().unwrap().lose_answer = true;
+        assert!(flow.sync().await.is_err());
+        assert_eq!(flow.state(dentist).await, Some("pending"));
+        flow.sync().await.unwrap();
+        assert_eq!(flow.state(dentist).await, Some("synced"));
+        let id = {
+            let google = google.lock().unwrap();
+            assert_eq!(google.posts(), 1);
+            assert_eq!(google.live().len(), 1);
+            assert_eq!(google.live()[0]["summary"], "Dentist at nine");
+            google.live()[0]["id"].as_str().unwrap().to_string()
+        };
+
+        // Our own change comes back in the next listing and is not applied.
+        let changes = "SELECT count(*) FROM changes";
+        let before: i64 = sqlx::query_scalar(changes)
+            .fetch_one(&flow.pool)
+            .await
+            .unwrap();
+        flow.sync().await.unwrap();
+        let after: i64 = sqlx::query_scalar(changes)
+            .fetch_one(&flow.pool)
+            .await
+            .unwrap();
+        assert_eq!(after, before);
+
+        // Both sides changed: the write is refused once (412), then only the
+        // title edited here goes out, and what changed in Google is kept.
+        for (theirs, title, place) in [
+            (json!({ "location": "12 High St" }), "Ours", "12 High St"),
+            (
+                json!({ "summary": "Theirs", "location": "3 Low St" }),
+                "Still ours",
+                "3 Low St",
+            ),
+        ] {
+            let writes = google.lock().unwrap().writes.len();
+            google.lock().unwrap().edit(&id, &theirs);
+            flow.rename(dentist, title).await;
+            flow.sync().await.unwrap();
+            {
+                let google = google.lock().unwrap();
+                assert_eq!(google.events[&id]["summary"], title);
+                assert_eq!(google.events[&id]["location"], place);
+                let patch = (Method::PATCH, json!({ "summary": title }));
+                assert_eq!(google.writes[writes..], [patch.clone(), patch]);
+            }
+            let both = vec![(title.to_string(), Some(place.to_string()))];
+            assert_eq!(flow.here().await, both);
+        }
+
+        // Permissions that do not cover writing ask for a sign-in, and the
+        // edit waits for it.
+        google.lock().unwrap().read_only = true;
+        flow.rename(dentist, "Checkup").await;
+        assert!(flow.sync().await.is_err());
+        assert_eq!(flow.load().await.status, "expired");
+        // Neither the sync job nor a notification from Google tries again.
+        let writes = google.lock().unwrap().writes.len();
+        flow.run(
+            "UPDATE connections SET settings = settings || '{\"channel_id\": \"c\"}' WHERE id = $1",
+            flow.connection,
+        )
+        .await;
+        let job = json!({ "connection_id": flow.connection });
+        assert!(crate::integrations::sync(&flow.pool, &job).await.is_ok());
+        let notified = crate::integrations::provider(KEY)
+            .unwrap()
+            .recipients(&flow.pool, &json!({ "channel_id": "c" }))
+            .await
+            .unwrap();
+        assert!(notified.is_empty());
+        assert_eq!(google.lock().unwrap().writes.len(), writes);
+        google.lock().unwrap().read_only = false;
+        flow.sync().await.unwrap();
+        assert_eq!(google.lock().unwrap().events[&id]["summary"], "Checkup");
+
+        // Disconnecting deletes nothing, and connecting again finds the same
+        // event.
+        flow.run("DELETE FROM connections WHERE id = $1", flow.connection)
+            .await;
+        flow.connect(json!({ "push_events": true })).await;
+        flow.sync().await.unwrap();
+        assert_eq!(flow.here().await.len(), 1);
+        assert_eq!(google.lock().unwrap().live().len(), 1);
+        assert_eq!(flow.state(dentist).await, Some("synced"));
+
+        // Events Google is not given.
+        let writes = google.lock().unwrap().writes.len();
+        let mut weekly = times("Choir");
+        weekly["recurrence"] = json!("weekly");
+        let weekly = flow.create(weekly).await;
+        let secret = flow.create(times("Event")).await;
+        flow.run(
+            "UPDATE calendar_events SET ciphertext = 'sealed', key_version = 1 WHERE id = $1",
+            secret,
+        )
+        .await;
+        flow.sync().await.unwrap();
+        assert_eq!(flow.state(weekly).await, Some("repeating"));
+        assert_eq!(flow.state(secret).await, Some("encrypted"));
+        assert_eq!(google.lock().unwrap().writes.len(), writes);
+
+        // A delete while an edit still waits sends the delete only, and the
+        // event does not come back.
+        flow.rename(dentist, "Never sent").await;
+        flow.delete(dentist).await;
+        flow.sync().await.unwrap();
+        flow.sync().await.unwrap();
+        {
+            let google = google.lock().unwrap();
+            assert!(google.live().is_empty());
+            assert_eq!(google.writes[writes..], [(Method::DELETE, Value::Null)]);
+        }
+        assert_eq!(flow.here().await.len(), 2);
+
+        // An event whose first send lost its answer: an edit made since goes
+        // to the copy Google has, and a delete removes that copy.
+        google.lock().unwrap().lose_answer = true;
+        let picnic = flow.create(times("Picnic")).await;
+        assert!(flow.sync().await.is_err());
+        flow.rename(picnic, "Picnic at noon").await;
+        flow.sync().await.unwrap();
+        {
+            let google = google.lock().unwrap();
+            assert_eq!(google.live().len(), 1);
+            assert_eq!(google.live()[0]["summary"], "Picnic at noon");
+        }
+        flow.delete(picnic).await;
+        google.lock().unwrap().lose_answer = true;
+        let concert = flow.create(times("Concert")).await;
+        assert!(flow.sync().await.is_err());
+        flow.delete(concert).await;
+        flow.sync().await.unwrap();
+        flow.sync().await.unwrap();
+        assert!(google.lock().unwrap().live().is_empty());
+        assert_eq!(flow.here().await.len(), 2);
+
+        // A new event deleted in Google is deleted here.
+        flow.create(times("Lunch")).await;
+        flow.sync().await.unwrap();
+        {
+            let mut google = google.lock().unwrap();
+            let lunch = google.live()[0]["id"].as_str().unwrap().to_string();
+            google.edit(&lunch, &json!({ "status": "cancelled" }));
+        }
+        flow.sync().await.unwrap();
+        assert_eq!(flow.here().await.len(), 2);
+    }
+}
