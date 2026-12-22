@@ -58,6 +58,7 @@ pub mod presence;
 pub mod projects;
 pub mod published;
 pub mod publishing_domains;
+pub mod push_subscriptions;
 pub mod rates;
 mod records;
 pub mod related;

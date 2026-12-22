@@ -28,6 +28,8 @@ pub(crate) const WORKFLOWS_DUE: &str = "WorkflowsDueJob";
 pub(crate) const WORKFLOW_RETRY: &str = "WorkflowRetryJob";
 /// Not from Rails: sends the task reminders whose time has come.
 pub(crate) const REMINDERS_DUE: &str = "RemindersDueJob";
+/// Not from Rails: sends one notification to one device.
+pub(crate) const PUSH_NOTIFICATION: &str = "PushDeliveryJob";
 /// Not from Rails: auto-extends focus sessions whose time ran out.
 pub(crate) const FOCUS_EXTEND_DUE: &str = "FocusExtendDueJob";
 /// Not from Rails: saves agents' changes held while their record was in use.
@@ -84,6 +86,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         WORKFLOWS_DUE => routes::workflows::run_due(pool).await,
         WORKFLOW_RETRY => routes::workflows::retry(pool, &args).await,
         REMINDERS_DUE => crate::reminders::send_due(pool).await,
+        PUSH_NOTIFICATION => crate::push::deliver(pool, &args).await,
         FOCUS_EXTEND_DUE => routes::focus::extend_due(pool).await,
         HELD_DUE => ai::etiquette::save_held(pool).await,
         AGENTS_WEEKLY => routes::agent_report::write_due(pool).await,

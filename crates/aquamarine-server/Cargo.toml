@@ -23,6 +23,7 @@ flate2 = "1.1.11"
 form_urlencoded = "1"
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.2.17"
+hkdf = "0.12.4"
 hmac = "0.12.1"
 # Colours of Studio's reference images (studio_agents.rs).
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
@@ -31,6 +32,8 @@ lettre = { version = "0.11.26", default-features = false, features = ["builder",
 # object_store's "aws" feature brings aws-lc-sys, whose OpenSSL licence
 # deny.toml does not allow.
 object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "fs", "reqwest", "ring"] }
+# Encrypts and signs web pushes (push.rs).
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 regex = "1.13.1"
 # Draws link preview images with the fonts in assets/link-preview/.
 resvg = { version = "0.51", default-features = false, features = ["fontdb"] }
@@ -63,6 +66,3 @@ url = "2.5.4"
 uuid = { version = "1.29.2", features = ["v4"] }
 webauthn-rs-core = "=0.6.2"
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-[dev-dependencies]
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }

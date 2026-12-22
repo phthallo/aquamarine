@@ -40,6 +40,7 @@ mod params;
 mod preferences;
 mod presence;
 mod public_form;
+mod push;
 pub mod queue;
 mod recurrence;
 mod reminders;
@@ -57,6 +58,7 @@ mod webhooks;
 mod zones;
 
 pub use error::ApiError;
+pub use push::warn_of_settings as warn_of_push_settings;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -127,6 +129,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::web_read::router())
         .merge(routes::web_watches::router())
         .merge(routes::notifications::router())
+        .merge(routes::push_subscriptions::router())
         .merge(routes::activity::router())
         .merge(routes::agents::router())
         .merge(routes::needs::router())

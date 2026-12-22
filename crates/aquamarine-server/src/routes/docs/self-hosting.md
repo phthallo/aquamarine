@@ -152,6 +152,25 @@ Check: the client signs in through the browser, and its `tools/list` call return
 
 Slack, Google Calendar and Todoist each need an OAuth app with redirect URI `https://<host>/integrations/<provider>/callback`. Add its client ID and secret to `aquamarine.env` with the names in [`.env.example`](https://github.com/phthallo/aquamarine/blob/main/.env.example), then run `docker compose up -d`. A provider without credentials shows as not set up.
 
+## Push notifications
+
+The server can send reminders, digests and reviews to a person's devices through the push service of their browser or phone. It's off by default. To turn it on, make a private key:
+
+```sh
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+```
+
+Add the key to `aquamarine.env` with an address where push services can reach you, starting with `mailto:` or `https://`. Then run `docker compose up -d`:
+
+```sh
+AQUAMARINE_VAPID_PRIVATE_KEY=<the key>
+AQUAMARINE_VAPID_SUBJECT=mailto:you@example.org
+```
+
+Keep the same key. With a new one, devices get no notifications until they subscribe again. The server must be able to make HTTPS requests to the internet.
+
+Check: `docker compose logs aquamarine | grep "push notifications are off"` prints nothing. If it prints a line, the line says which value is wrong.
+
 ## Server stats
 
 To see sign-ups, active people and crash reports for the server, add the person's sign-in email to `aquamarine.env`, comma-separated for more than one, then run `docker compose up -d`:
