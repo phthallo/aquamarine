@@ -1,7 +1,8 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Suspense, Switch } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";
-import { extensionViewsFrom } from "../ext_routes";
+import { extensionViewsFrom, sameExtView } from "../ext_routes";
 import { needsWords } from "../needs_words";
 import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
@@ -54,11 +55,11 @@ import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
-import { NAV, VIEW_ICONS } from "./nav";
+import { COLLECTIONS, NAV, VIEW_ICONS } from "./nav";
 import { draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
-import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
+import { inExtensions, sidebarLinks, SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { EINK_NO_TABS, einkOn, onDisplayChange } from "../eink";
 import { hideCutRows } from "../eink_rows";
 import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
@@ -979,15 +980,25 @@ export function Shell(props: { store: Store }) {
   ];
   // The same objects come back while nothing changed, so the list keeps its rows.
   const navItems = createMemo<NavItem[]>((prev) => {
-    const views = (store(), hostFor(s)?.views() ?? keptViews(s)).map((v) => ({ route: viewRoute(v.extensionId, v.id), label: v.name, icon: VIEW_ICONS[v.icon] || Puzzle, extensionId: v.extensionId }));
-    const reuse = views.map((v) => prev.find((p) => p.route === v.route && p.label === v.label && p.icon === v.icon) || v);
-    const next = [...builtinItems, ...reuse];
+    // A listed view is reached from its tile, whose name and icon its link
+    // takes once the person shows it.
+    const views = (store(), hostFor(s)?.views() ?? keptViews(s)).map((v): NavItem => ({
+      route: viewRoute(v.extensionId, v.id), label: v.listing?.name ?? v.name, icon: VIEW_ICONS[v.listing?.icon ?? v.icon] || Puzzle, extensionId: v.extensionId,
+      ...(v.listing && { optional: true, under: COLLECTIONS.route })
+    }));
+    const reuse = views.map((v) => prev.find((p) => p.route === v.route && p.label === v.label && p.icon === v.icon && p.under === v.under) || v);
+    const next = [...builtinItems, ...(views.some((v) => v.under) ? [COLLECTIONS] : []), ...reuse];
     return next.length === prev.length && next.every((item, i) => item === prev[i]) ? prev : next;
   }, []);
-  // The phone's More sheet lists what the bottom and top bars don't show.
-  // Focus has its own row there, with the running timer.
-  // Extension views are left out: the sidebar drawer lists them.
-  const moreItems = createMemo(() => navItems().filter((item) => !BOTTOM_ROUTES.includes(item.route) && item.route !== "search" && item.route !== "focus" && !("extensionId" in item && item.extensionId)));
+  // The phone's More sheet starts with the sidebar's Extensions section, then
+  // lists what the bottom and top bars don't show. Focus has its own row
+  // there, with the running timer.
+  const sideLinks = sidebarLinks(store, navItems);
+  const moreExtensions = createMemo(() => sideLinks.visible().filter(inExtensions));
+  const moreItems = [...MORE.map(([route]) => route), "routines", "inbox"]
+    .filter((route) => route !== "focus" && !BOTTOM_ROUTES.includes(route))
+    .map((route) => builtinItems.find((item) => item.route === route)!);
+  const listedView = createMemo(() => navItems().find((item) => item.under && route().startsWith("ext/") && sameExtView(route(), item.route)));
   const bellLabel = () => (store().attentionCount ? `Notifications, ${store().attentionCount} new` : "Notifications");
   // Both bells: the glyph's own dot says something is new; the number is in
   // the tooltip, the name and the panel. The tooltip stands in for the title.
@@ -1155,6 +1166,11 @@ export function Shell(props: { store: Store }) {
     </button>
   );
   const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} alsoShown={eink() && !narrow() ? ["pages"] : undefined} />;
+  const moreRow = (item: NavItem) => (
+    <a class="more-row" href={`#/${item.route}`} aria-current={sideLinks.isCurrent(item, route()) ? "page" : undefined}>
+      <Dynamic component={item.icon as Icon} size={18} aria-hidden="true" /><span class="label">{item.label}</span>
+    </a>
+  );
   // The desktop panel labels New note; the drawer's Notes heading keeps icons.
   const noteActions = (o: { labelled?: boolean } = {}) => <>
     <SplitIconButton label="New note" menuLabel="More new items" labelled={!!o.labelled} onClick={newNoteHere} items={[
@@ -1226,7 +1242,7 @@ export function Shell(props: { store: Store }) {
       <Show when={!narrow()}>
         <header class="app-head">
           <span class="app-head-logo" aria-hidden="true"><Logo size={18} /></span>
-          <PathCrumbs store={s} route={route} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
+          <PathCrumbs store={s} route={route} listed={listedView()?.label} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
           <HeadSearch store={s} nav={nav} commands={commands} ask={askWords} register={(h) => (headSearch = h)}
             onFocus={() => setSearchUsed(true)} onClose={(picked) => { fromPalette = !!picked; }} />
         </header>
@@ -1341,6 +1357,8 @@ export function Shell(props: { store: Store }) {
             </section>
           )}</Show>
           <nav class="more-list" aria-label="More" onClick={(e) => { if ((e.target as Element).closest("a")) setMoreOpen(false); }}>
+            <For each={moreExtensions()}>{(item) => moreRow(item)}</For>
+            <Show when={moreExtensions().length}><hr /></Show>
             <Show when={store().aiEnabled}>
               <button type="button" class="more-row" onClick={() => { setMoreOpen(false); openAi(); }}>
                 <MessageSquare size={18} aria-hidden="true" /><span class="label">AI</span>
@@ -1351,11 +1369,7 @@ export function Shell(props: { store: Store }) {
               <Timer size={18} aria-hidden="true" /><span class="label">Focus</span>
               <Show when={store().runningFocus}>{(f) => <span class="meta running">{f().task_title || "Running"}</span>}</Show>
             </a>
-            <For each={moreItems()}>{(item) => (
-              <a class="more-row" href={`#/${item.route}`} aria-current={route() === item.route || route().startsWith(`${item.route}/`) ? "page" : undefined}>
-                <item.icon size={18} aria-hidden="true" /><span class="label">{item.label}</span>
-              </a>
-            )}</For>
+            <For each={moreItems}>{(item) => moreRow(item)}</For>
             <a class="more-row" href="#/settings" aria-current={current("settings")}>
               <Settings size={18} aria-hidden="true" /><span class="label">Settings</span>
             </a>

@@ -30,14 +30,19 @@
 .path-crumbs { position: relative; display: flex; align-items: center; min-width: 0; margin-right: 16px; overflow: hidden; white-space: nowrap; }
 .path-crumbs > span { display: flex; flex: none; align-items: center; min-width: 0; }
 .path-crumbs > .crumb-file { flex: 0 1 auto; }
+/* "Collections" shortens first, then the workspace, then the name of the screen. */
+.path-crumbs > .crumb-up { flex: 0 9999 auto; min-width: 48px; }
+.path-crumbs:has(> .crumb-up) > .crumb-head { flex: 0 99 auto; min-width: 48px; }
+.path-crumbs > .crumb-up + .crumb-file { min-width: 64px; }
 .path-crumbs > .crumb-file-full { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
 .crumb-sep { padding: 0 2px; color: var(--case-ink-3); }
 .path-crumbs .crumb {
   display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 24ch; height: 28px; padding: 0 6px;
-  border: 0; border-radius: var(--radius-sm); background: none; color: var(--case-ink-3); font: inherit; cursor: pointer;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--case-ink-3); font: inherit; text-decoration: none; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .path-crumbs .crumb.current { max-width: 100%; color: var(--case-ink); }
+.path-crumbs span.crumb { cursor: default; }
 .path-crumbs .crumb.current > svg { flex: none; color: var(--case-ink-3); }
 .crumb-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .app-head .workspace {
@@ -47,7 +52,7 @@
 .app-head .workspace .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-head .workspace .caret { flex: none; color: var(--case-ink-3); }
 @media (hover: hover) and (pointer: fine) {
-  .app-head :is(.crumb, .workspace):hover { background: var(--case-fill); color: var(--case-ink); }
+  .app-head :is(a.crumb, button.crumb, .workspace):hover { background: var(--case-fill); color: var(--case-ink); }
 }
 
 /* The field, and its results dropping under it. On the case it is a case

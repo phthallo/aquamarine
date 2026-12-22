@@ -4,7 +4,7 @@ import { createRoot } from "solid-js";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { SidebarNav, sidebarWidth, type NavItem } from "../src/screens/sidebar";
+import { keptIcons, SidebarNav, sidebarWidth, type NavItem } from "../src/screens/sidebar";
 import { screen } from "./screen_media";
 
 const icon = () => null;
@@ -94,6 +94,21 @@ describe("sidebar links", () => {
       expect(other.root.querySelector("#side-extensions")).toBeNull();
       other.dispose();
     }
+  });
+});
+
+describe("icons that don't fit the column", () => {
+  it("leave one place for More, and the current screen's icon always stays", () => {
+    // [places, icons, the current one] and the icons that stay.
+    const cases: [number, number, number, number[]][] = [
+      [5, 5, 4, [0, 1, 2, 3, 4]],
+      [4, 5, 1, [0, 1, 2]],
+      [4, 5, 4, [0, 1, 4]],
+      [4, 5, 3, [0, 1, 3]],
+      [4, 5, -1, [0, 1, 2]],
+      [0, 5, 3, [3]]
+    ];
+    for (const [slots, count, current, kept] of cases) expect(keptIcons(slots, count, current)).toEqual(kept);
   });
 });
 

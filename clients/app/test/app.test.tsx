@@ -1184,7 +1184,8 @@ describe("app", () => {
   });
 
   it("draws an extension's sidebar entry and tab title from its last run before the extension host starts", async () => {
-    const server = fakeServer();
+    // People is in Collections, and in the sidebar once shown there.
+    const server = fakeServer({ preferences: { sidebar: { shown: ["ext/people"] } } });
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const store = new Store(storage, { fetch: server.fetch });
     await store.refresh();

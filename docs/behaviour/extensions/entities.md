@@ -12,7 +12,7 @@ Organisations and places is a community extension (`community/entities`, id `ent
 | Reference | prefix `&`, keyword `entity:`, opens the record |
 | Links | `people` and `part_of` appear as links |
 
-The tab is named "Orgs and places" in the sidebar, and its pages are headed "Organisations and places". The extension has no scope, because it reads and writes only its own records.
+The tab is named "Orgs and places" in Collections and the sidebar, and its pages are headed "Organisations and places". The extension has no scope, because it reads and writes only its own records.
 
 ## The simple case
 

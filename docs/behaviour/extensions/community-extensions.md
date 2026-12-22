@@ -14,7 +14,7 @@ Five extensions ship in the repository's `community/` folder and appear in the i
 
 ## The simple case
 
-The person installs and turns on Recipes. A "Recipes" entry appears under "Extensions" in the sidebar. They open it, press "New recipe", enter a name and steps, and press "Save". The recipe shows with its ingredients grouped by kind. In a note they type "%pa" and pick the recipe; the note holds a pill for it. Opening the pill opens the recipe, which lists the notes that mention it under "Linked from".
+The person installs and turns on Recipes. A "Recipes" tile appears on the [Collections screen](collections.md). They open it, press "New recipe", enter a name and steps, and press "Save". The recipe shows with its ingredients grouped by kind. In a note they type "%pa" and pick the recipe; the note holds a pill for it. Opening the pill opens the recipe, which lists the notes that mention it under "Linked from".
 
 ## The interaction, event by event
 

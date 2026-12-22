@@ -1,5 +1,6 @@
-import { createSignal, For, Show, onCleanup, type JSX } from "solid-js";
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Plus } from "lucide-solid";
+import { createMemo, createSignal, For, onMount, Show, onCleanup, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { ArrowDown, ArrowUp, Ellipsis, Eye, EyeOff, GripVertical, PanelTop, Plus } from "lucide-solid";
 import { Glyph, type Icon } from "./palette";
 import type { Store } from "../store";
 import { useStore } from "../solid";
@@ -12,6 +13,7 @@ import { moveTask, routeDestination } from "../task_drop";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { IconButton } from "~/ui/icon-button";
 import { tip } from "~/ui/tip";
@@ -23,8 +25,12 @@ export interface NavItem {
   icon: string | Icon;
   // Set when an extension added the item.
   extensionId?: string;
+  // The app's own link in the Extensions section, first there until moved.
+  heads?: boolean;
   // Left out of the sidebar until the person shows it.
   optional?: boolean;
+  // The route of the link that is current for this one while it is left out.
+  under?: string;
   // What waits there in words, such as what needs the person on Today: a dot
   // shows, and the words are in the tooltip and the link's name. Empty shows
   // nothing.
@@ -67,6 +73,53 @@ function save(store: Store, change: Saved) {
   attempt(() => store.updatePreferences({ sidebar: { ...saved(store), ...change } }));
 }
 
+// ext/goals/time is Goals' Time view, not a path in Goals.
+const isAt = (current: string, route: string) =>
+  current === route || (route.startsWith("ext/") ? current.startsWith("ext/") && sameExtView(current, route) : current.startsWith(`${route}/`));
+
+export const isShown = (store: Store, route: string) => list(saved(store).shown).includes(route);
+export function setShown(store: Store, route: string, on: boolean) {
+  const rest = list(saved(store).shown).filter((r) => r !== route);
+  save(store, { shown: on ? [...rest, route] : rest });
+}
+
+export const inExtensions = (item: NavItem) => !!(item.extensionId || item.heads);
+
+// What the sidebar and the phone's More sheet show of `items`, by the
+// person's saved order and choices.
+export function sidebarLinks(store: () => Store, items: () => NavItem[], alsoShown: () => string[] = () => []) {
+  // Items not in the saved order (new ones, or from a new extension) go after
+  // the ordered ones, in their default order.
+  const sorted = () => {
+    const order = list(saved(store()).order);
+    const rank = new Map(order.map((r, i) => [r, i]));
+    const at = (item: NavItem, i: number) => rank.get(item.route) ?? (item.heads ? -1 : order.length + i);
+    return items()
+      .map((item, i) => ({ item, at: at(item, i) }))
+      .sort((a, b) => a.at - b.at)
+      .map(({ item }) => item);
+  };
+  const isHidden = (item: NavItem) => (item.optional
+    ? !isShown(store(), item.route) && !alsoShown().includes(item.route)
+    : list(saved(store()).hidden).includes(item.route));
+  const isCurrent = (item: NavItem, route: string) =>
+    isAt(route, item.route) || items().some((other) => other.under === item.route && isAt(route, other.route) && isHidden(other));
+  return { sorted, isHidden, visible: () => sorted().filter((item) => !isHidden(item)), isCurrent };
+}
+
+// Stands for Add extensions among the column's icons.
+const ADD = Symbol("Add extensions");
+
+// Which of `count` icons, by index, stay in a column with room for `slots`.
+// The More button takes one slot, and the current icon is always kept.
+export function keptIcons(slots: number, count: number, current: number): number[] {
+  const all = Array.from({ length: count }, (_, i) => i);
+  if (count <= slots) return all;
+  const kept = all.slice(0, Math.max(1, slots - 1));
+  if (current >= kept.length) kept[kept.length - 1] = current;
+  return kept;
+}
+
 // The sidebar's links, in the order the person set, without the ones they
 // hid. While `editing`, every item shows with a drag handle and a switch
 // that shows or hides it.
@@ -83,35 +136,47 @@ export function SidebarNav(props: {
   alsoShown?: string[] | undefined;
 }) {
   const store = useStore(props.store);
-  const order = () => list(saved(store()).order);
-  const hidden = () => list(saved(store()).hidden);
-  const shown = () => [...list(saved(store()).shown), ...(props.alsoShown ?? [])];
-
-  // Items not in the saved order (new ones, or from a new extension) go after
-  // the ordered ones, in their default order.
-  const sorted = () => {
-    const rank = new Map(order().map((r, i) => [r, i]));
-    return props.items
-      .map((item, i) => ({ item, i }))
-      .sort((a, b) => (rank.get(a.item.route) ?? order().length + a.i) - (rank.get(b.item.route) ?? order().length + b.i))
-      .map(({ item }) => item);
-  };
-  const isHidden = (item: NavItem) => (item.optional ? !shown().includes(item.route) : hidden().includes(item.route));
-  const visible = () => sorted().filter((item) => !isHidden(item));
+  const { sorted, isHidden, visible, isCurrent } = sidebarLinks(store, () => props.items, () => props.alsoShown ?? []);
   const hiddenItems = () => sorted().filter(isHidden);
-  // Extension tabs sit in their own section and only reorder among themselves.
-  const fromExtension = (item: NavItem) => !!item.extensionId;
   // The rows on screen: hidden ones too while editing.
   const listed = () => (props.editing ? sorted() : visible());
-  const beside = (item: NavItem) => listed().filter((other) => fromExtension(other) === fromExtension(item));
-  const builtinRows = () => listed().filter((item) => !fromExtension(item));
-  const extensionRows = () => listed().filter(fromExtension);
+  // The Extensions section's links only reorder among themselves.
+  const beside = (item: NavItem) => listed().filter((other) => inExtensions(other) === inExtensions(item));
+  const builtinRows = () => listed().filter((item) => !inExtensions(item));
+  const extensionRows = () => listed().filter(inExtensions);
 
   function setVisible(item: NavItem, on: boolean) {
-    const key = item.optional ? "shown" : "hidden";
-    const rest = (item.optional ? list(saved(store()).shown) : hidden()).filter((r) => r !== item.route);
-    save(props.store, { [key]: on === !!item.optional ? [...rest, item.route] : rest });
+    if (item.optional) return setShown(props.store, item.route, on);
+    const rest = list(saved(store()).hidden).filter((r) => r !== item.route);
+    save(props.store, { hidden: on ? rest : [...rest, item.route] });
   }
+
+  // How many icons the column has room for, measured from its rows. Layout
+  // sizes, which the app preview's scale leaves alone.
+  const [slots, setSlots] = createSignal(Infinity);
+  let first: HTMLElement | undefined;
+  const measure = () => {
+    const column = first?.parentElement;
+    if (!column || !props.collapsed) return setSlots(Infinity);
+    const rows = column.querySelectorAll<HTMLElement>("nav > :is(a, button)");
+    const row = rows[0]?.offsetHeight;
+    if (!row) return setSlots(Infinity);
+    const last = [...column.querySelectorAll<HTMLElement>("nav")].at(-1)!;
+    const padding = last.offsetTop + last.offsetHeight - first!.offsetTop - rows.length * row;
+    setSlots(Math.floor((column.clientHeight - padding) / row));
+  };
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+  onCleanup(() => observer?.disconnect());
+  onMount(() => { if (first?.parentElement) observer?.observe(first.parentElement); });
+  // Add extensions counts as an icon, after the last link.
+  const icons = () => [...builtinRows(), ...extensionRows()];
+  const kept = createMemo(() => {
+    const all = icons();
+    const keep = keptIcons(slots(), all.length + (canAdd() ? 1 : 0), all.findIndex((item) => isCurrent(item, props.route)));
+    return new Set(keep.map((i) => all[i] ?? ADD));
+  });
+  const more = () => icons().filter((item) => !kept().has(item));
+  const folds = () => more().length > 0 || (canAdd() && !kept().has(ADD));
 
   // Moves `route` to just before `before` (or to the end), counting hidden
   // items too so they come back where they were.
@@ -130,12 +195,10 @@ export function SidebarNav(props: {
     move(item.route, by === 1 ? (list[j + 1] ?? null) : list[j]);
   }
 
-  // ext/goals/time is Goals' Time view, not a path in Goals.
-  const active = (route: string) => (props.route === route || (route.startsWith("ext/") ? props.route.startsWith("ext/") && sameExtView(props.route, route) : props.route.startsWith(`${route}/`)) ? "page" : undefined);
   const isItem = (payload: Payload): payload is Extract<Payload, { type: "route" }> =>
     payload.type === "route" && props.items.some((item) => item.route === payload.route);
   const sameSection = (payload: Extract<Payload, { type: "route" }>, item: NavItem) =>
-    props.items.some((other) => other.route === payload.route && fromExtension(other) === fromExtension(item));
+    props.items.some((other) => other.route === payload.route && inExtensions(other) === inExtensions(item));
 
   function target(el: HTMLElement, item: NavItem) {
     const below = (e: MouseEvent) => {
@@ -167,16 +230,17 @@ export function SidebarNav(props: {
     onCleanup(off);
   }
 
+  const nameOf = (item: NavItem) => [item.label, item.waiting?.()].filter(Boolean).join(", ");
   const row = (item: NavItem) => {
     const section = () => beside(item);
     const waiting = () => item.waiting?.() ?? "";
-    const named = () => (waiting() ? `${item.label}, ${waiting()}` : undefined);
+    const named = () => (waiting() ? nameOf(item) : undefined);
     return (
       <ContextMenu>
         <ContextMenuTrigger
           as="a"
           href={`#/${item.route}`}
-          aria-current={active(item.route)}
+          aria-current={isCurrent(item, props.route) ? "page" : undefined}
           aria-label={named()}
           ref={(el: HTMLElement) => {
             target(el, item);
@@ -244,19 +308,43 @@ export function SidebarNav(props: {
   };
   const rows = (item: NavItem) => <Show when={props.editing} fallback={row(item)}>{editRow(item)}</Show>;
   // Only managers can install, so members get no entry that leads nowhere.
-  const canAdd = () => store().manager && !props.editing;
+  function canAdd() { return store().manager && !props.editing; }
+  // The icons with no room, in a menu at the column's end.
+  const moreMenu = () => (
+    <Show when={folds()}>
+      <DropdownMenu placement="right-end">
+        <DropdownMenuTrigger as="button" type="button" class="nav" aria-label="More" ref={(el: HTMLElement) => tip(el, () => "More", "right")}>
+          <Glyph of={Ellipsis} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent sheet="More">
+          <For each={more()}>{(item) => (
+            <DropdownMenuItem onSelect={() => props.go(item.route)}><Dynamic component={item.icon as Icon} size={14} aria-hidden="true" />{nameOf(item)}</DropdownMenuItem>
+          )}</For>
+          <Show when={canAdd() && !kept().has(ADD)}>
+            <Show when={more().length}><DropdownMenuSeparator /></Show>
+            <DropdownMenuItem onSelect={() => props.go("settings/extensions")}><Plus size={14} aria-hidden="true" />Add extensions</DropdownMenuItem>
+          </Show>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </Show>
+  );
+  const hasExtensions = () => extensionRows().length > 0 || canAdd();
   return (
     <>
-      <nav classList={{ editing: props.editing }}><For each={builtinRows()}>{rows}</For></nav>
-      <Show when={extensionRows().length || canAdd()}>
+      <nav ref={(el) => { first = el; observer?.observe(el); }} classList={{ editing: props.editing }}>
+        <For each={builtinRows().filter((item) => kept().has(item))}>{rows}</For>
+        <Show when={!hasExtensions()}>{moreMenu()}</Show>
+      </nav>
+      <Show when={hasExtensions()}>
         <div class="tree-head" id="side-extensions">Extensions</div>
-        <nav classList={{ editing: props.editing }} aria-labelledby="side-extensions">
-          <For each={extensionRows()}>{rows}</For>
-          <Show when={canAdd()}>
+        <nav ref={(el) => observer?.observe(el)} classList={{ editing: props.editing }} aria-labelledby="side-extensions">
+          <For each={extensionRows().filter((item) => kept().has(item))}>{rows}</For>
+          <Show when={canAdd() && kept().has(ADD)}>
             <a class="nav-add" href="#/settings/extensions" ref={(el) => tip(el, () => (props.collapsed ? "Add extensions" : ""), "right")}>
               <Glyph of={Plus} /><span class="label">Add extensions</span>
             </a>
           </Show>
+          {moreMenu()}
         </nav>
       </Show>
     </>

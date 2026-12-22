@@ -119,6 +119,37 @@ describe("the Collections screen", () => {
     expect(location.hash).toBe("#/ext/films/library/new");
   });
 
+  it("stands in the sidebar for every listed view, until the tile's menu gives one a link of its own", async () => {
+    const { server, store, page, pick, leave, open } = await collections([]);
+    const links = () => [...document.querySelectorAll('nav[aria-labelledby="side-extensions"] a:not(.nav-add)')].map((a) => `${a.textContent!.trim()}${a.hasAttribute("aria-current") ? " (current)" : ""}`);
+    const path = () => [...document.querySelectorAll(".path-crumbs .crumb")].map((c) => c.textContent);
+    const tile = () => page().querySelector<HTMLElement>(".collections-tile")!;
+    const choose = async (entry: string) => {
+      fireEvent.contextMenu(tile());
+      const item = await vi.waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === entry); expect(el).toBeTruthy(); return el!; });
+      item.focus();
+      fireEvent.keyDown(item, { key: "Enter" });
+    };
+    // A view that no listing names keeps its own link.
+    await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]));
+    await leave(() => { location.hash = "#/ext/films/library"; });
+    expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]);
+    expect(path()).toEqual(["Collections", "Films"]);
+
+    await open(() => document.querySelector<HTMLElement>(".path-crumbs a.crumb")!.click());
+    expect(path()).toEqual([]);
+    await choose("Show in sidebar");
+    await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Films", "Stats"]));
+    await store.flush();
+    expect(server.me.account.preferences.sidebar).toEqual({ shown: ["ext/films/library"] });
+    await leave(() => { location.hash = "#/ext/films/library"; });
+    expect(links()).toEqual(["Collections", "Stats", "Films (current)", "Stats"]);
+
+    await open(() => { location.hash = "#/collections"; });
+    await pick("Films actions", "Hide from sidebar");
+    await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]));
+  });
+
   it("reads on past pages that hold only archived records, and shows more in order", async () => {
     const films = [
       ...Array.from({ length: 130 }, (_, i) => record("films", day(i / 100), { name: `Archived ${i}`, archived: true })),

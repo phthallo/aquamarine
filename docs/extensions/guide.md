@@ -209,7 +209,8 @@ Leave it out for a collection that only supports another one. The
 
 ## 6. Add a tab
 
-A view is a sidebar tab with its own routes. The route
+A view is a tab with its own routes. It is opened from the sidebar, or from
+its tile on the Collections screen when a `listing` names it. The route
 `ext/reading-list/books/<path>` calls `render({ path })`, and the view
 renders again after each action and whenever the extension's records
 change.

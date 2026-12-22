@@ -1,8 +1,8 @@
 // Times a reload of the web app in headless Chromium against a server the
 // caller started (COLD_URL, COLD_TOKEN, COLD_ACCOUNT): when the page, the
 // scripts, the WebAssembly, IndexedDB, each API call, the calendar widget's
-// events, "Synced" in the status bar, the People tab's frame, its sidebar
-// entry ("icons") and its tab title ("title") each arrive.
+// events, "Synced" in the status bar, the People tab's frame, the sidebar's
+// Collections entry ("icons") and the tab's title ("title") each arrive.
 //
 //   node script/cold-load.mjs setup <profile dir>
 //   node script/cold-load.mjs <hard|reload> <profile dir> [--latency ms] [--label text] [--between cmd] [--settle ms] [--down Mbit/s]
@@ -58,7 +58,7 @@ function probe() {
     const frame = document.querySelector(".workspace .main .ext-frame-slot iframe");
     const people = !!frame && frame.clientHeight > 40 && !document.querySelector(".workspace .main .ext-loading");
     if (people) mark("people");
-    const icons = !!document.querySelector("nav[aria-labelledby='side-extensions'] a[href*='ext/people']");
+    const icons = !!document.querySelector("nav[aria-labelledby='side-extensions'] a[href='#/collections']");
     const title = /People/.test(textOf(".workspace [role='tab'][aria-selected='true'] .label"));
     if (icons) mark("icons");
     if (title) mark("title");
@@ -84,14 +84,14 @@ async function setup() {
   const context = await launch();
   const page = context.pages()[0] || await context.newPage();
   await page.goto(`${appUrl}#/settings/extensions`);
-  const link = page.locator("nav[aria-labelledby='side-extensions'] a", { hasText: "People" });
-  if (!(await link.waitFor({ timeout: 10000 }).then(() => true, () => false))) {
+  const on = page.getByRole("switch", { name: "People on for all your devices", checked: true });
+  if (!(await on.waitFor({ timeout: 10000 }).then(() => true, () => false))) {
     const row = page.locator(".row").filter({ hasText: "A People tab" });
     await row.getByRole("button", { name: "Install", exact: true }).click({ timeout: 60000 });
     await page.getByRole("dialog").getByRole("button", { name: "Install", exact: true }).click();
-    await link.waitFor({ timeout: 30000 });
+    await on.waitFor({ timeout: 30000 });
   }
-  const route = (await link.getAttribute("href")).replace(/^#\/?/, "");
+  const route = "ext/people";
   const today = new Date().toISOString().slice(0, 10);
   await api("POST", "/calendar_events", { title: "Cold event", starts_at: `${today}T10:00:00Z`, ends_at: `${today}T11:00:00Z` });
   await api("PATCH", "/me", { preferences: { layout: { tabs: [{ route }], active: 0, root: { type: "split", dir: "row", sizes: [800, 500], children: [{ type: "main" }, { type: "split", dir: "col", sizes: [1, 1], children: [

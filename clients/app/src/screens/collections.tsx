@@ -3,7 +3,7 @@
 // is called, what its rows show and what it filters by all come from the
 // `listing` in its extension's manifest.
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { ChevronDown, LoaderCircle, PanelTop, Plus, Puzzle, Search, X } from "lucide-solid";
+import { ChevronDown, Ellipsis, Eye, EyeOff, LoaderCircle, PanelTop, Plus, Puzzle, Search, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -12,7 +12,9 @@ import { ARRIVING_MS, hostFor } from "../extensions/hosts";
 import { keptViews } from "../extensions/kept_views";
 import type { ViewEntry } from "../extensions/host";
 import { keysFor } from "../collection_keys";
+import type { MenuEntry } from "../actions/action";
 import { extensionSettings } from "../actions/extension";
+import { ActionMenuItems } from "../actions/menu";
 import { ownMenu } from "../menu_target";
 import { viewRoute } from "../ext_routes";
 import { screenKey } from "../keys";
@@ -29,6 +31,7 @@ import { MoreButton } from "~/ui/more-list";
 import { RecordRow } from "~/ui/record-row";
 import { LOADING_DELAY, LoadState } from "./load_state";
 import { VIEW_ICONS } from "./nav";
+import { isShown, setShown as showLink } from "./sidebar";
 
 import "../styles/collections.css";
 
@@ -329,13 +332,23 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
             <For each={tiles()}>{(t) => {
               const Icon = iconOf(t.listing.icon);
               const route = viewRoute(t.extensionId, t.id, "");
+              const entries = (): MenuEntry[] => [
+                { label: "Open in new tab", glyph: PanelTop, run: () => props.nav.openTab(route) },
+                isShown(props.store, route)
+                  ? { label: "Hide from sidebar", glyph: EyeOff, run: () => showLink(props.store, route, false) }
+                  : { label: "Show in sidebar", glyph: Eye, run: () => showLink(props.store, route, true) },
+                extensionSettings(t.extensionId, props.nav.go)
+              ];
               return (
-                <a class="collections-tile" href={`#/${route}`} title={t.listing.name} ref={(el) => ownMenu(el, () => [
-                  { label: "Open in new tab", glyph: PanelTop, run: () => props.nav.openTab(route) },
-                  extensionSettings(t.extensionId, props.nav.go)
-                ], { beside: true })}>
-                  <Icon size={18} aria-hidden="true" /><span>{t.listing.name}</span>
-                </a>
+                <div class="collections-item">
+                  <a class="collections-tile" href={`#/${route}`} title={t.listing.name} ref={(el) => ownMenu(el, entries, { beside: true })}>
+                    <Icon size={18} aria-hidden="true" /><span>{t.listing.name}</span>
+                  </a>
+                  <DropdownMenu placement="bottom-end">
+                    <DropdownMenuTrigger as={IconButton} label={`${t.listing.name} actions`}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
+                    <DropdownMenuContent sheet={t.listing.name}><ActionMenuItems entries={entries} /></DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               );
             }}</For>
           </nav>
