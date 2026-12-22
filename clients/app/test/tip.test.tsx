@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { render } from "solid-js/web";
 import { tip } from "../src/ui/tip";
+import { Dialog, DialogContent, DialogTitle } from "../src/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../src/ui/dropdown-menu";
 
 function mount(words = "6 waiting from 3 agents") {
   const root = document.body.appendChild(document.createElement("div"));
@@ -73,5 +75,25 @@ describe("tip", () => {
     expect(shown()).toBe("6 waiting from 3 agents");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(shown()).toBeUndefined();
+  });
+
+  const hinted = (el: HTMLElement) => tip(el, () => "Opens the note");
+  it.each([
+    ["dialog", (change: (open: boolean) => void) => <Dialog defaultOpen onOpenChange={change}><DialogContent><DialogTitle>Edit</DialogTitle><button type="button" ref={hinted}>Note</button></DialogContent></Dialog>],
+    ["menu", (change: (open: boolean) => void) => <DropdownMenu defaultOpen onOpenChange={change}><DropdownMenuTrigger>More</DropdownMenuTrigger><DropdownMenuContent><DropdownMenuItem ref={hinted}>Note</DropdownMenuItem></DropdownMenuContent></DropdownMenu>]
+  ])("leaves the %s around it open on the Escape that hides it, and the next one closes it", async (role, layer) => {
+    const changed = vi.fn();
+    const root = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => layer(changed), root);
+    onTestFinished(() => { dispose(); root.remove(); });
+    await vi.waitFor(() => expect(document.querySelector(`[role=${role}]`)).not.toBeNull());
+    const control = [...document.querySelectorAll<HTMLElement>(`[role=${role}] button, [role=${role}] [role=menuitem]`)].find((el) => el.textContent === "Note")!;
+    const escape = () => control.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    pointer(control, "pointerenter", "mouse");
+    await vi.waitFor(() => expect(shown()).toBe("Opens the note"));
+    escape();
+    expect([shown(), changed.mock.calls]).toEqual([undefined, []]);
+    escape();
+    expect(changed.mock.calls).toEqual([[false]]);
   });
 });

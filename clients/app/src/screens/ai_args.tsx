@@ -69,6 +69,21 @@ function taskLine(action: AiAction, store: Store | undefined) {
 // Arguments no one reads: ids and where a change came from.
 const hidden = (key: string) => key === "id" || key.endsWith("_id") || key === "source_anchor";
 
+const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
+
+// The arguments listed by name: all of them for another server, else those
+// that neither the diff nor `hidden` covers.
+const listed = (action: AiAction, inDiff: boolean) => Object.entries(action.arguments || {})
+  .filter(([k]) => action.remote || (!hidden(k) && (!inDiff || k !== NOTE_TEXT[action.tool])));
+
+// Whether ActionArgs shows anything for the action.
+export function hasDetails(action: AiAction, store: Store | undefined): boolean {
+  if (!Object.keys(action.arguments || {}).length) return false;
+  if (isTask(action)) return !!taskLine(action, store);
+  const change = noteChange(action, store);
+  return !!(change && (change.before || change.after)) || listed(action, !!change).length > 0;
+}
+
 // What an action sends when accepted: a task as one line, a note's change as
 // a diff, and other arguments as name and value.
 export function ActionArgs(props: { action: AiAction; store?: Store | undefined; class?: string }) {
@@ -77,13 +92,10 @@ export function ActionArgs(props: { action: AiAction; store?: Store | undefined;
     const c = change();
     return c ? diffText(c.before, c.after) : [];
   });
-  const task = () => !props.action.remote && (props.action.tool === "tasks_create" || props.action.tool === "tasks_update");
-  const rest = () => props.action.remote
-    ? Object.entries(props.action.arguments)
-    : Object.entries(props.action.arguments).filter(([k]) => !hidden(k) && (!change() || k !== NOTE_TEXT[props.action.tool]));
+  const rest = () => listed(props.action, !!change());
   const shown = (value: unknown) => typeof value === "string" ? (props.action.remote ? value : readable(value, props.store)) : JSON.stringify(value, null, 2);
   return (
-    <Show when={!task()} fallback={<Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>}>
+    <Show when={!isTask(props.action)} fallback={<Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>}>
       <Show when={parts().length}>
         <div class="ai-diff">
           <For each={parts()}>{(p, i) =>

@@ -33,7 +33,8 @@ function focusVisible(el: HTMLElement) {
 
 // A tooltip for a control that shows less than it means, such as a dot in
 // place of a count. It shows on hover with a mouse or pen and on keyboard
-// focus, never from a touch, and Escape hides it. It is drawn on the body,
+// focus, never from a touch. Escape hides it and does nothing else, so the
+// pane, menu or dialog around it takes a second one. It is drawn on the body,
 // so a parent that clips doesn't cut it. Screen readers skip it: put the same
 // words in the control's accessible name. Empty `text` shows nothing.
 // Call it from the control's ref.
@@ -75,14 +76,17 @@ export function tip(el: HTMLElement, text: () => string, placement: Placement = 
     if (focusVisible(el)) show()
   }
   const key = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && shown?.el === el) off()
+    if (e.key !== "Escape" || e.isComposing || shown?.el !== el) return
+    off()
+    e.preventDefault()
+    e.stopPropagation()
   }
   el.addEventListener("pointerenter", enter)
   el.addEventListener("pointerleave", leave)
   el.addEventListener("pointerdown", off)
   el.addEventListener("focus", focus)
   el.addEventListener("blur", off)
-  document.addEventListener("keydown", key)
+  document.addEventListener("keydown", key, true)
   createEffect(() => {
     const words = text()
     if (shown?.el !== el) return
@@ -96,6 +100,6 @@ export function tip(el: HTMLElement, text: () => string, placement: Placement = 
     el.removeEventListener("pointerdown", off)
     el.removeEventListener("focus", focus)
     el.removeEventListener("blur", off)
-    document.removeEventListener("keydown", key)
+    document.removeEventListener("keydown", key, true)
   })
 }

@@ -204,7 +204,7 @@ describe("a workflow's key to encrypted data", () => {
     expect(startsOf(el, "Morning news")).toBe("Only when you run it · reads encrypted Notes until 6 Jan 2027");
 
     await edit("Morning news");
-    expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((p) => p.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · read encrypted Notes", ""]);
+    expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((p) => p.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([". Read encrypted Notes", ""]);
     expect(section()!.textContent).toContain("Reads encrypted Notes until 6 Jan 2027");
     // Until Renew, the choices stay closed; fetching and remote servers stay off.
     expect(box("Notes")).toBeNull();

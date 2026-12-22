@@ -2,8 +2,9 @@
 import { describe, it, expect } from "vitest";
 import { render } from "solid-js/web";
 import { ActionArgs } from "../src/screens/ai_args";
+import { AiRunView } from "../src/screens/ai_bar";
 import type { Store } from "../src/store";
-import type { AiAction } from "../src/types";
+import type { AiAction, AiRun } from "../src/types";
 
 const action = (tool: string, args: Record<string, unknown>, more: Partial<AiAction> = {}): AiAction => ({
   id: "a1", tool, summary: "", arguments: args, status: "proposed", error: null, remote: false, server: null, undoable: true, client: null, created_at: "2026-12-13T09:00:00Z", ...more
@@ -72,5 +73,21 @@ describe("a proposed change's details", () => {
     expect(diff).toBeNull();
     expect(names).toEqual(["title", "starts_on"]);
     expect(values).toEqual(["Dentist", "tomorrow"]);
+  });
+
+  it("have a fold in a past run only when there is something in it", () => {
+    const actions = [
+      action("notes_archive", { id: "p1" }),
+      action("tasks_create", { title: "Call mum" }),
+      action("notes_create", { title: "Trip", body: "" }),
+      action("notes_append", { id: "p1", text: "- Call mum" }),
+      action("tasks_update", { id: "t1", due_on: "2026-12-14" }),
+      action("notes_archive", { id: "p1" }, { remote: true, server: "Work" })
+    ];
+    const run: AiRun = { id: "r1", conversation_id: "c1", prompt: "", reply: null, status: "done", error: null, question: null, actions, created_at: "2026-12-13T09:00:00Z" };
+    const el = document.createElement("div");
+    render(() => <AiRunView run={run} />, el);
+    expect([...el.querySelectorAll(".ai-actions > li")].map((li) => li.querySelector("summary")?.textContent ?? null))
+      .toEqual([null, null, "Details", "Details", "Details", "Sent to Work"]);
   });
 });

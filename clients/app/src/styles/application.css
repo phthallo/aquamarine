@@ -515,6 +515,12 @@ details[open] > summary::before { content: "▾ "; }
 /* Disabled: the label dims and an accent button turns grey. */
 :is(.btn, .btn-primary, .btn-danger, .ui-key):not(.btn-quiet, [data-confirm]):disabled { background: var(--bg); border-color: var(--line); color: var(--ink-3); cursor: default; filter: none; }
 .btn-quiet:disabled { color: var(--ink-3); cursor: default; }
+/* The kit's Button that says why it is disabled takes focus, so it isn't
+   :disabled (ui/button.tsx). The attribute twice outranks :hover and :active;
+   naming :hover here makes Tailwind drop the rule on touch screens.
+   Outside the block the server's pages copy. */
+.ui-key[data-disabled][data-disabled]:not(:disabled) { background: var(--bg); border-color: var(--line); color: var(--ink-3); cursor: default; filter: none; }
+:root[data-eink="on"] .ui-key[data-disabled]:active { background: var(--bg) !important; color: var(--ink-3) !important; }
 /* Text actions: Button variant="link" in src/ui and the extension kit.
    Community extensions write .ext-link and .ext-link.danger. */
 :is(.link, .ext-link) { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; text-underline-offset: 2px; }

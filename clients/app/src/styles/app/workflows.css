@@ -23,6 +23,7 @@
 .ai-actions li[data-status="rejected"] .summary, .ai-actions li[data-status="undone"] .summary { color: var(--ink-3); text-decoration: line-through; }
 .ai-args { flex-basis: 100%; font-size: var(--text-sm); }
 .ai-args summary { cursor: pointer; color: var(--ink-3); }
+:root[data-eink="on"] .ai-args summary { padding-block: 14px; min-height: 48px; }
 .ai-args dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; }
 .ai-args dt { color: var(--ink-3); }
 .ai-args dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
@@ -44,7 +45,8 @@
 /* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */
 .wf-blocks, .wf-section { display: flex; flex-direction: column; gap: 6px; }
 .wf-blocks { gap: 14px; align-self: stretch; }
-.wf-section > .label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+:is(.wf-section, .workflow-step-head, .ai-form) > .label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.ai-form > .label { margin-bottom: -10px; }
 .wf-list { display: flex; flex-direction: column; }
 .wf-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 44px 12px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
 .wf-card > .wf-remove { position: absolute; top: 4px; right: 4px; }

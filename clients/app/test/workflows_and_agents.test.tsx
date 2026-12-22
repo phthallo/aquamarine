@@ -183,21 +183,42 @@ describe("Workflows and agents", () => {
     }
   });
 
-  it("holds Run now back while the open form has edits, since it runs the saved workflow", async () => {
-    const { el, row, button } = await open("", { workflows: [workflow()] });
+  it("holds Run now and the tries back while the open form has edits, since they run the saved workflow", async () => {
+    const changed = { kind: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "updated" };
+    const daily = { kind: "schedule", days: "daily", run_at: "07:00", every_hours: null, on_record: null, on_action: null };
+    const { el, row, button, server } = await open("", { workflows: [workflow({ starts: [changed, daily] })] });
     await vi.waitFor(() => expect(row("Distill notes")).toBeDefined());
     button(row("Distill notes"), "Distill notes").click();
-    const runNow = () => button(el.querySelector(".workflow-pane-head")!, "Run now");
-    await vi.waitFor(() => expect(runNow()?.disabled).toBe(false));
-    const type = (text: string) => {
-      const name = el.querySelector<HTMLInputElement>("#workflow-name")!;
-      name.value = text;
-      name.dispatchEvent(new Event("input", { bubbles: true }));
+    const held = () => ["Run now", "Try on last week"].map((text) => button(el.querySelector(".workflow-pane")!, text)?.getAttribute("aria-description"));
+    await vi.waitFor(() => expect(button(el.querySelector(".workflow-pane")!, "Try on last week")).toBeDefined());
+    expect(held()).toEqual([null, null]);
+    const type = (field: string, text: string) => {
+      const input = el.querySelector<HTMLInputElement>(field)!;
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    type("Renamed");
-    expect([runNow().disabled, runNow().title]).toEqual([true, "Save your edits first"]);
-    type("Distill notes");
-    expect(runNow().disabled).toBe(false);
+    for (const [field, edited, saved] of [["#workflow-name", "Renamed", "Distill notes"], [".workflow-pane input[type=time]", "09:30", "07:00"]] as const) {
+      type(field, edited);
+      expect(held()).toEqual(["Save your edits first", "Save your edits first"]);
+      for (const text of ["Run now", "Try on last week"]) button(el.querySelector(".workflow-pane")!, text).click();
+      type(field, saved);
+      expect(held()).toEqual([null, null]);
+    }
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "POST")).toEqual([]);
+
+    // Escape hides the reason first, and only the next one goes to the pane.
+    type("#workflow-name", "Renamed");
+    const run = button(el.querySelector(".workflow-pane")!, "Run now");
+    const escape = () => run.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const question = () => document.querySelector("[role=alertdialog], [role=dialog]")?.textContent;
+    run.focus();
+    expect(document.querySelector("[role=tooltip]")?.textContent).toBe("Save your edits first");
+    escape();
+    await new Promise((r) => setTimeout(r, 50));
+    expect([document.querySelector("[role=tooltip]"), question()]).toEqual([null, undefined]);
+    escape();
+    await vi.waitFor(() => expect(question()).toContain("Discard changes?"));
   });
 
   it.each([
