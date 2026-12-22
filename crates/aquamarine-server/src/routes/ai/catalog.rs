@@ -23,6 +23,23 @@ pub(super) struct Reads {
     pub(super) tools: &'static [&'static str],
 }
 
+/// The tool that sends a message to another person, and the names of the
+/// arguments `actions::reply` reads. Only these are sent, since the card
+/// shows no others.
+pub(super) struct Sends {
+    pub(super) tool: &'static str,
+    /// Where it goes: a conversation, or a person for a direct message.
+    pub(super) to: &'static str,
+    pub(super) text: &'static str,
+    pub(super) thread: &'static str,
+    /// The most characters a message takes.
+    pub(super) limit: usize,
+    pub(super) read_thread: &'static str,
+    /// The argument of `read_thread` that names the thread.
+    pub(super) read_thread_at: &'static str,
+    pub(super) read_conversation: &'static str,
+}
+
 pub(super) struct Service {
     pub(super) key: &'static str,
     pub(super) name: &'static str,
@@ -36,8 +53,12 @@ pub(super) struct Service {
     pub(super) client: ClientKind,
     /// Every other tool of the service asks before each call.
     pub(super) reads: &'static [Reads],
+    /// Those of `reads` whose results the service forbids storing.
+    pub(super) unstored: &'static [&'static str],
     /// What always asks, named for the member.
     pub(super) asks: &'static [&'static str],
+    /// Set for a service that messages people.
+    pub(super) sends: Option<&'static Sends>,
 }
 
 /// A service Aquamarine registers itself with. Its permissions and read-only
@@ -57,7 +78,9 @@ const fn registered(
         authorize_params: &[],
         client: ClientKind::Registered,
         reads: &[],
+        unstored: &[],
         asks: &[],
+        sends: None,
     }
 }
 
@@ -100,7 +123,23 @@ const SERVICES: &[Service] = &[
                 tools: &["slack_search_users", "slack_read_user_profile"],
             },
         ],
+        unstored: &[
+            "slack_search_public",
+            "slack_search_public_and_private",
+            "slack_search_channels",
+            "slack_search_users",
+        ],
         asks: &["Send messages"],
+        sends: Some(&Sends {
+            tool: "slack_send_message",
+            to: "channel_id",
+            text: "message",
+            thread: "thread_ts",
+            limit: 5_000,
+            read_thread: "slack_read_thread",
+            read_thread_at: "message_ts",
+            read_conversation: "slack_read_channel",
+        }),
     },
     registered(
         "linear",
@@ -145,6 +184,40 @@ pub(super) fn offered() -> impl Iterator<Item = &'static Service> {
 
 pub(super) fn service(key: &str) -> Option<&'static Service> {
     SERVICES.iter().find(|s| s.key == key)
+}
+
+/// The listed service a stored server reaches: the one it was connected as,
+/// or the one whose address a custom server was given.
+pub(super) fn reached(preset: Option<&str>, url: &str) -> Option<&'static Service> {
+    let bare = |url: &str| url.trim_end_matches('/').to_ascii_lowercase();
+    match preset {
+        Some(key) => service(key),
+        None => SERVICES.iter().find(|s| bare(s.url) == bare(url)),
+    }
+}
+
+/// The service that lists `tool`, by the service's own name for it.
+pub(super) fn with_tool(tool: &str) -> Option<&'static Service> {
+    SERVICES
+        .iter()
+        .find(|s| s.only_reads(tool) || s.sends.is_some_and(|sends| sends.tool == tool))
+}
+
+/// The tools that message people, as a list for SQL.
+pub(super) fn send_tools_sql() -> String {
+    let tools: Vec<String> = SERVICES
+        .iter()
+        .filter_map(|s| s.sends)
+        .map(|sends| format!("'{}'", sends.tool))
+        .collect();
+    tools.join(", ")
+}
+
+/// Whether a call of `tool` always asks the member first, whatever a server
+/// or a workflow is set to: any tool of a service that messages people,
+/// except those listed as only reading.
+pub(super) fn always_asks(preset: Option<&str>, url: &str, tool: &str) -> bool {
+    reached(preset, url).is_some_and(|s| s.sends.is_some() && !s.only_reads(tool))
 }
 
 impl Service {
@@ -222,6 +295,34 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_always_asks_on_a_custom_server_with_the_services_address_too() {
+        for (preset, url, tool, asks) in [
+            (Some("slack"), "", "slack_send_message", true),
+            (Some("slack"), "", "slack_schedule_message", true),
+            (Some("slack"), "", "slack_read_thread", false),
+            (
+                None,
+                "https://MCP.slack.com/mcp/",
+                "slack_send_message",
+                true,
+            ),
+            (
+                None,
+                "https://tools.example/mcp",
+                "slack_send_message",
+                false,
+            ),
+            (Some("linear"), "", "create_issue", false),
+        ] {
+            assert_eq!(
+                always_asks(preset, url, tool),
+                asks,
+                "{preset:?} {url} {tool}"
+            );
+        }
+    }
 
     #[test]
     fn a_members_app_is_used_with_its_own_secret_and_the_issuer_it_signed_in_with() {

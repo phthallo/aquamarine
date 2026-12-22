@@ -1288,7 +1288,7 @@ const FREE: &[&str] = &[
 ];
 
 /// A workspace whose user has turned AI on.
-fn enabled(env: &Env) -> Result<Workspace<'_>, String> {
+pub(super) fn enabled(env: &Env) -> Result<Workspace<'_>, String> {
     let ws = env.workspace()?;
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
     Ok(ws)
@@ -2320,7 +2320,7 @@ fn service_registration_refused(env: &Env) -> Outcome {
 
 /// A finished run and a follow-up that asks a question, written straight
 /// to the database since starting a run calls a model.
-fn conversation(ws: &Workspace) -> Result<(Uuid, Uuid), String> {
+pub(super) fn conversation(ws: &Workspace) -> Result<(Uuid, Uuid), String> {
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
     for (id, prompt, reply, question) in [
@@ -2648,7 +2648,12 @@ fn action_refusals(env: &Env) -> Outcome {
         .same("/status", json!("rejected"))
 }
 
-fn proposed(ws: &Workspace, run: Uuid, tool: &str, arguments: Value) -> Result<Uuid, String> {
+pub(super) fn proposed(
+    ws: &Workspace,
+    run: Uuid,
+    tool: &str,
+    arguments: Value,
+) -> Result<Uuid, String> {
     ws.env.insert(
         sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, now(), now()) RETURNING id")
             .bind(run)

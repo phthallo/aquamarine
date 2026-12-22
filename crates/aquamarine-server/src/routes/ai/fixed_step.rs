@@ -29,10 +29,14 @@ const WAITS: &[&str] = &[
 ];
 
 /// Whether a fixed step's change waits for the member although its
-/// workflow saves at once. Another service's tool never does: the server
-/// cannot tell what it changes, and the member chose it by name.
+/// workflow saves at once. Another service's tool does only when it may
+/// message people: the server cannot tell what the others change, and the
+/// member chose it by name.
 fn waits(tool: &Tool) -> bool {
-    tool.server.is_none() && (tool.deletes() || WAITS.contains(&tool.name.as_str()))
+    match &tool.server {
+        Some(server) => server.always_asks(tool.remote_name.as_deref().unwrap_or("")),
+        None => tool.deletes() || WAITS.contains(&tool.name.as_str()),
+    }
 }
 
 /// What the form calls a tool of the workspace.

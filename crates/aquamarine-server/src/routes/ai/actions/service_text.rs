@@ -1,0 +1,184 @@
+//! What the server keeps of text that a run got from a connected service,
+//! and for how long. `catalog` lists the tools it covers.
+use std::collections::HashSet;
+
+use chrono::TimeDelta;
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::routes::ai::catalog;
+use crate::time;
+
+/// How long a handled message, and the transcript of a run that called a
+/// service, stay on the server.
+const KEPT: TimeDelta = TimeDelta::days(30);
+/// The most changes, and the most conversations, one pass empties.
+const BATCH: i64 = 100;
+const NOT_KEPT: &str = "Search results aren't kept.";
+
+/// What an accepted call of `tool` may store of its answer.
+pub(in crate::routes::ai) fn kept<'a>(tool: &str, answer: &'a str) -> &'a str {
+    match catalog::with_tool(tool) {
+        Some(service) if service.unstored.contains(&tool) => NOT_KEPT,
+        _ => answer,
+    }
+}
+
+/// Replaces the results that a service forbids storing in what an ended run
+/// saves, and answers whether the run called a listed service's tool.
+pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&mut Value>) -> bool {
+    let mut called = false;
+    let mut unstored: HashSet<String> = HashSet::new();
+    let mut call = |id: &Value, name: &Value| {
+        // The model's name for a tool is `<server>__<tool>`.
+        let tool = name.as_str().and_then(|n| n.split_once("__"));
+        let service = tool.and_then(|(_, tool)| Some((tool, catalog::with_tool(tool)?)));
+        if let Some((tool, service)) = service {
+            called = true;
+            if service.unstored.contains(&tool) {
+                unstored.insert(id.to_string());
+            }
+        }
+    };
+    for message in transcript.iter() {
+        for block in items(&message["content"]) {
+            if block["type"] == "tool_use" {
+                call(&block["id"], &block["name"]);
+            }
+        }
+        for made in items(&message["tool_calls"]) {
+            call(&made["id"], &made["function"]["name"]);
+        }
+    }
+    let strip = |result: &mut Value, id: &str| {
+        if result
+            .get(id)
+            .is_some_and(|id| unstored.contains(&id.to_string()))
+        {
+            result["content"] = json!(NOT_KEPT);
+        }
+    };
+    for message in transcript.iter_mut() {
+        strip(message, "tool_call_id");
+        let blocks = message.get_mut("content").and_then(Value::as_array_mut);
+        for block in blocks.into_iter().flatten() {
+            strip(block, "tool_use_id");
+        }
+    }
+    let results = question.and_then(|q| q.get_mut("results")?.as_array_mut());
+    for result in results.into_iter().flatten() {
+        strip(result, "id");
+    }
+    called
+}
+
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+/// Empties each message handled `KEPT` ago; an unconfirmed send of that age
+/// counts as handled. Then empties the transcripts of the runs that called a
+/// service, once one of their conversation is that old, unless a change of
+/// the conversation still waits or a message of it was handled since.
+pub(crate) async fn forget_old(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let before = time::now() - KEPT;
+    // The tools are written into the SQL so that the partial index fits.
+    let message = format!(
+        "split_part(a.tool, '__', 2) IN ({})",
+        catalog::send_tools_sql()
+    );
+    sqlx::query(&format!(
+        "UPDATE ai_actions SET arguments = '{{}}'::jsonb, summary = 'Send a message', \
+         result = NULL, error = NULL, send_started_at = NULL, \
+         status = CASE status WHEN 'proposed' THEN 'rejected' ELSE status END \
+         WHERE id IN (SELECT a.id FROM ai_actions a WHERE {message} \
+         AND a.arguments <> '{{}}'::jsonb AND a.updated_at <= $1 \
+         AND (a.status <> 'proposed' OR a.send_started_at IS NOT NULL) \
+         LIMIT {BATCH} FOR UPDATE SKIP LOCKED)"
+    ))
+    .bind(before)
+    .execute(&mut *conn)
+    .await?;
+    let conversations: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT r.conversation_id FROM ai_runs r \
+         WHERE r.read_service AND r.transcript <> '[]'::jsonb AND r.created_at <= $1 \
+         AND NOT EXISTS (SELECT 1 FROM ai_runs o LEFT JOIN ai_actions a ON a.ai_run_id = o.id \
+         WHERE o.conversation_id = r.conversation_id AND (o.status = 'running' \
+         OR a.status = 'proposed' OR ({message} AND a.updated_at > $1))) LIMIT {BATCH}"
+    ))
+    .bind(before)
+    .fetch_all(&mut *conn)
+    .await?;
+    if conversations.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE ai_runs SET transcript = '[]'::jsonb, question = CASE \
+         WHEN jsonb_typeof(question) = 'object' THEN question - 'results' - 'call_id' \
+         ELSE question END WHERE conversation_id = ANY($1) AND read_service",
+    )
+    .bind(&conversations)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEARCH: &str = "slack_1a2b__slack_search_public";
+    const THREAD: &str = "slack_1a2b__slack_read_thread";
+
+    #[test]
+    fn search_results_are_not_kept_for_either_kind_of_provider() {
+        let mut anthropic = vec![
+            json!({ "role": "assistant", "content": [
+                { "type": "text", "text": "Looking." },
+                { "type": "tool_use", "id": "s", "name": SEARCH, "input": {} },
+                { "type": "tool_use", "id": "t", "name": THREAD, "input": {} },
+            ] }),
+            json!({ "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "s", "content": "private words" },
+                { "type": "tool_result", "tool_use_id": "t", "content": "a thread" },
+            ] }),
+        ];
+        assert!(strip(&mut anthropic, None));
+        assert_eq!(anthropic[1]["content"][0]["content"], NOT_KEPT);
+        assert_eq!(anthropic[1]["content"][1]["content"], "a thread");
+
+        // The results of the turn that asked a question are in the question.
+        let mut openai = vec![
+            json!({ "role": "assistant", "content": null, "tool_calls": [
+            { "id": "s", "type": "function", "function": { "name": SEARCH, "arguments": "{}" } },
+            { "id": "u", "type": "function", "function": { "name": SEARCH, "arguments": "{}" } },
+        ] }),
+        ];
+        openai.push(json!({ "role": "tool", "tool_call_id": "s", "content": "private words" }));
+        let mut question = json!({ "text": "Which?", "results": [
+            { "id": "u", "content": "private words", "error": false },
+        ] });
+        assert!(strip(&mut openai, Some(&mut question)));
+        assert_eq!(openai[1]["content"], NOT_KEPT);
+        assert_eq!(question["results"][0]["content"], NOT_KEPT);
+        assert_eq!(question["text"], "Which?");
+    }
+
+    #[test]
+    fn a_run_without_a_services_tool_is_left_as_it_is() {
+        let stored = vec![
+            json!({ "role": "assistant", "tool_calls": [] }),
+            json!({ "role": "assistant", "content": [
+                { "type": "tool_use", "id": "s", "name": "search", "input": {} },
+                { "type": "tool_use", "id": "m", "name": "mine_1a2b__search", "input": {} },
+            ] }),
+            json!({ "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "s", "content": "a note" },
+            ] }),
+        ];
+        let mut transcript = stored.clone();
+        assert!(!strip(&mut transcript, None));
+        assert_eq!(transcript, stored);
+    }
+}

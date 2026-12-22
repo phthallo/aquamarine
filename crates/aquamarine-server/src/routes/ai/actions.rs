@@ -26,6 +26,9 @@ use crate::routes::sealed;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, AppState, time};
 
+mod reply;
+pub(crate) mod service_text;
+
 pub struct ActionsController;
 
 impl Controller for ActionsController {
@@ -56,13 +59,16 @@ pub fn router() -> Router<AppState> {
         .route("/ai/actions/{id}/reject", post(reject))
         .route("/ai/actions/{id}/undo", post(undo))
         .route("/ai/actions/{id}/reopen", post(reopen))
+        .merge(reply::router())
 }
 
 fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, s.name AS server_name, (SELECT w.name FROM ai_runs r \
+         a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, \
+         a.send_started_at, s.name AS server_name, s.preset AS server_preset, \
+         s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
          COALESCE((SELECT w.suggest_only FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
@@ -119,6 +125,11 @@ pub(super) struct Action {
     /// is then its note's or record's as the device read it.
     read_on_device: bool,
     server_name: Option<String>,
+    server_preset: Option<String>,
+    server_url: Option<String>,
+    /// When the message this change sends was last being sent
+    /// (`reply::Claim`). Null again once it is known how that ended.
+    send_started_at: Option<NaiveDateTime>,
     /// The workflow whose run made the change.
     pub(super) workflow_name: Option<String>,
     /// A booking request's run: its title, "Booking request from <name>".
@@ -193,6 +204,7 @@ impl Action {
     /// only for a booking request's, and
     /// `read_updated_at` only for a device run's change made from what its
     /// device sent: the note's or record's `updated_at` as it was read.
+    /// `reply` is answered only for a message to another person.
     pub(super) fn json(&self, zone: Tz) -> Value {
         let mut out = json!({
             "id": self.id.to_string(),
@@ -229,6 +241,10 @@ impl Action {
         }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));
+        }
+        if let Some((service, _)) = self.sends() {
+            out["summary"] = json!(reply::summary(service));
+            out["reply"] = json!(self.reply_json(zone));
         }
         out
     }
@@ -825,6 +841,9 @@ async fn decide_in<C: Controller>(
 ) -> Result<Outcome, ApiError> {
     let ws = Ws::of(ctx);
     let proposed = action.status == ActionStatus::Proposed;
+    if matches!(step, Step::Apply(_)) && proposed && action.sends().is_some() {
+        return Ok(Outcome::Refused(reply::FROM_ITS_CARD.into()));
+    }
     // Unlike the check below, the base stays: the run never read the record
     // as it is now, so the change cannot be accepted after it changed.
     if matches!(step, Step::Apply(_))
@@ -1269,7 +1288,7 @@ async fn together(
 
 /// `PATCH /ai/actions/:id {arguments}`: changes what a proposal will do
 /// before it is decided, checked against the tool's input schema the way a
-/// proposal is.
+/// proposal is. Of a message to another person only the text changes.
 async fn edit(
     ctx: Ctx<ActionsController>,
     State(state): State<AppState>,
@@ -1295,6 +1314,30 @@ async fn edit(
             Json(json!({ "error": error, "action": body })),
         )
             .into_response());
+    }
+    if let Some((service, sends)) = action.sends() {
+        let refused = match action.claim() {
+            reply::Claim::None => None,
+            reply::Claim::Sending => Some(reply::IN_PROGRESS),
+            reply::Claim::Unconfirmed => Some(reply::NOT_CONFIRMED),
+        };
+        if let Some(error) = refused {
+            let body = json!({ "error": error, "action": action.json(ctx.zone) });
+            return Ok((StatusCode::CONFLICT, Json(body)).into_response());
+        }
+        let args = reply::edited(sends, &action.arguments, arguments).map_err(unprocessable)?;
+        sqlx::query(
+            "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4 WHERE id = $1",
+        )
+        .bind(action.id)
+        .bind(args)
+        .bind(reply::summary(service))
+        .bind(time::now())
+        .execute(&mut *tx)
+        .await?;
+        let body = reload(&mut tx, action.id).await?.json(ctx.zone);
+        tx.commit().await?;
+        return Ok(Json(body).into_response());
     }
     let key_ring = ctx.session.token_secret().is_some();
     let tool = if action.remote() {
@@ -1362,6 +1405,9 @@ async fn reject_action(
 ) -> Result<(), Failure> {
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
+    }
+    if action.claim() == reply::Claim::Sending {
+        return Err(Failure::Refused(reply::IN_PROGRESS.into()));
     }
     skip(conn, action.id, account).await?;
     super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;

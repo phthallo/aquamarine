@@ -126,11 +126,18 @@ impl Stored {
         format!("{base}_{id}")
     }
 
-    /// `allowed_tool?`.
+    /// `allowed_tool?`. A tool allowed before it was known to message people
+    /// asks all the same.
     pub(super) fn allowed_tool(&self, name: &Value) -> bool {
         self.allowed_tools
             .as_array()
             .is_some_and(|names| names.contains(name))
+            && !self.always_asks(name.as_str().unwrap_or(""))
+    }
+
+    /// `catalog::always_asks` for a tool of this server.
+    pub(super) fn always_asks(&self, name: &str) -> bool {
+        catalog::always_asks(self.preset.as_deref(), &self.url, name)
     }
 
     fn from(row: &PgRow) -> Result<Self, ApiError> {
@@ -166,9 +173,13 @@ impl Stored {
 
     /// Whether the member may allow `name` to run without asking. For a
     /// listed service only a tool listed as one that reads, whatever the
-    /// service itself says about its tools.
+    /// service itself says about its tools. For a server added by its address
+    /// any tool but one that may message people.
     fn may_allow(&self, name: &Value) -> bool {
-        self.preset.is_none() || name.as_str().is_some_and(|name| self.only_reads(name))
+        match self.preset {
+            None => !self.always_asks(name.as_str().unwrap_or("")),
+            Some(_) => name.as_str().is_some_and(|name| self.only_reads(name)),
+        }
     }
 
     /// Whether this is a listed service and `name` a tool listed as one that
@@ -328,6 +339,12 @@ impl Stored {
         let tokens: Value = serde_json::from_str(self.oauth_tokens.as_deref()?).ok()?;
         let token = tokens.get("access_token")?;
         params::present(token).then(|| params::to_s(token))
+    }
+
+    /// The member's own id on the service, which Slack gives with the token.
+    pub(super) fn member(&self) -> Option<String> {
+        let tokens: Value = serde_json::from_str(self.oauth_tokens.as_deref()?).ok()?;
+        tokens.get("user_id")?.as_str().map(str::to_string)
     }
 
     /// `oauth_provider` over the stored tokens and client information.
