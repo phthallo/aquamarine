@@ -2,19 +2,20 @@
 
 ## Summary
 
-Two different things are called notifications in the app, and this document covers both.
+Three things are called notifications, and this document covers them.
 
-- **The notifications list.** Records made by the server (a failed integration sync, "<provider> sync failed", and the workflow notifications described in [workflows](../workflows.md)). A bell button in the sidebar header opens a popover that lists them; on a phone the bell is in the top bar and opens the list as a full-screen sheet ([narrow window](narrow-window.md)). A row that opens something ends in a chevron. The bell shows the number of unread ones for the signed-in member. The list holds at most 50 notifications.
-- **Crash reports.** Until the member answers the crash report question, this device adds one item of its own to the list, "Crash reports are off", with what a report holds under it and the buttons "Turn on" and "Settings". It starts unread and counts on the bell like the others. "Turn on" sends the consent, which takes the item away; "Settings" marks it read and opens Settings > About > Diagnostics. Answering in onboarding, in Settings or on another device also takes it away. It is not shown while onboarding or a joining member's steps are open, or while the workspace is still loading. Read state is kept on this device per person.
-- **Extensions turned on from other devices.** Also an item of this device's own, with "Turn off everywhere" ([manage extensions](../extensions/manage-extensions.md)).
-- **Not by you.** Under the notifications the popover has a section of receipts for changes that other writers made: members, the AI, workflows, clients and extensions ([activity](activity.md)). It is not a notification and the bell does not count it.
+- **The notifications list.** Records the server makes, such as reminders, sync errors and workflow notices ([which events alert](#which-events-alert)). A bell button in the sidebar header opens a popover that lists them. On a phone the bell is in the top bar and opens the list as a full-screen sheet ([narrow window](narrow-window.md)). A row that opens something ends in a chevron. The bell shows a dot while the member has unread notifications, and its name, tooltip and popover give the number. Extension updates do not count. The list holds at most 50 notifications.
+  - *Crash reports.* Until the member answers the crash report question, this device adds one item of its own to the list, "Crash reports are off", with what a report holds under it and the buttons "Turn on" and "Settings". It starts unread and counts on the bell like the others. "Turn on" sends the consent, which takes the item away. "Settings" marks it read and opens Settings > About > Diagnostics. Answering in onboarding, in Settings or on another device also takes it away. It is not shown while onboarding or a joining member's steps are open, or while the workspace is still loading. Read state is kept on this device per person.
+  - *Extensions turned on from other devices.* Also an item of this device's own, with "Turn off everywhere" ([manage extensions](../extensions/manage-extensions.md)).
+  - *Not by you.* Under the notifications the popover has a section of receipts for changes that other writers made: members, the AI, workflows, clients and extensions ([activity](activity.md)). It is not a notification and the bell does not count it.
+- **System notifications.** The alerts the browser, desktop or phone shows outside the app ([system notifications](#system-notifications)).
 - **Status notes.** The short message at the bottom of the window that reports what just happened ("Back online.", an error). They are not records and are not in the list.
 
-The old Notifications screen no longer exists; the route `notifications` opens Today ([navigation](../foundations/navigation.md)). Notification records follow [records and sync](../foundations/records-and-sync.md) like any other record.
+The old Notifications screen no longer exists. The route `notifications` opens Today ([navigation](../foundations/navigation.md)). Notification records follow [records and sync](../foundations/records-and-sync.md) like any other record.
 
 ## The simple case
 
-An integration sync fails. The server makes a notification and the bell shows a badge with "1". The user clicks the bell. The popover lists the notification in bold with the time it was made. They click it. It turns read for them and the badge goes away; other members still see it as unread. The integration error's link points at "settings/connections", and the app opens Settings (the root, not the Connections tab). A notification with no link the app knows only turns read.
+An integration sync fails. The server makes a notification and the bell shows a dot. The user clicks the bell. The popover lists the notification in bold with the time it was made. They click it. It turns read for them and the dot goes away; other members still see it as unread. The link points at "settings/connections", and the app opens Settings (the root, not the Connections tab). A notification with no link the app knows only turns read.
 
 ## The interaction, event by event
 
@@ -44,9 +45,18 @@ There is no extended phase for the list: each click is one complete step.
 
 ### While extended
 
-The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body on the line below in a muted colour (when there is one, cut to two lines) and, under them, the time since it was made, such as "2 h ago". Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button (24 px tall) beside the time while unread; its body is shown in full, since nothing else opens it. A `workflow_limited` row (a workflow ran with only a client's or a connected account's access) is also not one button: its title opens the workflow and has the time beside it, its body is shown in full, and while it is unread "Give full access" and "Keep limited" sit on a row of their own under the body, 44 px tall under a coarse pointer. After "Give full access" a note says "<client> has full access to <workflow>". When the server answers either with 404 or 422, the row is marked read and a note says "That workflow or client no longer exists." ([workflows](../workflows.md)).
+The heading "Notifications" shows "<n> new" and a "Mark all read" button while something is unread.
 
-The heading "Notifications" has a "Mark all read" button, shown only while something is unread.
+The list shows unread notifications first, then read ones; inside each group the newest is first. Unread extension updates are listed with the read ones. Each row shows the title, the time since it was made (such as "2 h ago") and the body in a muted colour, cut to two lines. Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications".
+
+Some notifications share a row:
+
+- A workflow's repeated "changes to review" or failure notifications fold into the newest, with "<n> times". A click marks all of them read.
+- One day's updates of an extension are one row. When several extensions updated that day, the row reads "<n> extensions updated" and opens to show each, which marks them read.
+
+A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button (24 px tall) while unread; its body is shown in full, since nothing else opens it. A `workflow_limited` row (a workflow ran with only a client's or a connected account's access, or did not run) is also not one button: its title opens the workflow, its body is shown in full, and while it is unread "Give full access" and "Keep limited" sit on a row of their own under the body, 44 px tall under a coarse pointer. After "Give full access" a note says "<client> has full access to <workflow>". When the server answers either with 404 or 422, the row is marked read and a note says "That workflow or client no longer exists." ([workflows](../workflows.md)). An unread notification of an agent's first change on Auto has "Back to Ask" ([agents screen](../ai/agents-screen.md)).
+
+A right click on a row offers what the row does: "Open", its own buttons, or "Mark read".
 
 Under the list, the section "Not by you" has the link "All activity", which opens Activity ([activity](activity.md)), and up to 10 receipts. They are the newest receipts that were not made by the signed-in member, picked from the newest 30 the server answers. Each row reads like a row of Activity (the writer, what it did, the record's name, the time, and "Undo" where it can work); a receipt from a day other than today shows the day before the time. The section is not shown when no receipt qualifies or the request fails. "Mark all read" does not touch it. A click on a record's name opens the record; whether the popover then closes is not confirmed.
 
@@ -57,15 +67,91 @@ Under the list, the section "Not by you" has the link "All activity", which open
   - `pages/<id>` opens that note.
   - `tasks/<id>` opens that task.
   - `settings/ai?workflow=<id>` (a workflow notification) opens the "Workflows" screen (route `workflows?workflow=<id>`), with that workflow's runs open. The notice before a workflow's key copy ends and the notice that a copy was removed because a collection moved to a new key use it too.
-  - `settings/encryption` opens Settings, "Encryption". The notification a member gets when another member gives a workflow a key copy uses it ([workflows](../workflows.md#key-copies)).
+  - `settings/encryption`, `settings/workspace` and `settings/extensions` open that section of Settings. The notification a member gets when another member gives a workflow a key copy uses the first ([workflows](../workflows.md#key-copies)).
   - any other address beginning with `settings` opens Settings (the root, whatever follows).
-  - `today` or `tasks` open that screen. `inbox` opens the Tasks list view filtered to the status "Unscheduled".
+  - `today`, `tasks` or `agents` open that screen. `inbox` opens the Tasks list view filtered to the status "Unscheduled".
   - any other address opens nothing: the row is plain text, and "Mark read" marks it.
   Following a row also closes the popover and the sidebar drawer.
 - **"Mark all read".** Every unread notification on this device is marked read at once, and one write is queued. It marks them read for the signed-in member only.
 - A refused read write shows the server's message as an error note, and the row goes back to unread.
 
 The row does not become unread again once read; there is no "mark as unread" in the interface.
+
+## System notifications
+
+The server makes the record, and a device can show it as a system notification in two ways. With push, the server sends it to the device through the browser maker's or phone's push service, so it can show with the app closed. From a sync, the running app shows it when the record reaches it.
+
+### What each platform does
+
+| Platform | With the app open | With the app closed or the tab shut | What the member turns on | What a click or tap opens |
+|---|---|---|---|---|
+| Web browser | By push. From a sync when the server has no push key, or this browser's last accepted subscription is not for the open workspace. | By push only. Whether a push arrives with every window closed depends on the browser and was not tried. | "On this device" in Settings. | The item, in a window that has its workspace open, or in a new window. A pushed digest brings up the app; a digest shown from a sync does nothing. |
+| Installed web app | As in a browser. | As in a browser. | "On this device" in the installed app. On an iPhone or iPad, add the app to the Home Screen first. | As in a browser. |
+| Linux desktop app | From a sync. This includes when the window is closed, because closing it hides the app in the tray. | None after the app is quit. | Nothing. The app has no switch and does not prompt for leave. | The item, after the window is shown. A digest opens nothing. |
+| Windows and macOS | No desktop app is built for them. Use the browser rows. | As in a browser. | As in a browser. | As in a browser. |
+| Android app | By push, else from a sync. | By push only. None on a phone with no push service, or a server with no push key. | "On this device" in Settings. | The task, Today for an event, or the workflow under review, in its workspace. A digest opens the app. |
+
+Push needs `AQUAMARINE_VAPID_PRIVATE_KEY` (a key) and `AQUAMARINE_VAPID_SUBJECT` (a contact address) set on the server. From a sync, a notification shows only while it is unread and at most 10 minutes old, and once per device. A hidden browser tab asks the server every 30 seconds, less often when the browser slows its timers.
+
+### The setting "On this device"
+
+"On this device" is first in the "Notifications" group on the Workday tab of Settings. It is kept on the device, not in the member's preferences. The app never asks for leave when it starts, and a device that already has leave starts with the switch on. Off is kept through signing out and in.
+
+| State | What the row shows |
+|---|---|
+| On | The switch is on. In a browser the line under it names the browser and system, such as "Firefox on Linux". The Android app shows no line. |
+| Off | The switch is off, with the same line. Turning it on asks for leave. |
+| Blocked, in a browser | The switch is off and cannot be used. "Blocked in Firefox's site permissions", with the browser's name, or "Blocked in the browser's site permissions" when the name is not known. |
+| Blocked, in the Android app | The switch is off and cannot be used. "Blocked in Android's settings". |
+| iPhone or iPad, not on the Home Screen, without notifications | The row is "On this iPhone" or "On this iPad" with no switch: "Add Aquamarine to the Home Screen first", then "Tap Share in Safari", "Tap Add to Home Screen" and "Open Aquamarine from there". |
+| Desktop app, or another browser with no notifications | No row. |
+
+Picking a reminder asks for leave too, but does not turn a switch that is off back on. While it is off, the device shows no system notifications, from push or from a sync.
+
+### Which events alert
+
+Four kinds show as system notifications. Every other kind is in the list only.
+
+| Kind | Title and line under it | Opens |
+|---|---|---|
+| Task reminder (`task_reminder`) | The task's title. "Starts at HH:MM" or "Due <day>". | The task. |
+| Event reminder (`event_reminder`) | The event's title. "Starts at HH:MM" in the workspace's time zone. | Today. |
+| Digest (`digest`) | "Digest · N notifications". Their titles, joined by " · ". | No link. |
+| Changes to review (`workflow_review`), when a workflow run ends with changes waiting in Needs you | "<workflow> has 2 changes to review", with up to three of the changes under it. | The workflow. |
+
+An end-to-end encrypted event's title is never on the server, so its reminder is titled "Event", with only the start time under it. An event with a blank title is titled "Event" too. Task titles are not sealed. A push is encrypted for the device, so the push service cannot read the title, the line or the link. The server cuts the title and the line to 200 characters each.
+
+**Changes to review** past the member's interruption budget for the day (3 unless changed, [agents screen](../ai/agents-screen.md)) are listed but show no system notification.
+
+**Task reminders.** A task with a reminder ("Reminder" in the task editor's Add row: at the time, 5, 10, 15 or 30 minutes, 1 or 2 hours, or 1 or 2 days before) reminds its assignee. With no assignee it reminds the member who last set the reminder, or every member when an API client, the AI or an integration set it. A task assigned to an agent reminds nobody. The time is the task's scheduled time, or the workspace's "Work starts" time (09:00 unless changed) on its due date in the workspace's time zone. The editor's options name the moment each gives, such as "At 17:45 on Fri 18 Dec · 15 min before". A reminder is sent once per time the task is set to: moving the task, changing its due date or changing the reminder sends it again. A task that is done or marked "won't do" gets none, and one found more than 12 hours late (the server was down, or the time was already past when it was set) is skipped.
+
+**Event reminders.** Each member gets one before every event in the workspace that starts at a time, at the lead their "Event reminders" setting picks (10 minutes before unless changed; "Off" sends none). Each occurrence of a repeating event is reminded once. All-day events get none, and neither does an event made for a task that has a reminder of its own. Events from Google and from calendar feeds are reminded like any other. A reminder found more than 5 minutes after the event started is skipped; one whose time has passed when the event is made, but before it starts, comes at once. Events have no reminder of their own, so the member's setting is the only one.
+
+The server checks for due reminders once a minute.
+
+**Kinds that are only listed** include a member joining, an extension update, a failed integration sync ("<provider> sync failed"), an agent's change on Auto, the weekly agent report, a workflow's "Notify me", and the other workflow notices ([workflows](../workflows.md)). The daily and weekly reports go by email ([week report](../today/week-report.md)).
+
+### Push
+
+- *One workspace.* A browser or phone gets pushes for the workspace it subscribed for last. In a browser, a tab on another workspace shows that one's notifications from its sync.
+- *Held notifications.* A notification held for quiet hours or a digest is pushed when it is released.
+- *Time limit.* The push service keeps a push until 10 minutes after the notification became visible to the member. A device that is unreachable for longer gets no system notification, and the record stays in the list.
+- *Reading one* in the app, on any device, closes its system notification at the next sync here.
+- *Android push service.* Pushes come through the phone's UnifiedPush app when it has one, and otherwise through Google Play services. With several UnifiedPush apps, Android can ask which one to use when the switch is turned on or a reminder is first picked.
+- *Android channels.* Android's settings list two: "Reminders", for task and event reminders, and "Reviews and digests".
+
+### Sign-out, workspace switch and a changed push address
+
+| Event | Browser | Android app |
+|---|---|---|
+| Sign-out | The subscription is removed. A subscribed browser also closes the system notifications showing. | The subscription is removed and the system notifications showing are cleared. |
+| Workspace switch, online | The subscription moves to the new workspace. | The system notifications showing are cleared, and the phone gets pushes for the new workspace. A push for another workspace is not shown. |
+| Workspace switch, offline | The server keeps pushing the old workspace to this browser. The new one alerts from a sync. This lasts until the app next starts, or switches workspace, while online. | No push shows. Alerts come from a sync. This lasts until the app next starts, or switches workspace, while online. |
+| The push address changes | The server gets it when the app next starts or switches workspace. Until then pushes go to the old address, and a sync shows no system notification either. | With the app open, at once. With the app closed, when the app next starts; pushes to the old address are lost until then. |
+
+The desktop app has no subscription. When the push service answers that an address is gone, the server deletes it. Ending a session or a membership deletes its subscription too.
+
+**Android, a UnifiedPush app installed later.** Once the phone has registered through a push service, the app keeps using that one. A UnifiedPush app installed afterwards is used after "On this device" is turned off and on again.
 
 ## Status notes
 
@@ -82,12 +168,12 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Unread notifications | Bold title, count on the bell. | Marking read removes the weight and lowers the count. |
-| Nothing unread | No badge; no "Mark all read" button. | No effect. |
-| Narrow window | Same list and popover. | No effect. |
-| Web app and desktop app | Same. Reminders, digests and changes to review also show as system notifications ([below](#interactions-with-other-systems)). | No effect. |
-| Hidden window | The desktop app, hidden in the tray, still receives notifications as they are made. A hidden browser tab closes its live connection and asks the server every 30 seconds, less often when the browser slows its timers. | Same. |
-| Encrypted workspace | Same. Notification text is not sealed (not confirmed). | No effect. |
+| Unread notifications | Bold title, dot on the bell. | Marking read removes the weight and lowers the count. |
+| Nothing unread | No dot; no "Mark all read" button. | No effect. |
+| Narrow window | Same list; a full-screen sheet on a phone. | No effect. |
+| Web, desktop and Android | Same list. System notifications differ ([platforms](#what-each-platform-does)). | No effect. |
+| Hidden window | The desktop app, hidden in the tray, still receives notifications as they are made. A hidden browser tab closes its live connection and asks the server every 30 seconds. | Same. |
+| Encrypted workspace | Same list. An encrypted event's reminder is titled "Event". | No effect. |
 | Member | A notification is for one member, or for every member when it has no member (the sync error is for every member). Each member's read state is their own (`notification_reads`). | No effect. |
 
 ## Cancel and interrupt
@@ -110,7 +196,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **Permissions.** A member sees notifications made for them and those made for every member. An API token needs the notifications scope to read or mark them.
 
-**Encryption.** Not confirmed. The kinds that exist carry a routine name or an integration error, not note text.
+**Encryption.** The server stores notification titles and lines in plain text. An encrypted event's title is not among them ([which events alert](#which-events-alert)).
 
 **Offline and sync.** Notifications arrive through the change feed. Reading them and marking them read both work offline; the writes wait in the outbox.
 
@@ -126,63 +212,44 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **Publishing.** No interaction.
 
-**Extensions.** No interaction.
+**Extensions.** An extension update makes a notification.
 
 **AI and MCP.** The "Not by you" section lists changes the AI, a workflow or an MCP client made, with Undo for those the member's own AI made ([activity](activity.md)).
 
-**Notifications and webhooks.** The server creates notifications for an integration sync error, for every member, and for a member's workflows, such as `workflow_limited` ([workflows](../workflows.md)). The server also accepts the kind "routine_due", but no code creates it (routine reminders were removed). A task with a reminder ("Reminder" in the task editor's Add row: at the time, 5, 10, 15 or 30 minutes, 1 or 2 hours, or 1 or 2 days before) gets a "task_reminder" notification titled with the task's title, with "Starts at HH:MM" or "Due <day>" under it. It goes to the member who last set the reminder, or to every member when it was set by an API client, the AI or an integration. The time is the task's scheduled time, or the workspace's "Work starts" time (09:00 unless changed) on its due date in the workspace's time zone; the editor's options name the moment each gives, such as "At 17:45 on Fri 18 Dec · 15 min before"; a job checks once a minute. A reminder is sent once per time the task is set to: moving the task, changing its due date or changing the reminder sends it again. A task that is done gets none, and one found more than 12 hours late (the server was down, or the time was already past when it was set) is skipped. Clicking it opens the task. The app also shows a fresh reminder as a system notification on each device it syncs to, at most 10 minutes after it was made, once per device; the browser or desktop app asks for leave to show them the first time a reminder is picked in the task editor. The daily and weekly reports go by email, and each member sets whether they get them ([week report](../today/week-report.md)).
+**Notifications and webhooks.** Reminders, digests and changes to review also show as system notifications ([system notifications](#system-notifications)). The server accepts the kind "routine_due", but no code creates it (routine reminders were removed).
 
-**Event reminders.** Each member gets an "event_reminder" notification before every event in the workspace that starts at a time, at the lead their "Event reminders" setting picks (10 minutes before unless changed; "Off" sends none). Its title is the event's title and the line under it is "Starts at HH:MM" in the workspace's time zone. Clicking it opens Today, where the event is on the timeline. Each occurrence of a repeating event is reminded once. All-day events get none, and neither does an event made for a task that has a reminder of its own, so the member is not told twice. Events from Google and from calendar feeds are reminded like any other. A reminder found more than 5 minutes after the event started is skipped; one whose time has passed when the event is made, but before it starts, comes at once. Events have no reminder of their own, so the member's setting is the only one. An end-to-end encrypted event's title is never on the server: its reminder is titled "Event", with only the start time under it. Like task reminders, event reminders show as a system notification on each device that syncs them, once the browser or desktop app has leave to show them: it asks when a reminder is picked in the task editor, when an "Event reminders" time other than "Off" is picked in Settings, or, in a browser, from the "On this device" switch. A member who does none of these sees event reminders in the list only.
-
-**Web push.** Once a browser has leave, the server pushes reminders, digests and changes to review to it, so they show with the tab closed. The page then shows none from a sync, and a push that fails to arrive leaves the notification in the list only.
-
-- *The switch.* "On this device", first in the "Notifications" group in Settings, asks for leave and turns this browser's system notifications on or off. Picking a reminder asks for leave too, but doesn't turn them back on. The app never asks when it starts. A browser that already has leave starts with them on. Off is kept through signing out and in.
-- *Blocked.* When the browser refuses, the switch is off and can't be used, and the line under it reads "Blocked in Firefox's site permissions", with the browser's name.
-- *iPhone and iPad.* Browsers there have notifications only for an app on the Home Screen, so "On this iPhone" shows the three steps to add it in place of the switch. The app on the Home Screen has its own sign-in and its own switch. A browser with no notifications at all shows no row. Neither does the desktop app, which has no web push.
-- *One workspace.* A browser gets pushes for the workspace it opened last. A tab on another workspace still shows that one's from its sync.
-- *A server with no push key.* The switch works, and system notifications come from the sync while a tab is open.
-- *Clicking one* opens the item in a window that has its workspace open, or in a new window.
-- *Reading one* in the app, on any device, closes its system notification at the next sync here.
-- *Signing out* removes the subscription and closes the system notifications showing.
-
-**Push in the Android app.** The same pushes reach the Android app, which shows them with the app closed. They come through the phone's UnifiedPush app when it has one, and otherwise through Google Play services. With neither, or on a server with no push key, system notifications come from the sync while the app runs. What differs from a browser:
-
-- *The switch.* With several UnifiedPush apps, Android asks which one to use when the switch is turned on or a reminder is first picked. The line under the switch is empty, or reads "Blocked in Android's settings".
-- *Channels.* Android's settings list two: "Reminders", for task and event reminders, and "Reviews and digests".
-- *Tapping one* opens the task, Today for an event, or the workflow under review, in its own workspace. A digest opens the app.
-- *Switching workspace* clears the system notifications showing, and the phone then gets pushes for the new workspace. A push for another workspace is not shown. When the switch is made offline, notifications come from the sync until the app next starts online.
-- *A new push address* that arrives while the app is closed reaches the server when the app next starts. Until then, pushes to the old address are lost.
-- *A UnifiedPush app installed later* is used once the switch is turned off and on again.
-
-**Quiet hours and the digest.** Both are each member's own ("Notifications" on the Workday tab, [preferences](../settings/preferences.md)), in a shared workspace too, and their times are read in the workspace's time zone.
+*Quiet hours and the digest.* Both are each member's own ("Notifications" on the Workday tab, [preferences](../settings/preferences.md)), in a shared workspace too, and their times are read in the workspace's time zone.
 
 - *Quiet hours.* A notification made for a member between "From" and "Until" is held back from that member: it is not in their list, not counted on the bell and not synced to their devices. When quiet hours end it appears, dated from then, so a reminder held overnight still shows as a system notification. Reminders are held too. A notification for every member is held only from the members whose quiet hours it falls in.
-- *The digest.* With "Daily digest" on, notifications that are not reminders wait for the next "Digest at" time. Reminders never wait for it. When two or more come out together, the member gets one unread "digest" notification titled "Digest · N notifications", with their titles under it joined by " · ", and the bundled ones are in the list already marked read; it shows as a system notification. A single one comes out on its own.
-- *Changes to review.* A workflow run that ends with changes waiting in Needs you sends "workflow_review" ("<workflow> has 2 changes to review", with up to three of the changes under it). It shows as a system notification like a reminder, once per device. In the web app, clicking a system notification focuses the tab and opens what the notification points at, as clicking it in the list does. In the desktop app the click also shows the window when it is hidden in the tray or minimized; a click on a notification sent before the app was restarted or reloaded does nothing. No system notification has an Undo button: the client receives no receipt to undo yet. A digest time inside quiet hours waits for their end.
+- *The digest.* With "Daily digest" on, notifications that are not reminders wait for the next "Digest at" time. Reminders never wait for it. When two or more come out together, the member gets one unread "digest" notification, and the bundled ones are in the list already marked read. A single one comes out on its own.
+- A digest time inside quiet hours waits for their end.
 - *Focus and meetings.* A notification that is not a reminder, made while the member is in a focus session or in a meeting ([presence](presence.md)), is held back from them for as long as either lasts. Reminders are not held for them. When neither is on, what was held comes out at once, or at the end of quiet hours that began meanwhile; it doesn't wait for the digest time. Two or more that come out together make one digest, as above, whether or not "Daily digest" is on. A meeting counts only for a member who used a device within their idle time, so one who is away has nothing held for it.
 - The server checks once a minute, and reads each member's settings again each time: turning quiet hours or the digest off releases what they held within a minute, and moving a time moves what waits for it. A time the clock skips at a daylight saving change is read an hour later; a time the clock passes twice is the first one.
 
 Design: options compared were (A) a switch for each that shows its times only while on, as the "Hours" row and the double-click speed already do, and as iOS Focus schedules and Slack's notification schedule work; (B) the time fields always shown and greyed out while off; (C) one select of ready-made ranges. A was picked: it shows the state in the switch itself, keeps the group to three rows while off, and reuses the Workday tab's controls.
 
-**Preferences.** "Event reminders", "Quiet hours", "Quiet from" and "Daily digest" with "Digest at", each member's own.
+**Preferences.** "Event reminders", "Quiet hours", "Quiet from" and "Daily digest" with "Digest at", each member's own. "On this device" is kept per device ([the setting](#the-setting-on-this-device)).
 
 ## Edge cases
 
-- The badge shows the count itself, not a capped "9+". Not confirmed for large counts.
+- The count in the bell's name and the popover is the number itself, not a capped "9+". Not confirmed for large counts.
 - A notification with no link or an unknown link is marked read and nothing opens.
 - Two clicks on the same unread row queue one read write; the second click only follows the link again.
 - A member who leaves while a notification is held for them never gets it; the hold is dropped at the next check.
 - Sync errors, which integrations save on their own, are held the same way.
+- In the desktop app, a click on a system notification sent before the app was restarted or reloaded does nothing.
+- No system notification has an Undo button: the client receives no receipt to undo yet.
 
 ## Open questions and verification
 
 - **Looks like a bug (low):** the kind "routine_due" is accepted but never created (`crates/aquamarine-server/src/routes/notifications.rs`, `KINDS`).
 - **Looks like a bug (low):** a sync error's link `settings/connections` opens the Settings root, not the Connections tab (`clients/app/src/screens/notifications.tsx`).
-- **Not confirmed:** a click on a real system notification on Linux, macOS and Windows. On Wayland the compositor may mark the window as urgent instead of focusing it.
+- **Not confirmed:** marking a `workflow_limited` or `agents_weekly` notification read. Neither kind is in the list the server checks on that write (`KINDS` and `set_read_at` in `crates/aquamarine-server/src/routes/notifications.rs`), so the write, and "Mark all read" while one is unread, may be refused.
+- **Not confirmed:** a click on a real system notification in the Linux desktop app. On Wayland the compositor may mark the window as urgent instead of focusing it.
 - **Not confirmed:** a real push, in any browser: with the tab closed, with every window closed, and from the Home Screen app on an iPhone.
-- **Not confirmed:** push in the Android app, which was compiled but not run on a phone: registering through Google Play services and through a UnifiedPush app, a push with the app closed and while the phone sleeps, a tap, and the release build. Google's documentation does not say that it treats a push the server marks urgent as high priority; a normal one can wait until the phone wakes.
+- **Not confirmed:** push in the Android app, which was compiled but not run on a real device: registering through Google Play services and through a UnifiedPush app, a push with the app closed and while the phone sleeps, a tap, and the release build. Google's documentation does not say that it treats a push the server marks urgent as high priority; a normal one can wait until the phone wakes.
 - **Not confirmed:** whether the palette entry works while the drawer is closed.
 - **Not confirmed:** whether the popover closes when a record is opened from a receipt in "Not by you". `ReceiptLine` opens the record through `nav`; the popover closes when the address changes (see "Navigate away" above). The section's tests are in [activity](activity.md#open-questions-and-verification).
 - Kept tests: `clients/app/test/notifications.test.tsx` "maps the Rails paths notifications carry to client routes"; "lists unread first, marks one read on click and follows its path"; "shows a notification with nowhere to go as text with its own Mark read". Contract cases (`crates/aquamarine-contract/tests/cases/focus.rs`): "focus/notifications", "focus/notifications-per-member"; (`notifications.rs`): "notifications/quiet-hours-hold-per-member", "notifications/digest-bundles-held-ones", "notifications/event-reminders-once-and-sealed-untitled", "notifications/focus-and-meetings-hold-until-they-end". Hold, release and digest times, with time zones and daylight saving changes, are unit tests in `crates/aquamarine-server/src/routes/notifications.rs`; the event reminder window and sealed titles in `src/reminders.rs`. `clients/app/test/reminder_alerts.test.ts` covers which kinds show as system notifications, `test/platform.test.ts` a click on one in the desktop app, `test/web_push.test.tsx` the browser's subscription and the "On this device" row, `test/android_push.test.ts` when the Android app registers, clears and unregisters, `NoticeTest.kt` (`clients/app/src-tauri/gen/android/app/src/test`, not run by CI) what the Android app accepts from a push, `test/sw_push.test.ts` what the service worker shows for a push and opens on a click, and `test/live.test.ts` which windows keep the live connection while hidden. The offline read test, "runs a focus session and marks notifications offline, sending the session with its own times once back" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
 
-Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
+Verified against Aquamarine commit `6c315384fef594289cca550de73c06ae8aa2e824`.
