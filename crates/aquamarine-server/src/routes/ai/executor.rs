@@ -18,7 +18,7 @@ use super::browser::results::TOOL as RESULTS;
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
-use super::{internal, merges, servers};
+use super::{existing_records, internal, merges, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
@@ -86,19 +86,21 @@ pub(super) async fn apply(
 }
 
 /// A task made after this change was proposed, by hand, by a note
-/// suggestion or by another waiting change, may have its title now. An
-/// interaction logged since may be the one this change logs.
+/// suggestion or by another waiting change, may have its title now. A
+/// record added to an extension since may be the one this change adds.
 async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Result<(), Failure> {
     if action.remote() {
         return Ok(());
     }
-    if let Some((_, logged)) =
-        workspace::people_pages::logged_twin(conn, ws.account_id, &action.tool, &action.arguments)
+    if let Some(args) = action.arguments.as_object()
+        && let Some(declared) = extension_tools::declared(conn, ws.account_id)
             .await?
+            .into_iter()
+            .find(|declared| declared.name == action.tool)
+        && let Some(existing) =
+            existing_records::added_since(conn, ws.account_id, &declared, args, action.id).await?
     {
-        return Err(Failure::Refused(format!(
-            "People already has this one: {logged}."
-        )));
+        return Err(Failure::Refused(existing.refusal()));
     }
     let Some(args) = action
         .arguments

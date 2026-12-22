@@ -24,6 +24,7 @@ mod decision;
 pub mod endpoint;
 pub(crate) mod etiquette;
 mod executor;
+mod existing_records;
 mod extension_tools;
 pub(crate) mod fixed_step;
 mod history;

@@ -11,11 +11,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
+use super::super::{existing_records, fixed_step};
 use super::{log_context, task_agents};
 use crate::routes::tasks::Ws;
-use crate::{ApiError, encryption, time};
+use crate::{ApiError, time};
 
 pub(crate) const LAST_TALKED: &str = "people_last_talked";
 
@@ -339,8 +339,9 @@ async fn logged(
     now: NaiveDateTime,
 ) -> Result<HashSet<(String, NaiveDate)>, ApiError> {
     let since = now - TimeDelta::days(LOGGED_DAYS);
-    let saved = interactions(conn, account, Some(since)).await?;
-    let waiting = waiting(conn, account, user).await?;
+    let interactions = ("people", "interactions");
+    let saved = existing_records::readable(conn, account, interactions, Some(since)).await?;
+    let waiting = existing_records::proposed(conn, account, user, LOG).await?;
     let mut out = HashSet::new();
     for data in saved
         .into_iter()
@@ -361,62 +362,6 @@ async fn logged(
     Ok(out)
 }
 
-/// The account's interactions the server can read, oldest first; with
-/// `since`, those saved from then on.
-async fn interactions(
-    conn: &mut PgConnection,
-    account: Uuid,
-    since: Option<NaiveDateTime>,
-) -> Result<Vec<(Uuid, Value)>, ApiError> {
-    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
-        "SELECT id, data FROM extension_records WHERE account_id = $1 AND extension_id = 'people' \
-         AND collection = 'interactions' AND (ciphertext IS NULL OR ciphertext = '') \
-         AND ($2::timestamp IS NULL OR updated_at >= $2) ORDER BY created_at, id",
-    )
-    .bind(account)
-    .bind(since)
-    .fetch_all(&mut *conn)
-    .await?;
-    let key = encryption::key()?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|(id, data)| {
-            let clear = key.decrypt(&data?).ok()?;
-            Some((id, serde_json::from_str(&clear).ok()?))
-        })
-        .collect())
-}
-
-/// A `people_log_interaction` still waiting for the member.
-#[derive(sqlx::FromRow)]
-struct Waiting {
-    id: Uuid,
-    arguments: Value,
-    summary: String,
-    run: Option<Uuid>,
-    conversation: Option<Uuid>,
-    workflow: Option<Uuid>,
-}
-
-async fn waiting(
-    conn: &mut PgConnection,
-    account: Uuid,
-    user: Uuid,
-) -> Result<Vec<Waiting>, ApiError> {
-    Ok(sqlx::query_as(
-        "SELECT a.id, a.arguments, a.summary, a.ai_run_id AS run, \
-         r.conversation_id AS conversation, r.workflow_id AS workflow FROM ai_actions a \
-         LEFT JOIN ai_runs r ON r.id = a.ai_run_id WHERE a.account_id = $1 AND a.user_id = $2 \
-         AND a.status = 'proposed' AND a.tool = $3 AND a.remote_mcp_server_id IS NULL \
-         ORDER BY a.created_at, a.id",
-    )
-    .bind(account)
-    .bind(user)
-    .bind(LOG)
-    .fetch_all(&mut *conn)
-    .await?)
-}
-
 fn text<'a>(data: &'a Value, field: &str) -> Option<&'a str> {
     data[field]
         .as_str()
@@ -426,7 +371,7 @@ fn text<'a>(data: &'a Value, field: &str) -> Option<&'a str> {
 
 /// Whether two interactions are of one kind and day and share a person.
 /// Two that each have their own time are separate.
-fn same_talk(a: &Value, b: &Value) -> bool {
+pub(in crate::routes::ai) fn same_talk(a: &Value, b: &Value) -> bool {
     let (Some(ours), Some(theirs)) = (a["person_ids"].as_array(), b["person_ids"].as_array())
     else {
         return false;
@@ -439,65 +384,6 @@ fn same_talk(a: &Value, b: &Value) -> bool {
             (Some(ours), Some(theirs)) => ours == theirs,
             _ => true,
         }
-}
-
-/// The interaction People already has for the talk that `tool` with `args`
-/// would log, as its id and quoted summary. Encrypted ones can't be read
-/// and don't count.
-pub(in crate::routes::ai) async fn logged_twin(
-    conn: &mut PgConnection,
-    account: Uuid,
-    tool: &str,
-    args: &Value,
-) -> Result<Option<(Uuid, String)>, ApiError> {
-    if tool != LOG {
-        return Ok(None);
-    }
-    Ok(interactions(conn, account, None)
-        .await?
-        .into_iter()
-        .find(|(_, data)| same_talk(data, args))
-        .map(|(id, data)| {
-            let summary = text(&data, "summary").or(text(&data, "kind"));
-            (id, toolbox::quoted(summary.unwrap_or_default()))
-        }))
-}
-
-/// What a call to log a talk does when the same one waits for the member.
-pub(in crate::routes::ai) enum WaitingTwin {
-    /// Another conversation or workflow, or this run, proposed it: its
-    /// summary.
-    Keep(String),
-    /// Earlier runs of this conversation or workflow did: the changes the
-    /// new one replaces.
-    Replace(Vec<Uuid>),
-}
-
-pub(in crate::routes::ai) async fn waiting_twin(
-    conn: &mut PgConnection,
-    (account, user): (Uuid, Uuid),
-    (run, conversation, workflow): (Uuid, Uuid, Option<Uuid>),
-    tool: &str,
-    args: &Value,
-    corrected: Option<Uuid>,
-) -> Result<WaitingTwin, ApiError> {
-    if tool != LOG {
-        return Ok(WaitingTwin::Replace(Vec::new()));
-    }
-    let mut earlier = Vec::new();
-    for change in waiting(conn, account, user).await? {
-        if Some(change.id) == corrected || !same_talk(&change.arguments, args) {
-            continue;
-        }
-        let ours = change.run != Some(run)
-            && (change.conversation == Some(conversation)
-                || (workflow.is_some() && change.workflow == workflow));
-        if !ours {
-            return Ok(WaitingTwin::Keep(change.summary));
-        }
-        earlier.push(change.id);
-    }
-    Ok(WaitingTwin::Replace(earlier))
 }
 
 /// An interaction in a change's summary: "Maya Chen, 18 Dec: dinner at the

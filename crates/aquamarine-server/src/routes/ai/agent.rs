@@ -28,13 +28,15 @@ use super::actions::ActionStatus;
 use super::blocks::{
     self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
+use super::existing_records::Waiting;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
 use super::runs::RunStatus;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
-use super::workspace::people_pages::WaitingTwin;
-use super::{actions, ask, executor, extension_tools, fixed_step, servers, workspace};
+use super::{
+    actions, ask, executor, existing_records, extension_tools, fixed_step, servers, workspace,
+};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -2687,7 +2689,12 @@ async fn handle(
     {
         return Ok(result(&call.id, refused, true));
     }
+    let separate = tool
+        .extension
+        .as_ref()
+        .is_some_and(|declared| existing_records::separate(declared, &input));
     if tool.server.is_none()
+        && !separate
         && tool.action_tool().ends_with("_create")
         && let Some(id) = same_in_run(conn, run.id, tool, &args).await?
     {
@@ -2699,21 +2706,17 @@ async fn handle(
             false,
         ));
     }
-    // The same talk again: People has it, or it waits for the member.
-    const SEPARATE: &str = "If this was a separate one, both need a `time`, and the times differ.";
+    // A record that the extension already has, or that waits for the member.
     let action_tool = tool.action_tool();
-    let data = Value::Object(args.clone());
-    if let Some((id, logged)) =
-        workspace::people_pages::logged_twin(conn, run.account_id, &action_tool, &data).await?
+    let adds = tool
+        .extension
+        .as_ref()
+        .filter(|declared| declared.creates() && !separate);
+    if let Some(declared) = adds
+        && let Some(existing) =
+            existing_records::find(conn, run.account_id, declared, &args).await?
     {
-        return Ok(result(
-            &call.id,
-            format!(
-                "Interaction {id}, {logged}, logs this already. Nothing changed. To correct it, \
-                 update that one instead. {SEPARATE}"
-            ),
-            false,
-        ));
+        return Ok(result(&call.id, existing.answer(), false));
     }
     let corrected = match input
         .get(toolbox::REPLACES)
@@ -2737,31 +2740,22 @@ async fn handle(
         }
         None => None,
     };
-    let twins = match workspace::people_pages::waiting_twin(
-        conn,
-        (run.account_id, run.user_id),
-        (run.id, run.conversation_id, run.workflow_id),
-        &action_tool,
-        &data,
-        corrected,
-    )
-    .await?
-    {
-        WaitingTwin::Replace(mut ids) => {
-            ids.extend(corrected);
-            ids
+    let mut twins: Vec<Uuid> = corrected.into_iter().collect();
+    if let Some(declared) = adds {
+        match existing_records::waiting(
+            conn,
+            (run.account_id, run.user_id),
+            (run.id, run.conversation_id, run.workflow_id),
+            declared,
+            &args,
+            corrected,
+        )
+        .await?
+        {
+            Waiting::Replace(ids) => twins.extend(ids),
+            Waiting::Keep(answer) => return Ok(result(&call.id, answer, false)),
         }
-        WaitingTwin::Keep(summary) => {
-            return Ok(result(
-                &call.id,
-                format!(
-                    "The change {summary} already waits for the user to accept it. Nothing \
-                     changed; don't make it again. {SEPARATE}"
-                ),
-                false,
-            ));
-        }
-    };
+    }
     if on_device
         && !merges_when_applied(tool)
         && let (Some(record), Some(read)) = (
@@ -2803,8 +2797,8 @@ async fn handle(
     // still waiting from earlier in the conversation, or from an earlier run
     // of the same workflow, is replaced by this one; a new one of the same
     // title is replaced in this run too, so the set never lists one record
-    // twice. So are the earlier proposals of the same talk and the one this
-    // call corrects (`twins`).
+    // twice. So are the earlier proposals of the same extension record and
+    // the one this call corrects (`twins`).
     let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
     let same = match action_tool.as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
@@ -3834,6 +3828,10 @@ when you call them: each call becomes a proposed change the user reviews, so pro
 once each. Besides notes, tasks and events, the workspace has installed extensions. Some keep records (such as people or
 recipes) that their own tools read and change; others work on ordinary notes, which the notes tools reach. Tools whose
 names start with another service's prefix act on that service, not on Aquamarine.
+Before you add a record to an extension, or ask the user for its details, look for it with the extension's own tools. One
+whose name differs only in case, spacing or a missing word is the same record, and a nickname is the same person. When it
+is there, update it with what is new, such as a changed price, instead of adding it again. Two people who share only a
+first name are two people.
 {extensions}{services}
 Requests are often typed fast or dictated, with typos, misheard words and loose phrasing. Work out what the user meant
 and match it to the names and titles in the workspace; ask only when two readings would lead to different changes.

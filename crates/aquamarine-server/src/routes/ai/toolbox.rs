@@ -17,7 +17,7 @@ use super::blocks::{
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::workspace::{self, Writes};
-use super::{internal, servers, web_fetch, web_search};
+use super::{existing_records, internal, servers, web_fetch, web_search};
 use crate::auth::Session;
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
@@ -1069,7 +1069,8 @@ impl Toolbox {
     pub(super) fn definitions(&self) -> Vec<Value> {
         let definition = |t: &Tool| {
             let mut schema = t.input_schema.clone();
-            if t.extension.as_ref().is_some_and(Declared::creates) {
+            if let Some(declared) = t.extension.as_ref().filter(|d| d.creates()) {
+                existing_records::offer_separate(declared, &mut schema);
                 schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
             }
             json!({ "name": t.name, "description": t.description, "input_schema": schema })

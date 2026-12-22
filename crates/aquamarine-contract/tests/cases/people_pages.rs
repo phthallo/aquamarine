@@ -314,7 +314,7 @@ fn sealed_skipped(env: &Env) -> Outcome {
 const LOG: &str = "people_log_interaction";
 const INTERACTIONS: &str = "/extensions/people/records/interactions";
 
-fn with_model(env: &Env) -> Result<Workspace<'_>, String> {
+pub fn with_model(env: &Env) -> Result<Workspace<'_>, String> {
     let ws = env.workspace()?;
     super::extensions::install(&ws, "people")?;
     ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
@@ -338,7 +338,7 @@ fn talks_workflow(ws: &Workspace, saves: bool) -> Result<String, String> {
 }
 
 /// Starts a run whose tool calls the test sends, as a device does.
-fn device_run(ws: &Workspace, workflow: &str) -> Result<String, String> {
+pub fn device_run(ws: &Workspace, workflow: &str) -> Result<String, String> {
     let started = ws.post(
         &format!("/workflows/{workflow}/run"),
         json!({ "loop": "device" }),
@@ -349,7 +349,7 @@ fn device_run(ws: &Workspace, workflow: &str) -> Result<String, String> {
 }
 
 /// What the run is told about one tool call.
-fn call(ws: &Workspace, run: &str, name: &str, arguments: Value) -> Result<String, String> {
+pub fn call(ws: &Workspace, run: &str, name: &str, arguments: Value) -> Result<String, String> {
     let answered = ws.post(
         &format!("/ai/runs/{run}/tool_calls"),
         json!({ "calls": [{ "id": "a", "name": name, "arguments": arguments }] }),

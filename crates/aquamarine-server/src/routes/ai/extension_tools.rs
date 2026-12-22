@@ -105,6 +105,16 @@ impl Declared {
         self.action() == "create"
     }
 
+    /// The extension's tool that changes a record of this one's collection.
+    pub(super) fn updated_by(&self) -> Option<String> {
+        let collection = json!(self.collection());
+        self.install
+            .tools()
+            .iter()
+            .find(|tool| tool["action"] == "update" && tool["collection"] == collection)
+            .map(|tool| extensions::tool_name(&self.install.extension_id, tool))
+    }
+
     /// A `list` or `get` tool.
     pub(super) fn reads(&self) -> bool {
         READ_ACTIONS.contains(&self.action().as_str())
