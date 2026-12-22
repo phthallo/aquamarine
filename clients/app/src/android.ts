@@ -8,6 +8,7 @@ import { closeLayer, holdUnsaved } from "./ui/history-buttons";
 import { compose } from "./ui/composer";
 import { runEntry } from "./android_entry";
 import { watchWidgetDays } from "./android_widget";
+import { watchNeeds } from "./android_needs";
 import type { Store } from "./store";
 
 // MainActivity.kt `SHARED_EVENT`.
@@ -35,7 +36,11 @@ declare global {
       // The home-screen widgets' days: android_widget.ts.
       setWidgetDays?(json: string): void;
       clearWidgetDays?(): void;
+      // Whether a Needs you widget is on the home screen: android_needs.ts.
+      needsPlaced?(): boolean;
     };
+    // MainActivity.kt `onWebViewCreate`.
+    aquamarineNeeds?: { postMessage(json: string): void };
   }
 }
 
@@ -89,6 +94,7 @@ export function watchAndroid(startRoute: () => string, store: Store) {
   shared();
   window.addEventListener(SHARED_EVENT, shared);
   watchWidgetDays(store);
+  watchNeeds(store);
   // A reload drops the canvas that turned the firmware's ink on.
   window.aquamarineAndroid?.setFirmwareInk?.(false, 0, 0);
   const listener = onBackButtonPress(({ canGoBack }) => {

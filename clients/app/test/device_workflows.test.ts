@@ -248,6 +248,28 @@ describe("device workflows", () => {
     vi.useRealTimers();
   });
 
+  it("reports that a phone runs no workflows while a Needs you widget is on its home screen", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+    let placed = false;
+    vi.stubGlobal("aquamarineAndroid", { needsPlaced: () => placed });
+    const server = fakeServer({ ai: { providers: [provider("anthropic", "https://api.anthropic.com")] } });
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const reported = () => server.state.requests.filter((r: { path: string }) => r.path === "/session/capabilities").map((r: { body: { runs_workflows: boolean } }) => r.body.runs_workflows);
+    await store.refresh();
+    watchDeviceWorkflows(store);
+    await vi.waitFor(() => expect(reported()).toEqual([true]));
+    for (const [now, reports] of [[true, [true, false]], [false, [true, false, true]]] as const) {
+      placed = now;
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.waitFor(() => expect(reported()).toEqual(reports));
+    }
+    store.stop();
+    vi.unstubAllGlobals();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
   it("sends a capabilities report that failed again at the next check, which a browser makes every 5 minutes", async () => {
     vi.useFakeTimers({ toFake: ["setInterval"] });
     const settle = () => new Promise((done) => setTimeout(done, 20));

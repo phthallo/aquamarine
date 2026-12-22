@@ -89,6 +89,23 @@
         <item name="android:layout_height">26dp</item>
         <item name="android:importantForAccessibility">no</item>
     </style>
+    <style name="WidgetButton">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:scaleType">center</item>
+    </style>
+    <style name="WidgetAnswer">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:background">@drawable/widget_tinted</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/widget_ink</item>
+        <item name="android:textSize">14sp</item>
+    </style>
     <style name="WidgetPrompt">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">48dp</item>

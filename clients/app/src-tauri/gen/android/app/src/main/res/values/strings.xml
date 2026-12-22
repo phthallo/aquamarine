@@ -30,7 +30,64 @@
     <string name="widget_prompt_plan">Plan my day</string>
     <string name="widget_prompt_due">What is due this week?</string>
     <string name="widget_prompt_other">Ask something else</string>
+    <string name="widget_needs_name">Needs you</string>
+    <string name="widget_needs_description">Tasks to tick, changes to approve, and what runs now</string>
+    <string name="widget_needs_not_loaded">Open the app to load this</string>
+    <string name="widget_needs_none">Nothing needs you</string>
+    <string name="widget_refresh">Refresh</string>
+    <string name="widget_accept">Accept</string>
+    <string name="widget_dismiss">Dismiss</string>
+    <string name="widget_mark_done">Mark “%1$s” as done</string>
+    <string name="widget_question">Question</string>
+    <string name="widget_paused">Paused</string>
+    <string name="widget_limit">AI limit reached</string>
+    <string name="widget_follow_up">Reply to send</string>
+    <string name="widget_stuck">Stuck</string>
+    <string name="widget_blocked">Blocked</string>
+    <string name="widget_overdue">Overdue</string>
+    <string name="widget_running">Running</string>
+    <string name="widget_running_count">%1$d running</string>
+    <string name="widget_since">since %1$s</string>
+    <string name="widget_loading">loading</string>
+    <string name="widget_unreachable">could not refresh</string>
+    <string name="widget_updated">updated %1$s</string>
+    <string name="widget_sending">Sending</string>
+    <string name="widget_failed">Did not go through</string>
+    <plurals name="widget_tasks_create">
+        <item quantity="one">Add %1$d task</item>
+        <item quantity="other">Add %1$d tasks</item>
+    </plurals>
+    <plurals name="widget_tasks_complete">
+        <item quantity="one">Complete %1$d task</item>
+        <item quantity="other">Complete %1$d tasks</item>
+    </plurals>
+    <plurals name="widget_tasks_reopen">
+        <item quantity="one">Reopen %1$d task</item>
+        <item quantity="other">Reopen %1$d tasks</item>
+    </plurals>
+    <plurals name="widget_tasks_pause">
+        <item quantity="one">Pause %1$d task</item>
+        <item quantity="other">Pause %1$d tasks</item>
+    </plurals>
+    <plurals name="widget_tasks_resume">
+        <item quantity="one">Resume %1$d task</item>
+        <item quantity="other">Resume %1$d tasks</item>
+    </plurals>
+    <plurals name="widget_tasks_unschedule">
+        <item quantity="one">Unschedule %1$d task</item>
+        <item quantity="other">Unschedule %1$d tasks</item>
+    </plurals>
+    <plurals name="widget_projects_create">
+        <item quantity="one">Add %1$d project</item>
+        <item quantity="other">Add %1$d projects</item>
+    </plurals>
+    <plurals name="widget_changes">
+        <item quantity="one">%1$d change</item>
+        <item quantity="other">%1$d changes</item>
+    </plurals>
     <!-- The example shown in the widget picker. -->
+    <string name="widget_sample_need1">Send the slides</string>
+    <string name="widget_sample_need2">Book the train</string>
     <string name="widget_sample_day">Tuesday 22 Dec</string>
     <string name="widget_sample_at">10:30 to 11:15</string>
     <string name="widget_sample_text">Design review</string>

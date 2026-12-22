@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NeedsWidget.kt `count` counts the height of what is here. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView android:id="@+id/widget_number" style="@style/WidgetText.Title" android:layout_marginEnd="36dp" android:textSize="44sp" />
+        <TextView style="@style/WidgetText.Title" android:text="@string/widget_needs_name" />
+        <TextView android:id="@+id/widget_note" style="@style/WidgetText.Quiet" android:textSize="13sp" />
+    </LinearLayout>
+
+    <ImageView android:id="@+id/widget_refresh" style="@style/WidgetButton" android:layout_gravity="top|end" android:layout_margin="4dp" android:contentDescription="@string/widget_refresh" android:src="@drawable/widget_refresh" />
+</FrameLayout>

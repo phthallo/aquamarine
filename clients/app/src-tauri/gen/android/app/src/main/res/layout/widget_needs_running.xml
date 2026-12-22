@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetLine"
+    android:minHeight="34dp"
+    android:paddingStart="14dp"
+    android:paddingEnd="14dp">
+
+    <TextView android:id="@+id/widget_text" style="@style/WidgetText" android:layout_width="0dp" android:layout_weight="1" />
+    <TextView android:id="@+id/widget_at" style="@style/WidgetText.Quiet.Time" android:layout_marginStart="10dp" />
+</LinearLayout>

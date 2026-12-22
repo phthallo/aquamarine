@@ -244,8 +244,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `eink.test.ts` "motion"
 
 ### Android share and widget
-- **Reach:** Android share sheet > Aquamarine (text and links); the home-screen widgets "Today", "Next event", "Week", "Add to today's note", "Ask Aquamarine" and "Note and AI". Behaviour: `behaviour/shell/android-share-and-widget.md`.
-- **Proof:** `android_widget.test.ts`, `widget_entries.test.tsx`; Android compile only; not run on a device here
+- **Reach:** Android share sheet > Aquamarine (text and links); the home-screen widgets "Today", "Next event", "Week", "Needs you", "Add to today's note", "Ask Aquamarine" and "Note and AI". Behaviour: `behaviour/shell/android-share-and-widget.md`.
+- **Proof:** `android_widget.test.ts`, `android_needs.test.ts`, `widget_entries.test.tsx`; Android compile only; not run on a device here
 
 ## Settings
 
