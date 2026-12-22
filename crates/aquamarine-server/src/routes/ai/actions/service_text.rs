@@ -16,11 +16,14 @@ const KEPT: TimeDelta = TimeDelta::days(30);
 /// The most changes, and the most conversations, one pass empties.
 const BATCH: i64 = 100;
 const NOT_KEPT: &str = "Search results aren't kept.";
+const MAIL_NOT_KEPT: &str = "Mail isn't kept.";
 
 /// What an accepted call of `tool` may store of its answer.
 pub(in crate::routes::ai) fn kept<'a>(tool: &str, answer: &'a str) -> &'a str {
     match catalog::with_tool(tool) {
         Some(service) if service.unstored.contains(&tool) => NOT_KEPT,
+        // Nobody reads it, and it has not been through the reader step.
+        Some(service) if service.mail() => MAIL_NOT_KEPT,
         _ => answer,
     }
 }
@@ -89,13 +92,14 @@ pub(crate) async fn forget_old(conn: &mut PgConnection) -> Result<(), sqlx::Erro
         catalog::send_tools_sql()
     );
     sqlx::query(&format!(
-        "UPDATE ai_actions SET arguments = '{{}}'::jsonb, summary = 'Send a message', \
+        "UPDATE ai_actions SET arguments = '{{}}'::jsonb, summary = {}, \
          result = NULL, error = NULL, send_started_at = NULL, \
          status = CASE status WHEN 'proposed' THEN 'rejected' ELSE status END \
          WHERE id IN (SELECT a.id FROM ai_actions a WHERE {message} \
          AND a.arguments <> '{{}}'::jsonb AND a.updated_at <= $1 \
          AND (a.status <> 'proposed' OR a.send_started_at IS NOT NULL) \
-         LIMIT {BATCH} FOR UPDATE SKIP LOCKED)"
+         LIMIT {BATCH} FOR UPDATE SKIP LOCKED)",
+        catalog::send_labels_sql()
     ))
     .bind(before)
     .execute(&mut *conn)

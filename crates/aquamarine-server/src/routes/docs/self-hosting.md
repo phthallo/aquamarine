@@ -154,6 +154,15 @@ Slack, Google Calendar and Todoist each need an OAuth app with redirect URI `htt
 
 Members can also connect their own Slack account, which the AI uses. The same Slack app serves them once it has the second redirect URI `https://<host>/integrations/mcp/callback`, the user token scopes in the manifest under **Settings, Integrations, Slack**, and Slack Model Context Protocol (MCP) Server turned on in the app's Agents settings. Without a Slack app on the server, each member makes one from that manifest.
 
+[Gmail](/docs/gmail) is connected by each member as well. For one app that serves everyone, make a Google Cloud project of its own, not the one Google Calendar uses:
+
+1. Enable **Gmail API** and **Gmail MCP API**.
+2. Under **Google Auth Platform, Data Access**, add the scopes `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/gmail.compose`.
+3. Under **Clients**, create a **Web application** client with **Use this client for an AI-powered agent** selected and the redirect URI `https://<host>/integrations/mcp/callback`.
+4. Set `AQUAMARINE_GMAIL_CLIENT_ID` and `AQUAMARINE_GMAIL_CLIENT_SECRET`.
+
+Until Google has verified the app, it shows a warning at sign-in, and at most 100 people can connect. While the app's publishing status is **Testing**, each sign-in ends after 7 days. Without a Gmail app on the server, each member makes one with the steps under **Settings, Integrations, Gmail**.
+
 ## Push notifications
 
 The server can send reminders, digests and reviews to a person's devices through the push service of their browser or phone. It's off by default. To turn it on, make a private key:

@@ -1,5 +1,6 @@
-//! A held call that sends a message to another person: the thread it
-//! answers, read when its card is shown, and sending it once.
+//! A held call that sends a message to another person, or saves the draft of
+//! one: the thread it answers, read when its card is shown, and sending or
+//! saving it once.
 //!
 //! The service has no key that makes a repeated send harmless, so a send is
 //! claimed on the row before the call, and a claim whose outcome is unknown
@@ -23,7 +24,8 @@ use uuid::Uuid;
 use super::{Action, ActionStatus, ActionsController, FROM, columns, require_ai};
 use crate::auth::Ctx;
 use crate::params::{self, Params};
-use crate::routes::ai::catalog::{self, Sends, Service};
+use crate::routes::ai::catalog::{self, Chat, Sends, Service};
+use crate::routes::ai::mail::{self, Conversation, Problem};
 use crate::routes::ai::servers;
 use crate::{ApiError, AppState, time};
 
@@ -42,10 +44,29 @@ const SHOWN: usize = 50;
 const THREAD_LIMIT: usize = 1_000;
 const CONVERSATION_LIMIT: usize = 20;
 
-pub(super) const FROM_ITS_CARD: &str = "Send this message from its card in Needs you.";
-pub(super) const IN_PROGRESS: &str = "This message is being sent.";
-pub(super) const NOT_CONFIRMED: &str = "The service didn’t confirm this message.";
-const DRAFT_CHANGED: &str = "The draft changed. Read it again before you send it.";
+/// A refusal, for a message and for a mail draft.
+pub(super) struct Refusal(&'static str, &'static str);
+
+impl Refusal {
+    pub(super) fn of(&self, sends: &Sends) -> &'static str {
+        if sends.chat.is_some() { self.0 } else { self.1 }
+    }
+}
+
+pub(super) const FROM_ITS_CARD: Refusal = Refusal(
+    "Send this message from its card in Needs you.",
+    "Save this draft from its card in Needs you.",
+);
+pub(super) const IN_PROGRESS: Refusal =
+    Refusal("This message is being sent.", "This draft is being saved.");
+pub(super) const NOT_CONFIRMED: Refusal = Refusal(
+    "The service didn’t confirm this message.",
+    "The service didn’t confirm this draft.",
+);
+const DRAFT_CHANGED: Refusal = Refusal(
+    "The draft changed. Read it again before you send it.",
+    "The draft changed. Read it again before you save it.",
+);
 const NEWER: &str = "There is a newer message.";
 
 /// Where a message stands beyond its action's status.
@@ -80,6 +101,8 @@ impl Action {
         let target = Target::of(sends, &self.arguments);
         Some(json!({
             "service": service.name,
+            // Saved to the mailbox, not sent.
+            "draft": sends.chat.is_none(),
             "field": sends.text,
             "text": target.text,
             "limit": sends.limit,
@@ -95,8 +118,8 @@ impl Action {
 }
 
 /// The line that names the change in lists. It never quotes the message.
-pub(super) fn summary(service: &Service) -> String {
-    format!("Send a message in {}", service.name)
+pub(in crate::routes::ai) fn summary(service: &Service, sends: &Sends) -> String {
+    format!("{} in {}", sends.label, service.name)
 }
 
 /// `arguments` with another text, or why it is refused: nothing else about a
@@ -123,6 +146,7 @@ pub(super) fn edited(
 }
 
 struct Target {
+    /// Empty for mail, where the thread says who is answered.
     to: String,
     text: String,
     thread: Option<String>,
@@ -132,7 +156,10 @@ impl Target {
     fn of(sends: &Sends, arguments: &Value) -> Self {
         let field = |key: &str| arguments.get(key).map(params::to_s).unwrap_or_default();
         Self {
-            to: field(sends.to).trim().to_string(),
+            to: match &sends.chat {
+                Some(chat) => field(chat.to).trim().to_string(),
+                None => String::new(),
+            },
             text: field(sends.text),
             thread: Some(field(sends.thread).trim().to_string()).filter(|t| !t.is_empty()),
         }
@@ -145,8 +172,8 @@ impl Target {
 
     /// Exactly what the card showed. An argument it does not show, such as
     /// one that also posts the reply to the channel, is not sent.
-    fn arguments(&self, sends: &Sends) -> Value {
-        let mut args = json!({ (sends.to): self.to, (sends.text): self.text });
+    fn arguments(&self, sends: &Sends, chat: &Chat) -> Value {
+        let mut args = json!({ (chat.to): self.to, (sends.text): self.text });
         if let Some(thread) = &self.thread {
             args[sends.thread] = json!(thread);
         }
@@ -178,12 +205,6 @@ fn unread(code: &'static str, message: impl Into<String>) -> Unread {
     }
 }
 
-/// The session's own errors that say no call was made.
-fn signed_out(server: &servers::Stored, error: &str) -> bool {
-    error == format!("Sign in to {} first.", server.name())
-        || error == format!("{} needs you to sign in again.", server.name())
-}
-
 async fn server_of(
     conn: &mut PgConnection,
     action: &Action,
@@ -209,6 +230,41 @@ struct Read {
     json: Value,
     /// Changes when a message is added: what the card was drawn from.
     seen: String,
+    /// What sending or saving the reply calls the service with.
+    arguments: Value,
+}
+
+/// The mail thread a draft answers.
+async fn read_mail(
+    conn: &mut PgConnection,
+    server: &servers::Stored,
+    sends: &Sends,
+    target: &Target,
+) -> Result<Result<Read, Unread>, ApiError> {
+    let thread = target.thread.as_deref().unwrap_or_default();
+    let args = json!({ (sends.read_thread_at): thread });
+    let called = servers::call_tool(conn, server, sends.read_thread, args).await?;
+    let text = match mail::answer(server, called) {
+        Ok(text) => text,
+        Err(failed) => {
+            let code = match failed.problem {
+                Problem::NotCalled | Problem::Permission => "sign_in",
+                Problem::Unreachable => "unreachable",
+                Problem::Limit | Problem::Refused => "refused",
+            };
+            return Ok(Err(unread(code, failed.message)));
+        }
+    };
+    let Some(conversation) = Conversation::of(&text) else {
+        let name = server.name();
+        let message = format!("{name} shows no message to answer in this thread.");
+        return Ok(Err(unread("refused", message)));
+    };
+    Ok(Ok(Read {
+        json: conversation.json(thread, SHOWN),
+        seen: conversation.seen(),
+        arguments: conversation.draft(&target.text),
+    }))
 }
 
 async fn read(
@@ -217,14 +273,17 @@ async fn read(
     sends: &Sends,
     target: &Target,
 ) -> Result<Result<Read, Unread>, ApiError> {
+    let Some(chat) = &sends.chat else {
+        return read_mail(conn, server, sends, target).await;
+    };
     let (tool, args) = match &target.thread {
         Some(thread) => (
             sends.read_thread,
-            json!({ (sends.to): target.to, (sends.read_thread_at): thread, "limit": THREAD_LIMIT }),
+            json!({ (chat.to): target.to, (sends.read_thread_at): thread, "limit": THREAD_LIMIT }),
         ),
         None => (
-            sends.read_conversation,
-            json!({ (sends.to): target.to, "limit": CONVERSATION_LIMIT }),
+            chat.read_conversation,
+            json!({ (chat.to): target.to, "limit": CONVERSATION_LIMIT }),
         ),
     };
     let text = match servers::call_tool(conn, server, tool, args).await? {
@@ -234,7 +293,7 @@ async fn read(
             let message = format!("{} answered: {text}", server.name());
             return Ok(Err(unread("refused", message)));
         }
-        Err(error) if signed_out(server, &error) => return Ok(Err(unread("sign_in", error))),
+        Err(error) if server.signed_out(&error) => return Ok(Err(unread("sign_in", error))),
         Err(_) => {
             let message = format!("{} couldn’t be reached.", server.name());
             return Ok(Err(unread("unreachable", message)));
@@ -263,6 +322,7 @@ async fn read(
             "seen": seen,
         }),
         seen,
+        arguments: target.arguments(sends, chat),
     }))
 }
 
@@ -520,13 +580,15 @@ async fn send(
     }
     let started = action.send_started_at.map(|at| time::json(at, ctx.zone));
     match action.claim() {
-        Claim::Sending => return Ok(refused(IN_PROGRESS)),
-        Claim::Unconfirmed if sent.again != started => return Ok(refused(NOT_CONFIRMED)),
+        Claim::Sending => return Ok(refused(IN_PROGRESS.of(sends))),
+        Claim::Unconfirmed if sent.again != started => {
+            return Ok(refused(NOT_CONFIRMED.of(sends)));
+        }
         _ => {}
     }
     let target = Target::of(sends, &action.arguments);
     if sent.text.as_deref() != Some(target.text.as_str()) || params::blank(&target.text) {
-        return Ok(refused(DRAFT_CHANGED));
+        return Ok(refused(DRAFT_CHANGED.of(sends)));
     }
     let unsent = |why: Unread| {
         conflict(json!({
@@ -560,7 +622,9 @@ async fn send(
     .await?;
     let Some(claimed) = claimed else {
         let action = super::reload(&mut conn, action.id).await?;
-        let error = action.decided().unwrap_or_else(|| IN_PROGRESS.into());
+        let error = action
+            .decided()
+            .unwrap_or_else(|| IN_PROGRESS.of(sends).into());
         return Ok(conflict(
             json!({ "error": error, "action": action.json(ctx.zone) }),
         ));
@@ -571,19 +635,23 @@ async fn send(
     let (pool, action_id) = (state.pool.clone(), action.id);
     let done = tokio::spawn(async move {
         let mut conn = pool.acquire().await?;
-        let called =
-            servers::call_tool(&mut conn, &server, sends.tool, target.arguments(sends)).await?;
+        let called = servers::call_tool(&mut conn, &server, sends.tool, now.arguments).await?;
         let outcome = match called {
+            called if sends.chat.is_none() => match mail::answer(&server, called) {
+                Ok(text) => Outcome::Sent(mail::draft_link(&text)),
+                Err(failed) if failed.problem == Problem::Unreachable => Outcome::Unknown,
+                Err(failed) => Outcome::NotSent(failed.message),
+            },
             Ok((text, false)) => Outcome::Sent(link(&text, &target.to)),
             Ok((text, true)) => Outcome::NotSent(format!(
                 "{} answered: {}",
                 server.name(),
                 servers::first(&text, 200)
             )),
-            Err(error) if signed_out(&server, &error) => Outcome::NotSent(error),
+            Err(error) if server.signed_out(&error) => Outcome::NotSent(error),
             Err(_) => Outcome::Unknown,
         };
-        settle(&mut conn, action_id, claimed, service, outcome).await?;
+        settle(&mut conn, action_id, claimed, (service, sends), outcome).await?;
         super::reload(&mut conn, action_id).await
     })
     .await
@@ -591,7 +659,7 @@ async fn send(
     if done.status == ActionStatus::Applied {
         return Ok(Json(done.json(ctx.zone)).into_response());
     }
-    let error = done.error.as_deref().unwrap_or(NOT_CONFIRMED);
+    let error = done.error.as_deref().unwrap_or(NOT_CONFIRMED.of(sends));
     Ok(conflict(
         json!({ "error": error, "action": done.json(ctx.zone) }),
     ))
@@ -610,7 +678,7 @@ async fn settle(
     conn: &mut PgConnection,
     id: Uuid,
     claimed: NaiveDateTime,
-    service: &Service,
+    (service, sends): (&Service, &Sends),
     outcome: Outcome,
 ) -> Result<(), sqlx::Error> {
     let now = time::now();
@@ -624,7 +692,7 @@ async fn settle(
         .bind(claimed)
         .bind(now)
         .bind(json!({ "link": link }))
-        .bind(summary(service)),
+        .bind(summary(service, sends)),
         Outcome::NotSent(error) => sqlx::query(
             "UPDATE ai_actions SET send_started_at = NULL, error = $4, updated_at = $3 \
              WHERE id = $1 AND send_started_at = $2",
@@ -640,7 +708,7 @@ async fn settle(
         .bind(id)
         .bind(claimed)
         .bind(now)
-        .bind(NOT_CONFIRMED),
+        .bind(NOT_CONFIRMED.of(sends)),
     };
     query.execute(&mut *conn).await?;
     Ok(())

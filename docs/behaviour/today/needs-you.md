@@ -57,7 +57,7 @@ The page has three parts, top to bottom.
 - **"Undo all"** shows beside the actions when two or more changes are applied.
 - **People pages' talks** show as one row each (summary, "Add", ✕) instead of a card.
 
-**A reply card** holds one message to another person, drafted by the AI or a workflow for a connected service (today only Slack). Each message has its own card and counts once. A workflow's card is in its group; the others come first among the ungrouped ones. From top to bottom:
+**A reply card** holds one message to another person, drafted by the AI or a workflow for a connected service (today Slack and Gmail; [mail drafts](#mail-drafts) differ in the ways listed below). Each message has its own card and counts once. A workflow's card is in its group; the others come first among the ungrouped ones. From top to bottom:
 
 - **Title.** "Reply to Priya in #studio", "Reply to Priya in a direct message", "Reply in a thread in #studio" when the card can't tell who it answers, or "Message to #studio" for a new post. The names come from the service, so until it answers, and when its answer can't be read, the title is "Send a message in Slack". The name is the person the message is addressed to, or else the last author who isn't the member. Slack gives the member's own id with a sign-in; a connection made any other way has none, so its cards name only a person the message is addressed to.
 - **The message it answers**, the last one that isn't the member's, and any after it, each with its author ("You" for the member's own) and time, cut at four lines with "Show more", and "Show N earlier messages" above them. They are read from the service each time the card shows and are not saved. "Loading the conversation…" shows until then.
@@ -83,6 +83,16 @@ Then the server reads the conversation again and sends the text the card showed,
 Disconnecting the service in Settings dismisses the drafts that wait for it, and connecting it again does not bring them back. A card still open on a device says "Slack was disconnected." until the app loads again, also after the service is connected again.
 
 Edit changes the text and nothing else: "Done" saves it and "Restore draft" brings back the saved text. The recipient and the thread can't be edited. Text not saved yet is kept on this device for 30 days. On a phone, Edit opens a sheet with "Cancel" and "Done".
+
+<a id="mail-drafts"></a>**A mail draft** has the same card, and saving it puts a draft in the member's mailbox. Nothing in Aquamarine sends it.
+
+- **Title.** "Reply to Priya Nair", or her address when the message has no name. The line under it has the address and the subject. Until Gmail answers, the title is "Save a draft in Gmail".
+- **Save draft** in place of Send, with "Save anyway", "Save again", "Saving…" and "Not saved." for the matching texts above, and "Open in Gmail". It saves at once: there is no wait and no Undo, since the draft can be changed or deleted in Gmail.
+- **Saved.** "Draft to Priya Nair saved" with "Open in Gmail", which opens the draft.
+- **No answer.** "Gmail didn’t confirm this draft, so it may have been saved. Check for it there before you save it again.", with "Open in Gmail", "Save again" and "Dismiss". Away from the tab, a notice says "Your draft to Priya Nair may not have been saved.".
+- **Refused.** The reason is one of four sentences of our own: "Gmail allows no more requests for now. Try again later.", "Gmail refused permission. Sign in to it again.", "Gmail refused this request." and "Gmail couldn’t be reached.". Google's own text is not shown or stored, since it can quote a message.
+- **Who gets it.** The sender of the newest message that the member didn't write. The server reads the address, the subject and the message to answer from the thread at the moment of saving; the AI names only the thread. Others on the thread are not added. Google's tools don't show an address set for replies (Reply-To), so the draft goes to the sender.
+- **Nobody to answer.** A thread with only the member's own messages, or whose sender has no plain address, reads "Gmail shows no message to answer in this thread.".
 
 **Agent and workflow groups.** Each group has a heading: a chevron, a dot for an agent (a blank of the same width for a workflow, so the names line up), and the agent's or workflow's name in bold. A plain workflow's sets of every run share its group. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent or workflow. The sets of a workflow on "Suggest" show only as change marks.
 
@@ -226,7 +236,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo"
   - the `changeLine` and `countLabel` ("shows %i as %j") suites.
 
-  `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs`.
-- **Not confirmed:** the reply card against the real Slack, including the form of its thread text, which the names, the messages and the link are read from.
+  `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.
+- **Not confirmed:** the reply card against the real Slack, including the form of its thread text, which the names, the messages and the link are read from. The same card against the real Gmail, including whether the saved draft's link opens the draft.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

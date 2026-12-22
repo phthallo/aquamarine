@@ -1685,8 +1685,13 @@ pub(crate) async fn device_calls(
                 "is_error": answer["error"],
             });
             // The device runs the reader step with its own provider.
+            // Its notes begin with the source, so the header goes there.
             if let Some(quarantine) = answer.get("quarantine") {
-                sent["quarantine"] = quarantine.clone();
+                let mut source = params::to_s(&quarantine["source"]);
+                if let Some(header) = quarantine["header"].as_str() {
+                    source = format!("{source} ({header})");
+                }
+                sent["quarantine"] = json!({ "source": source, "text": quarantine["text"] });
             }
             sent
         })
@@ -1949,8 +1954,9 @@ pub(super) async fn turn(
 
 /// For a tool result that holds outside text (`quarantine`): the reader
 /// step, a request to the run's provider with no tools, turns the text into
-/// notes, which take the result's place. The text itself never reaches the
-/// run with tools, nor its stored transcript.
+/// notes, which take the result's place after `header`, the server's own
+/// words. The text itself never reaches the run with tools, nor its stored
+/// transcript.
 async fn read_into_notes(provider: &Provider, answer: &mut Value) -> Result<(), Stop> {
     let Some(Value::Object(quarantine)) =
         answer.as_object_mut().and_then(|a| a.remove("quarantine"))
@@ -1981,7 +1987,12 @@ async fn read_into_notes(provider: &Provider, answer: &mut Value) -> Result<(), 
         .ok()
         .and_then(|turn| untrusted::reader_notes(&turn.text, &source));
     answer["error"] = json!(notes.is_none());
-    answer["content"] = json!(notes.unwrap_or_else(|| untrusted::READER_FAILED.to_string()));
+    let header = field("header");
+    answer["content"] = json!(match notes {
+        Some(notes) if header.is_empty() => notes,
+        Some(notes) => format!("{header}\n\n{notes}"),
+        None => untrusted::READER_FAILED.to_string(),
+    });
     Ok(())
 }
 
@@ -2557,15 +2568,21 @@ async fn handle(
         let why = tools.reason(verdict).unwrap_or_default();
         return Ok(result(&call.id, format!("Not done. {why}"), true));
     }
-    // A read a remote server allows without asking waits like a write.
-    let asks_first = verdict.rule == Rule::Ask && tool.server.is_some();
+    if tool.write
+        && let Some(server) = &tool.server
+        && let Some(off) = tool
+            .remote_name
+            .as_deref()
+            .and_then(|n| server.read_is_off(n))
+    {
+        return Ok(result(&call.id, off, true));
+    }
+    // An allowed tool of a remote server waits like a write, unless it is a
+    // listed read.
+    let asks_first = verdict.rule == Rule::Ask && tool.kind() == Kind::Remote;
     if !tool.write && verdict.rule == Rule::Ask && !asks_first {
-        let why = tools.reason(verdict).unwrap_or_default();
-        return Ok(result(
-            &call.id,
-            format!("Not done: a read cannot wait for the person. {why}"),
-            true,
-        ));
+        let refused = tools.read_refused(verdict).unwrap_or_default();
+        return Ok(result(&call.id, refused, true));
     }
     if !tool.write && !asks_first {
         if tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
@@ -2578,6 +2595,20 @@ async fn handle(
         if tools.searches_after_read(tool) && !seen.searched_after_read {
             seen.searched_after_read = true;
             workflow_keys::searched_after_read(conn, run.id).await?;
+        }
+        if let Some(read) = tools.read_mail(conn, tool, &input).await? {
+            let read = match read {
+                Ok(read) => read,
+                Err(message) => return Ok(result(&call.id, message, true)),
+            };
+            tools.read_outside(Outside::of(tool));
+            if read.text.is_empty() {
+                return Ok(result(&call.id, read.header, false));
+            }
+            let mut answer = result(&call.id, QUARANTINED, false);
+            answer["quarantine"] =
+                json!({ "source": read.source, "text": read.text, "header": read.header });
+            return Ok(answer);
         }
         let (mut text, error) = tools.call(conn, ws, tool, &input).await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {

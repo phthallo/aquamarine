@@ -917,6 +917,8 @@ export interface AiAction {
 // channel. "unconfirmed": it was sent at `started_at` with no answer.
 export interface AiReply {
   service: string;
+  // Saved to the member's mailbox, which is where they send it.
+  draft: boolean;
   field: string;
   text: string;
   limit: number;
@@ -931,6 +933,9 @@ export interface AiReply {
 // member is.
 export interface ReplyThread {
   to: string;
+  // Mail only.
+  address?: string;
+  subject?: string;
   channel: string | null;
   person: string | null;
   messages: { id: string | null; name: string; mine: boolean; at: string | null; text: string }[];

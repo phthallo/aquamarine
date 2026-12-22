@@ -12,17 +12,23 @@ const DRAFT = "Friday works. I’ll book the room.";
 const LINK = "https://studio.slack.com/archives/C1/p1766350000000100";
 const said = (id: string, text: string) => ({ id, name: "Priya", mine: false, at: "2026-12-21T22:00:00Z", text });
 const thread = (seen: string, ...messages: ReplyThread["messages"]): ReplyThread => ({ to: "C1", channel: "studio", person: "Priya", messages, total: messages.length, link: LINK, seen });
+const MAIL: ReplyThread = { ...thread("s1", said("1", "Does Friday work?")), to: "t1", channel: null, address: "priya@studio.example", subject: "Room", link: "https://mail.google.com/mail/#all/t1" };
 
 let seq = 0;
 
 // Needs you with one drafted reply, and a server whose answer to a send
 // each test sets.
-async function open(answer: (n: number) => Response | Promise<Response>) {
+async function open(answer: (n: number) => Response | Promise<Response>, mail = false) {
   const id = `m${++seq}`;
-  const args = { channel_id: "C1", thread_ts: "1766350000.000100", message: DRAFT };
+  const reply = { limit: 5000, direct: false, text: DRAFT, state: "waiting", started_at: null };
   let action: AiAction = {
-    id, run_id: "r1", tool: "u1__slack_send_message", summary: "Send a message in Slack", arguments: args, status: "proposed", remote: true, server: "Slack",
-    reply: { service: "Slack", field: "message", text: DRAFT, limit: 5000, direct: false, state: "waiting", started_at: null }
+    id, run_id: "r1", status: "proposed", remote: true, ...(mail ? {
+      tool: "u1__gmail_create_draft", summary: "Save a draft in Gmail", server: "Gmail", arguments: { threadId: "t1", body: DRAFT },
+      reply: { ...reply, service: "Gmail", draft: true, field: "body" }
+    } : {
+      tool: "u1__slack_send_message", summary: "Send a message in Slack", server: "Slack", arguments: { channel_id: "C1", thread_ts: "1766350000.000100", message: DRAFT },
+      reply: { ...reply, service: "Slack", draft: false, field: "message" }
+    })
   } as unknown as AiAction;
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const server = fakeServer({ needs: [] });
@@ -30,8 +36,9 @@ async function open(answer: (n: number) => Response | Promise<Response>) {
   const ai = fakeAi(server, [action], { saved: true });
   const sends: { text: string; seen: string; again?: string }[] = [];
   const edits: Record<string, unknown>[] = [];
-  const service: { thread: ReplyThread; refusal?: { error: string; code: string } | undefined } = { thread: thread("s1", said("1", "Does Friday work?")) };
+  const service: { thread: ReplyThread; refusal?: { error: string; code: string } | undefined } = { thread: mail ? MAIL : thread("s1", said("1", "Does Friday work?")) };
   const update = (next: Partial<AiAction>) => (action = { ...action, ...next });
+  const unconfirm = (started_at: string) => update({ reply: { ...action.reply!, state: "unconfirmed", started_at } });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: (async (url: string, init: RequestInit = {}) => {
     const path = new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
     if (path === `/ai/actions/${id}/thread`) return service.refusal ? json(service.refusal, 409) : json(service.thread);
@@ -42,7 +49,7 @@ async function open(answer: (n: number) => Response | Promise<Response>) {
     if (path === `/ai/actions/${id}` && init.method === "PATCH") {
       const next = JSON.parse(String(init.body)).arguments;
       edits.push(next);
-      return json(update({ arguments: next, reply: { ...action.reply!, text: next.message } }));
+      return json(update({ arguments: next, reply: { ...action.reply!, text: next[action.reply!.field] } }));
     }
     if (path === "/ai/runs/r1") return json({ id: "r1", conversation_id: "r1", prompt: "", reply: "", status: "done", error: null, question: null, actions: [action] });
     return ai.fetch(url, init);
@@ -55,8 +62,8 @@ async function open(answer: (n: number) => Response | Promise<Response>) {
   const leave = () => { dispose(); dispose = () => {}; };
   show();
   onTestFinished(() => { leave(); window.dispatchEvent(new Event("pagehide")); el.remove(); store.stop(); });
-  await vi.waitFor(() => expect(button(el, "Send").disabled).toBe(false));
-  return { store, el, sends, edits, service, show, leave, json, update, sent: () => json(update({ status: "applied", result: { link: LINK } })) };
+  await vi.waitFor(() => expect(button(el, mail ? "Save draft" : "Send").disabled).toBe(false));
+  return { store, el, sends, edits, service, show, leave, json, update, unconfirm, sent: () => json(update({ status: "applied", result: { link: service.thread.link } })) };
 }
 
 const button = (node: Element, label: string) => [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
@@ -219,7 +226,7 @@ describe("A reply in Needs you", () => {
     const refusal = { error: "Slack couldn’t be reached.", code: "unreachable" };
     const page = await open(() => {
       page.service.refusal = refusal;
-      page.update({ reply: { service: "Slack", field: "message", text: DRAFT, limit: 5000, direct: false, state: "unconfirmed", started_at: "2026-12-22T00:00:05Z" } });
+      page.unconfirm("2026-12-22T00:00:05Z");
       return Promise.reject(new TypeError("Failed to fetch"));
     });
     const foot = () => labels(page.el.querySelector(".reply-foot")!);
@@ -287,7 +294,7 @@ describe("A reply in Needs you", () => {
     const started_at = "2026-12-22T00:00:05Z";
     const page = await open((n) => {
       if (n > 1) return page.sent();
-      page.update({ reply: { service: "Slack", field: "message", text: DRAFT, limit: 5000, direct: false, state: "unconfirmed", started_at } });
+      page.unconfirm(started_at);
       return Promise.reject(new TypeError("Failed to fetch"));
     });
     button(page.el, "Send").click();
@@ -311,5 +318,36 @@ describe("A reply in Needs you", () => {
     await wait(5100);
     expect(page.edits).toEqual([{ channel_id: "C1", thread_ts: "1766350000.000100", message: "Monday works." }]);
     expect(page.sends).toEqual([{ text: "Monday works.", seen: "s1" }]);
+  });
+
+  it("saves a mail draft at once, and leaves a line that opens it", async () => {
+    const page = await open(() => page.sent(), true);
+    expect(page.el.querySelector(".reply-title")!.textContent).toBe("Reply to Priya");
+    expect(page.el.querySelector(".reply-to")!.textContent).toBe("priya@studio.example · Room");
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Save draft", "Edit", "Dismiss", "Open in Gmail"]);
+    button(page.el, "Save draft").click();
+    await wait(0);
+    expect(page.sends).toEqual([{ text: DRAFT, seen: "s1" }]);
+    const line = page.el.querySelector(".needs-done")!;
+    expect(line.textContent).toBe("Draft to Priya savedOpen in Gmail");
+    expect(line.querySelector("a")!.getAttribute("href")).toBe(MAIL.link);
+  });
+
+  it("says that a draft without an answer may have been saved, and saves again only on a press", async () => {
+    const started_at = "2026-12-22T00:00:00Z";
+    const page = await open((n) => {
+      if (n > 1) return page.sent();
+      page.unconfirm(started_at);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    }, true);
+    button(page.el, "Save draft").click();
+    await vi.waitFor(() => expect(button(page.el, "Save again")?.disabled).toBe(false));
+    expect(page.el.querySelector(".reply-status")!.textContent).toBe("Gmail didn’t confirm this draft, so it may have been saved. Check for it there before you save it again.");
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Open in Gmail", "Save again", "Dismiss"]);
+    await wait(600000);
+    expect(page.sends).toHaveLength(1);
+    button(page.el, "Save again").click();
+    await wait(0);
+    expect(page.sends[1]).toEqual({ text: DRAFT, seen: "s1", again: started_at });
   });
 });

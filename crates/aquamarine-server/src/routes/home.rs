@@ -293,6 +293,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
             <a href="/docs/api">REST API</a>
             <a href="/docs/mcp">MCP server</a>
             <a href="/docs/extensions">Extensions</a>
+            <a href="/docs/gmail">Gmail</a>
           </nav>
           <nav aria-labelledby="site-foot-project">
             <h2 id="site-foot-project">Project</h2>
