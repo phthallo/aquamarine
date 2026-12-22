@@ -14,6 +14,7 @@ mod context;
 mod device;
 mod device_records;
 mod diagnostics;
+mod existing_records;
 mod extensions;
 mod focus;
 mod ink;
@@ -114,6 +115,7 @@ pub fn all() -> Vec<Case> {
         task_agents::CASES,
         resurfacing::CASES,
         people_pages::CASES,
+        existing_records::CASES,
         audience_agents::CASES,
         search_first::CASES,
     ]

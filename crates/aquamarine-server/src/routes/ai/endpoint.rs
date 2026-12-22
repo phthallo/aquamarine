@@ -39,7 +39,7 @@ use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
-use super::{context, runs, toolbox};
+use super::{context, existing_records, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
@@ -911,6 +911,7 @@ impl Served {
                 if schema.get("type").is_none() {
                     schema["type"] = json!("object");
                 }
+                existing_records::offer_separate(declared, &mut schema);
                 schema
             }
         }
@@ -970,7 +971,17 @@ async fn call_extension(
         toolbox::workspace_tool(&mut tx, ws.account_id, &declared.name, key_ring, false).await?;
     let (events, reply) = match tool {
         Some(tool) if !declared.encrypted() => {
-            let args = tool.sent_args(&Value::Object(args));
+            let input = Value::Object(args);
+            let args = tool.sent_args(&input);
+            if !existing_records::separate(declared, &input)
+                && let Some(existing) =
+                    existing_records::find(&mut tx, ws.account_id, declared, &args).await?
+            {
+                return Ok((
+                    workspace::failure(&existing.answer(), Map::new()),
+                    Vec::new(),
+                ));
+            }
             let summary =
                 toolbox::summary(&mut tx, &tool, &args, ws.account_id, ws.zone, session).await?;
             let name = tool.name.as_str();

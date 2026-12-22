@@ -1788,12 +1788,25 @@ fn extension_tools(env: &Env) -> Outcome {
         &call_tool(&ws, "people_add", json!({}))?,
         "Missing required arguments: name",
     )?;
+    tool_error(
+        &call_tool(&ws, "people_add", json!({ "name": "lee" }))?,
+        &format!(
+            "People already has “Lee”, id {id}. Nothing changed. To correct it or add to it, \
+             call people_update with that id. If this is a different one, call again with \
+             `separate` true."
+        ),
+    )?;
     let listed = ws.get("/extensions/people/records/people")?;
     if listed.pluck("", "id") != vec![json!(id)] {
         return Err(format!(
             "a refused people_add saved {:?}",
             listed.pluck("", "id")
         ));
+    }
+    let other = json!({ "name": "lee", "separate": true });
+    let made = written(&call_tool(&ws, "people_add", other)?)?;
+    if made["data"] != json!({ "name": "lee" }) {
+        return Err(format!("a separate Lee is {}", excerpt(&made)));
     }
 
     // A scope narrowed to People shows People's reads and nothing of Recipes.

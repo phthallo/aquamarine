@@ -99,7 +99,7 @@ The person is left on the form with their text, or on the record.
 
 **Extensions.** Owned here.
 
-**AI and MCP.** Declared tools create, list, get, update and delete records for MCP clients, each tool on one collection. Only fields the schema declares are kept from an assistant's proposal for an encrypted collection. The tools are removed while the extension is turned off.
+**AI and MCP.** Declared tools create, list, get, update and delete records for MCP clients, each tool on one collection. A tool that adds a record answers with the existing one when a plain collection already has it ([proposed actions](../ai/proposed-actions.md#starting)). Only fields the schema declares are kept from an assistant's proposal for an encrypted collection. The tools are removed while the extension is turned off.
 
 **Notifications and webhooks.** None.
 

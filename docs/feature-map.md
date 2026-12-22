@@ -279,6 +279,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go today`, then ask the AI for several changes.
 - **Proof:** `ai_in_place.test.tsx` ("accepts only a set's ticked changes…", "heads a set of more than 10 changes…"); contract `ai/change-set-note-and-task`, `ai/action-batch`.
 
+### Records an extension already has
+- **Reach:** ask the AI to add a person, subscription, recipe or other extension record that is already there; it offers a change to that record, or none.
+- **Route:** `go today`, then ask the AI to add a subscription that Subscriptions has.
+- **Behaviour:** [proposed actions](behaviour/ai/proposed-actions.md#starting).
+- **Proof:** `cargo test -p aquamarine-server --lib existing_records`; contract cases `existing/told-instead`, `existing/accepted-once`.
+
 ### Models and tools
 - **Route:** `go settings/models-and-tools`
 - **Contains:** subpages Models (with "Local model" in a model's form), Decision model, Web search, MCP servers, Search answers.
