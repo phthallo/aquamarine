@@ -9,10 +9,14 @@ const DAILY_GOALS = [0, 250, 500, 1000, 2000];
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
-function count(body) {
-  const text = body.replace(FRONTMATTER, "");
-  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-  return { words, minutes: Math.max(1, Math.round(words / WORDS_PER_MINUTE)) };
+// The app's count, as in the note's footer. An app without `notes.words`
+// gets every run of characters between spaces, Markdown signs included.
+const COUNT = aquamarine.notes.words ? "app" : "text";
+
+async function count(note) {
+  if (COUNT === "app") return aquamarine.notes.words(note.id);
+  const body = note.body ?? (await aquamarine.notes.get(note.id)).body ?? "";
+  return body.replace(FRONTMATTER, "").split(/\s+/).filter(Boolean).length;
 }
 
 function noteGoal(body) {
@@ -27,18 +31,28 @@ function dayOf(d) {
 
 const today = () => dayOf(new Date());
 
+const added = (start, latest) => Object.keys(latest).reduce((sum, key) => sum + Math.max(0, latest[key] - (start[key] ?? latest[key])), 0);
+
 // The day's words after counting `words` in note `id`, saving the note's
-// starting point and latest count when they change.
+// starting point and latest count when they change. Counts made the other
+// way (COUNT; 1.2.0 saved none) can't be compared with these: the words they
+// added stay in `carried`, and each note gets a new starting point.
 async function dayWords(settings, id, words) {
   const fresh = settings.day !== today();
-  const start = fresh ? {} : { ...settings.start };
-  const latest = fresh ? {} : { ...settings.latest };
+  let start = fresh ? {} : { ...settings.start };
+  let latest = fresh ? {} : { ...settings.latest };
+  let carried = fresh ? 0 : settings.carried ?? 0;
+  if ((settings.count ?? "text") !== COUNT) {
+    carried += added(start, latest);
+    start = {};
+    latest = {};
+  }
   if (!(id in start) || latest[id] !== words) {
     if (!(id in start)) start[id] = words;
     latest[id] = words;
-    await aquamarine.settings.set({ ...settings, day: today(), start, latest });
+    await aquamarine.settings.set({ ...settings, day: today(), start, latest, carried, count: COUNT });
   }
-  return Object.keys(latest).reduce((sum, key) => sum + Math.max(0, latest[key] - (start[key] ?? latest[key])), 0);
+  return carried + added(start, latest);
 }
 
 const { html } = aquamarine.ui;
@@ -72,6 +86,9 @@ aquamarine.widgets.register({
   kind: "count",
   name: "Word count",
   async render({ note }) {
+    // Counted before the settings are read, so a command's change to them in
+    // the meantime isn't written over.
+    const words = note?.body == null ? 0 : await count(note);
     const settings = await aquamarine.settings.get();
     const { lastTotal, countedAt } = settings;
     const daily = DAILY_GOALS.includes(settings.dailyGoal) ? settings.dailyGoal : 0;
@@ -83,13 +100,13 @@ aquamarine.widgets.register({
     const head = (title) => html`<header class="word-count-head">${title}<div class="actions">${menu}</div></header>`;
     if (!note) return html`${head(html`<p class="muted">Open a note to count it</p>`)}${total}`;
     if (note.body == null) return head(html`<p class="muted">Loading</p>`);
-    const c = count(note.body);
-    const done = await dayWords(settings, note.id, c.words);
+    const minutes = Math.max(1, Math.round(words / WORDS_PER_MINUTE));
+    const done = await dayWords(settings, note.id, words);
     const goal = noteGoal(note.body);
-    const noteBar = goal ? aquamarine.ui.progress(c.words, goal, { label: "Note goal", text: `${n(c.words)} / ${n(goal)}` }) : "";
+    const noteBar = goal ? aquamarine.ui.progress(words, goal, { label: "Note goal", text: `${n(words)} / ${n(goal)}` }) : "";
     const dayBar = daily ? aquamarine.ui.progress(done, daily, { label: "Today", text: `${n(done)} / ${n(daily)}` }) : "";
     return html`${head(html`<h2 class="word-count-title" title="${note.title}">${note.title}</h2>`)}
-      <p class="word-count-figures"><strong class="ext-figure">${n(c.words)}</strong> <span class="muted">words<span class="word-count-minutes">, ${c.minutes} min read</span></span></p>
+      <p class="word-count-figures"><strong class="ext-figure">${n(words)}</strong> <span class="muted">words<span class="word-count-minutes">, ${minutes} min read</span></span></p>
       <div class="word-count-goals">${noteBar}${dayBar}</div>${total}`;
   }
 });
@@ -100,7 +117,7 @@ aquamarine.commands.register({
   async run() {
     const notes = await aquamarine.notes.list();
     let words = 0;
-    for (const note of notes) words += count((await aquamarine.notes.get(note.id)).body || "").words;
+    for (const note of notes) words += await count(note);
     await aquamarine.settings.set({ ...(await aquamarine.settings.get()), lastTotal: words, countedAt: new Date().toISOString() });
   }
 });

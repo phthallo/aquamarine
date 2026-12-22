@@ -4813,6 +4813,7 @@ describe("note references", () => {
       .toEqual(["aquamarine/task-t1:Call Anna", "aquamarine/event-ev1:Dinner", "probe/p9:Picnic"]);
     expect((await shown("r3")).textContent).toBe("Nobody yet");
     await expect(call("notes.mentioning", "r1")).rejects.toThrow(/read:notes/);
+    await expect(call("notes.words", "n1")).rejects.toThrow(/read:notes/);
 
     const leak = document.createElement("div");
     leak.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "leak", "")), store), store, "probe");
