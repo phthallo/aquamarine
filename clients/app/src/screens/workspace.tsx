@@ -72,6 +72,31 @@ export function zoneAt(rect: DOMRect, x: number, y: number): Side {
   return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
 
+// What the screen in a tab is called.
+export function screenName(store: Store, given: Tab) {
+  const merged = currentRoute(given.route);
+  const tab = merged.filter ? { route: merged.route, filter: merged.filter } : { ...given, route: merged.route };
+  const [head, id] = tab.route.split("?")[0].split("/");
+  if (head === "page") { const page = id === "new" ? null : store.pages.get(store.serverId(id)); return id === "new" ? "New note" : page?.title ? noteTitle(page) : "Note"; }
+  if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
+  if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
+  if (head === "project" && id) return store.projects.get(id)?.name || "Project";
+  if (head === "view") return id ? (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[id]?.name || "Saved view" : "Saved views";
+  if (head === "ext") {
+    const view = parseExtRoute(tab.route).viewId;
+    const host = hostFor(store);
+    return (host ? host.viewEntry(id, view) : keptView(store, id, view))?.name || "Extension";
+  }
+  if (head === "tasks") {
+    const { tag, from, project_id, status } = tab.filter || {};
+    if (tag) return `#${tag}`;
+    if (status === "inbox" && !project_id) return "Unscheduled";
+    if (project_id) return store.projects.get(String(project_id))?.name || "Project";
+    return from ? String(from) : ROUTE_NAMES.tasks;
+  }
+  return ROUTE_NAMES[head] || head;
+}
+
 export interface Workspace {
   el: HTMLElement;
   main: HTMLElement;
@@ -404,29 +429,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     return layout.tabs.findIndex((t) => { const w = widgetFromRoute(t); return !!w && sameWidget(w, widget); });
   }
 
-  function tabName(given: Tab) {
-    const merged = currentRoute(given.route);
-    const tab = merged.filter ? { route: merged.route, filter: merged.filter } : { ...given, route: merged.route };
-    const [head, id] = tab.route.split("?")[0].split("/");
-    if (head === "page") { const page = id === "new" ? null : store.pages.get(store.serverId(id)); return id === "new" ? "New note" : page?.title ? noteTitle(page) : "Note"; }
-    if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
-    if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
-    if (head === "project" && id) return store.projects.get(id)?.name || "Project";
-    if (head === "view") return id ? (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[id]?.name || "Saved view" : "Saved views";
-    if (head === "ext") {
-      const view = parseExtRoute(tab.route).viewId;
-      const host = hostFor(store);
-      return (host ? host.viewEntry(id, view) : keptView(store, id, view))?.name || "Extension";
-    }
-    if (head === "tasks") {
-      const { tag, from, project_id, status } = tab.filter || {};
-      if (tag) return `#${tag}`;
-      if (status === "inbox" && !project_id) return "Unscheduled";
-      if (project_id) return store.projects.get(String(project_id))?.name || "Project";
-      return from ? String(from) : ROUTE_NAMES.tasks;
-    }
-    return ROUTE_NAMES[head] || head;
-  }
+  function tabName(tab: Tab) { return screenName(store, tab); }
 
   function activate(i: number) {
     if (i === layout.active) return;

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
+import { ChevronDown, ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
 import { addText, Composer } from "~/ui/composer";
+import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { cn } from "~/lib/utils";
 import type { Store } from "../store";
@@ -15,6 +16,7 @@ import { Sealed, ThreadBody } from "./ai_answer";
 import { REF_KEYS } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { placedViews } from "../extensions/placed";
+import { screenName } from "./workspace";
 import { attrIs, contextAt, findWords, type Pointed, type Words } from "../point_context";
 import "../styles/ai_anchored.css";
 
@@ -136,7 +138,7 @@ function pageBoxes(vh: number) {
   return { pop: pop?.width ? [{ x: pop.left - EDGE, y: pop.top - EDGE, w: pop.width + 2 * EDGE, h: pop.height + 2 * EDGE }] : [], titles, composer, days };
 }
 
-type View = "folded" | undefined;
+type View = "folded" | "hidden" | undefined;
 
 export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => string; register: Register; onExpand: (thread: string) => void; chatOpen: boolean }) {
   const store = useStore(props.store);
@@ -164,6 +166,12 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   const [views, setViews] = createSignal<Record<string, View>>({}, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   // The thread from another screen opened on this one.
   const [opened, setOpened] = signalPer(props.route, "");
+  // The one thread from another screen that shows here.
+  const [strayId, setStrayId] = createSignal("");
+  // Where that card is dragged to is kept in `moved` apart from its place on
+  // its own screen.
+  const awayKey = (id: string) => `away:${id}`;
+  const spotKey = (id: string) => (strayId() === id ? awayKey(id) : id);
   const shown = () => ai().threads.filter(hasContent);
   let pill: HTMLTextAreaElement | undefined;
   let wires!: SVGSVGElement;
@@ -306,16 +314,20 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const threads = shown();
     const away = threads.filter((t) => !isHome(t));
     for (const t of away) settled.delete(t.id);
+    // Of the threads from other screens, one stays, by the pill; the rest are
+    // on their own screens and in the history.
     const active = props.store.ai.thread;
+    const stray = away.includes(active) ? active : away.at(-1);
     const measured = threads.flatMap((t) => {
       const el = cards.get(t.id);
-      if (!el) return [];
-      if (el.dataset.folded === undefined) full.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: el.querySelector<HTMLElement>(".ai-card-stack")?.offsetHeight || 0 });
-      else heads.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: 0 });
-      const targets = away.includes(t) ? [] : targetsOf(t);
+      if (!el || (t !== stray && away.includes(t))) return [];
+      if (el.dataset.folded !== undefined) heads.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: 0 });
+      else if (!el.hidden) full.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: el.querySelector<HTMLElement>(".ai-card-stack")?.offsetHeight || 0 });
+      const targets = t === stray ? [] : targetsOf(t);
       const lines = targets.map((e) => ({ el: e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
       const size = full.get(t.id) ?? { w: el.offsetWidth, h: el.offsetHeight, stack: 0 };
-      return [{ t, el, targets, lines, rects: lines.map((l) => l.r), ...size, pin: away.includes(t) ? undefined : moved.get(t.id), x: 0, y: 0 }];
+      const key = t === stray ? awayKey(t.id) : t.id;
+      return [{ t, el, targets, lines, rects: lines.map((l) => l.r), ...size, key, pin: t === stray && opened() !== t.id ? undefined : moved.get(key), x: 0, y: 0 }];
     });
 
     const bar = pill?.isConnected ? pill.closest(".ai-pill-ask")?.getBoundingClientRect() : undefined;
@@ -341,14 +353,14 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       if (m.pin) return m.pin;
       if (!shut && rects.length && hung.has(t.id)) return { x: rects[0]!.left, y: rects[0]!.bottom + 6 };
       if (!shut && rects.length) return beside(m, h, area, `${vw} ${vh} ${area.left}`);
-      const last = shut || away.includes(t) || m.targets.length ? undefined : placed.get(t.id);
+      const last = shut || t === stray || m.targets.length ? undefined : placed.get(t.id);
       return last ?? (bar ? { x: bar.left + bar.width / 2 - w / 2, y: bar.top - CARD_GAP / 2 - h } : { x: area.right - w, y: area.bottom - h });
     };
     // A card being dragged keeps the spot under the pointer and the others
     // step aside. Then the oldest go first, so a new card doesn't move them.
     const dragged = [...moved.keys()].reverse();
-    const order = [...dragged.flatMap((id) => measured.filter((m) => m.pin && m.t.id === id)), ...measured.filter((m) => !m.pin && hung.has(m.t.id)), ...measured.filter((m) => !m.pin && !hung.has(m.t.id))];
-    const folded = new Set(order.filter((m) => away.includes(m.t) && opened() !== m.t.id));
+    const order = [...dragged.flatMap((key) => measured.filter((m) => m.pin && m.key === key)), ...measured.filter((m) => !m.pin && hung.has(m.t.id)), ...measured.filter((m) => !m.pin && !hung.has(m.t.id))];
+    const folded = new Set(order.filter((m) => m.t === stray && opened() !== m.t.id));
     // An extension's whole page is a target too, and can't be stepped past.
     const frames = placedViews(props.store).map((v) => v.frame);
     // Above the title are the page's tabs and toolbar.
@@ -400,7 +412,6 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       if (m.el.style.transform !== transform) m.el.style.transform = transform;
       const height = `${Math.round(room - m.stack)}px`;
       if (m.el.style.getPropertyValue("--ai-card-room") !== height) m.el.style.setProperty("--ai-card-room", height);
-      if (m.el.hasAttribute("data-away") !== away.includes(t)) m.el.toggleAttribute("data-away", away.includes(t));
       // An extension's page that shows the changes among its entries gets no line.
       if (!hung.has(t.id) && !folded.has(m)) for (const { el, r } of m.lines) {
         if (frames.some((f) => f === el)) continue;
@@ -418,7 +429,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     }
     draw(d, dashed, dots);
     const before = views();
-    setViews(Object.fromEntries(measured.map((m) => [m.t.id, folded.has(m) ? "folded" : undefined])) as Record<string, View>);
+    setStrayId(stray?.id ?? "");
+    setViews(Object.fromEntries([...away.map((t) => [t.id, "hidden"]), ...measured.map((m) => [m.t.id, folded.has(m) ? "folded" : undefined])]) as Record<string, View>);
     // A card that just folded or opened has its new size only now.
     if (!again && views() !== before) return layout(true);
     keepFocus();
@@ -508,6 +520,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   const forget = (id: string) => {
     if (ai().find(id)) return;
     for (const m of [cards, moved, anchors, placed, found, wordsOf, hung, settled, full, heads, homes]) m.delete(id);
+    moved.delete(awayKey(id));
   };
 
   // The thing under the pointer, skipping AI surfaces and lines.
@@ -625,8 +638,16 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // Opens a folded card where it is.
   function unfold(t: Thread) {
     setOpened(t.id);
+    moved.delete(awayKey(t.id));
     props.store.ai.focus(t.id);
     layout();
+  }
+  // Folds an opened card from another screen again. The Fold button is gone
+  // then, so focus goes to the one that opens the card.
+  function fold(t: Thread) {
+    setOpened("");
+    layout();
+    cards.get(t.id)?.querySelector<HTMLElement>(".ai-unfold")?.focus({ preventScroll: true });
   }
 
   function askFrom(text: string, field: Element) {
@@ -649,10 +670,12 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         ref={(el) => cards.set(t.id, el)}
         forget={() => forget(t.id)}
         view={() => views()[t.id]}
+        away={() => strayId() === t.id}
         unfold={() => unfold(t)}
+        fold={() => fold(t)}
         focused={(el) => (inCard = { id: t.id, el })}
-        drag={(x, y) => { moved.delete(t.id); moved.set(t.id, { x, y }); }}
-        unpin={() => moved.delete(t.id)}
+        drag={(x, y) => { moved.delete(spotKey(t.id)); moved.set(spotKey(t.id), { x, y }); }}
+        unpin={() => moved.delete(spotKey(t.id))}
         branch={(e) => startBranch(e, t.id)}
         branchHere={() => branchHere(t.id)}
         close={() => close(t)}
@@ -675,7 +698,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   );
 }
 
-function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; unfold: () => void; focused: (el: Element) => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
+function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; away: () => boolean; unfold: () => void; fold: () => void; focused: (el: Element) => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
   const store = useStore(props.store);
   const t = props.thread;
   let input!: HTMLTextAreaElement;
@@ -708,7 +731,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   // or one in an empty field, closes the card.
   const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
   return (
-    <section class="ai-card ai-convo" data-ai-ui data-folded={folded() || undefined} aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
+    <section class="ai-card ai-convo" data-ai-ui data-folded={folded() || undefined} hidden={props.view() === "hidden"} aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
       onFocusIn={(e) => { props.focused(e.target as Element); if (!folded()) props.store.ai.focus(t.id); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
       <Show when={stacked().length && !historyOpen()}>
@@ -718,19 +741,24 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
           )}</For>
         </div>
       </Show>
-      <header class="ai-card-head" onPointerDown={grab} onDblClick={() => { if (!folded()) props.unpin(); }} title={folded() ? undefined : "Drag to move. Double-click to put it back beside what it is about."}>
+      <header class="ai-card-head" onPointerDown={grab} onDblClick={() => { if (!folded()) props.unpin(); }}
+        onClick={(e) => { if (folded() && !(e.target as Element).closest("button, .ai-others")) props.unfold(); }}
+        title={folded() ? undefined : "Drag to move. Double-click to put it back beside what it is about."}>
         {/* Only what the card is about; its prompts already show below and behind it. */}
         <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} · ${t.label}` : t.label || (folded() ? title() : ""))}</span>
-        <Show when={folded()}>
-          <IconButton class="x" label="Show the conversation" onClick={props.unfold}><ChevronUp size={14} /></IconButton>
-        </Show>
         {/* The app has no tooltip component; this one shows on hover and on keyboard focus. */}
         <Show when={t.others?.length ? t.others : undefined}>{(others) => (
           <span class="ai-others" tabIndex={0} data-tip={others().join("\n")} aria-label={`${others().length} more: ${others().join(", ")}`}>+{others().length} more</span>
         )}</Show>
-        <Show when={t.route}>{(route) => <button type="button" class="link ai-link away" data-tone="quiet" onClick={() => props.nav.go(route())}>Show</button>}</Show>
+        <Show when={props.away() && t.route}>{(route) => {
+          const name = () => (route().startsWith("page/") ? "Open note" : `Open ${screenName(store(), { route: route() })}`);
+          return <Button variant="link" tone="quiet" class="away" title={name()} onClick={() => props.nav.go(route())}><span>{name()}</span></Button>;
+        }}</Show>
+        <Show when={folded()} fallback={<Show when={props.away()}><IconButton class="x" label="Fold" onClick={props.fold}><ChevronDown size={14} /></IconButton></Show>}>
+          <IconButton class="x ai-unfold" label="Show the conversation" onClick={props.unfold}><ChevronUp size={14} /></IconButton>
+        </Show>
         <Show when={(store(), t.runs.length)}>
-          <IconButton class="x" label="Open in AI" onClick={props.expand}><Maximize2 size={14} /></IconButton>
+          <IconButton class="x ai-expand" label="Open in AI" onClick={props.expand}><Maximize2 size={14} /></IconButton>
         </Show>
         <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={14} /></IconButton>
       </header>
