@@ -1,6 +1,8 @@
 package app.aquamarine.mobile
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
@@ -19,17 +21,38 @@ class MainActivity : TauriActivity() {
   companion object {
     // The widget's write button: opens the composer with nothing in it.
     const val ACTION_COMPOSE = "app.aquamarine.mobile.COMPOSE"
+    // Opens the AI's box, with a question in it when there is one, unsent.
+    private const val ACTION_ASK = "app.aquamarine.mobile.ASK"
+    // Opens a row's "open" route or "calendar/<date>": src/android_entry.ts.
+    private const val ACTION_OPEN = "app.aquamarine.mobile.OPEN"
     // src/android.ts `SHARED_EVENT`: tells a running page to ask for the text.
     private const val SHARED_EVENT = "aquamarine-shared"
     private const val SHARED_MAX = 20_000
+    private const val ASK_MAX = 500
+    private const val ROUTE_MAX = 100
+
+    fun askIntent(context: Context, question: String = "") = entryIntent(context, ACTION_ASK, question)
+
+    fun openIntent(context: Context, route: String) = entryIntent(context, ACTION_OPEN, route)
+
+    // The text is the intent's data, not an extra: pending intents that
+    // differ only in extras are one, so every row would open the same thing.
+    private fun entryIntent(context: Context, action: String, text: String) =
+      Intent(context, MainActivity::class.java).setAction(action).setData(Uri.fromParts("aquamarine", text, null))
   }
 
   // Text shared from another app, held until the page asks for it (a cold
   // start shares before the page has loaded). Never put into script source.
   @Volatile private var shared: String? = null
+  // What a widget asked to open, held the same way, as JSON.
+  @Volatile private var entry: String? = null
 
+  // Any app can start this activity with any intent: the text is capped
+  // here, and src/android_entry.ts checks the route.
   private fun take(intent: Intent?) {
     when (intent?.action) {
+      ACTION_ASK -> entry = JSONObject().put("ask", dataOf(intent).take(ASK_MAX)).toString()
+      ACTION_OPEN -> entry = JSONObject().put("open", dataOf(intent).take(ROUTE_MAX)).toString()
       Intent.ACTION_SEND -> {
         if (intent.type?.startsWith("text/") != true) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
@@ -41,6 +64,8 @@ class MainActivity : TauriActivity() {
       ACTION_COMPOSE -> shared = ""
     }
   }
+
+  private fun dataOf(intent: Intent) = intent.data?.schemeSpecificPart?.trim().orEmpty()
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
@@ -119,15 +144,23 @@ class MainActivity : TauriActivity() {
       return text
     }
 
-    // src/android_widget.ts: the day the home-screen widget shows.
+    // What a widget asked to open, once; null when nothing waits.
     @JavascriptInterface
-    fun setTodayWidget(json: String) {
-      TodayWidget.save(this@MainActivity, json)
+    fun takeEntry(): String? {
+      val json = entry
+      entry = null
+      return json
+    }
+
+    // src/android_widget.ts: the days the home-screen widgets show.
+    @JavascriptInterface
+    fun setWidgetDays(json: String) {
+      WidgetDays.save(this@MainActivity, json)
     }
 
     @JavascriptInterface
-    fun clearTodayWidget() {
-      TodayWidget.save(this@MainActivity, null)
+    fun clearWidgetDays() {
+      WidgetDays.save(this@MainActivity, null)
     }
 
     // Android 15 ignores status bar colours: the page draws behind the

@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
-import { Composer } from "~/ui/composer";
+import { addText, Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { cn } from "~/lib/utils";
 import type { Store } from "../store";
@@ -29,7 +29,8 @@ type Navigate = Pick<Nav, "go" | "task" | "page">;
 // `again` is true for Ctrl+J, which closes an empty card about the same record.
 // `ask` sends a question typed in the header's search field, its card hung
 // under the field.
-export type Register = (focus: () => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element) => void) => void;
+// `focus` can also put a prepared question in the pill's field, unsent.
+export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element) => void) => void;
 
 // Every AI surface carries `data-ai-ui`: the shell keeps its shortcuts out
 // of them, and dropping a new thread never lands on one.
@@ -424,7 +425,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     requestAnimationFrame(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
   }
 
-  props.register(() => pill?.focus(), point, askFrom);
+  props.register((prepared) => {
+    if (pill && prepared) addText(pill, prepared);
+    else pill?.focus();
+  }, point, askFrom);
 
   return (
     <>

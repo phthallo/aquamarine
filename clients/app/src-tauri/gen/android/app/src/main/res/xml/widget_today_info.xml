@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No updatePeriodMillis: the app sends the day each time it reads it (TodayWidget.save). -->
+<!-- No updatePeriodMillis: the app sends the days it reads, and an alarm redraws at midnight (WidgetDays.kt). -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_today_description"
     android:initialLayout="@layout/widget_today"

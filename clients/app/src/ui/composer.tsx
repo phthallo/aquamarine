@@ -3,26 +3,18 @@ import { ArrowUp, Mic } from "lucide-solid"
 
 import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
+import { entryPoint } from "../entry_point"
 
-// Where text from outside the app's own boxes goes, such as Android's share
-// sheet: the shell registers the composer it opens, and text that arrives
-// before it registers waits for it. The text is put in the box, not sent.
-let entry: ((text: string) => void) | null = null
-let waiting: string | null = null
+// Text from outside the app's own boxes, such as Android's share sheet, for
+// the composer the shell opens. It is put in the box, not sent.
+export const { set: setComposeEntry, send: compose } = entryPoint<string>()
 
-export function setComposeEntry(open: (text: string) => void) {
-  entry = open
-  if (waiting !== null) {
-    const text = waiting
-    waiting = null
-    open(text)
-  }
-  return () => { if (entry === open) entry = null }
-}
-
-export function compose(text: string) {
-  if (entry) entry(text)
-  else waiting = text
+// Puts text in a write box without sending it, after any draft there.
+export function addText(box: HTMLTextAreaElement, text: string) {
+  const held = box.value.trim()
+  if (held !== text) box.value = held ? `${box.value}\n${text}` : text
+  box.dispatchEvent(new Event("input", { bubbles: true }))
+  box.focus()
 }
 
 // A write box that grows with its text: Enter sends, Shift+Enter makes a
