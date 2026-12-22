@@ -56,15 +56,16 @@ fn demo(env: &Env) -> Outcome {
         .into_iter()
         .find(|src| src.starts_with("./demo-assets/") && src.ends_with(".js"))
         .ok_or("/demo loads no script from ./demo-assets/")?;
-    status(
-        &env.call_out(
-            "GET",
-            &format!("/client/{}", script.trim_start_matches("./")),
-            &[],
-            None,
-        )?,
-        200,
-    )?;
+    let js = format!("/client/{}", script.trim_start_matches("./"));
+    let file = env.call_out("GET", &js, &[], None)?;
+    status(&file, 200)?;
+    // Named by content hash, so cached like the app's own files.
+    if file.header("cache-control") != Some("public, max-age=3600") {
+        return Err(format!(
+            "{js}: cache-control is {:?}",
+            file.header("cache-control")
+        ));
+    }
     let expected = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; \
                     connect-src 'self'; img-src 'self' data: blob:; \
                     style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
