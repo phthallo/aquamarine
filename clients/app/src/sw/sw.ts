@@ -2,7 +2,7 @@
 // keeps the app's files so the page opens with no network; the data comes
 // from what the app keeps in the browser. The desktop and Android apps ship
 // their files and never register it.
-import { CACHE_PREFIX, asset, dropOtherCaches, kindOf, page, type Deps } from "./strategy";
+import { CACHE_PREFIX, asset, dropReplacedCaches, fillCache, kindOf, page, takeOver, type Deps } from "./strategy";
 import { openClicked, shownFor, type Windows } from "./notify";
 
 declare const __APP_COMMIT__: string;
@@ -12,7 +12,7 @@ declare const __PRECACHE__: string[];
 
 interface ExtendableEvent { waitUntil(p: Promise<unknown>): void }
 interface FetchEvent extends ExtendableEvent { request: Request; respondWith(r: Promise<Response>): void }
-interface MessageEvent { data: unknown }
+interface MessageEvent extends ExtendableEvent { data: unknown }
 interface PushEvent extends ExtendableEvent { data: { json(): unknown } | null }
 interface NotificationEvent extends ExtendableEvent { notification: Notification }
 interface Worker {
@@ -35,15 +35,17 @@ const deps: Deps = { cache: () => sw.caches.open(CACHE), fetch: (r) => fetch(r) 
 // A new build's worker waits: the page's "Reload to update" lets it take
 // over (platform.ts `reloadApp`), so nothing reloads behind the person.
 sw.addEventListener("install", (e) => {
-  e.waitUntil(deps.cache().then((cache) => cache.addAll(__PRECACHE__.map((f) => new URL(f, sw.location.href).href))));
+  e.waitUntil(fillCache(sw.caches, CACHE, __PRECACHE__.map((f) => new URL(f, sw.location.href).href)));
 });
 
 sw.addEventListener("activate", (e) => {
-  e.waitUntil(dropOtherCaches(sw.caches, CACHE).then(() => sw.clients.claim()));
+  e.waitUntil(takeOver(sw.caches, CACHE).then(() => sw.clients.claim()));
 });
 
 sw.addEventListener("message", (e) => {
-  if ((e.data as { type?: string } | null)?.type === "skip-waiting") void sw.skipWaiting();
+  const type = (e.data as { type?: string } | null)?.type;
+  if (type === "skip-waiting") void sw.skipWaiting();
+  else if (type === "drop-replaced") e.waitUntil(dropReplacedCaches(sw.caches, CACHE, sw.registration));
 });
 
 sw.addEventListener("push", (e) => {

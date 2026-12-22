@@ -21,7 +21,7 @@ export function registerOfflineShell() {
     const { type, path } = (e.data ?? {}) as { type?: unknown; path?: unknown };
     if (type === "open-notification" && typeof path === "string") window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
   });
-  const register = () => { navigator.serviceWorker.register(SCRIPT, { scope: "/" }).catch(() => {}); };
+  const register = () => { navigator.serviceWorker.register(SCRIPT, { scope: "/" }).then(dropReplacedCaches).catch(() => {}); };
   const whenIdle = () => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(register, { timeout: 10_000 });
     else setTimeout(register, 2000);
@@ -34,6 +34,19 @@ export function registerOfflineShell() {
     whenIdle();
   });
   watch.observe({ type: "paint", buffered: true });
+}
+
+// A build's worker that has just been installed replaces the one that was
+// waiting. No event tells the worker so itself, hence the message.
+function dropReplacedCaches(registration: ServiceWorkerRegistration) {
+  const tell = (worker: ServiceWorker | null) => worker?.postMessage({ type: "drop-replaced" });
+  const watch = () => {
+    const worker = registration.installing;
+    worker?.addEventListener("statechange", () => { if (worker.state === "installed") tell(worker); });
+  };
+  tell(registration.waiting);
+  watch();
+  registration.addEventListener("updatefound", watch);
 }
 
 // The server has a newer build: fetch its worker now rather than on the
