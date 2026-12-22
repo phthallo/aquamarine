@@ -15,7 +15,8 @@ import { EmptyState } from "~/ui/empty-state";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { useTileSize, atMost, type TileSize } from "~/ui/responsive";
+import { useBox, useTileSize, atMost, type TileSize } from "~/ui/responsive";
+import { fitsMonthOfCards } from "../../screens/month_fit";
 import { Field } from "../../screens/shared_fields";
 import { confirm } from "../../screens/confirm";
 import { attempt, notice } from "../../notify";
@@ -412,8 +413,11 @@ export function SavedViewWidget(props: WidgetProps) {
     const made = await newViewDialog(props.store);
     if (made) pick(made.id);
   };
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
+  const size = (): TileSize => ((patch().kind ?? view()?.kind) === "calendar" && !fitsMonthOfCards(box()) ? "compact" : props.size());
   return (
-    <WidgetBody class="saved-view-widget">
+    <WidgetBody ref={setRoot} class="saved-view-widget">
       <Show when={view()} fallback={
         <Show when={views().length} fallback={<WidgetEmpty text={props.config.view_id ? "This view was deleted" : "No saved views"} action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
           <ul class="gview-index" aria-label="Show a saved view">
@@ -424,7 +428,7 @@ export function SavedViewWidget(props: WidgetProps) {
           </ul>
         </Show>
       }>
-        {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} compact headSlot={props.head} size={props.size} local={{ patch, set: change }} />}
+        {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} compact headSlot={props.head} size={size} local={{ patch, set: change }} />}
       </Show>
     </WidgetBody>
   );

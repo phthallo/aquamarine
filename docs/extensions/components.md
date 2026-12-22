@@ -761,6 +761,9 @@ aquamarine.ui.stats([
 ]);
 ```
 
+In a widget the numbers have no boxes. A widget narrower than 300 px shows
+each one as a row, with its label on the left and its value on the right.
+
 ## ui.progress
 
 ```js

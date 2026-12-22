@@ -463,8 +463,9 @@ function MonthCalendar(props: WidgetProps) {
       <div class="cal-head">
         <span class="cal-title">{fmtMonth(first())} {first().getFullYear()}</span>
         <Stepper unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
-          {/* One week already shows today; the arrows need the room. */}
-          <Show when={!oneWeek() || month() !== today().slice(0, 7)}>
+          {/* The column of days already shows today; the arrows need the room.
+              Not for a layout picked by height, which this line changes. */}
+          <Show when={layout().shape !== "strip" || month() !== today().slice(0, 7)}>
             <Button size="sm" variant="ghost" class="cal-today" onClick={() => setMonth(today().slice(0, 7))}>
               <CalendarCheck size={14} aria-hidden="true" /><span>Today</span>
             </Button>
@@ -472,7 +473,7 @@ function MonthCalendar(props: WidgetProps) {
         </Stepper>
       </div>
       <div class="cal-month" ref={roomEl} data-agenda={layout().agenda}
-        classList={{ "cal-small": layout().small, "cal-dots": layout().dots, "cal-full": layout().lines > 0 }}
+        classList={{ "cal-small": layout().small || layout().number < 20, "cal-dots": layout().dots, "cal-full": layout().lines > 0 }}
         style={{ "--cal-row": `${layout().row}px`, "--cal-number": `${layout().number}px`, "--cal-gap": `${layout().gap}px` }}>
         <Show when={oneWeek()} fallback={
           <div class="cal-grid">
@@ -696,17 +697,40 @@ function CountsWidget(props: WidgetProps) {
 function ProjectsWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const add = () => import("./projects").then((m) => m.projectEditor(props.store)).then((id) => { if (id) props.nav.open("tasks/list", { filter: { project_id: id } }); });
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
+  const coarse = useMedia(COARSE);
+  const openOf = (id: string) => projectTasks(store(), id).open as Task[];
+  // How many open tasks to list under each project, per row of projects: as
+  // many as fill the tile without scrolling. A row that needs fewer leaves its
+  // room to the others. The columns are .project-list's, at least 240 px wide.
+  const layout = createMemo(() => {
+    const columns = props.size() === "compact" ? 1 : Math.max(1, Math.floor((box().width - 24 + 20) / 260));
+    const needs: number[] = [];
+    store().projectList.forEach((p, i) => {
+      const row = Math.floor(i / columns);
+      needs[row] = Math.max(needs[row] ?? 0, openOf(p.id).length);
+    });
+    if (!box().height) return { columns, lines: needs.map(() => 3) };
+    const lines = needs.map(() => 0);
+    let left = Math.floor((box().height - BODY_PAD - needs.length * (coarse() ? 46 : ROW + 2)) / (coarse() ? 44 : 23));
+    while (left > 0 && lines.some((n, row) => n < needs[row])) {
+      for (let row = 0; row < lines.length && left > 0; row++) {
+        if (lines[row] < needs[row]) { lines[row]++; left--; }
+      }
+    }
+    return { columns, lines };
+  });
   return (
-    <WidgetBody>
+    <WidgetBody ref={setRoot}>
       <Show when={store().projectList.length} fallback={
         <WidgetEmpty text="No projects yet" action={<Button size="sm" variant="outline" onClick={add}>New project</Button>} />
       }>
         <ul class="project-list">
-          <For each={store().projectList}>{(p) => {
+          <For each={store().projectList}>{(p, i) => {
             const route = `project/${p.id}`;
-            const open = () => projectTasks(store(), p.id).open as Task[];
-            // A medium or full tile lists the first open tasks under each project.
-            const next = () => (atLeast(props.size(), "medium") ? [...open()].sort(byDue).slice(0, 3) : []);
+            const open = () => openOf(p.id);
+            const next = () => [...open()].sort(byDue).slice(0, layout().lines[Math.floor(i() / layout().columns)]);
             return (
               <li>
                 <a class={`c-${p.color || "gray"}`} href={`#/${route}`} onClick={(e) => { e.preventDefault(); props.nav.openTab(route); }} {...draggable({ type: "route", route }, p.name)}>

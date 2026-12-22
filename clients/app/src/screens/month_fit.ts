@@ -77,3 +77,10 @@ export function monthLayout({ width, height, weeks, items, full, touch }: MonthR
   const dots = row >= DOT_ROW;
   return { shape: "month", row, number: Math.min(NUMBER, dots ? row - 6 : row), gap, weekdays, dots, small, agenda: under ? "under" : agenda, lines: 0 };
 }
+
+// Whether a month of cards (the Calendar of the Task list and Saved view
+// widgets) can be read in a widget's box: a day wide enough for a title, and
+// tall enough for its number and one card. A smaller tile lists the days.
+export function fitsMonthOfCards(box: { width: number; height: number }) {
+  return !box.height || (box.width >= 560 && box.height >= 330);
+}
