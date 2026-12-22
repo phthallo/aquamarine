@@ -174,7 +174,7 @@ export function SidebarNav(props: {
   const kept = createMemo(() => {
     const all = icons();
     const keep = keptIcons(slots(), all.length + (canAdd() ? 1 : 0), all.findIndex((item) => isCurrent(item, props.route)));
-    return new Set(keep.map((i) => all[i] ?? ADD));
+    return new Set<NavItem | typeof ADD>(keep.map((i) => all[i] ?? ADD));
   });
   const more = () => icons().filter((item) => !kept().has(item));
   const folds = () => more().length > 0 || (canAdd() && !kept().has(ADD));
