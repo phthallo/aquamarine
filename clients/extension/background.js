@@ -28,7 +28,8 @@ ext.alarms.onAlarm.addListener(async (alarm) => {
 });
 
 // Opens the Task tab in place of /browser/start/<id> on the member's server,
-// once that server says that the id is a task of theirs. The address is only
+// once that server says that the id is a task of theirs, or that this sign-in
+// can't run tasks, which the Task tab then asks about. The address is only
 // visible here through the permission for the server's own site.
 ext.tabs.onUpdated.addListener(async (tabId, change) => {
   if (!change.url?.includes("/browser/start/")) return;
@@ -36,8 +37,8 @@ ext.tabs.onUpdated.addListener(async (tabId, change) => {
   if (!server || !change.url.startsWith(`${server}/browser/start/`)) return;
   const id = change.url.slice(`${server}/browser/start/`.length).split(/[?#]/)[0];
   if (!AquamarineTasks.TASK_ID.test(id)) return;
-  const task = await AquamarineTasks.look(id).catch(() => null);
-  if (task?.kind !== "browser_task" || task.state === "ended") return;
+  const task = await AquamarineTasks.look(id).catch((e) => e);
+  if (task.code !== "scope_required" && (task.kind !== "browser_task" || task.state === "ended")) return;
   await ext.tabs.update(tabId, { url: `${ext.runtime.getURL("task.html")}#${id}` });
 });
 

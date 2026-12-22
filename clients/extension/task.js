@@ -831,6 +831,12 @@ async function lockThisBrowser() {
   $("state").textContent = "";
 }
 
+// The workspace is saved last, once the new sign-in works.
+function askForSignIn() {
+  $("state").after(button("Sign in again", () => AquamarineApi.signInAgain(), true));
+  ext.storage.onChanged.addListener((changes) => { if (changes.account?.newValue) location.reload(); });
+}
+
 async function init() {
   halting.promise.catch(() => {});
   const saved = await ext.storage.local.get([ "me", "browserSites", "browserTasks" ]);
@@ -857,7 +863,9 @@ async function init() {
     }
     if (!fits(task, schema.$defs.task)) throw new Error("Failed");
   } catch (e) {
-    $("state").textContent = { 404: "No task", 409: "Already started in another browser", 410: "Ended" }[e.status] ?? AquamarineApi.describe(e);
+    const refusals = { scope_required: "This sign-in can't run tasks", another_task_running: "Another task is running", already_started: "Already started in another browser" };
+    $("state").textContent = refusals[e.code] ?? { 404: "No task", 410: "Ended" }[e.status] ?? AquamarineApi.describe(e);
+    if (e.code === "scope_required" || e.message === "unauthorized" || e.message === "not_connected") askForSignIn();
     if (e.status === 410) await AquamarineTasks.forget(id);
     releaseLock();
     return;

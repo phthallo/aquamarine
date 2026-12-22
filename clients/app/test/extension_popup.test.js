@@ -48,6 +48,7 @@ beforeAll(async () => {
       if (clipStatus === 403) return Response.json({ error: "This token lacks write:notes" }, { status: 403 });
       return Response.json({ id: "p1", title: "An article", untrusted: true }, { status: clipStatus });
     }
+    if (path === "/api/v1/browser/tasks/old-sign-in") return Response.json({ error: "scope browser:tasks required", code: "scope_required" }, { status: 403 });
     if (path.startsWith("/api/v1/browser/tasks/t")) return Response.json({ kind: "browser_task", id: "t1", state: path.endsWith("t1") ? "ready" : "ended" });
     if (init?.method === "POST") {
       inbox += 1;
@@ -127,6 +128,11 @@ describe("browser extension badge", () => {
     expect(moved).toEqual([]);
     await listeners.tab(5, { url: "https://s/browser/start/t1" });
     expect(moved).toEqual([[5, "chrome-extension://ext/task.html#t1"]]);
+  });
+
+  it("opens the Task tab when the sign-in can't run tasks", async () => {
+    await listeners.tab(6, { url: "https://s/browser/start/old-sign-in" });
+    expect(moved.at(-1)).toEqual([6, "chrome-extension://ext/task.html#old-sign-in"]);
   });
 
   it("takes no message from a script in a web page's tab", () => {

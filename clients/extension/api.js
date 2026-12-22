@@ -4,9 +4,11 @@
 // `signedOut` marks a token the server rejected and the extension cleared.
 const ext = globalThis.browser ?? globalThis.chrome;
 
-// Today, tasks, captures (which write:tasks covers), reading preferences
-// and clipped pages (write:notes).
-const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines", "write:notes" ];
+// Today, tasks, captures (which write:tasks covers), reading preferences,
+// clipped pages (write:notes) and the Task tab.
+const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines", "write:notes", "browser:tasks" ];
+// The server that refused browser:tasks, being older than browser tasks.
+let olderServer = "";
 
 const AquamarineApi = {
   async settings() {
@@ -44,7 +46,7 @@ const AquamarineApi = {
     }
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw Object.assign(new Error(data.error || `http_${response.status}`), { status: response.status });
+      throw Object.assign(new Error(data.error || `http_${response.status}`), { status: response.status, code: data.code });
     }
     return response;
   },
@@ -72,8 +74,27 @@ const AquamarineApi = {
     return info;
   },
   githubDevice(server) { return this.unauthenticated(server, "POST", "/session/github/device", { device_name: "Browser extension" }); },
-  githubToken(server, deviceCode, account) {
-    return this.unauthenticated(server, "POST", "/session/github/token", { device_code: deviceCode, device_name: "Browser extension", scopes: SCOPES, account_id: account || undefined });
+  async githubToken(server, deviceCode, account) {
+    const ask = (scopes) => this.unauthenticated(server, "POST", "/session/github/token", { device_code: deviceCode, device_name: "Browser extension", scopes, account_id: account || undefined });
+    const older = SCOPES.filter((scope) => scope !== "browser:tasks");
+    if (olderServer === server) return ask(older);
+    try {
+      return await ask(SCOPES);
+    } catch (e) {
+      // A server checks the scopes before it uses up the device code.
+      if (!e.message.startsWith("Scopes must be from")) throw e;
+      olderServer = server;
+      return ask(older);
+    }
+  },
+
+  // For a token without a scope that it now needs. The workspace is kept, so
+  // the new sign-in is for the same one. A token that the member pasted may be
+  // in use elsewhere, so only one from GitHub sign-in is ended.
+  async signInAgain() {
+    if ((await this.settings()).scoped) await this.request("DELETE", "/session").catch(() => {});
+    await this.save({ token: "", signedOut: true });
+    ext.runtime.openOptionsPage();
   },
 
   me() { return this.request("GET", "/me"); },
