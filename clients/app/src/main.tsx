@@ -4,7 +4,6 @@ import "./styles/app.css";
 import "./styles/ui.css";
 import { render } from "solid-js/web";
 import { Store } from "./store";
-import { Vault } from "./vault";
 import { clientKind, inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
@@ -119,7 +118,6 @@ async function bootLauncher(store: Store) {
     body: "Some changes aren't saved on this device yet.",
     action: "Quit anyway", cancel: "Keep open", danger: true
   }));
-  store.vault = new Vault(store, null);
   store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
   store.addEventListener("outbox-at-risk", () => notice({ kind: "failed", text: "Couldn't save unsent changes on this device. Keep the app open until they sync." }));
   render(() => <Launcher store={store} bridge={tauriBridge()} tab={launcherTab(location.hash)} />, document.getElementById("app")!);
@@ -137,15 +135,20 @@ async function bootApp(store: Store) {
   if (inTauriMobile()) void import("./android").then((m) => m.watchAndroid(() => store.pref("start_page") || "today", store));
   else startEink(false);
   // The local Markdown mirror follows the store; the settings screen reaches
-  // it through the store.
+  // it through the store. A browser has no folder access and no mirror.
   // A second copy of the desktop app (a dev build beside the installed one)
   // has the first one's folder path; two mirrors of one folder would each
   // apply the other's writes as folder edits. It runs without the folder.
   const firstCopy = !inTauri() || (await import("@tauri-apps/api/core").then(({ invoke }) => invoke<boolean>("first_instance")).catch(() => true)) !== false;
-  store.vault = new Vault(store, firstCopy ? localFs() : null);
-  store.vault.addEventListener("change", () => store.changed());
-  if (store.vault.enabled) store.vault.watch();
-  store.subscribe(() => store.vault.schedule());
+  const fs = firstCopy ? localFs() : null;
+  if (fs) {
+    const { Vault } = await import("./vault");
+    const vault = new Vault(store, fs);
+    store.vault = vault;
+    vault.addEventListener("change", () => store.changed());
+    if (vault.enabled) vault.watch();
+    store.subscribe(() => vault.schedule());
+  }
   // A queued write the server refused is undone locally; say why.
   store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
   // Refused for want of an encryption key: point at where the device is approved.

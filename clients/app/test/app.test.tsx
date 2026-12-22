@@ -96,12 +96,13 @@ afterEach(() => {
 });
 
 describe("app", () => {
-  beforeAll(() => preload("screens/onboarding", "screens/views"));
+  beforeAll(() => preload("screens/gate", "screens/onboarding", "screens/views"));
 
   it("walks from the server address through an email code to the workspace", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
+    await wait();
 
     type(container, "Server", "not a url");
     fireEvent.click(button(container, "Continue"));
@@ -1091,6 +1092,7 @@ describe("app", () => {
     // The gate's own heading, not the app preview's.
     const title = (el: HTMLElement) => [...el.querySelectorAll("h1")].find((h) => !h.closest(".app-preview"))?.textContent;
     const fresh = render(() => <App store={new Store(memoryStorage({ server: "https://s", signin_github: "true" }))} />);
+    await wait();
     expect(title(fresh.container)).toBe("Sign in");
     expect(steps(fresh.container)).toBe(true);
     fresh.unmount();
@@ -1130,6 +1132,7 @@ describe("app", () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
+    await wait();
     expect(container.textContent).toContain("Set up your workspace");
 
     type(container, "Workspace name", "Home");

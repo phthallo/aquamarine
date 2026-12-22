@@ -52,7 +52,6 @@ import { TagMenu } from "./tag_menu";
 import { menuAt, menuTarget, offeredMenu, type MenuAt } from "../menu_target";
 import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
-import { NewWorkspaceDialog, renameWorkspace } from "./gate";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
 import { NAV, VIEW_ICONS } from "./nav";
@@ -73,11 +72,13 @@ let pushRoute = (route: string) => { location.hash = `#/${route}`; };
 const prefetchSettings = () => preloadRoutes(["settings"]);
 
 // Loaded apart from the startup scripts (script/bundle-size.mjs): the AI
-// surfaces only with the AI on, the notifications panel once opened.
+// surfaces only with the AI on, the notifications panel and the workspace
+// dialogs once opened.
 const AiBar = lazy(() => import("./ai_bar").then((m) => ({ default: m.AiBar })));
 const AnchoredAi = lazy(() => import("./ai_anchored").then((m) => ({ default: m.AnchoredAi })));
 const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
 const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
+const NewWorkspaceDialog = lazy(() => import("./gate").then((m) => ({ default: m.NewWorkspaceDialog })));
 const prefetchNotifications = () => void Notifications.preload();
 
 // What the shell builds into the active tab. Solid screens mount under this
@@ -220,6 +221,13 @@ export function Shell(props: { store: Store }) {
   const [route, setRoute] = createSignal("");
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
+  const newWorkspaceAsked = createMemo<boolean>((asked) => asked || newWorkspaceOpen(), false);
+  let closed = false;
+  onCleanup(() => { closed = true; });
+  const renameWorkspace = () => attempt(async () => {
+    const gate = await import("./gate");
+    if (!closed) gate.renameWorkspace(s);
+  });
   // The header's search field on the desktop; on a phone the top bar turns
   // into the field while `phoneSearch` is on.
   let headSearch: HeadSearchHandle | undefined;
@@ -512,8 +520,6 @@ export function Shell(props: { store: Store }) {
   const historyShown = () => eink() || !(narrow() && coarse());
   // Loading starts the numbering again, so after a sign-in Back stops there.
   let historyModule: Promise<typeof import("../ui/history-buttons")> | undefined;
-  let closed = false;
-  onCleanup(() => { closed = true; });
   const loadHistory = () => (historyModule ??= import("../ui/history-buttons").then((m) => {
     if (!closed) pushRoute = m.startHistory(isMac(), desktopKeys(), s);
     return m;
@@ -1186,7 +1192,7 @@ export function Shell(props: { store: Store }) {
         <button type="button" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}><Plus size={14} aria-hidden="true" />New workspace…</button>
         <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Workspace")}`); }}><Settings size={14} aria-hidden="true" />Workspace settings</button>
         <Show when={store().manager && !store().offline}>
-          <button type="button" onClick={() => { setMenuOpen(false); renameWorkspace(s); }}><Pencil size={14} aria-hidden="true" />Rename workspace…</button>
+          <button type="button" onClick={() => { setMenuOpen(false); void renameWorkspace(); }}><Pencil size={14} aria-hidden="true" />Rename workspace…</button>
         </Show>
         {/* Deleting the only workspace leaves nothing to switch to; Settings still offers it. */}
         <Show when={store().me?.account?.role === "owner" && !store().offline && store().accounts.length > 1}>
@@ -1406,7 +1412,9 @@ export function Shell(props: { store: Store }) {
           {workspaceMenu()}
         </DialogContent>
       </Dialog>
-      <NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} />
+      <Show when={newWorkspaceAsked()}>
+        <Suspense><NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} /></Suspense>
+      </Show>
       <Dialog open={keysOpen()} onOpenChange={setKeysOpen}>
         <DialogContent class="shortcuts">
           <DialogTitle>Keyboard shortcuts</DialogTitle>
