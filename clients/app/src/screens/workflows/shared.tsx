@@ -1,6 +1,6 @@
 // What the tabs of Workflows and agents share: how a run reads, and the
 // level and filter menus.
-import { For, type JSX } from "solid-js";
+import { createEffect, For, onCleanup, type JSX } from "solid-js";
 import { ArrowLeft, ChevronDown, X } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../../store";
@@ -102,10 +102,28 @@ export function Table(props: { label?: string; labelledBy?: string; children: JS
 
 // The open record beside its list. In a narrow tile or on a phone it takes
 // the whole page, with the close button as a back arrow on the left.
-export function Pane(props: { id: string; title: string; onClose: () => void; actions?: JSX.Element; children: JSX.Element }) {
+// `record`: the open record's id; its row scrolls into view in the list.
+export function Pane(props: { id: string; title: string; record?: string | undefined; onClose: () => void; actions?: JSX.Element; children: JSX.Element }) {
+  let pane!: HTMLElement;
+  createEffect(() => {
+    void props.record;
+    const frame = requestAnimationFrame(() => {
+      // Its sticky heading is already in view, so focus on it doesn't scroll
+      // a form opened from far down the page to its top.
+      if (pane.firstElementChild!.getBoundingClientRect().top > pane.getBoundingClientRect().top + 1) pane.scrollIntoView({ block: "start" });
+      const list = pane.parentElement?.querySelector<HTMLElement>(".workflows-list");
+      const row = list?.querySelector<HTMLElement>('[aria-current="true"]');
+      if (!list || !row?.offsetParent) return;
+      const [box, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
+      const head = list.querySelector("thead")?.getBoundingClientRect().height ?? 0;
+      // The list alone: scrollIntoView would move the page too.
+      if (at.top < box.top + head || at.bottom > box.bottom) list.scrollTop += at.top - box.top - (box.height - at.height) / 2;
+    });
+    onCleanup(() => cancelAnimationFrame(frame));
+  });
   return (
     // `settings`: the forms in it are drawn by styles/app/settings.css.
-    <aside class="workflow-pane settings" aria-labelledby={props.id} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.onClose(); } }}>
+    <aside ref={pane} class="workflow-pane settings" aria-labelledby={props.id} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.onClose(); } }}>
       <header class="workflow-pane-head">
         <h2 id={props.id} tabIndex={-1}>{props.title}</h2>
         {props.actions}

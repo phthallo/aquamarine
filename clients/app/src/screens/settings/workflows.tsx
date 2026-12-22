@@ -1110,7 +1110,7 @@ export function Workflows(props: {
       </div>
       {/* A pane of the screen, beside the list or over it in a narrow tile, rather than an overlay. */}
       <Show when={formOpen()}>
-      <Pane id="workflow-pane-title" title={paneTitle()} onClose={() => leave(reset)} actions={
+      <Pane id="workflow-pane-title" title={paneTitle()} record={editing()?.id} onClose={() => leave(reset)} actions={
         <Show when={current()}>{(w) => (
           <>
             <Show when={running(w())} fallback={<Button size="sm" variant="outline" onClick={() => void run(w())} {...needsSave(w())}>Run now</Button>}>

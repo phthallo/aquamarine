@@ -124,7 +124,7 @@ export function AgentsTab(props: {
       </Show>
       <Show when={chosen()?.id} keyed>{(id) => (
         <Show when={chosen()}>{(a) => (
-          <Pane id="agent-pane-title" title={a().name} onClose={() => leave(close)} actions={<MoreMenu label={`${a().name} actions`} actions={[{ label: "Delete", run: () => remove(a()) }]} />}>
+          <Pane id="agent-pane-title" title={a().name} record={id} onClose={() => leave(close)} actions={<MoreMenu label={`${a().name} actions`} actions={[{ label: "Delete", run: () => remove(a()) }]} />}>
             <Show when={settingsOf(id)}>{(settings) => (
               <AgentForm store={props.store} agent={untrack(settings)} providers={props.providers} unsaved={(check) => { unsaved = check; }} onSaved={(list) => void saved(list)} onCancel={() => leave(close)} />
             )}</Show>
