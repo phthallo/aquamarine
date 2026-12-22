@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("people-pages/sealed-skipped", sealed_skipped),
     case("people-pages/logged-once", logged_once),
     case("people-pages/waits-once", waits_once),
+    case("people-pages/corrected-once", corrected_once),
     case("people-pages/accepted-once", accepted_once),
 ];
 
@@ -483,6 +484,52 @@ fn waits_once(env: &Env) -> Outcome {
     )?;
     ws.post(&format!("/ai/actions/{}/apply", waiting[0].0), json!({}))?
         .refused(409, "People already has this one: “Lunch by the river”.")?;
+    Ok(())
+}
+
+/// A proposal that corrects the day of one that waits takes its place, from
+/// a later run or the same one. Another workflow's change can't be replaced.
+fn corrected_once(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let maya = person(&ws, "Maya Chen")?;
+    let on = |day: &str| {
+        let mut talk = talk(&maya, "meal", "Lunch");
+        talk["date"] = json!(day);
+        talk
+    };
+    let correcting = |day: &str, change: &str| {
+        let mut talk = on(day);
+        talk["replaces_change"] = json!(change);
+        talk
+    };
+    let first = talks_workflow(&ws, false)?;
+    let run = device_run(&ws, &first)?;
+    call(&ws, &run, LOG, on("2026-12-21"))?;
+    ws.post(
+        &format!("/ai/runs/{run}/finish"),
+        json!({ "reply": "Done" }),
+    )?
+    .status(200)?;
+
+    let mut waiting = proposed(&ws)?;
+    let again = device_run(&ws, &first)?;
+    for day in ["2026-12-20", "2026-12-19"] {
+        call(&ws, &again, LOG, correcting(day, &waiting[0].0))?;
+        waiting = proposed(&ws)?;
+        if waiting.len() != 1 || waiting[0].2 != on(day) {
+            return Err(format!("corrected to {day}, waiting: {waiting:?}"));
+        }
+    }
+
+    let other = device_run(&ws, &talks_workflow(&ws, false)?)?;
+    let refused = ws.post(
+        &format!("/ai/runs/{other}/tool_calls"),
+        json!({ "calls": [{ "id": "a", "name": LOG, "arguments": correcting("2026-12-18", &waiting[0].0) }] }),
+    )?;
+    refused.same("/results/0/is_error", json!(true))?;
+    if proposed(&ws)? != waiting {
+        return Err(format!("another workflow left {:?}", proposed(&ws)?));
+    }
     Ok(())
 }
 

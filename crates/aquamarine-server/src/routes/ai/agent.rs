@@ -2201,8 +2201,8 @@ fn ask_question(call: &Call, results: Vec<Value>) -> Value {
 /// `changes_text`: where each change proposed so far in the conversation
 /// stands.
 async fn changes_text(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Error> {
-    let rows: Vec<(String, ActionStatus)> = sqlx::query_as(
-        "SELECT summary, status FROM (SELECT a.summary, a.status, a.created_at, a.id FROM ai_actions a \
+    let rows: Vec<(Uuid, String, ActionStatus)> = sqlx::query_as(
+        "SELECT id, summary, status FROM (SELECT a.summary, a.status, a.created_at, a.id FROM ai_actions a \
          JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE r.conversation_id = $1 AND r.user_id = $2 AND r.id <> $3 \
          ORDER BY a.created_at DESC, a.id DESC LIMIT 30) recent ORDER BY created_at, id",
@@ -2217,7 +2217,10 @@ async fn changes_text(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx
     }
     let lines: Vec<String> = rows
         .into_iter()
-        .map(|(summary, status)| format!("{summary}: {}", status_words(status)))
+        .map(|(id, summary, status)| match status {
+            ActionStatus::Proposed => format!("{summary}: {} (change {id})", status_words(status)),
+            _ => format!("{summary}: {}", status_words(status)),
+        })
         .collect();
     Ok(format!("\n\n<changes>\n{}\n</changes>", lines.join("\n")))
 }
@@ -2712,16 +2715,42 @@ async fn handle(
             false,
         ));
     }
+    let corrected = match input
+        .get(toolbox::REPLACES)
+        .filter(|id| tool.extension.is_some() && params::present(id))
+    {
+        Some(named) => {
+            let named = params::to_s(named);
+            let Some(id) = own_waiting(conn, run, &action_tool, &named).await? else {
+                return Ok(result(
+                    &call.id,
+                    format!(
+                        "No change {named} of yours waits that {} proposed. Nothing changed. \
+                         Leave out {} to propose this as a new one.",
+                        tool.name,
+                        toolbox::REPLACES
+                    ),
+                    true,
+                ));
+            };
+            Some(id)
+        }
+        None => None,
+    };
     let twins = match workspace::people_pages::waiting_twin(
         conn,
         (run.account_id, run.user_id),
         (run.id, run.conversation_id, run.workflow_id),
         &action_tool,
         &data,
+        corrected,
     )
     .await?
     {
-        WaitingTwin::Replace(ids) => ids,
+        WaitingTwin::Replace(mut ids) => {
+            ids.extend(corrected);
+            ids
+        }
         WaitingTwin::Keep(summary) => {
             return Ok(result(
                 &call.id,
@@ -2774,7 +2803,8 @@ async fn handle(
     // still waiting from earlier in the conversation, or from an earlier run
     // of the same workflow, is replaced by this one; a new one of the same
     // title is replaced in this run too, so the set never lists one record
-    // twice. So are the earlier proposals of the same talk (`twins`).
+    // twice. So are the earlier proposals of the same talk and the one this
+    // call corrects (`twins`).
     let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
     let same = match action_tool.as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
@@ -2796,10 +2826,9 @@ async fn handle(
         let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
             "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
              WHERE status = 'proposed' AND user_id = $1 AND tool = $2 \
-             AND (id = ANY($10) OR arguments -> $3 = $4 \
-               OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}')))) \
              AND ai_run_id IN (SELECT id FROM ai_runs WHERE conversation_id = $6 OR workflow_id = $9) \
-             AND (ai_run_id <> $7 OR $8) \
+             AND (id = ANY($10) OR ((ai_run_id <> $7 OR $8) AND (arguments -> $3 = $4 \
+               OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}')))))) \
              RETURNING id, summary"
         ))
         .bind(run.user_id)
@@ -2815,6 +2844,12 @@ async fn handle(
         .fetch_all(&mut *conn)
         .await?;
         let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+        if let Some(sealed) = tool.extension.as_ref().filter(|d| d.sealed_write()) {
+            for id in &ids {
+                let old = actions::reload(conn, *id).await?;
+                actions::forget_sealed_record(conn, &old, &sealed.sealed_summary()).await?;
+            }
+        }
         actions::forget_keyed(conn, &ids).await?;
         replaced_ids = ids;
         replaced = rows.into_iter().map(|(_, summary)| summary).collect();
@@ -3339,6 +3374,31 @@ async fn same_in_run(
     .await
 }
 
+/// The change `id` that `tool` proposed in this conversation or workflow,
+/// when it still waits.
+async fn own_waiting(
+    conn: &mut PgConnection,
+    run: &Run,
+    tool: &str,
+    id: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let Ok(id) = Uuid::parse_str(id.trim()) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(
+        "SELECT a.id FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+         WHERE a.id = $1 AND a.user_id = $2 AND a.tool = $3 AND a.status = 'proposed' \
+         AND (r.conversation_id = $4 OR r.workflow_id = $5)",
+    )
+    .bind(id)
+    .bind(run.user_id)
+    .bind(tool)
+    .bind(run.conversation_id)
+    .bind(run.workflow_id)
+    .fetch_optional(conn)
+    .await
+}
+
 /// A note's read, with the open tasks already linked to it after the note,
 /// so a run asked to make its tasks leaves those out.
 async fn with_open_tasks(
@@ -3789,7 +3849,7 @@ A page holds only its content: never put a question for the user, a note to them
 Fill the sections you write, or leave them out; never leave a heading with nothing under it unless the user asked for a
 template. A link in a page gets a readable label, such as [UNSW 2026 T1 progression plan (PDF)](url), never the raw URL.
 When a new answer changes a change you proposed earlier that is still waiting, propose the whole change again; it
-replaces the waiting one.
+replaces the waiting one. Where the tool takes replaces_change, give the waiting change's id there.
 Finish with a short reply: the answer first, in at most two sentences and about thirty words. Use no Markdown beyond
 bold, italic and code. The reply often shows in a small card that cuts it after three lines, so leave out background, guesses about
 causes you could not check and what you could not see, unless it changes the answer.
