@@ -9570,8 +9570,9 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
 /// instructions, where a step may use an earlier step's output as
 /// `{{step N}}`. With AI off its owner saves and runs one of tools only: in
 /// "Ask me first" its changes wait as one set, while `notify_me` tells the
-/// owner at once, and undoing that takes the notification away. One step
-/// sent as steps is kept as a plain tool.
+/// owner at once and has no Undo. On Auto, a run that only sends one saved
+/// nothing to tell the owner about. One step sent as steps is kept as a
+/// plain tool.
 fn workflow_steps(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
@@ -9643,12 +9644,37 @@ fn workflow_steps(env: &Env) -> Outcome {
     let notice = actions
         .iter()
         .find(|a| a["tool"] == json!("notify_me"))
-        .and_then(|a| a["id"].as_str())
         .ok_or("no notify_me change")?;
-    ws.post(&format!("/ai/actions/{notice}/undo"), json!({}))?
-        .same("/status", json!("undone"))?;
-    if !notified(&ws, &ws.token, "workflow_notice")?.is_empty() {
-        return Err("an undone notification is still listed".into());
+    if notice["undoable"] != json!(false) {
+        return Err(format!("a sent notification offers Undo: {notice}"));
+    }
+    ws.patch(
+        &format!("/workflows/{id}"),
+        json!({ "steps": [tool("notify_me", json!({ "title": "Badges are printed" }))], "level": "auto" }),
+    )?
+    .same("/level", json!("auto"))?;
+    ws.post(&format!("/workflows/{id}/run"), json!({}))?
+        .status(201)?;
+    let run = step_run(&ws, &id, 2)?;
+    if run["actions"][0]["status"] != json!("applied") {
+        return Err(format!("Auto did not send the notification: {run}"));
+    }
+    if !notified(&ws, &ws.token, "workflow_auto")?.is_empty() {
+        return Err("a sent notification was counted as a change saved without asking".into());
+    }
+    let working = ws.get("/working")?;
+    let ended = working
+        .at("/finished")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if !ended
+        .iter()
+        .any(|f| f["id"] == run["id"] && f["made"] == json!(0))
+    {
+        return Err(format!(
+            "a sent notification was counted as a change made: {ended:?}"
+        ));
     }
     let one = ws.patch(
         &format!("/workflows/{id}"),

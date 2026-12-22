@@ -11,7 +11,7 @@ import { openNeeds } from "~/needs"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
 
-const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes: "note", routines: "routine" }
+const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes: "note", routines: "routine", notify: "notification" }
 
 // The accept button's words: "Add task", "Apply edit", "Add people". A
 // message to another person is sent from its card in Needs you only.

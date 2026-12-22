@@ -164,7 +164,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
-pub(super) const NOTIFY_ME: &str = "notify_me";
+pub(in crate::routes) const NOTIFY_ME: &str = "notify_me";
 /// Run at once by `publication`, outside the change list.
 pub(super) const PUBLICATION_TOOLS: &[&str] =
     &["notes_publication_get", "notes_publish", "notes_unpublish"];

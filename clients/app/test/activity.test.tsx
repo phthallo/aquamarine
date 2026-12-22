@@ -5,8 +5,9 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { activityScreen } from "../src/screens/activity";
 import { currentRoute } from "../src/merged_routes";
 import type { Nav } from "../src/screens/shell";
-import { named, type Receipt } from "../src/activity";
+import { named, sourceLine, type Receipt } from "../src/activity";
 import { notice } from "../src/notify";
+import { acceptLabel } from "../src/ui/proposal-row";
 
 const now = Date.now();
 const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -53,20 +54,38 @@ describe("a receipt's record with no title to show", () => {
   });
 });
 
+describe("a notification from a workflow", () => {
+  const sent = { ...aiRun.actions[0], id: "x2", tool: "notify_me", summary: "Notify you: “Badges are printed”" };
+  const run = (...actions: Receipt["actions"]): Receipt => ({ ...aiRun, writer: { kind: "workflow", name: "Printer", extension_id: null }, actions });
+
+  it("stays sent when the rest of its run is undone", () => {
+    expect(sourceLine(run({ ...aiRun.actions[0], status: "undone" }, sent))).toBe("Workflow, undone");
+    expect(sourceLine(run(aiRun.actions[0], sent))).toBe("Workflow");
+    expect(sourceLine(run(sent))).toBe("Workflow");
+  });
+
+  it("is named on the button that sends it", () => {
+    expect(acceptLabel({ ...sent, status: "proposed" })).toBe("Send notification");
+  });
+});
+
 describe("Activity", () => {
   it("names each writer and record, offers Undo only where it can work, and loads the next page", async () => {
-    const { rows, el, asked } = await open([added, aiRun, ...Array.from({ length: 50 }, (_, i) => note(i + 2))]);
+    const told: Receipt = { ...aiRun, id: "a:r2", writer: { kind: "workflow", name: "Printer", extension_id: null },
+      actions: [{ ...aiRun.actions[0], id: "x2", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" } }] };
+    const { rows, el, asked } = await open([added, aiRun, told, ...Array.from({ length: 49 }, (_, i) => note(i + 2))]);
     await vi.waitFor(() => expect(rows()).toHaveLength(50));
-    expect(rows().slice(0, 3).map((r) => [words(r), buttons(r)])).toEqual([
+    expect(rows().slice(0, 4).map((r) => [words(r), buttons(r)])).toEqual([
       ["You Added task Call the bank", ["Undo"]],
       // Applied but not undoable: nothing to press, and the line names the record.
       ["AI Added task Book the venue", []],
+      ["Printer Sent notification Badges are printed", []],
       ["Sort Updated note Note 2", []]
     ]);
-    expect(rows()[2].querySelector(".snippet")!.textContent).toBe("Workflow, changed body");
+    expect(rows()[3].querySelector(".snippet")!.textContent).toBe("Workflow, changed body");
     [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Show more")!.click();
     await vi.waitFor(() => expect(rows()).toHaveLength(52));
-    expect(asked()).toEqual(["?limit=50", "?after=c%3A49&limit=50"]);
+    expect(asked()).toEqual(["?limit=50", "?after=c%3A48&limit=50"]);
     expect(el.textContent).not.toContain("Show more");
   });
 
