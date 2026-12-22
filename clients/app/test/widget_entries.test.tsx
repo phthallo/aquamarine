@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { runEntry } from "../src/android_entry";
 import { compose } from "../src/ui/composer";
-import { setAskMode } from "../src/ask_mode";
+import { askMode, setAskMode } from "../src/ask_mode";
 import { Shell } from "../src/screens/shell";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { screen } from "./screen_media";
@@ -47,9 +47,14 @@ const ask = (text: string) => JSON.stringify({ ask: text });
 const open = (route: string) => JSON.stringify({ open: route });
 
 describe("a widget's question", () => {
-  it.each([["a phone", phone, tray], ["a wide window", wide, pill]] as const)("waits for the shell and lands unsent in the AI's box on %s", async (_, size, box) => {
+  it.each([
+    ["a phone", phone, "today", tray, pill],
+    ["a wide window showing Today", wide, "today", tray, pill],
+    ["a wide window showing another screen", wide, "calendar", pill, tray]
+  ] as const)("waits for the shell and lands unsent in the AI's box on %s", async (_, size, route, box, other) => {
     size();
     const { store, mount, runs } = await start({ aiEnabled: true });
+    location.hash = `#/${route}`;
     runEntry(store, ask("Plan my day"));
     mount();
     await vi.waitFor(() => expect(box()?.value).toBe("Plan my day"));
@@ -58,7 +63,41 @@ describe("a widget's question", () => {
     runEntry(store, ask("Plan my day"));
     await new Promise((r) => setTimeout(r, 60));
     expect(box()!.value).toBe("Plan my day");
+    expect(other()?.value ?? "").toBe("");
+    expect(askMode()).toBe(box === tray);
     expect(runs()).toEqual([]);
+  });
+
+  it("is not repeated under a draft", async () => {
+    phone();
+    const { store, mount } = await start({ aiEnabled: true });
+    mount();
+    const box = await vi.waitFor(() => { expect(tray()).not.toBeNull(); return tray()!; });
+    box.value = "Buy milk";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    for (let tap = 0; tap < 2; tap++) {
+      runEntry(store, ask("Plan my day"));
+      await vi.waitFor(() => expect(box.value).toContain("Plan my day"));
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    expect(box.value).toBe("Buy milk\nPlan my day");
+  });
+
+  it("stays in the box that has it when Today's own box appears between two taps", async () => {
+    wide();
+    const { store, mount } = await start({ aiEnabled: true });
+    // As between a workspace switch and the first answer from the server.
+    store.today = null;
+    runEntry(store, ask("Plan my day"));
+    mount();
+    await vi.waitFor(() => expect(pill()?.value).toBe("Plan my day"));
+    await store.refresh();
+    await vi.waitFor(() => expect(tray()).not.toBeNull());
+    runEntry(store, ask("Plan my day"));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(pill()!.value).toBe("Plan my day");
+    expect(tray()!.value).toBe("");
+    expect(document.activeElement).toBe(pill());
   });
 
   it("opens the plain composer without the question when the AI is off", async () => {
