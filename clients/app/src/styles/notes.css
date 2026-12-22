@@ -34,7 +34,7 @@
 :root[data-eink="on"] .note-card-meta { margin-top: auto; }
 :root[data-eink="on"] .calendar-page .page-bar { margin-top: 12px; }
 :root[data-eink="on"] .week .col.paged { overflow: hidden; }
-:root[data-eink="on"] .mode.segment button { gap: 6px; padding-inline: 12px; }
+:root[data-eink="on"] .mode.segment button { gap: 6px; padding-inline: 8px; }
 /* The words in a note Ctrl+J is asking about (point_context.ts markWords). */
 ::highlight(ai-point) { background-color: color-mix(in srgb, var(--accent) 18%, transparent); }
 /* Publish opens from the note's menu; the popover still anchors here. */
