@@ -587,7 +587,7 @@ export abstract class StoreOutbox extends StoreSync {
       case "page.update": {
         const body = entry.attrs.body != null && entry.base_body != null;
         // An edit whose base the server's clock never stamped reads it first.
-        if (body && entry.base_updated_at == null) await this.settleConflict(api, entry, await api.page(entry.id));
+        if (body && entry.base_updated_at == null) await this.settleConflict(api, entry, await api.page(entry.id), generation);
         let page: Page | null = null;
         for (let attempt = 0; !page; attempt++) {
           try {
@@ -596,7 +596,7 @@ export abstract class StoreOutbox extends StoreSync {
             // The page changed since base_updated_at; the answer has it as it is now.
             if (!(e instanceof ApiError && e.status === 409 && e.data?.page) || attempt >= 2) throw e;
             // A write with no body is sent again on the page as it is now.
-            if (body) await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page);
+            if (body) await this.settleConflict(api, entry, (await api.sealing?.open(e.data.page)) ?? e.data.page, generation);
           }
         }
         this.rebase(page.id, page.updated_at, entry.attrs.body ?? page.body);
@@ -754,20 +754,24 @@ export abstract class StoreOutbox extends StoreSync {
 
   // `current`: the page as the server has it now. Lines added to the end
   // of it elsewhere since the edit began (a workflow's append) are added to
-  // the end of this device's version, and lines changed elsewhere that this
-  // device left alone are merged in. Lines both sides changed are kept as a
-  // copy of the server's body, and this device's version goes on the page. The edit is then
-  // based on the server's copy, so a retry after a failed send adds the
-  // lines once and makes no second copy.
-  protected async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
+  // the end of this device's version, and lines or words changed elsewhere
+  // that this device left alone are merged in. When both sides changed the
+  // same words, the server's body is kept as a copy, and this device's
+  // version goes on the page. The edit is then based on the server's copy,
+  // so a retry after a failed send adds the lines once and makes no second copy.
+  protected async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page, generation: number) {
     if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
       // A canvas merges card by card; a copy of one would be no use to anyone.
       const canvas = (current.kind ?? this.pages.get(entry.id)?.kind) === "canvas";
       // Loaded here, not at startup: canvases are the rare case.
       const mergeCanvas = canvas && !entry.copy_uid ? (await import("../canvas/merge")).mergeCanvas : null;
+      const base = entry.base_body ?? "", mine = entry.attrs.body ?? "", theirs = current.body;
       const merged = entry.copy_uid ? null
-        : mergeCanvas ? mergeCanvas(entry.base_body ?? "", entry.attrs.body ?? "", current.body)
-          : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "") ?? mergeLines(entry.base_body ?? "", entry.attrs.body ?? "", current.body);
+        : mergeCanvas ? mergeCanvas(base, mine, theirs)
+          : withAddedLines(base, theirs, mine) ?? mergeLines(base, mine, theirs)
+            // A deploy can remove the file this app would load; the copy still keeps both texts.
+            ?? await import("../word_merge").then((m) => m.mergeWords(base, mine, theirs)).catch(() => null);
+      if (this.stale(generation)) throw new Superseded();
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {
         entry.copy_uid ??= crypto.randomUUID();

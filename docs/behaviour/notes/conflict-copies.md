@@ -4,7 +4,7 @@
 
 A conflict copy is a new note that keeps text that would otherwise be lost. It is made in two cases. The user does not start either and is not asked about them.
 
-- **Another device changed the note.** This device sends a queued edit of a note's body. If the server's body differs both from the body this edit started from and from the body being sent, the server's body is saved as a new top-level note titled "<title> (conflict copy)", and this device's body goes on the original note.
+- **Another device changed the note.** This device sends a queued edit of a note's body. If the server's body differs both from the body this edit started from and from the body being sent, the app merges the two. When both sides changed the same text and they cannot be merged, the server's body is saved as a new top-level note titled "<title> (conflict copy)", and this device's body goes on the original note.
 - **The server refused the edit.** The typed body is saved as a new top-level note titled "<title> (conflict copy)" before the original goes back to the server's version.
 
 The original note then shows a notice with an "Open conflict copy" button. The copy is an ordinary note in the page tree.
@@ -15,7 +15,7 @@ A conflict copy exists on every platform. It is reached by looking in the page t
 
 ## The simple case
 
-On the laptop the user edits "Trip plan" while offline. On the phone, the same note gets a different edit and is saved to the server. The laptop comes back online. Before sending its edit, the laptop reads the server's version, sees that the note changed and that its body is different, and saves the phone's body as a new note, "Trip plan (conflict copy)". Then it sends the laptop's body, which becomes the content of "Trip plan". A new note appears at the top level of the page tree. In "Trip plan" a notice reads "Conflict copy Another device changed this note at the same time. Its version was kept as “Trip plan (conflict copy)”." with the button "Open conflict copy". Opening "Trip plan" shows the laptop's text; opening the copy shows the phone's text.
+On the laptop the user edits "Trip plan" while offline. On the phone, the same sentence gets a different edit and is saved to the server. The laptop comes back online. Before sending its edit, the laptop reads the server's version, sees that both changed the same words, and saves the phone's body as a new note, "Trip plan (conflict copy)". Then it sends the laptop's body, which becomes the content of "Trip plan". A new note appears at the top level of the page tree. In "Trip plan" a notice reads "Conflict copy Another device changed this note at the same time. Its version was kept as “Trip plan (conflict copy)”." with the button "Open conflict copy". Opening "Trip plan" shows the laptop's text; opening the copy shows the phone's text.
 
 ## The interaction, event by event
 
@@ -24,7 +24,8 @@ stateDiagram-v2
     [*] --> Queued: body edit saved on this device
     Queued --> Check: edit reaches the front of the outbox
     Check --> Accepted: server body equals the edit's start body or the body sent
-    Check --> CopyMade: server body differs from both
+    Check --> Accepted: server body differs from both and the edits merge
+    Check --> CopyMade: server body differs from both and the edits overlap
     CopyMade --> Accepted: this device's body sent to the original
     CopyMade --> Check: send fails as unreachable (no second copy)
     Check --> Queued: server unreachable (waits)
@@ -45,11 +46,22 @@ When the edit reaches the front of the outbox, the app compares the server's bod
 
 Several edits made offline to the same note in a row do not make copies of each other. After each edit is accepted, the next queued edit of the same note takes the sent body and the new server time as its starting point.
 
+When the server's body differs from both, the app merges the two edits, with the remembered body as the text both started from. Lines that only one side changed are taken from that side. When both changed the same line, its words are merged in the same way, so a sentence added at the start of a paragraph here and one added at its end elsewhere both stay in the note. The merged body is sent, and no copy is made.
+
 ### Becoming extended
 
-A copy is made when the server's body differs from the remembered body and from the body being sent. This device creates the note "<server title> (conflict copy)" with the server's body. It is created directly on the server, not through the outbox, with a fixed identity so a retry does not make a second one.
+A copy is made when the server's body differs from the remembered body and from the body being sent, and the two edits cannot be merged. They cannot be merged when:
 
-The title uses the server's current title for the note, not the title on this device. The copy has no folder (it sits at the top level of the tree), no tags, no icon and no favorite mark, whatever the original has.
+- both sides changed the same words, words next to each other, or the same link or code span, or added words in the same place. At least one unchanged word must be between two edits to a line;
+- both sides changed the same words of a line in the same way while the rest of that line differs. A sentence both moved would otherwise appear twice;
+- one side deleted, split or joined a line that the other changed, or both added different lines in one place;
+- both sides changed the same line of a table, a code block or the note's frontmatter;
+- the changed line has no spaces between words, as in Chinese or Japanese, because the whole line then counts as one word;
+- the two texts are too far apart to compare quickly.
+
+This device creates the note "<server title> (conflict copy)" with the server's body. It is created directly on the server, not through the outbox, with a fixed identity so a retry does not make a second one.
+
+The title uses the server's current title for the note, not the title on this device. The copy has no folder (it sits at the top level of the tree), no tags, no icon and no favorite mark, whatever the original has. The copy of a draft the assistant made is an ordinary note, not a draft: it holds text someone wrote, and has no Keep or Discard.
 
 ### While extended
 
@@ -93,7 +105,7 @@ To resolve a copy, the user reads both notes, copies across what they want, and 
 | Server unreachable | The check waits. Nothing is made and the status shows "Offline · N waiting". | If the copy was made and the send of the edit then fails as unreachable, the edit stays at the front of the outbox, based on the server's body, and the retry makes no second copy. |
 | Signed out | The outbox is kept for the same person's next sign-in; no copy until then. | Same. |
 | Key unavailable | A locked note cannot be edited, so no body edit exists. | Cannot happen. |
-| Changed elsewhere | This is the trigger. Another device changing the note after this device read it is what makes a copy. | A newer change on the server while the check runs: only the version the check read is copied. |
+| Changed elsewhere | This is the trigger. Another device changing the same text after this device read it is what makes a copy. | A newer change on the server while the check runs: only the version the check read is copied. |
 | Deleted elsewhere | If the note was archived elsewhere, the check reads it and a copy of its body can still be made. If it no longer exists, the read fails, the edit is refused and dropped, and an error note shows. Not confirmed. | Same. |
 | Input changes | Cannot happen. | Cannot happen. |
 
@@ -130,7 +142,7 @@ After any of these the user is left with the original note holding this device's
 ## Edge cases
 
 - **The comparison is on bodies.** A title, tag, folder or favorite change by another device makes no copy. Only a different server body does.
-- **Typing while a change arrives.** A body from another device that arrives by sync while the user is typing is not shown in the editor. When the edit is saved, it is compared with the body the user started from, so the other device's body is kept as a copy and the typed text goes on the original.
+- **Typing while a change arrives.** A body from another device that arrives by sync while the user is typing is not shown in the editor. When the edit is saved, it is merged from the body the user started from. When the two edits overlap, the other device's body is kept as a copy and the typed text goes on the original.
 - **Copy of a copy.** Titles stack: "Plan (conflict copy) (conflict copy)".
 - **Same body.** If the server's body equals the edit's start body or the sent body, there is no copy even when the times differ.
 - **A note created on this device and edited before the create was sent** takes the server's time once the create is accepted, so its edits are compared against that and make no copy.
@@ -140,6 +152,6 @@ After any of these the user is left with the original note holding this device's
 
 - **Not confirmed.** What happens when the note is deleted on the server between the edit and the send; whether a copy is made when a body edit is sent after the page was archived elsewhere; whether the fixed identity prevents a second copy across an app restart.
 - **Product call.** Whether the notice on the original should also be a status note when the copy is made.
-- Kept tests: `clients/app/test/store.test.js` "keeps a note edited elsewhere as a conflict copy when this device's edit flushes"; "makes no conflict copy for edits that only this device made while offline"; "makes no conflict copy when only the note's title or tags changed elsewhere"; "makes one conflict copy when the edit's send fails after the copy was made"; "keeps the text of a refused note edit as a conflict copy before putting the note back". `clients/app/test/pages.test.tsx`: "keeps a body that arrives from another device mid-edit as a conflict copy"; "shows a note's newest conflict copy and opens it". No kept test covers the refusal to publish a copy (`crates/aquamarine-server/src/routes/pages/publications.rs`).
+- Kept tests: `clients/app/test/store.test.js` "keeps a note edited elsewhere as a conflict copy when this device's edit flushes"; "makes no conflict copy for edits that only this device made while offline"; "makes no conflict copy when only the note's title or tags changed elsewhere"; "makes one conflict copy when the edit's send fails after the copy was made"; "keeps the text of a refused note edit as a conflict copy before putting the note back". `clients/app/test/pages.test.tsx`: "keeps a body that arrives from another device mid-edit as a conflict copy"; "shows a note's newest conflict copy and opens it". `clients/app/test/text_merge.test.ts`: the tables "mergeLines" and "mergeWords"; "keeps both people's sentences when they added them to one paragraph"; "keeps the other person's version as a conflict copy when both changed the same words". No kept test covers the refusal to publish a copy (`crates/aquamarine-server/src/routes/pages/publications.rs`).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

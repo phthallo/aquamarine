@@ -755,25 +755,28 @@ describe("page", () => {
     expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
   });
 
-  it("adds lines appended elsewhere to text typed meanwhile, keeps what is typed next, and makes no conflict copy", async () => {
-    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Lunch\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+  it.each([
+    ["lines appended elsewhere", "Lunch\n", "Lunch\n\nNews: rain\n", "Lunch with Carl and Bo\n\nNews: rain\n"],
+    ["a sentence written elsewhere in the same line", "Soup and bread\n", "Bring cash. Soup and bread\n", "Bring cash. Soup and bread with Carl and Bo\n"]
+  ])("adds %s to text typed meanwhile, keeps what is typed next, and makes no conflict copy", async (_, started, elsewhere, merged) => {
+    const typed = started.replace("\n", " with Carl\n");
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: started, updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await showMode(screen, "Source");
-    typeSource(el, "Lunch with Carl\n");
-    const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: "Lunch\n\nNews: rain\n", updated_at: "2026-11-03T12:00:00Z" };
+    typeSource(el, typed);
+    const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: elsewhere, updated_at: "2026-11-03T12:00:00Z" };
     server.state.pages = [theirs];
     server.change("Page", theirs);
     await store.sync();
     // The unsaved text stays as typed.
-    expect(source(el).state.doc.toString()).toBe("Lunch with Carl\n");
+    expect(source(el).state.doc.toString()).toBe(typed);
 
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
     await vi.waitFor(() => expect(saveState(el)).toBe("Saved"));
-    // A keystroke after "Carl", whether or not the added lines are shown yet.
-    source(el).dispatch({ changes: { from: "Lunch with Carl".length, insert: " and Bo" } });
+    // A keystroke after "Carl", whether or not the text from elsewhere is shown yet.
+    source(el).dispatch({ changes: { from: source(el).state.doc.toString().indexOf("Carl") + "Carl".length, insert: " and Bo" } });
     await vi.waitFor(() => expect(saveState(el)).toBe("Saved"), { timeout: 3000 });
     await vi.waitFor(() => expect(store.pending).toBe(0));
 
-    const merged = "Lunch with Carl and Bo\n\nNews: rain\n";
     expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", merged]]);
     await vi.waitFor(() => expect(source(el).state.doc.toString()).toBe(merged));
     screen.dispose!();

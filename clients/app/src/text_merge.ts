@@ -6,7 +6,7 @@
 // Past this many cells the comparison of the changed middle gives up.
 const MAX_CELLS = 2_000_000;
 
-function lines(s: string) {
+export function lines(s: string) {
   if (!s) return [];
   const out = s.split("\n").map((line) => `${line}\n`);
   // The last piece has no line break after it.
@@ -62,10 +62,14 @@ function matches(a: string[], b: string[]): Map<number, number> | null {
   return out;
 }
 
-const same = (x: string[], y: string[]) => x.length === y.length && x.every((line, i) => line === y[i]);
+export const same = (x: string[], y: string[]) => x.length === y.length && x.every((line, i) => line === y[i]);
 
-export function mergeLines(base: string, mine: string, theirs: string): string | null {
-  const b = lines(base), m = lines(mine), t = lines(theirs);
+export const mergeLines = (base: string, mine: string, theirs: string) =>
+  merge(lines(base), lines(mine), lines(theirs), ([, m, t]) => (same(m, t) ? m : null));
+
+// `both` settles a run that both sides changed: it takes the run in `b`, `m`
+// and `t` and where each starts, and returns the merged run, or null to give up.
+export function merge(b: string[], m: string[], t: string[], both: (runs: string[][], starts: number[]) => string[] | null): string | null {
   const inMine = matches(b, m), inTheirs = matches(b, t);
   if (!inMine || !inTheirs) return null;
   const out: string[] = [];
@@ -78,8 +82,12 @@ export function mergeLines(base: string, mine: string, theirs: string): string |
     const kx = x < b.length ? inTheirs.get(x)! : t.length;
     const was = b.slice(i, x), mineNow = m.slice(j, jx), theirsNow = t.slice(k, kx);
     if (same(mineNow, was)) out.push(...theirsNow);
-    else if (same(theirsNow, was) || same(mineNow, theirsNow)) out.push(...mineNow);
-    else return null;
+    else if (same(theirsNow, was)) out.push(...mineNow);
+    else {
+      const merged = both([was, mineNow, theirsNow], [i, j, k]);
+      if (!merged) return null;
+      out.push(...merged);
+    }
     if (x >= b.length) break;
     out.push(b[x]);
     i = x + 1;
