@@ -152,6 +152,10 @@ pub const CASES: &[Case] = &[
         "ai/workflows-send-after-outside-text",
         workflow_send_after_outside_text,
     ),
+    case(
+        "ai/workflows-read-service-again",
+        workflow_read_service_again,
+    ),
     case("ai/workflows-read-clip-is-outside-text", workflow_read_clip),
     case(
         "ai/workflows-pause-after-failures",
@@ -9021,6 +9025,134 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     let _ = mcp.join();
+    result
+}
+
+/// After a listed service answered, a run reads more of that service without
+/// asking, while a tool of another server the member allowed waits.
+fn workflow_read_service_again(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let slack_requests = Arc::new(Mutex::new(Vec::new()));
+    let slack_port = free_port()?;
+    let slack_stub = super::settings::listen_answering(
+        slack_port,
+        slack_requests.clone(),
+        stop.clone(),
+        SLACK_TOOLS,
+    )?;
+    let other_requests = Arc::new(Mutex::new(Vec::new()));
+    let other_port = free_port()?;
+    let other_stub = super::settings::listen_answering(
+        other_port,
+        other_requests.clone(),
+        stop.clone(),
+        MCP_ANSWER,
+    )?;
+    let port = free_port()?;
+    let names = Arc::new(Mutex::new((String::new(), String::new())));
+    let named = names.clone();
+    let asked = AtomicUsize::new(0);
+    let listener = listen_raw(
+        port,
+        Arc::new(Mutex::new(Vec::new())),
+        stop.clone(),
+        move |_, _| {
+            let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+            let (read, search) = named.lock().unwrap().clone();
+            let calls = match asked.fetch_add(1, Ordering::Relaxed) {
+                0 => json!([call(
+                    "call_find",
+                    "find_tools",
+                    json!({ "query": "slack search" })
+                )]),
+                1 => json!([call("call_first", &read, json!({}))]),
+                2 => json!([
+                    call("call_again", &read, json!({})),
+                    call("call_other", &search, json!({ "q": "notes" })),
+                ]),
+                _ => Value::Null,
+            };
+            let choice = if calls.is_null() {
+                json!({ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } })
+            } else {
+                json!({ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } })
+            };
+            let body = json!({ "choices": [choice] }).to_string();
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        },
+    )?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let server = |name: &str, port: u16, tool: &str| -> Result<String, String> {
+            let id = ws.create(
+                "/ai/servers",
+                json!({ "name": name, "url": format!("http://127.0.0.1:{port}/mcp"), "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+            )?;
+            ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?
+                .same("/status", json!("ready"))?;
+            ws.patch(
+                &format!("/ai/servers/{id}"),
+                json!({ "allowed_tools": [tool] }),
+            )?
+            .ok()?;
+            Ok(id)
+        };
+        let slack = server("Slack", slack_port, "slack_read_thread")?;
+        let other = server("Local tools", other_port, "search")?;
+        // The listed service itself, on a stub and without its sign-in.
+        let row: Uuid = slack.parse().map_err(|_| "the id is not a UUID")?;
+        env.exec(
+            sqlx::query("UPDATE remote_mcp_servers SET preset = 'slack' WHERE id = $1").bind(row),
+        )?;
+        *names.lock().unwrap() = (
+            format!("slack_{}__slack_read_thread", &slack[..4]),
+            format!("local_tools_{}__search", &other[..4]),
+        );
+        let workflow = ws.create(
+            "/workflows",
+            json!({ "name": "Read", "instructions": "Read the thread.", "remote_server_ids": [slack, other] }),
+        )?;
+        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        let calls_made = |requests: &Mutex<Vec<super::settings::Delivery>>| {
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.body.contains("tools/call"))
+                .count()
+        };
+        let (reads, searches) = (calls_made(&slack_requests), calls_made(&other_requests));
+        if (reads, searches) != (2, 0) {
+            return Err(format!(
+                "the service was read {reads} times and the other server called {searches} times"
+            ));
+        }
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/1", Value::Null)?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    let _ = slack_stub.join();
+    let _ = other_stub.join();
     result
 }
 

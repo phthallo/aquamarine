@@ -32,7 +32,7 @@ use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
 use super::runs::RunStatus;
-use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
+use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::{actions, ask, executor, extension_tools, fixed_step, servers, workspace};
 use crate::auth::Account;
 use crate::params;
@@ -1214,23 +1214,18 @@ async fn prepare(
         tools.already_read(kinds);
     }
     // The transcript a reply carries on holds what the earlier run read.
-    let earlier = previous
-        .and_then(|row| row.try_get::<Value, _>("context").ok())
-        .is_some_and(|context| context.get(UNTRUSTED_READ) == Some(&Value::Bool(true)));
-    let marked = run.context.get(UNTRUSTED_READ) == Some(&Value::Bool(true));
-    if earlier || marked {
-        tools.read_outside();
+    let marked = Outside::of_context(&run.context);
+    tools.read_outside(marked.clone());
+    if let Some(Value::Object(earlier)) =
+        previous.and_then(|row| row.try_get::<Value, _>("context").ok())
+    {
+        tools.read_outside(Outside::of_context(&earlier));
     }
     // Kept on this run too, so a reply to it that makes no tool call still
     // passes the label on.
-    if earlier && !marked {
-        sqlx::query(
-            "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, true) WHERE id = $1",
-        )
-        .bind(run.id)
-        .bind(UNTRUSTED_READ)
-        .execute(&mut *conn)
-        .await?;
+    let outside = tools.outside();
+    if outside != marked {
+        store_outside(conn, run.id, &outside).await?;
     }
     if let Some(workflow) = run.workflow_id {
         let rules: Option<Value> =
@@ -1346,16 +1341,10 @@ impl Calls<'_> {
                     blocks::add_sources(self.shown, &[], true, url.as_deref().map(str::trim));
                 }
                 results.push(answer);
-                if self.tools.has_read_outside() && !self.seen.outside_stored {
-                    sqlx::query(
-                        "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, true) \
-                         WHERE id = $1",
-                    )
-                    .bind(run.id)
-                    .bind(UNTRUSTED_READ)
-                    .execute(&mut *conn)
-                    .await?;
-                    self.seen.outside_stored = true;
+                let outside = self.tools.outside();
+                if outside != self.seen.outside_stored {
+                    store_outside(&mut conn, run.id, &outside).await?;
+                    self.seen.outside_stored = outside;
                 }
                 // Kept on the row once a keyed read opened a copy, so that a
                 // run built again from its row still holds its plain changes.
@@ -2503,7 +2492,7 @@ async fn handle(
         return Ok(result(&call.id, "The arguments were not valid JSON.", true));
     }
     if tool.server.is_none() && tool.name == crate::routes::workflow_sessions::TOOL {
-        let outside = tools.has_read_outside();
+        let outside = tools.outside().any();
         return match crate::routes::workflow_sessions::keep_plan(conn, run.id, &input, outside)
             .await
         {
@@ -2572,7 +2561,7 @@ async fn handle(
         }
         // A clip, or a record a public form filled in, holds outside text.
         if !error && tool.server.is_none() && workspace::reads_clip(&text) {
-            tools.read_outside();
+            tools.read_outside(Outside::elsewhere());
         }
         if !error && tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
             seen.fetched = true;
@@ -2580,7 +2569,7 @@ async fn handle(
         if error || !tool.reads_outside() {
             return Ok(result(&call.id, text, error));
         }
-        tools.read_outside();
+        tools.read_outside(Outside::of(tool));
         // Another service's answer keeps its ids and fields for the calls
         // that follow, so it is cleaned and quoted but not read into notes.
         if tool.server.is_some() {
@@ -3505,14 +3494,20 @@ struct Seen {
     held_after_read: bool,
     /// The row's `read_encrypted` as this process last wrote it.
     read_stored: Option<Vec<String>>,
-    /// The row's `untrusted_read` is written.
-    outside_stored: bool,
+    /// Where the row says outside text came from, as this process last
+    /// wrote it.
+    outside_stored: Outside,
 }
 
-/// The run's context key for having read outside text, kept so that a run
-/// built again from its row, or a reply that carries on its transcript,
-/// holds to the send rules.
-const UNTRUSTED_READ: &str = "untrusted_read";
+/// Writes on the run's row where the outside text it has read came from.
+async fn store_outside(conn: &mut PgConnection, run: Uuid, outside: &Outside) -> sqlx::Result<()> {
+    sqlx::query("UPDATE ai_runs SET context = context || $2::jsonb WHERE id = $1")
+        .bind(run)
+        .bind(outside.to_context())
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
 
 /// What the run with tools is given in place of outside text until the
 /// reader step has turned it into notes.

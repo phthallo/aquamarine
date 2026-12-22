@@ -434,7 +434,7 @@ fn bare(tools: Vec<Tool>, pool: &PgPool, user: Uuid) -> Toolbox {
         limited: None,
         caller: None,
         links: None,
-        outside: AtomicBool::new(false),
+        outside: Default::default(),
         rules: Default::default(),
         workflow_rules: Value::Null,
     }
@@ -1056,7 +1056,7 @@ mod tests {
             limited: None,
             caller: None,
             links: None,
-            outside: AtomicBool::new(false),
+            outside: Default::default(),
             rules: Default::default(),
             workflow_rules: Value::Null,
         };
@@ -1119,7 +1119,7 @@ mod tests {
             limited: None,
             caller: None,
             links: None,
-            outside: AtomicBool::new(false),
+            outside: Default::default(),
             rules: Default::default(),
             workflow_rules: Value::Null,
         };
