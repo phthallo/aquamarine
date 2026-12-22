@@ -3,7 +3,8 @@ import { ApiError, Superseded } from "./api";
 import { isoDate } from "./format";
 import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
-import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
+import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
+import { entryLinks, linkEntry } from "./journal_links";
 import { errorText, notice } from "./notify";
 import { parseCoreRef } from "./references";
 import type { Upload } from "./attachments";
@@ -77,6 +78,9 @@ export interface CaptureMessage {
   retrying?: boolean;
   // Where the AI filed the entry besides the daily note, until undone.
   filed?: Filed | null;
+  // The links the AI put on the entry's words, until undone: the names of
+  // their records, and the entry before and after.
+  linked?: { names: string[]; typed: string; entry: string } | null;
   // What the AI reads in place of `text`, which holds file links; with no
   // caption the AI doesn't run.
   prompt?: string;
@@ -865,6 +869,27 @@ export class CaptureChat {
       }
     }
     message.written = null;
+    message.linked = null;
+    this.update(message);
+  }
+
+  // Takes the AI's links back off the entry's words. What the AI added
+  // under the entry stays.
+  async unlink(id: string, openNote?: (pageId: string) => void) {
+    const message = this.live.get(id);
+    const linked = message?.linked;
+    if (!message?.pageId || !message.written || !linked) return;
+    const pageId = this.store.serverId(message.pageId);
+    const body = await this.body(pageId);
+    const typed = linked.typed + message.written.slice(linked.entry.length);
+    const next = body == null ? null : withEntryReplaced(body, message.written, typed);
+    if (next == null) {
+      notice({ kind: "failed", text: "Couldn't remove the links because the entry was edited.", action: openNote && { label: "Open note", run: () => openNote(pageId) } });
+      return;
+    }
+    message.written = typed;
+    message.linked = null;
+    await this.store.updatePage(pageId, { body: next });
     this.update(message);
   }
 
@@ -946,9 +971,9 @@ export class CaptureChat {
 
   // After the run, done or failed: saves the events the server left to
   // this device (an encrypted calendar) and fetches what the run changed.
-  // A finished run then adds its note under the entry. A message that made
-  // a task keeps its words in the journal; a request, or a lone checkbox
-  // line, leaves it.
+  // A finished run then links the entry's words and adds its note under it.
+  // A message that made a task keeps its words in the journal; a request, or
+  // a lone checkbox line, leaves it unless the AI added a note.
   private async settle(message: CaptureMessage, generation: number) {
     const store = this.store;
     const run = message.run;
@@ -965,7 +990,8 @@ export class CaptureChat {
     // Read before the entry may leave the note, which unlinks its tasks.
     const filings = await this.filings(message, run);
     if (store.stale(generation)) return;
-    const addition = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
+    const journal = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
+    const addition = journal?.text;
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
     const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
     if ((oneCheckbox || request) && !addition) {
@@ -973,14 +999,20 @@ export class CaptureChat {
       await this.unjournal(message.id);
       // An entry edited in the note stays there, so there's nothing to keep.
       if (request && held && !message.written) message.leftOut = true;
-    } else if (addition && message.pageId && message.written) {
+    } else if (journal && message.pageId && message.written) {
       const pageId = store.serverId(message.pageId);
+      const links = savedAutonomy(store).link === "off" ? [] : await entryLinks(store, journal.links ?? [], pageId);
       const body = await this.body(pageId);
-      const added = aiNote(addition.text);
-      const next = body == null ? null : withAddition(body, message.written, added);
+      if (store.stale(generation)) return;
+      // Undo may have taken the entry out meanwhile.
+      const typed = message.written ?? "";
+      const { entry, names } = linkEntry(typed, links);
+      const written = addition ? `${entry}\n\n${aiNote(addition)}` : entry;
+      const next = body == null || !typed || written === typed ? null : withEntryReplaced(body, typed, written);
       if (next != null) {
+        message.written = written;
+        if (names.length) message.linked = { names, typed, entry };
         await store.updatePage(pageId, { body: next });
-        message.written = `${message.written}\n\n${added}`;
       }
     }
     this.update(message);

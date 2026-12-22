@@ -84,6 +84,10 @@ pub const CASES: &[Case] = &[
         capture_filing,
     ),
     case(
+        "ai/capture-links-name-words-of-the-entry-and-records",
+        capture_journal_links,
+    ),
+    case(
         "ai/capture-destinations-reach-the-prompt-and-are-forgotten",
         capture_destinations,
     ),
@@ -5091,6 +5095,111 @@ fn capture_filing(env: &Env) -> Outcome {
                 "filing off still offered it: {}",
                 aquamarine_contract::excerpt(unfiled)
             ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A capture run's `journal_note` calls become one `journal` block whose
+/// links pair words of the message with a record of the workspace and hold
+/// no title. Words that are not in the message, another workspace's record
+/// and a text that only lists links are refused to the model.
+fn capture_journal_links(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::extensions::install(&ws, "people")?;
+        let note = ws.create(
+            "/pages",
+            json!({ "title": "Aquamarine (Arrayah residency)" }),
+        )?;
+        let event = ws.create(
+            "/calendar_events",
+            json!({ "title": "Standup", "starts_at": "2026-11-02T09:00:00Z", "ends_at": "2026-11-02T10:00:00Z" }),
+        )?;
+        let person = ws.create(
+            "/extensions/people/records/people",
+            json!({ "data": { "name": "Samantha" } }),
+        )?;
+        let foreign = enabled(env)?.create("/pages", json!({ "title": "Aquamarine" }))?;
+        let call = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "journal_note", "arguments": args.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                call("call_links", json!({ "links": [
+                    { "words": "aquamarnie", "id": note },
+                    { "words": "sam", "id": format!("people/{person}") },
+                    { "words": "Aquamarine", "id": note },
+                    { "words": "bit", "id": foreign },
+                ] })),
+                call("call_list", json!({ "text": "Linked: [[Aquamarine (Arrayah residency)]]" })),
+                call("call_more", json!({ "links": [{ "words": "standup", "id": event }, { "words": "Sam", "id": note }],
+                    "text": "The residency ends on Friday." })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "" } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        let port = free_port()?;
+        model = Some(listen_in_turn(
+            port,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "worked on aquamarnie a bit more after standup with sam", "context": { "capture": true } }),
+        )?;
+        let done = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+        done.same("/status", json!("done"))?;
+        done.same(
+            "/blocks",
+            json!([{ "type": "journal", "text": "The residency ends on Friday.", "links": [
+                { "words": "aquamarnie", "record": format!("aquamarine/note-{note}") },
+                { "words": "sam", "record": format!("people/{person}") },
+                { "words": "standup", "record": format!("aquamarine/event-{event}") },
+            ] }]),
+        )?;
+
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let answered: Value = serde_json::from_str(&sent.get(1).ok_or("one request")?.body)
+            .map_err(|e| e.to_string())?;
+        let told = |id: &str| {
+            answered["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|m| m["tool_call_id"] == json!(id))
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        for (id, wanted) in [
+            (
+                "call_links",
+                "\"Aquamarine\" is not in the message".to_string(),
+            ),
+            ("call_links", format!("{foreign} is not an id")),
+            ("call_list", "Nothing was added.".to_string()),
+        ] {
+            if !told(id).contains(&wanted) {
+                return Err(format!("{id} was told {:?}, not {wanted:?}", told(id)));
+            }
         }
         Ok(())
     })();

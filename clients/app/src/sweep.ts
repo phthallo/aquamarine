@@ -4,6 +4,7 @@
 import { isLocal, type Store } from "./store";
 import type { AiSuggestion } from "./types";
 import { journalEntries } from "./journal";
+import { linkWords } from "./journal_links";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "./ai_suggest";
 import { aiSuggestionsOn, savedAutonomy } from "./suggest_setting";
 import { dismissedKeys } from "./suggest_decisions";
@@ -61,7 +62,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
   const through = later.map((e) => e.anchor).sort().at(-1) ?? null;
   const entries = later
     .filter((e) => !linked.has(e.anchor) && e.text.length <= MAX_CHARS)
-    .map((e) => ({ ...e, sent: withoutFiles(e.text) }))
+    .map((e) => ({ ...e, sent: linkWords(withoutFiles(store, e.text)) }))
     .filter((e) => e.sent);
   if (!entries.length) return { items: [], through };
   const dismissed = dismissedKeys(await store.api.suggestionDecisions(page.id).catch(() => []));
@@ -97,10 +98,11 @@ export async function journalSweep(store: Store, day: string, after: string | nu
 }
 
 // File names stay on the device, as when the entry was sent: embeds and
-// links to attachments are left out.
-const FILE_LINK = /!\[\[[^\]]*\]\]|\[\[[^\]|#]+\.[a-z0-9]{1,5}(?:\|[^\]]*)?\]\]/gi;
-function withoutFiles(text: string) {
-  return text.replace(FILE_LINK, "").replace(/ {2,}/g, " ").trim();
+// links to attachments are left out. A link to a note such as "Release 0.2"
+// only looks like one.
+const FILE_LINK = /!\[\[[^\]]*\]\]|\[\[([^\]|#]+\.[a-z0-9]{1,5})(?:\|[^\]]*)?\]\]/gi;
+function withoutFiles(store: Store, text: string) {
+  return text.replace(FILE_LINK, (link, title?: string) => (title && store.linkTarget(title) ? link : "")).replace(/ {2,}/g, " ").trim();
 }
 
 function wanted(s: AiSuggestion) {

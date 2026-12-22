@@ -195,7 +195,7 @@ export function noteWikilinks(source: string): WikiMatch[] {
 }
 
 // Code, comments and the frontmatter's code, where no link is read.
-function hiddenRanges(source: string): Range[] {
+export function hiddenRanges(source: string): Range[] {
   const fmLength = splitFrontmatter(source)[0].length;
   const code = codeRanges(source.slice(fmLength), fmLength);
   const notComment = merge(fmLength ? [...code, [0, fmLength]] : code);

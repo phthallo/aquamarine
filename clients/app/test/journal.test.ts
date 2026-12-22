@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
@@ -55,15 +55,15 @@ describe("journal entries in the daily note", () => {
 
   it("puts the AI's note right under the entry, marked as the AI's", () => {
     const body = withJournalEntry("## Journal\n\n**08:00** coffee\n\n## Tasks\n", E);
-    const note = aiNote("Linked [[Sam]]\nLogged a hangout");
-    expect(note).toBe("> [!ai] Added by AI\n> Linked [[Sam]]\n> Logged a hangout");
-    expect(withAddition(body, E, note)).toBe(`## Journal\n\n**08:00** coffee\n\n${E}\n\n${note}\n\n## Tasks\n`);
+    const note = aiNote("The park closes at 6 pm\nand opens at 7");
+    expect(note).toBe("> [!ai] Added by AI\n> The park closes at 6 pm\n> and opens at 7");
+    expect(withEntryReplaced(body, E, `${E}\n\n${note}`)).toBe(`## Journal\n\n**08:00** coffee\n\n${E}\n\n${note}\n\n## Tasks\n`);
   });
 
   it("undo takes back exactly what was written and leaves the rest", () => {
     const before = "## Journal\n\n**08:00** coffee\n\n## Tasks\n";
-    const written = `${E}\n\n${aiNote("Linked [[Sam]]")}`;
-    const after = withAddition(withJournalEntry(before, E), E, aiNote("Linked [[Sam]]"))!;
+    const written = `${E}\n\n${aiNote("The park closes at 6 pm")}`;
+    const after = withEntryReplaced(withJournalEntry(before, E), E, written)!;
     expect(withoutJournalEntry(after, written)).toBe(before);
     expect(withoutJournalEntry(withJournalEntry("", E), E)).toBe("## Journal\n");
   });
@@ -78,7 +78,7 @@ describe("journal entries in the daily note", () => {
     ["deleted", "## Journal\n\n**08:00** coffee\n"],
   ])("refuses when the entry was %s", (_, body) => {
     expect(withoutJournalEntry(body, E)).toBeNull();
-    expect(withAddition(body, E, aiNote("x"))).toBeNull();
+    expect(withEntryReplaced(body, E, "x")).toBeNull();
   });
 
   it.each([

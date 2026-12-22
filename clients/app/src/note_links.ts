@@ -104,6 +104,14 @@ export function noteLinkParts(title: string, text?: string): { markdown: string;
   return { markdown: words && !/[[\]|]/.test(words) ? `[[${title}|${words}]]` : `[[${title}]]` };
 }
 
+// A link to a note over words that must read as they were typed, so unlike
+// noteLinkMarkdown it keeps words that differ from the title only in case.
+// Titles and words a wikilink can't hold become a Markdown link.
+export function noteLinkOver(title: string, words: string) {
+  if (writesMarkdownLinks() || /[[\]|#^\n]/.test(title) || /[[\]|]/.test(words)) return markdownNoteLink(words, folders(title), title);
+  return words === title ? `[[${title}]]` : `[[${title}|${words}]]`;
+}
+
 // What a reader sees of a link: its alias, else the date a daily note's
 // title names, else the title.
 export function linkText(title: string, alias?: string) {
