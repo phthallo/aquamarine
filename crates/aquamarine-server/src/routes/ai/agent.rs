@@ -733,13 +733,14 @@ async fn end(
         transcript.clear();
     }
     let passing = matches!(&outcome, Err(Stop::Model(message)) if transient(message));
-    let (reply, question, error) = match outcome {
+    let (reply, mut question, error) = match outcome {
         Ok((reply, question)) => (Some(reply), question, None),
         Err(stop) => match run_error(id, keyed, stop) {
             Some(error) => (None, None, Some(error)),
             None => return Ok(false),
         },
     };
+    let read_service = actions::service_text::strip(&mut transcript, question.as_mut());
     let status = match error {
         Some(_) => RunStatus::Failed,
         None => RunStatus::Done,
@@ -749,7 +750,7 @@ async fn end(
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, loaded_tools = $8, \
-         blocks = $9, context = context - 'device_note_reads' \
+         blocks = $9, context = context - 'device_note_reads', read_service = $10 \
          WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
@@ -761,6 +762,7 @@ async fn end(
     .bind(time::now())
     .bind(json!(loaded))
     .bind(Value::Array(shown))
+    .bind(read_service)
     .execute(&mut *tx)
     .await?;
     forget_sealed_text(&mut tx, id).await?;

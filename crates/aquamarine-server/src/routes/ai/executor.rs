@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::actions::service_text::kept;
 use super::actions::{
     Action, ActionStatus, SEALED_PAGE_UNDO, VALID, forget_page_undo, forget_sealed_note,
     forget_sealed_record, forget_sealed_text, saved,
@@ -921,7 +922,7 @@ async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Fa
                 .as_str(),
             )
             .bind(now)
-            .bind(json!({ "text": text.chars().take(RESULT_LIMIT).collect::<String>() }))
+            .bind(json!({ "text": kept(remote_name, &text).chars().take(RESULT_LIMIT).collect::<String>() }))
             .bind(error.then(|| text.chars().take(500).collect::<String>())),
         Err(message) => sqlx::query(&failed)
             .bind(action.id)

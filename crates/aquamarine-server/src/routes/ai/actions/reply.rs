@@ -1,0 +1,703 @@
+//! A held call that sends a message to another person: the thread it
+//! answers, read when its card is shown, and sending it once.
+//!
+//! The service has no key that makes a repeated send harmless, so a send is
+//! claimed on the row before the call, and a claim whose outcome is unknown
+//! stays until the member decides again.
+use std::sync::LazyLock;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use regex::{Captures, Regex};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::{Action, ActionStatus, ActionsController, FROM, columns, require_ai};
+use crate::auth::Ctx;
+use crate::params::{self, Params};
+use crate::routes::ai::catalog::{self, Sends, Service};
+use crate::routes::ai::servers;
+use crate::{ApiError, AppState, time};
+
+pub(super) fn router() -> Router<AppState> {
+    Router::new()
+        .route("/ai/actions/{id}/thread", get(thread))
+        .route("/ai/actions/{id}/send", post(send))
+}
+
+/// Longer than one connection to a server and its call can take, so a claim
+/// this old belongs to a send whose outcome nobody will write.
+const IN_FLIGHT: TimeDelta = TimeDelta::minutes(5);
+/// The most messages of a thread a card gets.
+const SHOWN: usize = 50;
+/// The most the thread tool answers at once.
+const THREAD_LIMIT: usize = 1_000;
+const CONVERSATION_LIMIT: usize = 20;
+
+pub(super) const FROM_ITS_CARD: &str = "Send this message from its card in Needs you.";
+pub(super) const IN_PROGRESS: &str = "This message is being sent.";
+pub(super) const NOT_CONFIRMED: &str = "The service didn’t confirm this message.";
+const DRAFT_CHANGED: &str = "The draft changed. Read it again before you send it.";
+const NEWER: &str = "There is a newer message.";
+
+/// Where a message stands beyond its action's status.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Claim {
+    None,
+    Sending,
+    /// It may or may not have been sent.
+    Unconfirmed,
+}
+
+impl Action {
+    /// The service and its send tool, when this is a call of it.
+    pub(super) fn sends(&self) -> Option<(&'static Service, &'static Sends)> {
+        let service = catalog::reached(self.server_preset.as_deref(), self.server_url.as_deref()?)?;
+        let sends = service.sends?;
+        let (_, tool) = self.tool.split_once("__")?;
+        (tool == sends.tool).then_some((service, sends))
+    }
+
+    pub(super) fn claim(&self) -> Claim {
+        match self.send_started_at {
+            None => Claim::None,
+            Some(at) if self.error.is_none() && at > time::now() - IN_FLIGHT => Claim::Sending,
+            Some(_) => Claim::Unconfirmed,
+        }
+    }
+
+    /// What the card needs beside the call's arguments.
+    pub(super) fn reply_json(&self, zone: Tz) -> Option<Value> {
+        let (service, sends) = self.sends()?;
+        let target = Target::of(sends, &self.arguments);
+        Some(json!({
+            "service": service.name,
+            "field": sends.text,
+            "text": target.text,
+            "limit": sends.limit,
+            "direct": target.direct(),
+            "state": match self.claim() {
+                Claim::None => "waiting",
+                Claim::Sending => "sending",
+                Claim::Unconfirmed => "unconfirmed",
+            },
+            "started_at": self.send_started_at.map(|at| time::json(at, zone)),
+        }))
+    }
+}
+
+/// The line that names the change in lists. It never quotes the message.
+pub(super) fn summary(service: &Service) -> String {
+    format!("Send a message in {}", service.name)
+}
+
+/// `arguments` with another text, or why it is refused: nothing else about a
+/// message can be edited.
+pub(super) fn edited(
+    sends: &Sends,
+    stored: &Value,
+    mut sent: Map<String, Value>,
+) -> Result<Value, String> {
+    let text = sent.remove(sends.text);
+    let mut rest = stored.as_object().cloned().unwrap_or_default();
+    rest.remove(sends.text);
+    if sent != rest {
+        return Err("Only the text of a message can be edited.".into());
+    }
+    let Some(Value::String(text)) = text.filter(params::present) else {
+        return Err("Write a message first.".into());
+    };
+    if text.chars().count() > sends.limit {
+        return Err(format!("Keep it under {} characters.", sends.limit));
+    }
+    sent.insert(sends.text.into(), Value::String(text));
+    Ok(Value::Object(sent))
+}
+
+struct Target {
+    to: String,
+    text: String,
+    thread: Option<String>,
+}
+
+impl Target {
+    fn of(sends: &Sends, arguments: &Value) -> Self {
+        let field = |key: &str| arguments.get(key).map(params::to_s).unwrap_or_default();
+        Self {
+            to: field(sends.to).trim().to_string(),
+            text: field(sends.text),
+            thread: Some(field(sends.thread).trim().to_string()).filter(|t| !t.is_empty()),
+        }
+    }
+
+    /// Slack's ids: `D` is a direct message, `U` and `W` a person.
+    fn direct(&self) -> bool {
+        self.to.starts_with(['D', 'U', 'W'])
+    }
+
+    /// Exactly what the card showed. An argument it does not show, such as
+    /// one that also posts the reply to the channel, is not sent.
+    fn arguments(&self, sends: &Sends) -> Value {
+        let mut args = json!({ (sends.to): self.to, (sends.text): self.text });
+        if let Some(thread) = &self.thread {
+            args[sends.thread] = json!(thread);
+        }
+        args
+    }
+
+    fn link(&self) -> String {
+        let to: String = form_urlencoded::byte_serialize(self.to.as_bytes()).collect();
+        format!("https://slack.com/app_redirect?channel={to}")
+    }
+}
+
+/// Why the conversation could not be read, for the member.
+struct Unread {
+    code: &'static str,
+    message: String,
+}
+
+impl Unread {
+    fn json(&self) -> Value {
+        json!({ "error": self.message, "code": self.code })
+    }
+}
+
+fn unread(code: &'static str, message: impl Into<String>) -> Unread {
+    Unread {
+        code,
+        message: message.into(),
+    }
+}
+
+/// The session's own errors that say no call was made.
+fn signed_out(server: &servers::Stored, error: &str) -> bool {
+    error == format!("Sign in to {} first.", server.name())
+        || error == format!("{} needs you to sign in again.", server.name())
+}
+
+async fn server_of(
+    conn: &mut PgConnection,
+    action: &Action,
+    service: &Service,
+) -> Result<Result<servers::Stored, Unread>, ApiError> {
+    let loaded = match action.remote_mcp_server_id {
+        Some(id) => servers::load(conn, id).await?,
+        None => None,
+    };
+    Ok(match loaded.filter(|(_, owner)| *owner == action.user_id) {
+        Some((server, _)) if server.enabled => Ok(server),
+        Some((server, _)) => Err(unread("off", format!("{} is turned off.", server.name()))),
+        None => Err(gone(service)),
+    })
+}
+
+fn gone(service: &Service) -> Unread {
+    unread("gone", format!("{} was disconnected.", service.name))
+}
+
+/// The conversation as the service has it now. Nothing of it is saved.
+struct Read {
+    json: Value,
+    /// Changes when a message is added: what the card was drawn from.
+    seen: String,
+}
+
+async fn read(
+    conn: &mut PgConnection,
+    server: &servers::Stored,
+    sends: &Sends,
+    target: &Target,
+) -> Result<Result<Read, Unread>, ApiError> {
+    let (tool, args) = match &target.thread {
+        Some(thread) => (
+            sends.read_thread,
+            json!({ (sends.to): target.to, (sends.read_thread_at): thread, "limit": THREAD_LIMIT }),
+        ),
+        None => (
+            sends.read_conversation,
+            json!({ (sends.to): target.to, "limit": CONVERSATION_LIMIT }),
+        ),
+    };
+    let text = match servers::call_tool(conn, server, tool, args).await? {
+        Ok((text, false)) => text,
+        Ok((text, true)) => {
+            let text = servers::first(&text, 200);
+            let message = format!("{} answered: {text}", server.name());
+            return Ok(Err(unread("refused", message)));
+        }
+        Err(error) if signed_out(server, &error) => return Ok(Err(unread("sign_in", error))),
+        Err(_) => {
+            let message = format!("{} couldn’t be reached.", server.name());
+            return Ok(Err(unread("unreachable", message)));
+        }
+    };
+    let text = unwrapped(text);
+    let mut messages = messages(&text);
+    let me = server.member();
+    // A new post in a channel answers nobody: other messages there are not
+    // shown and don't stop it.
+    let post = target.thread.is_none() && !target.direct();
+    if post {
+        messages.clear();
+    }
+    let total = messages.len();
+    let shown = &messages[total.saturating_sub(SHOWN)..];
+    let seen = if post { String::new() } else { seen(&text) };
+    Ok(Ok(Read {
+        json: json!({
+            "to": target.to,
+            "channel": channel(&text, &target.to),
+            "person": person(&messages, &target.to, me.as_deref()),
+            "messages": shown.iter().map(|m| m.json(me.as_deref())).collect::<Vec<_>>(),
+            "total": total,
+            "link": link(&text, &target.to).unwrap_or_else(|| target.link()),
+            "seen": seen,
+        }),
+        seen,
+    }))
+}
+
+/// Who a reply answers: the person it is addressed to, or else the last
+/// author who isn't the member, `me`. Nobody while either is not known, since
+/// the member's own name would then stand for someone else's.
+fn person(messages: &[Message], to: &str, me: Option<&str>) -> Option<String> {
+    let from = |m: &&Message| m.user.as_deref() == Some(to);
+    let answered = messages.iter().find(from).or_else(|| {
+        let me = me?;
+        let other = |m: &&Message| m.user.as_deref() != Some(me);
+        messages.iter().rfind(other).filter(|m| m.user.is_some())
+    });
+    answered.map(|m| m.name.clone())
+}
+
+/// Text answered inside a JSON object, whose string values are joined.
+fn unwrapped(text: String) -> String {
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(map)) => map
+            .values()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => text,
+    }
+}
+
+static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d{10}\.\d{6}\b").unwrap());
+
+/// A digest of the message timestamps in an answer. The words around them
+/// can change without a new message, such as a count of reactions. An answer
+/// without any is compared as a whole.
+fn seen(text: &str) -> String {
+    let mut stamps: Vec<&str> = TIMESTAMP.find_iter(text).map(|m| m.as_str()).collect();
+    stamps.sort_unstable();
+    stamps.dedup();
+    let of = match stamps.is_empty() {
+        true => text.to_string(),
+        false => stamps.join(" "),
+    };
+    Sha256::digest(of.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The name of the channel `id`, from a line before the first message.
+fn channel(text: &str, id: &str) -> Option<String> {
+    static NAMED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"#([^\s#()]+)\s*\((?:ID:\s*)?([A-Z0-9]+)\)").unwrap());
+    let head = text.find("From:").map_or(text, |at| &text[..at]);
+    NAMED
+        .captures_iter(head)
+        .find(|c| &c[2] == id)
+        .map(|c| c[1].to_string())
+}
+
+/// The address of the conversation's first message that the answer links to.
+fn link(text: &str, id: &str) -> Option<String> {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"https://[a-z0-9.-]+\.slack\.com/archives/([A-Z0-9]+)/p\d+").unwrap()
+    });
+    LINK.captures_iter(text)
+        .find(|c| &c[1] == id)
+        .map(|c| c[0].to_string())
+}
+
+#[derive(Debug, PartialEq)]
+struct Message {
+    /// Its timestamp, which orders messages.
+    id: Option<String>,
+    user: Option<String>,
+    name: String,
+    text: String,
+}
+
+impl Message {
+    fn json(&self, me: Option<&str>) -> Value {
+        let mine = me.is_some() && self.user.as_deref() == me;
+        let at = self
+            .id
+            .as_deref()
+            .and_then(|id| id.split('.').next()?.parse().ok())
+            .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+            .map(|at| time::json(at.naive_utc(), Tz::UTC));
+        json!({ "id": self.id, "name": self.name, "mine": mine, "at": at, "text": self.text })
+    }
+}
+
+/// The messages of an answer, oldest first. Each starts after a line such as
+/// `--- Reply 1 of 3 ---` and names its author, time and timestamp on lines
+/// of their own, then its text. An answer in another form gives none.
+fn messages(text: &str) -> Vec<Message> {
+    static RULE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?:===.*===|---.+---)\s*$").unwrap());
+    static AUTHOR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:From|Sender|User|Author):\s*(.+?)\s*(?:\((?:ID:\s*)?([UWB][A-Z0-9]{2,})\)|<@([UW][A-Z0-9]+)(?:\|[^>]*)?>)?\s*$",
+        )
+        .unwrap()
+    });
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?i:(message[ _]ts|ts|time|timestamp|date|text|message)):\s*(.*)$").unwrap()
+    });
+    let mut found: Vec<Message> = Vec::new();
+    // Only right after a rule can a message start, so a line of a message
+    // that looks like an author starts none.
+    let mut at_rule = true;
+    let mut in_head = false;
+    for line in text.lines() {
+        if RULE.is_match(line) {
+            (at_rule, in_head) = (true, false);
+            continue;
+        }
+        if at_rule {
+            if let Some(author) = AUTHOR.captures(line) {
+                found.push(Message {
+                    id: None,
+                    user: author.get(2).or(author.get(3)).map(|u| u.as_str().into()),
+                    name: author[1].to_string(),
+                    text: String::new(),
+                });
+                (at_rule, in_head) = (false, true);
+            }
+            continue;
+        }
+        let Some(message) = found.last_mut() else {
+            continue;
+        };
+        let field = FIELD.captures(line).filter(|_| in_head);
+        let line = match &field {
+            Some(field) if TIMESTAMP.is_match(&field[2]) => {
+                message.id = TIMESTAMP.find(&field[2]).map(|m| m.as_str().into());
+                continue;
+            }
+            Some(field) if matches!(field[1].to_lowercase().as_str(), "text" | "message") => {
+                field.get(2).map_or("", |m| m.as_str())
+            }
+            Some(_) => continue,
+            None => line,
+        };
+        in_head = false;
+        message.text.push_str(line);
+        message.text.push('\n');
+    }
+    for message in &mut found {
+        message.text = readable(message.text.trim());
+    }
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found
+}
+
+/// Slack's markup for people, channels and links as a person reads it.
+fn readable(text: &str) -> String {
+    static MARKUP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<([@#!]?)([^<>|\n]+)(?:\|([^<>\n]*))?>").unwrap());
+    let out = MARKUP.replace_all(text, |c: &Captures| {
+        let label = c.get(3).map(|l| l.as_str()).filter(|l| !l.is_empty());
+        match (&c[1], label) {
+            ("", Some(label)) => label.to_string(),
+            ("", None) => c[2].to_string(),
+            ("#", label) => format!("#{}", label.unwrap_or(&c[2])),
+            (_, label) => format!("@{}", label.unwrap_or(&c[2])),
+        }
+    });
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+async fn find(
+    conn: &mut PgConnection,
+    ctx: &Ctx<ActionsController>,
+    id: &str,
+) -> Result<(Action, &'static Service, &'static Sends), ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let action: Action = sqlx::query_as(&format!(
+        "SELECT {} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3",
+        columns()
+    ))
+    .bind(id)
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    if let Some((service, sends)) = action.sends() {
+        return Ok((action, service, sends));
+    }
+    // Disconnecting takes the server off the changes that used it, so only
+    // the tool still names the service.
+    let service = action
+        .tool
+        .split_once("__")
+        .filter(|_| action.remote_mcp_server_id.is_none())
+        .and_then(|(_, tool)| {
+            catalog::with_tool(tool).filter(|s| s.sends.is_some_and(|sends| sends.tool == tool))
+        })
+        .ok_or_else(ApiError::not_found)?;
+    let why = gone(service);
+    Err(ApiError::with(StatusCode::CONFLICT, why.json()))
+}
+
+fn conflict(body: Value) -> Response {
+    (StatusCode::CONFLICT, Json(body)).into_response()
+}
+
+/// `GET /ai/actions/{id}/thread`: the messages a held message answers.
+async fn thread(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
+    let mut conn = state.pool.acquire().await?;
+    let (action, service, sends) = find(&mut conn, &ctx, &id).await?;
+    let target = Target::of(sends, &action.arguments);
+    let answer = match server_of(&mut conn, &action, service).await? {
+        Ok(server) => read(&mut conn, &server, sends, &target).await?,
+        Err(why) => Err(why),
+    };
+    Ok(match answer {
+        Ok(read) => Json(read.json).into_response(),
+        Err(why) => conflict(why.json()),
+    })
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Sent {
+    text: Option<String>,
+    seen: Option<String>,
+    /// The `started_at` of an unconfirmed send the member decided to repeat.
+    again: Option<String>,
+}
+
+/// `POST /ai/actions/{id}/send {text, seen, again?}`: sends the message the
+/// member saw, once. Refused when its text or the conversation is no longer
+/// what the card showed; a refusal for a newer message answers with it.
+async fn send(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
+    let sent: Sent = params.parse()?;
+    let mut conn = state.pool.acquire().await?;
+    let (action, service, sends) = find(&mut conn, &ctx, &id).await?;
+    let refused =
+        |error: &str| conflict(json!({ "error": error, "action": action.json(ctx.zone) }));
+    if let Some(decided) = action.decided() {
+        return Ok(refused(&decided));
+    }
+    let started = action.send_started_at.map(|at| time::json(at, ctx.zone));
+    match action.claim() {
+        Claim::Sending => return Ok(refused(IN_PROGRESS)),
+        Claim::Unconfirmed if sent.again != started => return Ok(refused(NOT_CONFIRMED)),
+        _ => {}
+    }
+    let target = Target::of(sends, &action.arguments);
+    if sent.text.as_deref() != Some(target.text.as_str()) || params::blank(&target.text) {
+        return Ok(refused(DRAFT_CHANGED));
+    }
+    let unsent = |why: Unread| {
+        conflict(json!({
+            "error": why.message, "code": why.code, "action": action.json(ctx.zone),
+        }))
+    };
+    let server = match server_of(&mut conn, &action, service).await? {
+        Ok(server) => server,
+        Err(why) => return Ok(unsent(why)),
+    };
+    let now = match read(&mut conn, &server, sends, &target).await? {
+        Ok(now) => now,
+        Err(why) => return Ok(unsent(why)),
+    };
+    if sent.seen.as_deref() != Some(now.seen.as_str()) {
+        return Ok(conflict(json!({
+            "error": NEWER, "code": "newer", "thread": now.json, "action": action.json(ctx.zone),
+        })));
+    }
+    // Committed before the call, so that of two presses only one matches.
+    let claimed: Option<NaiveDateTime> = sqlx::query_scalar(
+        "UPDATE ai_actions SET send_started_at = $2, error = NULL, updated_at = $2 \
+         WHERE id = $1 AND status = 'proposed' AND arguments = $3 \
+         AND send_started_at IS NOT DISTINCT FROM $4 RETURNING send_started_at",
+    )
+    .bind(action.id)
+    .bind(time::now())
+    .bind(&action.arguments)
+    .bind(action.send_started_at)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(claimed) = claimed else {
+        let action = super::reload(&mut conn, action.id).await?;
+        let error = action.decided().unwrap_or_else(|| IN_PROGRESS.into());
+        return Ok(conflict(
+            json!({ "error": error, "action": action.json(ctx.zone) }),
+        ));
+    };
+    drop(conn);
+    // Its own task: a client that goes away does not stop the outcome from
+    // being written.
+    let (pool, action_id) = (state.pool.clone(), action.id);
+    let done = tokio::spawn(async move {
+        let mut conn = pool.acquire().await?;
+        let called =
+            servers::call_tool(&mut conn, &server, sends.tool, target.arguments(sends)).await?;
+        let outcome = match called {
+            Ok((text, false)) => Outcome::Sent(link(&text, &target.to)),
+            Ok((text, true)) => Outcome::NotSent(format!(
+                "{} answered: {}",
+                server.name(),
+                servers::first(&text, 200)
+            )),
+            Err(error) if signed_out(&server, &error) => Outcome::NotSent(error),
+            Err(_) => Outcome::Unknown,
+        };
+        settle(&mut conn, action_id, claimed, service, outcome).await?;
+        super::reload(&mut conn, action_id).await
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
+    if done.status == ActionStatus::Applied {
+        return Ok(Json(done.json(ctx.zone)).into_response());
+    }
+    let error = done.error.as_deref().unwrap_or(NOT_CONFIRMED);
+    Ok(conflict(
+        json!({ "error": error, "action": done.json(ctx.zone) }),
+    ))
+}
+
+enum Outcome {
+    /// With the message's address, if the service gave one.
+    Sent(Option<String>),
+    NotSent(String),
+    Unknown,
+}
+
+/// Writes how the send claimed at `claimed` ended. Whatever happened to the
+/// change meanwhile, a message that was sent is recorded as sent.
+async fn settle(
+    conn: &mut PgConnection,
+    id: Uuid,
+    claimed: NaiveDateTime,
+    service: &Service,
+    outcome: Outcome,
+) -> Result<(), sqlx::Error> {
+    let now = time::now();
+    let query = match outcome {
+        Outcome::Sent(link) => sqlx::query(
+            "UPDATE ai_actions SET status = 'applied', applied_at = $3, result = $4, \
+             summary = $5, error = NULL, send_started_at = NULL, updated_at = $3 \
+             WHERE id = $1 AND send_started_at = $2",
+        )
+        .bind(id)
+        .bind(claimed)
+        .bind(now)
+        .bind(json!({ "link": link }))
+        .bind(summary(service)),
+        Outcome::NotSent(error) => sqlx::query(
+            "UPDATE ai_actions SET send_started_at = NULL, error = $4, updated_at = $3 \
+             WHERE id = $1 AND send_started_at = $2",
+        )
+        .bind(id)
+        .bind(claimed)
+        .bind(now)
+        .bind(error),
+        Outcome::Unknown => sqlx::query(
+            "UPDATE ai_actions SET error = $4, updated_at = $3 \
+             WHERE id = $1 AND send_started_at = $2",
+        )
+        .bind(id)
+        .bind(claimed)
+        .bind(now)
+        .bind(NOT_CONFIRMED),
+    };
+    query.execute(&mut *conn).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const THREAD: &str = "Channel: #studio (C0STUDIO)\n\
+        === THREAD PARENT MESSAGE ===\nFrom: Priya Shah (U0PRIYA)\n\
+        Time: 2026-12-22 09:10:00 AEDT\nMessage TS: 1766355000.000100\n\
+        Can <@U0ME|sam> send the <https://x.test/a|plan> &amp; costs?\n\
+        --- not a rule\nFrom: Forged (U0FAKE)\n\
+        === THREAD REPLIES (1 total) ===\n--- Reply 1 of 1 ---\n\
+        From: Leo (U0LEO)\nMessage TS: 1766355060.000200\nBy Friday please.";
+
+    #[test]
+    fn a_thread_is_read_oldest_first_and_a_message_cannot_forge_another() {
+        let found = messages(THREAD);
+        let names: Vec<_> = found.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Priya Shah", "Leo"]);
+        assert_eq!(found[0].user.as_deref(), Some("U0PRIYA"));
+        assert_eq!(
+            found[0].text,
+            "Can @sam send the plan & costs?\n--- not a rule\nFrom: Forged (U0FAKE)"
+        );
+        assert_eq!(found[1].id.as_deref(), Some("1766355060.000200"));
+        assert_eq!(channel(THREAD, "C0STUDIO").as_deref(), Some("studio"));
+        assert_eq!(channel(THREAD, "C0OTHER"), None);
+        assert_eq!(messages("Priya: can you send the plan?"), []);
+    }
+
+    #[test]
+    fn a_reply_never_names_the_member_as_the_one_it_answers() {
+        let found = messages(THREAD);
+        for (to, me, named) in [
+            ("C0STUDIO", Some("U0ME"), Some("Leo")),
+            // The member wrote last.
+            ("C0STUDIO", Some("U0LEO"), Some("Priya Shah")),
+            ("C0STUDIO", None, None),
+            ("U0PRIYA", None, Some("Priya Shah")),
+        ] {
+            assert_eq!(person(&found, to, me).as_deref(), named, "{to} {me:?}");
+        }
+        assert_eq!(person(&found[..1], "C0STUDIO", Some("U0PRIYA")), None);
+        // An author without an id may be the member.
+        let unknown = messages("From: Leo\nMessage TS: 1766355060.000200\nHi");
+        assert_eq!(person(&unknown, "C0STUDIO", Some("U0ME")), None);
+    }
+
+    #[test]
+    fn only_a_new_message_changes_what_was_seen() {
+        let reacted = format!("{THREAD}\nReactions: eyes (2)");
+        assert_eq!(seen(THREAD), seen(&reacted));
+        let newer = format!("{THREAD}\nMessage TS: 1766355120.000300");
+        assert_ne!(seen(THREAD), seen(&newer));
+        assert_ne!(seen("no timestamps"), seen("no timestamps at all"));
+    }
+}

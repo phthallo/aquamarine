@@ -4707,6 +4707,10 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     let done = done.map_err(|e| e.body().to_string());
     settle(&mut tx, "reject_old_keyed", done).await?;
     savepoint(&mut tx).await?;
+    let done = actions::service_text::forget_old(&mut tx).await;
+    let done = done.map_err(|e| e.to_string());
+    settle(&mut tx, "forget_service_text", done).await?;
+    savepoint(&mut tx).await?;
     let done = workflow_keys::expire(&mut tx).await;
     let done = done.map_err(|e| e.body().to_string());
     settle(&mut tx, "expire_workflow_keys", done).await?;

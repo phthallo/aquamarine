@@ -44,6 +44,7 @@ mod search_first;
 mod settings;
 mod signin;
 mod site;
+mod slack;
 mod sync;
 mod task_agents;
 mod tasks;
@@ -118,6 +119,7 @@ pub fn all() -> Vec<Case> {
         existing_records::CASES,
         audience_agents::CASES,
         search_first::CASES,
+        slack::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

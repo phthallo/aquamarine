@@ -513,6 +513,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261222170000_add_off_edits_to_calendar_pushes.sql"),
     ),
     (
+        "20261222180000",
+        include_str!("../migrations/20261222180000_add_service_messages.sql"),
+    ),
+    (
         "20261223090000",
         include_str!("../migrations/20261223090000_add_workflow_levels.sql"),
     ),

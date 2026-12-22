@@ -1,0 +1,470 @@
+//! Messages to other people that a run drafts for a listed service: sent
+//! from their card only, once, as shown, and how long their text is kept.
+//! The service is a stand-in on this machine; nothing here signs in.
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use aquamarine_contract::{Env, Outcome, Resp, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::ai::{conversation, enabled, finished, free_port, listen_raw, proposed};
+use super::settings::Delivery;
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("slack/reply-sent-once", sent_once),
+    case("slack/reply-edited", edited),
+    case("slack/reply-newer-message", newer_message),
+    case("slack/reply-not-confirmed", not_confirmed),
+    case("slack/reply-only-from-its-card", only_from_its_card),
+    case("slack/reply-disconnected", disconnected),
+    case("slack/search-results-not-kept", search_not_kept),
+    case("slack/old-text-emptied", old_text_emptied),
+];
+
+const DRAFT: &str = "Friday works.";
+const TS: &str = "1766350000.000100";
+const LINK: &str = "https://studio.slack.com/archives/C0STUDIO/p1766350060000200";
+const FOUND: &str = "Budget is forty thousand";
+
+/// What the stand-in answers its next calls with.
+#[derive(Default)]
+struct Answers {
+    newer: bool,
+    /// Closes the connection on a send without an answer.
+    drop_sends: bool,
+}
+
+struct Slack {
+    port: u16,
+    answers: Arc<Mutex<Answers>>,
+    requests: Arc<Mutex<Vec<Delivery>>>,
+    stop: Arc<AtomicBool>,
+    listener: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Slack {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(listener) = self.listener.take() {
+            let _ = listener.join();
+        }
+    }
+}
+
+fn http(body: &Value) -> String {
+    let body = body.to_string();
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+impl Slack {
+    fn start() -> Result<Self, String> {
+        let port = free_port()?;
+        let answers: Arc<Mutex<Answers>> = Arc::default();
+        let requests: Arc<Mutex<Vec<Delivery>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let now = answers.clone();
+        let listener = listen_raw(port, requests.clone(), stop.clone(), move |request, _| {
+            let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+            let now = now.lock().unwrap();
+            let text = |text: String| json!({ "content": [{ "type": "text", "text": text }] });
+            let tools = [
+                "slack_search_public",
+                "slack_read_thread",
+                "slack_send_message",
+            ]
+            .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
+            let result = match body["params"]["name"].as_str() {
+                Some("slack_send_message") if now.drop_sends => return String::new(),
+                Some("slack_send_message") => text(format!("Message sent: {LINK}")),
+                Some("slack_read_thread") => {
+                    let newer = match now.newer {
+                        true => {
+                            "\n--- Reply 1 of 1 ---\nFrom: Priya (U0PRIYA)\nMessage TS: 1766350030.000200\nActually, Monday."
+                        }
+                        false => "",
+                    };
+                    text(format!(
+                        "Channel: #studio (C0STUDIO)\n=== THREAD PARENT MESSAGE ===\nFrom: Priya (U0PRIYA)\nMessage TS: {TS}\nDoes Friday work?{newer}"
+                    ))
+                }
+                Some("slack_search_public") => text(FOUND.into()),
+                Some(_) => text("ok".into()),
+                None => json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "contract", "version": "1" },
+                    "tools": tools,
+                }),
+            };
+            http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
+        })?;
+        Ok(Self {
+            port,
+            answers,
+            requests,
+            stop,
+            listener: Some(listener),
+        })
+    }
+
+    /// Connects it to the workspace as the listed service, without its
+    /// sign-in.
+    fn connect(&self, ws: &Workspace) -> Result<Uuid, String> {
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": "Slack", "url": format!("http://127.0.0.1:{}/mcp", self.port), "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?
+            .same("/status", json!("ready"))?;
+        let row = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+        ws.env.exec(
+            sqlx::query("UPDATE remote_mcp_servers SET preset = 'slack' WHERE id = $1").bind(row),
+        )?;
+        Ok(row)
+    }
+
+    /// The arguments of the sends that arrived.
+    fn sent(&self) -> Vec<Value> {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .filter_map(|r| serde_json::from_str::<Value>(&r.body).ok())
+            .filter(|b| b["params"]["name"] == "slack_send_message")
+            .map(|b| b["params"]["arguments"].clone())
+            .collect()
+    }
+
+    fn sent_exactly(&self, expected: &[Value]) -> Outcome {
+        let sent = self.sent();
+        match sent == expected {
+            true => Ok(()),
+            false => Err(format!("sent {sent:?}, expected {expected:?}")),
+        }
+    }
+}
+
+fn message(text: &str) -> Value {
+    json!({ "channel_id": "C0STUDIO", "thread_ts": TS, "message": text })
+}
+
+/// A reply a run drafted, with an argument its card doesn't show.
+fn drafted(ws: &Workspace, server: Uuid, run: Uuid) -> Result<Uuid, String> {
+    let mut arguments = message(DRAFT);
+    arguments["reply_broadcast"] = json!(true);
+    let tool = format!("{server}__slack_send_message");
+    let action = proposed(ws, run, &tool, arguments)?;
+    ws.env.exec(
+        sqlx::query("UPDATE ai_actions SET remote_mcp_server_id = $2 WHERE id = $1")
+            .bind(action)
+            .bind(server),
+    )?;
+    Ok(action)
+}
+
+fn seen(ws: &Workspace, action: Uuid) -> Result<Value, String> {
+    let thread = ws.get(&format!("/ai/actions/{action}/thread"))?;
+    thread.status(200)?;
+    Ok(thread.at("/seen").clone())
+}
+
+fn send(ws: &Workspace, action: Uuid, body: Value) -> Result<Resp, String> {
+    ws.post(&format!("/ai/actions/{action}/send"), body)
+}
+
+/// Two devices send at the same moment: the message goes out once, with
+/// only what the card showed. The one that lost learns that it was sent.
+fn sent_once(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let action = drafted(&ws, server, run)?;
+    let thread = ws.get(&format!("/ai/actions/{action}/thread"))?;
+    thread.same("/channel", json!("studio"))?;
+    // Without a Slack sign-in nothing says which author is the member.
+    thread.same("/person", Value::Null)?;
+    thread.same("/messages/0/name", json!("Priya"))?;
+    thread.same("/messages/0/text", json!("Does Friday work?"))?;
+    let body = json!({ "text": DRAFT, "seen": thread.at("/seen") });
+    let answers = std::thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(|| send(&ws, action, body.clone())));
+        both.map(|one| one.join().unwrap_or_else(|_| Err("a send panicked".into())))
+    });
+    let mut statuses = Vec::new();
+    for answer in answers {
+        statuses.push(answer?.status);
+    }
+    statuses.sort_unstable();
+    if statuses != [200, 409] {
+        return Err(format!("the two sends answered {statuses:?}"));
+    }
+    let again = send(&ws, action, body)?;
+    again.status(409)?;
+    again.same("/action/status", json!("applied"))?;
+    again.same("/action/result/link", json!(LINK))?;
+    slack.sent_exactly(&[message(DRAFT)])
+}
+
+/// An edit changes the text and nothing else, and a card that shows the
+/// text from before it can't send.
+fn edited(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let action = drafted(&ws, server, run)?;
+    let path = format!("/ai/actions/{action}");
+    let mut arguments = message("Monday works.");
+    arguments["reply_broadcast"] = json!(true);
+    for (field, value) in [
+        ("channel_id", json!("C0OTHER")),
+        ("thread_ts", json!("1766350000.000999")),
+        ("unfurl", json!(true)),
+    ] {
+        let mut other = arguments.clone();
+        other[field] = value;
+        ws.patch(&path, json!({ "arguments": other }))?
+            .refused(422, "Only the text of a message can be edited.")?;
+    }
+    ws.patch(&path, json!({ "arguments": arguments }))?
+        .same("/reply/text", json!("Monday works."))?;
+    let seen = seen(&ws, action)?;
+    send(&ws, action, json!({ "text": DRAFT, "seen": seen }))?
+        .refused(409, "The draft changed. Read it again before you send it.")?;
+    slack.sent_exactly(&[])?;
+    send(
+        &ws,
+        action,
+        json!({ "text": "Monday works.", "seen": seen }),
+    )?
+    .status(200)?;
+    slack.sent_exactly(&[message("Monday works.")])
+}
+
+/// A message that came after the card was drawn stops the send and is
+/// answered; the member then sends with it seen.
+fn newer_message(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let action = drafted(&ws, server, run)?;
+    let seen = seen(&ws, action)?;
+    slack.answers.lock().unwrap().newer = true;
+    let stopped = send(&ws, action, json!({ "text": DRAFT, "seen": seen }))?;
+    stopped.status(409)?;
+    stopped.same("/code", json!("newer"))?;
+    stopped.same("/thread/messages/1/text", json!("Actually, Monday."))?;
+    stopped.same("/action/reply/state", json!("waiting"))?;
+    slack.sent_exactly(&[])?;
+    let body = json!({ "text": DRAFT, "seen": stopped.at("/thread/seen") });
+    send(&ws, action, body)?.status(200)?;
+    slack.sent_exactly(&[message(DRAFT)])
+}
+
+/// A send without an answer may have arrived: the same press can't send it
+/// again, only the member's decision to repeat that send.
+fn not_confirmed(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let action = drafted(&ws, server, run)?;
+    let mut body = json!({ "text": DRAFT, "seen": seen(&ws, action)? });
+    slack.answers.lock().unwrap().drop_sends = true;
+    let lost = send(&ws, action, body.clone())?;
+    lost.refused(409, "The service didn’t confirm this message.")?;
+    lost.same("/action/reply/state", json!("unconfirmed"))?;
+    slack.answers.lock().unwrap().drop_sends = false;
+    send(&ws, action, body.clone())?.refused(409, "The service didn’t confirm this message.")?;
+    slack.sent_exactly(&[message(DRAFT)])?;
+    body["again"] = lost.at("/action/reply/started_at").clone();
+    send(&ws, action, body)?.status(200)?;
+    slack.sent_exactly(&[message(DRAFT), message(DRAFT)])
+}
+
+/// Accepting it like another change sends nothing, and it can't be made a
+/// tool that runs without asking.
+fn only_from_its_card(env: &Env) -> Outcome {
+    const FROM_ITS_CARD: &str = "Send this message from its card in Needs you.";
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let action = drafted(&ws, server, run)?;
+    ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+        .refused(409, FROM_ITS_CARD)?;
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [action.to_string()],"decision": "accept" }),
+    )?
+    .same("/results/0/error", json!(FROM_ITS_CARD))?;
+    ws.patch(
+        &format!("/ai/servers/{server}"),
+        json!({ "allowed_tools": ["slack_send_message"] }),
+    )?
+    .refused(422, "Allowed tools can only name tools that read")?;
+    slack.sent_exactly(&[])
+}
+
+/// A card still open after the service was disconnected learns why nothing
+/// can be read or sent, and connecting it again doesn't revive the draft.
+fn disconnected(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let action = drafted(&ws, server, run)?;
+    let body = json!({ "text": DRAFT, "seen": seen(&ws, action)? });
+    ws.delete(&format!("/ai/servers/{server}"))?.status(204)?;
+    let gone = |answer: Resp| {
+        answer.refused(409, "Slack was disconnected.")?;
+        answer.same("/code", json!("gone"))
+    };
+    gone(ws.get(&format!("/ai/actions/{action}/thread"))?)?;
+    gone(send(&ws, action, body.clone())?)?;
+    slack.connect(&ws)?;
+    gone(send(&ws, action, body)?)?;
+    slack.sent_exactly(&[])
+}
+
+/// A run's search of the service is not stored once the run has ended,
+/// while the run itself used it.
+fn search_not_kept(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let port = free_port()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let requests: Arc<Mutex<Vec<Delivery>>> = Arc::default();
+    let search = Arc::new(Mutex::new(String::new()));
+    let (named, asked) = (search.clone(), AtomicUsize::new(0));
+    let model = listen_raw(port, requests.clone(), stop.clone(), move |_, _| {
+        let call = |name: &str, arguments: Value| {
+            json!({ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": format!("call_{name}"), "type": "function", "function": { "name": name, "arguments": arguments.to_string() } }
+            ] } })
+        };
+        let choice = match asked.fetch_add(1, Ordering::Relaxed) {
+            0 => call("find_tools", json!({ "query": "slack search" })),
+            1 => call(&named.lock().unwrap(), json!({ "query": "budget" })),
+            _ => {
+                json!({ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } })
+            }
+        };
+        http(&json!({ "choices": [choice] }))
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let server = slack.connect(&ws)?;
+        ws.patch(
+            &format!("/ai/servers/{server}"),
+            json!({ "allowed_tools": ["slack_search_public"] }),
+        )?
+        .ok()?;
+        let short: String = server.simple().to_string().chars().take(4).collect();
+        *search.lock().unwrap() = format!("slack_{short}__slack_search_public");
+        let workflow = ws.create(
+            "/workflows",
+            json!({ "name": "Search", "instructions": "Search for the budget.", "remote_server_ids": [server.to_string()] }),
+        )?;
+        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+        let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+        finished(&ws, run)?.same("/status", json!("done"))?;
+        if !requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.body.contains(FOUND))
+        {
+            return Err("the model never got the search result".into());
+        }
+        let run = Uuid::parse_str(run).map_err(|e| e.to_string())?;
+        let stored: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT to_jsonb(r)::text || COALESCE((SELECT string_agg(to_jsonb(a)::text, '') \
+                 FROM ai_actions a WHERE a.ai_run_id = r.id), '') FROM ai_runs r WHERE r.id = $1",
+            )
+            .bind(run),
+        )?;
+        if stored.contains(FOUND) {
+            return Err("the search result is stored".into());
+        }
+        if !stored.contains("Search results aren't kept.") {
+            return Err(format!("the stored run has no note in its place: {stored}"));
+        }
+        let reads: bool = env.scalar(
+            sqlx::query_scalar("SELECT read_service FROM ai_runs WHERE id = $1").bind(run),
+        )?;
+        reads
+            .then_some(())
+            .ok_or_else(|| "the run is not marked for the cleanup".into())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// After 30 days a handled message and the transcript of its run are
+/// emptied. A run that called no service, a waiting card with its run, and
+/// the prompt and reply stay.
+fn old_text_emptied(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let run = |read: bool| -> Result<Uuid, String> {
+        let (run, _) = conversation(&ws)?;
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET read_service = $2, transcript = $3, created_at = now() - interval '31 days', updated_at = now() - interval '31 days' WHERE conversation_id = $1")
+                .bind(run)
+                .bind(read)
+                .bind(json!([{ "role": "user", "content": "text" }])),
+        )?;
+        Ok(run)
+    };
+    let (handled, waiting, other) = (run(true)?, run(true)?, run(false)?);
+    let sent = drafted(&ws, server, handled)?;
+    let open = drafted(&ws, server, waiting)?;
+    env.exec(sqlx::query("UPDATE ai_actions SET status = 'applied' WHERE id = $1").bind(sent))?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET updated_at = now() - interval '31 days', created_at = now() - interval '31 days' WHERE id = ANY($1)")
+            .bind(vec![sent, open]),
+    )?;
+    super::run_job(env, "WorkflowsDueJob", json!({}))?;
+    for (run, kept) in [(handled, false), (waiting, true), (other, true)] {
+        let (full, words): (bool, bool) = (
+            env.scalar(
+                sqlx::query_scalar("SELECT transcript <> '[]'::jsonb FROM ai_runs WHERE id = $1")
+                    .bind(run),
+            )?,
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT prompt <> '' AND reply <> '' FROM ai_runs WHERE id = $1",
+                )
+                .bind(run),
+            )?,
+        );
+        if (full, words) != (kept, true) {
+            return Err(format!(
+                "run {run}: transcript kept {full}, prompt and reply kept {words}"
+            ));
+        }
+    }
+    for (action, kept) in [(sent, false), (open, true)] {
+        let full: bool = env.scalar(
+            sqlx::query_scalar("SELECT arguments <> '{}'::jsonb FROM ai_actions WHERE id = $1")
+                .bind(action),
+        )?;
+        if full != kept {
+            return Err(format!("message {action}: text kept {full}"));
+        }
+    }
+    Ok(())
+}

@@ -964,6 +964,12 @@ impl Provider {
         ) {
             tokens.insert("refresh_token".into(), Value::String(refresh_token));
         }
+        // Whose token it is, which a refresh may leave out.
+        if !tokens.contains_key("user_id")
+            && let Some(user) = self.token("user_id")
+        {
+            tokens.insert("user_id".into(), Value::String(user));
+        }
         if !matches!(issuer, Value::Null | Value::Bool(false)) {
             tokens.insert("issuer".into(), issuer.clone());
         }
