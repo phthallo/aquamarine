@@ -40,13 +40,24 @@
 /* The button cuts its own text, and its focus outline must show whole. */
 .workflows-result > span:has(> .workflows-failed) { overflow: visible; }
 .workflows-row.off :is(td, .gview-open) { color: var(--ink-3); }
-.workflows-table .workflows-row[aria-current="true"] { background: var(--surface); }
+.workflows-table .workflows-row[aria-current="true"] { background: var(--selected); }
+/* The page scrolls the list, not .ext-table, so the column heads can stick.
+   A collapsed border stays behind when its cell sticks, so the line is a shadow. */
+.workflows-list .ext-table { overflow: visible; }
+.workflows-list .workflows-table thead th { position: sticky; top: 0; z-index: var(--z-raised); border-bottom: 0; background: var(--pane-bg, var(--bg)); box-shadow: inset 0 -1px var(--line); }
+.workflows-list .workflows-row :is(button, a) { scroll-margin-top: 44px; }
 .workflows-group h2 { margin: 20px 0 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 
 /* The open record sits beside its list, which keeps its name and level. */
 .workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); column-gap: 28px; align-items: start; }
 .workflows-list { min-width: 0; }
-.workflow-pane { min-width: 0; }
+/* The list stays beside a long form and scrolls by itself when it is longer
+   than the view, whose height is 100cqh (.main or a widget's body). The
+   bottom margin lets it stick over .page's 96px bottom padding, where the
+   page's end would otherwise push it up. The inline padding keeps focus
+   outlines from being cut. */
+.workflows:has(> .workflow-pane) > .workflows-list { position: sticky; top: 0; max-height: 100cqh; overflow-y: auto; margin: 0 -4px -96px; padding-inline: 4px; }
+.workflow-pane { min-width: 0; scroll-margin-top: 8px; }
 /* The name, Run now and Close stay in view over a long form and its runs, and
    above the form's own sticky buttons as those scroll under it. */
 .workflow-pane-head { position: sticky; top: 0; z-index: calc(var(--z-sticky) + 1); display: flex; align-items: center; gap: 4px; margin: -8px 0 4px; padding-block: 8px; background: var(--pane-bg, var(--bg)); }
