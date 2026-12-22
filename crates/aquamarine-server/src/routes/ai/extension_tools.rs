@@ -10,7 +10,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::executor::Failure;
-use super::record_changes;
+use super::record_changes::{self, Effect};
 use super::toolbox::{Tool, quoted};
 use super::workspace::{self, Reply, SealedEvent};
 use crate::changes::Changes;
@@ -488,7 +488,8 @@ pub(super) async fn summary(
     args: &Map<String, Value>,
 ) -> Result<String, ApiError> {
     if declared.updates() {
-        return update_summary(conn, account, zone, declared, args).await;
+        let (summary, _) = update_summary(conn, account, zone, declared, args).await?;
+        return Ok(summary);
     }
     let truthy = |v: &&Value| !matches!(v, Value::Null | Value::Bool(false));
     let mut label: Option<Value> = None;
@@ -545,28 +546,31 @@ pub(super) async fn summary(
 
 /// The summary of an update: the record, then each field that changes with
 /// its new value. An end-to-end encrypted record's says neither.
-async fn update_summary(
+pub(super) async fn update_summary(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
     declared: &Declared,
     args: &Map<String, Value>,
-) -> Result<String, ApiError> {
+) -> Result<(String, Effect), ApiError> {
     if declared.encrypted() {
-        return Ok(declared.sealed_summary());
+        return Ok((declared.sealed_summary(), Effect::Unknown));
     }
     let records = records_of(conn, account, zone, None, declared).await?;
     let id = args.get("id").map(params::to_s);
-    let (mut before, saved_tags) =
-        match extension_records::find(conn, &records, id.as_deref()).await {
-            Ok(record) if record.sealed() => return Ok(declared.sealed_summary()),
-            Ok(record) => {
-                let data = record.payload(&records)?;
-                (data.as_object().cloned().unwrap_or_default(), record.tags)
-            }
-            Err(error) if error.status().as_u16() == 404 => (Map::new(), Vec::new()),
-            Err(error) => return Err(error),
-        };
+    let found = match extension_records::find(conn, &records, id.as_deref()).await {
+        Ok(record) if record.sealed() => {
+            return Ok((declared.sealed_summary(), Effect::Unknown));
+        }
+        Ok(record) => {
+            let data = record.payload(&records)?;
+            Some((data.as_object().cloned().unwrap_or_default(), record.tags))
+        }
+        Err(error) if error.status().as_u16() == 404 => None,
+        Err(error) => return Err(error),
+    };
+    let known = found.is_some();
+    let (mut before, saved_tags) = found.unwrap_or_default();
     let people: Vec<_> = if declared.install.extension_id == "people" {
         workspace::task_agents::people(conn, account).await?
     } else {
@@ -602,13 +606,14 @@ async fn update_summary(
         names: &names,
         zone,
     };
-    let line = record_changes::line(name.as_deref(), &before, &args, &words);
-    Ok(format!(
+    let (line, effect) = record_changes::line(name.as_deref(), &before, &args, &words);
+    let summary = format!(
         "{}: {} {}",
         declared.install.name,
         declared.tool_name().replace('_', " "),
         quoted(&line)
-    ))
+    );
+    Ok((summary, if known { effect } else { Effect::Unknown }))
 }
 
 /// `extension_snapshot`: a record's data before an update or delete. A

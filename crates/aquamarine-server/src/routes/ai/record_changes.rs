@@ -13,10 +13,22 @@ const LINE: usize = 80;
 const NAME: usize = 40;
 const VALUE: usize = 40;
 
+/// What an update does to its record, as far as the server can read it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Effect {
+    /// The record is encrypted or not there.
+    Unknown,
+    Nothing,
+    Changes,
+    /// A list ends up without an item it had.
+    DropsItems,
+}
+
 /// One changed field, in full and without its new value.
 struct Change {
     full: String,
     short: String,
+    drops: bool,
 }
 
 /// How values are written: the collection's field schemas, the names of the
@@ -35,14 +47,19 @@ pub(super) fn line(
     before: &Map<String, Value>,
     args: &Map<String, Value>,
     words: &Words,
-) -> String {
+) -> (String, Effect) {
     let changes = words.changes(before, args);
     let head = name
         .map(|name| format!("{}: ", cut(name, NAME)))
         .unwrap_or_default();
     if changes.is_empty() {
-        return format!("{head}no changes");
+        return (format!("{head}no changes"), Effect::Nothing);
     }
+    let effect = if changes.iter().any(|change| change.drops) {
+        Effect::DropsItems
+    } else {
+        Effect::Changes
+    };
     let mut texts: Vec<&str> = changes.iter().map(|c| c.short.as_str()).collect();
     for (at, change) in changes.iter().enumerate() {
         texts[at] = &change.full;
@@ -50,7 +67,7 @@ pub(super) fn line(
             texts[at] = &change.short;
         }
     }
-    head + &texts.join(", ")
+    (head + &texts.join(", "), effect)
 }
 
 /// A value's text and, for an object, its date, kind or the like.
@@ -92,7 +109,14 @@ impl Words<'_> {
                     rest.push(changed(&label));
                 }
                 let brief = |(text, _): &Shown| text.clone();
-                lost.extend(list_change(&gone, brief, &format!("removed from {label}")));
+                lost.extend(
+                    list_change(&gone, brief, &format!("removed from {label}")).map(|change| {
+                        Change {
+                            drops: true,
+                            ..change
+                        }
+                    }),
+                );
                 rest.extend(list_change(
                     &edited,
                     with_detail,
@@ -105,6 +129,7 @@ impl Words<'_> {
                 lost.push(Change {
                     full: format!("{label} removed"),
                     short: format!("{label} removed"),
+                    drops: old.is_array(),
                 });
                 continue;
             }
@@ -115,6 +140,7 @@ impl Words<'_> {
                 Some(text) => Change {
                     full: format!("{label} to {}", with_detail(&text)),
                     short: label,
+                    drops: false,
                 },
                 None => changed(&label),
             });
@@ -210,7 +236,11 @@ fn list_change(
         || short.clone(),
         |texts| format!("{} {what}", texts.join(" and ")),
     );
-    (!items.is_empty()).then_some(Change { full, short })
+    (!items.is_empty()).then_some(Change {
+        full,
+        short,
+        drops: false,
+    })
 }
 
 fn changed(label: &str) -> Change {
@@ -218,6 +248,7 @@ fn changed(label: &str) -> Change {
     Change {
         full: text.clone(),
         short: text,
+        drops: false,
     }
 }
 
@@ -343,7 +374,7 @@ mod tests {
             ),
         ];
         for (before, args, want) in cases {
-            let line = line(
+            let (line, _) = line(
                 Some("Maya"),
                 before.as_object().unwrap(),
                 args.as_object().unwrap(),
