@@ -10,7 +10,7 @@ import type { CalendarWidgetSettings } from "./calendar";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate, noteTitle } from "../format";
-import { dayOf, wallClock } from "../zone";
+import { wallClock } from "../zone";
 import { outline } from "../markdown";
 import { byDue } from "./tasks";
 import { ownedTasks } from "../views/task_filters";
@@ -30,6 +30,7 @@ import { Stepper } from "~/ui/stepper";
 import { isClosed } from "../task_status";
 import { atLeast, COARSE, rowsThatFit, useBox, useMedia, type TileSize } from "~/ui/responsive";
 import { monthLayout } from "./month_fit";
+import { einkOn, onDisplayChange } from "../eink";
 
 // The Task list, with the Lists screen's views, loads on first use.
 const TasksWidget = lazy(() => import("./task_list_widget").then((m) => ({ default: m.TasksWidget })));
@@ -394,16 +395,17 @@ function MonthCalendar(props: WidgetProps) {
   const weekStart = () => (store().pref("week_start") === "sunday" ? 0 : 1);
   const first = () => { const [y, m] = month().split("-").map(Number); return new Date(y, m - 1, 1); };
   const { events } = useEvents(props.store, () => monthRange(month()));
-  // Each day's events, then its open top-level tasks, as one-line items.
+  // Each day's events and open top-level tasks, as one-line items.
   const items = createMemo(() => {
     const byDay = new Map<string, DayItem[]>();
     const add = (d: string, item: DayItem) => byDay.set(d, [...(byDay.get(d) || []), item]);
-    for (const [d, list] of events()) for (const e of list) add(d, { title: e.title || "Untitled", time: e.all_day ? "" : store().clock(e.starts_at) });
+    for (const [d, list] of events()) for (const e of list) add(d, { title: e.title || "Untitled", time: e.all_day ? "" : store().clock(e.starts_at), rank: eventRank(e) });
     for (const t of store().tasks.values() as Iterable<Task>) {
       if (isClosed(t) || t.parent_id) continue;
       const d = taskDay(t, store().pref("timezone"));
-      if (d) add(d, { title: t.title, time: t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "" });
+      if (d) add(d, { title: t.title, time: hasTime(t) ? store().clock(t.scheduled_at!) : "", rank: taskRank(t) });
     }
+    for (const list of byDay.values()) list.sort(byRank);
     return byDay;
   });
   // The items from today on, in this month.
@@ -427,7 +429,11 @@ function MonthCalendar(props: WidgetProps) {
   let roomEl: HTMLDivElement | undefined;
   const room = useBox(() => roomEl);
   const coarse = useMedia(COARSE);
-  const layout = createMemo(() => monthLayout({ ...room(), weeks: cells().length / 7, items: coming().length, full: props.size() === "full", touch: coarse() }));
+  // E-ink text is larger (eink.ts).
+  const lineHeight = () => (einkOn() ? 20 : 16);
+  const [line, setLine] = createSignal(lineHeight());
+  onCleanup(onDisplayChange(() => setLine(lineHeight())));
+  const layout = createMemo(() => monthLayout({ ...room(), line: line(), weeks: cells().length / 7, items: coming().length, full: props.size() === "full", touch: coarse() }));
   const oneWeek = () => layout().shape !== "month";
   // The week holding today in this month, else the month's first week.
   const week = () => {
@@ -436,25 +442,31 @@ function MonthCalendar(props: WidgetProps) {
     const start = addDays(from, -((new Date(y, m - 1, d).getDay() - weekStart() + 7) % 7));
     return Array.from({ length: 7 }, (_, i) => addDays(start, i));
   };
+  // How many of a day's `count` items its button names, before "+N".
+  const named = (count: number) => (count > layout().lines ? Math.max(0, layout().lines - 1) : count);
+  // A day's date and the items drawn in it, or how many there are.
+  const dayLabel = (ymd: string) => {
+    const list = items().get(ymd) ?? [];
+    const names = list.slice(0, named(list.length)).map((item) => item.title);
+    const rest = list.length - names.length;
+    return [fmtFullDate(new Date(`${ymd}T00:00`)), ...names, rest && (names.length ? `${rest} more` : rest === 1 ? "1 item" : `${rest} items`)].filter(Boolean).join(", ");
+  };
   const dayButton = (ymd: string, label?: () => string | false) => (
     <button
       class={[ymd === today() ? "today" : "", items().has(ymd) ? "busy" : ""].join(" ").trim()}
-      aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
+      aria-label={dayLabel(ymd)}
       onClick={() => openDay(ymd)}
       {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
       data-ref={`day:${ymd}`}
     >
       <Show when={label?.()}>{(name) => <span class="dow">{name()}</span>}</Show>
       <span class="n">{Number(ymd.slice(8))}</span>
-      <Show when={layout().lines > 0 && items().get(ymd)}>{(list) => {
-        const named = () => (list().length > layout().lines ? layout().lines - 1 : list().length);
-        return (
-          <span class="cal-items" aria-hidden="true">
-            <For each={list().slice(0, named())}>{(item) => <span class="cal-item">{item.title}</span>}</For>
-            <Show when={list().length > named()}><span class="cal-more">+{list().length - named()}</span></Show>
-          </span>
-        );
-      }}</Show>
+      <Show when={layout().lines > 0 && items().get(ymd)}>{(list) => (
+        <span class="cal-items" aria-hidden="true">
+          <For each={list().slice(0, named(list().length))}>{(item) => <span class="cal-item" title={item.title}>{item.title}</span>}</For>
+          <Show when={list().length > named(list().length)}><span class="cal-more">+{list().length - named(list().length)}</span></Show>
+        </span>
+      )}</Show>
     </button>
   );
   return (
@@ -474,7 +486,7 @@ function MonthCalendar(props: WidgetProps) {
       </div>
       <div class="cal-month" ref={roomEl} data-agenda={layout().agenda}
         classList={{ "cal-small": layout().small || layout().number < 20, "cal-dots": layout().dots, "cal-full": layout().lines > 0 }}
-        style={{ "--cal-row": `${layout().row}px`, "--cal-number": `${layout().number}px`, "--cal-gap": `${layout().gap}px` }}>
+        style={{ "--cal-row": `${layout().row}px`, "--cal-number": `${layout().number}px`, "--cal-gap": `${layout().gap}px`, "--cal-line": `${line()}px` }}>
         <Show when={oneWeek()} fallback={
           <div class="cal-grid">
             <Show when={layout().weekdays}><For each={names()}>{(n) => <span class="dow">{n}</span>}</For></Show>
@@ -487,9 +499,9 @@ function MonthCalendar(props: WidgetProps) {
         </Show>
         <Show when={layout().agenda !== "none"}>
           <ul class="cal-agenda">
-            <For each={coming()}>{(item) => (
-              <li><button type="button" onClick={() => openDay(item.day)}>
-                <span class="day">{dayName(item.day)}</span><span class="title">{item.title}</span><Show when={item.time}><span class="time">{item.time}</span></Show>
+            <For each={coming()}>{(item, i) => (
+              <li><button type="button" aria-label={[dayName(item.day), item.title, item.time].filter(Boolean).join(" ")} onClick={() => openDay(item.day)}>
+                <span class="day">{coming()[i() - 1]?.day === item.day ? "" : dayName(item.day)}</span><span class="title" title={item.title}>{item.title}</span><Show when={item.time}><span class="time">{item.time}</span></Show>
               </button></li>
             )}</For>
           </ul>
@@ -499,7 +511,14 @@ function MonthCalendar(props: WidgetProps) {
   );
 }
 
-interface DayItem { title: string; time: string }
+interface DayItem { title: string; time: string; rank: string }
+
+// The order of a day's items: all-day events, then events and tasks by start
+// time, then tasks with no time. A task scheduled by date alone has none.
+const hasTime = (t: Task) => !!t.scheduled_at && t.scheduled_at.length > 10;
+const eventRank = (e: CalendarEvent) => (e.all_day ? "" : new Date(e.starts_at).toISOString());
+const taskRank = (t: Task) => (hasTime(t) ? new Date(t.scheduled_at!).toISOString() : "~");
+const byRank = (a: { rank: string }, b: { rank: string }) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
 
 // Today and the six days after it: each day's events, then its open tasks.
 // Tasks come from the store so edits show at once; events are fetched.
@@ -526,20 +545,12 @@ function WeekWidget(props: WidgetProps) {
     const [y, m, d] = ymd.split("-").map(Number);
     return { dow: fmtWeekday(new Date(y, m - 1, d)), date: d };
   };
-  // A task sits on its scheduled day; one scheduled by date alone has no time.
-  const timedOn = (t: Task, ymd: string) =>
-    !!t.scheduled_at && t.scheduled_at.length > 10 && dayOf(new Date(t.scheduled_at), store().pref("timezone")) === ymd;
-  const taskTime = (t: Task, ymd: string) => (timedOn(t, ymd) ? store().clock(t.scheduled_at!) : "");
+  const taskTime = (t: Task) => (hasTime(t) ? store().clock(t.scheduled_at!) : "");
   const empty = (ymd: string) => !(events().get(ymd) || []).length && !(tasks().get(ymd) || []).length;
-  // All-day events, then events and tasks by start time, then tasks with no time.
-  type Item = { event: CalendarEvent; task?: never } | { task: Task; event?: never };
-  const rank = (item: Item, ymd: string) => {
-    if (item.event) return item.event.all_day ? "" : new Date(item.event.starts_at).toISOString();
-    return timedOn(item.task, ymd) ? new Date(item.task.scheduled_at!).toISOString() : "~";
-  };
+  type Item = { rank: string } & ({ event: CalendarEvent; task?: never } | { task: Task; event?: never });
   const items = (ymd: string): Item[] =>
-    [...(events().get(ymd) || []).map((event) => ({ event })), ...(tasks().get(ymd) || []).map((task) => ({ task }))]
-      .sort((a, b) => (rank(a, ymd) < rank(b, ymd) ? -1 : rank(a, ymd) > rank(b, ymd) ? 1 : 0));
+    [...(events().get(ymd) || []).map((event) => ({ event, rank: eventRank(event) })), ...(tasks().get(ymd) || []).map((task) => ({ task, rank: taskRank(task) }))]
+      .sort(byRank);
   // A compact tile shows two all-day events a day; the rest count as one
   // "+N more" line in their place, above the timed items.
   const compact = () => props.size() === "compact";
@@ -576,7 +587,7 @@ function WeekWidget(props: WidgetProps) {
               <Show when={item.event} fallback={(() => { const t = item.task!; return (
                 <li class="witem wtask">
                   <button type="button" onClick={() => props.nav.task(t.id)} title={store().draftError(t.id) ? `Not saved: ${store().draftError(t.id)}` : undefined} {...draggable({ type: "task", task_id: t.id }, t.title)}>
-                    <span class="time" classList={{ "not-saved": !!store().draftError(t.id) }}>{store().draftError(t.id) ? "Not saved" : taskTime(t, ymd)}</span>
+                    <span class="time" classList={{ "not-saved": !!store().draftError(t.id) }}>{store().draftError(t.id) ? "Not saved" : taskTime(t)}</span>
                     <span class="title">{t.title}</span>
                   </button>
                 </li>
