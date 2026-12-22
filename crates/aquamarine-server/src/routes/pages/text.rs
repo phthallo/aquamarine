@@ -5,6 +5,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use chrono::NaiveDate;
 use regex::Regex;
 
 use super::yaml::{self, Yaml};
@@ -318,19 +319,28 @@ fn is_number(c: char) -> bool {
 pub struct Parsed {
     pub link_titles: Vec<String>,
     pub category: Option<String>,
-    pub note_date: Option<String>,
     pub aliases: Vec<String>,
     /// Tag names from the frontmatter and the text, before `Tag`
     /// normalises them.
     pub tag_names: Vec<String>,
 }
 
+fn presence(value: Option<&Yaml>) -> Option<String> {
+    value.map(Yaml::to_ruby_s).filter(|s| !blank(s))
+}
+
+/// The `date` a body's frontmatter gives.
+pub fn note_date(body: &str) -> Option<String> {
+    presence(properties(body)?.get("date"))
+}
+
+/// Whether a title is one date as `YYYY-MM-DD`, as a daily note's is.
+pub fn is_day(title: &str) -> bool {
+    NaiveDate::parse_from_str(title, "%Y-%m-%d").is_ok_and(|day| day.to_string() == title)
+}
+
 pub fn parse(body: &str) -> Parsed {
     let props = properties(body).unwrap_or(Yaml::Map(Vec::new()));
-    let presence = |v: Option<&Yaml>| {
-        let s = v.map(Yaml::to_ruby_s).unwrap_or_default();
-        (!blank(&s)).then_some(s)
-    };
     let either = |a: &str, b: &str| {
         props
             .get(a)
@@ -366,7 +376,6 @@ pub fn parse(body: &str) -> Parsed {
     Parsed {
         link_titles: wikilink_titles(body),
         category: presence(props.get("category")),
-        note_date: presence(props.get("date")),
         aliases,
         tag_names,
     }
@@ -400,13 +409,12 @@ mod tests {
 
     #[test]
     fn frontmatter_and_body_feed_the_columns() {
-        let parsed = parse(
-            "---\naliases: [Log, \" Log \"]\ntags: [travel, \"#trip\"]\ncategory: Planning\ndate: 2026-11-20\n---\n[[Trip#Day 1|the trip]] [[ Ideas ]] #friends",
-        );
+        let body = "---\naliases: [Log, \" Log \"]\ntags: [travel, \"#trip\"]\ncategory: Planning\ndate: 2026-11-20\n---\n[[Trip#Day 1|the trip]] [[ Ideas ]] #friends";
+        let parsed = parse(body);
         assert_eq!(parsed.aliases, vec!["Log"]);
         assert_eq!(parsed.tag_names, vec!["travel", "trip", "friends"]);
         assert_eq!(parsed.category.as_deref(), Some("Planning"));
-        assert_eq!(parsed.note_date.as_deref(), Some("2026-11-20"));
+        assert_eq!(note_date(body).as_deref(), Some("2026-11-20"));
         assert_eq!(parsed.link_titles, vec!["Trip", "Ideas"]);
     }
 
