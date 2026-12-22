@@ -19,7 +19,7 @@ import { keepScreenContext, screenContext, trackScreenContext } from "../screen_
 import { reportRouteFrom } from "../screen_report";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { addText, setComposeEntry } from "~/ui/composer";
+import { addText, holdsText, setComposeEntry } from "~/ui/composer";
 import { askEntry, navEntry } from "../entry_point";
 import { IconButton } from "~/ui/icon-button";
 import { tip } from "~/ui/tip";
@@ -584,6 +584,17 @@ export function Shell(props: { store: Store }) {
     if (!s.aiEnabled) return openTray();
     // The open conversation takes the pill's place.
     setAiOpen(false);
+    waiting = undefined;
+    // Which box takes a question depends on what shows, and Today's box comes
+    // only with the day's data, so a repeat goes back to the box that has it.
+    const held = question && [...document.querySelectorAll<HTMLTextAreaElement>(".today-tray textarea, .ai-pill-ask textarea")].find((box) => holdsText(box, question));
+    if (held) {
+      held.focus();
+      if (document.activeElement === held) {
+        if (held.closest(".today-tray")) setAskMode(true);
+        return;
+      }
+    }
     if (anchored() && !todayBox()) return toAnchored({ prepared: question });
     openAi();
     if (question) fillTray(question);

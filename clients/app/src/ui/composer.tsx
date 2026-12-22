@@ -9,10 +9,12 @@ import { entryPoint } from "../entry_point"
 // the composer the shell opens. It is put in the box, not sent.
 export const { set: setComposeEntry, send: compose } = entryPoint<string>()
 
+// Whether a write box already has the text, on lines of its own.
+export const holdsText = (box: HTMLTextAreaElement, text: string) => `\n${box.value.trim()}\n`.includes(`\n${text}\n`)
+
 // Puts text in a write box without sending it, after any draft there.
 export function addText(box: HTMLTextAreaElement, text: string) {
-  const held = box.value.trim()
-  if (held !== text) box.value = held ? `${box.value}\n${text}` : text
+  if (!holdsText(box, text)) box.value = box.value.trim() ? `${box.value}\n${text}` : text
   box.dispatchEvent(new Event("input", { bubbles: true }))
   box.focus()
 }
