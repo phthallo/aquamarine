@@ -101,6 +101,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go search`
 - **Proof:** `search.test.tsx`, `search_filters.test.ts`, `palette.test.tsx`; `node script/drive.mjs go search screenshot /tmp/x.png`
 
+### Collections
+- **Reach:** palette (Collections), or its address.
+- **Route:** `go collections`
+- **Behaviour:** [collections](behaviour/extensions/collections.md).
+- **Proof:** `collections.test.tsx`; `node script/drive.mjs go collections screenshot /tmp/x.png`
+
 ### Server stats
 - **Reach:** operators only: the palette's Server stats command; Settings › About › Server stats.
 - **Route:** `go server-stats`
