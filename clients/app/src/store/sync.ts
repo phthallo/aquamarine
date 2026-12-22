@@ -6,6 +6,7 @@ import { takeBootMe } from "../boot_me";
 import { editingText, withApprovals } from "./shared";
 import { StoreSession } from "./session";
 import { Live } from "../live";
+import { desktopKeys } from "../platform";
 import { INK_TYPES, inkChanged } from "../ink/feed";
 import { nextTask } from "../next_task";
 import { reportedRoute, screenReport, type ScreenReport } from "../screen_report";
@@ -51,7 +52,10 @@ export abstract class StoreSync extends StoreSession {
       this.ai.heard();
       this.needsChanged();
     }
-  });
+    // Reminders come over the stream, so the desktop app keeps it while its
+    // window is hidden. The launcher window and a second running copy don't:
+    // the first copy's main window shows the reminders.
+  }, () => desktopKeys() && !this._secondCopy);
   private needsAsked = false;
 
   // Proposals and `GET /needs` asked again, once for a burst of run ends.
