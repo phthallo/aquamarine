@@ -255,12 +255,9 @@ pub(crate) struct Link {
     pub record_id: Uuid,
     pub external_id: String,
     pub external_version: Option<String>,
-    /// The Google calendar the event is in; null for the connection's own.
-    pub external_calendar_id: Option<String>,
 }
 
-const LINK_COLUMNS: &str =
-    "id, record_type, record_id, external_id, external_version, external_calendar_id";
+const LINK_COLUMNS: &str = "id, record_type, record_id, external_id, external_version";
 
 impl Link {
     fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
@@ -270,7 +267,6 @@ impl Link {
             record_id: row.try_get("record_id")?,
             external_id: row.try_get("external_id")?,
             external_version: row.try_get("external_version")?,
-            external_calendar_id: row.try_get("external_calendar_id")?,
         })
     }
 

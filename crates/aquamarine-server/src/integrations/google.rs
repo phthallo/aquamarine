@@ -1,8 +1,8 @@
 //! Google Calendar API v3 (`Integrations::GoogleCalendar::Client` and
 //! `Sync`): events come in as calendar events, scheduled tasks go out as
-//! events, and a push channel is kept when the server is reachable over
-//! https. Calendar events go out as well once an admin turns that on
-//! ([`events`]).
+//! events and are read back ([`scheduled`]), and a push channel is kept when
+//! the server is reachable over https. Calendar events go out as well once
+//! an admin turns that on ([`events`]).
 use axum::http::HeaderMap;
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
@@ -18,10 +18,11 @@ use super::{
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::calendar;
-use crate::routes::tasks::{self, Ws};
+use crate::routes::tasks::Ws;
 use crate::{auth, time};
 
 pub(crate) mod events;
+mod scheduled;
 
 const API: &str = "https://www.googleapis.com/calendar/v3";
 const UNREACHABLE: &str = "Google Calendar could not be reached.";
@@ -285,14 +286,11 @@ async fn pull_leased(
     let Some(connection) = Connection::load(pool, id).await? else {
         return Ok(());
     };
-    let mut unsent = None;
-    if events::enabled(&connection) {
-        match events::flush(pool, ws, &connection, lease).await? {
-            events::Flushed::Done => {}
-            events::Flushed::Failed(message) => unsent = Some(message),
-            events::Flushed::Lost => return Ok(()),
-        }
-    }
+    let unsent = match events::flush(pool, ws, &connection, lease).await? {
+        events::Flushed::Done => None,
+        events::Flushed::Failed(message) => Some(message),
+        events::Flushed::Lost => return Ok(()),
+    };
     let Some(connection) = Connection::load(pool, id).await? else {
         return Ok(());
     };
@@ -420,120 +418,16 @@ async fn stop(
     }
 }
 
-/// `Sync#push`: scheduled open tasks become events when `push_tasks` is
-/// on; a task that is deleted, unscheduled or done loses its event. A
-/// calendar event's change is sent from the outbox its write filled.
+/// Sends a change from the outbox its write filled. Scheduled open tasks
+/// are events in Google when `push_tasks` is on; a task that is deleted,
+/// unscheduled or done loses its event.
 async fn push(
     pool: &PgPool,
     ws: &Ws,
     connection: Connection,
     pushed: &Pushed,
 ) -> Result<(), Error> {
-    if pushed.record_type == "CalendarEvent" {
-        return events::push(pool, ws, connection).await;
-    }
-    if pushed.record_type != "Task" {
-        return Ok(());
-    }
-    if !params::boolean(&connection.setting("push_tasks")).unwrap_or(false) {
-        return Ok(());
-    }
-    let connection = connection.ensure_fresh(pool).await?;
-    let mut conn = pool.acquire().await?;
-    let link = Link::for_record(&mut conn, connection.id, "Task", pushed.record_id).await?;
-    let calendar = link
-        .as_ref()
-        .and_then(|link| link.external_calendar_id.clone())
-        .unwrap_or_else(|| calendar_id(&connection));
-    let task = if pushed.action == "deleted" {
-        None
-    } else {
-        match tasks::find(&mut conn, ws, &pushed.record_id.to_string()).await {
-            Ok(task) => Some(task),
-            Err(_) => return Ok(()),
-        }
-    };
-    let schedulable = task
-        .as_ref()
-        .filter(|t| t.f.scheduled_at.is_some() && !t.closed());
-    let Some(task) = schedulable else {
-        let Some(link) = link else {
-            return Ok(());
-        };
-        delete_event(&connection, &calendar, &link.external_id).await?;
-        Link::destroy(&mut conn, link.id).await?;
-        return Ok(());
-    };
-    let attributes = event_attributes(task, ws);
-    match link {
-        Some(link) => {
-            let answer = send(
-                &connection,
-                "PATCH",
-                events_url(&calendar, &[&link.external_id]),
-                Body::Json(attributes),
-            )
-            .await?;
-            if !answer.success() {
-                return Err(failure(&answer));
-            }
-            Link::touch(&mut conn, link.id, false, None).await?;
-        }
-        None => {
-            let answer = send(
-                &connection,
-                "POST",
-                events_url(&calendar, &[]),
-                Body::Json(attributes),
-            )
-            .await?;
-            if !answer.success() {
-                return Err(failure(&answer));
-            }
-            let id = answer
-                .body
-                .get("id")
-                .filter(|v| !v.is_null())
-                .map(params::to_s)
-                .unwrap_or_default();
-            let link = Link::create(&mut conn, &connection, "Task", task.id, &id, false).await?;
-            sqlx::query("UPDATE sync_links SET external_calendar_id = $2 WHERE id = $1")
-                .bind(link)
-                .bind(&calendar)
-                .execute(&mut *conn)
-                .await?;
-        }
-    }
-    Ok(())
-}
-
-/// `Client#delete_event`: an event already gone (404, 410) is fine.
-async fn delete_event(connection: &Connection, calendar: &str, id: &str) -> Result<(), Error> {
-    let url = events_url(calendar, &[id]);
-    let answer = send(connection, "DELETE", url, Body::Empty).await?;
-    if answer.success() || matches!(answer.status, 404 | 410) {
-        Ok(())
-    } else {
-        Err(failure(&answer))
-    }
-}
-
-/// `Sync#event_attributes`.
-fn event_attributes(task: &tasks::Stored, ws: &Ws) -> Value {
-    let start = task.f.scheduled_at.map(iso8601);
-    let end = task.scheduled_end(ws).map(iso8601);
-    let mut event = Map::new();
-    event.insert("summary".into(), json!(task.f.title));
-    if let Some(notes) = task.f.notes.as_deref().filter(|n| !params::blank(n)) {
-        event.insert("description".into(), json!(notes));
-    }
-    event.insert("start".into(), json!({ "dateTime": start }));
-    event.insert("end".into(), json!({ "dateTime": end }));
-    event.insert(
-        "extendedProperties".into(),
-        json!({ "private": { TASK_PROPERTY: task.id.to_string() } }),
-    );
-    Value::Object(event)
+    events::push(pool, ws, connection, &pushed.record_type, pushed.record_id).await
 }
 
 /// `Sync#times_for`: an all-day event's dates are midnights in `zone`.
@@ -599,7 +493,11 @@ async fn apply_remote(
         }
         _ => None,
     };
-    if local.is_some()
+    let task = record
+        .as_ref()
+        .filter(|(kind, _)| kind == events::TASK)
+        .map(|(_, id)| *id);
+    if (local.is_some() || task.is_some())
         && etag.is_some()
         && link.as_ref().is_some_and(|l| l.external_version == etag)
     {
@@ -623,20 +521,8 @@ async fn apply_remote(
                 .await?;
                 Link::destroy_for(&mut tx, "CalendarEvent", *id).await?;
             }
-            (Some((kind, id)), Some(link)) if kind == "Task" => {
-                // Rails unschedules the task without skip_sync, so this
-                // change is pushed. Whoever cancelled the event caused it, so
-                // a workflow it starts has the provider's limited reach.
-                let mut pushed = Changes::new(ws.account_id);
-                pushed.by_provider(&connection.provider);
-                let before = tasks::find_for_update(&mut tx, ws, &id.to_string()).await?;
-                let mut task = before.clone();
-                task.f.scheduled_at = None;
-                tasks::save(&mut tx, &mut pushed, ws, &before, task, None).await?;
-                Link::destroy(&mut tx, link.id).await?;
-                let more = pushed.save(&mut tx).await?;
-                let mut events = changes.save(&mut tx).await?;
-                events.extend(more);
+            (Some((kind, id)), _) if kind == events::TASK => {
+                let events = scheduled::cancelled(&mut tx, ws, connection, *id).await?;
                 tx.commit().await?;
                 events.send(pool);
                 return Ok(());
@@ -655,15 +541,11 @@ async fn apply_remote(
     };
 
     match &record {
-        Some((kind, id)) if kind == "Task" => {
-            let before = tasks::find_for_update(&mut tx, ws, &id.to_string()).await?;
-            let mut task = before.clone();
-            let minutes = ((ends - starts).num_seconds() as f64 / 60.0).round() as i64;
-            task.f.scheduled_at = Some(starts);
-            task.f.duration_minutes = Some(minutes.max(1));
-            tasks::save(&mut tx, &mut changes, ws, &before, task, None).await?;
+        Some((kind, id)) if kind == events::TASK => {
+            let times = (starts, ends, all_day);
+            scheduled::read(&mut tx, ws, &mut changes, connection, *id, event, times).await?;
             if let Some(link) = &link {
-                Link::touch(&mut tx, link.id, true, None).await?;
+                Link::touch(&mut tx, link.id, true, etag.as_deref()).await?;
             }
         }
         _ if event
@@ -788,7 +670,7 @@ async fn signed(pool: &PgPool, headers: &HeaderMap) -> Result<bool, sqlx::Error>
     }))
 }
 
-const KEY: &str = "google_calendar";
+pub(crate) const KEY: &str = "google_calendar";
 
 const OAUTH: OAuth = OAuth {
     authorize: "https://accounts.google.com/o/oauth2/v2/auth",

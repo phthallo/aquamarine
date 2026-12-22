@@ -947,10 +947,11 @@ queue.
 
 Calendar events go to Google only with the connection's `push_events`
 setting on, which is off by default and separate from `push_tasks`
-(`integrations/google/events.rs`). The write of an event also writes a
-`calendar_pushes` row, which goes once Google has the change. New events get
-an id made from their own, so a retry finds the first copy, and updates and
-deletes send `If-Match`. One job syncs a connection at a time
+(`integrations/google/events.rs`). The write of an event or a scheduled task
+also writes a `calendar_pushes` row, which goes once Google has the change. A
+task's event is read back into the task by `integrations/google/scheduled.rs`.
+New events get an id made from their own, so a retry finds the first copy, and
+updates and deletes send `If-Match`. One job syncs a connection at a time
 (`connections.sync_lease`). Listing the account's calendars needs the
 `calendar.calendarlist.readonly` permission, so connections made before it
 was asked for have to sign in again to use the list.
