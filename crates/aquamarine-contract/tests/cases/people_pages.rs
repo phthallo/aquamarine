@@ -332,7 +332,7 @@ fn talk(who: &str, kind: &str, summary: &str) -> Value {
 fn talks_workflow(ws: &Workspace, saves: bool) -> Result<String, String> {
     ws.create(
         "/workflows",
-        json!({ "name": "Log talks", "instructions": "Log my talks.", "runs_on": "device", "saves": saves }),
+        json!({ "name": "Log talks", "instructions": "Log my talks.", "runs_on": "device", "level": if saves { "auto" } else { "ask" } }),
     )
 }
 
@@ -429,7 +429,7 @@ fn logged_once(env: &Env) -> Outcome {
     }
     let step = ws.create(
         "/workflows",
-        json!({ "name": "Drop dinner", "instructions": null, "saves": true,
+        json!({ "name": "Drop dinner", "instructions": null, "level": "auto",
             "tool": "people_delete_interaction", "tool_arguments": { "id": dinner } }),
     )?;
     self::run(&ws, &step)?;
