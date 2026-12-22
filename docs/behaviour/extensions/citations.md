@@ -24,7 +24,7 @@ The person opens References, presses "New reference", pastes `10.1038/171737a0` 
 - Journal: Nature
 - Volume 171, Issue 4356, Pages 737-738
 
-They press Save. The reference's page shows these facts, its cite key `watson1953molecular` and "Cited in". In a note they type `cite:wat` and pick it. The note shows a link reading "Watson and Crick 1953".
+They press Save. The reference's page shows these facts, its cite key `watson1953molecular` and the work cited in APA style. In a note they type `cite:wat` and pick it. The note shows a link reading "Watson and Crick 1953".
 
 ## The interaction, event by event
 
@@ -34,7 +34,7 @@ The one field takes a DOI, an ISBN or an address. Each read goes through the ser
 
 - **A DOI:** any text holding `10.<digits>/<suffix>`, including a doi.org address. It is read from Crossref (`https://api.crossref.org/works/<doi>`, as JSON). The read fills type, title, authors as "Family, Given", year, journal or book, publisher, volume, issue, pages, ISBN and address.
 - **An ISBN:** 10 or 13 digits, with dashes or spaces allowed. It is read from Open Library (`/api/books?bibkeys=ISBN:<isbn>&jscmd=data`, as JSON). The read fills the title with any subtitle, authors turned to "Family, Given", year and publisher.
-- **An address** starting with `http://` or `https://`: its page's metadata is read. The read fills title, author, year, site and canonical address, with today as Accessed.
+- **An address** starting with `http://` or `https://`: its page's metadata and JSON-LD are read. The reads fill title, authors, year, site and canonical address, with today as Accessed. Authors come from the JSON-LD when it names any: one it calls a `Person` is turned to "Family, Given", and any other, such as an organisation, stays as written. Without JSON-LD authors, the one in the page's metadata is used as written.
 
 Every value read is cut to the schema's length. Control and invisible characters are removed, and so is markup. A failed read shows its sentence under the field, such as "This page could not be read." Text that is none of the three shows "Enter a DOI, an ISBN or an address starting with https://." and reads nothing. "Enter by hand" opens the empty form.
 
@@ -56,7 +56,7 @@ A key another reference has gets b, c and so on added. A key typed by hand that 
 
 ### BibTeX
 
-"Export BibTeX" shows every reference, sorted by key, in one read-only text field to select and copy. A reference's "BibTeX" shows its own entry. The entry types are:
+"Export BibTeX" shows every reference, sorted by key, in one read-only text field to select and copy. "BibTeX" in a reference's "⋯" menu shows its own entry. The entry types are:
 
 | Type | BibTeX entry | Field for the journal or book |
 |---|---|---|
@@ -73,9 +73,20 @@ Other formatting:
 - `& % $ # _` are escaped, and braces and backslashes are dropped.
 - Empty fields are left out.
 
+### The reference's page
+
+"APA citation" shows the work in APA style, with Copy, which takes the same words without the italics:
+
+- An author's given names become initials, and a name saved without a comma stays whole. Two or more authors are joined with "&" before the last. With more than 20, the first 19 and the last show, with "…" between them.
+- With no author the title comes first. With no year it reads "(n.d.)".
+- The journal and its volume are in italics for an article, the book for a chapter, and the title for everything else.
+- It ends with the DOI as a doi.org address, or else the address.
+
+"Notes" and "Cited in", the notes that cite it, follow when there are any. The facts are on the right, or below when the view is 760px wide or less. With more than six authors, the facts show the first six and how many more there are.
+
 ### The list and deleting
 
-The list has search, sorts (Author, Newest, Recently added) and a Type filter. "Delete reference" deletes at once and shows "Deleted <label>" with Undo, which brings it back with its id, so the notes citing it link again.
+Each row shows the title with the journal, book or site under it, and the label on the right, or the year when the work has no author. The search box, "Search references", shows from the first reference, and the list follows as you type. It matches what the reference page shows, with or without accents. Sorts (Author, Newest, Recently added) and a Type filter show from ten references, or while one of them is in use. A search or filter that matches nothing leaves "Nothing matches" with "Clear". "Delete reference" deletes at once and shows "Deleted <label>" with Undo, which brings it back with its id, so the notes citing it link again.
 
 ## Design choice: adding a reference
 
@@ -104,7 +115,7 @@ B makes the person type what the identifier already knows. C needs a BibTeX entr
 
 ## Edge cases
 
-- `web.read` allows 30 reads every 10 minutes. A lookup past that shows the server's sentence.
+- `web.read` allows 30 reads every 10 minutes, and an address takes two. A lookup past that shows the server's sentence.
 - A DOI unknown to Crossref, or a book unknown to Open Library, can still be entered by hand.
 - Crossref lists at most 50 authors here, and the rest are dropped.
 
@@ -115,6 +126,7 @@ B makes the person type what the identifier already knows. C needs a BibTeX entr
   - failed lookups;
   - labels, keys and the `~`/`cite:` claim;
   - BibTeX;
+  - the APA citation and what Copy takes;
   - Undo.
 - Contract case `extensions/study-pack` registers the manifest, refuses a bad ISBN, and calls `citations_add`.
 - Not verified here: the live Crossref and Open Library answers. The test answers are trimmed copies of their documented shapes.

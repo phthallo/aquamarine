@@ -22,6 +22,7 @@ const problems = new Map();
 const list = aquamarine.ui.list({
   id: "citations",
   placeholder: "Search references",
+  text: ({ data: d }) => [d.title, citeOf(d), ...(d.authors || []), d.container, d.publisher, d.year, d.doi, d.isbn, d.url, d.key, d.notes, TYPES[d.type || "other"]],
   pageSize: 50,
   sorts: [
     { id: "author", label: "Author", key: (r) => (r.data.label || r.data.title).toLowerCase() },
@@ -156,29 +157,46 @@ function fromCrossref(m, doi) {
   };
 }
 
+// "Clarke, Susanna" from "Susanna Clarke".
+function familyFirst(value) {
+  const name = clean(value, 120);
+  if (!name || name.includes(",")) return name;
+  const parts = name.split(" ");
+  return parts.length > 1 ? `${parts.pop()}, ${parts.join(" ")}` : name;
+}
+
 function fromOpenLibrary(b, isbn) {
   const year = String(b.publish_date || "").match(/\d{4}/)?.[0];
   return {
     type: "book",
     title: clean(b.subtitle ? `${b.title}: ${b.subtitle}` : b.title, LIMITS.title),
-    authors: (b.authors || []).slice(0, 50).map((a) => {
-      const name = clean(a.name, 120);
-      if (!name || name.includes(",")) return name;
-      const parts = name.split(" ");
-      return parts.length > 1 ? `${parts.pop()}, ${parts.join(" ")}` : name;
-    }).filter(Boolean),
+    authors: (b.authors || []).slice(0, 50).map((a) => familyFirst(a.name)).filter(Boolean),
     year: year ? Number(year) : null,
     publisher: clean(b.publishers?.[0]?.name, LIMITS.publisher),
     isbn
   };
 }
 
-function fromPage(p, url, today) {
+// The authors in a page's JSON-LD. Only one it calls a Person is turned to
+// "Family, Given": an organisation's name has no family name in it.
+function pageAuthors(items) {
+  const nodes = (Array.isArray(items) ? items : []).flatMap((item) => [item, item?.["@graph"]].flat()).filter((n) => n && typeof n === "object");
+  const work = nodes.find((n) => n.author);
+  return [work?.author].flat().slice(0, 50).map((author) => {
+    if (!author || typeof author !== "object") return /^https?:/.test(author) ? null : clean(author, 120);
+    const a = { ...nodes.find((n) => author["@id"] && n["@id"] === author["@id"]), ...author };
+    if (![a["@type"]].flat().includes("Person")) return clean(a.name, 120);
+    return a.familyName ? clean([a.familyName, a.givenName].filter(Boolean).join(", "), 120) : familyFirst(a.name);
+  }).filter(Boolean);
+}
+
+function fromPage(p, items, url, today) {
+  const authors = pageAuthors(items);
   const year = String(p.published || "").match(/\d{4}/)?.[0];
   return {
     type: "web",
     title: clean(p.title, LIMITS.title),
-    authors: p.author ? [clean(p.author, 120)].filter(Boolean) : [],
+    authors: authors.length ? authors : [clean(p.author, 120)].filter(Boolean),
     year: year ? Number(year) : null,
     container: clean(p.site_name, LIMITS.container),
     url: clean(p.canonical && /^https?:\/\//.test(p.canonical) ? p.canonical : p.url || url, LIMITS.url),
@@ -203,7 +221,11 @@ async function lookUp(input) {
     if (!book) throw new Error("Open Library has no book with that ISBN.");
     found = fromOpenLibrary(book, isbn);
   } else if (/^https?:\/\/\S+$/i.test(text)) {
-    found = fromPage(await aquamarine.web.read(text, { as: "metadata" }), text, today);
+    const [page, data] = await Promise.all([
+      aquamarine.web.read(text, { as: "metadata" }),
+      aquamarine.web.read(text, { as: "jsonld" }).catch(() => null)
+    ]);
+    found = fromPage(page, data?.items, text, today);
   } else {
     throw new Error("Enter a DOI, an ISBN or an address starting with https://.");
   }
@@ -213,23 +235,33 @@ async function lookUp(input) {
 
 // Pages ----------------------------------------------------------------------------------
 
-function row(r) {
+// With no author the label repeats the title, which is beside it already.
+const citeOf = (d) => (d.authors?.length ? d.label : d.year ? String(d.year) : "");
+
+function row(r, size) {
   const d = r.data;
-  const second = [d.title !== d.label ? d.title : "", d.container].filter(Boolean).join(" · ");
-  return html`<li data-record="${REFS}/${r.id}"><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.label || d.title}</strong>${second && html`<span class="muted ext-clamp">${second}</span>`}</span>${d.type && html`<span class="ext-aside">${TYPES[d.type]}</span>`}</button></li>`;
+  const cite = citeOf(d);
+  const compact = size === "compact";
+  const second = compact ? cite || d.container : d.container || TYPES[d.type || "other"];
+  const menu = aquamarine.ui.rowMenu([
+    { label: "Edit", go: `${r.id}/edit` },
+    { label: "BibTeX", go: `${r.id}/bibtex` },
+    { label: "Delete reference", action: "delete", value: r.id, danger: true }
+  ]);
+  return html`<li data-record="${REFS}/${r.id}"><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong class="ext-wrap">${d.title || d.label}</strong>${second && html`<span class="muted ext-clamp">${second}</span>`}</span>${!compact && cite && html`<span class="ext-aside">${cite}</span>`}</button>${menu}</li>`;
 }
 
-async function listPage() {
+async function listPage(size) {
   const all = await fillKept();
   const create = { label: "New reference", icon: "plus", go: "new", key: "n", primary: true };
   if (!all.length) return html`<header><h1>References</h1><div class="actions">${aquamarine.ui.overflowMenu([create])}</div></header>${aquamarine.ui.empty("No references yet")}`;
-  const { items, active, toolbar, more } = list.apply(all);
+  const { items, toolbar, more } = list.apply(all);
   return html`<header><h1>References</h1><div class="actions">${aquamarine.ui.overflowMenu([
     create,
     { label: "Export BibTeX", icon: "download", go: "bibtex" }
   ])}</div></header>` +
     toolbar +
-    (items.length ? html`<ul class="ext-rows">${items.map(row)}</ul>${more}` : aquamarine.ui.empty(active ? "No references match" : "No references yet", active ? { label: "Clear", action: list.clearAction } : {}));
+    (items.length ? html`<ul class="ext-rows">${items.map((r) => row(r, size))}</ul>${more}` : aquamarine.ui.empty("Nothing matches", { label: "Clear", action: list.clearAction }));
 }
 
 function lookupPage() {
@@ -247,24 +279,60 @@ function lookupPage() {
   });
 }
 
+// "Watson, J. D." from "Watson, James Dewey". A name with no comma stays whole.
+function withInitials(name) {
+  const [last, given = ""] = name.split(",").map((part) => part.trim());
+  const letters = given.split(/[\s.]+/).filter(Boolean).map((word) => `${word.split("-").filter(Boolean).map((w) => [...w][0]).join(".-")}.`);
+  return letters.length ? `${last}, ${letters.join(" ")}` : last;
+}
+
+const ended = (text) => (/[.?!]$/.test(text) ? text : `${text}.`);
+
+// The work in APA style, in pieces so that Copy takes the same words without
+// the markup. A piece in an array is in italics.
+function apa(d) {
+  const names = (d.authors || []).map(withInitials);
+  // APA names at most 20 authors: the first 19 and the last.
+  const who = names.length > 20 ? `${names.slice(0, 19).join(", ")}, … ${names.at(-1)}`
+    : names.length > 1 ? `${names.slice(0, -1).join(", ")}, & ${names.at(-1)}` : names[0] || "";
+  const year = `(${d.year || "n.d."}).`;
+  // A work inside another is in plain text, and the one that holds it in italics.
+  const inside = d.container && (d.type === "article" || d.type === "chapter");
+  const title = inside ? ended(d.title) : [ended(d.title)];
+  const pages = (d.pages || "").replace(/-+/g, "–");
+  const pieces = who ? [`${ended(who)} ${year} `, title, " "] : [title, ` ${year} `];
+  if (d.container && d.type === "chapter") pieces.push("In ", [d.container], `${pages && ` (pp. ${pages})`}. `);
+  else if (inside) pieces.push([d.container], d.volume ? ", " : "", [d.volume || ""], d.issue ? `(${d.issue})` : "", `${pages && `, ${pages}`}. `);
+  else if (d.container) pieces.push(`${ended(d.container)} `);
+  if (d.publisher && d.type !== "article") pieces.push(`${ended(d.publisher)} `);
+  pieces.push(d.doi ? `https://doi.org/${d.doi}` : d.url || "");
+  return pieces.filter((piece) => String(piece));
+}
+
 function detailPage(r) {
   const d = r.data;
   const fact = (label, value) => (value ? html`<dt>${label}</dt><dd>${value}</dd>` : "");
   const link = (value, address) => html`<button type="button" class="ext-link" data-url="${address}">${value}</button>`;
+  const authors = d.authors || [];
+  const pieces = apa(d);
   return aquamarine.ui.recordHeader({
     back: { label: "References", go: "" },
     title: d.title,
-    subtitle: d.label,
+    subtitle: citeOf(d),
     record: `${REFS}/${r.id}`,
     actions: [
       { label: "Edit", icon: "pencil", go: `${r.id}/edit`, key: "e", primary: true },
-      { label: "BibTeX", go: `${r.id}/bibtex`, collapse: "never" },
+      { label: "BibTeX", go: `${r.id}/bibtex` },
       { label: "Delete reference", action: "delete", value: r.id, danger: true }
     ]
   }) +
-    html`<dl class="ext-facts-list ext-facts-aligned">` +
+    html`<div class="ext-split"><div class="ext-main">` +
+    aquamarine.ui.section("APA citation", html`<p class="ext-quote">${pieces.map((piece) => (Array.isArray(piece) ? html`<em>${piece[0]}</em>` : piece))}</p>`, { action: { label: "Copy", copy: pieces.join("").trim() } }) +
+    (d.notes ? aquamarine.ui.section("Notes", html`<p class="ext-lede">${d.notes}</p>`) : "") +
+    aquamarine.ui.section("Cited in", aquamarine.ui.mentions(r.id, { empty: "" })) +
+    html`</div><aside class="ext-side" aria-label="Details"><dl class="ext-facts-list ext-facts-aligned">` +
     fact("Type", TYPES[d.type || "other"]) +
-    fact("Authors", (d.authors || []).join("; ")) +
+    fact("Authors", authors.length > 6 ? `${authors.slice(0, 6).join("; ")} and ${authors.length - 6} more` : authors.join("; ")) +
     fact("Year", d.year) +
     fact(d.type === "web" ? "Website" : "Published in", d.container) +
     fact("Publisher", d.publisher) +
@@ -275,9 +343,7 @@ function detailPage(r) {
     fact("Address", d.url && /^https?:\/\//.test(d.url) ? link(d.url, d.url) : d.url) +
     fact("Accessed", d.accessed && aquamarine.ui.date(d.accessed)) +
     fact("Cite key", d.key) +
-    html`</dl>` +
-    (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "") +
-    html`<section class="section"><h2>Cited in</h2>${aquamarine.ui.mentions(r.id, { empty: "No note cites this yet" })}</section>`;
+    html`</dl></aside></div>`;
 }
 
 function bibtexPage(records, back) {
@@ -296,9 +362,9 @@ aquamarine.views.register({
   id: "citations",
   name: "References",
   icon: "star",
-  async render({ path }) {
+  async render({ path, size }) {
     const [id, sub = ""] = path.split("/");
-    if (!id) return listPage();
+    if (!id) return listPage(size);
     if (id === "bibtex") return bibtexPage((await fillKept()).sort((a, b) => (a.data.key || "").localeCompare(b.data.key || "")), { label: "References", go: "" });
     if (id === "new") {
       if (sub === "edit") return formFor(path, draft || { type: "article" }, { title: "New reference", back: { label: "References", go: "" } });

@@ -1,8 +1,8 @@
 {
   "id": "citations",
   "name": "References",
-  "version": "0.2.0",
-  "minAppVersion": "0.1.9",
+  "version": "0.3.0",
+  "minAppVersion": "0.1.10",
   "description": "A References tab for the papers, books and pages you cite: look one up by DOI, ISBN or address, cite it in a note with cite: or ~, see which notes cite it, and export BibTeX.",
   "capture": "A paper, book or web page the user wants to cite or read: add it with citations_add, with its DOI, ISBN or address when known.",
   "author": "Aquamarine",

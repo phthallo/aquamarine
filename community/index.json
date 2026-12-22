@@ -76,9 +76,9 @@
     "name": "References",
     "description": "A References tab for the papers, books and pages you cite: look one up by DOI, ISBN or address, cite it in a note with cite: or ~, see which notes cite it, and export BibTeX.",
     "author": "Aquamarine",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "url": "citations/",
-    "sha256": "5ce55bea8379bdc631f8fd740ce292b5c4008852b3c420ac35a53946cb323c8c"
+    "sha256": "f76ad418e94aafa31473a0ecaf1fcbec85c8525bbe5ec8f2224be159682f5a99"
   },
   {
     "id": "studio",
