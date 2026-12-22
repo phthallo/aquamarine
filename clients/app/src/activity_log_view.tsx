@@ -83,7 +83,7 @@ export function TodayActivity(props: { store: Store; from: number; to: number; c
   return (
     <Show when={apps().length}>
       <li class="tl-row tl-activity"><time>{props.clock(spans()[0]!.start)}</time><i />
-        <button type="button" class="tl-fold" aria-expanded={open()} onClick={() => setOpen(!open())}>On this computer · {fmtMinutes(totalMinutes(spans()))}</button>
+        <button type="button" class="tl-fold" aria-expanded={open()} onClick={() => setOpen(!open())}>On this computer, {fmtMinutes(totalMinutes(spans()))}</button>
         <Show when={open()}>
           <ul class="activity-apps">
             <For each={apps()}>{(a) => (

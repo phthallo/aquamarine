@@ -147,7 +147,7 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
       <Show when={r()}>{(x) => (
         <>
           <dl class="activity-facts">
-            <dt>Who</dt><dd>{writerName(props.store, x())}<Show when={x().writer.kind !== "you"}> · {writerLabel(x().writer.kind)}</Show></dd>
+            <dt>Who</dt><dd>{writerName(props.store, x())}<Show when={x().writer.kind !== "you"}>, {writerLabel(x().writer.kind)}</Show></dd>
             <dt>When</dt><dd>{fmtFullDate(parseTime(x().at) ?? new Date(x().at))}, {props.store.clock(x().at)}</dd>
           </dl>
           <Show when={x().actions.length} fallback={

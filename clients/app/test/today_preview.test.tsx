@@ -36,7 +36,7 @@ test.each(["UTC", "Australia/Sydney", "America/Los_Angeles"])("the Today timelin
   expect(el.textContent).toContain("Call with Priya");
   // The Best hours band runs from its line to the last row before 12:00.
   const band = [...el.querySelectorAll<HTMLElement>(".tl > [data-band]")];
-  expect(band[0]!.textContent).toBe("10:00Best hours · until 12:00");
+  expect(band[0]!.textContent).toBe("10:00Best hours, until 12:00");
   expect(band.map((r) => r.dataset.band)).toEqual(["first", ...band.slice(1, -1).map(() => "mid"), "last"]);
   expect(band.some((r) => r.textContent!.includes("Call with Priya"))).toBe(false);
   // Today's note beside the timeline has the sample entries, not only its write box.

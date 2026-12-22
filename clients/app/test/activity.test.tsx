@@ -63,7 +63,7 @@ describe("Activity", () => {
       ["AI Added task Book the venue", []],
       ["Sort Updated note Note 2", []]
     ]);
-    expect(rows()[2].querySelector(".snippet")!.textContent).toBe("Workflow · changed body");
+    expect(rows()[2].querySelector(".snippet")!.textContent).toBe("Workflow, changed body");
     [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Show more")!.click();
     await vi.waitFor(() => expect(rows()).toHaveLength(52));
     expect(asked()).toEqual(["?limit=50", "?after=c%3A49&limit=50"]);

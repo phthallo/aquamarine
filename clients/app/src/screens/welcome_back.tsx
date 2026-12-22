@@ -168,11 +168,11 @@ export function WelcomeBack(props: { store: Store; nav: Nav; drawn?: boolean; op
     const day = fmtDay(dayOf(new Date(at), tz), dayOf(new Date(), tz));
     return `Since ${day === "today" ? "" : `${day} `}${props.store.clock(at)}`;
   };
-  // What the collapsed card still says: "· 6 changes · 3 held".
+  // What the collapsed card still says: ", 6 changes, 3 held".
   const tally = () => {
     const changes = groups().reduce((n, g) => n + merged(g).count, 0) + waiting();
     const heldCount = held().reduce((n, h) => n + h.count, 0);
-    return `${changes ? ` · ${plural(changes, "change")}` : ""}${heldCount ? ` · ${heldCount} held` : ""}`;
+    return `${changes ? `, ${plural(changes, "change")}` : ""}${heldCount ? `, ${heldCount} held` : ""}`;
   };
   // More writers than lines, or more receipts than one read.
   const extra = () => groups().length > LINES || !!loaded()?.more;

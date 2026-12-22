@@ -80,15 +80,15 @@ export function noun(item: Pick<ReceiptItem, "record_type" | "collection">, plur
 }
 
 // What the receipt did, before the record's name: "Added task", or for
-// several records "Added 3 tasks · updated 1 note". `named` is false when
+// several records "Added 3 tasks, updated 1 note". `named` is false when
 // the line names no single record.
 export function verbLine(r: Receipt): { text: string; named: boolean } {
   if (r.actions.length === 1) {
     // A line is part of the note it names: "Edited a line in Plans".
-    const text = kindSummary(r.actions, true, " · ").replace(/ 1 /, " ");
+    const text = kindSummary(r.actions, true, ", ").replace(/ 1 /, " ");
     return { text: text.replace(/^Added line$/, "Added a line to").replace(/ line$/, " a line in"), named: true };
   }
-  if (r.actions.length) return { text: kindSummary(r.actions, true, " · "), named: false };
+  if (r.actions.length) return { text: kindSummary(r.actions, true, ", "), named: false };
   if (r.items.length === 1 && r.count === 1) {
     const item = r.items[0];
     return { text: `${upper(PAST[item.action])} ${noun(item)}`, named: true };
@@ -102,7 +102,7 @@ export function verbLine(r: Receipt): { text: string; named: boolean } {
     .map(({ item, n }) => `${PAST[item.action]} ${n} ${noun(item, n !== 1)}`);
   const more = r.count - r.items.length;
   if (more > 0) parts.push(`${more} more`);
-  return { text: upper(parts.join(" · ")), named: false };
+  return { text: upper(parts.join(", ")), named: false };
 }
 
 // The single record a receipt names, with the title it has now. `title`
@@ -146,7 +146,7 @@ export function sourceLine(r: Receipt): string {
   const statuses = new Set(r.actions.map((a) => a.status));
   if (statuses.has("undone") && statuses.size === 1) parts.push("undone");
   else if (statuses.has("failed")) parts.push(statuses.size === 1 ? "failed" : "some failed");
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 // What Undo does for a receipt, when it can work: the AI's own undo while

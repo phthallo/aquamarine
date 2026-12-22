@@ -588,7 +588,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           </>
         ) : row.kind === "band" ? (
           <li class="tl-row tl-band" data-band={bandOf().get(row)}><time>{clock(row.at, tf(), tz())}</time><i />
-            <span class="tl-meta">Best hours · until {clock(band()?.end ?? row.at, tf(), tz())}</span></li>
+            <span class="tl-meta">Best hours, until {clock(band()?.end ?? row.at, tf(), tz())}</span></li>
         ) : row.kind === "ai" ? (
           <li class="tl-row ai-pending" data-band={bandOf().get(row)} {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
             <span class="tl-title">{row.title}</span>
@@ -601,15 +601,15 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               // The earliest missed task takes the Now row when nothing runs.
               const missed = () => end() <= now();
               const span = () => `${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}`;
-              const when = () => missed() ? `Missed · was ${span()}` : `Until ${clock(end(), tf(), tz())}`;
+              const label = () => missed() ? `Missed, was ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
               const [moving, setMoving] = createSignal(false);
               return (
               <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
-                <div class="tl-now" role="group" aria-label={missed() ? `Missed, was ${span()}` : `Now, until ${clock(end(), tf(), tz())}`}>
-                  <span class="tl-now-when">{missed() ? when() : `Now · until ${clock(end(), tf(), tz())}`}</span>
+                <div class="tl-now" role="group" aria-label={label()}>
+                  <span class="tl-now-when">{label()}</span>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
                   <div class="tl-meta">
-                    <span class="tl-until">{when()}</span>
+                    <span class="tl-until">{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}</span>
                     <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
                     <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
                     <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
@@ -634,7 +634,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <Match when={row.kind === "gap" && row}>{(r) => (
               <li class="tl-row gap" data-band={bandOf().get(row)}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-gap">
-                  <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
+                  <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day, ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
                     <div class="tl-gap-task" data-task-id={t.id} onContextMenu={(e) => { e.preventDefault(); setGapMenu({ id: t.id, row: e.currentTarget }); }}>
                       <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
@@ -698,13 +698,13 @@ function earlierLabel(rows: Row[], progress: { done: number; total: number }) {
     n("event") && `${n("event")} ${n("event") === 1 ? "event" : "events"}`,
     n("task") && `${n("task")} ${n("task") === 1 ? "task" : "tasks"}`
   ].filter(Boolean);
-  return `Earlier · ${parts.join(", ")}`;
+  return `Earlier, ${parts.join(", ")}`;
 }
 
 // The row's length, with "Blocked by X" after it while an open task blocks
 // it, and "AI is on it" while a run works on it.
 function lengthAndBlockers(store: Store, task: Task, minutes: number) {
-  return [fmtMinutes(minutes), blockedMeta(task, (id) => store.tasks.get(id)), workingMeta(task.id)].filter(Boolean).join(" · ");
+  return [fmtMinutes(minutes), blockedMeta(task, (id) => store.tasks.get(id)), workingMeta(task.id)].filter(Boolean).join(", ");
 }
 
 // A done, planned or event row, the same on every day.
@@ -906,7 +906,7 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
           <Show when={row.kind === "gap" && row} fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} />}>{(r) => (
             <li class="tl-row gap"><time>{clock(r().at, store().timeFormat, tz())}</time><i />
               <div class="tl-gap">
-                <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
+                <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())}, ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                 <For each={r().tasks}>{(t) => (
                   <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
                     <span>{t.title}</span><small>{lengthAndBlockers(store(), t, minutesOf(t, store()))}</small>
