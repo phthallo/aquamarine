@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { precacheList } from "../src/sw/precache";
-import { CACHE_PREFIX, asset, dropOtherCaches, kindOf, page, type Deps } from "../src/sw/strategy";
+import { CACHE_PREFIX, asset, dropReplacedCaches, fillCache, kindOf, page, takeOver, type Deps } from "../src/sw/strategy";
 
 const ORIGIN = "https://aq.test";
 const WS = "6f1c2a40-0000-4000-8000-000000000001";
@@ -11,11 +11,18 @@ class FakeCache {
   async match(key: string | Request) { return this.entries.get(typeof key === "string" ? key : key.url)?.clone(); }
   async put(key: string, response: Response) { this.entries.set(key, response); }
   async delete(key: string) { return this.entries.delete(key); }
+  async addAll(keys: string[]) { for (const key of keys) this.entries.set(key, new Response("code")); }
 }
 class FakeStorage {
   caches = new Map<string, FakeCache>();
   async keys() { return [...this.caches.keys()]; }
   async delete(name: string) { return this.caches.delete(name); }
+  async has(name: string) { return this.caches.has(name); }
+  async open(name: string) {
+    if (!this.caches.has(name)) this.caches.set(name, new FakeCache());
+    return this.caches.get(name)!;
+  }
+  async match(key: string, { cacheName }: { cacheName: string }) { return this.caches.get(cacheName)?.match(key); }
 }
 
 const html = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
@@ -151,9 +158,63 @@ describe("hashed files", () => {
   });
 });
 
-it("drops the caches of earlier builds and keeps this build's and anyone else's", async () => {
-  const storage = new FakeStorage();
-  for (const name of [`${CACHE_PREFIX}old`, `${CACHE_PREFIX}new`, "someone-else"]) storage.caches.set(name, new FakeCache());
-  await dropOtherCaches(storage as unknown as CacheStorage, `${CACHE_PREFIX}new`);
-  expect(await storage.keys()).toEqual([`${CACHE_PREFIX}new`, "someone-else"]);
+describe("the caches of several builds", () => {
+  const name = (build: string) => `${CACHE_PREFIX}${build}`;
+  const settled = { installing: null, active: { state: "activated" } as ServiceWorker };
+  // `unmarked` is the active cache of a build from before caches had marks.
+  async function builds(...installed: string[]) {
+    const fake = new FakeStorage();
+    fake.caches.set("someone-else", new FakeCache());
+    fake.caches.set(name("unmarked"), new FakeCache());
+    const storage = fake as unknown as CacheStorage;
+    const install = (build: string) => fillCache(storage, name(build), [`${ORIGIN}/client/assets/${build}.js`]);
+    for (const build of installed) await install(build);
+    const left = async () => (await fake.keys()).filter((n) => n.startsWith(CACHE_PREFIX)).map((n) => n.slice(CACHE_PREFIX.length));
+    return { fake, storage, install, left, drop: (own: string, workers: Parameters<typeof dropReplacedCaches>[2] = settled) => dropReplacedCaches(storage, name(own), workers) };
+  }
+
+  it("leaves only this build's once it takes over, and anyone else's", async () => {
+    const t = await builds("a", "b");
+    await takeOver(t.storage, name("b"));
+    expect(await t.fake.keys()).toEqual(["someone-else", name("b")]);
+  });
+
+  it("loses those of replaced waiting workers, and keeps the active and the waiting one's", async () => {
+    const t = await builds("a", "b", "c");
+    await t.drop("c");
+    expect(await t.left()).toEqual(["unmarked", "c"]);
+    await takeOver(t.storage, name("c"));
+    await t.install("d");
+    await t.install("e");
+    await t.drop("e");
+    expect(await t.left()).toEqual(["c", "e"]);
+  });
+
+  it("keeps the active one when a rollback installs its build again and is itself replaced", async () => {
+    const t = await builds("a");
+    await takeOver(t.storage, name("a"));
+    await t.install("b");
+    await t.install("a");
+    await t.install("c");
+    await t.drop("c");
+    expect(await t.left()).toEqual(["a", "c"]);
+  });
+
+  it.each([
+    ["another worker is installing", { ...settled, installing: {} as ServiceWorker }],
+    ["the active worker is still taking over", { installing: null, active: { state: "activating" } as ServiceWorker }],
+    ["the active worker is unknown", { installing: null, active: null }]
+  ])("all stay while %s", async (_, workers) => {
+    const t = await builds("a", "b");
+    await t.drop("b", workers);
+    expect(await t.left()).toEqual(["unmarked", "a", "b"]);
+  });
+
+  it("all stay when the worker asked to remove them has taken over since", async () => {
+    const t = await builds("a");
+    await takeOver(t.storage, name("a"));
+    await t.install("b");
+    await t.drop("a");
+    expect(await t.left()).toEqual(["a", "b"]);
+  });
 });

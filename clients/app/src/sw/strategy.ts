@@ -70,9 +70,42 @@ export async function asset(request: Request, deps: Deps, keep: (stored: Promise
   return response;
 }
 
+// Kept in a build's cache from install until its worker takes over.
+const WAITING = "/client/waiting";
+
+// Fills this build's cache. One that exists already may be the active
+// worker's, when a rollback installs its build again, so only a new cache
+// is marked as waiting.
+export async function fillCache(store: CacheStorage, name: string, files: string[]) {
+  const existed = await store.has(name);
+  const cache = await store.open(name);
+  if (!existed) await cache.put(WAITING, new Response());
+  await cache.addAll(files);
+}
+
+// The mark goes first: from here on open pages read this cache.
+export async function takeOver(store: CacheStorage, name: string) {
+  await (await store.open(name)).delete(WAITING);
+  await dropOtherCaches(store, name);
+}
+
+// Run by the waiting worker: removes the caches of workers that it replaced
+// before they took over. Only the worker that filled a waiting cache reads
+// it, so no page loses files. The active worker's cache has no mark once
+// that worker is activated, nor has any cache from a build without marks.
+export async function dropReplacedCaches(store: CacheStorage, own: string, workers: Pick<ServiceWorkerRegistration, "installing" | "active">) {
+  const waiting = (cacheName: string) => store.match(WAITING, { cacheName });
+  if (!(await waiting(own))) return;
+  const names = await store.keys();
+  if (workers.installing || workers.active?.state !== "activated") return;
+  for (const name of names) {
+    if (name.startsWith(CACHE_PREFIX) && name !== own && (await waiting(name))) await store.delete(name);
+  }
+}
+
 // Removes the caches of earlier builds, pages included: a page of an
 // earlier build names files that are gone with them.
-export async function dropOtherCaches(store: CacheStorage, keep: string) {
+async function dropOtherCaches(store: CacheStorage, keep: string) {
   const names = await store.keys();
   await Promise.all(names.filter((n) => n.startsWith(CACHE_PREFIX) && n !== keep).map((n) => store.delete(n)));
 }
