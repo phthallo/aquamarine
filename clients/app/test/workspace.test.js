@@ -617,6 +617,94 @@ describe("workspace", () => {
     expect(ws.layout.tabs[0].route).toBe("page/p1");
   });
 
+  // A second window of the same member, open beside the one `setup` made.
+  async function otherWindow(server) {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    return { store, ws: workspace(store, nav, { onTabChange() {} }) };
+  }
+  const layoutSaves = (server) => server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").length;
+  const syncAll = async (...windows) => {
+    for (const w of windows) {
+      await w.store.refresh();
+      w.ws.update();
+    }
+  };
+
+  it("keeps two open windows on their own screens as each opens another, and saves nothing back", async () => {
+    const a = await setup({ tabs: [{ route: "page/p1" }], active: 0, root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "toc" })], sizes: [3, 1] } });
+    const { server } = a;
+    const b = await otherWindow(server);
+    a.ws.setRoute("page/p1");
+    b.ws.setRoute("page/p1");
+    b.ws.setRoute("calendar");
+    await wait(450);
+    await syncAll(a, b);
+    expect(a.ws.tabs()).toEqual([{ label: "Trip", active: true }]);
+    expect(b.ws.tabs()).toEqual([{ label: "Calendar", active: true }]);
+
+    a.ws.setRoute("page/p2");
+    await wait(450);
+    await syncAll(b, a);
+    expect(b.ws.tabs()).toEqual([{ label: "Calendar", active: true }]);
+    expect(a.ws.tabs()).toEqual([{ label: "Packing", active: true }]);
+
+    const saves = layoutSaves(server);
+    const pane = b.ws.el.querySelector('[data-kind="toc"]');
+    expect(pane).not.toBeNull();
+    await syncAll(a, b, a, b);
+    await wait(450);
+    expect(layoutSaves(server)).toBe(saves);
+    expect(b.ws.el.querySelector('[data-kind="toc"]')).toBe(pane);
+  });
+
+  it("takes tabs and widgets from another window while its own filtered list stays open", async () => {
+    const trip = { route: "tasks/list", filter: { tag: "trip" } };
+    const a = await setup({ tabs: [{ route: "page/p1" }, trip], active: 1 });
+    const { server, ws } = a;
+    const b = await otherWindow(server);
+    ws.setRoute("tasks/list");
+    b.ws.setRoute("tasks/list");
+    const root = { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "toc" })], sizes: [3, 1] };
+    const saveInB = async (tabs, active) => {
+      await b.store.updatePreferences({ layout: { tabs, active, root } });
+      await b.store.flush();
+      await syncAll(a);
+    };
+
+    await saveInB([trip, { route: "page/p1" }, { route: "calendar" }], 2);
+    expect(kinds(ws)).toEqual(["main", "toc"]);
+    expect(ws.layout.tabs).toEqual([trip, { route: "page/p1" }, { route: "calendar" }]);
+    expect(ws.activeTab).toEqual(trip);
+
+    // The list's own tab was filtered in another way there.
+    await saveInB([{ route: "tasks/list", filter: { tag: "home" } }, { route: "page/p1" }, { route: "calendar" }], 2);
+    expect(ws.layout.tabs).toEqual([trip, { route: "page/p1" }, { route: "calendar" }]);
+    expect(ws.activeTab).toEqual(trip);
+
+    // No tab there has this window's screen.
+    await saveInB([{ route: "page/p1" }, { route: "calendar" }], 1);
+    expect(ws.layout.tabs).toEqual([{ route: "page/p1" }, trip]);
+
+    const saves = layoutSaves(server);
+    ws.openTab("routines");
+    await wait(450);
+    expect(layoutSaves(server)).toBe(saves + 1);
+    expect(server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").at(-1).body.preferences.layout.tabs).toEqual([{ route: "page/p1" }, trip, { route: "routines" }]);
+  });
+
+  it("puts a list filtered before the first sync in the saved tab on that list, keeping the other tabs", async () => {
+    const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "tasks/list" }, { route: "calendar" }], active: 1 } } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const ws = workspace(store, nav, { onTabChange() {} });
+    ws.setRoute("tasks/list");
+    ws.setTabFilter({ tag: "trip" });
+    await store.refresh();
+    ws.update();
+    expect(ws.layout.tabs).toEqual([{ route: "tasks/list", filter: { tag: "trip" } }, { route: "calendar" }]);
+    expect(ws.layout.active).toBe(0);
+  });
+
   it("draws an extension's widget once the extension starts after the pane", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "ext:probe:w" })], sizes: [3, 1] } });
     const pane = () => ws.el.querySelector('[data-kind="ext:probe:w"]');
