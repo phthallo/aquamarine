@@ -47,6 +47,10 @@ pub(crate) const SELF_TUNE: &str = "SelfTuneJob";
 pub(crate) const AUTO_OFFER: &str = "AutoOfferJob";
 /// Not from Rails: the server stats page's daily counts.
 pub(crate) const INSTANCE_STATS: &str = "InstanceStatsJob";
+/// Not from Rails: asks the model for a browser task's next actions.
+pub(crate) const BROWSER_TURN: &str = "BrowserTurnJob";
+/// Not from Rails: ends the browser tasks whose time is up.
+pub(crate) const BROWSER_DUE: &str = "BrowserDueJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -63,6 +67,7 @@ pub(crate) fn timeout(kind: &str) -> Duration {
         PUSH | SYNC | PROCESS_INBOUND => 5,
         // The run page calls a run stale after `STALE_AFTER_MINUTES` (15).
         AI_RUN => 15,
+        BROWSER_TURN => 10,
         SYNC_ALL | DAILY_REPORT | WEEKLY_REPORT | SESSION_CLEANUP => 15,
         _ => 5,
     };
@@ -94,6 +99,8 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         SELF_TUNE => ai::self_tuning::tune(pool, &args).await,
         AUTO_OFFER => ai::auto_offer::offer(pool, &args).await,
         INSTANCE_STATS => crate::instance_stats::nightly(pool).await,
+        BROWSER_TURN => ai::browser::perform(pool, &args).await,
+        BROWSER_DUE => ai::browser::sweep(pool).await,
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             mailer::deliver(pool, kind, &args).await
         }
@@ -104,8 +111,10 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
 /// What a job that failed for good leaves behind (Solid Queue's failed
 /// execution, plus the job's own clean-up).
 pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
-    if kind == AI_RUN {
-        ai::agent::discarded(pool, args).await;
+    match kind {
+        AI_RUN => ai::agent::discarded(pool, args).await,
+        BROWSER_TURN => ai::browser::discarded(pool, args).await,
+        _ => {}
     }
 }
 

@@ -197,6 +197,12 @@ impl Drop for Slot {
     }
 }
 
+/// Turns true when the server shuts down, for a stream outside this module.
+pub(crate) fn closing(pool: &PgPool) -> watch::Receiver<bool> {
+    HUB.start(pool);
+    HUB.closing.subscribe()
+}
+
 /// Open streams would hold the graceful shutdown until they end, so they
 /// end on the same signals.
 async fn watch_shutdown() {

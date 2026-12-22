@@ -28,6 +28,7 @@ pub(crate) mod studio_agents;
 pub(crate) mod study_agents;
 pub(crate) mod task_agents;
 
+use super::browser::results;
 use super::history;
 use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
@@ -159,6 +160,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     handoff::TOOL,
     super::self_tuning::TOOL,
     super::auto_offer::TOOL,
+    results::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
@@ -924,6 +926,13 @@ pub(super) fn tools() -> Vec<Tool> {
             super::auto_offer::input_schema(),
             &["agent", "tier", "before"],
         ),
+        tool(
+            results::TOOL,
+            "write:notes",
+            results::DESCRIPTION,
+            results::input_schema(),
+            &["title", "cards"],
+        ),
     ]
 }
 
@@ -1434,10 +1443,11 @@ fn outline(body: &str) -> String {
 
 const CANVAS_BODY: &str =
     "this note is a canvas; change its cards with notes_add_card and notes_edit_canvas";
+const BAD_CANVAS: &str = "this canvas cannot be read";
 const SEALED_CHANGE: &str =
     "this note is end-to-end encrypted; change it on a device that holds the key";
 /// The gap the app keeps between a placed card and the cards around it.
-const CARD_GAP: i64 = 24;
+pub(super) const CARD_GAP: i64 = 24;
 
 /// A new card for `canvas_body` at the free spot nearest its cards, as
 /// the app's `freeSpot` finds one: rings of card-sized steps around the
@@ -1447,16 +1457,16 @@ fn with_card(canvas_body: &str, mut card: Map<String, Value>) -> Result<String, 
     let mut canvas: Value = if canvas_body.trim().is_empty() {
         json!({ "nodes": [], "edges": [] })
     } else {
-        serde_json::from_str(canvas_body).map_err(|_| refused("this canvas cannot be read"))?
+        serde_json::from_str(canvas_body).map_err(|_| refused(BAD_CANVAS))?
     };
     let Some(fields) = canvas.as_object_mut() else {
-        return Err(refused("this canvas cannot be read"));
+        return Err(refused(BAD_CANVAS));
     };
     let nodes = fields
         .entry("nodes")
         .or_insert_with(|| json!([]))
         .as_array_mut()
-        .ok_or_else(|| refused("this canvas cannot be read"))?;
+        .ok_or_else(|| refused(BAD_CANVAS))?;
     let at = |n: &Value, key: &str| n.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64;
     let boxes: Vec<(i64, i64, i64, i64)> = nodes
         .iter()
@@ -1509,9 +1519,16 @@ fn with_card(canvas_body: &str, mut card: Map<String, Value>) -> Result<String, 
     Ok(canvas.to_string())
 }
 
+/// `canvas_body` with a browser task's cards.
+fn with_results(canvas_body: &str, args: &Map<String, Value>) -> Result<String, ApiError> {
+    let cards = array(args.get("cards"));
+    let cards: Vec<String> = cards.iter().map(params::to_s).collect();
+    results::place(canvas_body, &text(args, "title"), &cards).ok_or_else(|| refused(BAD_CANVAS))
+}
+
 /// A text card sized as the app sizes an answer it places: 360 wide, a
 /// line per 44 characters.
-fn text_card(text: &str) -> Map<String, Value> {
+pub(super) fn text_card(text: &str) -> Map<String, Value> {
     let lines: i64 = text
         .split('\n')
         .map(|l| (l.chars().count().div_ceil(44).max(1)) as i64)
@@ -2141,7 +2158,16 @@ async fn result(
             .await?;
             opened_page(conn, ws, keys, page).await?
         }
-        "notes_add_card" | "notes_edit_canvas" => {
+        results::TOOL if id.is_empty() => {
+            let mut attrs = Map::new();
+            attrs.insert("title".into(), json!(text(args, "title")));
+            attrs.insert("kind".into(), json!(canvas::KIND));
+            attrs.insert("body".into(), json!(with_results("", args)?));
+            let changes = &mut writes.changes;
+            let page = save_page(conn, account, changes, keys, None, &cast(attrs)).await?;
+            note_answer(opened_page(conn, ws, keys, page).await?, "")?
+        }
+        "notes_add_card" | "notes_edit_canvas" | results::TOOL => {
             let page = find_id(conn, "pages", account, &id).await?;
             if !is_canvas(conn, page).await? {
                 return Err(refused("this note is not a canvas"));
@@ -2152,10 +2178,10 @@ async fn result(
                 _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
                 _ => String::new(),
             };
-            let edited = if name == "notes_edit_canvas" {
-                edited_canvas(&body, args)?
-            } else {
-                with_card(&body, new_card(conn, ws, keys, args).await?)?
+            let edited = match name {
+                "notes_edit_canvas" => edited_canvas(&body, args)?,
+                results::TOOL => with_results(&body, args)?,
+                _ => with_card(&body, new_card(conn, ws, keys, args).await?)?,
             };
             let mut attrs = Map::new();
             attrs.insert("body".into(), json!(edited));

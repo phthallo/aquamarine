@@ -803,6 +803,13 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
 - [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments, step?, outputs? }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`. A run of steps takes a tool step's call alone, with `step` and `outputs`, checked against the saved step; cases `ai/workflows-device-loop`, `device/steps-run-on-device`)
 - [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/browser/tasks (full session; `{ prompt, sites?, canvas_id?, page_id? }`, answered 202 with the run; cases `browser/`)
+- [x] POST /api/v1/browser/tasks/:id/pause (full session)
+- [x] GET /api/v1/browser/tasks/:id (this and the four below need `browser:tasks`; the last three also need the header `X-Aquamarine-Task-Key`)
+- [x] POST /api/v1/browser/tasks/:id/start (once; answers the key)
+- [x] GET /api/v1/browser/tasks/:id/resume
+- [x] GET /api/v1/browser/tasks/:id/events (server-sent events; `Last-Event-ID`)
+- [x] POST /api/v1/browser/tasks/:id/messages
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)
 - [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen)
@@ -2619,7 +2626,7 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered, workflows failures paused (`paused`), and workflows whose newest run a token or run limit stopped (`capped`); a paused or capped agent's workflow carries `agent: {id, name}`)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered, workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)
 

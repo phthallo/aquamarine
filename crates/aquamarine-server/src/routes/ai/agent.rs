@@ -424,7 +424,7 @@ fn status_words(status: ActionStatus) -> &'static str {
 }
 
 /// Why a run stopped early.
-enum Stop {
+pub(super) enum Stop {
     /// The server's own sentence for why the run stopped, which is the
     /// run's error.
     Provider(String),
@@ -452,14 +452,14 @@ impl From<sqlx::Error> for Stop {
 }
 
 #[derive(Clone)]
-struct Run {
+pub(super) struct Run {
     id: Uuid,
     user_id: Uuid,
     account_id: Uuid,
     workflow_id: Option<Uuid>,
     ai_provider_id: Option<Uuid>,
-    prompt: String,
-    context: Map<String, Value>,
+    pub(super) prompt: String,
+    pub(super) context: Map<String, Value>,
     conversation_id: Uuid,
     created_at: chrono::NaiveDateTime,
 }
@@ -570,7 +570,7 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
 // A model answer that cannot be parsed stops the run as `Stop::Model`, with
 // the provider's name in its message. The app puts its own Try again button
 // after a failed run's error.
-const SERVER_ERROR: &str = "The run stopped because of a server error.";
+pub(super) const SERVER_ERROR: &str = "The run stopped because of a server error.";
 /// A keyed run's error in place of the provider's own text.
 const MODEL_ERROR: &str = "The AI provider answered with an error.";
 const NOBODY_HERE: &str = "Nobody is here to answer or see this. Decide for yourself and carry on.";
@@ -701,7 +701,7 @@ async fn run_steps(
 }
 
 /// The error a stopped run is saved with; none for a run the user stopped.
-fn run_error(id: Uuid, keyed: bool, stop: Stop) -> Option<String> {
+pub(super) fn run_error(id: Uuid, keyed: bool, stop: Stop) -> Option<String> {
     match stop {
         Stop::Provider(message) => Some(message),
         Stop::Model(_) if keyed => Some(MODEL_ERROR.to_string()),
@@ -777,7 +777,7 @@ async fn end(
 /// reached, the answer broke off, it is rate limiting or overloaded, or it
 /// failed on its side (5xx). A refused key, an unknown model or an answer
 /// that does not parse fails the same way again.
-fn transient(message: &str) -> bool {
+pub(super) fn transient(message: &str) -> bool {
     // A workflow step's error ends with the provider's own.
     let message = message.rsplit(" stopped: ").next().unwrap_or(message);
     message.starts_with("Could not reach ")
@@ -817,11 +817,7 @@ async fn drive(
     let mut conn = pool.acquire().await?;
     let (setting, author) = setting(&mut conn, pool, run).await?;
     let ws = &setting.ws;
-    let provider = match run.ai_provider_id {
-        Some(id) => providers::load(&mut conn, id).await?,
-        None => None,
-    }
-    .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
+    let provider = provider_of(&mut conn, run).await?;
     let Mode {
         light,
         capture,
@@ -962,16 +958,25 @@ async fn made_changes(pool: &PgPool, run: Uuid) -> Result<bool, sqlx::Error> {
         .await
 }
 
+/// The model a run asks.
+pub(super) async fn provider_of(conn: &mut PgConnection, run: &Run) -> Result<Provider, Stop> {
+    match run.ai_provider_id {
+        Some(id) => providers::load(conn, id).await?,
+        None => None,
+    }
+    .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))
+}
+
 /// Who a run acts as, and where.
-struct Setting {
+pub(super) struct Setting {
     account: Account,
     user_name: String,
-    timezone: String,
+    pub(super) timezone: String,
     ws: Ws,
 }
 
 /// The run's [`Setting`], and the author its tools write as.
-async fn setting(
+pub(super) async fn setting(
     conn: &mut PgConnection,
     pool: &PgPool,
     run: &Run,
@@ -1707,8 +1712,8 @@ const RUN_ENDED: &str = "This run has ended.";
 const RUN_COLUMNS: &str = "id, user_id, account_id, workflow_id, ai_provider_id, prompt, \
      context, conversation_id, created_at";
 
-/// The run `id` while it runs and a device drives it.
-async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
+/// The run `id` while it runs.
+pub(super) async fn running(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
     let row = sqlx::query(&format!(
         "SELECT {RUN_COLUMNS}, status FROM ai_runs WHERE id = $1"
     ))
@@ -1719,7 +1724,12 @@ async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
     if row.try_get::<RunStatus, _>("status")? != RunStatus::Running {
         return Err(Stop::Cancelled);
     }
-    let run = Run::from(&row)?;
+    Ok(Run::from(&row)?)
+}
+
+/// The run `id` while it runs and a device drives it.
+async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
+    let run = running(conn, id).await?;
     if run.context.get("device_loop") != Some(&Value::Bool(true)) {
         return Err(Stop::Provider(
             "Only a run that one of your devices drives takes this.".into(),
@@ -1752,11 +1762,7 @@ async fn keyed_reads(
     workflow: Uuid,
     zone: Tz,
 ) -> Result<workflow_keys::Held, Stop> {
-    let provider = match run.ai_provider_id {
-        Some(id) => providers::load(conn, id).await?,
-        None => None,
-    }
-    .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
+    let provider = provider_of(conn, run).await?;
     let row = workflow_keys::KeyedRun {
         id: run.id,
         user: run.user_id,
@@ -1846,7 +1852,7 @@ async fn add_usage(pool: &PgPool, run: Uuid, input: i64, output: i64) -> Result<
 /// text is stored on the run as it arrives. If the turn fails, the run's
 /// reply goes back to `before`, so a failed run never ends on half a
 /// sentence.
-async fn turn(
+pub(super) async fn turn(
     pool: &PgPool,
     run: Uuid,
     before: Option<&str>,
@@ -3500,7 +3506,11 @@ struct Seen {
 }
 
 /// Writes on the run's row where the outside text it has read came from.
-async fn store_outside(conn: &mut PgConnection, run: Uuid, outside: &Outside) -> sqlx::Result<()> {
+pub(super) async fn store_outside(
+    conn: &mut PgConnection,
+    run: Uuid,
+    outside: &Outside,
+) -> sqlx::Result<()> {
     sqlx::query("UPDATE ai_runs SET context = context || $2::jsonb WHERE id = $1")
         .bind(run)
         .bind(outside.to_context())

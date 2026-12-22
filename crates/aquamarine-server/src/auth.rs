@@ -69,11 +69,12 @@ pub const ALL_SCOPES: &[&str] = &[
     "publish:notes",
     "run:workflows",
     "propose:workflows",
+    "browser:tasks",
 ];
 
 /// Scopes for an outside client of the member's: an extension never
 /// declares them, so neither its token nor its workflows hold them.
-pub const OUTSIDE_SCOPES: &[&str] = &["run:workflows", "propose:workflows"];
+pub const OUTSIDE_SCOPES: &[&str] = &["run:workflows", "propose:workflows", "browser:tasks"];
 
 /// The broad extension scopes, each of which may be narrowed to one
 /// extension as `<scope>:<extension id>`.
@@ -1165,7 +1166,11 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
             } else {
                 Err(ApiError::with(
                     StatusCode::FORBIDDEN,
-                    json!({ "error": format!("scope {} required", missing.join(" ")), "scopes": missing }),
+                    json!({
+                        "error": format!("scope {} required", missing.join(" ")),
+                        "code": "scope_required",
+                        "scopes": missing,
+                    }),
                 ))
             }
         }

@@ -484,11 +484,13 @@ pub(super) async fn own_tools(
     let mut tools = Vec::new();
     for tool in workspace::tools() {
         // Only an agent's run hands work on (`handing_off`), and only the
-        // Self-tuning and Auto offer jobs propose a tuning or a tier.
+        // Self-tuning and Auto offer jobs propose a tuning or a tier, and
+        // only a browser task its results.
         if workspace::MCP_TOOLS.contains(&tool.name)
             || tool.name == workspace::handoff::TOOL
             || tool.name == super::self_tuning::TOOL
             || tool.name == super::auto_offer::TOOL
+            || tool.name == super::browser::results::TOOL
         {
             continue;
         }
@@ -788,6 +790,26 @@ pub(super) async fn server_tools(
     Ok(tools)
 }
 
+/// `WEB_SEARCH`.
+pub(super) fn search_tool() -> Tool {
+    Tool {
+        name: WEB_SEARCH.into(),
+        description: "Search the web. Answers each result's title, URL and an excerpt. Use it for facts outside the workspace or newer than your training, and cite the URLs you used.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "What to search for" },
+                "count": { "type": "integer", "minimum": 1, "maximum": web_search::MAX_RESULTS, "description": "How many results, 5 if left out" },
+            },
+            "required": ["query"],
+        }),
+        write: false,
+        server: None,
+        remote_name: None,
+        extension: None,
+    }
+}
+
 impl Toolbox {
     pub(super) async fn load(
         conn: &mut PgConnection,
@@ -800,22 +822,7 @@ impl Toolbox {
         let rules = send_rules(&author.preferences, &Value::Null);
         let search = web_search::find(conn, user).await?;
         if search.is_some() {
-            tools.push(Tool {
-                name: WEB_SEARCH.into(),
-                description: "Search the web. Answers each result's title, URL and an excerpt. Use it for facts outside the workspace or newer than your training, and cite the URLs you used.".into(),
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "query": { "type": "string", "description": "What to search for" },
-                        "count": { "type": "integer", "minimum": 1, "maximum": web_search::MAX_RESULTS, "description": "How many results, 5 if left out" },
-                    },
-                    "required": ["query"],
-                }),
-                write: false,
-                server: None,
-                remote_name: None,
-                extension: None,
-            });
+            tools.push(search_tool());
         }
         Ok(Self {
             tools,
@@ -1529,7 +1536,7 @@ impl Toolbox {
             .await?;
             (reply.text, reply.error)
         } else if tool.name == WEB_SEARCH {
-            self.web_search(&args).await?
+            search_web(self.search.clone(), &args).await?
         } else if tool.name == WEB_FETCH
             && self.unlisted(&args.get("url").map(params::to_s).unwrap_or_default())
         {
@@ -1582,41 +1589,44 @@ impl Toolbox {
             read.push(kind);
         }
     }
+}
 
-    async fn web_search(&self, args: &Map<String, Value>) -> Result<(String, bool), ApiError> {
-        let query =
-            params::strip(&args.get("query").map(params::to_s).unwrap_or_default()).to_string();
-        if query.is_empty() {
-            return Ok(("Give a query to search for.".into(), true));
-        }
-        let Some(search) = self.search.clone() else {
-            return Ok(("There is no tool called web_search.".into(), true));
-        };
-        let count = args
-            .get("count")
-            .filter(|c| !c.is_null())
-            .map_or(5, workspace::to_i)
-            .clamp(1, web_search::MAX_RESULTS) as usize;
-        let asked = query.clone();
-        let found = tokio::task::spawn_blocking(move || web_search::run(&search, &asked, count))
-            .await
-            .map_err(|_| internal("the web search panicked"))?;
-        Ok(match found {
-            Err(message) => (message, true),
-            Ok(hits) if hits.is_empty() => (format!("No results for {query}."), false),
-            Ok(hits) => (
-                hits.iter()
-                    .enumerate()
-                    .map(|(i, h)| {
-                        params::strip(&format!("{}. {}\n{}\n{}", i + 1, h.title, h.url, h.snippet))
-                            .to_string()
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n\n"),
-                false,
-            ),
-        })
+/// Runs `WEB_SEARCH` with the member's `search`.
+pub(super) async fn search_web(
+    search: Option<web_search::Stored>,
+    args: &Map<String, Value>,
+) -> Result<(String, bool), ApiError> {
+    let query = params::strip(&args.get("query").map(params::to_s).unwrap_or_default()).to_string();
+    if query.is_empty() {
+        return Ok(("Give a query to search for.".into(), true));
     }
+    let Some(search) = search else {
+        return Ok(("There is no tool called web_search.".into(), true));
+    };
+    let count = args
+        .get("count")
+        .filter(|c| !c.is_null())
+        .map_or(5, workspace::to_i)
+        .clamp(1, web_search::MAX_RESULTS) as usize;
+    let asked = query.clone();
+    let found = tokio::task::spawn_blocking(move || web_search::run(&search, &asked, count))
+        .await
+        .map_err(|_| internal("the web search panicked"))?;
+    Ok(match found {
+        Err(message) => (message, true),
+        Ok(hits) if hits.is_empty() => (format!("No results for {query}."), false),
+        Ok(hits) => (
+            hits.iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    params::strip(&format!("{}. {}\n{}\n{}", i + 1, h.title, h.url, h.snippet))
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            false,
+        ),
+    })
 }
 
 /// What a capture run's `web_fetch` of a page not in the message answers.

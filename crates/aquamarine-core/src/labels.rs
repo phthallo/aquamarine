@@ -112,6 +112,8 @@ pub struct Labels {
 pub enum Kind {
     WebSearch,
     WebFetch,
+    /// An action in a tab of the member's own browser.
+    Browser,
     /// Another service's tool.
     Remote,
     /// A tool of a listed service that only reads and that the member
@@ -165,9 +167,11 @@ impl Verdict {
 /// wait after an encrypted read unless the run may save after reading. A
 /// call that sends out is never made by a limited run, a keyed run sends
 /// only its search and only by its grant, and otherwise each label applies
-/// its setting, the stricter one winning. A page fetch or search is not
-/// held back by having read outside text, since reading more of the web is
-/// what such a run does; it still carries the label onward. Reading more of
+/// its setting, the stricter one winning. A page fetch, a search or a
+/// browser action is not held back by having read outside text, since
+/// reading more of the web is what such a run does; it still carries the
+/// label onward, and a browser task's own permissions decide what it may
+/// send. Reading more of
 /// the one connected service the outside text came from doesn't ask either:
 /// the call goes to that service alone. Block still blocks it.
 pub fn decide(run: &Run, sink: Sink, kind: Kind) -> Verdict {
@@ -191,7 +195,7 @@ pub fn decide(run: &Run, sink: Sink, kind: Kind) -> Verdict {
             setting: None,
         },
         Sink::Outbound | Sink::Publish => {
-            let web = matches!(kind, Kind::WebSearch | Kind::WebFetch);
+            let web = matches!(kind, Kind::WebSearch | Kind::WebFetch | Kind::Browser);
             let sealed = match (sealed_read, kind) {
                 (false, _) => Verdict::ALLOW,
                 (true, Kind::WebSearch) if run.search_after_read => Verdict::ALLOW,
@@ -314,7 +318,7 @@ mod tests {
 
     #[test]
     fn the_web_is_read_again_after_outside_text_but_not_after_encrypted_data() {
-        for kind in [Kind::WebFetch, Kind::WebSearch] {
+        for kind in [Kind::WebFetch, Kind::WebSearch, Kind::Browser] {
             assert_eq!(
                 decide(&run(false, true), Sink::Outbound, kind).rule,
                 Rule::Allow
@@ -344,7 +348,7 @@ mod tests {
             limited: true,
             ..run(false, false)
         };
-        for kind in [Kind::WebFetch, Kind::WebSearch, Kind::Remote] {
+        for kind in [Kind::WebFetch, Kind::WebSearch, Kind::Browser, Kind::Remote] {
             assert_eq!(decide(&limited, Sink::Outbound, kind).rule, Rule::Block);
         }
         let keyed = Run {
