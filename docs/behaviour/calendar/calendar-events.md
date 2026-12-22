@@ -112,7 +112,7 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 |---|---|---|
 | Click vs drag | One slot vs the covered slots. | Dragging up or down changes the span. |
 | Kind "Event" or "Task" | Chooses what is saved. | Switching changes the form. |
-| Event from Google Calendar | With "Send calendar events to Google" on, it can be changed, dragged and deleted, and the change goes to Google ([integrations](../external/integrations.md)). With it off, the sheet's details are disabled, only tags and linked records can change, and there is no "Delete"; a change made through the API, MCP or the AI stays here. | No effect. |
+| Event from Google Calendar | With "Send calendar events to Google" on, it can be changed, dragged and deleted, and the change goes to Google ([integrations](../external/integrations.md)). With it off, the sheet's details are disabled, only tags and linked records can change, and there is no "Delete"; a change made through the API, MCP or the AI waits until the setting is on, and a deletion is never sent. | No effect. |
 | Event from an extension | Opens its record. | No effect. |
 | Repeating event | Occurrences show as blocks. Saving, dragging and deleting one ask whether the change applies to this event, this and following events, or all events. | No effect. |
 | Encrypted calendar, key on this device | Text sealed on save. | No effect. |

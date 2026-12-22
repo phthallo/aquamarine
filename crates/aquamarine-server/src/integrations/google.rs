@@ -483,7 +483,7 @@ async fn apply_remote(
             .map(|(kind, id)| (kind.to_string(), id)),
         None => None,
     };
-    let local = match &record {
+    let mut local = match &record {
         Some((kind, id)) if kind == "CalendarEvent" => {
             // Deleted here since the line above.
             let Some(local) = events::lock(&mut tx, connection.id, *id).await? else {
@@ -539,6 +539,9 @@ async fn apply_remote(
     let (Some(starts), Some(ends), all_day) = times_for(event, zone) else {
         return Ok(());
     };
+    if let (Some(local), Some(link)) = (&mut local, &link) {
+        local.give_way(&mut tx, connection.id, link, event).await?;
+    }
 
     match &record {
         Some((kind, id)) if kind == events::TASK => {
@@ -557,7 +560,10 @@ async fn apply_remote(
             // Pushed by another Aquamarine install of the same account.
         }
         _ if link.is_none()
-            && events::relink(&mut tx, connection, calendar, &external_id, &etag).await? => {}
+            && events::relink(&mut tx, connection, calendar, &external_id, &etag).await? =>
+        {
+            events::saw(&mut tx, connection.id, event).await?;
+        }
         _ => {
             let summary = text(event.get("summary")).filter(|s| !params::blank(s));
             let meeting_url = text(event.get("hangoutLink")).or_else(|| {
@@ -634,6 +640,7 @@ async fn apply_remote(
             .bind(time::now())
             .execute(&mut *tx)
             .await?;
+            events::saw(&mut tx, connection.id, event).await?;
         }
     }
     let events = changes.save(&mut tx).await?;

@@ -65,10 +65,11 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - If a task's event is made all-day in Google, the task moves to the event's first day and keeps its time of day and duration. The event stays all-day until the task's time is changed in Aquamarine.
 - Deleting a task's event in Google unschedules the task. If the task's time was changed here and not sent yet, the task keeps the new time and a new event is made.
 - When "Send calendar events to Google" is on (default off), creating, changing or deleting an event in Aquamarine does the same in Google: its title, location, description and times. This includes changes to events that came from Google. While it is off, no calendar event is written to Google. It has no effect on tasks.
+- An event already in Google that is changed here while "Send calendar events to Google" is off waits. The change goes with the first sync after the option is turned on, within about 5 minutes. If the same field is changed in Google after the change here, Google's value is kept and read in. Deleting an event while the option is off never deletes it in Google.
 - Events made before it was turned on are not sent by themselves. An admin can send those that have not ended with "Earlier events" on the Google Calendar page ([connections](../settings/connections.md)). A task scheduled before Google was connected is sent at its next change.
 - Google can refuse a change, for example to an event that someone else organises. The change stays in Aquamarine, Google keeps its own version, and the event's sheet says so ([calendar events](../calendar/calendar-events.md)). It is not sent again until the event changes again.
 - An event sent once is never made twice, even when Google's answer is lost. A change that fails to send waits and is tried again by the next push and by every sync. If the option for tasks or events is turned off meanwhile, the change waits until it is turned on again.
-- If the event also changed in Google, the fields changed here are sent and the others are read in. This applies to tasks and calendar events. A calendar event changed in Google and deleted here before that change was read stays in Google and comes back here. A calendar event deleted in Google and changed here stays here and is no longer linked.
+- If the event also changed in Google, the fields changed here are sent and the others are read in. This applies to tasks and calendar events, except calendar events changed while sending is off, as above. A calendar event changed in Google and deleted here before that change was read stays in Google and comes back here. A calendar event deleted in Google and changed here stays here and is no longer linked.
 - Repeating events are not sent. Google's copy of an event that is made repeating here is left as it was.
 - If the connection's permissions do not cover writing, its status becomes "Sign-in expired" and nothing is sent until an admin connects again. The changes wait.
 - Google mails no guests about changes made this way, and the meeting link is not sent.
@@ -92,7 +93,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 | Slack reply on done off | No reply in the thread. | Applies to the next completion. |
 | Slack plan channel empty | No plan is posted. | Applies to the next day's plan. |
 | Google "Add scheduled tasks" off | Tasks are not sent to Google. | Existing Google events for tasks stay, and changes to them in Google are still read. Changes made here to those tasks are sent once it is on again. |
-| Google "Send calendar events" off | Calendar events are not sent to Google. | Events already in Google stay; changes made while it is off are never sent. |
+| Google "Send calendar events" off | Calendar events are not sent to Google. | Events already in Google stay. Changes made here to those events are sent once it is on again, unless Google changed the same field later; deletions are never sent. |
 | Todoist "Send new tasks" off | New tasks stay in Aquamarine; tasks already linked still update. | Applies to the next new task. |
 | Server not on https | Google changes arrive by the regular check only. | No effect. |
 | Not configured by the server's owner | Row reads "Not set up on this server". | Not applicable. |
@@ -156,7 +157,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 
 ## Open questions and verification
 
-- **Known gap:** a change made to an event already in Google while "Send calendar events to Google" is off is never sent, and the server still answers "synced" for that event once the setting is on again.
+- **Known limit:** Google gives one time of change for a whole event. If an event changed while sending is off had two changes in Google that were read together, one before and one after the change here, both count as later.
 - **Not confirmed:** conflict behaviour when both sides edit the same Todoist item, and Slack posting to a private channel.
 - **Not confirmed:** the daily plan's post time, given by the workspace's end of workday; the job also sends the report email ([email](email.md)).
 - **Not confirmed:** field mapping for Google Calendar and Todoist beyond what is listed above.
