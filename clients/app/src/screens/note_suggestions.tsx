@@ -896,8 +896,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!host || !host.isConnected) { setRows([]); return; }
     const box = host.getBoundingClientRect();
     const left = box.width - (parseFloat(getComputedStyle(host).paddingRight) || 0);
-    const pane = (host.closest(".main") ?? host.parentElement ?? host).getBoundingClientRect();
-    setGeom({ left, free: Math.round(pane.right - box.left - left) });
+    // Up to the pane's vertical scrollbar, which takes room from its content.
+    const pane = host.closest(".main") ?? host.parentElement ?? host;
+    const right = pane.getBoundingClientRect().left + pane.clientLeft + pane.clientWidth;
+    setGeom({ left, free: Math.floor(right - box.left - left) });
     let last = -Infinity;
     const gap = mode() === "rows" ? ROW_HEIGHT + 4 : 12;
     setRows(rowItems(latest)
@@ -2302,7 +2304,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     <>
       <Show when={hostEl()}>{(host) => (
         <Portal mount={host()}>
-          <div class="sg-rows" data-mode={mode()} style={{ left: `${geom().left + lane().left}px`, width: `${lane().width}px` }}>
+          <div class="sg-rows" data-mode={mode()} style={{ left: `${geom().left + lane().left}px`, width: `${lane().width}px`, "--sg-room": `${geom().free - lane().left - lane().width}px` }}>
             <For each={rows()}>{(r) => (
               <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} question={r.question} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
                 onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
