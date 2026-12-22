@@ -1466,3 +1466,19 @@ export interface Provider {
   connection: Connection | null;
 }
 
+// The calendars of the connected Google account. A calendar's id is a value
+// of the connection's `calendar_id` setting. None are listed while
+// `sign_in_again` is true.
+export interface GoogleCalendars {
+  calendars: { id: string; name: string; primary: boolean; writable: boolean }[];
+  sign_in_again: boolean;
+}
+
+// The events made here that are not in Google Calendar: `ready` ones can be
+// sent, repeating and encrypted ones can't.
+export interface EarlierEvents {
+  ready: number;
+  repeating: number;
+  encrypted: number;
+}
+

@@ -18,8 +18,8 @@ const abandoned = { status: "needs_sign_in", tools_refreshed_at: null } as const
 
 afterEach(() => { document.body.innerHTML = ""; });
 
-async function open(tab: string, options: { services: AiService[]; connections?: unknown[]; ai?: boolean }) {
-  const fake = fakeServer({ aiEnabled: options.ai ?? true, services: options.services, connections: options.connections ?? [] });
+async function open(tab: string, { ai, ...options }: { services: AiService[]; ai?: boolean; [option: string]: unknown }) {
+  const fake = fakeServer({ aiEnabled: ai ?? true, ...options });
   const calls: { method: string; path: string; body: Record<string, unknown> | null }[] = [];
   const fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
     const path = new URL(String(input)).pathname.replace(/^\/api\/v1/, "");
@@ -37,7 +37,7 @@ async function open(tab: string, options: { services: AiService[]; connections?:
   await settle();
   const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text);
   const group = (title: string) => [...el.querySelectorAll<HTMLElement>(".group")].find((g) => g.querySelector("h2")?.textContent === title);
-  return { el, calls, opened, button, group };
+  return { el, calls, opened, button, group, fake };
 }
 
 describe("the list of services", () => {
@@ -112,5 +112,93 @@ describe("a service's page", () => {
     channels.click();
     await settle();
     expect(calls).toEqual([{ method: "PATCH", path: "/ai/servers/s-slack", body: { allowed_tools: ["search", "channel", "thread"] } }]);
+  });
+});
+
+describe("the Google Calendar page", () => {
+  const google = (settings: Record<string, unknown> = {}) => ({
+    provider: "google_calendar", name: "Google Calendar", summary: "", configured: true,
+    settings: [
+      { key: "push_events", label: "Send calendar events to Google", type: "boolean", default: false },
+      { key: "calendar_id", label: "Calendar", type: "text", default: "primary" }
+    ],
+    connection: { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: { push_events: false, calendar_id: "primary", ...settings } }
+  });
+  const calendars = [
+    { id: "primary", name: "Ada", primary: true, writable: true },
+    { id: "holidays", name: "Holidays", primary: false, writable: false },
+    { id: "work", name: "Work", primary: false, writable: true }
+  ];
+  const page = (settings: Record<string, unknown>, options: Record<string, unknown>) =>
+    open("integrations/google_calendar", { services: [], connections: [google(settings)], ...options });
+  const picker = (el: HTMLElement) => el.querySelector<HTMLSelectElement>("select")!;
+  const rowOf = (el: HTMLElement, label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label);
+
+  it("saves the calendar picked and sets the read-only ones apart", async () => {
+    const { el, fake } = await page({}, { googleCalendars: { calendars } });
+    expect(picker(el).selectedOptions[0].textContent).toBe("Ada");
+    expect([...el.querySelectorAll("optgroup[label='Read only'] option")].map((o) => o.textContent)).toEqual(["Holidays"]);
+    expect(rowOf(el, "Calendar")!.textContent).not.toContain("nothing can be sent");
+
+    picker(el).value = "holidays";
+    picker(el).dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(fake.state.connections[0].connection.settings.calendar_id).toBe("holidays");
+    expect(picker(el).value).toBe("holidays");
+    expect(rowOf(el, "Calendar")!.textContent).toContain("nothing can be sent");
+  });
+
+  it("keeps a saved calendar that is no longer listed", async () => {
+    const { el } = await page({ calendar_id: "gone@group.test" }, { googleCalendars: { calendars } });
+    expect(picker(el).value).toBe("gone@group.test");
+    expect(rowOf(el, "Calendar")?.textContent).toContain("Not in this Google account any more");
+  });
+
+  it("offers to sign in again until the account can list its calendars", async () => {
+    const { el, button, fake } = await page({}, { googleCalendars: { sign_in_again: true } });
+    expect(picker(el)).toBeNull();
+    button("Sign in again")!.click();
+    await settle();
+    expect(fake.state.requests.some((r) => r.method === "POST" && r.path === "/settings/connections")).toBe(true);
+
+    fake.state.googleCalendars = { calendars };
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(picker(el).value).toBe("primary");
+  });
+
+  it("shows why the calendars did not load, with the way to try again", async () => {
+    const { el, button, fake } = await page({}, { googleCalendars: { error: "Google did not answer." } });
+    expect(rowOf(el, "Calendar")!.textContent).toContain("Google did not answer.");
+    fake.state.googleCalendars = { calendars };
+    button("Try again")!.click();
+    await settle();
+    expect(picker(el).value).toBe("primary");
+  });
+
+  it("offers the earlier events once sending is on, and says how many are being sent", async () => {
+    const { el, button, fake } = await page({}, { googleCalendars: { calendars }, earlierEvents: { ready: 12, repeating: 3, encrypted: 1 } });
+    expect(rowOf(el, "Earlier events")).toBeUndefined();
+    el.querySelector<HTMLInputElement>("[role=switch]")!.click();
+    await settle();
+    expect(rowOf(el, "Earlier events")!.textContent).toContain("3 repeating and 1 encrypted can't be sent");
+
+    button("Send 12 events")!.click();
+    await settle();
+    expect(rowOf(el, "Earlier events")!.textContent).toContain("Sending 12 events");
+    expect(button("Send 12 events")).toBeUndefined();
+    expect(fake.state.earlierEvents.ready).toBe(0);
+  });
+
+  it("offers nothing when no earlier event can be sent", async () => {
+    const { el } = await page({ push_events: true }, { googleCalendars: { calendars }, earlierEvents: { ready: 0, repeating: 3, encrypted: 0 } });
+    expect(picker(el).value).toBe("primary");
+    expect(rowOf(el, "Earlier events")).toBeUndefined();
+  });
+
+  it("asks Google nothing for a member who can't change the settings", async () => {
+    const { el, fake } = await page({ push_events: true }, { role: "member" });
+    expect(rowOf(el, "Calendar")).toBeDefined();
+    expect(fake.state.requests.filter((r) => r.path.startsWith("/settings/connections/google_calendar"))).toEqual([]);
   });
 });

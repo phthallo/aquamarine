@@ -9,6 +9,7 @@ import { attempt } from "../../notify";
 import { fmtRelative } from "../../format";
 import { confirm } from "../confirm";
 import { ConnectionChip, status, syncNow, useConnect } from "./connections";
+import { CalendarPicker, EarlierEvents } from "./google_calendar";
 import { Field, FormActions, LoadState, NEEDS_AI, Row, Secret, SwitchRow, useLoad } from "./row";
 import { ManagersOnly, PrefRow } from "./prefs";
 
@@ -314,11 +315,16 @@ function WorkspaceConnection(props: { store: Store; provider: Provider; load: ()
       <Show when={c()}>{(c) => (
         <Index each={p().settings}>{(spec) => (
           <Show when={spec().type === "boolean"} fallback={
-            <Row label={spec().label} for={`${p().provider}-${spec().key}`}>
-              <input type="text" id={`${p().provider}-${spec().key}`} value={String(c().settings[spec().key] ?? "")} onChange={(e) => void set(spec().key, e.currentTarget.value)} />
-            </Row>
+            <Show when={spec().key === "calendar_id" && store().manager} fallback={
+              <Row label={spec().label} for={`${p().provider}-${spec().key}`}>
+                <input type="text" id={`${p().provider}-${spec().key}`} value={String(c().settings[spec().key] ?? "")} onChange={(e) => void set(spec().key, e.currentTarget.value)} />
+              </Row>
+            }>
+              <CalendarPicker store={props.store} label={spec().label} value={String(c().settings.calendar_id || spec().default)} onPick={(id) => set("calendar_id", id)} onSignedIn={props.load} />
+            </Show>
           }>
             <SwitchRow label={spec().label} checked={c().settings[spec().key] === true} onChange={(on) => void set(spec().key, on)} />
+            <Show when={spec().key === "push_events" && c().settings.push_events === true && store().manager}><EarlierEvents store={props.store} /></Show>
           </Show>
         )}</Index>
       )}</Show>

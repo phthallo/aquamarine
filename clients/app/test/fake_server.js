@@ -201,6 +201,10 @@ export function fakeServer(options = {}) {
     runners: options.runners || [],
     webhooks: options.webhooks || [],
     connections: options.connections || [],
+    // What the Google account answers; `error` makes it a 502.
+    /** @type {{ calendars?: any[], sign_in_again?: boolean, error?: string }} */
+    googleCalendars: options.googleCalendars || {},
+    earlierEvents: options.earlierEvents || { ready: 0, repeating: 0, encrypted: 0 },
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
     agents: /** @type {any[]} */ (options.agents || []),
@@ -444,6 +448,23 @@ export function fakeServer(options = {}) {
     }
     const connectionSync = path.match(/^\/settings\/connections\/([^/]+)\/sync$/);
     if (connectionSync && method === "POST") return json({ ok: true }, 202);
+    if (path === "/settings/connections/google_calendar/calendars") {
+      const { error, ...found } = state.googleCalendars;
+      return error ? json({ error }, 502) : json({ sign_in_again: false, calendars: [], ...found });
+    }
+    if (path === "/settings/connections/google_calendar/events") {
+      const counts = { ...state.earlierEvents };
+      if (method === "GET") return json(counts);
+      if (!state.connections.find((c) => c.provider === "google_calendar").connection.settings.push_events) return json({ error: "Turn on sending calendar events to Google first." }, 422);
+      state.earlierEvents.ready = 0;
+      return json(counts, 202);
+    }
+    const connectionMatch = path.match(/^\/settings\/connections\/([^/]+)$/);
+    if (connectionMatch && method === "PATCH") {
+      const found = state.connections.find((c) => c.provider === connectionMatch[1]);
+      found.connection = { ...found.connection, settings: { ...found.connection.settings, ...body.settings } };
+      return json(found);
+    }
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
     if (path === "/settings/devices" && method === "POST") {
       const device = { id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
