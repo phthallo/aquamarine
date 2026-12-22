@@ -1,6 +1,6 @@
 import { Index, Show, batch, createEffect, createMemo, createRenderEffect, createRoot, createSignal, on, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
-import { dayLabel, fmtMinutes as minutes, isoDate, localDay } from "../format";
+import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
 import { isClosed, isWontDo } from "../task_status";
 import { TaskMetaLine, type MetaItem } from "./task_meta_line";
@@ -130,7 +130,6 @@ const GROUP_CAP = 5;
 const COLUMN_PAGE = 50;
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
-const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 120], ["XL", Infinity]];
 

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { PageTree, moveDestinations } from "../src/screens/page_tree";
+import { PageTree, moveDestinations, type TreeHandle } from "../src/screens/page_tree";
 import { NoteStatus } from "../src/screens/pages";
 import { HOLD_MS } from "../src/ui/press";
 
@@ -224,6 +224,138 @@ describe("page tree", () => {
     expect(listed).toBe("7h ago");
     expect(listed).toBe(header);
     store.stop();
+  });
+
+  describe("daily notes", () => {
+    // The fake server's today. The clock is set to it as well, since a title
+    // shows its year when that is not this year.
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T12:00:00Z") }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const item = (id: string, title: string, parent_id: string | null = "d", kind = "page", more = {}) => ({ id, title, kind, parent_id, body: "", tags: [], updated_at: "2026-11-01T00:00:00Z", ...more });
+    async function mountDaily(extra: object[] = []) {
+      const server = fakeServer({ pages: [
+        item("d", "Daily notes", null, "folder"), item("work", "Work", null, "folder"),
+        item("a", "2025-04-30"), item("b", "2025-12-31"), item("c", "2026-02-09"), item("e", "2026-10-31"), item("f", "2026-11-02"), item("g", "2026-11-03"),
+        ...extra
+      ] });
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      let handle: TreeHandle | undefined;
+      const mount = () => {
+        const root = document.createElement("div");
+        document.body.append(root);
+        render(() => <PageTree store={store} nav={nav} register={(h) => { handle = h; }} />, root);
+        const rows = () => [...root.querySelectorAll<HTMLElement>("[role=treeitem]")];
+        const label = (r: Element) => r.querySelector(".title")!.textContent!;
+        return { rows, row: (title: string) => rows().find((r) => label(r) === title)!, outline: () => rows().map((r) => `${r.getAttribute("aria-level")} ${label(r)}`) };
+      };
+      return { store, mount, current: () => handle!.current() };
+    }
+
+    it("groups them by year and month, and leaves the folder's other contents directly in it", async () => {
+      const { store, mount } = await mountDaily([
+        item("s", "Old journals", "d", "folder"), item("s1", "2024-01-01", "s"), item("x", "Ideas"), item("y", "2026-02-31"),
+        item("t", "2026-01-01", "d", "page", { template: true }), item("k", "2026-01-02", "d", "canvas"), item("w", "2026-03-01", "work")
+      ]);
+      const tree = mount();
+      tree.row("Daily notes").click();
+      expect(tree.outline()).toEqual([
+        "1 Daily notes", "2 Old journals", "2 2025", "2 2026", "3 February", "3 October", "3 November", "4 2 Nov", "4 3 Nov",
+        "2 1 Jan", "2 2 Jan", "2 2026-02-31", "2 Ideas", "1 Work"
+      ]);
+      tree.row("2025").click();
+      tree.row("April").click();
+      expect(tree.outline().slice(2, 6)).toEqual(["2 2025", "3 April", "4 30 Apr 2025", "3 December"]);
+      tree.row("Work").click();
+      expect(tree.outline().at(-1)).toBe("2 1 Mar");
+      store.stop();
+    });
+
+    it("remembers a month closed or opened by hand", async () => {
+      const { store, mount } = await mountDaily();
+      const tree = mount();
+      tree.row("Daily notes").click();
+      tree.row("November").click();
+      tree.row("October").click();
+      const reloaded = mount();
+      expect(["2025", "2026", "February", "October", "November"].map((t) => reloaded.row(t).getAttribute("aria-expanded"))).toEqual(["false", "true", "false", "true", "false"]);
+      store.stop();
+    });
+
+    it("keeps a month's row and its focus when a note is added to it", async () => {
+      const { store, mount } = await mountDaily();
+      const tree = mount();
+      tree.row("Daily notes").click();
+      const november = tree.row("November");
+      november.focus();
+      store.createPage("2026-11-04", "", "d");
+      await vi.waitFor(() => expect(tree.row("4 Nov")).toBeDefined());
+      expect(document.activeElement).toBe(november);
+      expect(tree.row("November")).toBe(november);
+      store.stop();
+    });
+
+    it("moves through year and month rows with the keyboard, and makes a new note from one in the folder", async () => {
+      const { store, mount, current } = await mountDaily();
+      const tree = mount();
+      const key = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      const at = () => document.activeElement!.querySelector(".title")?.textContent;
+      const expanded = () => document.activeElement!.getAttribute("aria-expanded");
+      tree.row("Daily notes").focus();
+      key("ArrowRight");
+      key("ArrowRight");
+      expect([at(), expanded()]).toEqual(["2025", "false"]);
+      expect(current()).toBe("d");
+      await vi.waitFor(() => expect(tree.rows().filter((r) => r.tabIndex === 0)).toEqual([tree.row("2025")]));
+      key("ArrowRight");
+      key("ArrowRight");
+      expect(at()).toBe("April");
+      key("Enter");
+      expect(expanded()).toBe("true");
+      key("ArrowDown");
+      expect(at()).toBe("30 Apr 2025");
+      key("ArrowLeft");
+      expect(at()).toBe("April");
+      key("ArrowLeft");
+      expect(expanded()).toBe("false");
+      key("ArrowLeft");
+      expect(at()).toBe("2025");
+      key("End");
+      expect(at()).toBe("Work");
+      store.stop();
+    });
+
+    it("moves a note dropped on a month into the folder", async () => {
+      const { store, mount } = await mountDaily([item("n", "Plan", "work")]);
+      const tree = mount();
+      tree.row("Daily notes").click();
+      tree.row("Work").click();
+      const pointer = (type: string, clientX: number) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      tree.row("Plan").dispatchEvent(pointer("pointerdown", 0));
+      window.dispatchEvent(pointer("pointermove", 30));
+      tree.row("October").dispatchEvent(pointer("pointermove", 10));
+      window.dispatchEvent(pointer("pointerup", 10));
+      expect(store.pages.get("n")!.parent_id).toBe("d");
+      store.stop();
+    });
+
+    it("opens no menu on a month, even after another row's menu", async () => {
+      const { store, mount } = await mountDaily();
+      const tree = mount();
+      tree.row("Daily notes").click();
+      const rightClick = (row: HTMLElement) => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+      // A closed menu stays in the page: jsdom never ends its exit animation.
+      const openMenu = () => document.querySelector("[role=menu][data-expanded]");
+      rightClick(tree.row("Work"));
+      await vi.waitFor(() => expect(document.activeElement?.closest("[role=menu]")).not.toBeNull());
+      expect(openMenu()).not.toBeNull();
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(openMenu()).toBeNull());
+      rightClick(tree.row("November"));
+      await wait(20);
+      expect(openMenu()).toBeNull();
+      store.stop();
+    });
   });
 
   it("stops a rename at the server's 200-character title limit", async () => {

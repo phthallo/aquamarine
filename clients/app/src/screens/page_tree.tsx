@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup, onMount, For, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, onMount, For, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { Archive, CheckSquare, ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
 import { setTemplate } from "./templates";
@@ -11,7 +11,10 @@ import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
 import { nextTask } from "../next_task";
 import { attempt, notice, undoNote } from "../notify";
-import { editedAt, fmtRelative, noteTitle } from "../format";
+import { editedAt, fmtRelative, MONTHS_LONG, noteTitle } from "../format";
+import { groupDailyNotes } from "../daily_groups";
+import { DAILY_FOLDER } from "../store/shared";
+import { dayOf } from "../zone";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
@@ -25,6 +28,12 @@ import {
 } from "~/ui/context-menu";
 
 const OPEN_KEY = "aquamarine.page-tree.open";
+// Starts the key a year or month of daily notes is saved under in OPEN_KEY,
+// beside page ids.
+const DAILY_GROUP = "daily:";
+const ROWS = "[data-menu-trigger], [data-tree-group]";
+
+const isDailyFolder = (p: Page) => p.kind === "folder" && p.title === DAILY_FOLDER && !p.parent_id && !p.template;
 
 type TreeNav = Pick<Nav, "page" | "newPage"> & Partial<Pick<Nav, "openTab">>;
 
@@ -135,13 +144,16 @@ export function PageTree(props: TreeProps) {
   const sections = () => top().filter((p) => p.kind === "section");
   const children = (id: string) => tree().get(id) || [];
 
-  function isOpen(p: Page) { return open()[p.id] ?? p.kind === "section"; }
-  function toggle(p: Page, value = !isOpen(p)) {
-    setOpen({ ...open(), [p.id]: value });
+  // `id`: a page's, or a daily note group's (`DAILY_GROUP`).
+  function saveOpen(id: string, value: boolean) {
+    setOpen({ ...open(), [id]: value });
     // The sidebar and the Notes screen each show a tree; neither may write
     // back the other's folders as they were when it mounted.
-    try { localStorage.setItem(OPEN_KEY, JSON.stringify({ ...loadOpen(), [p.id]: value })); } catch { /* storage unavailable */ }
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify({ ...loadOpen(), [id]: value })); } catch { /* storage unavailable */ }
   }
+  function isOpen(p: Page) { return open()[p.id] ?? p.kind === "section"; }
+  function toggle(p: Page, value = !isOpen(p)) { saveOpen(p.id, value); }
+  const today = createMemo(() => store().today?.date || dayOf(new Date(), store().timezone));
 
   function create(kind: "folder" | "section", parent: Page | null) {
     const made = props.store.createPage(kind === "folder" ? "New folder" : "New section", "", parent?.id ?? null, kind);
@@ -172,8 +184,10 @@ export function PageTree(props: TreeProps) {
   let placeRow: string | null = null;
   const trackFocus = (e: FocusEvent) => {
     const el = e.target instanceof Element ? e.target : null;
-    if (el && treeEl?.contains(el)) placeRow = el.closest("[data-page-id]")?.getAttribute("data-page-id") ?? null;
-    else if (!el?.closest(".note-actions, .tree-head, [role=menu], [role=dialog], .head-search")) placeRow = null;
+    if (el && treeEl?.contains(el)) {
+      const row = el.closest<HTMLElement>(ROWS);
+      placeRow = row?.dataset.pageId ?? row?.dataset.folderId ?? null;
+    } else if (!el?.closest(".note-actions, .tree-head, [role=menu], [role=dialog], .head-search")) placeRow = null;
   };
   document.addEventListener("focusin", trackFocus);
   onCleanup(() => document.removeEventListener("focusin", trackFocus));
@@ -339,7 +353,9 @@ export function PageTree(props: TreeProps) {
   // folders; a row's star and actions are in its menu (Shift+F10).
   let treeEl: HTMLElement | undefined;
   let lastRow: HTMLElement | null = null;
-  const rows = () => [...(treeEl?.querySelectorAll<HTMLElement>("[data-menu-trigger]") ?? [])];
+  const rows = () => [...(treeEl?.querySelectorAll<HTMLElement>(ROWS) ?? [])];
+  // The row the event was sent to itself, not to a control in it.
+  const rowItself = (e: Event) => (e.target instanceof HTMLElement && e.target.matches(ROWS) ? e.target : null);
   function rove() {
     if (!treeEl) return;
     const all = rows();
@@ -354,16 +370,16 @@ export function PageTree(props: TreeProps) {
     onCleanup(() => watch.disconnect());
   });
   function rowFocused(e: FocusEvent) {
-    const row = rowOf(e)?.el;
-    if (!row || e.target !== row) return;
+    const row = rowItself(e);
+    if (!row) return;
     lastRow = row;
     rove();
   }
   function arrowKey(e: KeyboardEvent) {
-    const row = rowOf(e);
-    if (!row || e.target !== row.el || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const row = rowItself(e);
+    if (!row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const all = rows();
-    const at = all.indexOf(row.el);
+    const at = all.indexOf(row);
     const moves: Record<string, HTMLElement | undefined> = { ArrowDown: all[at + 1], ArrowUp: all[at - 1], Home: all[0], End: all.at(-1) };
     const next = moves[e.key];
     if (next) {
@@ -372,11 +388,12 @@ export function PageTree(props: TreeProps) {
     } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       // As in a tree: Right opens a folder, then goes to its first row; Left
       // closes it, then goes to the row it sits in.
-      const level = Number(row.el.getAttribute("aria-level"));
-      const expanded = row.el.getAttribute("aria-expanded");
+      const level = Number(row.getAttribute("aria-level"));
+      const expanded = row.getAttribute("aria-expanded");
       const right = e.key === "ArrowRight";
+      const id = row.dataset.treeGroup ?? rowOf(e)?.page.id;
       e.preventDefault();
-      if (expanded === (right ? "false" : "true")) toggle(row.page, right);
+      if (expanded === (right ? "false" : "true")) { if (id) saveOpen(id, right); }
       else if (right && expanded === "true") { if (Number(all[at + 1]?.getAttribute("aria-level")) > level) all[at + 1]!.focus(); }
       else if (!right) all.slice(0, at).reverse().find((r) => Number(r.getAttribute("aria-level")) < level)?.focus();
     }
@@ -557,8 +574,65 @@ export function PageTree(props: TreeProps) {
           <MenuButton page={p.page} />
         </div>
         <Show when={isOpen(p.page)}>
-          <Nodes list={children(p.page.id)} depth={p.depth + 1} level={p.level + 1} />
+          <Show when={isDailyFolder(p.page)} fallback={<Nodes list={children(p.page.id)} depth={p.depth + 1} level={p.level + 1} />}>
+            <DailyNodes folder={p.page} depth={p.depth + 1} level={p.level + 1} />
+          </Show>
         </Show>
+      </div>
+    );
+  }
+
+  // The "Daily notes" folder's contents: its subfolders, its daily notes by
+  // year and month, then its other notes. The groups are only drawn here; the
+  // notes sit directly in the folder.
+  function DailyNodes(p: { folder: Page; depth: number; level: number }) {
+    const held = createMemo(() => groupDailyNotes(children(p.folder.id)));
+    // Years and months are listed as strings, so For keeps a group's row when
+    // the notes in it change.
+    const months = () => [...held().months.keys()];
+    const years = () => [...new Set(months().map((month) => month.slice(0, 4)))];
+    return (
+      <>
+        <Nodes list={held().rest.filter((page) => !isNoteOrCanvas(page))} depth={p.depth} level={p.level} />
+        <For each={years()}>{(year) => (
+          <DailyGroup folder={p.folder} period={year} label={year} depth={p.depth} level={p.level}>
+            <For each={months().filter((month) => month.startsWith(year))}>{(month) => (
+              <DailyGroup folder={p.folder} period={month} label={MONTHS_LONG[Number(month.slice(5)) - 1]!} depth={p.depth + 1} level={p.level + 1}>
+                <Nodes list={held().months.get(month) ?? []} depth={p.depth + 2} level={p.level + 2} />
+              </DailyGroup>
+            )}</For>
+          </DailyGroup>
+        )}</For>
+        <Nodes list={held().rest.filter(isNoteOrCanvas)} depth={p.depth} level={p.level} />
+      </>
+    );
+  }
+
+  // A year ("2026") or month ("2026-12") row. It is not a page, so it has no
+  // data-page-id, which would make it selectable, and no menu.
+  function DailyGroup(p: { folder: Page; period: string; label: string; depth: number; level: number; children: JSX.Element }) {
+    const id = () => DAILY_GROUP + p.period;
+    const opened = () => open()[id()] ?? today().startsWith(p.period);
+    return (
+      <div class="tree-folder">
+        <div
+          data-tree-group={id()}
+          data-folder-id={p.folder.id}
+          class="tree-row folder"
+          style={{ "--depth": p.depth }}
+          role="treeitem"
+          aria-level={p.level}
+          tabIndex={0}
+          aria-expanded={opened()}
+          ref={(el) => target(el, () => p.folder)}
+          onClick={(e) => { if (e.detail !== 2) saveOpen(id(), !opened()); }}
+          onKeyDown={(e) => { if (e.key === "Enter") saveOpen(id(), !opened()); }}
+        >
+          <ChevronRight size={12} class="chevron" />
+          <span class="glyph">{opened() ? <FolderOpen size={14} /> : <Folder size={14} />}</span>
+          <span class="title">{p.label}</span>
+        </div>
+        <Show when={opened()}>{p.children}</Show>
       </div>
     );
   }
