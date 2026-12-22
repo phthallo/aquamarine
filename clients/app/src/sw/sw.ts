@@ -43,5 +43,5 @@ sw.addEventListener("message", (e) => {
 sw.addEventListener("fetch", (e) => {
   const kind = kindOf(e.request, sw.location.origin);
   if (kind === "page") e.respondWith(page(e.request, deps));
-  else if (kind === "asset") e.respondWith(asset(e.request, deps));
+  else if (kind === "asset") e.respondWith(asset(e.request, deps, (stored) => e.waitUntil(stored)));
 });
