@@ -24,7 +24,7 @@ class MainActivity : TauriActivity() {
     const val ACTION_COMPOSE = "app.aquamarine.mobile.COMPOSE"
     // Opens the AI's box, with a question in it when there is one, unsent.
     private const val ACTION_ASK = "app.aquamarine.mobile.ASK"
-    // Opens a row's "open" route or "calendar/<date>": src/android_entry.ts.
+    // Opens a row's "open" route, "calendar/<date>" or a notification's path: src/android_entry.ts.
     private const val ACTION_OPEN = "app.aquamarine.mobile.OPEN"
     // src/android.ts `SHARED_EVENT`: tells a running page to ask for the text.
     private const val SHARED_EVENT = "aquamarine-shared"
@@ -102,6 +102,9 @@ class MainActivity : TauriActivity() {
     if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
       WebViewCompat.addWebMessageListener(webView, "aquamarineNeeds", setOf("http://tauri.localhost")) { _, message, _, isMainFrame, _ ->
         if (isMainFrame) NeedsStore.signIn(applicationContext, message.data.orEmpty())
+      }
+      WebViewCompat.addWebMessageListener(webView, "aquamarinePush", setOf("http://tauri.localhost")) { _, message, _, isMainFrame, reply ->
+        if (isMainFrame) DevicePush.take(this, message.data.orEmpty(), reply)
       }
     }
   }

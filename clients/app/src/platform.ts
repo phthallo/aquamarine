@@ -80,9 +80,11 @@ async function openFromDesktop(path: string) {
   await main.setFocus();
 }
 
-// Shows a system notification when leave was given; nothing otherwise. In a
-// browser and the desktop app, clicking it opens `path`.
-export async function systemNotify(title: string, body?: string, path?: string | null) {
+// Shows a system notification when leave was given; nothing otherwise.
+// Clicking it opens `path`. `id` is the notification record's.
+export async function systemNotify(title: string, body?: string, path?: string | null, id?: string) {
+  // DevicePush.kt shows it as it shows a push.
+  if (window.aquamarinePush) return window.aquamarinePush.postMessage(JSON.stringify({ do: "show", id, title, body, path }));
   if (inTauri()) {
     const { isPermissionGranted, sendNotification } = await import("@tauri-apps/plugin-notification");
     if (!(await isPermissionGranted())) return;

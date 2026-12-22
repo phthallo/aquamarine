@@ -84,7 +84,7 @@ The app accepts three actions from its widgets.
 
 - **Write** opens Today's write box, set to write to the note even if it was last left asking the AI.
 - **Ask** opens the AI's box: the composer in ask mode on a narrow window, the box beside the page on a wide one. It can carry a prepared question of up to 500 characters, such as "Plan my day". The question is put in the box after any draft there, and is never sent without Send. A question the box already holds is not added twice. With the AI off, Today's write box opens without the question, because Send would write it to the note.
-- **Open** opens a day in the calendar, a task, or an event on a day. The app checks the route and ignores any other. A task that is gone shows "This task was deleted."; an event that is gone leaves its day open. An encrypted event, and an item not yet sent to the server, open their day.
+- **Open** opens a day in the calendar, a task, or an event on a day. The app checks the route and ignores any other. A task that is gone shows "This task was deleted."; an event that is gone leaves its day open. An encrypted event, and an item not yet sent to the server, open their day. A tapped [notification](notifications.md) uses this action too, and can also open Today or a workflow; one for another of the person's workspaces switches to it, and one for a workspace they are not in opens nothing.
 
 As with a share, each waits for sign-in and the shell, and only the last of its kind to arrive before then is kept.
 
@@ -116,7 +116,7 @@ As with a share, each waits for sign-in and the shell, and only the last of its 
 
 ## Interactions with other systems
 
-**Permissions.** Any member who can capture can share into the app. The widget shows the member's own `/today`, and on other days the tasks that are theirs or nobody's. The app asks for no Android permission for its timed redraws. Any app on the phone can send the Write, Ask and Open actions, so none of them sends or changes anything. The Needs you widget's tick, Accept and Dismiss can only be started by the widget itself. It uses Android's network state permission, which needs no prompt. Anyone holding the unlocked phone can use its buttons.
+**Permissions.** Any member who can capture can share into the app. The widget shows the member's own `/today`, and on other days the tasks that are theirs or nobody's. The app asks for no Android permission for its timed redraws. Any app on the phone can send the Write, Ask and Open actions, so none of them sends anything or changes a record. The Needs you widget's tick, Accept and Dismiss can only be started by the widget itself. It uses Android's network state permission, which needs no prompt. Anyone holding the unlocked phone can use its buttons.
 
 **Encryption.** The widget keeps its days in the app's private storage on the phone. Task titles go there, as they are plain on the server. An encrypted event goes there as its times and "Event", never its title, place, colour or id ([privacy model](../../privacy-model.md)). Only the Needs you widget has a copy of the session token, sealed with a key that Android's keystore holds. It decrypts no records: its rows are what the server can read.
 
@@ -138,7 +138,7 @@ As with a share, each waits for sign-in and the shell, and only the last of its 
 
 **AI and MCP.** No interaction until Send, which runs as any capture does.
 
-**Notifications and webhooks.** No interaction.
+**Notifications and webhooks.** A tapped system notification opens its item through the Open action. The app shows pushes itself ([notifications](notifications.md)); the widgets don't change with them.
 
 **Preferences.** The widgets' times and dates follow the member's time format, date format and time zone, and the Week widget the first day of the week. The Needs you widget's times follow the phone's own time format and zone.
 
@@ -154,8 +154,8 @@ As with a share, each waits for sign-in and the shell, and only the last of its 
 ## Open questions and verification
 
 - The share target, the widgets, their timed redraws and the Ask and Open actions were compiled but not run on a device. Not confirmed: how each launcher draws the widgets at their smallest sizes and in its widget picker, and how late the redraws come on each phone.
-- Kept tests: `clients/app/test/android_widget.test.ts` for the days, what an encrypted event leaves out, when the calendar is read again, and clearing; `clients/app/test/widget_entries.test.tsx` for the Ask and Open actions.
-- The Needs you widget was compiled but not run on a device. Not confirmed: that the page reaches the activity to hand over the sign-in, that Android starts its reads and taps, and how soon. No kept test covers which rows get buttons or how taps are sent (`NeedsRows.kt`, `NeedsStore.kt`), because the repository runs no Kotlin tests; `clients/app/test/android_needs.test.ts` covers when the app gives and erases the sign-in. An Android WebView too old for message listeners leaves the widget at "Open the app to load this".
+- Kept tests: `clients/app/test/android_widget.test.ts` for the days, what an encrypted event leaves out, when the calendar is read again, and clearing; `clients/app/test/widget_entries.test.tsx` for the Ask and Open actions, with a notification's paths.
+- The Needs you widget was compiled but not run on a device. Not confirmed: that the page reaches the activity to hand over the sign-in, that Android starts its reads and taps, and how soon. No kept test covers which rows get buttons or how taps are sent (`NeedsRows.kt`, `NeedsStore.kt`), because CI runs no Kotlin tests; `clients/app/test/android_needs.test.ts` covers when the app gives and erases the sign-in. An Android WebView too old for message listeners leaves the widget at "Open the app to load this".
 - When the single composer replaces the tray (U10), the shell registers the new composer with `setComposeEntry` (`clients/app/src/ui/composer.tsx`), and shares go there.
 
 Verified against Aquamarine commit `ce99c6a73`, with the changes to the widget's days and actions made on it.

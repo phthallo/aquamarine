@@ -1,9 +1,9 @@
-// Whether this browser shows notifications, and which workspace the server
+// Whether this device shows notifications, and which workspace the server
 // pushes to it. Part of the startup scripts, so subscribing itself is in
-// push.ts, loaded when needed. The desktop and Android apps have no web push
-// and never write either key.
+// push.ts, loaded when needed. The desktop app has no web push and never
+// writes either key.
 import type { Store } from "./store";
-import { askToNotify, inTauri } from "./platform";
+import { askToNotify, desktopKeys as onDesktop, inTauriMobile } from "./platform";
 
 // Switched off by the person. web_boot.js keeps it through a new sign-in.
 export const ALERTS_OFF = "alerts_off";
@@ -18,10 +18,21 @@ export const syncStaysQuiet = (store: Store, account: string) => alertsOff(store
 
 export type DeviceAlerts = "on" | "off" | "blocked" | "unsupported";
 
+// Android's own answer: its plugin sets Notification.permission once, when the
+// page loads, and the person can change it in Android's settings after that.
+let androidPermission: NotificationPermission | null = null;
+
+export async function readPermission() {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const allowed = await invoke<boolean | null>("plugin:notification|is_permission_granted");
+  androidPermission = allowed == null ? "default" : allowed ? "granted" : "denied";
+}
+
 export function deviceAlerts(store: Store): DeviceAlerts {
-  if (inTauri() || typeof Notification === "undefined") return "unsupported";
-  if (Notification.permission === "denied") return "blocked";
-  return Notification.permission === "granted" && !alertsOff(store) ? "on" : "off";
+  if (onDesktop() || typeof Notification === "undefined") return "unsupported";
+  const permission = androidPermission ?? Notification.permission;
+  if (permission === "denied") return "blocked";
+  return permission === "granted" && !alertsOff(store) ? "on" : "off";
 }
 
 // Asks for leave to show notifications, then has the server push them here.
@@ -29,9 +40,13 @@ export function deviceAlerts(store: Store): DeviceAlerts {
 // before askToNotify. Picking a reminder does not undo switching them off.
 export async function askForAlerts(store: Store): Promise<boolean> {
   if (alertsOff(store)) return false;
-  const allowed = await askToNotify().catch(() => false);
+  let allowed = await askToNotify().catch(() => false);
+  if (inTauriMobile()) {
+    await readPermission().catch(() => {});
+    allowed = deviceAlerts(store) === "on";
+  }
   store.changed();
-  if (allowed && !inTauri()) await import("./push").then((m) => m.subscribe(store)).catch(() => {});
+  if (allowed && !onDesktop()) await import("./push").then((m) => m.subscribe(store, true)).catch(() => {});
   return allowed;
 }
 
@@ -44,7 +59,7 @@ export async function setAlerts(store: Store, on: boolean) {
 
 // Renews the subscription for each workspace this tab opens, without asking.
 export function watchPush(store: Store) {
-  if (inTauri()) return;
+  if (onDesktop()) return;
   let last: string | null = null;
   const check = () => {
     const account = store.signedIn ? store.accountId : null;
@@ -52,6 +67,7 @@ export function watchPush(store: Store) {
     last = account;
     if (account && deviceAlerts(store) === "on") void import("./push").then((m) => m.subscribe(store)).catch(() => {});
   };
-  store.subscribe(check);
-  check();
+  const start = () => { store.subscribe(check); check(); };
+  if (inTauriMobile()) void readPermission().catch(() => {}).then(start);
+  else start();
 }

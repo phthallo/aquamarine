@@ -1,7 +1,8 @@
-// This browser's web push subscription, one per signed-in browser. It is for
-// the workspace opened last.
+// This device's web push subscription, one per signed-in browser or phone. It
+// is for the workspace opened last.
 import type { Store } from "./store";
 import { ApiError, type Api } from "./api";
+import { inTauri } from "./platform";
 import { alertsOff, deviceAlerts, PUSH_ACCOUNT } from "./push_state";
 
 function keyBytes(key: string): Uint8Array<ArrayBuffer> {
@@ -20,15 +21,45 @@ async function worker(): Promise<ServiceWorkerRegistration | null> {
   return navigator.serviceWorker.ready;
 }
 
+// The same calls as android_push.ts, through the service worker.
+const browser = {
+  ready: async () => !!(await worker())?.pushManager,
+  async register(key: string): Promise<PushSubscriptionJSON | null> {
+    const push = (await worker())!.pushManager;
+    const bytes = keyBytes(key);
+    let subscription = await push.getSubscription();
+    if (subscription && !sameKey(subscription.options.applicationServerKey, bytes)) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
+    subscription ??= await push.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+    return subscription.toJSON();
+  },
+  async unregister() {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    for (const shown of (await registration?.getNotifications()) ?? []) shown.close();
+    await (await registration?.pushManager?.getSubscription())?.unsubscribe();
+  },
+  async closeRead(store: Store) {
+    const registration = await navigator.serviceWorker.getRegistration();
+    for (const shown of (await registration?.getNotifications()) ?? []) {
+      if (store.notifications.get(shown.tag)?.read_at) shown.close();
+    }
+  }
+};
+
+const device = async () => (inTauri() ? import("./android_push") : browser);
+
 // Sent again on every start: the server drops a subscription that its push
-// service reported gone. Throws when the server can't be reached.
-export async function subscribe(store: Store) {
+// service reported gone. Throws when the server can't be reached. `ask`: the
+// person just asked for alerts, so Android may ask which push app to use.
+export async function subscribe(store: Store, ask = false) {
   const account = store.accountId;
   const wanted = () => store.signedIn && store.accountId === account && deviceAlerts(store) === "on";
   if (!account || !wanted()) return;
   const api = store.api;
-  const push = (await worker())?.pushManager;
-  if (!push || !wanted()) return;
+  const push = await device();
+  if (!(await push.ready()) || !wanted()) return;
   // An older server has no such route.
   const key = await api.pushKey().catch((e) => {
     if (e instanceof ApiError && e.status === 404) return null;
@@ -36,16 +67,11 @@ export async function subscribe(store: Store) {
   });
   if (!wanted()) return;
   if (!key) return store.write(PUSH_ACCOUNT, null);
-  const bytes = keyBytes(key);
-  let subscription = await push.getSubscription();
-  if (subscription && !sameKey(subscription.options.applicationServerKey, bytes)) {
-    await subscription.unsubscribe();
-    subscription = null;
-  }
-  subscription ??= await push.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  const subscription = await push.register(key, account, ask);
   if (!wanted()) return;
+  if (!subscription) return store.write(PUSH_ACCOUNT, null);
   try {
-    await api.savePushSubscription(subscription.toJSON());
+    await api.savePushSubscription(subscription);
   } catch (e) {
     if (e instanceof ApiError && e.status === 422) store.write(PUSH_ACCOUNT, null);
     throw e;
@@ -59,18 +85,13 @@ export async function subscribe(store: Store) {
 
 export async function unsubscribe(store: Store, api: Api) {
   store.write(PUSH_ACCOUNT, null);
-  const browser = async () => {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    for (const shown of (await registration?.getNotifications()) ?? []) shown.close();
-    await (await registration?.pushManager?.getSubscription())?.unsubscribe();
-  };
-  await Promise.allSettled([browser(), api.deletePushSubscription()]);
+  await Promise.allSettled([device().then((d) => d.unregister()), api.deletePushSubscription()]);
 }
 
 const watched = new WeakSet<Store>();
 
 // Closes a shown notification once its record is read, here or elsewhere.
-function closeRead(store: Store) {
+export function closeRead(store: Store) {
   if (watched.has(store)) return;
   watched.add(store);
   let last = -1;
@@ -78,11 +99,7 @@ function closeRead(store: Store) {
     const read = [...store.notifications.values()].filter((n) => n.read_at).length;
     if (read === last) return;
     last = read;
-    void navigator.serviceWorker.getRegistration().then(async (registration) => {
-      for (const shown of (await registration?.getNotifications()) ?? []) {
-        if (store.notifications.get(shown.tag)?.read_at) shown.close();
-      }
-    }).catch(() => {});
+    void device().then((d) => d.closeRead(store)).catch(() => {});
   };
   store.subscribe(check);
   check();

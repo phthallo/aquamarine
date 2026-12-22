@@ -23,14 +23,15 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function start(options: object = {}) {
+async function start(options: object = {}, accounts = ["a1"]) {
   const server = fakeServer({
     tasks: [{ id: TASK, title: "Call the dentist", status: "planned" }],
     events: [{ id: EVENT, title: "Standup", starts_at: "2026-11-05T09:00:00", ends_at: "2026-11-05T09:15:00" }],
     ...options
   });
+  server.me.accounts = accounts.map((id) => ({ id, name: `Workspace ${id}`, onboarded: true }));
   const ai = fakeAi(server, []);
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: accounts[0]! }), { fetch: ai.fetch });
   await store.refresh();
   location.hash = "#/today";
   const root = document.createElement("div");
@@ -96,7 +97,22 @@ describe("a widget's route", () => {
     await vi.waitFor(() => expect([...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].map((i) => i.value)).toContain("Standup"));
   });
 
-  it.each(["settings", "calendar/2026-02-30", "calendar/2026-11-05/../../settings", `task/${TASK}?x=1`, "task/../settings", "https://example.com", "javascript:alert(1)", "//example.com", ""])("ignores %j", async (route) => {
+  it("opens a notification's task in the workspace it is for, and nothing for a workspace the person isn't in", async () => {
+    phone();
+    const id = (n: number) => `${String(n).repeat(8)}-7425-40de-944b-e07fc1f90ae7`;
+    const [here, there, elsewhere] = [id(1), id(2), id(3)];
+    const { store, mount } = await start({ accountId: here }, [here, there]);
+    mount();
+    runEntry(store, open(`/${elsewhere}/tasks/${TASK}`));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(store.accountId).toBe(here);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    runEntry(store, open(`/${there}/tasks/${TASK}`));
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".task-editor #task-title")?.value).toBe("Call the dentist"));
+    expect(store.accountId).toBe(there);
+  });
+
+  it.each(["settings", `/${EVENT}/settings`, `/${EVENT}/tasks/../settings`, "calendar/2026-02-30", "calendar/2026-11-05/../../settings", `task/${TASK}?x=1`, "task/../settings", "https://example.com", "javascript:alert(1)", "//example.com", ""])("ignores %j", async (route) => {
     phone();
     const { store, mount } = await start();
     mount();

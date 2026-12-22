@@ -9,6 +9,7 @@ import { compose } from "./ui/composer";
 import { runEntry } from "./android_entry";
 import { watchWidgetDays } from "./android_widget";
 import { watchNeeds } from "./android_needs";
+import { watchDevicePush } from "./android_push";
 import type { Store } from "./store";
 
 // MainActivity.kt `SHARED_EVENT`.
@@ -41,6 +42,8 @@ declare global {
     };
     // MainActivity.kt `onWebViewCreate`.
     aquamarineNeeds?: { postMessage(json: string): void };
+    // DevicePush.kt: android_push.ts and platform.ts `systemNotify`.
+    aquamarinePush?: { postMessage(json: string): void; onmessage: ((event: { data: string }) => void) | null };
   }
 }
 
@@ -95,6 +98,7 @@ export function watchAndroid(startRoute: () => string, store: Store) {
   window.addEventListener(SHARED_EVENT, shared);
   watchWidgetDays(store);
   watchNeeds(store);
+  watchDevicePush(store);
   // A reload drops the canvas that turned the firmware's ink on.
   window.aquamarineAndroid?.setFirmwareInk?.(false, 0, 0);
   const listener = onBackButtonPress(({ canGoBack }) => {
