@@ -1,4 +1,5 @@
 import { createSignal, onCleanup } from "solid-js";
+import { Minus, Plus } from "lucide-solid";
 import recipes from "../../../../community/recipes/main.js?raw";
 import { HOME_CSS, type Mount } from "./frame";
 
@@ -14,11 +15,6 @@ const recipeCss = /aquamarine\.ui\.style\(`([\s\S]*?)`\)/.exec(recipes)?.[1] ?? 
 
 // Each ingredient at four servings and at six, as the extension scales them.
 const ONION = ["1 onion", "1½ onions"], TOMATOES = ["800 g tomatoes", "1.2 kg tomatoes"], EGGS = ["6 eggs", "9 eggs"], CUMIN = ["1 tsp cumin", "1½ tsp cumin"];
-const INGREDIENTS = [
-  { hue: "green", group: "Produce", items: [ONION, TOMATOES] },
-  { hue: "blue", group: "Dairy & eggs", items: [EGGS] },
-  { hue: "orange", group: "Spices & herbs", items: [CUMIN] }
-];
 
 function Recipe() {
   const [six, setSix] = createSignal(true);
@@ -29,7 +25,12 @@ function Recipe() {
     onCleanup(() => clearInterval(timer));
   }
   const text = (item: string[]) => item[six() ? 1 : 0];
-  const chip = (hue: string, item: string[]) => <li class={`ext-dot ext-hue-${hue}`}>{text(item)}</li>;
+  const step = (words: string, ...uses: string[][]) => (
+    <li>
+      <label class="recipe-step-text"><input type="checkbox" aria-label="Done" /><span>{words}</span></label>
+      <p class="recipe-uses-line muted">{uses.map((item, n) => <><span class="recipe-use">{text(item)}{n < uses.length - 1 ? ";" : ""}</span>{" "}</>)}</p>
+    </li>
+  );
   return (
     <div class="ext-html">
       <button type="button" class="ext-back">Recipes</button>
@@ -39,27 +40,26 @@ function Recipe() {
         <span class="recipe-fact"><span class="muted">Prep</span> 10 min</span>
         <span class="recipe-fact"><span class="muted">Cook</span> 25 min</span>
         <span class="recipe-scaler" role="group" aria-label="Servings">
-          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="Fewer">−</button>
+          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="Fewer"><span class="ext-icon"><Minus size={14} aria-hidden="true" /></span></button>
           <input type="number" value={six() ? 6 : 4} aria-label="Servings" size="3" readOnly />
-          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="More">+</button>
+          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="More"><span class="ext-icon"><Plus size={14} aria-hidden="true" /></span></button>
           <span>servings</span>
         </span>
         <div class="ext-toggle" role="group" aria-label="Layout"><button aria-pressed="true">Steps</button><button aria-pressed="false">Table</button></div>
       </div>
       <div class="recipe-body">
-        <section class="recipe-ingredients">
-          <h2 class="ext-subhead">Ingredients</h2>
-          {INGREDIENTS.map((g) => <>
-            <h3 class={`ext-dot ext-hue-${g.hue}`}>{g.group}</h3>
-            <ul class="ext-checklist recipe-checks">{g.items.map((i) => <li><label><input type="checkbox" /><span>{text(i)}</span></label></li>)}</ul>
-          </>)}
-        </section>
+        <div class="recipe-lead">
+          <section class="recipe-ingredients">
+            <h2 class="ext-subhead">Ingredients</h2>
+            <ul class="ext-checklist recipe-checks">{[ONION, TOMATOES, CUMIN, EGGS].map((i) => <li><label><input type="checkbox" /><span>{text(i)}</span></label></li>)}</ul>
+          </section>
+        </div>
         <section class="recipe-method">
           <h2 class="ext-subhead">Method</h2>
           <ol class="recipe-steps">
-            <li><label class="recipe-step-text"><input type="checkbox" aria-label="Done" /><span>Soften the onion. 8 min</span></label><ul class="ext-chips">{chip("green", ONION)}</ul></li>
-            <li><label class="recipe-step-text"><input type="checkbox" aria-label="Done" /><span>Add the tomatoes and cumin, then simmer. 10 min</span></label><ul class="ext-chips">{chip("green", TOMATOES)}{chip("orange", CUMIN)}</ul></li>
-            <li><label class="recipe-step-text"><input type="checkbox" aria-label="Done" /><span>Crack in the eggs and cover. 6 min</span></label><ul class="ext-chips">{chip("blue", EGGS)}</ul></li>
+            {step("Soften the onion. 8 min", ONION)}
+            {step("Add the tomatoes and cumin, then simmer. 10 min", TOMATOES, CUMIN)}
+            {step("Crack in the eggs and cover. 6 min", EGGS)}
           </ol>
         </section>
       </div>
