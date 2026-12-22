@@ -2,7 +2,7 @@
    blocks are buttons and an empty slot takes a press or a drag. */
 .week button.block { border: 0; font-family: inherit; text-align: left; cursor: pointer; }
 .week .block.not-saved { outline: 1px dashed var(--danger); outline-offset: -1px; }
-.week .block.not-saved .t { color: var(--danger); }
+.week .block.not-saved .t { color: color-mix(in srgb, var(--danger) 90%, var(--ink)); opacity: 1; }
 .week .block.not-sent { outline: 1px dashed currentColor; outline-offset: -1px; }
 .week .block.selecting { pointer-events: none; background: var(--accent-soft); outline: 1px solid var(--accent); z-index: var(--z-raised); }
 .week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: calc(var(--z-raised) + 1); pointer-events: none; }
@@ -10,9 +10,9 @@
 .week .allday button.block { width: 100%; }
 /* An event is tinted in its colour (blue when it has none) and its text is
    that colour mixed toward the ink, which keeps the time over 4.5:1 on the
-   tint in both themes; a task is outlined in its colour and has a tick. */
+   tint in both themes, hovered too; a task is outlined in its colour and has a tick. */
 :is(.week, .allday-list) .block.event { background: color-mix(in srgb, var(--c, var(--hue-event)) 20%, var(--bg)); color: color-mix(in srgb, var(--c-ink, var(--ink)) 60%, var(--ink)); }
-:is(.week, .allday-list) .block.event .t { opacity: 0.85; }
+:is(.week, .allday-list) .block.event .t { opacity: 0.92; }
 @media (hover: hover) and (pointer: fine) { :is(.week, .allday-list) .block.event:hover { background: color-mix(in srgb, var(--c, var(--hue-event)) 30%, var(--bg)); } }
 :is(.week, .allday-list) .block.task { background: var(--surface-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--ink-3)) 55%, var(--bg)); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { :is(.week, .allday-list) .block.task:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); } }
@@ -35,18 +35,20 @@
 .week .block.done .n { text-decoration: line-through; }
 @container (max-width: 90px) { .week .block .t { display: none; } }
 /* Autoplan preview and AI proposals: proposed blocks are dashed; a dropped
-   one fades until it is clicked back in. */
-.week .block.proposed { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--accent-text); z-index: var(--z-raised); }
-.week button.block.proposed { cursor: pointer; transition: opacity 150ms var(--ease-out), background-color 150ms var(--ease-out); }
+   one is gray and struck through until it is clicked back in. */
+.week .block.proposed { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: color-mix(in srgb, var(--accent-text) 90%, var(--ink)); z-index: var(--z-raised); }
+.week .block.proposed .t { opacity: 1; }
+.week button.block.proposed { cursor: pointer; transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .week button.block.proposed:hover { background: color-mix(in srgb, var(--ink) 6%, color-mix(in srgb, var(--accent) 7%, var(--bg))); } }
 .week button.block.proposed:focus-visible, .week .block.proposed:has(> .open:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .week .block.proposed .open { cursor: pointer; }
 .week .block.proposed .open:focus-visible { outline: none; }
 :root[data-eink="on"] .week .block.proposed { border-style: dashed; }
-.week button.block.proposed.dropped { border-color: var(--ink-3); background: var(--bg); color: var(--ink-3); opacity: 0.6; }
+.week button.block.proposed.dropped { border-color: var(--ink-3); background: var(--bg); color: var(--ink-3); }
 .week button.block.proposed.dropped .n { text-decoration: line-through; }
 /* An event a waiting AI change moves or deletes. */
-.week .block.ai-struck { opacity: 0.55; }
+.week .block.ai-struck, .week .block.ai-struck:hover { background: color-mix(in srgb, var(--c, var(--hue-event)) 9%, var(--bg)); color: var(--ink-3); }
+.week .block.ai-struck .t { opacity: 1; }
 .week .block.ai-struck .n, .allday .block.ai-struck { text-decoration: line-through; }
 .plan-bar { flex: none; display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
 .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
