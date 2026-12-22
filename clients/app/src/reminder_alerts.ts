@@ -36,7 +36,7 @@ export function watchReminders(store: Store, notify = systemNotify) {
     if (!due.length) return;
     store.write(shownKey(account), JSON.stringify([...shown, ...due.map((n) => n.id)].slice(-KEPT)));
     if (syncStaysQuiet(store, account)) return;
-    for (const n of due) void notify(n.title, n.body || undefined, n.path).catch(() => {});
+    for (const n of due) void notify(n.title, n.body || undefined, n.path, n.id).catch(() => {});
   };
   store.subscribe(check);
   check();

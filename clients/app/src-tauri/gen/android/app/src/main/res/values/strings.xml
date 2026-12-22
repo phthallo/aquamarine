@@ -96,4 +96,6 @@
     <string name="widget_sample_text1">Lunch with Maya</string>
     <string name="widget_sample_at2">16:00</string>
     <string name="widget_sample_text2">Dentist</string>
+    <string name="channel_reminders">Reminders</string>
+    <string name="channel_reviews">Reviews and digests</string>
 </resources>

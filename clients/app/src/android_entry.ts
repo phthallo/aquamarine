@@ -1,7 +1,8 @@
-// What a home-screen widget asked the app to open (MainActivity.kt
-// `ACTION_ASK`, `ACTION_OPEN`). Any app on the phone can send these intents,
-// so a question is only put in the box, and a route is opened only when it
-// has one of the shapes below, which show something and change nothing.
+// What a home-screen widget or a notification asked the app to open
+// (MainActivity.kt `ACTION_ASK`, `ACTION_OPEN`). Any app on the phone can
+// send these intents, so a question is only put in the box, and a route is
+// opened only when it has one of the shapes below, which show something and
+// change no records.
 import { askEntry, navEntry } from "./entry_point";
 import { isoDate, localDay } from "./format";
 import { attempt } from "./notify";
@@ -14,6 +15,8 @@ const DAY = "\\d{4}-\\d{2}-\\d{2}";
 const CALENDAR = new RegExp(`^calendar/(${DAY})$`);
 const TASK = new RegExp(`^task/(${UUID})$`);
 const EVENT = new RegExp(`^event/(${UUID})/(${DAY})$`);
+// A notification's own path, the same shapes as Notice.kt `PATH`.
+const NOTICE = new RegExp(`^/${UUID}/(?:today|tasks/${UUID}|settings/ai\\?workflow=${UUID})$`);
 
 export const dayRoute = (date: string) => `calendar/${date}`;
 // A record this device made and has not sent yet has no id of the server's:
@@ -24,6 +27,8 @@ export const eventRoute = (id: string, date: string) => (EVENT.test(`event/${id}
 const realDay = (date: string) => isoDate(localDay(date)) === date;
 
 function openRoute(store: Store, route: string) {
+  // Opens nothing for a workspace this person isn't in.
+  if (NOTICE.test(route)) return navEntry.send((nav) => void attempt(async () => (await import("./screens/notifications")).followClicked(store, nav, route)));
   const task = TASK.exec(route)?.[1];
   if (task) return navEntry.send((nav) => nav.task(task));
   const [, id, day] = EVENT.exec(route) ?? [];

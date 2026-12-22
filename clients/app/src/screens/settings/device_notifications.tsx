@@ -41,7 +41,7 @@ export function DeviceNotifications(props: { store: Store }) {
       )}</Match>
       <Match when={state() !== "unsupported"}>
         <SwitchRow label="On this device" checked={state() === "on"} disabled={state() === "blocked"}
-          hint={state() === "blocked" ? `Blocked in ${app === "Browser" ? "the browser" : app}'s site permissions` : browser}
+          hint={inTauri() ? (state() === "blocked" ? "Blocked in Android's settings" : null) : state() === "blocked" ? `Blocked in ${app === "Browser" ? "the browser" : app}'s site permissions` : browser}
           onChange={(on) => void setAlerts(props.store, on)} />
       </Match>
     </Switch>

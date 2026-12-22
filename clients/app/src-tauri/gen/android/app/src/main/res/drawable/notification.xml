@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's glyph, as in icons/source/android-monochrome.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:pathData="M96,308c40,0 40,-36 80,-36s40,36 80,36 40,-36 80,-36 40,36 80,36"
+        android:strokeColor="#fff"
+        android:strokeWidth="44"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M96,204c40,0 40,-36 80,-36s40,36 80,36 40,-36 80,-36 40,36 80,36"
+        android:strokeColor="#fff"
+        android:strokeAlpha="0.55"
+        android:strokeWidth="44"
+        android:strokeLineCap="round" />
+</vector>
