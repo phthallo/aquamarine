@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("people-pages/waits-once", waits_once),
     case("people-pages/corrected-once", corrected_once),
     case("people-pages/update-summary", update_summary),
+    case("people-pages/drop-waits", drop_waits),
     case("people-pages/accepted-once", accepted_once),
 ];
 
@@ -583,6 +584,62 @@ fn update_summary(env: &Env) -> Outcome {
         if summary != want {
             return Err(format!("{tool} reads {summary:?}, not {want:?}"));
         }
+    }
+    Ok(())
+}
+
+/// In a run that saves at once, an update that takes an item out of a list
+/// waits, until the run sends the whole list. One that changes nothing is
+/// neither saved nor proposed.
+fn drop_waits(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let moved = json!({ "label": "Moved to Leeds", "date": "2019-03-01" });
+    let job = json!({ "label": "New job", "date": "2020-05-02" });
+    let maya = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Maya Chen", "life_events": [moved] } }),
+    )?;
+    let run = device_run(&ws, &talks_workflow(&ws, true)?)?;
+    let update = |events: Value| {
+        call(
+            &ws,
+            &run,
+            "people_update",
+            json!({ "id": maya, "life_events": events }),
+        )
+    };
+    let events = || -> Result<Value, String> {
+        let record = ws.get(&format!("/extensions/people/records/people/{maya}"))?;
+        record.ok()?;
+        Ok(record.at("/data/life_events").clone())
+    };
+    let statuses = || -> Result<Vec<String>, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(array_agg(status::text ORDER BY created_at), '{}') FROM ai_actions WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )
+    };
+
+    let told = update(json!([moved]))?;
+    if !told.contains("already says this") || !statuses()?.is_empty() {
+        return Err(format!(
+            "the same list was told {told:?}: {:?}",
+            statuses()?
+        ));
+    }
+    let told = update(json!([job]))?;
+    if !told.starts_with("Waiting") || events()? != json!([moved]) {
+        return Err(format!("a shorter list was told {told:?}: {}", events()?));
+    }
+    update(json!([moved, job]))?;
+    if events()? != json!([moved, job]) || statuses()? != ["replaced", "applied"] {
+        return Err(format!(
+            "the whole list left {}: {:?}",
+            events()?,
+            statuses()?
+        ));
     }
     Ok(())
 }

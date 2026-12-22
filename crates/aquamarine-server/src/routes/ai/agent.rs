@@ -32,6 +32,7 @@ use super::existing_records::Waiting;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
+use super::record_changes::Effect;
 use super::runs::RunStatus;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::{
@@ -2791,7 +2792,27 @@ async fn handle(
             return Ok(result(&call.id, WHOLE_BODY_REFUSED, true));
         }
     }
-    let summary = toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?;
+    let (summary, effect) = match tool.extension.as_ref().filter(|d| d.updates()) {
+        Some(declared) => {
+            extension_tools::update_summary(conn, run.account_id, ws.zone, declared, &args).await?
+        }
+        None => {
+            let summary =
+                toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?;
+            (summary, Effect::Unknown)
+        }
+    };
+    // One that takes back a change still waiting goes on, to replace it.
+    if effect == Effect::Nothing && !update_waits(conn, run, &action_tool, args.get("id")).await? {
+        return Ok(result(
+            &call.id,
+            "The record already says this. Nothing changed; don't propose it.".to_string(),
+            false,
+        ));
+    }
+    if effect != Effect::Unknown {
+        twins.extend(superseded(conn, run.id, &action_tool, &args).await?);
+    }
     let sealed_note =
         tool.server.is_none() && toolbox::seals_note(conn, run.account_id, &tool.name).await?;
     let now = time::now();
@@ -2883,10 +2904,14 @@ async fn handle(
         && saves_at_once(tool)
         && seen.fetched
         && mode(&run.context).capture;
+    // A list is sent whole, so an item the model left out by mistake would
+    // be lost unseen.
+    let drops = save.is_some() && !held && !after_fetch && effect == Effect::DropsItems;
     // A device run's change to a sealed record needs a device to seal it.
     let sealed_record = on_device && tool.extension.is_some();
-    let save =
-        save.filter(|_| !waits && !held && !after_fetch && !sealed_record && !waits_on_earlier);
+    let save = save.filter(|_| {
+        !waits && !held && !after_fetch && !drops && !sealed_record && !waits_on_earlier
+    });
     // Only a draft that saves now is one: a new note that has to wait is
     // proposed as any other change.
     let draft = draft && save.is_some();
@@ -2957,10 +2982,23 @@ async fn handle(
             .execute(&mut *conn)
             .await?;
     }
-    if after_fetch {
+    let waits_because = if after_fetch {
+        Some((
+            FETCH_WAIT_REASON,
+            "this run read a web page, so its changes are not saved at once.",
+        ))
+    } else if drops {
+        Some((
+            DROPS_WAIT_REASON,
+            "it takes an item out of a list. If you left that item out by mistake, send the whole list again.",
+        ))
+    } else {
+        None
+    };
+    if let Some((reason, why)) = waits_because {
         sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
             .bind(action)
-            .bind(FETCH_WAIT_REASON)
+            .bind(reason)
             .execute(&mut *conn)
             .await?;
         return Ok(result(
@@ -2968,9 +3006,7 @@ async fn handle(
             waiting_text(
                 action,
                 &summary,
-                &format!(
-                    "It waits for the user: this run read a web page, so its changes are not saved at once.{replaced}"
-                ),
+                &format!("It waits for the user: {why}{replaced}"),
                 &use_it,
             ),
             false,
@@ -3426,6 +3462,49 @@ async fn own_waiting(
     .await
 }
 
+/// Whether a change of `tool` to the record `id` waits from this conversation
+/// or workflow.
+async fn update_waits(
+    conn: &mut PgConnection,
+    run: &Run,
+    tool: &str,
+    id: Option<&Value>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+         WHERE a.user_id = $1 AND a.tool = $2 AND a.status = 'proposed' AND a.arguments -> 'id' = $3 \
+         AND (r.conversation_id = $4 OR r.workflow_id = $5))",
+    )
+    .bind(run.user_id)
+    .bind(tool)
+    .bind(id)
+    .bind(run.conversation_id)
+    .bind(run.workflow_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// The waiting updates of this run that `args`, a later update of the same
+/// record, overwrites: it sets every field they set.
+async fn superseded(
+    conn: &mut PgConnection,
+    run: Uuid,
+    tool: &str,
+    args: &Map<String, Value>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let fields: Vec<&String> = args.keys().collect();
+    sqlx::query_scalar(
+        "SELECT id FROM ai_actions WHERE ai_run_id = $1 AND tool = $2 AND status = 'proposed' \
+         AND arguments -> 'id' = $3 AND arguments - $4::text[] = '{}'::jsonb",
+    )
+    .bind(run)
+    .bind(tool)
+    .bind(args.get("id"))
+    .bind(fields)
+    .fetch_all(conn)
+    .await
+}
+
 /// A note's read, with the open tasks already linked to it after the note,
 /// so a run asked to make its tasks leaves those out.
 async fn with_open_tasks(
@@ -3652,6 +3731,10 @@ const QUARANTINED: &str = "This text from outside the workspace is being read in
 
 /// Why a capture run's change waits once it has read a web page.
 const FETCH_WAIT_REASON: &str = "This change waits for you because the AI read a web page first.";
+
+/// Why an update waits in a run that saves at once, when a list loses an item.
+const DROPS_WAIT_REASON: &str =
+    "This change waits for you because it removes something from a list.";
 
 /// `web_fetch` calls one run may make, failed ones included.
 const MAX_FETCHES: usize = 8;
