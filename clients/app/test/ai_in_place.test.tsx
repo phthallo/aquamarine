@@ -163,6 +163,7 @@ describe("AI changes in place", () => {
     const blocks = [
       { type: "text", text: "Nothing next week yet." },
       { type: "records", title: "Next week · Nov 23–29", empty: "Nothing scheduled", items: [] },
+      { type: "records", title: "Ana's record", empty: null, items: [] },
       { type: "records", title: "Review", empty: null, items: [{ kind: "note", id: "p1", title: "Old title", when: null, all_day: false, status: null }] },
       { type: "proposals" },
       { type: "actions", items: [{ label: "Plan next week", prompt: "Plan my next week" }] },
@@ -172,7 +173,9 @@ describe("AI changes in place", () => {
     const { server, store, ai } = await ask("settings", [task("a1", { title: "Pay rent" }), task("a2", { title: "Call landlord" })], { blocks });
     const bar = document.querySelector<HTMLElement>(".ai-answer")!;
     expect([...bar.querySelectorAll(".ai-reply")].map((r) => r.textContent)).toEqual([expect.stringContaining("Nothing next week yet."), expect.stringContaining("A chart this app can't draw")]);
-    expect(bar.querySelector(".ai-records-empty")!.textContent).toBe("Nothing scheduled");
+    // A list with no rows and no line of its own is left out, title included.
+    expect([...bar.querySelectorAll(".ai-records-title")].map((t) => t.textContent)).toEqual(["Next week · Nov 23–29", "Review"]);
+    expect([...bar.querySelectorAll(".ai-records-empty")].map((e) => e.textContent)).toEqual(["Nothing scheduled"]);
     expect(bar.querySelector(".ai-records.chips .ai-ref")!.textContent).toBe("Home");
 
     const card = bar.querySelector<HTMLElement>(".ai-group")!;
