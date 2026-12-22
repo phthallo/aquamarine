@@ -761,7 +761,9 @@ async fn rewrite_records(
         }
         let (sql, record_type) = match core {
             Some(core) if core.table == "pages" => (
-                "UPDATE pages SET title = '', body = '', record_refs = '{}', ciphertext = $2, \
+                // A daily note's plain date would give its title away.
+                "UPDATE pages SET title = '', body = '', record_refs = '{}', \
+                 note_date = NULLIF(note_date, title), ciphertext = $2, \
                  key_version = $3, updated_at = $4 WHERE id = $1",
                 core.record_type,
             ),

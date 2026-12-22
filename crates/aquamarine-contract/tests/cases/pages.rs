@@ -22,6 +22,7 @@ pub const CASES: &[Case] = &[
     case("pages/duplicate", duplicate),
     case("pages/duplicate-template", duplicate_template),
     case("pages/daily", daily),
+    case("pages/daily-date", daily_date),
     case("pages/index", index),
     case("pages/index-offset", index_offset),
     case("pages/index-publication-stale", index_publication_stale),
@@ -872,6 +873,39 @@ fn daily(env: &Env) -> Outcome {
     again.status(200)?;
     again.same("/id", resp.at("/id").clone())?;
     again.same("/created", json!(false))
+}
+
+/// A note titled with a day has that day as its date, whoever made it, and
+/// keeps it when its text changes. A date in the frontmatter comes first.
+/// Encrypting the notes takes away the date that would show the title.
+fn daily_date(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let today = json!(today().to_string());
+    let opened = ws.get("/pages/daily")?;
+    opened.same("/date", today.clone())?;
+    let daily = format!("/pages/{}", opened.at("/id").as_str().unwrap_or_default());
+    ws.put(&daily, json!({ "body": "Rain" }))?
+        .same("/date", today)?;
+
+    let id = ws.create("/pages", json!({ "title": "2026-11-20", "body": "Sun" }))?;
+    let note = format!("/pages/{id}");
+    ws.get(&note)?.same("/date", json!("2026-11-20"))?;
+    ws.put(&note, json!({ "title": "Trip" }))?
+        .same("/date", Value::Null)?;
+    ws.put(
+        &note,
+        json!({ "title": "2026-11-21", "body": "---\ndate: 2026-11-19\n---\nSun" }),
+    )?
+    .same("/date", json!("2026-11-19"))?;
+    for title in ["2026-02-31", "2026-1-5", "2026-11-20 walk"] {
+        let id = ws.create("/pages", json!({ "title": title }))?;
+        ws.get(&format!("/pages/{id}"))?
+            .same("/date", Value::Null)?;
+    }
+
+    keys::encrypt_pages(env, &ws)?;
+    ws.get(&daily)?.same("/date", Value::Null)?;
+    ws.get(&note)?.same("/date", json!("2026-11-19"))
 }
 
 fn index(env: &Env) -> Outcome {

@@ -646,7 +646,6 @@ impl Save {
                 text::Parsed {
                     link_titles: canvas::link_titles(&self.page.body),
                     category: None,
-                    note_date: None,
                     aliases: Vec::new(),
                     tag_names: Vec::new(),
                 }
@@ -659,7 +658,6 @@ impl Save {
                 parsed.link_titles
             };
             self.page.category = parsed.category;
-            self.page.note_date = parsed.note_date;
             self.page.aliases = if sealing { Vec::new() } else { parsed.aliases };
             if !parsed.tag_names.is_empty() {
                 let mut ids = match tag_ids.take() {
@@ -668,6 +666,23 @@ impl Save {
                 };
                 ids.extend(tags::find_or_create(conn, changes, account, &parsed.tag_names).await?);
                 tag_ids = Some(unique(ids));
+            }
+        }
+        if sealed_field_changed && !self.client_sealed {
+            let page = &mut self.page;
+            page.note_date = (page.kind != canvas::KIND)
+                .then(|| text::note_date(&page.body))
+                .flatten();
+            // The date is stored in plain text, so an encrypted title is
+            // never copied to it.
+            if page.note_date.is_none()
+                && page.kind == "page"
+                && !page.template
+                && !page.sealed()
+                && !sealing
+                && text::is_day(&page.title)
+            {
+                page.note_date = Some(page.title.clone());
             }
         }
         let ciphertext_changed = match &self.before {
