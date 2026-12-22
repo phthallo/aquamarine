@@ -19,7 +19,7 @@
 // preference syncs what they enabled, with the scopes, scope option and
 // source approved; a device that has the same code turns those on by itself.
 import spec from "./spec.json";
-import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
+import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, KIND, VIEW_PATH, type Listing, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { activated, sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
 import { extensionStyle } from "./style_check";
@@ -67,10 +67,7 @@ const VIEW_TIMEOUT = 20_000;
 const NOT_RUNNING = "The extension is turned off or was removed";
 const NO_VIEW_LEFT = "The extension was updated and no longer has this tab";
 const VIEW_ICONS = ["chef-hat", "users", "book", "heart", "star", "box"];
-// A path inside a view: empty, or segments of letters, digits, dashes and underscores.
-const VIEW_PATH = /^([\w-]+(\/[\w-]+)*)?$/;
 const FOLDER = ".aquamarine/extensions";
-const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
 const REFERENCE_LIMIT = 8;
 const LINK_SCAN_LIMIT = 500;
@@ -88,7 +85,9 @@ export interface Installed {
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
 // `ink`: the view takes handwriting on its records (frame_ink.ts).
-export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean }
+// `listing`: the collection whose listing names this view, with the
+// listing's name and icon.
+export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean; listing?: { collection: string; name: string; icon: string } }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
 // `saved` is the name written into the note when it must not be the title.
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
@@ -1328,7 +1327,11 @@ export class ExtensionHost extends EventTarget {
         if (!KIND.test(id)) throw new Error("view id must be lowercase letters, digits and dashes");
         if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
         const icon = VIEW_ICONS.includes(String(d.icon)) ? String(d.icon) : "box";
-        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true, ...(d.ink === true && { ink: true }) });
+        const listed = Object.entries(ext.manifest.collections).find(([, c]) => c.listing?.view === id);
+        ext.views.set(id, {
+          extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true, ...(d.ink === true && { ink: true }),
+          ...(listed && { listing: { collection: listed[0], name: listed[1].listing!.name, icon: listed[1].listing!.icon } })
+        });
         if (ext.ready) this.keepViews();
       } else if (what === "command") {
         const id = str(d.id, "command id");
@@ -1840,10 +1843,10 @@ export class ExtensionHost extends EventTarget {
   // The records of `collection` as the extension reads them, with an
   // encrypted collection's records opened on the device. Empty while the
   // extension isn't running.
-  async collectionRecords(extensionId: string, collection: string, opts: { filter?: Record<string, unknown>; limit?: number; offset?: number } = {}): Promise<StoredRecord[]> {
+  async collectionRecords(extensionId: string, collection: string, opts: { query?: string; filter?: Record<string, unknown>; tag?: string; limit?: number; offset?: number } = {}): Promise<StoredRecord[]> {
     const ext = this.running.get(extensionId);
     if (!ext) return [];
-    return await HANDLERS["records.list"].call(this, ext, [collection, { filter: opts.filter, limit: opts.limit, offset: opts.offset }]) as StoredRecord[];
+    return await HANDLERS["records.list"].call(this, ext, [collection, opts]) as StoredRecord[];
   }
 
   async deleteRecord(extensionId: string, collection: string, recordId: string) {
@@ -1856,14 +1859,16 @@ export class ExtensionHost extends EventTarget {
 
   // The collections running extensions declare, for saved views
   // (views/generic/sources.ts): each with its schema and the field its
-  // reference claim titles records by, when it has one.
-  collections(): { extensionId: string; extensionName: string; collection: string; schema: Record<string, unknown>; title: string | null }[] {
+  // reference claim titles records by, when it has one. `listing` is null
+  // until the extension has registered the view it names.
+  collections(): { extensionId: string; extensionName: string; collection: string; schema: Record<string, unknown>; title: string | null; listing: Listing | null }[] {
     return [...this.running.values()].flatMap((ext) => Object.entries(ext.manifest.collections).map(([collection, def]) => ({
       extensionId: ext.manifest.id,
       extensionName: ext.manifest.name,
       collection,
       schema: def.schema,
-      title: ext.manifest.references.find((r) => r.collection === collection)?.title ?? null
+      title: ext.manifest.references.find((r) => r.collection === collection)?.title ?? null,
+      listing: def.listing && ext.views.has(def.listing.view) ? def.listing : null
     })));
   }
 

@@ -86,6 +86,17 @@ fn update_and_index(env: &Env) -> Outcome {
     if ids != vec![json!("people"), json!("recipes")] {
         return Err(format!("installed: {ids:?}"));
     }
+    // How a collection shows in the app is kept as it was sent.
+    let listing: Value = env.scalar(
+        sqlx::query_scalar(
+            "SELECT declaration->'collections'->'people'->'listing' FROM extension_installs WHERE account_id = $1 AND extension_id = 'people'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let sent = &manifest("people")?["collections"]["people"]["listing"];
+    if !sent.is_object() || listing != *sent {
+        return Err(format!("People's listing {sent} stored as {listing}"));
+    }
     // A later version leaves one entry in the notifications list; the same
     // version again, or an older one, leaves none.
     let mut later = manifest("recipes")?;

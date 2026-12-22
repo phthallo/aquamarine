@@ -2,11 +2,27 @@
 import spec from "./spec.json";
 import { PREFIXES, RESERVED_KEYWORDS } from "../references";
 import { EXTENSION_ICONS } from "./icons";
+import { viewField } from "../views/generic/model.js";
 
 declare const __APP_VERSION__: string;
 export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0";
 export const API_VERSION: number = spec.apiVersion;
 export const SCOPES: readonly string[] = spec.scopes;
+
+// How a collection shows on the Collections screen. `view` is the view its
+// tile and records open in, and `new` the path in that view of the form for
+// a new record. `icon` is kept as written: one the app lacks is only known
+// when it is drawn.
+export interface Listing {
+  name: string;
+  singular: string;
+  icon: string;
+  view: string;
+  title: string;
+  subtitle: string | null;
+  filters: string[];
+  new: string | null;
+}
 
 export interface Manifest {
   id: string;
@@ -21,7 +37,8 @@ export interface Manifest {
   scopes: string[];
   main: string;
   // Declared data, registered with the server, which checks it in full.
-  collections: Record<string, { description?: string; schema: Record<string, unknown> }>;
+  // One without a `listing` does not show on the Collections screen.
+  collections: Record<string, { description?: string; schema: Record<string, unknown>; listing?: Listing | null }>;
   tools: { name: string; collection: string; action: string; description: string }[];
   // Records notes can refer to: typing `prefix`, or `keyword` and a colon,
   // in a note picks one by the `title` field; opening it goes to `view` at
@@ -183,6 +200,11 @@ const READING_KEYWORD = /^[a-z][a-z0-9-]{1,19}$/;
 
 const NAME = /^[a-z][a-z0-9_]{0,30}$/;
 const KEYWORD = /^[a-z]{2,20}$/;
+// The id of a view, widget or command.
+export const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// A path inside a view: empty, or segments of letters, digits, dashes and underscores.
+export const VIEW_PATH = /^([\w-]+(\/[\w-]+)*)?$/;
+const MAX_LISTING_FILTERS = 3;
 
 // "recipes" to "recipe", "stories" to "story"; a manifest names irregular
 // words itself.
@@ -262,6 +284,40 @@ export function compareVersions(a: string, b: string) {
   return 0;
 }
 
+function validateListing(collection: string, raw: unknown, schema: unknown): Listing {
+  const where = `manifest.json listing for ${collection}`;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${where} must be an object`);
+  const l = raw as Record<string, unknown>;
+  const label = (key: string) => {
+    const sent = l[key];
+    const value = typeof sent === "string" ? sent.trim() : "";
+    if (!value || value.length > 40) throw new Error(`${where} needs "${key}", at most 40 characters`);
+    return value;
+  };
+  const properties = ((schema as { properties?: unknown } | null)?.properties ?? {}) as Record<string, unknown>;
+  const field = (key: string, value: unknown) => {
+    if (typeof value !== "string" || !value) throw new Error(`${where} needs "${key}" naming a field`);
+    if (!Object.hasOwn(properties, value)) throw new Error(`${where} "${key}" names ${JSON.stringify(value)}, a field its schema does not have`);
+    return { id: value, type: viewField(value, properties[value])?.type };
+  };
+  const name = label("name");
+  const singular = label("singular");
+  const icon = label("icon");
+  if (typeof l.view !== "string" || !KIND.test(l.view)) throw new Error(`${where} needs "view", the id of a view the extension registers`);
+  const title = field("title", l.title);
+  if (title.type !== "text") throw new Error(`${where} "title" names "${title.id}", which is not a text field`);
+  const subtitle = l.subtitle == null ? null : field("subtitle", l.subtitle);
+  if (subtitle && !subtitle.type) throw new Error(`${where} "subtitle" names "${subtitle.id}", a field the app cannot show`);
+  const filters = l.filters ?? [];
+  if (!Array.isArray(filters) || filters.length > MAX_LISTING_FILTERS) throw new Error(`${where} "filters" must be a list of at most ${MAX_LISTING_FILTERS} fields`);
+  for (const f of filters.map((value) => field("filters", value))) {
+    if (f.type !== "choice" && f.type !== "boolean") throw new Error(`${where} "filters" names "${f.id}", which is not a boolean and has no "enum"`);
+  }
+  if (new Set(filters).size < filters.length) throw new Error(`${where} "filters" names one field twice`);
+  if (l.new != null && (typeof l.new !== "string" || !l.new || !VIEW_PATH.test(l.new))) throw new Error(`${where} "new" must be a path in its view, such as "new"`);
+  return { name, singular, icon, view: l.view, title: title.id, subtitle: subtitle?.id ?? null, filters, new: (l.new as string | undefined) ?? null };
+}
+
 // Throws an Error naming the first problem; returns the manifest filled in.
 export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manifest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("manifest.json must be an object");
@@ -292,13 +348,22 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   }
   const main = text("main", 100, false) || "main.js";
   if (!/^[\w.-]+\.js$/.test(main)) throw new Error('manifest.json "main" must be a .js file in the extension folder');
-  const collections = (m.collections ?? {}) as Manifest["collections"];
-  if (!collections || typeof collections !== "object" || Array.isArray(collections)) throw new Error('manifest.json "collections" must be an object');
-  for (const [key, value] of Object.entries(collections)) {
+  const rawCollections = (m.collections ?? {}) as Manifest["collections"];
+  if (!rawCollections || typeof rawCollections !== "object" || Array.isArray(rawCollections)) throw new Error('manifest.json "collections" must be an object');
+  const collections: Manifest["collections"] = {};
+  const listed = new Set<string>();
+  for (const [key, value] of Object.entries(rawCollections)) {
     if (!NAME.test(key)) throw new Error(`manifest.json collection "${key}" must be lowercase letters, digits and underscores`);
     if (!value || typeof value.schema !== "object") throw new Error(`manifest.json collection "${key}" needs a schema`);
     const properties = (value.schema as { properties?: unknown } | null)?.properties;
     if (properties && typeof properties === "object" && Object.hasOwn(properties, "tags")) throw new Error(`manifest.json collection "${key}" must not declare tags, which every record has`);
+    collections[key] = value;
+    if (value.listing == null) continue;
+    const listing = validateListing(key, value.listing, value.schema);
+    // A record opens at its id in the view, which could not tell two collections apart.
+    if (listed.has(listing.view)) throw new Error(`manifest.json listing for ${key} names view "${listing.view}", which another listing already has`);
+    listed.add(listing.view);
+    collections[key] = { ...value, listing };
   }
   const tools = (m.tools ?? []) as Manifest["tools"];
   if (!Array.isArray(tools)) throw new Error('manifest.json "tools" must be a list');

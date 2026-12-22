@@ -21,6 +21,9 @@ function list(store: Storage, key: string): unknown[] {
 const isEntry = (v: any): v is ViewEntry =>
   !!v && typeof v === "object" && typeof v.extensionId === "string" && typeof v.id === "string" && typeof v.name === "string" && typeof v.icon === "string";
 
+const isListing = (l: any): l is NonNullable<ViewEntry["listing"]> =>
+  !!l && typeof l === "object" && typeof l.collection === "string" && typeof l.name === "string" && typeof l.icon === "string";
+
 // The kept tabs of extensions still installed and turned on here.
 export function keptViews(store: Storage): ViewEntry[] {
   const account = store.accountId;
@@ -28,7 +31,7 @@ export function keptViews(store: Storage): ViewEntry[] {
   const installed = list(store, `ext_installed:${account}`);
   return list(store, keptViewsKey(account)).filter(isEntry)
     .filter((v) => enabled.includes(v.extensionId) && installed.includes(v.extensionId))
-    .map(({ extensionId, id, name, icon, wide }) => ({ extensionId, id, name, icon, wide: wide === true }));
+    .map(({ extensionId, id, name, icon, wide, listing }) => ({ extensionId, id, name, icon, wide: wide === true, ...(isListing(listing) && { listing }) }));
 }
 
 export function keptView(store: Storage, extensionId: string, viewId: string): ViewEntry | null {

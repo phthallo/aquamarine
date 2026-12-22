@@ -192,6 +192,40 @@ describe("manifest", () => {
     expect(() => validateManifest({ ...base, links: [{ ...link, fields: [] }] })).toThrow(/fields/);
   });
 
+  it("takes a collection's listing and refuses one with a bad key or field, naming it", () => {
+    const schema = { type: "object", properties: {
+      name: { type: "string" }, director: { type: "string" }, status: { enum: ["seen", "planned"] }, owned: { type: "boolean" },
+      cast: { type: "array", items: { type: "object" } }
+    } };
+    const least = { name: "Films", singular: "film", icon: "star", view: "films", title: "name" };
+    const full = { ...least, subtitle: "director", filters: ["status", "owned"], new: "new" };
+    const films = (listing: unknown, more = {}) => ({ ...MANIFEST, collections: { films: { description: "One film.", schema, listing }, ...more } });
+    expect(validateManifest(films(least)).collections.films).toEqual({ description: "One film.", schema, listing: { ...least, subtitle: null, filters: [], new: null } });
+    const saved = validateManifest(films(full));
+    expect(saved.collections.films.listing).toEqual(full);
+    // The app checks its saved copy again at each start.
+    expect(validateManifest(JSON.parse(JSON.stringify(validateManifest(films(least)))))).toEqual(validateManifest(films(least)));
+    for (const [change, message] of [
+      [{ name: " " }, /listing for films needs "name"/],
+      [{ singular: undefined }, /needs "singular"/],
+      [{ icon: undefined }, /needs "icon"/],
+      [{ view: "Films list" }, /needs "view"/],
+      [{ title: "nmae" }, /"title" names "nmae", a field its schema does not have/],
+      [{ title: "owned" }, /"title" names "owned", which is not a text field/],
+      [{ subtitle: "writer" }, /"subtitle" names "writer"/],
+      [{ subtitle: "cast" }, /"subtitle" names "cast", a field the app cannot show/],
+      [{ filters: ["genre"] }, /"filters" names "genre"/],
+      [{ filters: ["director"] }, /"filters" names "director", which is not a boolean and has no "enum"/],
+      [{ filters: ["status", "status"] }, /names one field twice/],
+      [{ filters: ["status", "owned", "name", "director"] }, /at most 3/],
+      [{ new: "../people" }, /"new" must be a path/]
+    ] as const) {
+      expect(() => validateManifest(films({ ...full, ...change }))).toThrow(message);
+    }
+    expect(() => validateManifest(films([full]))).toThrow(/must be an object/);
+    expect(() => validateManifest(films(full, { shorts: { schema, listing: full } }))).toThrow(/listing for shorts names view "films", which another listing already has/);
+  });
+
   it("takes one scope question whose options each say what they allow and limit", () => {
     const option = (id: string, scopes: string[]) => ({ id, label: id, scopes, allows: "It reads People.", limits: "Nothing else." });
     const choices = { question: "What can it reach?", default: "people", options: [option("none", []), option("people", ["read:extensions:people"])] };
@@ -547,6 +581,27 @@ describe("install, enable, disable, uninstall", () => {
     await settle();
     expect(again.states()[0]).toMatchObject({ running: true, manifest: { version: saved.manifest.version } });
     expect(drawn.filter((names) => names.join() !== "Recipes")).toEqual([]);
+  });
+
+  it("marks the view a listing names, now and before the next start, and searches the collection", async () => {
+    const schema = { type: "object", properties: { name: { type: "string" } } };
+    const listing = (name: string, view: string) => ({ name, singular: "film", icon: "reel", view, title: "name" });
+    const { store, host, call } = await running(`
+      aquamarine.views.register({ id: "films", name: "My films", render: () => "" });
+      aquamarine.views.register({ id: "stats", name: "Film stats", render: () => "" });`,
+    [], { collections: { films: { schema, listing: listing("Films", "films") }, shorts: { schema, listing: listing("Shorts", "shorts") }, notes: { schema } } });
+    const marked = [["My films", { collection: "films", name: "Films", icon: "reel" }], ["Film stats", undefined]];
+    expect(host.views().map((v) => [v.name, v.listing])).toEqual(marked);
+    expect(new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }).views().map((v) => [v.name, v.listing])).toEqual(marked);
+    // Nothing registered the view "shorts".
+    expect(host.collections().map((c) => [c.collection, c.listing?.name])).toEqual([["films", "Films"], ["shorts", undefined], ["notes", undefined]]);
+
+    await call("records.create", "films", { name: "Harbour lights" });
+    await call("records.create", "films", { name: "Night harbour" }, { tags: ["seen"] });
+    await call("records.create", "films", { name: "Orchard" }, { tags: ["seen"] });
+    const found = async (opts: { query?: string; tag?: string }) => (await host.collectionRecords("probe", "films", opts)).map((r) => r.data!.name).sort();
+    expect(await found({ query: "harbour" })).toEqual(["Harbour lights", "Night harbour"]);
+    expect(await found({ query: "harbour", tag: "seen" })).toEqual(["Night harbour"]);
   });
 
   it("lists no kept tab for an extension that does not start here, as in a desktop workspace with no folder yet", async () => {
@@ -3175,7 +3230,7 @@ describe("extension tabs", () => {
     const { host, server, store } = await community("recipes");
     expect(server.state.extensions.recipes).toMatchObject({ name: "Recipes", collections: { recipes: { schema: { required: ["name", "steps"] } } } });
     expect(server.state.extensions.recipes.tools.map((t: any) => t.name)).toEqual(["import", "list", "get", "update"]);
-    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false }]);
+    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false, listing: { collection: "recipes", name: "Recipes", icon: "chef-hat" } }]);
 
     // Moving "Cream together" above the preheat note goes through the redrawn
     // form; "Beat in" must follow it to its new number for the table to match.

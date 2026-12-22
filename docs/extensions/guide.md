@@ -187,6 +187,27 @@ A record is `{ id, collection, data, created_at, updated_at, ... }`. Your
 fields are under `data`. `update` merges, and a field set to `null` is
 removed. A collection holds up to 5000 records of up to 256 KB each.
 
+**Listing.** A `listing` beside the `schema` describes the collection for the
+app's Collections screen, which is not in the app yet. It says what to call
+the collection, which fields to show and filter by, and which view opens it
+(here the one from the next section):
+
+```json
+"listing": {
+  "name": "Books",
+  "singular": "book",
+  "icon": "book",
+  "view": "books",
+  "title": "title",
+  "subtitle": "author",
+  "filters": ["read"],
+  "new": "new"
+}
+```
+
+Leave it out for a collection that only supports another one. The
+[API reference](api.md#extension-records) describes each key.
+
 ## 6. Add a tab
 
 A view is a sidebar tab with its own routes. The route

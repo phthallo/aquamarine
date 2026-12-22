@@ -13,7 +13,7 @@
     "name": "Recipes",
     "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
     "author": "Aquamarine",
-    "version": "1.16.2",
+    "version": "1.17.0",
     "url": "recipes/",
     "sha256": "61efba8c027de1fa38e89f0fc7772d76876e0b29748c935fcfb1cfdcf21cf1c3"
   },
@@ -22,7 +22,7 @@
     "name": "People",
     "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.18.0",
+    "version": "2.19.0",
     "url": "people/",
     "sha256": "db603ee837f73cd4d7fc0ebab4e210324b3c5b5b7ca4fbd8077f66e6b15f8dde"
   },
@@ -40,7 +40,7 @@
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.7.2",
+    "version": "1.8.0",
     "url": "subscriptions/",
     "sha256": "4a14e34c01f282252dd07a4094a5be6735dc8be0a82a12d9fe46501c27fd512b"
   },
@@ -76,7 +76,7 @@
     "name": "References",
     "description": "A References tab for the papers, books and pages you cite: look one up by DOI, ISBN or address, cite it in a note with cite: or ~, see which notes cite it, and export BibTeX.",
     "author": "Aquamarine",
-    "version": "0.1.2",
+    "version": "0.2.0",
     "url": "citations/",
     "sha256": "5ce55bea8379bdc631f8fd740ce292b5c4008852b3c420ac35a53946cb323c8c"
   },
@@ -103,7 +103,7 @@
     "name": "Organisations and places",
     "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
     "author": "Aquamarine",
-    "version": "0.1.1",
+    "version": "0.2.0",
     "url": "entities/",
     "sha256": "15b8706f3f61a289c923a413ffbeaae29dba73a1612ac4d65cf57b1f42f1393d"
   },

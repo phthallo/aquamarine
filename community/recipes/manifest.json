@@ -1,7 +1,7 @@
 {
   "id": "recipes",
   "name": "Recipes",
-  "version": "1.16.2",
+  "version": "1.17.0",
   "minAppVersion": "0.1.0",
   "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
   "capture": "A recipe, or a link to one: import it with recipes_import, with source_url set to the link.",
@@ -11,6 +11,7 @@
   "collections": {
     "recipes": {
       "description": "One recipe.",
+      "listing": { "name": "Recipes", "singular": "recipe", "icon": "chef-hat", "view": "recipes", "title": "name", "subtitle": "description", "new": "new" },
       "schema": {
         "type": "object",
         "additionalProperties": false,
