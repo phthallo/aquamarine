@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// Two people editing one note at once: lines each changed are merged into
-// the note, and only lines both changed differently go to a conflict copy.
+// Two people editing one note at once: lines and words each changed are
+// merged into the note, and only edits that overlap go to a conflict copy.
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { mergeLines } from "../src/text_merge";
+import { mergeWords } from "../src/word_merge";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import { keysFor } from "../src/collection_keys";
@@ -52,6 +53,43 @@ describe("mergeLines", () => {
   });
 });
 
+describe("mergeWords", () => {
+  const base = "One two three. Four five six. Seven eight nine.\n";
+  it.each([
+    ["one added a sentence before the text, the other after it", base, `Zero. ${base}`, "One two three. Four five six. Seven eight nine. Ten.\n", "Zero. One two three. Four five six. Seven eight nine. Ten.\n"],
+    ["no line break ends the text", "One two.", "Zero. One two.", "One two. Three.", "Zero. One two. Three."],
+    ["one unchanged word is between the edits", base, "One TWO three. Four five six. Seven eight nine.\n", "One two three. FOUR five six. Seven eight nine.\n", "One TWO three. FOUR five six. Seven eight nine.\n"],
+    ["one deleted a sentence, the other changed another", base, "One two three. Seven eight nine.\n", "One two three. Four five six. Seven eight NINE.\n", "One two three. Seven eight NINE.\n"],
+    ["one moved a sentence, the other changed one that stayed", base, "Four five six. One two three. Seven eight nine.\n", "One two three. Four five six. Seven eight NINE.\n", "Four five six. One two three. Seven eight NINE.\n"],
+    ["other lines changed as well", `Intro\n\n${base}\nEnd\n`, `Intro A\n\nZero. ${base}\nEnd\nBye\n`, `Intro\n\n${base.trimEnd()} Ten.\n\nEnd\nBye\n`, `Intro A\n\nZero. ${base.trimEnd()} Ten.\n\nEnd\nBye\n`],
+    ["one ticked a list item, the other added to it", "- [ ] Buy oat milk\n", "- [x] Buy oat milk\n", "- [ ] Buy oat milk today\n", "- [x] Buy oat milk today\n"],
+    ["the line follows closed frontmatter and a closed fence", `---\na: 1\n---\n\`\`\`\nx\n\`\`\`\n${base}`, `---\na: 1\n---\n\`\`\`\nx\n\`\`\`\nZero. ${base}`, `---\na: 1\n---\n\`\`\`\nx\n\`\`\`\n${base.trimEnd()} Ten.\n`, `---\na: 1\n---\n\`\`\`\nx\n\`\`\`\nZero. ${base.trimEnd()} Ten.\n`]
+  ])("merges when %s", (_, from, mine, theirs, merged) => {
+    expect(mergeWords(from, mine, theirs)).toBe(merged);
+    expect(mergeWords(from, theirs, mine)).toBe(merged);
+  });
+
+  it.each([
+    ["both changed the same word", base, "One TWO three. Four five six. Seven eight nine.\n", "One 2 three. Four five six. Seven eight nine.\n"],
+    ["they changed neighbouring words", base, "One TWO three. Four five six. Seven eight nine.\n", "One two THREE. Four five six. Seven eight nine.\n"],
+    ["both added words in one place", base, "One two three. A. Four five six. Seven eight nine.\n", "One two three. B. Four five six. Seven eight nine.\n"],
+    ["one added words at the edge of a sentence the other deleted", base, "One two three. Seven eight nine.\n", "One two three. Four five six. Extra. Seven eight nine.\n"],
+    ["one changed a sentence the other moved", base, "Four five six. One two three. Seven eight nine.\n", "One 2 three. Four 5 six. Seven eight nine.\n"],
+    ["both moved one sentence, to different places", base, "Four five six. One two three. Seven eight nine.\n", "Four five six. Seven eight nine. One two three.\n"],
+    ["the paragraph is one word", "alpha\n", "alpha one\n", "two alpha\n"],
+    ["both changed one link", "See [[Red Plan Notes]] now\n", "See [[Blue Plan Notes]] now\n", "See [[Red Plan Draft]] now\n"],
+    ["one deleted the line", `Intro\n${base}End\n`, "Intro\nEnd\n", `Intro\nZero. ${base}End\n`],
+    ["one split the line in two", base, "One two three.\nFour five six. Seven eight nine.\n", "One two three. Four five six. Seven eight nine. Ten.\n"],
+    ["the line is code", "```\nlet a = b + c;\n```\n", "```\nlet x = b + c;\n```\n", "```\nlet a = b + d;\n```\n"],
+    ["one side put the line in a code fence", `Intro\n\n${base}`, `\`\`\`\nIntro\n\nZero. ${base}`, `Intro\n\n${base.trimEnd()} Ten.\n`],
+    ["the line is a table row", "| a b c | d e f |\n", "| A b c | d e f |\n", "| a b c | d e F |\n"],
+    ["the line is frontmatter", "---\ntags: one two three four\n---\nText\n", "---\ntags: zero one two three four\n---\nText\n", "---\ntags: one two three four five\n---\nText\n"]
+  ])("gives up when %s", (_, from, mine, theirs) => {
+    expect(mergeWords(from, mine, theirs)).toBeNull();
+    expect(mergeWords(from, theirs, mine)).toBeNull();
+  });
+});
+
 async function twoDevices(pages: unknown[]) {
   const server = fakeServer();
   server.state.pages = pages;
@@ -95,7 +133,17 @@ describe("two people saving one note", () => {
     expect(ann.pages.get("p1")!.body).toBe("alpha ANN\n\nbravo\n\ncharlie BEN\n");
   });
 
-  it("keeps the other person's version as a conflict copy when both changed the same line", async () => {
+  it("keeps both people's sentences when they added them to one paragraph", async () => {
+    const { server, ann, ben } = await twoDevices([{ ...note, body: "We meet at noon.\n" }]);
+    await ann.updatePage("p1", { body: "We meet at noon. Bring lunch.\n" });
+    await ben.updatePage("p1", { body: "The plan changed. We meet at noon.\n" });
+    await ann.flush();
+    await ben.flush();
+    expect(bodyOf(server, "p1").body).toBe("The plan changed. We meet at noon. Bring lunch.\n");
+    expect(copies(server)).toEqual([]);
+  });
+
+  it("keeps the other person's version as a conflict copy when both changed the same words", async () => {
     const { server, ann, ben } = await twoDevices([{ ...note }]);
     await ann.updatePage("p1", { body: "alpha ANN\n\nbravo\n\ncharlie\n" });
     await ben.updatePage("p1", { body: "alpha BEN\n\nbravo\n\ncharlie\n" });

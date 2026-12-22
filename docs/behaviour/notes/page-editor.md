@@ -75,7 +75,7 @@ The first change to the text or the title makes the editor dirty. The save state
 
 ### Finishing
 
-**Saving.** After 800 ms without a change, on Ctrl+S, on a mode change, and when the user leaves the screen, the editor saves. The save state reads "Saving", then "Saved". The title and the body are sent as one page write, and only the parts that differ from the saved ones are included ([records and sync](../foundations/records-and-sync.md)). Ctrl+S with nothing to save shows the status note "Saved". If the body on the server changed since this device read it, the server's body becomes a conflict copy and this device's body stays on the original ([records and sync](../foundations/records-and-sync.md#finishing)). The note then shows "Conflict copy: Another device changed this note at the same time. Its version was kept as “<title>”." with an "Open conflict copy" button ([conflict copies](conflict-copies.md)). When the server's write meets another change to the note or its tags twice in a row, it writes nothing and answers 409 "The note or one of its tags changed meanwhile. Try again."; the write stays queued, the sync status shows that text with its Retry, and the next sync sends it again. No conflict copy is made.
+**Saving.** After 800 ms without a change, on Ctrl+S, on a mode change, and when the user leaves the screen, the editor saves. The save state reads "Saving", then "Saved". The title and the body are sent as one page write, and only the parts that differ from the saved ones are included ([records and sync](../foundations/records-and-sync.md)). Ctrl+S with nothing to save shows the status note "Saved". If the body on the server changed since this device read it, the two edits are merged. When they overlap, the server's body becomes a conflict copy and this device's body stays on the original ([records and sync](../foundations/records-and-sync.md#finishing)). The note then shows "Conflict copy: Another device changed this note at the same time. Its version was kept as “<title>”." with an "Open conflict copy" button ([conflict copies](conflict-copies.md)). When the server's write meets another change to the note or its tags twice in a row, it writes nothing and answers 409 "The note or one of its tags changed meanwhile. Try again."; the write stays queued, the sync status shows that text with its Retry, and the next sync sends it again. No conflict copy is made.
 
 **Refused.** If the server refuses the write, the save state reads "Not saved", an error note shows the reason, and the page goes back to the server's version after the next refresh. If this device has no key for an encrypted note, the edit is still saved on this device, encrypted to the device's own key, and the note shows "Not saved: waiting for this device's key" with Open settings until the key arrives and the edit is sent ([locked records](../encryption/locked-records.md)). Before anything is typed, "<reason> Open settings" shows above the text.
 
@@ -113,7 +113,7 @@ The first change to the text or the title makes the editor dirty. The save state
 | Server unreachable | No effect. | The save works on this device, the state reads "Saved", and the write waits in the outbox. |
 | Signed out | The editor is gone. | A queued save is kept on this device and sent when the same person signs in to the same workspace again. |
 | Key unavailable | Edit and source mode are not offered. | A save the server refuses reverts the page and shows an error note. A missing key on this device is caught before the save: the text stays in the editor with an "Open settings" link. |
-| Changed elsewhere | The editor shows the new text and title. | The text typed here stays and wins on save; the other device's body is kept as a conflict copy ([conflict copies](conflict-copies.md)). |
+| Changed elsewhere | The editor shows the new text and title. | The text typed here stays and is merged with the other device's on save. When both changed the same text, the text typed here wins and the other device's body is kept as a conflict copy ([conflict copies](conflict-copies.md)). |
 | Deleted elsewhere | The editor shows "This page was deleted." | The typed text is lost. Not confirmed whether the save is attempted. |
 | Input changes | No effect. | No effect. |
 
@@ -127,7 +127,7 @@ After any of these the user is left on the same note in the same mode, or on the
 
 **Offline and sync.** Edits are saved on this device and queued. Conflict check only applies to body edits ([records and sync](../foundations/records-and-sync.md)). A queued edit survives closing the app and signing out.
 
-**Other devices and members.** They see the saved text within 30 seconds. Two people editing at once get a conflict copy when the second save arrives after the server's body has changed.
+**Other devices and members.** They see the saved text within 30 seconds. When two people edit at once, both edits stay in the note, and a conflict copy is made only when they changed the same text ([conflict copies](conflict-copies.md#becoming-extended)).
 
 **History and undo.** Undo and redo work inside the open editor until the user leaves. Changes an input rule or undo makes briefly flash. There is no page history afterwards.
 
