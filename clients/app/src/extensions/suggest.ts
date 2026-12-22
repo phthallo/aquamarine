@@ -89,7 +89,15 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
     const here = (a: AiAction) => tools.get(a.tool)?.collection === slot.collection;
     const before = (a: AiAction) => seen.get(`${slot.record}/${a.id}`);
     const waiting = store.ai.proposals.filter(here);
-    const settled = store.ai.undoable.filter((a) => here(a) && (before(a) || slot.grouped));
+    // One row per saved entry, for its newest change: the server refuses to
+    // undo an older one before it.
+    const newest = new Map<string, AiAction>();
+    for (const a of store.ai.undoable.filter((a) => here(a) && (before(a) || slot.grouped))) {
+      const entry = (tools.get(a.tool)!.action === "create" ? a.created_id || a.result?.id : text(a.arguments.id)) || a.id;
+      const other = newest.get(entry);
+      if (!other || appliedAt(a) >= appliedAt(other)) newest.set(entry, a);
+    }
+    const settled = [...newest.values()];
     const actions = [...waiting, ...settled];
     if (!actions.length) return null;
     const property = (field: string | undefined) => {
@@ -200,6 +208,8 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
   }));
   return out.filter((s): s is FrameSlot => s !== null);
 }
+
+const appliedAt = (a: AiAction) => Date.parse(a.applied_at ?? a.created_at) || 0;
 
 const localDay = (ymd: string) => {
   const [y, m, d] = ymd.split("-").map(Number);
