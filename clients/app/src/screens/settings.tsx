@@ -574,7 +574,6 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
           <PrefRow store={props.store} name="density" />
           <Show when={!touchPhone()}>
             <PrefRow store={props.store} name="panels" />
-            <PrefRow store={props.store} name="widget_placement" />
           </Show>
         </div>
         <div class="group"><h2>Theme</h2><EinkThemeNote /><ThemeEditor store={props.store} part="presets" /></div>

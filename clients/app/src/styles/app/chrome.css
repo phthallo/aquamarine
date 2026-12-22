@@ -118,15 +118,6 @@
 .workspace.narrow .leaf { flex: 1; }
 .workspace.narrow .leaf:not(.pane-on) { display: none; }
 
-/* Widgets inside the main panel: the same panes and dividers, drawn as one
-   panel. The whole tree takes the panel's background and frame; leaves
-   lose their own, and widget headers sit on the panel background. */
-.workspace.inside :is(.tiles, .tabs, .leaf-head) { background: var(--bg); }
-.workspace.inside .leaf-head { border-bottom-color: transparent; }
-.workspace.inside > * { overflow: clip; border: 1px solid transparent; border-radius: var(--panel-radius); background: var(--bg); }
-.workspace.inside :is(.leaf, .leaf-head, .leaf-body, .tabs) { border-radius: 0; }
-.workspace.inside .leaf { border: 0; }
-.workspace.inside .tiles { --split-gap: 1px; --divider-hit: 5px; background: var(--line); }
 /* A full screen pane is a module like any other, with the case around it.
    The spread shadow paints the case over the panes behind it. */
 .workspace .leaf.full { inset: var(--gap); border: 1px solid transparent; border-radius: var(--panel-radius); box-shadow: 0 0 0 100vmax var(--frame); }
