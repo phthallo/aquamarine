@@ -2,6 +2,7 @@ import { Api, ApiError, Superseded } from "../api";
 import type { Page, Task } from "../types";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
+import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
 import { withEntriesOf } from "../journal";
 import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry } from "./shared";
 import { StoreSync } from "./sync";
@@ -171,8 +172,12 @@ export abstract class StoreOutbox extends StoreSync {
 
   // Writes -----------------------------------------------------------------
 
+  // What a screen still open does when the server refuses its write.
+  protected _whenRefused = new WeakMap<Entry, () => void>();
+
   // Queues an entry and starts a flush. The local change is already made.
-  protected enqueue(entry: Entry) {
+  protected enqueue(entry: Entry, whenRefused?: () => void) {
+    if (whenRefused) this._whenRefused.set(entry, whenRefused);
     entry.at ??= Date.now();
     // A screen may still hold the local id of a record whose create was answered.
     for (const [local, id] of this.adopted) relink([entry], local, id);
@@ -292,8 +297,9 @@ export abstract class StoreOutbox extends StoreSync {
             this.changedFor(entry);
             continue;
           }
-          this.outbox = this.outbox.filter((other) => other === entry || !sameRecord(other, entry));
-          this.dequeue(entry);
+          const lost = this.outbox.filter((other) => other === entry || sameRecord(other, entry));
+          this.outbox = this.outbox.filter((other) => !lost.includes(other));
+          for (const other of lost) this._whenRefused.get(other)?.();
           this.dispatchEvent(new CustomEvent("refused", { detail: entry.kind === "ext_record" ? e.message : "This task was deleted, so your change wasn't saved." }));
           await this.revert(entry, generation);
           continue;
@@ -324,6 +330,8 @@ export abstract class StoreOutbox extends StoreSync {
           this.dropCreate(entry);
           this._refusals.set(entry.id, refusal.message);
         } else this.dequeue(entry);
+        if (entry.kind === "task.update") this.passNotesOn(entry);
+        this._whenRefused.get(entry)?.();
         // The typed text outlives the revert as a new note. A copy refused in
         // turn (one too large for the server, say) stays as a draft.
         if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
@@ -541,6 +549,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "task.update": {
+        if (entry.base_notes != null) this.mergeNotes(entry, (await api.task(entry.id)).notes ?? "");
         const task = await api.updateTask(entry.id, entry.attrs);
         this.acceptTask(task);
         break;
@@ -742,6 +751,31 @@ export abstract class StoreOutbox extends StoreSync {
     if (refusal) throw refusal;
   }
 
+  // `theirs`: the task's notes as the server has them now. The edit is then
+  // based on them, so a retry after a failed send adds nothing twice. An
+  // earlier attempt whose answer was lost may have been saved, and `theirs`
+  // written on top of it.
+  protected mergeNotes(entry: Extract<Entry, { kind: "task.update" }>, theirs: string) {
+    const base = entry.base_notes ?? "", mine = entry.attrs.notes ?? "";
+    if (theirs !== base && theirs !== mine) {
+      const notes = entry.tried && holdsEdit(base, mine, theirs) ? theirs : mergeKeepingBoth(base, mine, theirs);
+      entry.attrs = { ...entry.attrs, notes };
+      entry.first_notes ??= base;
+      entry.base_notes = theirs;
+    } else if (entry.tried) return;
+    entry.tried = true;
+    this.snapshot();
+  }
+
+  // The next edit of the notes was made on top of the refused one, whose text
+  // the server never got. From the refused edit's own start, that text counts
+  // as added by the next edit, and lines added elsewhere don't count as removed.
+  protected passNotesOn(refused: Extract<Entry, { kind: "task.update" }>) {
+    if (refused.base_notes == null) return;
+    const next = this.outbox.find((e): e is typeof refused => e.kind === "task.update" && e.id === refused.id && e.base_notes != null);
+    if (next) next.base_notes = refused.first_notes ?? refused.base_notes;
+  }
+
   // `body`: the page's body on the server after a write of it, when known.
   // An edit queued behind that write and made on that body takes the
   // server's updated_at for it as its base. One made on other text (the
@@ -774,8 +808,7 @@ export abstract class StoreOutbox extends StoreSync {
       const merged = entry.copy_uid ? null
         : mergeCanvas ? mergeCanvas(base, mine, theirs)
           : (daily ? withEntriesOf(base, mine, theirs) : null) ?? withAddedLines(base, theirs, mine) ?? mergeLines(base, mine, theirs)
-            // A deploy can remove the file this app would load; the copy still keeps both texts.
-            ?? await import("../word_merge").then((m) => m.mergeWords(base, mine, theirs)).catch(() => null);
+            ?? mergeWords(base, mine, theirs);
       if (this.stale(generation)) throw new Superseded();
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {
