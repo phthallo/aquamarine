@@ -1,6 +1,8 @@
 // A short status line at the bottom of the window, for saves and failures.
 import type { Store } from "./store";
+import type { Task } from "./types";
 import { ApiError, Superseded } from "./api";
+import { columnOf, isClosed } from "./task_status";
 import { NARROW } from "./ui/responsive";
 import { blockedText, openBlockers } from "./views/task_meta";
 
@@ -143,7 +145,7 @@ export interface Notice {
 }
 
 const MERGE_MS = 2000;
-let merging: { key: string; at: number; count: number; change: Change; parts: Change[] } | null = null;
+let merging: { key: string; at: number; change: Change; parts: Change[] } | null = null;
 
 export function notice(n: Notice): () => void {
   const kind = n.kind ?? "done";
@@ -499,21 +501,45 @@ export class EditedSince extends Error {
   }
 }
 
-// `attempt` for an undo or redo. A change that failed goes back on `list` to
-// be tried again. One refused for a newer edit doesn't: it would be refused
-// each time, and Ctrl+Z would never reach the changes before it.
-async function turn(run: () => unknown, list: Change[], at: number, change: Change) {
+// What the undo or redo of a set of changes answers: how many it left as
+// they were, each edited since, and the words for the others.
+class Partly {
+  constructor(readonly kept: number, readonly text: string) {}
+}
+
+export const exceptText = (done: "Undone" | "Redone", kept: number) => `${done}, except ${kept === 1 ? "1 task" : `${kept} tasks`} edited since.`;
+
+// `attempt` for an undo or redo, which answers what to say, or null when it
+// did nothing. A change that failed goes back on `list` to be tried again.
+// One refused for a newer edit doesn't: it would be refused each time, and
+// Ctrl+Z would never reach the changes before it.
+async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[], at: number, change: Change) {
   let refused = false;
-  const done = await attempt(async () => {
+  let kept = 0;
+  const ran = await attempt(async () => {
     try {
-      await run();
+      const answer = await run();
+      if (answer instanceof Partly) ({ kept, text: change.text } = answer);
     } catch (e) {
       refused = e instanceof EditedSince;
       throw e;
     }
   });
-  if (!done && !refused) list.splice(Math.min(at, list.length), 0, change);
-  return done;
+  if (!ran && !refused) list.splice(Math.min(at, list.length), 0, change);
+  if (!ran) return null;
+  return kept ? exceptText(done, kept) : `${done}: ${change.text}`;
+}
+
+// Several changes as one: undone newest first, redone in order. One edited
+// since keeps that edit and drops out of `parts`, and `text` words the rest.
+export function together(parts: Pick<Change, "undo" | "redo">[], text: (left: number) => string): Step {
+  const all = (verb: keyof Step) => async () => {
+    const before = parts.length;
+    const ran = await runAll(verb === "undo" ? [...parts].reverse() : [...parts], (p) => p[verb]?.());
+    parts.splice(0, before, ...parts.filter((p) => ran.includes(p)));
+    return new Partly(before - ran.length, text(ran.length));
+  };
+  return { undo: all("undo"), redo: all("redo") };
 }
 
 // Records a change and shows it with an Undo button. A failed undo shows as
@@ -543,9 +569,8 @@ function noticeUndo(n: Notice) {
   if (n.merge && !u.until && last && last.key === n.merge.key && at - last.at < MERGE_MS && shown && noteChange === last.change && undos.includes(last.change)) {
     const part: Change = { text: n.text, undo: u.run, redo: u.redo, gone: last.change.gone };
     last.parts.push(part);
-    last.count++;
     last.at = at;
-    last.change.text = n.merge.text(last.count);
+    last.change.text = n.merge.text(last.parts.length);
     if (!part.redo) last.change.redo = undefined;
     return offerUndo(last.change.text, last.change, "Undo all");
   }
@@ -554,11 +579,12 @@ function noticeUndo(n: Notice) {
   const hide = offerUndo(n.text, change);
   merging = null;
   if (n.merge && !u.until) {
+    const { text } = n.merge;
     const parts = [{ ...change }];
-    // The merged change undoes its parts newest first, and redoes them in order.
-    change.undo = async () => { for (const p of [...parts].reverse()) await p.undo(); };
-    if (change.redo) change.redo = async () => { for (const p of parts) await p.redo?.(); };
-    merging = { key: n.merge.key, at, count: 1, change, parts };
+    const { undo, redo } = together(parts, (left) => (left === 1 ? n.text : text(left)));
+    change.undo = undo;
+    if (change.redo) change.redo = redo;
+    merging = { key: n.merge.key, at, change, parts };
   }
   const until = u.until;
   void until?.then(() => {
@@ -628,19 +654,114 @@ async function undoChange(change: Change) {
   if (at < 0) { notice({ text: change.gone }); return false; }
   undos.splice(at, 1);
   if (merging?.change === change) merging = null;
-  if (!(await turn(change.undo, undos, at, change))) return false;
+  const text = await turn("Undone", change.undo, undos, at, change);
+  if (!text) return false;
   if (change.redo) redos.push(change);
-  notice({ text: `Undone: ${change.text}`, action: change.redo ? { label: "Redo", run: () => { void redoLast(); } } : undefined });
+  notice({ text, action: change.redo ? { label: "Redo", run: () => { void redoLast(); } } : undefined });
   return true;
 }
 
 export async function redoLast() {
   const change = redos.pop();
   if (!change?.redo) { notice({ text: "Nothing to redo" }); return false; }
-  if (!(await turn(change.redo, redos, redos.length, change))) return false;
+  const text = await turn("Redone", change.redo, redos, redos.length, change);
+  if (!text) return false;
   undos.push(change);
-  offerUndo(`Redone: ${change.text}`, change);
+  offerUndo(text, change);
   return true;
+}
+
+// Undo of a change to a task's fields, which never overwrites a newer edit
+// of the same fields. It is here and not in a file of its own because one
+// that small changes which chunks the build joins, and 4 kB more loads at
+// start (script/bundle-size.mjs).
+type Fields = Partial<Task>;
+export type Step = { undo: () => unknown; redo: () => unknown };
+
+const pick = (task: Task, fields: Fields) => Object.fromEntries(Object.keys(fields).map((k) => [k, k === "board_column" ? columnOf(task) : task[k as keyof Task] ?? null])) as Fields;
+
+// Called right after `saved` was written to a task: answers whether one of
+// those fields has been given another value since.
+export function editedSince(store: Store, id: string, saved: Fields) {
+  // Closing or reopening a task moves it between columns, and done and won't
+  // do share one.
+  const values = (task: Task) => ({ ...pick(task, saved), ...("board_column" in saved && isClosed(task) && { board_column: task.status }) }) as Record<string, unknown>;
+  // A link to a record made on this device takes the server's id later.
+  const comparable = (key: string, value: unknown) => {
+    if (key === "scheduled_at" && value) return Date.parse(String(value));
+    if (Array.isArray(value)) return [...value].sort().join("\n");
+    return typeof value === "string" ? store.serverId(value) : value ?? null;
+  };
+  const now = () => store.tasks.get(store.serverId(id));
+  // Until the server has answered, the store may show another value than was sent.
+  const shown = now();
+  const left: Record<string, unknown>[] = shown ? [saved, values(shown)] : [saved];
+  return () => {
+    const task = now();
+    return !!task && Object.entries(values(task)).some(([k, v]) => !left.some((l) => comparable(k, l[k]) === comparable(k, v)));
+  };
+}
+
+// Saves `patch` on `task` with `save` and answers how to undo and redo it.
+// The task's create may be answered in between, so `save` looks its id up
+// each time.
+export async function undoable(store: Store, task: Task, patch: Fields, save: (fields: Fields) => unknown): Promise<Step> {
+  // Done and won't do share a column, so a closed task's status goes with it.
+  const before = { ...pick(task, patch), ...("board_column" in patch && isClosed(task) && { status: task.status }) };
+  let edited = () => false;
+  const write = async (fields: Fields) => {
+    await save(fields);
+    edited = editedSince(store, task.id, fields);
+  };
+  const back = (verb: "undo" | "redo", fields: Fields) => async () => {
+    if (edited()) throw new EditedSince(verb);
+    await write(fields);
+  };
+
+  await write(patch);
+  return { undo: back("undo", before), redo: back("redo", patch) };
+}
+
+// Runs `run` on every one of `items` and answers those it ran on, without
+// the ones refused for a newer edit. Refuses when that is all of them.
+export async function runAll<T>(items: T[], run: (item: T) => unknown) {
+  const ran: T[] = [];
+  let refused: EditedSince | undefined;
+  for (const item of items) {
+    try {
+      await run(item);
+      ran.push(item);
+    } catch (e) {
+      if (!(e instanceof EditedSince)) throw e;
+      refused = e;
+    }
+  }
+  if (refused && !ran.length) throw refused;
+  return ran;
+}
+
+// As `undoable`, with the change put on the undo list under `text`.
+export async function saveWithUndo(store: Store, task: Task, patch: Fields, save: (fields: Fields) => unknown, text: string) {
+  const { undo, redo } = await undoable(store, task, patch, save);
+  undoNote(text, undo, redo);
+}
+
+// `saveWithUndo` for a plain update, with a failure shown as a note.
+export function updateWithUndo(store: Store, task: Task, patch: Fields, text: string) {
+  return attempt(() => saveWithUndo(store, task, patch, (fields) => store.updateTask(store.serverId(task.id), fields), text));
+}
+
+// Closes a task and answers how to undo and redo that. The server moves a
+// closed task to the Done column and a reopened one to the column before
+// that, so undo puts its own column back too.
+export function closing(store: Store, id: string, close: "completeTask" | "wontDoTask"): Promise<Step> {
+  const task = store.tasks.get(id) ?? { id, board_column: 2 } as Task;
+  return undoable(store, task, { board_column: 3 }, async ({ board_column = 2, status }) => {
+    const now = store.serverId(id);
+    if (board_column === 3) return store[status === "wont_do" ? "wontDoTask" : status ? "completeTask" : close](now);
+    await store.reopenTask(now);
+    if (board_column !== 2) await store.updateTask(now, { board_column });
+  });
 }
 
 // Completes a task and offers to reopen it. Resolves true on success.
@@ -654,9 +775,9 @@ export function finishTask(store: Store, id: string, anyway = false): Promise<bo
   return attempt(async () => {
     // Completing a repeating task makes its next occurrence, which a reopen would leave behind.
     const repeats = !!task?.recurrence;
-    await store.completeTask(id);
+    const { undo, redo } = await closing(store, id, "completeTask");
     if (repeats) notice({ text: "Task done" });
-    else notice({ text: "Task done", undo: { run: () => store.reopenTask(id), redo: () => store.completeTask(id) }, merge: { key: "task.done", text: (n) => `${n} tasks done` } });
+    else notice({ text: "Task done", undo: { run: undo, redo }, merge: { key: "task.done", text: (n) => `${n} tasks done` } });
   });
 }
 
@@ -666,9 +787,9 @@ export function skipTask(store: Store, id: string): Promise<boolean> {
   const task = store.tasks.get(id);
   return attempt(async () => {
     const repeats = !!task?.recurrence;
-    await store.wontDoTask(id);
+    const { undo, redo } = await closing(store, id, "wontDoTask");
     if (repeats) notice({ text: "Marked as won't do" });
-    else notice({ text: "Marked as won't do", undo: { run: () => store.reopenTask(id), redo: () => store.wontDoTask(id) }, merge: { key: "task.wont_do", text: (n) => `${n} tasks marked as won't do` } });
+    else notice({ text: "Marked as won't do", undo: { run: undo, redo }, merge: { key: "task.wont_do", text: (n) => `${n} tasks marked as won't do` } });
   });
 }
 

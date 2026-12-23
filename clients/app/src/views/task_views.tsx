@@ -4,7 +4,7 @@ import type { Task, Project } from "../types";
 import { addDays } from "../calendar";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
-import { isClosed, isWontDo } from "../task_status";
+import { columnOf, isClosed, isWontDo } from "../task_status";
 import { TaskMetaLine, type MetaItem } from "./task_meta_line";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -272,14 +272,10 @@ function list(tasks: Task[], ctx: Ctx) {
 }
 
 function kanban(tasks: Task[], ctx: Ctx) {
-  // Ticking a card finishes or reopens the task without moving it, so the
-  // status decides the Done column: a finished task is always there, and a
-  // reopened one that was left there goes back to the first column.
-  const at = (t: Task) => (isDone(t) ? 3 : (t.board_column ?? 0) === 3 ? 0 : t.board_column ?? 0);
   // Backlog is ordered by day, so what is due soon comes first; dragging
   // still orders the cards of one day, and those with none.
   return board(ctx, COLUMNS.map((name, n) => {
-    const here = tasks.filter((t) => at(t) === n);
+    const here = tasks.filter((t) => columnOf(t) === n);
     const order = n === 0 ? (ts: Task[]) => sortByDay(ts, ctx.tz) : byPosition;
     const fold = n === 3 ? { open: ctx.doneOpen, set: ctx.setDoneOpen } : undefined;
     return column(name, order(here), ctx, () => ({ board_column: n }), undefined, undefined, { fold, order });
@@ -832,18 +828,21 @@ function matrixPatch(task: Task, important: boolean, urgent: boolean, ctx: Ctx):
   return patch;
 }
 
-export type MoveStep = ["complete"] | ["reopen"] | ["update", Patch];
+export type MoveStep = ["complete"] | ["skip"] | ["reopen"] | ["update", Patch];
 
 // The API calls a move needs: the Done column completes, leaving it reopens.
 export function planMove(task: Task, patch: Patch): MoveStep[] {
-  if (patch.board_column === 3 && !isDone(task)) return [["complete"]];
-  if (isDone(task) && patch.board_column != null && patch.board_column < 3) return [["reopen"], ["update", patch]];
-  return [["update", patch]];
+  // The undo of a move out of Done says how the task was closed.
+  const { status, ...fields } = patch;
+  if (patch.board_column === 3 && !isDone(task)) return status === "wont_do" ? [["skip"]] : [["complete"]];
+  if (isDone(task) && patch.board_column != null && patch.board_column < 3) return [["reopen"], ["update", fields]];
+  return [["update", fields]];
 }
 
 export async function applyMove(store: Store, task: Task, patch: Patch) {
   for (const step of planMove(task, patch)) {
     if (step[0] === "complete") await store.completeTask(task.id);
+    else if (step[0] === "skip") await store.wontDoTask(task.id);
     else if (step[0] === "reopen") await store.reopenTask(task.id);
     else await store.updateTask(task.id, step[1]);
   }

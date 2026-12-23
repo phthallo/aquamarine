@@ -96,7 +96,7 @@ The user is left on the same list, with nothing or everything acted on.
 
 **Other devices and members.** They see each row change as its write arrives.
 
-**History and undo.** One "Undo" for the whole action. Undo of "Move to", "Tag" or "Set date" leaves a task whose same field was edited since as it is, puts the others back and then says why one was left ([drag tasks](drag-tasks.md)). Undo of "Complete" reopens only tasks that do not repeat: a repeating task has already made its next occurrence. Undo of "Delete" keeps every task; the deletes are held until the note goes ([complete, pause and reopen](complete-pause-and-reopen.md)).
+**History and undo.** One "Undo" for the whole action. Undo of "Move to", "Tag" or "Set date" leaves a task whose same field was edited since as it is, puts the others back and says "Undone, except 1 task edited since."; redo then covers and counts only the others. When every task was edited since, nothing changes and the note says why ([drag tasks](drag-tasks.md)). Undo of "Complete" and "Won't do" leaves out a task that was closed another way or reopened since, with the same note, and reopens only tasks that do not repeat: a repeating task has already made its next occurrence. Undo of "Delete" keeps every task; the deletes are held until the note goes ([complete, pause and reopen](complete-pause-and-reopen.md)).
 
 **Containers.** "Move to" lists projects for tasks and folders or sections for notes.
 
@@ -131,6 +131,6 @@ The user is left on the same list, with nothing or everything acted on.
 ## Open questions and verification
 
 - Not confirmed: how Ctrl+A interacts with the browser's own select-all when focus is on the list but not on a row.
-- Kept tests: `multi_select.test.tsx` ("selecting rows in a task view", "the record menu on a list row", "bulk actions").
+- Kept tests: `multi_select.test.tsx` ("selecting rows in a task view", "the record menu on a list row", "bulk actions"). `task_drop.test.ts` "leaves out a task marked won't do since when tasks done in a selection are undone and redone".
 
 Drafted against branch `wp/2.2-multi-select`; not yet verified.

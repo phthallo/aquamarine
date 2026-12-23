@@ -1516,9 +1516,10 @@ export function fakeServer(options = {}) {
       const task = state.tasks.find((t) => t.id === taskAction[1]);
       if (!task) return json({ error: "not found" }, 404);
       const action = taskAction[2];
-      if (action === "complete") Object.assign(task, { status: "done", completed_at: new Date().toISOString() });
-      if (action === "wont_do") Object.assign(task, { status: "wont_do", completed_at: null, paused_at: null });
-      if (action === "reopen") Object.assign(task, { status: task.scheduled_at ? "planned" : "inbox", completed_at: null });
+      // Closing moves a task to the Done column, and reopening to the one before it.
+      if (action === "complete") Object.assign(task, { status: "done", completed_at: new Date().toISOString(), board_column: 3 });
+      if (action === "wont_do") Object.assign(task, { status: "wont_do", completed_at: null, paused_at: null, board_column: 3 });
+      if (action === "reopen") Object.assign(task, { status: task.scheduled_at ? "planned" : "inbox", completed_at: null, ...(task.board_column === 3 && { board_column: 2 }) });
       if (action === "pause") task.paused_at = "2026-11-03T12:00:00Z";
       if (action === "resume") task.paused_at = null;
       if (action === "unschedule") Object.assign(task, { scheduled_at: null, status: "inbox" });

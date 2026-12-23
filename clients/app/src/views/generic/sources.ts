@@ -3,9 +3,8 @@ import type { Store } from "../../store";
 import type { Nav } from "../../screens/shell";
 import type { CalendarEvent, Page, Task } from "../../types";
 import { useStore } from "../../solid";
-import { attempt, finishTask, skipTask, undoNote } from "../../notify";
+import { attempt, finishTask, saveWithUndo, skipTask, undoNote } from "../../notify";
 import { isClosed } from "../../task_status";
-import { saveWithUndo } from "../../task_undo";
 import { hostFor } from "../../extensions/hosts";
 import { openEvent, openRecord } from "../../screens/open_reference";
 import { filterTasks, ownedTasks } from "../task_filters";
@@ -119,16 +118,11 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
         if (key === "wont_do") return void skipTask(store, task.id);
         // Inbox and planned follow from the task's time, so only a closed task moves.
         if (!isClosed(task)) return;
-        const close = task.status === "wont_do" ? skipTask : finishTask;
-        return void attempt(async () => {
-          await store.reopenTask(task.id);
-          undoNote(`Reopened ${task.title}`, () => close(store, task.id));
-        });
       }
-      const patch: Patch = field.id === "priority" ? { priority: Number(key) || 0 }
+      const patch: Patch = field.id === "status" ? { board_column: 2 } : field.id === "priority" ? { priority: Number(key) || 0 }
         : field.id === "column" ? { board_column: Number(key) || 0 }
         : { project_id: key || null };
-      void attempt(() => saveWithUndo(store, task, patch, (fields) => applyMove(store, live(store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`));
+      void attempt(() => saveWithUndo(store, task, patch, (fields) => applyMove(store, live(store.serverId(task.id)) ?? task, fields), `${field.id === "status" ? "Reopened" : "Moved"} ${task.title}`));
     }
   };
 }

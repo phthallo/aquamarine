@@ -235,7 +235,11 @@ export default defineConfig({
         // solid-js gets its own chunk so it isn't pulled into "pen", and
         // solid-js/store, which only lazy screens use, one apart from it so
         // the merge above doesn't put it in a chunk loaded at startup.
-        manualChunks: (id) => (/\/src\/ui\/(press|haptics)\.ts$/.test(id) ? "touch" : id.includes("vite/preload-helper") ? "preload"
+        // notify.ts and what it imports load at startup anyway, and in one
+        // chunk they compress better. eink.ts stays out of it because
+        // site.html loads that too.
+        manualChunks: (id) => (/\/src\/notify\.ts$/.test(id) ? "notify" : /\/src\/eink\.ts$/.test(id) ? "eink"
+          : /\/src\/ui\/(press|haptics)\.ts$/.test(id) ? "touch" : id.includes("vite/preload-helper") ? "preload"
           : /\/src\/canvas\/(pen_crosshair\.tsx|pen_log\.ts|firmware_ink\.ts)$|\/src\/ink\/pen_input\.ts$/.test(id) ? "pen"
           : /\/node_modules\/.*\/solid-js\/store\/dist\//.test(id) ? "solid-store" : /\/node_modules\/.*\/solid-js\/(web\/)?dist\//.test(id) ? "solid" : undefined)
       }

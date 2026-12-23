@@ -115,6 +115,7 @@ describe("autoplan preview", () => {
     const { a, b, c } = Object.fromEntries(store.tasks);
     expect([a.scheduled_at, b.scheduled_at]).toEqual([at(15), null]);
     expect([c.scheduled_at, c.duration_minutes]).toEqual([yesterday, 60]);
+    expect(document.getElementById("note")!.firstChild!.textContent).toBe("Undone, except 1 task edited since.");
   });
 
   it("lists every block in the dialog past 10, with Plan all as the one filled button", async () => {
