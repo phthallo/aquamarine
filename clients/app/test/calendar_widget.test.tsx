@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 // The order of a day's items in the Calendar widget's month.
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render, within } from "@solidjs/testing-library";
 import { Dynamic } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { widgetByKind } from "../src/screens/widgets";
 import type { Nav } from "../src/screens/shell";
+import { preload } from "./preload";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
+beforeAll(() => preload("screens/pane_widgets"));
 afterEach(() => { document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const event = (id: string, title: string, hour: string, all_day = false) =>

@@ -18,6 +18,7 @@ import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchTrayStatus } from "./tray_status";
 import { reloadWith, watchMissingChunks } from "./chunks";
 import { preloadRoutes } from "./screens/routes";
+import { preloadSavedPanes } from "./screens/widgets";
 import { registerOfflineShell } from "./offline_shell";
 
 watchErrors();
@@ -101,6 +102,7 @@ function whenIdle(then: () => void) {
 // first lists, so switching to them does not wait for the network.
 function preloadScreens(store: Store) {
   preloadRoutes([location.hash.replace(/^#\/?/, "") || store.pref("start_page") || "today"]);
+  preloadSavedPanes(store);
   afterFirstLists(store, () => whenIdle(() => preloadRoutes(["today", "tasks", "calendar", "settings"])));
 }
 

@@ -19,8 +19,7 @@ describe("focus screen", () => {
     document.body.append(screen.el);
 
     button(screen.el, "Pick a task").click();
-    await wait(10);
-    (document.querySelector(".palette li") as HTMLElement).click();
+    (await vi.waitFor(() => document.querySelector<HTMLElement>(".palette li") ?? Promise.reject(new Error("no picker")), { timeout: 10000 })).click();
     await wait(10);
     expect(screen.el.querySelector(".focus-card h2")!.textContent).toBe("Write");
     expect(screen.el.querySelector(".meta .left")!.textContent).toBe("30 min remaining");

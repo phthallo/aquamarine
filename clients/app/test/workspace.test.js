@@ -59,7 +59,7 @@ async function setup(layout) {
 describe("workspace", () => {
   // Screens and extension widgets load with a dynamic import. A cold import can finish after
   // the file's jsdom is torn down, where Solid's module setup needs `window`.
-  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/link_graph_widget", "screens/settings/extensions", "extensions/widget"));
+  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/pane_widgets", "screens/link_graph_widget", "screens/settings/extensions", "extensions/widget"));
 
   it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({
@@ -72,7 +72,7 @@ describe("workspace", () => {
     expect(rect(ws.el.querySelector(".main-leaf"))).toEqual(["20 0.6", "16.6667 0.6667", "60 -1.2", "66.6667 -1.3333"]);
     expect(rect(ws.el.querySelector('[data-kind="links"]'))).toEqual(["80 0.4", "0", "20 -0.4", "100"]);
     expect([...ws.el.querySelectorAll(".divider")].map((d) => d.className)).toEqual(["divider v", "divider h", "divider h", "divider v"]);
-    expect(ws.el.querySelector(".leaf .empty").textContent).toBe("No note open");
+    await vi.waitFor(() => expect(ws.el.querySelector(".leaf .empty")?.textContent).toBe("No note open"));
     expect(ws.el.classList.contains("has-toc")).toBe(true);
     ws.setRoute("page/p1");
     await wait(20);

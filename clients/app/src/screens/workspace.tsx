@@ -12,7 +12,7 @@ import { keyLabel } from "./palette";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
 import { normalizeLayout, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
-import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
+import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
 import { draggable, dragging, dropTarget, markAt, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
 import { keptView } from "../extensions/kept_views";
@@ -604,7 +604,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         <IconButton label="New tab" title={desktopKeys() ? `New tab (${keyLabel("Mod+T")})` : undefined} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></IconButton>
         <span class="spacer" />
         <FullToggle node={props.node} />
-        <IconButton label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></IconButton>
+        <IconButton label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); preloadWidgets(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></IconButton>
         <div class="tray" hidden={!trayOpen()} onKeyDown={(e) => arrowKeys(e, e.currentTarget)}>
           <Show when={trayOpen()}>
             <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (

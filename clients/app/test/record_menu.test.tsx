@@ -15,7 +15,7 @@ import { createSignal } from "solid-js";
 import "../src/screens/focus";
 import { preload } from "./preload";
 
-beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/routines", "extensions/view"));
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/routines", "screens/pane_widgets", "extensions/view"));
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rightClick = (el: Element) => {

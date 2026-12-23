@@ -11,7 +11,7 @@ import { createSource } from "../src/editor/source";
 import { saveEink } from "../src/eink";
 import { EditorView } from "@codemirror/view";
 
-beforeAll(() => preload("screens/today", "screens/pages"));
+beforeAll(() => preload("screens/today", "screens/pages", "screens/pane_widgets"));
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); localStorage.removeItem("aquamarine.sidebar-collapsed"); });
 
