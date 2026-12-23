@@ -2,9 +2,7 @@
    with no sidebar. `main`, because the palette dialog carries .launcher
    too, and Settings › Shortcuts loads this sheet into the app. */
 main.launcher { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); border: 1px solid var(--line); overflow: hidden; }
-.launcher-tabs { display: flex; gap: 4px; padding: 8px 10px 0; flex: none; }
-.launcher-tabs button { border: 0; background: none; padding: 6px 12px; border-radius: var(--radius); color: var(--ink-2); font: inherit; font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
-.launcher-tabs button[aria-selected="true"] { color: var(--key-pressed-ink); background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.tab-row.launcher-tabs { margin: 0; padding: 8px 10px 0; flex: none; }
 .launcher-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .launcher .palette.launcher-search { width: auto; margin: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .launcher .palette.launcher-search ul { flex: 1; max-height: none; }

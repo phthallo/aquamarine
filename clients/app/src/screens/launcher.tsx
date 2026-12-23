@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { applyTheme, LOOK_KEYS } from "../theme";
 import { onDisplayChange } from "../eink";
 import { Circle, FileText, Folder, Link, NotebookPen, Repeat, Search, Settings, Timer } from "lucide-solid";
@@ -11,6 +11,7 @@ import { noteTitle } from "../format";
 import { todayOf } from "../needs";
 import { Button } from "../ui/button";
 import { addText } from "../ui/composer";
+import { Tabs, type TabItem } from "../ui/tabs";
 import { PaletteSearch, dayWords, taskDetail, type Icon, type PaletteItem } from "./palette";
 import { DayTray } from "./today_tray";
 import { NAV } from "./nav";
@@ -23,6 +24,7 @@ import type { LauncherNav, LauncherTarget } from "./launcher_target";
 // opens is shown in the main window; it only searches and writes.
 
 export type LauncherTab = "search" | "write";
+const TABS: TabItem<LauncherTab>[] = [{ id: "search", label: "Search" }, { id: "write", label: "Write" }];
 
 export interface LauncherBridge {
   // Hides the launcher and opens `target` in the main window.
@@ -250,7 +252,6 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
 
   const today = () => todayOf(store());
   const ready = () => store().signedIn && store().hasWorkspace;
-  const tabs: [LauncherTab, string][] = [["search", "Search"], ["write", "Write"]];
 
   return (
     <main class="launcher">
@@ -260,12 +261,8 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
           <Button onClick={() => props.bridge.open({ go: "today" })}>Open Aquamarine</Button>
         </div>
       }>
-        <div class="launcher-tabs" role="tablist" aria-label="Launcher">
-          <For each={tabs}>{([id, label]) => (
-            <button type="button" role="tab" id={`launcher-tab-${id}`} aria-controls="launcher-panel" aria-selected={tab() === id} onClick={() => pick(id)}>{label}</button>
-          )}</For>
-        </div>
-        <section class="launcher-panel" id="launcher-panel" role="tabpanel" aria-labelledby={`launcher-tab-${tab()}`}>
+        <Tabs id="launcher" class="launcher-tabs" label="Launcher" look="text" items={TABS} value={tab()} onChange={pick} />
+        <section class="launcher-panel" id="launcher-panel" role="tabpanel" aria-labelledby={`launcher-${tab()}`}>
           <Switch>
             <Match when={tab() === "search"}>
               <Show when={shown() + 1} keyed>
