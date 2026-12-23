@@ -324,7 +324,7 @@ describe("the app's menu on objects outside the record lists", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const unmount = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() }} />, host);
-    const row = await vi.waitFor(() => host.querySelector<HTMLElement>(".notif") ?? Promise.reject(new Error("no row")));
+    const row = await vi.waitFor(() => host.querySelector<HTMLElement>(".uc-notice") ?? Promise.reject(new Error("no row")));
     rightClick(row);
     await vi.waitFor(() => expect(items()).toEqual(["Mark read"]));
     pick("Mark read");

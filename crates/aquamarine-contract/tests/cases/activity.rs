@@ -285,6 +285,10 @@ fn filters(env: &Env) -> Outcome {
     if kinds(&you) != vec![json!("you"), json!("you")] {
         return Err(format!("you: {:?}", kinds(&you)));
     }
+    let others = ws.get("/activity?others=1")?;
+    if kinds(&others) != vec![json!("ai")] {
+        return Err(format!("others: {:?}", kinds(&others)));
+    }
     let one = ws.get(&format!("/activity?record_type=Task&record_id={mine}"))?;
     if titles(&one) != vec![json!("Mine")] {
         return Err(format!("one record: {:?}", titles(&one)));

@@ -1,7 +1,7 @@
 //! A workflow's notifications after they were sent
 //! (`src/routes/workflow_notices.rs`): they follow the changes they are
 //! about, and never interrupt again.
-use aquamarine_contract::{Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use chrono::TimeDelta;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,12 +13,17 @@ use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("workflow-notices/review-follows-its-changes", review),
+    case(
+        "workflow-notices/read-ones-wait-until-dealt-with",
+        waiting_when_read,
+    ),
     case("workflow-notices/held-review-is-not-released", held),
     case(
         "workflow-notices/visible-review-stays-while-a-newer-is-held",
         behind,
     ),
     case("workflow-notices/opened-review-follows-too", opened),
+    case("workflow-notices/auto-offer-is-not-a-change", offered),
     case("workflow-notices/auto-ends-with-an-undo", auto),
     case("workflow-notices/each-auto-follows-its-run", autos),
     case("workflow-notices/stored-ones-are-corrected", stored),
@@ -147,6 +152,82 @@ fn review(env: &Env) -> Outcome {
     }
 }
 
+/// Reading a review or the question about limited access doesn't settle it:
+/// each waits until its changes are decided or its access is chosen, also when
+/// 50 newer notifications came since.
+fn waiting_when_read(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let garden = asking(&ws, "Garden")?;
+    let ids = proposes(&ws, &garden, &["Water", "Weed"])?;
+    let note = ws.create("/pages", json!({ "title": "Plan", "body": "Beans" }))?;
+    let share = ws.create(
+        "/workflows",
+        json!({ "name": "Share", "instructions": null, "tool": "notes_publish",
+            "tool_arguments": { "id": note, "confirm": true },
+            "starts": [{ "kind": "change", "on_record": "Task", "on_action": "created" }] }),
+    )?;
+    let client = ws.scoped(&["read:tasks", "write:tasks"])?;
+    env.call(
+        "POST",
+        "/tasks",
+        Some(&client),
+        Some(&ws.account()),
+        Body::Json(&json!({ "title": "From the client" })),
+    )?
+    .status(201)?;
+    run_job(env, "WorkflowsDueJob", json!({}))?;
+    ws.post("/notifications/read_all", json!({}))?.ok()?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO notifications (account_id, user_id, kind, title, created_at, updated_at) \
+             SELECT $1, $2, 'member_joined', 'Ana joined', now() + interval '1 hour', now() \
+             FROM generate_series(1, 50)",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id),
+    )?;
+    let one = |kind: &str| -> Result<Value, String> {
+        let list = ws.get("/notifications")?;
+        list.status(200)?;
+        let found = list.body.as_array().into_iter().flatten();
+        Ok(json!(
+            found
+                .filter(|n| n["kind"] == json!(kind))
+                .collect::<Vec<_>>()
+        ))
+    };
+    let expect = |kind: &str, waits: bool, ids: &[Uuid]| -> Outcome {
+        let found = one(kind)?;
+        let row = &found[0];
+        if row["read_at"].is_null()
+            || row["waits"] != json!(waits)
+            || row["change_ids"] != json!(ids.iter().map(Uuid::to_string).collect::<Vec<_>>())
+        {
+            return Err(format!("{kind}, which should have waits {waits}: {found}"));
+        }
+        Ok(())
+    };
+    expect(REVIEW, true, &ids)?;
+    expect("workflow_limited", true, &[])?;
+    decide(&ws, &garden, &ids[..1], "accept")?;
+    expect(REVIEW, true, &ids[1..])?;
+    decide(&ws, &garden, &ids[1..], "skip")?;
+    let client_id = one("workflow_limited")?[0]["data"]["client"]["id"]
+        .as_str()
+        .ok_or("the question names no client")?
+        .to_string();
+    ws.put(
+        &format!("/workflows/{share}/clients/{client_id}"),
+        json!({ "access": "limited" }),
+    )?
+    .status(200)?;
+    let left = [one(REVIEW)?, one("workflow_limited")?];
+    if left != [json!([]), json!([])] {
+        return Err(format!("dealt with, but still listed: {left:?}"));
+    }
+    Ok(())
+}
+
 /// Sets quiet hours around now, and ends them.
 pub(super) fn quiet(ws: &Workspace, on: bool) -> Outcome {
     let at = now();
@@ -218,15 +299,68 @@ fn opened(env: &Env) -> Outcome {
         return Err(format!("both accepted: {none}"));
     }
     proposes(&ws, &garden, &["Mow"])?;
-    ws.patch(
-        &format!("/workflows/{garden}"),
-        json!({ "level": "suggest" }),
-    )?
-    .ok()?;
-    counted(env, &garden)?;
-    let suggested = json!(listed(&ws, REVIEW)?);
-    if suggested[0][0] != json!("Garden has 1 change to review") || suggested[0][2] != json!(true) {
-        return Err(format!("on Suggest with one undecided: {suggested}"));
+    ws.post("/notifications/read_all", json!({}))?.ok()?;
+    for (level, waits) in [("suggest", false), ("ask", true)] {
+        let cursor = ws.get("/changes?since=0")?.at("/cursor").clone();
+        ws.patch(&format!("/workflows/{garden}"), json!({ "level": level }))?
+            .ok()?;
+        counted(env, &garden)?;
+        let newest = json!(listed(&ws, REVIEW)?[0]);
+        if newest[0] != json!("Garden has 1 change to review") || newest[2] != json!(true) {
+            return Err(format!("on {level} with one undecided: {newest}"));
+        }
+        // The open devices hear of it, though its words are the same.
+        let feed = ws.get(&format!("/changes?since={cursor}"))?;
+        let told: Vec<&Value> = feed
+            .at("/changes")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["type"] == json!("Notification"))
+            .map(|c| &c["record"]["waits"])
+            .collect();
+        if told != [&json!(waits)] {
+            return Err(format!("set to {level}, the feed says it waits: {told:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The question whether a workflow may save without asking waits beside its
+/// changes: a review doesn't count it, and is done when only it is left.
+fn offered(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let garden = asking(&ws, "Garden")?;
+    for title in ["Water", "Weed", "Prune", "Mow", "Rake"] {
+        let ids = proposes(&ws, &garden, &[title])?;
+        decide(&ws, &garden, &ids, "accept")?;
+    }
+    // Past the time in which a set can be undone.
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET applied_at = applied_at - interval '2 days' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    run_job(env, "AutoOfferJob", json!({ "workflow": garden }))?;
+    let offers: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ai_actions WHERE account_id = $1 \
+             AND tool = 'workflows_set_level' AND status = 'proposed'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if offers != 1 {
+        return Err(format!("{offers} offers of Auto wait, not 1"));
+    }
+    let ids = proposes(&ws, &garden, &["Dig"])?;
+    expect_unread(&ws, "with the offer", &["Garden has 1 change to review"])?;
+    decide(&ws, &garden, &ids, "accept")?;
+    expect_unread(&ws, "only the offer left", &[])?;
+    let newest = json!(listed(&ws, REVIEW)?[0][0]);
+    if newest != json!("Garden has nothing left to review") {
+        return Err(format!("only the offer left: {newest}"));
     }
     Ok(())
 }

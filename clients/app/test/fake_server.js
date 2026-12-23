@@ -991,6 +991,7 @@ export function fakeServer(options = {}) {
       const record = q.get("record_id");
       let list = state.activity.filter((/** @type {any} */ r) =>
         (!writer || kinds[/** @type {keyof typeof kinds} */ (writer)]?.includes(r.writer.kind)) &&
+        (q.get("others") !== "1" || r.writer.kind !== "you") &&
         (!record || r.items.some((/** @type {any} */ i) => i.record_id === record)) &&
         (!q.get("q") || JSON.stringify(r).toLowerCase().includes(String(q.get("q")).toLowerCase())));
       const after = q.get("after");
@@ -1316,6 +1317,7 @@ export function fakeServer(options = {}) {
       if (!["full", "limited"].includes(body?.access)) return json({ error: "Access must be full or limited" }, 422);
       const others = (workflow.full_access_clients || []).filter((/** @type {string} */ id) => id !== clientMatch[2]);
       trust(workflow, body.access === "full" ? [...others, clientMatch[2]] : others);
+      for (const n of state.notifications) if (n.data?.workflow_id === workflow.id && n.data.client?.id === clientMatch[2]) n.waits = false;
       return json(answer(workflow));
     }
     // As `integration_access`: only the three syncs that start limited runs.
@@ -1326,6 +1328,7 @@ export function fakeServer(options = {}) {
       if (!["full", "limited"].includes(body?.access)) return json({ error: "Access must be full or limited" }, 422);
       const others = (workflow.full_access_integrations || []).filter((/** @type {string} */ p) => p !== integrationMatch[2]);
       workflow.full_access_integrations = body.access === "full" ? [...others, integrationMatch[2]] : others;
+      for (const n of state.notifications) if (n.data?.workflow_id === workflow.id && n.data.integration?.provider === integrationMatch[2]) n.waits = false;
       return json(answer(workflow));
     }
     // A try ends at once with one change, kept as `tried`.
@@ -1901,6 +1904,8 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       undo.get(a.id)();
       stored.set(a.id, { ...a, status: "undone" });
     }
+    // Receipts are built from the stored changes at each read.
+    for (const r of server.state.activity) r.actions = r.actions.map((/** @type {any} */ x) => stored.get(x.id) ?? x);
     return [200, stored.get(a.id)];
   }
   // Proposals list once a run made them, as the server lists them after a reload.

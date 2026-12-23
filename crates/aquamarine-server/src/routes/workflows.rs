@@ -1413,7 +1413,8 @@ async fn set_access(
     .bind(time::now())
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    let clients: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    notifications::answered(conn, workflow, &clients).await
 }
 
 /// Whether a member's save of a proposal sends every setting, so that they
@@ -2037,6 +2038,7 @@ async fn integration_access(
     .bind(time::now())
     .execute(&mut *tx)
     .await?;
+    notifications::answered(&mut tx, workflow.id, &[provider]).await?;
     let (_, out) = find(&mut tx, &ctx, &id).await?;
     tx.commit().await?;
     Ok(Json(out))

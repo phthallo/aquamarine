@@ -4,6 +4,7 @@ import { isNote, isNoteOrCanvas } from "../page_kind";
 import { CONFLICT_COPY, needsAttention, notificationRow, taskBlock, type LinkEdges, byPosition, byRecent, namesOf, byTreeOrder } from "./shared";
 import { StoreState } from "./state";
 import { isClosed } from "../task_status";
+import { AUTO_OFFER, laterDismissed } from "../ai_session";
 
 export abstract class StoreViews extends StoreState {
   // Views ------------------------------------------------------------------
@@ -28,8 +29,13 @@ export abstract class StoreViews extends StoreState {
     return [...this.notifications.values(), ...this.notices.values(), ...(notice ? [notice] : [])].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
   }
   get unreadCount() { return this.notificationList.filter((n) => n.read_at == null).length; }
-  // The bell's count: the list's rows that need the person.
-  get attentionCount() { return new Set(this.notificationList.filter((n) => needsAttention(n)).map(notificationRow)).size; }
+  // The questions of workflows that ask to save without asking.
+  get openOffers() {
+    const hidden = laterDismissed();
+    return this.ai.proposals.filter((a) => a.tool === AUTO_OFFER && !a.review?.held && !hidden.has(a.id));
+  }
+  // The bell's count: the unread rows that need the person, and the offers.
+  get attentionCount() { return new Set(this.notificationList.filter((n) => needsAttention(n)).map(notificationRow)).size + this.openOffers.length; }
   // Notes only; folders and sections are in `pageTree`.
   get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
   // pageList with canvases, for lists that only open what they show.

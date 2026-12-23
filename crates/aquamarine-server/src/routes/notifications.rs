@@ -17,6 +17,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::ai::auto_offer;
 use super::workflow_notices;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -217,7 +218,7 @@ async fn insert(
 ) -> Result<Uuid, sqlx::Error> {
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
-         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
+         updated_at, waits) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING id",
     )
     .bind(account)
     .bind(user)
@@ -226,6 +227,7 @@ async fn insert(
     .bind(body.map(cut))
     .bind(path)
     .bind(time::now())
+    .bind(kind == workflow_notices::REVIEW)
     .fetch_one(&mut *conn)
     .await?;
     logged(conn, account, id).await?;
@@ -234,23 +236,27 @@ async fn insert(
 
 /// Gives a notification a new title, and a new body unless it is `None`
 /// (an empty one removes it), logged as an update when either differs.
-/// Nothing is pushed.
+/// `waits` is whether it now waits for the member, where the caller counts
+/// that; a change of it is logged too. Nothing is pushed.
 pub(crate) async fn reword(
     conn: &mut PgConnection,
     account: Uuid,
     id: Uuid,
     title: &str,
     body: Option<&str>,
+    waits: Option<bool>,
 ) -> Result<(), sqlx::Error> {
     let changed = sqlx::query(
         "UPDATE notifications SET title = $2, body = NULLIF(COALESCE($3, body), ''), \
-         updated_at = $4 WHERE id = $1 \
-         AND (title, body) IS DISTINCT FROM ($2, NULLIF(COALESCE($3, body), ''))",
+         waits = COALESCE($5, waits), updated_at = $4 WHERE id = $1 \
+         AND (title, body, waits) IS DISTINCT FROM \
+         ($2, NULLIF(COALESCE($3, body), ''), COALESCE($5, waits))",
     )
     .bind(id)
     .bind(cut(title))
     .bind(body.map(cut))
     .bind(time::now())
+    .bind(waits)
     .execute(&mut *conn)
     .await?
     .rows_affected();
@@ -348,8 +354,35 @@ pub(crate) const VISIBLE: &str = "SELECT n.id, n.kind, n.title, n.body, n.path, 
      WHERE n.account_id = $1 AND (n.user_id IS NULL OR n.user_id = $2) \
      AND (h.notification_id IS NULL OR h.released_at IS NOT NULL)";
 
+/// The rows of `from`, a query built on [`VISIBLE`], as [`json`] reads them:
+/// with the changes a review waits for and whether the question about limited
+/// access is unanswered.
+fn with_waiting(from: &str) -> String {
+    format!(
+        "SELECT v.*, \
+         ARRAY(SELECT a.id::text FROM workflows w JOIN ai_runs run ON run.workflow_id = w.id \
+           JOIN ai_actions a ON a.ai_run_id = run.id \
+           WHERE v.kind = '{review}' AND w.account_id = $1 \
+           AND v.path = '/' || w.account_id || '/settings/ai?workflow=' || w.id \
+           AND a.tool <> '{offer}' AND {waits} ORDER BY a.created_at, a.id) AS change_ids, \
+         v.kind = 'workflow_limited' AND (EXISTS (SELECT 1 FROM workflow_clients c \
+           WHERE c.access = 'told' AND c.workflow_id::text = v.data->>'workflow_id' \
+           AND c.session_id::text = v.data->'client'->>'id') \
+         OR EXISTS (SELECT 1 FROM workflow_integrations i \
+           WHERE i.access = 'told' AND i.workflow_id::text = v.data->>'workflow_id' \
+           AND i.provider = v.data->'integration'->>'provider')) AS unanswered \
+         FROM ({from}) v",
+        review = workflow_notices::REVIEW,
+        offer = auto_offer::TOOL,
+        waits = workflow_notices::waits_sql(),
+    )
+}
+
 fn json(row: &PgRow, zone: Tz) -> Result<Notification, sqlx::Error> {
+    let change_ids: Vec<String> = row.try_get("change_ids")?;
     Ok(Notification {
+        waits: !change_ids.is_empty() || row.try_get("unanswered")?,
+        change_ids,
         id: row.try_get::<Uuid, _>("id")?.to_string(),
         kind: row.try_get("kind")?,
         title: row.try_get("title")?,
@@ -363,16 +396,30 @@ fn json(row: &PgRow, zone: Tz) -> Result<Notification, sqlx::Error> {
     })
 }
 
-/// Unread first, then newest.
+/// The 50 latest, unread first, then newest. An older one that is read but
+/// still waits for the member is added: it stays until it is dealt with.
 pub(crate) async fn list(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
     zone: Tz,
 ) -> Result<Vec<Notification>, sqlx::Error> {
+    // Only a workflow's latest review can wait; counting for all of them
+    // would read every change once for each.
+    let from = format!(
+        "WITH shown AS ({VISIBLE}), \
+         latest AS (SELECT id FROM shown ORDER BY read_at IS NULL DESC, created_at DESC LIMIT 50), \
+         reviews AS (SELECT DISTINCT ON (path) id FROM shown WHERE kind = '{}' \
+           ORDER BY path, created_at DESC) \
+         SELECT s.*, s.id IN (SELECT id FROM latest) AS recent FROM shown s \
+         WHERE s.id IN (SELECT id FROM latest) OR s.id IN (SELECT id FROM reviews) \
+         OR s.kind = 'workflow_limited'",
+        workflow_notices::REVIEW
+    );
     sqlx::query(&format!(
-        "{VISIBLE} ORDER BY r.read_at IS NULL DESC, \
-         COALESCE(h.released_at, n.created_at) DESC LIMIT 50"
+        "SELECT * FROM ({}) l WHERE recent OR unanswered OR cardinality(change_ids) > 0 \
+         ORDER BY read_at IS NULL DESC, created_at DESC",
+        with_waiting(&from)
     ))
     .bind(account)
     .bind(user)
@@ -381,6 +428,51 @@ pub(crate) async fn list(
     .iter()
     .map(|row| json(row, zone))
     .collect()
+}
+
+/// The visible ones of `ids`, each with its id, for the change feed.
+pub(crate) async fn by_ids(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Option<Uuid>,
+    zone: Tz,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, Value)>, sqlx::Error> {
+    sqlx::query(&with_waiting(&format!("{VISIBLE} AND n.id = ANY($3)")))
+        .bind(account)
+        .bind(user)
+        .bind(ids)
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|row| Ok((row.try_get("id")?, serde_json::json!(json(row, zone)?))))
+        .collect()
+}
+
+/// After the member chose the access of `starters` (clients' ids or a
+/// provider's key) to `workflow`: the notifications that asked are done. Each
+/// is logged, read before or not, since it waits no longer.
+pub(crate) async fn answered(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    starters: &[String],
+) -> Result<(), sqlx::Error> {
+    let asked: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id, account_id, user_id FROM notifications \
+         WHERE kind = 'workflow_limited' AND user_id IS NOT NULL AND data->>'workflow_id' = $1 \
+         AND COALESCE(data->'client'->>'id', data->'integration'->>'provider') = ANY($2)",
+    )
+    .bind(workflow.to_string())
+    .bind(starters)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, account, user) in asked {
+        retire(conn, account, user, &[id]).await?;
+        let mut changes = Changes::new(account);
+        changes.updated("Notification", id);
+        let _ = changes.save(&mut *conn).await?;
+    }
+    Ok(())
 }
 
 /// Marks `row` read or unread for `user`. The update is logged either way.
@@ -438,7 +530,7 @@ async fn find(
     user: Uuid,
     id: Uuid,
 ) -> Result<Option<PgRow>, sqlx::Error> {
-    sqlx::query(&format!("{VISIBLE} AND n.id = $3"))
+    sqlx::query(&with_waiting(&format!("{VISIBLE} AND n.id = $3")))
         .bind(account)
         .bind(user)
         .bind(id)

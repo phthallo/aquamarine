@@ -1,7 +1,7 @@
 // A receipt as the app shows it, wherever it does: its writer's name, its
 // record's name and how to open it, and the one button at its end. The
-// Activity screen and the notifications popover both load this module
-// when they first show a receipt.
+// Activity screen and the notifications panel both load this module when
+// they first show.
 import { createSignal, Show } from "solid-js";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -73,11 +73,13 @@ export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | n
     });
     return { ...r, items: r.items.map((i) => (plan.items.includes(i) ? { ...i, present: false } : i)) };
   }
-  await store.ai.bulk(`activity:${r.id}`, plan.actions, "undo");
-  const actions = r.actions.map((a) => store.ai.latest(a));
-  const undone = actions.filter((a) => a.status === "undone").length;
-  if (undone) notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
-  return { ...r, actions };
+  const key = `activity:${r.id}`;
+  await store.ai.bulk(key, plan.actions, "undo");
+  const undone = plan.actions.filter((a) => store.ai.latest(a).status === "undone").length;
+  const refused = store.ai.bulks.get(key)?.failed[0];
+  if (refused) notice({ kind: "failed", text: undone ? `${undone} of ${plan.actions.length} undone. ${refused.error}` : refused.error });
+  else if (undone) notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
+  return { ...r, actions: r.actions.map((a) => store.ai.latest(a)) };
 }
 
 // One receipt row, with Undo where it can work; the record's name opens it.
@@ -88,8 +90,6 @@ export function ReceiptLine(props: {
   onChange?: (next: Receipt) => void;
   onSelect?: (() => void) | undefined;
   selected?: boolean | undefined;
-  // Shown in place of the clock time, for a list without day headings.
-  time?: string | undefined;
 }) {
   const [busy, setBusy] = createSignal(false);
   const r = () => props.receipt;
@@ -97,7 +97,6 @@ export function ReceiptLine(props: {
   const single = () => (r().items.length === 1 && r().count === 1 ? r().items[0] : null);
   const open = () => { const item = single(); return item ? opener(props.store, props.nav, item) : null; };
   const name = () => (verb().named ? named(r(), (i) => itemTitle(props.store, i)) : null);
-  const time = () => props.time ?? props.store.clock(r().at);
   const undo = async () => {
     setBusy(true);
     try {
@@ -119,7 +118,7 @@ export function ReceiptLine(props: {
   return (
     <ReceiptRow
       ref={(el) => ownMenu(el, menu)}
-      time={time()}
+      time={props.store.clock(r().at)}
       hue={writerHue(r().writer.kind)}
       writer={writerName(props.store, r())}
       verb={verb().text}

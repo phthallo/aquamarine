@@ -37,7 +37,7 @@
 .task, .routine-pill, .page-row { transition: background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .task:hover { background-color: var(--state-hover); } }
 /* Rows the arrow keys move between; see ROW in keys.ts. */
-:is(.task, .project-row, .routine-row, .notif, .page-row, .routine-pill, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:is(.task, .project-row, .routine-row, .page-row, .routine-pill, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .task .time { width: 58px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .task .check-btn { flex-shrink: 0; }
 .task .body { flex: 1; min-width: 0; }

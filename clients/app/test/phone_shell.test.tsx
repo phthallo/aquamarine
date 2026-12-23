@@ -391,14 +391,13 @@ describe("the phone shell", () => {
     });
     expect(bell.textContent).toBe("");
     bell.click();
-    await vi.waitFor(() => expect(document.querySelector("[role=dialog].notif-sheet .pop-new")?.textContent).toBe("1 new"));
     // The panel loads on first open.
-    const row = await vi.waitFor(() => {
-      const el = document.querySelector<HTMLElement>("[role=dialog].notif-sheet button.notif");
+    const panel = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[role=dialog].notif-sheet [role=tabpanel]");
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(row.textContent).toContain("Weekly review is waiting");
+    expect(panel.textContent).toContain("Weekly review is waiting");
     dispose();
   });
 

@@ -388,6 +388,10 @@ export interface Notification {
   path: string | null;
   read_at: string | null;
   created_at: string;
+  // Whether it needs the member's decision or answer, read or not, and the
+  // proposed changes a `workflow_review` counts.
+  waits?: boolean;
+  change_ids?: string[];
   // `workflow_limited`: the workflow, the client or connected account whose
   // changes started it and the kinds the run could not reach. `quiet`: over
   // the member's interruption budget, so no system notification.

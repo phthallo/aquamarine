@@ -64,7 +64,7 @@ export function WorkList<T extends { id: string; group?: string | undefined }>(p
 // Who did a piece of work: a workflow, an agent, or the AI the member asked.
 export type WorkWriter = "workflow" | "agent" | "ai"
 
-const WRITERS = {
+export const WRITERS = {
   workflow: { icon: Workflow, label: "Workflow" },
   agent: { icon: Bot, label: "Agent" },
   ai: { icon: MessageCircle, label: "You asked" },

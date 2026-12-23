@@ -160,6 +160,7 @@ async fn index(
 ) -> Result<Json<Value>, ApiError> {
     let mut sent: Sent = params.parse()?;
     let limit = limit_of(params.get("limit"))?;
+    sent.not_yours = params.get("others").and_then(crate::params::boolean) == Some(true);
     let mut conn = state.pool.acquire().await?;
     // "While you were away": since the member was last seen before now,
     // without their own writes. Nothing while they have not been away.

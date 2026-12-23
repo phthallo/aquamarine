@@ -151,40 +151,6 @@
 @media (prefers-reduced-motion: reduce) { .focus-card .meter-fill { transition: none; } }
 [data-motion="off"] .focus-card .meter-fill { transition: none; }
 
-/* Notifications */
-.notif-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-/* Below the unread rows that need the person. */
-.notif-list > li.split { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
-.notif-list.nested { padding-left: 14px; }
-/* The right padding keeps the time column in line whether or not a row has a chevron. */
-.notif { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 1px; width: calc(100% + 16px); min-width: 0; padding: 7px 30px 7px 22px; margin: 0 -8px; border: 0; background: none; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-base); text-align: left; cursor: pointer; }
-@media (pointer: coarse) { .notif { min-height: 44px; } }
-@media (hover: hover) and (pointer: fine) { button.notif:hover { background: var(--state-hover); } }
-.notif.plain { cursor: default; }
-/* The unread mark: accent when it needs the person, grey when it only informs. */
-.notif > .mark { position: absolute; top: calc(7px + 0.75em - 3px); left: 9px; width: 6px; height: 6px; border-radius: 50%; }
-.notif.unread > .mark { background: var(--accent); }
-.notif.unread.routine > .mark { background: var(--ink-3); }
-.notif .head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.notif .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.notif.unread .title { color: var(--ink); font-weight: 500; }
-.notif.unread.routine .title { font-weight: 400; }
-.notif .meta { flex: none; color: var(--ink-3); font-size: var(--text-xs); white-space: nowrap; }
-.notif .text { overflow: hidden; color: var(--ink-3); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
-/* A row that opens nothing is the only place its text can be read in full. */
-.notif.plain :is(.title, .text) { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
-.notif-actions .link { font-size: var(--text-sm); }
-/* The chevron of a row that opens a screen shows on hover and focus; a
-   group's shows whether it is open. */
-.notif > .go { position: absolute; top: 50%; right: 8px; translate: 0 -50%; color: var(--ink-3); transition: rotate 150ms ease-out; }
-@media (hover: hover) and (pointer: fine) { button.notif:not(.fold):not(:hover, :focus-visible) > .go { opacity: 0; } }
-.notif.fold[aria-expanded="true"] > .go { rotate: 180deg; }
-/* The title of a row with its own answers is what opens it. */
-.notif button.title { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .notif button.title:hover { text-decoration: underline; text-underline-offset: 2px; } }
-.notif-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
-@media (pointer: coarse) { .notif-actions > button { min-height: 44px; } }
-
 /* Routine cards */
 .routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); }
 @media (hover: hover) and (pointer: fine) { .routine-row:hover { background: var(--state-hover); } }

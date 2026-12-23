@@ -229,7 +229,6 @@ ${E} .page-tree .tree-menu { width: 48px; height: 48px; }
 ${E} .chip.tag::before { opacity: 1; }
 ${E} :is(.chip.proj, .chip[data-tone="accent"]) { background: none; color: #000; }
 ${E} .badge { background: #000; color: #fff; }
-${E} .notif.unread.routine > .mark { background: none; box-shadow: inset 0 0 0 1.5px #000; }
 
 ${BUTTONS}:is(:disabled, [aria-disabled="true"], [data-disabled]) { opacity: 1; color: #888888; border-color: #888888; }
 ${E} .btn-primary:is(:disabled, [aria-disabled="true"]) { background: #fff; color: #888888; }

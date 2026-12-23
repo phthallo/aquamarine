@@ -53,7 +53,7 @@ pub(crate) struct Review {
 }
 
 /// The review notification of `workflow` as it should be now; `None` when
-/// none of its changes waits.
+/// none of its changes waits. An offer of Auto is a question, not a change.
 pub(crate) async fn review(
     conn: &mut PgConnection,
     workflow: Uuid,
@@ -67,11 +67,12 @@ pub(crate) async fn review(
     .await?;
     let waiting: Vec<(String, i64)> = sqlx::query_as(&format!(
         "SELECT a.summary, count(*) OVER () FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE r.workflow_id = $1 AND {} \
+         WHERE r.workflow_id = $1 AND a.tool <> $2 AND {} \
          ORDER BY r.created_at DESC, r.id, a.created_at, a.id LIMIT 3",
         waits_sql()
     ))
     .bind(workflow)
+    .bind(auto_offer::TOOL)
     .fetch_all(&mut *conn)
     .await?;
     let Some((_, count)) = waiting.first() else {
@@ -171,7 +172,8 @@ struct Sent {
 /// Makes the notifications of `workflow` say what is true now: marks read
 /// those that are dealt with, and rewords the reviews left, the newest one
 /// the member can see and all those about Auto, read or not. When the only
-/// changes left are ones the count leaves out, a review keeps its words.
+/// changes left are ones the count leaves out, a review keeps its words and
+/// waits no longer, which is logged for the devices that show it.
 pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('workflow-notices:' || $1, 0))")
         .bind(workflow.to_string())
@@ -227,6 +229,7 @@ pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<()
         .iter()
         .find(|n| !n.held || done.contains(&n.id))
         .map(|n| n.id);
+    let waits = now.is_some();
     let now = match now {
         None if shown.is_some() && !any_proposed(conn, workflow).await? => Some(Review {
             title: format!("{} has nothing left to review", owner.name),
@@ -234,10 +237,13 @@ pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<()
         }),
         now => now,
     };
-    if let Some(now) = now {
-        let shown = shown.filter(|id| !left.contains(id));
-        for id in left.iter().copied().chain(shown) {
-            notifications::reword(conn, account, id, &now.title, Some(&now.body)).await?;
+    for n in &reviews {
+        if left.contains(&n.id) || shown == Some(n.id) {
+            let (title, body) = match &now {
+                Some(now) => (&now.title, Some(now.body.as_str())),
+                None => (&n.title, None),
+            };
+            notifications::reword(conn, account, n.id, title, body, Some(waits)).await?;
         }
     }
     // Each is about a run of its own. One whose run was deleted stays, because
@@ -246,19 +252,20 @@ pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<()
         let (title, body) = auto_offer::first_auto_text(conn, workflow, &owner.name, n.id)
             .await?
             .unwrap_or_else(|| (n.title.clone(), String::new()));
-        notifications::reword(conn, account, n.id, &title, Some(&body)).await?;
+        notifications::reword(conn, account, n.id, &title, Some(&body), None).await?;
     }
     Ok(())
 }
 
 /// Whether any change of `workflow` is still proposed, also one that
-/// [`waits_sql`] leaves out.
+/// [`waits_sql`] leaves out, but not an offer of Auto.
 async fn any_proposed(conn: &mut PgConnection, workflow: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE r.workflow_id = $1 AND a.status = 'proposed')",
+         WHERE r.workflow_id = $1 AND a.tool <> $2 AND a.status = 'proposed')",
     )
     .bind(workflow)
+    .bind(auto_offer::TOOL)
     .fetch_one(conn)
     .await
 }

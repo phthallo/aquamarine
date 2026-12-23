@@ -2,7 +2,7 @@
 import { beforeAll, describe, it, expect, vi, onTestFinished } from "vitest";
 import { preload } from "./preload";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
 import { follow, followClicked, Notifications } from "../src/screens/notifications";
 import { workflowsScreen } from "../src/screens/workflows_screen";
@@ -12,6 +12,13 @@ import { undoLast } from "../src/notify";
 
 beforeAll(() => preload("screens/settings/workflows"));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const part = (row: Element, name: string) => row.querySelector(`.uc-notice-${name}`)?.textContent;
+const noticeRows = (el: Element) => [...el.querySelectorAll<HTMLElement>(".uc-notice")];
+// A row's name and what came of it.
+const words = (row: Element) => [part(row, "name"), part(row, "result")].filter(Boolean).join(" ");
+const unread = (row: Element) => row.textContent!.startsWith("Unread:");
+const buttonIn = (el: Element, label: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
+const openChanges = (el: Element) => el.querySelector<HTMLButtonElement>("[role=tab][data-tab=changes]")!.click();
 const notifications = [
   { id: "n1", kind: "task_due", title: "Old", body: null, path: null, read_at: "2026-11-01T10:00:00Z", created_at: "2026-11-01T09:00:00Z" },
   { id: "n2", kind: "routine_due", title: "Morning", body: "start now", path: "/a1/routines/r1/runs/new", read_at: null, created_at: "2026-10-30T09:00:00Z" }
@@ -125,7 +132,7 @@ describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, pau
     const popover = document.createElement("div");
     document.body.append(popover);
     const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, popover);
-    popover.querySelector<HTMLButtonElement>("button.notif")!.click();
+    popover.querySelector<HTMLButtonElement>("button.uc-notice-line")!.click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     const route: string = nav.go.mock.calls[0][0];
     dispose();
@@ -155,7 +162,7 @@ describe("a workflow_proposed notification", () => {
     const popover = document.createElement("div");
     document.body.append(popover);
     const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, popover);
-    popover.querySelector<HTMLButtonElement>("button.notif")!.click();
+    popover.querySelector<HTMLButtonElement>("button.uc-notice-line")!.click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     const route: string = nav.go.mock.calls[0][0];
     dispose();
@@ -169,7 +176,7 @@ describe("a workflow_proposed notification", () => {
 });
 
 describe("notifications popover", () => {
-  it("lists unread first, marks one read on click and follows its path", async () => {
+  it("opens news from Waiting on a click, which marks it read and moves it to Changes at its own time", async () => {
     const server = fakeServer({ notifications });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -178,26 +185,28 @@ describe("notifications popover", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    const rows = () => [...el.querySelectorAll<HTMLElement>(".notif")];
-    expect(rows().map((r) => r.querySelector(".title")!.textContent)).toEqual(["Morning", "Old"]);
-    expect(rows()[0].classList.contains("unread")).toBe(true);
+    const rows = () => noticeRows(el);
+    expect(rows().map((r) => [words(r), unread(r)])).toEqual([["Morning", true]]);
+    expect(buttonIn(el, "Mark all read")).toBeDefined();
 
-    rows()[0].click();
+    rows()[0].querySelector("button")!.click();
     await wait(10);
     expect(nav.go).toHaveBeenCalledWith("routines/r1");
     expect(store.unreadCount).toBe(0);
-    expect(el.querySelector(".notif.unread")).toBeNull();
-    expect(el.querySelector(".pop-head button")).toBeNull();
+    expect(el.textContent).toContain("Nothing waiting");
+    expect(buttonIn(el, "Mark all read")).toBeUndefined();
+    openChanges(el);
+    expect(rows().map((r) => [words(r), unread(r)])).toEqual([["Old", false], ["Morning", false]]);
     dispose();
   });
 
   it("folds one workflow's notifications of a kind into the newest, and opening it marks them all read", async () => {
     const review = (id: string, day: number, read_at: string | null) => ({
       id, kind: "workflow_review", title: "News has 4 changes to review", body: "Add to a note", path: "/a1/settings/workflows?workflow=w1",
-      read_at, created_at: `2026-12-${day}T07:00:00Z`
+      read_at, created_at: `2026-12-${String(day).padStart(2, "0")}T07:00:00Z`, waits: true
     });
     const failed = (id: string, day: number) => ({ id, kind: "workflow_failed", title: "Digest failed", body: null, path: "/a1/settings/workflows?workflow=w3", read_at: "2026-12-09T08:00:00Z", created_at: `2026-12-0${day}T07:00:00Z` });
-    const others = { id: "n9", kind: "workflow_review", title: "Sort has 1 change to review", body: null, path: "/a1/settings/workflows?workflow=w2", read_at: null, created_at: "2026-12-10T07:00:00Z" };
+    const others = { id: "n9", kind: "workflow_review", title: "Sort has 1 change to review", body: null, path: "/a1/settings/workflows?workflow=w2", read_at: null, created_at: "2026-12-10T07:00:00Z", waits: true };
     const server = fakeServer({ notifications: [review("n3", 12, null), review("n2", 11, null), review("n1", 9, "2026-12-09T08:00:00Z"), others, failed("n8", 8), failed("n7", 7)] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -205,24 +214,75 @@ describe("notifications popover", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    const rows = () => [...el.querySelectorAll<HTMLElement>(".notif")];
-    expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".count")?.textContent])).toEqual([
-      // A review's title is the total over its runs; "3 times" would multiply it.
-      ["News has 4 changes to review", undefined], ["Sort has 1 change to review", undefined], ["Digest failed", "2 times"]
-    ]);
+    const rows = () => noticeRows(el);
+    expect(rows().map((r) => [words(r), unread(r)])).toEqual([["News 4 to review", true], ["Sort 1 to review", true]]);
     // Three unread notifications in two rows.
     expect([store.unreadCount, store.attentionCount]).toEqual([3, 2]);
-    expect(el.querySelector(".pop-new")!.textContent).toBe("2 new");
 
-    rows()[0].click();
+    rows()[0].querySelector("button")!.click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(1));
-    expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.classList.contains("unread")])).toEqual([
-      ["Sort has 1 change to review", true], ["News has 4 changes to review", false], ["Digest failed", false]
-    ]);
+    expect(rows().map((r) => [words(r), unread(r)])).toEqual([["News 4 to review", false], ["Sort 1 to review", true]]);
+    openChanges(el);
+    expect(rows().map(words)).toEqual(["Digest Failed"]);
     dispose();
   });
 
-  it("puts what needs the person first and folds a day's extension updates into one row per extension, which opening marks read", async () => {
+  it("moves a workflow with two read reviews to Changes when a sync says that nothing is left, though the older one still says it waits", async () => {
+    const review = (id: string, day: number) => ({ id, kind: "workflow_review", title: "News has 2 changes to review", body: "Add to a note", path: "/a1/settings/ai?workflow=w1", read_at: "2026-12-12T08:00:00Z", created_at: `2026-12-${day}T07:00:00Z`, waits: true, change_ids: ["x1", "x2"] });
+    const newest = review("n2", 11);
+    const server = fakeServer({ notifications: [newest, review("n1", 10)] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    expect(noticeRows(el).map(words)).toEqual(["News 2 to review"]);
+    // The server rewords and logs only the newest.
+    server.change("Notification", { ...newest, title: "News has nothing left to review", body: null, waits: false, change_ids: [] });
+    await store.sync();
+    await vi.waitFor(() => expect(noticeRows(el)).toEqual([]));
+    openChanges(el);
+    expect(noticeRows(el).map(words)).toEqual(["News Nothing to review"]);
+  });
+
+  it("keeps a review and a question under Waiting with their buttons after Mark all read, which moves only the news", async () => {
+    const add = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title }, workflow_name: "News" });
+    const server = fakeServer({ notifications: [
+      { id: "n1", kind: "workflow_review", title: "News has 1 change to review", body: "Add 1 task", path: "/a1/settings/ai?workflow=w1", read_at: "2026-12-10T09:00:00Z", created_at: "2026-12-10T08:00:00Z", waits: true, change_ids: ["x1"] },
+      { id: "n2", kind: "workflow_limited", title: "Claude started Tidy with limited reach", body: null, path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-12-09T08:00:00Z", waits: true, data: { workflow_id: "w2", workflow_name: "Tidy", client: { id: "d2", name: "Claude" }, unreached: [] } },
+      { id: "n3", kind: "member_joined", title: "Ana Ruiz joined", body: null, path: "/a1/settings/workspace", read_at: null, created_at: "2026-12-11T08:00:00Z" }
+    ] });
+    const offer = { id: "o1", tool: "workflows_set_level", arguments: { workflow: "w3", level: "auto" }, workflow_name: "Sort", created_at: "2026-12-08T08:00:00Z", summary: "You accepted all of Sort's changes 5 times in 2 weeks." };
+    // Two proposals of one workflow, of which the review counts one.
+    const ai = fakeAi(server, [add("x1", "Take bins out"), add("x2", "Held back"), offer], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    const rows = () => noticeRows(el).map((r) => [words(r), unread(r), r.hasAttribute("data-strong")]);
+    const waiting = [["News 1 to review", false, true], ["Tidy Limited access", true, true], ["Let Sort save without asking?", false, true]];
+    await vi.waitFor(() => expect(rows()).toEqual([...waiting, ["Ana Ruiz joined", true, false]]));
+    await vi.waitFor(() => expect(part(noticeRows(el)[0], "detail")).toBe("Take bins out"));
+    // The bell counts what is new, the offer too. The tab has no mark of its own.
+    expect(store.attentionCount).toBe(3);
+    expect(el.querySelector("[role=tab][data-tab=waiting]")!.getAttribute("aria-label")).toBeNull();
+
+    buttonIn(el, "Mark all read")!.click();
+    await vi.waitFor(() => expect(rows()).toEqual(waiting));
+    expect(buttonIn(el, "Mark all read")).toBeUndefined();
+    await store.markNotification("n2");
+    await store.flush();
+    expect(rows()).toEqual([waiting[0], ["Tidy Limited access", false, true], waiting[2]]);
+    expect(buttonIn(el, "Keep limited")).toBeDefined();
+    expect(store.attentionCount).toBe(1);
+    openChanges(el);
+    expect(noticeRows(el).map(words)).toEqual(["Ana Ruiz joined"]);
+  });
+
+  it("keeps extension updates out of Waiting: one line under Changes, which opens to each extension's latest and marks them read", async () => {
     const update = (id: string, title: string, created_at: string, read_at: string | null = null) => ({ id, kind: "extension_updated", title, body: null, path: "/a1/settings/extensions", read_at, created_at });
     const server = fakeServer({ notifications: [
       update("u1", "Updated People to 2.13.2", "2026-12-10T12:10:00Z"),
@@ -238,20 +298,20 @@ describe("notifications popover", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    const titles = (list: Element) => [...list.querySelectorAll(":scope > li > .notif .title")].map((t) => t.textContent);
-    const list = el.querySelector(".notif-list")!;
-    expect(titles(list)).toEqual(["Inbox sort failed", "2 extensions updated", "People updated to 2.13.1"]);
+    expect(noticeRows(el).map(words)).toEqual(["Inbox sort Failed"]);
 
-    const fold = [...el.querySelectorAll<HTMLButtonElement>("button.notif")].find((b) => b.getAttribute("aria-expanded"))!;
+    openChanges(el);
+    expect(noticeRows(el).map(words)).toEqual(["2 extensions updated"]);
+    const fold = el.querySelector<HTMLButtonElement>(".uc-notice-line[aria-expanded=false]")!;
     fold.focus();
     fold.click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(1));
     // Marking them read keeps the same button, and with it the focus.
     expect(document.activeElement).toBe(fold);
     expect(fold.getAttribute("aria-expanded")).toBe("true");
-    const nested = el.querySelector(".notif-list.nested")!;
-    expect(titles(nested)).toEqual(["People updated to 2.13.3", "Recipes updated to 1.11.4"]);
-    nested.querySelector<HTMLButtonElement>("button.notif")!.click();
+    const [, people, recipes] = noticeRows(el);
+    expect([people, recipes].map(words)).toEqual(["People updated to 2.13.3", "Recipes updated to 1.11.4"]);
+    people.querySelector("button")!.click();
     expect(nav.go).toHaveBeenCalledWith("settings/extensions");
     dispose();
   });
@@ -276,22 +336,22 @@ describe("notifications popover", () => {
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
     onTestFinished(() => { dispose(); el.remove(); store.stop(); });
-    const rows = () => [...el.querySelectorAll(".notif")].map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".text")?.textContent, r.classList.contains("unread")]);
+    const rows = () => noticeRows(el).map((r) => [words(r), part(r, "detail"), unread(r)]);
     expect(rows()).toEqual([
-      ["Review", "Starts at 2:32 pm", true], ["Dentist", "Starts at 14:30", true], ["Inbox sort failed", undefined, true],
+      ["Review", "Starts at 2:32 pm", true], ["Dentist", "Starts at 14:30", true], ["Inbox sort Failed", undefined, true],
       ["Standup", "Was due to start at 2:30 pm", true], ["Lunch", "Was due to start at 14:30", true]
     ]);
     expect([store.unreadCount, store.attentionCount]).toEqual([5, 3]);
 
     // Two more start while the list is open: their rows stay where they are.
-    const focused = el.querySelector<HTMLElement>("button.notif")!;
+    const focused = el.querySelector<HTMLElement>("button.uc-notice-line")!;
     focused.focus();
     now.mockReturnValue(opened + 2 * 60_000);
     await store.markNotification("e3");
     expect(document.activeElement).toBe(focused);
     expect(rows()).toEqual([
-      ["Review", "Was due to start at 2:32 pm", true], ["Dentist", "Was due to start at 14:30", true], ["Inbox sort failed", undefined, true],
-      ["Lunch", "Was due to start at 14:30", true], ["Standup", "Was due to start at 2:30 pm", false]
+      ["Review", "Was due to start at 2:32 pm", true], ["Dentist", "Was due to start at 14:30", true], ["Inbox sort Failed", undefined, true],
+      ["Lunch", "Was due to start at 14:30", true]
     ]);
     expect(store.attentionCount).toBe(1);
   });
@@ -318,23 +378,33 @@ describe("notifications popover", () => {
     const el = document.createElement("div");
     const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
     onTestFinished(() => { dispose(); store.stop(); });
-    expect([...el.querySelectorAll(".notif")].map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".text")?.textContent])).toEqual([
+    expect(noticeRows(el).map((r) => [words(r), part(r, "detail")])).toEqual([
       ["Later today", "Starts at 09:00"], ["Tomorrow", "Starts at 09:00 tomorrow"], ["Friday", "Starts at 16:00 on Fri 18"],
       ["Passed", "Was due to start at 01:30"], ["Passed yesterday", "Was due to start at 23:00 yesterday"],
-      ["Untimed", "Due today"], ["Inbox sort failed", undefined],
+      ["Untimed", "Due today"], ["Inbox sort Failed", undefined],
       ["Old", "Starts at 02:43"], ["Older", "Was due to start at 02:43"]
     ]);
     expect(store.attentionCount).toBe(9);
   });
 
-  it("leaves sent notifications out of Not by you, and gives its times as the list does", async () => {
-    const at = new Date(Date.now() - 4 * 3_600_000).toISOString();
+  it("gives Changes one line for each run and one a day for a client's saves, folds its calls of one kind into a line that opens to each with its Undo, and leaves out the member's own and sent notifications", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T14:00:00Z"));
+    onTestFinished(() => now.mockRestore());
+    const at = "2026-12-22T10:00:00Z";
     const action = (id: string, tool: string, summary: string, title: string) => ({ id, tool, summary, arguments: { title }, status: "applied", error: null, remote: false, server: null, undoable: false, client: null });
     const sent = (id: string) => action(id, "notify_me", "Send notification “Bins tonight”", "Bins tonight");
-    const receipt = (id: string, actions: object[]) => ({ id, at, writer: { kind: "workflow", name: "Evening", extension_id: null }, count: actions.length, items: [], actions });
-    const server = fakeServer({ activity: [
+    const receipt = (id: string, actions: object[], kind = "workflow", name = "Evening") => ({ id, at, writer: { kind, name, extension_id: null }, count: actions.length, items: [], actions });
+    const saved = (id: string, kind: string, name: string, record: string, day = "2026-12-22") => ({ id, at: `${day}T09:00:00Z`, writer: { kind, name, extension_id: null }, count: 1, actions: [],
+      items: [{ record_type: "Page", record_id: record, action: "updated", title: record, present: true }] });
+    const call = (id: string, title: string, tool = "tasks_create", summary = `Add task “${title}”`) => receipt(`a:${id}`, [{ ...action(id, tool, summary, title), undoable: true }], "mcp", "Claude");
+    const server = fakeServer({ preferences: { timezone: "UTC" }, activity: [
+      // More of the member's own than the panel asks for.
+      ...Array.from({ length: 50 }, (_, i) => saved(`c:own${i}`, "you", "Kim", "Mine")),
+      call("x4", "Buy milk"), call("x5", "Post parcel"), call("x6", "Garden", "notes_create", "Create “Garden”"),
       receipt("a:1", [sent("x1")]),
-      receipt("a:2", [sent("x2"), action("x3", "tasks_create", "Add task “Take bins out”", "Take bins out")])
+      receipt("a:2", [sent("x2"), action("x3", "tasks_create", "Add task “Take bins out”", "Take bins out")]),
+      saved("c:1", "mcp", "Claude", "Plans"), saved("c:3", "mcp", "Claude", "Plans"), saved("c:4", "mcp", "Claude", "Trip"),
+      saved("c:5", "mcp", "Claude", "Plans", "2026-12-21")
     ] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -342,12 +412,102 @@ describe("notifications popover", () => {
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
     onTestFinished(() => { dispose(); el.remove(); store.stop(); });
-    await vi.waitFor(() => expect(el.querySelector(".uc-receipt")).not.toBeNull());
-    const rows = [...el.querySelectorAll(".uc-receipt")].map((r) => r.textContent);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toContain("Take bins out");
-    expect(rows[0]).toContain("4 h ago");
-    expect(rows[0]).not.toMatch(/notification/i);
+    expect(el.textContent).toContain("Nothing waiting");
+    openChanges(el);
+    await vi.waitFor(() => expect(noticeRows(el).map((r) => [words(r), part(r, "when")])).toEqual([
+      ["Claude added 2 tasks", "4 h ago"], ["Claude added note Garden", "4 h ago"],
+      ["Evening added task Take bins out", "4 h ago"], ["Claude updated 2 notes", "5 h ago"], ["Claude updated note Plans", "Mon 21 Dec"]
+    ]));
+    expect(part(noticeRows(el)[0], "detail")).toBe("Buy milk, Post parcel");
+    noticeRows(el)[0].querySelector("button")!.click();
+    expect(noticeRows(el).slice(0, 4).map((r) => [words(r), buttonIn(r, "Undo")?.getAttribute("aria-label")])).toEqual([
+      ["Claude added 2 tasks", undefined], ["Buy milk", "Undo added task Buy milk"], ["Post parcel", "Undo added task Post parcel"],
+      ["Claude added note Garden", "Undo Claude, added note Garden"]
+    ]);
+  });
+
+  it("asks whether a workflow may save without asking as a question under Waiting, with Undo on either answer, and takes one answer at a time", async () => {
+    const offer = { id: "o1", tool: "workflows_set_level", arguments: { workflow: "w1", level: "auto", before: "ask" }, workflow_name: "Close-out",
+      summary: "You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking?" };
+    const ai = fakeAi(fakeServer({ activity: [{ id: "a:1", at: "2026-12-22T10:00:00Z", writer: { kind: "workflow", name: "Close-out", extension_id: null }, count: 1, items: [], actions: [{ ...offer, status: "proposed" }] }] }), [offer], { saved: true });
+    let held: Promise<void> | undefined;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes("/ai/actions/batch")) await held;
+      return ai.fetch(url, init);
+    } });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    await vi.waitFor(() => expect(noticeRows(el).map((r) => [words(r), part(r, "detail")])).toEqual([["Let Close-out save without asking?", "You accepted its last 6 sets of changes"]]));
+
+    buttonIn(el, "Dismiss")!.click();
+    await vi.waitFor(() => expect(noticeRows(el)).toEqual([]));
+    await undoLast();
+    await vi.waitFor(() => expect(buttonIn(el, "Turn on Auto")).toBeDefined());
+    // It is no change of the workflow's.
+    openChanges(el);
+    await vi.waitFor(() => expect(el.textContent).toContain("No changes by others"));
+    el.querySelector<HTMLButtonElement>("[role=tab][data-tab=waiting]")!.click();
+    let release!: () => void;
+    held = new Promise((done) => { release = done; });
+    buttonIn(el, "Turn on Auto")!.click();
+    buttonIn(el, "Turn on Auto")!.click();
+    buttonIn(el, "Dismiss")!.click();
+    await wait(10);
+    expect([buttonIn(el, "Turn on Auto"), buttonIn(el, "Dismiss")].map((b) => b!.getAttribute("aria-disabled"))).toEqual(["true", "true"]);
+    expect(document.getElementById("note")?.textContent ?? "").not.toContain("saves without asking");
+    release();
+    await vi.waitFor(() => expect(noticeRows(el)).toEqual([]));
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Close-out saves without asking"));
+    await undoLast();
+    expect(ai.requests.filter((r) => r.path === "/ai/actions/batch").map((r) => [r.body.decision, r.body.ids])).toEqual([["skip", ["o1"]], ["reopen", ["o1"]], ["accept", ["o1"]], ["undo", ["o1"]]]);
+  });
+
+  it("undoes a run's changes from its line under Changes, which keeps the focus, says only what the server undid, and lists what a sync brings", async () => {
+    const add = { id: "x1", tool: "tasks_create", summary: "Add task “Take bins out”", arguments: { title: "Take bins out" }, undoable: true };
+    const server = fakeServer({});
+    const ai = fakeAi(server, [add], { saved: true });
+    let refused = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (refused && String(init?.body).includes('"undo"')) return new Response(JSON.stringify({ results: [{ id: "x1", status: 409, error: "The task changed since." }] }), { headers: { "Content-Type": "application/json" } });
+      return ai.fetch(url, init);
+    } });
+    await store.refresh();
+    await vi.waitFor(() => expect(store.ai.proposals).toHaveLength(1));
+    const [proposed] = store.ai.proposals;
+    await store.ai.bulk("test", [proposed], "apply");
+    server.state.activity.push({ id: "a:1", at: "2026-12-22T10:00:00Z", writer: { kind: "workflow", name: "Evening", extension_id: null }, count: 1, items: [], actions: [store.ai.latest(proposed)] });
+    const nav = { go: vi.fn(), task: vi.fn() };
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    openChanges(el);
+    await vi.waitFor(() => expect(buttonIn(el, "Undo")).toBeDefined());
+    const line = el.querySelector<HTMLButtonElement>("button.uc-notice-line")!;
+    expect(buttonIn(el, "Undo")!.getAttribute("aria-label")).toBe("Undo Evening, added task Take bins out");
+    buttonIn(el, "Undo")!.click();
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The task changed since."));
+    expect(part(noticeRows(el)[0], "detail")).toBeUndefined();
+    refused = false;
+    buttonIn(el, "Undo")!.focus();
+    buttonIn(el, "Undo")!.click();
+    await vi.waitFor(() => expect(buttonIn(el, "Undo")).toBeUndefined());
+    expect(server.state.tasks.some((t: { title: string }) => t.title === "Take bins out")).toBe(false);
+    expect(part(noticeRows(el)[0], "detail")).toBe("Undone");
+    expect(document.activeElement).toBe(line);
+    line.click();
+    expect(nav.go).toHaveBeenCalledWith("activity/receipt/a%3A1");
+
+    // Another device's save arrives while the panel is open.
+    const task = { id: "t9", title: "Water plants", status: "inbox", position: 9, tags: [] };
+    server.state.activity.unshift({ id: "c:9", at: "2026-12-22T11:00:00Z", writer: { kind: "mcp", name: "Claude", extension_id: null }, count: 1, actions: [], items: [{ record_type: "Task", record_id: "t9", action: "created", fields: [], title: "Water plants", present: true }] });
+    server.state.tasks.push(task);
+    server.change("Task", task, "created");
+    await store.sync();
+    await vi.waitFor(() => expect(noticeRows(el).map(words)).toContain("Claude added task Water plants"));
   });
 
   it("shows a notification with nowhere to go as text with its own Mark read", async () => {
@@ -359,16 +519,16 @@ describe("notifications popover", () => {
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
 
-    const row = el.querySelector<HTMLElement>(".notif")!;
-    expect(row.tagName).toBe("DIV");
-    row.click();
+    const row = noticeRows(el)[0];
+    expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Mark read"]);
+    row.querySelector<HTMLElement>(".uc-notice-line")!.click();
     await wait(10);
     expect(store.unreadCount).toBe(1);
 
-    [...row.querySelectorAll("button")].find((b) => b.textContent === "Mark read")!.click();
+    buttonIn(row, "Mark read")!.click();
     await wait(10);
     expect(store.unreadCount).toBe(0);
-    expect(el.querySelector(".notif button")).toBeNull();
+    expect(el.querySelector(".uc-notice button")).toBeNull();
     expect(nav.go).not.toHaveBeenCalled();
     dispose();
   });
@@ -387,13 +547,22 @@ describe("a workflow's first run on Auto", () => {
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
     onTestFinished(() => { dispose(); el.remove(); store.stop(); });
-    const back = () => [...el.querySelectorAll<HTMLButtonElement>(".notif button")].find((b) => b.textContent === "Back to Ask");
+    const back = () => buttonIn(el, "Back to Ask");
     await vi.waitFor(() => expect(back()).toBeDefined());
     back()!.click();
     await vi.waitFor(() => expect(server.state.workflows[0].level).toBe("ask"));
     await vi.waitFor(() => expect(back()).toBeUndefined());
     await undoLast();
     await vi.waitFor(() => expect(server.state.workflows[0].level).toBe("auto"));
+    // Reading the notice doesn't take the answer away while Auto is on.
+    openChanges(el);
+    await vi.waitFor(() => expect(back()).toBeDefined());
+    expect(store.unreadCount).toBe(0);
+    back()!.focus();
+    back()!.click();
+    await vi.waitFor(() => expect(back()).toBeUndefined());
+    expect(server.state.workflows[0].level).toBe("ask");
+    expect(document.activeElement).toBe(el.querySelector("button.uc-notice-line"));
   });
 });
 
@@ -402,12 +571,12 @@ describe("a workflow_limited notification", () => {
   type Starter = { client: { id: string; name: string } } | { integration: { provider: string; name: string } };
   const limitedNote = (unreached: string[], starter: Starter) => ({
     id: "n1", kind: "workflow_limited", title: `${"client" in starter ? starter.client.name : starter.integration.name} started Tidy tasks with limited reach`, body: "It could not reach notes.", path: "/a1/settings/ai?workflow=w1",
-    read_at: null, created_at: "2026-12-09T09:00:00Z", data: { workflow_id: "w1", ...starter, unreached }
+    read_at: null, created_at: "2026-12-09T09:00:00Z", waits: true, data: { workflow_id: "w1", ...starter, unreached }
   });
   // What the server sends when a client's change did not run a fixed step.
   const skippedNote = {
     id: "n1", kind: "workflow_limited", title: "Claude's change did not run Tidy tasks", body: "Its step uses another service or publishes, which a change with limited access does not run.", path: "/a1/settings/ai?workflow=w1",
-    read_at: null, created_at: "2026-12-09T09:00:00Z", data: { workflow_id: "w1", workflow_name: "Tidy tasks", ran: false, client: { id: "d2", name: "Claude" }, unreached: [] }
+    read_at: null, created_at: "2026-12-09T09:00:00Z", waits: true, data: { workflow_id: "w1", workflow_name: "Tidy tasks", ran: false, client: { id: "d2", name: "Claude" }, unreached: [] }
   };
   async function popover(unreached: string[], starter: Starter = { client: { id: "d2", name: "Claude" } }, note: object = limitedNote(unreached, starter)) {
     const server = fakeServer({
@@ -421,8 +590,8 @@ describe("a workflow_limited notification", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    await vi.waitFor(() => expect(el.querySelector(".notif .text")!.textContent).toContain(note === skippedNote ? "does not run" : "can only reach"));
-    const answer = (text: string) => [...el.querySelectorAll<HTMLButtonElement>(".notif button")].find((b) => b.textContent === text);
+    await vi.waitFor(() => expect(part(noticeRows(el)[0], "detail")).toContain(note === skippedNote ? "does not run" : "can only reach"));
+    const answer = (text: string) => buttonIn(el, text);
     const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
     const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body]);
     return { server, store, el, nav, dispose, answer, confirmButton, puts };
@@ -430,21 +599,17 @@ describe("a workflow_limited notification", () => {
 
   it("names the workflow, the client's reach and what the run missed, and opens the workflow from its title", async () => {
     const { el, nav, dispose } = await popover(["notes", "web pages"]);
-    const row = el.querySelector<HTMLElement>(".notif")!;
-    expect(row.tagName).toBe("DIV");
-    expect(row.querySelector(".head .title")!.textContent).toBe("Tidy tasks ran with limited access");
-    expect(row.querySelector(".head .when")).not.toBeNull();
-    expect(row.querySelector(".text")!.textContent).toBe("Started by Claude, which can only reach tasks.");
-    row.querySelector<HTMLButtonElement>(".title")!.click();
+    const row = noticeRows(el)[0];
+    expect([words(row), part(row, "detail")]).toEqual(["Tidy tasks Limited access", "Started by Claude, which can only reach tasks."]);
+    row.querySelector<HTMLButtonElement>("button.uc-notice-line")!.click();
     expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w1");
     dispose();
   });
 
   it("says a workflow that did not run did not run, with the server's reason, and still offers full access", async () => {
     const { el, answer, dispose } = await popover([], undefined, skippedNote);
-    const row = el.querySelector<HTMLElement>(".notif")!;
-    expect(row.querySelector(".head .title")!.textContent).toBe("Tidy tasks did not run");
-    expect(row.querySelector(".text")!.textContent).toBe("Its step uses another service or publishes, which a change with limited access does not run.");
+    const row = noticeRows(el)[0];
+    expect([words(row), part(row, "detail")]).toEqual(["Tidy tasks Didn't run", "Its step uses another service or publishes, which a change with limited access does not run."]);
     expect(answer("Give full access")).toBeDefined();
     dispose();
   });
@@ -480,7 +645,7 @@ describe("a workflow_limited notification", () => {
 
   it("keeps the client limited without asking, and says what a run with nothing missing went without", async () => {
     const { store, el, answer, puts, dispose } = await popover([]);
-    expect(el.querySelector(".notif .text")!.textContent).toBe("Started by Claude, which can only reach tasks. It ran without web pages, remote servers or your Behaviour instructions.");
+    expect(part(noticeRows(el)[0], "detail")).toBe("Started by Claude, which can only reach tasks. It ran without web pages, remote servers or your Behaviour instructions.");
     answer("Keep limited")!.click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     expect(puts()).toEqual([["/workflows/w1/clients/d2", { access: "limited" }]]);
@@ -490,8 +655,8 @@ describe("a workflow_limited notification", () => {
 
   it("names a connected account's reach, warns that it brings in others' text, and answers through its own route", async () => {
     const { server, store, el, answer, confirmButton, puts, dispose } = await popover(["notes"], { integration: { provider: "todoist", name: "Todoist" } });
-    expect(el.querySelector(".notif .title")!.textContent).toBe("Tidy tasks ran with limited access");
-    expect(el.querySelector(".notif .text")!.textContent).toBe("Started by Todoist, which can only reach tasks.");
+    const row = noticeRows(el)[0];
+    expect([words(row), part(row, "detail")]).toEqual(["Tidy tasks Limited access", "Started by Todoist, which can only reach tasks."]);
     answer("Give full access")!.click();
     await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Text in Todoist could steer the run. Its runs can then also reach notes."));
     confirmButton("Allow").click();
@@ -511,8 +676,8 @@ describe("the crash report question", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, el);
-    const row = () => [...el.querySelectorAll<HTMLElement>(".notif")].find((r) => r.querySelector(".title")?.textContent === "Crash reports are off");
-    const button = (label: string) => [...row()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+    const row = () => noticeRows(el).find((r) => words(r) === "Crash reports are off");
+    const button = (label: string) => buttonIn(row()!, label)!;
     onTestFinished(() => { dispose(); store.stop(); localStorage.clear(); });
     return { server, store, nav, row, button };
   };
@@ -520,7 +685,7 @@ describe("the crash report question", () => {
   it("asks as one unread notification, and Turn on answers it, which takes it away", async () => {
     const { server, store, row, button } = await show({});
     expect(store.unreadCount).toBe(1);
-    expect(row()!.classList.contains("unread")).toBe(true);
+    expect(unread(row()!)).toBe(true);
     button("Turn on").click();
     await vi.waitFor(() => expect(row()).toBeUndefined());
     expect(server.state.requests.some((r: { method: string; path: string; body?: { diagnostics_consent?: string } }) => r.method === "PATCH" && r.path === "/me" && r.body?.diagnostics_consent === "granted")).toBe(true);
@@ -543,6 +708,7 @@ describe("the crash report question", () => {
     button("Settings").click();
     expect(nav.go).toHaveBeenCalledWith("settings/about/diagnostics");
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
-    expect(row()!.classList.contains("unread")).toBe(false);
+    expect(unread(row()!)).toBe(false);
+    expect(button("Turn on")).toBeDefined();
   });
 });
