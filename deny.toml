@@ -1,4 +1,4 @@
-# cargo deny check: run by the Deny job in .github/workflows/ci.yml.
+# cargo deny check: run by the Dependencies job in .github/workflows/ci.yml.
 
 [graph]
 all-features = false

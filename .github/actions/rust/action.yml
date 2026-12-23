@@ -8,6 +8,9 @@ inputs:
   cache-key:
     description: Extra key for Swatinem/rust-cache, so jobs that build different things keep separate caches.
     required: true
+  save-cache:
+    description: Set to "false" to only restore the cache.
+    default: "true"
 
 runs:
   using: composite
@@ -39,3 +42,4 @@ runs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         key: ${{ inputs.cache-key }}-${{ steps.image.outputs.name }}
+        save-if: ${{ inputs.save-cache }}
