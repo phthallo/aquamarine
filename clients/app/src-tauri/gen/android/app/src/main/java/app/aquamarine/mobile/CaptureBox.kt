@@ -166,6 +166,9 @@ class CaptureBox(
   // How many files could not be added, until the person does something else.
   var notAdded = 0
     private set
+  // The phone has no app that could do what was chosen under Attach.
+  var noApp = false
+    private set
   // The id of the capture just saved, whose row shows in place of the field.
   var saved: String? = null
     private set
@@ -239,6 +242,7 @@ class CaptureBox(
     failed = false
     tooMany = false
     notAdded = 0
+    noApp = false
     saved = null
     canUndo = false
     loaded = false
@@ -312,6 +316,22 @@ class CaptureBox(
     failed = false
     tooMany = false
     notAdded = 0
+    noApp = false
+  }
+
+  // Says so when the box takes no more files.
+  fun hasRoom(): Boolean {
+    if (files.size < FILES_MAX) return true
+    movedOn()
+    tooMany = true
+    draw()
+    return false
+  }
+
+  fun noApp() {
+    movedOn()
+    noApp = true
+    draw()
   }
 
   // From here `hear` puts what is said at the end of the text.

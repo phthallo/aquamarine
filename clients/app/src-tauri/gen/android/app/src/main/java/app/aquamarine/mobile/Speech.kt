@@ -115,6 +115,8 @@ class Speech(
   private var shownAt = 0L
   private var aliveAt = 0L
   private var then: (() -> Unit)? = null
+  // `finish` waits for the last words.
+  val finishing get() = then != null
 
   // The microphone's button. The last session may still wait for its last words.
   fun toggle() {
@@ -198,7 +200,9 @@ class Speech(
     if (!active) return next()
     then = next
     again = false
-    if (state == State.LISTENING) pause(SAVE_WAIT) else giveUp(SAVE_WAIT)
+    if (state == State.LISTENING) return pause(SAVE_WAIT)
+    draw()
+    giveUp(SAVE_WAIT)
   }
 
   // The box closes: nothing may record any more.

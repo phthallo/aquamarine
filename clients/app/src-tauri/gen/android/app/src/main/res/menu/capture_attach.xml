@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same three as in the app's own box (today_tray.tsx, FileTools). -->
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/capture_take_photo"
+        android:icon="@drawable/capture_camera"
+        android:title="@string/capture_take_photo"
+        app:iconTint="?attr/captureInk2" />
+    <item
+        android:id="@+id/capture_choose_photo"
+        android:icon="@drawable/capture_photo"
+        android:title="@string/capture_choose_photo"
+        app:iconTint="?attr/captureInk2" />
+    <item
+        android:id="@+id/capture_add_file"
+        android:icon="@drawable/capture_attach"
+        android:title="@string/capture_add_file"
+        app:iconTint="?attr/captureInk2" />
+</menu>
