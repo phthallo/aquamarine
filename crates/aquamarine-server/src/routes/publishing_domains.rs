@@ -108,7 +108,7 @@ impl Domain {
         let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
         let mut records = address_records(
             &self.host,
-            &app_host(),
+            &site::host(),
             site::public_ipv4(),
             site::public_ipv6(),
         );
@@ -125,11 +125,6 @@ impl Domain {
             "publications": listed,
         }))
     }
-}
-
-/// `Aquamarine.host`.
-fn app_host() -> String {
-    std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into())
 }
 
 /// Second-level names that registries sell domains under, as in
@@ -269,7 +264,7 @@ async fn create(
              7 days. Verify or remove one first."
         ));
     }
-    let app = app_host();
+    let app = site::host();
     if !params::blank(&host) && (host == app || host.ends_with(&format!(".{app}"))) {
         errors.push("Host is this app's own address".into());
     }

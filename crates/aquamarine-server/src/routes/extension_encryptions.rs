@@ -27,6 +27,7 @@ use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
 use super::keys::{self, Grants, refuse};
 use super::members::lock_account;
+use super::pages::like_escape;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -1083,18 +1084,6 @@ async fn redact_ai_history(
     Ok(())
 }
 
-/// `sanitize_sql_like`.
-fn like_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1107,11 +1096,5 @@ mod tests {
         assert_ne!(at, parse_millis("2026-11-12T09:11:57.253Z"));
         assert_eq!(parse_millis("yesterday"), None);
         assert_eq!(parse_millis(""), None);
-    }
-
-    #[test]
-    fn like_patterns_match_tool_names_literally() {
-        assert_eq!(like_escape("\"notes_get\""), "\"notes\\_get\"");
-        assert_eq!(like_escape("100%"), "100\\%");
     }
 }
