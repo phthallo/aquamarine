@@ -38,8 +38,8 @@ export function AgentsTab(props: {
   const [check, setCheck] = createSignal<() => boolean>(() => false);
   const unsaved = () => check()();
   const kept = keptEdits<AgentEdits>(props.store, "agent");
-  const swap = (id: string | null, add: boolean) => {
-    if (open() || adding()) kept.set(open() ?? "new", null);
+  const swap = (id: string | null, add: boolean, keep = false) => {
+    if (!keep && (open() || adding())) kept.set(open() ?? "new", null);
     batch(() => { setCheck(() => () => false); setAdding(add); setOpen(id); });
   };
   const leave = (go: () => void) => void unsavedGuard(go, unsaved).dismiss();
@@ -53,9 +53,10 @@ export function AgentsTab(props: {
     requestAnimationFrame(() => root.querySelector<HTMLElement>(".workflow-pane input")?.focus());
   };
   props.bindAdd(() => (adding() ? add() : leave(add)));
-  const close = () => {
+  // `keep` leaves the form's edits for when it opens again.
+  const close = (keep = false) => {
     const was = open();
-    swap(null, false);
+    swap(null, false, keep);
     requestAnimationFrame(() => (rows.get(was ?? "")?.querySelector<HTMLElement>("button") ?? root.closest(".page")?.querySelector<HTMLElement>(".workflows-new"))?.focus());
   };
   let focused = false;
@@ -137,13 +138,13 @@ export function AgentsTab(props: {
         </Show>
       </div>
       <Show when={adding()}>
-        <Pane id="agent-pane-title" title="New agent" onClose={() => leave(close)}>
+        <Pane id="agent-pane-title" title="New agent" onBack={() => close(true)} onClose={() => leave(close)}>
           <AgentForm store={props.store} agent={null} providers={props.providers} kept={kept} unsaved={(edited) => setCheck(() => edited)} onSaved={(list) => void saved(list)} onCancel={() => leave(close)} />
         </Pane>
       </Show>
       <Show when={chosen()?.id} keyed>{(id) => (
         <Show when={chosen()}>{(a) => (
-          <Pane id="agent-pane-title" title={a().name} record={id} onClose={() => leave(close)} actions={<MoreMenu label={`${a().name} actions`} actions={[{ label: "Delete", run: () => remove(a()) }]} />}>
+          <Pane id="agent-pane-title" title={a().name} record={id} onBack={() => close(true)} onClose={() => leave(close)} actions={<MoreMenu label={`${a().name} actions`} actions={[{ label: "Delete", run: () => remove(a()) }]} />}>
             <Show when={settingsOf(id)}>{(settings) => (
               <AgentForm store={props.store} agent={untrack(settings)} providers={props.providers} kept={kept} unsaved={(edited) => setCheck(() => edited)} onSaved={(list) => void saved(list)} onCancel={() => leave(close)} />
             )}</Show>

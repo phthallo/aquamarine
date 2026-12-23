@@ -99,6 +99,23 @@ describe("edits in a form whose screen the member left", () => {
     expect(pane()).toBeNull();
   });
 
+  it("stay when the phone's Back closes the form, which the row then says", async () => {
+    const { root, pane, go, openRow, type } = await shell({ agents: [agent], workflows: [workflow()] });
+    for (const [route, name] of [["workflows", "Water plants"], ["workflows?tab=agents", "Scout"]] as const) {
+      await go("today");
+      await go(route);
+      await openRow(name);
+      const instructions = () => pane()!.querySelector<HTMLTextAreaElement>("textarea")!;
+      type(instructions(), "Something else");
+      pane()!.querySelector<HTMLButtonElement>("[aria-label=Back]")!.click();
+      await vi.waitFor(() => expect(pane()).toBeNull());
+      expect(document.querySelector("[role=alertdialog], [role=dialog]")).toBeNull();
+      expect(root.querySelector(".workflows-tab:not([hidden]) .workflows-attention")?.textContent).toBe("Unsaved edits");
+      await openRow(name);
+      expect(instructions().value).toBe("Something else");
+    }
+  });
+
   it("come back with the agent, and are gone after a sign-out", async () => {
     const { store, root, pane, go, button, openRow, type, leaveAndReturn } = await shell({ agents: [agent], workflows: [workflow()] });
     await go("workflows?tab=agents");

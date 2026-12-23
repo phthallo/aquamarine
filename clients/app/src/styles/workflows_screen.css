@@ -41,6 +41,9 @@
 .workflows-result > span:has(> .workflows-failed) { overflow: visible; }
 .workflows-row.off :is(td, .gview-open) { color: var(--ink-3); }
 .workflows-table .workflows-row[aria-current="true"] { background: var(--selected); }
+/* A row's fill starts 8px before its text, which lines up with the page title. */
+.workflows-table tbody tr:hover > :first-child { box-shadow: -8px 0 var(--surface); }
+.workflows-table .workflows-row[aria-current="true"] > :first-child { box-shadow: -8px 0 var(--selected); }
 /* The page scrolls the list, not .ext-table, so the column heads can stick.
    A collapsed border stays behind when its cell sticks, so the line is a shadow. */
 .workflows-list .ext-table { overflow: visible; }
@@ -55,8 +58,8 @@
    than the view, whose height is 100cqh (.main or a widget's body). The
    bottom margin lets it stick over .page's 96px bottom padding, where the
    page's end would otherwise push it up. The inline padding keeps focus
-   outlines from being cut. */
-.workflows:has(> .workflow-pane) > .workflows-list { position: sticky; top: 0; max-height: 100cqh; overflow-y: auto; margin: 0 -4px -96px; padding-inline: 4px; }
+   outlines and the rows' fills from being cut. */
+.workflows:has(> .workflow-pane) > .workflows-list { position: sticky; top: 0; max-height: 100cqh; overflow-y: auto; margin: 0 -8px -96px; padding-inline: 8px; }
 .workflow-pane { min-width: 0; scroll-margin-top: 8px; }
 /* The name, Run now and Close stay in view over a long form and its runs, and
    above the form's own sticky buttons as those scroll under it. */
@@ -105,9 +108,8 @@ p.workflows-fact > .hint { text-align: right; }
   .workflows:has(> .workflow-pane) { display: block; }
   .workflows:has(> .workflow-pane) > .workflows-list { display: none; }
   .workflows-screen:has(.workflows-tab:not([hidden]) .workflow-pane) > :is(header, .workflows-tabs) { display: none; }
-  .workflow-pane-close { order: -1; margin-left: -8px; }
-  .workflow-pane-back { display: block; }
-  .workflow-pane-x { display: none; }
+  .workflow-pane-back { display: inline-flex; margin-left: -8px; }
+  .workflow-pane-close { display: none; }
 }
 @media (pointer: coarse) {
   .workflows-table td { height: 60px; }
