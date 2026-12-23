@@ -1,9 +1,14 @@
 /* The AI on wide windows (screens/ai_anchored.tsx): the ask pill, cards
    beside what they are about, and the lines to it. Loaded with that module. */
 :root[data-writing] :is(.ai-pill-ask, .ai-wires) { display: none; }
-/* The card is narrow: each row stays one line, with its status and buttons lined up on the right. */
-.ai-card .ai-item:not(:has(> .ai-args)) { flex-wrap: nowrap; }
+/* The card is narrow: each row stays one line, with its status and buttons lined up on the right.
+   A task's title keeps its width, so its date and buttons go under it. */
+.ai-card .ai-item:not(:has(> :is(.ai-args, .ai-title))) { flex-wrap: nowrap; }
 .ai-card .ai-item .name { flex: 1 1 0; }
+/* The buttons are too wide on e-ink to share a line with the name. */
+:root[data-eink="on"] .ai-card .ai-item { flex-wrap: wrap; }
+:root[data-eink="on"] .ai-card .ai-item .name { flex-basis: calc(100% - 24px); }
+:root[data-eink="on"] .ai-card .ai-item > .ai-decide { margin-left: auto; }
 .ai-ask .composer-box > .ai-with { line-height: var(--send); }
 .ai-ask .composer-box > .ai-knob { margin-block: calc((var(--send) - 24px) / 2); }
 .ai-knob { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--bg); color: var(--ink-2); font: inherit; font-size: var(--text-md); line-height: 1; cursor: grab; touch-action: none; }
