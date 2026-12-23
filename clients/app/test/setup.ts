@@ -12,6 +12,12 @@ vi.mock("../src/wasm/aquamarine_wasm.js", async (original) => {
   return { ...wasm, default: async () => undefined };
 });
 
+// Vitest gives up after 1 s, which a busy machine can take to load a screen.
+// Vitest has no setting for it. testTimeout (vite.config.ts) stays above it,
+// so a wait that fails reports its own assertion.
+const waitFor = vi.waitFor;
+vi.waitFor = (callback, options) => waitFor(callback, typeof options === "number" ? options : { timeout: 5000, ...options });
+
 // jsdom has no user activation; tests run as if the person just pressed
 // something, and a test turns it off to check a refusal.
 const activation = { isActive: true };
