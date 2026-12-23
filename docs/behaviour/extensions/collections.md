@@ -31,7 +31,7 @@ The tabs are drawn at once, before the extensions have started, from the views t
 
 - **Choosing a tab** opens the view that its listing names, under the same heading and tabs. Each has its own address, so Back returns to the tab before. The path in the desktop header reads "Collections / People", and "Collections" leads back to All.
 - **The arrow keys, Home and End** choose a tab and keep the focus on the tabs. A tab opens once the keys have rested for 150 ms, and it takes the place of the one before in the history.
-- **A collection's heading** has the "⋯" button, named "People actions", with "Open in new tab", "Show in sidebar" (or "Hide from sidebar") and "Extension settings", and then "New person" when the collection has a form for a new record. The view's own title and its own button for that form are hidden; the button's key still works. `/` moves the cursor to the view's search field.
+- **A collection's heading** has the "⋯" button, named "People actions", with "Open in new tab", "Show in sidebar" (or "Hide from sidebar") and "Extension settings", and then "New person" when the collection has a form for a new record. The view's own title and its own button for that form are hidden; the button's key still works. The view's other buttons, such as "Export BibTeX" in References, are in the row with its search field. `/` moves the cursor to the view's search field.
 - **An open record or form** has no tabs above it. They are back with the list.
 - **A widget or a split pane** shows Collections and a collection's view without the tabs. A collection's view there keeps its own title and buttons.
 

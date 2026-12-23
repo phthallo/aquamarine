@@ -53,6 +53,8 @@
 [data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > .actions { margin-left: auto; }
 [data-tile="compact"] .ext-toolbar .ext-search,
 [data-tile="medium"] .ext-toolbar:has(.ext-select ~ .ext-select ~ .ext-select) .ext-search { flex-basis: 100%; }
+/* With no filter menus, a view's buttons under the Collections tabs fit beside the search. */
+[data-tile="compact"] .ext-toolbar:has(> .ext-overflow):not(:has(.ext-select)) .ext-search { flex-basis: 0; }
 [data-tile="compact"] .ext-toolbar select { flex: 1 1 0; min-width: 0; }
 
 .ext-rows { list-style: none; margin: 0; padding: 0; }
