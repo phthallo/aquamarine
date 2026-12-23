@@ -91,6 +91,9 @@ export interface CaptureMessage {
   prompt?: string;
   // How many file links the text of one from the phone starts with, one to a line.
   links?: number;
+  // Some of its text came from another app, so the person starts a workflow
+  // that it asks for.
+  shared?: true;
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
   unkept?: boolean | undefined;
@@ -100,9 +103,9 @@ export interface CaptureMessage {
 
 // Text from the phone's capture box (android_capture.ts). `again`: the page
 // got it before and may have written it, but never said so. `sent`: the phone
-// may have sent it to the server, which then wrote it. `links`: as in
-// CaptureMessage.
-export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean; sent?: true; links?: number }
+// may have sent it to the server, which then wrote it. `links` and
+// `shared`: as in CaptureMessage.
+export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean; sent?: true; links?: number; shared?: true }
 
 const FILE_LINK = /^\s*!?\[\[[^\]]+\]\]\s*$/;
 // `text` without the first `links` lines, as far as they still are file links.
@@ -154,7 +157,8 @@ const ASKED_MAX = 500;
 // The server refuses a longer prompt (runs.rs PROMPT_LIMIT).
 const PROMPT_MAX = 8000;
 interface EntryPlace { pageId: string; anchor: string }
-interface ToRun extends EntryPlace { id: string; sent: string; length: number; links?: number | undefined }
+interface FromPhone { links?: number | undefined; shared?: true | undefined }
+interface ToRun extends EntryPlace, FromPhone { id: string; sent: string; length: number }
 // `run` is the AI run's id. `filed`: its links are saved and its filing began.
 // `server`: the server wrote the entry and started the run, so it also takes
 // a request out of the note and starts the workflow asked for.
@@ -193,8 +197,8 @@ export async function startAsked(store: Store, id: string, runId: string) {
   return started;
 }
 
-function toRunItem({ id, sent, text, links }: CaptureMessage, { pageId, anchor }: EntryPlace): ToRun {
-  return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length, links };
+function toRunItem({ id, sent, text, links, shared }: CaptureMessage, { pageId, anchor }: EntryPlace): ToRun {
+  return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length, links, shared };
 }
 
 // Runs `work` while no other tab of this browser writes `key`.
@@ -828,7 +832,7 @@ export class CaptureChat {
       const key = store.keptKey(TO_RUN);
       if (key == null) return;
       const known = idsOn(await this.readToRun(key));
-      for (const { id, text, written_at, again, sent: maybeSent, links } of entries) {
+      for (const { id, text, written_at, again, sent: maybeSent, links, shared } of entries) {
         if (store.stale(generation)) return;
         let message = this.live.get(`c-${id}`);
         // Its note may have been edited since, so it isn't looked up there.
@@ -838,7 +842,7 @@ export class CaptureChat {
         }
         if (!message) {
           const sent = new Date(written_at);
-          message = this.fromPhone(`c-${id}`, text, sent, links);
+          message = this.fromPhone(`c-${id}`, text, sent, { links, shared });
           if (maybeSent) {
             const written = await this.fromServer(message).catch(() => undefined);
             if (store.stale(generation)) return;
@@ -906,11 +910,11 @@ export class CaptureChat {
     return { item: toRunItem(message, { pageId: page_id, anchor }), run: ai_run_id };
   }
 
-  private fromPhone(id: string, text: string, sent: Date, links?: number): CaptureMessage {
+  private fromPhone(id: string, text: string, sent: Date, { links, shared }: FromPhone = {}): CaptureMessage {
     return {
       id, text, chip: false, pageId: null, written: null, leftOut: false, sent, phone: true, run: null,
       plain: false, tasks: 0, quick: [], error: null, day: dayOf(sent, this.store.timezone), failed: null,
-      ...(links && { links, prompt: withoutLinks(text, links) })
+      ...(shared && { shared }), ...(links && { links, prompt: withoutLinks(text, links) })
     };
   }
 
@@ -1020,9 +1024,9 @@ export class CaptureChat {
 
   // A listed entry after a restart, read back from its note. Null when it is no
   // longer there, undefined when the note can't be read now.
-  private async fromNote({ id, sent, pageId, anchor, length, links }: ToRun): Promise<CaptureMessage | null | undefined> {
+  private async fromNote({ id, sent, pageId, anchor, length, links, shared }: ToRun): Promise<CaptureMessage | null | undefined> {
     const store = this.store;
-    const message = this.fromPhone(id, "", new Date(sent));
+    const message = this.fromPhone(id, "", new Date(sent), { shared });
     const daily = store.dailyNoteOf(message.day!);
     const dailyId = daily && daily !== "archived" ? daily.id : null;
     let page = store.serverId(pageId);
@@ -1650,7 +1654,7 @@ export class CaptureChat {
     message.workflow = { id: asked.id, name: asked.name, runId: uuidOf(message), state: "ask" };
     // The person starts it when text from outside may have asked for it, or
     // when the message is from an earlier day.
-    if (asked.confirm || dayOf(message.sent, store.timezone) !== this.today) return this.update(message);
+    if (asked.confirm || message.shared || dayOf(message.sent, store.timezone) !== this.today) return this.update(message);
     await this.runWorkflow(message.id);
   }
 

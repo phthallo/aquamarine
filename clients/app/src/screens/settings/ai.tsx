@@ -38,8 +38,10 @@ function useAiSettings(store: Store) {
 }
 
 // Open editors check the encrypted-notes opt-in again when a host that
-// receives text is added or removed on this tab.
-function WatchEndpoints(props: { settings: AiSettings }) {
+// receives text is added or removed on this tab, and the phone's capture box
+// names the provider it now sends to.
+function WatchEndpoints(props: { store: Store; settings: AiSettings }) {
+  createEffect(() => props.store.phone?.reads(props.settings));
   createEffect(whenChanged(() => aiEndpoints(props.settings).map((e) => e.host).join(" "), aiEndpointsChanged, { defer: true }));
   return null;
 }
@@ -129,7 +131,7 @@ export function ModelsPanel(props: { store: Store; part: ModelsPart }) {
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
-        <WatchEndpoints settings={s()} />
+        <WatchEndpoints store={props.store} settings={s()} />
         <Show when={props.part === "models"}>
           <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(providers) => setState({ ...state()!, providers })} reload={load} />
           <div class="group">
@@ -161,7 +163,7 @@ export function DecisionModelPanel(props: { store: Store }) {
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
-        <WatchEndpoints settings={s()} />
+        <WatchEndpoints store={props.store} settings={s()} />
         <DecisionModel store={props.store} settings={s()} enabled={s().ai_enabled} onChange={setState} />
       </>
     )}</Show>

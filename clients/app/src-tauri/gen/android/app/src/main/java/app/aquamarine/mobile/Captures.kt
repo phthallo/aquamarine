@@ -26,7 +26,8 @@ object Captures : CaptureWork {
 
   // `context` is the application's.
   fun boxes(context: Context) = boxes ?: CaptureBoxes(
-    store(context), System::currentTimeMillis, this, Copies, { time, task -> main.postDelayed(task, time) }, { WriteWidget.redraw(context) }
+    store(context), System::currentTimeMillis, this, Copies, { time, task -> main.postDelayed(task, time) },
+    { CaptureSend.ask(context, it) }, { WriteWidget.redraw(context) }
   ).also { boxes = it }
 
   @Synchronized
@@ -78,9 +79,10 @@ object Captures : CaptureWork {
     }
   }
 
-  // The app came to the front: the page asks for what waits.
+  // The app came to the front: the page asks for what waits, and for what was
+  // sent while it was closed.
   fun look(context: Context) {
-    if (store(context).waiting() > 0) page?.postMessage(JSONObject().put("look", true).toString())
+    if (store(context).holds()) page?.postMessage(JSONObject().put("look", true).toString())
   }
 
   // The length of the IV, the IV, then the ciphertext.

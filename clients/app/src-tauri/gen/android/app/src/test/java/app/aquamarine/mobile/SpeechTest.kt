@@ -90,7 +90,7 @@ class SpeechTest {
     box = box(store)
   }
 
-  private fun box(store: CaptureStore) = CaptureBoxes(store, { clock }, Work(), Work(), { _, _ -> }, {}).current().apply { open {} }
+  private fun box(store: CaptureStore) = CaptureBoxes(store, { clock }, Work(), Work(), { _, _ -> }, {}, {}).current().apply { open {} }
 
   private fun speech(vararg recognisers: Recogniser, redraw: Long = 0) =
     Speech(box, recognisers.toList(), host, { clock }, redraw) {}

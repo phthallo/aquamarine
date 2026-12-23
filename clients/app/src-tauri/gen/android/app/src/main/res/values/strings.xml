@@ -31,6 +31,9 @@
     <string name="capture_undo">Undo</string>
     <string name="capture_saving">Saving</string>
     <string name="capture_saved">Saved</string>
+    <string name="capture_saved_offline">Saved. Sends when online</string>
+    <string name="capture_saved_reader">Saved. Sends to %1$s</string>
+    <string name="capture_saved_reader_offline">Saved. Sends to %1$s when online</string>
     <string name="capture_failed">Could not save</string>
     <string name="capture_signed_out">Signed out</string>
     <string name="capture_kept_signed_out">Sign in to add it</string>

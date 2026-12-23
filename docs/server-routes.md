@@ -355,9 +355,14 @@ stays the same when the app asks again.
 
 A client that holds an entry until it is sent, such as the phone's capture box,
 marks the entry as sent before the request leaves, and never sends one that it
-handed to the app without that mark. It deletes its copy only on `written: true`
-or once the app says that it stored the entry. After `written: false` the app
-has it and will say so.
+handed to the app without that mark. The phone keeps its copy after
+`written: true` too, until the app has shown what became of the entry, but for 30
+days at most. After `written: false` the app has the entry and says when it is
+stored. The phone tries again without an answer and after 408, 429 or 5xx. If
+none of the request can have left the phone, the entry loses its mark. After a
+429 the entries of other workspaces are still sent. After 401 or 403 it
+deletes its capture token and keeps the entry, and after any other refusal the
+app writes the entry when it is opened.
 
 Known differences from Rails:
 

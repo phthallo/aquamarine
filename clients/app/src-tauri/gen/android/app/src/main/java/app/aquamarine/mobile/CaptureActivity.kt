@@ -50,8 +50,8 @@ import java.util.Locale
 import kotlin.math.ceil
 
 // The write box over the home screen. It only stores text (CaptureStore.kt),
-// so it opens without the web view or the Rust library, and the app puts the
-// text in the note the next time it is open.
+// so it opens without the web view or the Rust library. A job sends the text to
+// the server (CaptureSend.kt), or the app puts it in the note when it is open.
 class CaptureActivity : AppCompatActivity() {
   private val store by lazy { Captures.store(applicationContext) }
   private lateinit var box: CaptureBox
@@ -61,6 +61,8 @@ class CaptureActivity : AppCompatActivity() {
   private val timer = Handler(Looper.getMainLooper())
   // The capture whose row this window is sized for.
   private var shown: String? = null
+  // What that row says. The connection as it was then decides it.
+  private var savedLine = ""
 
   private val root by lazy { findViewById<View>(R.id.capture) }
   private val panel by lazy { findViewById<View>(R.id.capture_box) }
@@ -383,8 +385,7 @@ class CaptureActivity : AppCompatActivity() {
     val clears = box.saved == null && box.canClear
     undo.isVisible = clears || box.canUndo || box.offer == CaptureBox.Offer.UNDO_CLEAR
     undo.setText(if (clears) R.string.capture_clear else R.string.capture_undo)
-    val said = getString(when {
-      box.saved != null -> R.string.capture_saved
+    val said = if (box.saved != null) savedLine else getString(when {
       box.failed -> R.string.capture_failed
       !box.isEmpty -> if (unknown) R.string.capture_kept_once else R.string.capture_kept_signed_out
       unknown -> R.string.capture_open_once
@@ -392,7 +393,7 @@ class CaptureActivity : AppCompatActivity() {
     })
     val left = if (box.saved != null) null else notAdded()
     say(R.id.capture_said, listOfNotNull(said, left).joinToString("\n"))
-    stack(box.saved == null && resources.configuration.let { it.fontScale > STACKED_ABOVE || (undo.isVisible && it.screenWidthDp < NARROW) })
+    stack(resources.configuration.let { it.fontScale > STACKED_ABOVE || (box.saved == null && undo.isVisible && it.screenWidthDp < NARROW) })
   }
 
   private fun notAdded(): String? = when {
@@ -410,6 +411,15 @@ class CaptureActivity : AppCompatActivity() {
       weight = if (stacked) 0f else 1f
       marginEnd = dp(if (stacked) CLOSE else 8)
     }
+  }
+
+  // Where the capture goes from here, unless it waits for the app.
+  private fun sendingTo(): String {
+    val target = box.target
+    if (!box.sends || target?.key?.let(store::sends) != true) return getString(R.string.capture_saved)
+    val online = Server.connected(this)
+    if (target.reader.isNotEmpty() && box.read) return getString(if (online) R.string.capture_saved_reader else R.string.capture_saved_reader_offline, target.reader)
+    return getString(if (online) R.string.capture_saved else R.string.capture_saved_offline)
   }
 
   // Changes only what differs, so the cursor stays in its place while words arrive.
@@ -559,6 +569,7 @@ class CaptureActivity : AppCompatActivity() {
     timer.removeCallbacks(keep)
     WindowCompat.getInsetsController(window, field).hide(WindowInsetsCompat.Type.ime())
     window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    savedLine = sendingTo()
     ground(R.attr.captureSavedGround, true)
     timer.postDelayed(shrink, CaptureBox.SETTLE)
   }
