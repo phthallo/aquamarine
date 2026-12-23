@@ -11,7 +11,7 @@ import { EmbedImageView, ImageView } from "./image_view";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
 import { dateWords } from "./date_words";
-import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, type CellAt } from "./tables";
+import { CellView, TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, tableFit, type CellAt } from "./tables";
 import { cleanPastedHtml, pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { DESCRIBE_EVENT, type Described } from "./marks";
@@ -834,6 +834,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
       dateWords(),
       footnotes(),
       columnWidths(),
+      tableFit(),
       blockHandles(),
       rules(),
       history(),
@@ -898,6 +899,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
       table: (_node, v, getPos) => new TableView(v, getPos),
+      table_cell: (node) => new CellView(node),
       callout: (node, v, getPos) => (isDraft(node) ? new DraftCalloutView(node, v, getPos, options.onDraftDiscard) : new CalloutView(node, v, getPos)),
       reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved),
       image: (node, v, getPos) => new ImageView(node, v, getPos),
