@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, createUniqueId, lazy, on, onCleanup, For, Show, Suspense } from "solid-js";
+import { batch, createSignal, createEffect, createMemo, createUniqueId, lazy, on, onCleanup, For, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -24,7 +24,7 @@ import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField, repeatText } from "./repeat_field";
-import { formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
+import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
@@ -46,7 +46,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { COARSE, NARROW, atMost, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
-import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
+import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, spanFrom, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
@@ -1321,6 +1321,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     ? `${allDayDays(existing.starts_at, existing.ends_at, eventZone()).last}T${endInput.slice(11) || "00:00"}`
     : endInput);
   const at = (value: string) => fromInput(value, eventZone());
+  const span = () => spanFrom(starts(), ends(), eventZone());
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const allDayTimes = () => allDayRange(starts().slice(0, 10), ends().slice(0, 10), eventZone());
   const [location, setLocation] = createSignal(existing?.location || "");
@@ -1384,12 +1385,49 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     const rule = repeat();
     const [from, to] = [startDay(), value.slice(0, 10)];
     setStarts(value);
+    if (from !== to) setSkipped(null);
     if (wasRepeating || !rule?.days.length || !from || !to) return;
     const [was, now] = [weekdayOf(from), weekdayOf(to)];
     if (was !== now && rule.days.includes(was) && !rule.days.includes(now)) {
       setRepeat({ ...rule, days: rule.days.map((d) => (d === was ? now : d)).sort((a, b) => a - b) });
     }
   };
+  // The day the person picked, while a clock change has the event start on
+  // `to` instead.
+  const [skipped, setSkipped] = createSignal<{ day: string; to: string } | null>(null);
+  const pickedDay = () => skipped()?.day ?? startDay();
+  const movedNote = () => (skipped() ? `Moved to ${fmtDay(skipped()!.to, props.store.today?.date)} because of a clock change` : "");
+  let movedNoteEl!: HTMLSpanElement;
+  // The date moved since the last key or press, so the person may not have
+  // seen it: leaving a field by pressing Save moves it just before the save.
+  let unseen = false;
+  const seen = () => { unseen = false; };
+  for (const name of ["keydown", "pointerdown"]) window.addEventListener(name, seen, true);
+  onCleanup(() => { for (const name of ["keydown", "pointerdown"]) window.removeEventListener(name, seen, true); });
+  function showMove() {
+    if (!unseen || !skipped()) return false;
+    unseen = false;
+    setStatus("");
+    movedNoteEl.scrollIntoView?.({ block: "nearest" });
+    return true;
+  }
+  // A new repeat whose clock times are skipped on its first day moves to the
+  // first day that has them, so the form shows the day it starts on. Run once
+  // a field is left, since a time half typed ("2" of "2pm") is a time too.
+  function settleStart() {
+    if (!starts() || !ends()) return;
+    const day = pickedDay();
+    const rule = allDay() || wasRepeating ? null : repeat();
+    const picked = startingOn(day, starts(), ends());
+    const [from, to] = rule ? firstMeeting(rule, ...picked, eventZone()) : picked;
+    const now = from.slice(0, 10);
+    if (now !== day && now !== skipped()?.to) unseen = true;
+    batch(() => {
+      setStarts(from);
+      setEnds(to);
+      setSkipped(now === day ? null : { day, to: now });
+    });
+  }
   let titleInput!: HTMLInputElement;
 
   // As in the task sheet: the typed title is parsed for a date, time,
@@ -1408,16 +1446,24 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // A saved title is not read again: "Weekly review" would lose its first
     // word and start repeating on a save that changed something else.
     if (existing && raw === (existing.title || "").trim()) return;
-    let p: Parsed;
+    let p: Awaited<ReturnType<typeof parseLine>>;
     try { p = await parseLine(props.store, raw, "event"); } catch { return; }
     if (title().trim() !== raw) return;
     setParsed({ raw, ...p });
     const named = parseRule(p.repeat);
-    if (named && !touched.has("repeat") && !existing?.series_id) setRepeat(named);
-    if (!touched.has("time") && starts() && ends()) {
+    batch(() => {
+      if (named && !touched.has("repeat") && !existing?.series_id) { setRepeat(named); settleStart(); }
+      if (touched.has("time") || !starts() || !ends()) return;
       const moved = parsedEventTimes(p, at(starts()), at(ends()), eventZone());
-      if (moved) { setStarts(toInput(moved.start, eventZone())); setEnds(toInput(moved.end, eventZone())); }
-    }
+      if (!moved) return;
+      const [from, to] = [toInput(moved.start, eventZone()), toInput(moved.end, eventZone())];
+      const day = p.skipped_day ?? (p.due_on ? from.slice(0, 10) : pickedDay());
+      const [start, end] = startingOn(day, from, to);
+      setSkipped((was) => (was?.day === day ? was : null));
+      setStarts(start);
+      setEnds(end);
+      settleStart();
+    });
     if (p.location && !touched.has("location")) setLocation(p.location);
     if (p.tags.length && !touched.has("tags")) setTags([...new Set([...(existing?.tags || []), ...p.tags])].join(", "));
   }
@@ -1438,9 +1484,10 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   function attrs(): Partial<CalendarEvent> {
     if (external()) return { record_refs: refs(), tags: splitTags(tags()) };
+    const [start, end] = span();
     return {
       title: savedTitle(),
-      ...(allDay() ? allDayTimes() : { starts_at: at(starts()).toISOString(), ends_at: at(ends()).toISOString() }),
+      ...(allDay() ? allDayTimes() : { starts_at: start.toISOString(), ends_at: end.toISOString() }),
       timezone: eventZone(),
       all_day: allDay(),
       location: location().trim() || null,
@@ -1475,8 +1522,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (!external()) {
       if (!title().trim()) { titleInput.focus(); return false; }
       if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
+      settleStart();
       // Checked here because the write may be queued offline.
-      if (allDay() ? ends().slice(0, 10) < starts().slice(0, 10) : at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
+      const [start, end] = span();
+      if (allDay() ? ends().slice(0, 10) < starts().slice(0, 10) : end <= start) { setStatus("Set the end after the start"); return false; }
+      if (showMove()) return false;
     }
     clearTimeout(parseTimer);
     setStatus("Saving");
@@ -1488,6 +1538,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (problem === SWITCHED) { setStatus(""); return false; }
     await parseNow();
     if (moved()) { setStatus(""); return false; }
+    if (showMove()) return false;
     const a = plain && !external() ? changes() : attrs();
     if (existing && wasRepeating) {
       // A changed rule cannot apply to one occurrence.
@@ -1540,9 +1591,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // The raw title, so the task sheet parses it again for its own fields.
     const patch: Partial<Task> = { title: title().trim() };
     if (starts()) {
-      const start = at(starts());
+      const [start, end] = span();
       patch.scheduled_at = start.toISOString();
-      const minutes = ends() ? Math.round((at(ends()).getTime() - start.getTime()) / 60000) : 0;
+      const minutes = Math.round((end.getTime() - start.getTime()) / 60000);
       if (minutes > 0) patch.duration_minutes = minutes;
     }
     props.onTask(patch, !unparsed(patch.title!));
@@ -1577,6 +1628,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       novalidate
       onSubmit={(e) => { e.preventDefault(); save(); }}
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
+      onFocusOut={settleStart}
     >
       <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
       <Show when={plain}>
@@ -1597,10 +1649,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <WhenRange starts={starts()} ends={ends()} allDay={allDay()} timeFormat={props.store.timeFormat} onStarts={typed("time", moveStart)} onEnds={typed("time", setEnds)} />
         <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
         <TimezonePicker class="vselect zone" label="Event timezone" value={eventZone()} onChange={setEventZone} />
+        <span ref={movedNoteEl} class="muted basis-full px-[11px] text-sm empty:absolute" role="status">{movedNote()}</span>
       </EditorRow>
       <Show when={!plain && !existing?.series_id}>
         <EditorRow icon={<Repeat />}>
-          <RepeatField value={repeat()} start={startDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); }} />
+          <RepeatField value={repeat()} start={pickedDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); settleStart(); }} />
         </EditorRow>
       </Show>
       <Show when={shows("location")}>

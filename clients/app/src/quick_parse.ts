@@ -1,6 +1,7 @@
 import type { Store } from "./store";
 import type { Member, Parsed } from "./types";
 import { fmtDay, fmtMinutes } from "./format";
+import { firstMeeting, parseRule } from "./recurrence";
 import { repeatLabel } from "./repeat";
 import { PRIORITIES } from "./task_choices";
 import { intent_line, intent_readings, workflows_named } from "./wasm/aquamarine_wasm.js";
@@ -92,13 +93,18 @@ export async function readings(store: Store, line: string): Promise<Reading[]> {
 
 // `/parse` on the device: one line read as a task, or with kind "event" as
 // an event's title, with the same fields the server answers. A member's
-// "@name" in a task line assigns them first, as on the server.
-export async function parseLine(store: Store, line: string, kind?: "event"): Promise<Parsed> {
+// "@name" in a task line assigns them first, as on the server. `skipped_day`
+// is the day an event would start on if a clock change didn't skip its time.
+export async function parseLine(store: Store, line: string, kind?: "event"): Promise<Parsed & { skipped_day?: string }> {
   await wasmReady;
   const cx = readContext(store);
   const named = kind ? null : takeMember(line, store.assignable);
   const read = JSON.parse(intent_line(named?.title ?? line, cx.today, cx.order ?? "", JSON.stringify(cx.projects), kind ?? "task"));
-  const parsed: Parsed = { ...read, scheduled_at: toInstant(read.scheduled_at, cx.zone) };
+  if (read.repeat && read.scheduled_at) {
+    const [first] = firstMeeting(parseRule(read.repeat)!, read.scheduled_at, read.scheduled_at, cx.zone);
+    if (first !== read.scheduled_at) Object.assign(read, { scheduled_at: first, due_on: first.slice(0, 10), skipped_day: read.scheduled_at.slice(0, 10) });
+  }
+  const parsed: Parsed & { skipped_day?: string } ={ ...read, scheduled_at: toInstant(read.scheduled_at, cx.zone) };
   if (!kind) parsed.assignee_id = named?.member.user_id ?? null;
   return parsed;
 }

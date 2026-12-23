@@ -31,6 +31,16 @@ describe("occurrences", () => {
     expect(new Date(found[1].ends_at).getTime() - new Date(found[1].starts_at).getTime()).toBe(3600000);
   });
 
+  // `a_meeting_in_an_hour_the_clocks_skip_or_repeat_ends_after_it_starts` in
+  // crates/aquamarine-server/src/recurrence.rs has the same meetings.
+  it.each([
+    ["skip", "2026-09-26T16:30", "2026-09-26T17:00", ["2026-10-04", "2026-10-11"], [["2026-10-03T16:30", "2026-10-03T17:00"], ["2026-10-10T15:30", "2026-10-10T16:00"]]],
+    ["repeat", "2026-03-28T15:30", "2026-03-28T16:00", ["2026-04-05", "2026-04-12"], [["2026-04-04T15:30", "2026-04-04T17:00"], ["2026-04-11T16:30", "2026-04-11T17:00"]]]
+  ])("ends each Sunday's 02:30 meeting after it starts when the clocks %s that hour", (_change, starts_at, ends_at, [from, to], times) => {
+    const event = lecture({ recurrence: "weekly", starts_at: `${starts_at}:00.000Z`, ends_at: `${ends_at}:00.000Z` });
+    expect(occurrencesIn(event, from, to).map((e) => [e.starts_at.slice(0, 16), e.ends_at.slice(0, 16)])).toEqual(times);
+  });
+
   it.each([
     ["FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260309", ["2026-03-02", "2026-03-04", "2026-03-09"]],
     ["FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3", ["2026-03-02", "2026-03-04", "2026-03-09"]],

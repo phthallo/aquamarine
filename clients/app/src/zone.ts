@@ -92,6 +92,20 @@ export function fromInput(value: string, tz?: string): Date {
   return day && !Number.isNaN(hour) && !Number.isNaN(minute) ? instant(day, hour, minute, tz) : new Date(NaN);
 }
 
+// The instants two datetime-local values mean on the wall clock in `tz`. A
+// start that a clock change skips is moved on, and the end with it.
+export function spanFrom(from: string, to: string, tz?: string): [Date, Date] {
+  const [start, end] = [fromInput(from, tz), fromInput(to, tz)];
+  const moved = Date.parse(`${toInput(start, tz)}Z`) - Date.parse(`${from}Z`);
+  if (!moved || !to) return [start, end];
+  const [hour, minute] = to.slice(11).split(":").map(Number);
+  return [start, instant(to.slice(0, 10), hour, minute + moved / 60000, tz)];
+}
+
+// Whether the clock in `tz` shows the time in a datetime-local value: a
+// clock change can skip it.
+export const onClock = (value: string, tz?: string) => toInput(fromInput(value, tz), tz) === value;
+
 // Whether two zones show different wall clocks at `d`. Zones that differ in
 // name only, such as Sydney and Melbourne, agree.
 export function clocksDiffer(d: Date, a: string, b: string) {
