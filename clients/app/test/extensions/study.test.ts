@@ -28,7 +28,17 @@ function communityFetch(url: string) {
 
 async function study(preferences: Record<string, unknown> = {}) {
   const server = fakeServer({ preferences });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  // `before` runs ahead of the next request to a matching address.
+  const during: { path?: string; before?: () => Promise<unknown> } = {};
+  const fetch: typeof server.fetch = async (url: any, init: any) => {
+    const { path, before } = during;
+    if (before && String(url).includes(path!)) {
+      delete during.before;
+      await before();
+    }
+    return server.fetch(url, init);
+  };
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
   await store.refresh();
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
   await host.load();
@@ -51,6 +61,8 @@ async function study(preferences: Record<string, unknown> = {}) {
   };
   return {
     server,
+    store,
+    during,
     host,
     records,
     add,
@@ -95,6 +107,137 @@ describe("study extension", () => {
     await s.act("save", { "f.course_id": course, "f.title": "Lab report", "f.kind": "assignment", "f.due": "2027-03-10", "f.weight": "15", "f.score": "12", "f.out_of": "15" }, `${course}/${report}/edit`);
     await vi.waitFor(() => expect(s.tasks()[0].status).toBe("done"));
     expect(JSON.stringify(s.events())).toBe(JSON.stringify(JSON.parse(before)[1]));
+  });
+
+  it("takes over a date or tick changed in Lists, also from before it noted them, and a second pass changes nothing", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const lists = (method: string, path: string, body: object) => s.server.fetch(`https://s/api/v1/tasks${path}`, { method, body: JSON.stringify(body) });
+    const change = (id: string, attrs: Partial<Task>) => lists("PATCH", `/${s.data(id).task_id}`, attrs);
+    // As Study 0.1.3 left them: linked, and changed in Lists since.
+    const linked = async (title: string, task: Partial<Task>) => {
+      const task_id = crypto.randomUUID();
+      const id = s.add("assessments", { course_id: course, title, due: "2027-03-10", task_id });
+      await lists("POST", "", { id: task_id, title, due_on: "2027-03-10", record_refs: [`study/${id}`], ...task });
+      return id;
+    };
+    const moved = await linked("Essay", { due_on: "2027-03-12" });
+    const finished = await linked("Report", { status: "done" });
+    const undated = await linked("Reading", { due_on: null });
+    const task = (id: string) => (s.server.state.tasks as Task[]).find((t) => t.id === s.data(id).task_id)!;
+    const shown = (id: string) => [s.data(id).due, s.data(id).done ?? false, task(id).due_on, task(id).status];
+    const kept = () => structuredClone([moved, finished, undated].map((id) => [s.data(id), task(id)]));
+    // A pass goes through the assessments in order, so it is over once the
+    // newest has its task.
+    const pass = async () => {
+      const last = s.add("assessments", { course_id: course, title: "Quiz", due: "2027-03-31" });
+      await s.store.refresh();
+      await s.host.renderView("study", "study", course);
+      await vi.waitFor(() => expect(s.data(last).task_id).toBeTruthy());
+    };
+
+    await pass();
+    expect([moved, finished, undated].map(shown)).toEqual([
+      ["2027-03-12", false, "2027-03-12", "inbox"], ["2027-03-10", true, "2027-03-10", "done"], ["2027-03-10", false, null, "inbox"]
+    ]);
+    const page = document.createElement("div");
+    page.innerHTML = await s.host.renderView("study", "study", course);
+    const section = (title: string) => [...page.querySelectorAll("section")].find((e) => e.querySelector("h2")?.textContent?.includes(title))?.textContent ?? "";
+    expect([section("Upcoming").includes("Report"), section("Done").includes("Report")]).toEqual([false, true]);
+    // Another device's pass finds the same records.
+    const first = kept();
+    await pass();
+    expect(kept()).toEqual(first);
+
+    // Each side's later change goes to the other.
+    await change(moved, { due_on: "2027-03-15" });
+    await change(finished, { status: "inbox" });
+    s.data(undated).due = "2027-03-20";
+    await pass();
+    expect([moved, finished, undated].map(shown)).toEqual([
+      ["2027-03-15", false, "2027-03-15", "inbox"], ["2027-03-10", false, "2027-03-10", "inbox"], ["2027-03-20", false, "2027-03-20", "inbox"]
+    ]);
+
+    // A score ticks the task once: unticked in Lists it stays open, and
+    // removing the score of a ticked one reopens it.
+    s.data(moved).score = 70;
+    s.data(finished).score = 80;
+    await pass();
+    expect([task(moved).status, task(finished).status]).toEqual(["done", "done"]);
+    await change(moved, { status: "inbox" });
+    delete s.data(finished).score;
+    await pass();
+    expect([task(moved).status, task(finished).status]).toEqual(["inbox", "inbox"]);
+  });
+
+  it("keeps a finished assessment and its task through a time added and removed, and a due date cleared and set again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const essay = s.add("assessments", { course_id: course, title: "Essay", due: "2027-03-10" });
+    const save = (fields: Record<string, string>) => s.act("save", { "f.course_id": course, "f.title": "Essay", ...fields }, `${course}/${essay}/edit`);
+    await s.list();
+    await vi.waitFor(() => expect(s.data(essay).task_id).toBeTruthy());
+    const { task_id } = s.data(essay);
+    const setStatus = async (status: string) => {
+      await s.server.fetch(`https://s/api/v1/tasks/${task_id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await s.store.refresh();
+    };
+    await setStatus("done");
+    await s.list();
+    await vi.waitFor(() => expect(s.data(essay).done).toBe(true));
+
+    await save({ "f.due": "2027-03-10", "f.at": "09:00" });
+    await vi.waitFor(() => expect(s.data(essay).event_id).toBeTruthy());
+    expect(s.data(essay)).toMatchObject({ task_id, done: true });
+    await save({ "f.due": "" });
+    await vi.waitFor(() => expect(s.events()).toEqual([]));
+    await save({ "f.due": "2027-03-20" });
+    await vi.waitFor(() => expect(s.tasks()).toEqual([expect.objectContaining({ id: task_id, status: "done", due_on: "2027-03-20" })]));
+    await vi.waitFor(() => expect(s.data(essay)).toMatchObject({ task_id, task_due: "2027-03-20", done: true }));
+
+    // The assessment's own page follows Lists too.
+    await setStatus("inbox");
+    await s.host.renderView("study", "study", `${course}/${essay}`);
+    await vi.waitFor(() => expect(s.data(essay).done).toBeUndefined());
+  });
+
+  it.each([
+    ["while a pass takes over the task's date", { task_due: "2027-03-10" }, true],
+    ["for an assessment from before Study noted the task's date", {}, false]
+  ])("keeps a due date saved in Study %s", async (_label, noted, midPass) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const task_id = crypto.randomUUID();
+    const essay = s.add("assessments", { course_id: course, title: "Essay", due: "2027-03-10", task_id, ...noted });
+    await s.server.fetch("https://s/api/v1/tasks", { method: "POST", body: JSON.stringify({ id: task_id, title: "Essay", due_on: "2027-03-15", record_refs: [`study/${essay}`] }) });
+    await s.store.refresh();
+    const save = () => s.act("save", { "f.course_id": course, "f.title": "Essay", "f.due": "2027-03-25" }, `${course}/${essay}/edit`);
+    if (midPass) {
+      // The pass has read the assessment and its task by the time it asks for events.
+      Object.assign(s.during, { path: `record_id=${essay}`, before: save });
+      await s.list();
+    } else await save();
+    await vi.waitFor(() => expect([s.data(essay).due, s.data(essay).task_due, s.tasks()[0].due_on]).toEqual(["2027-03-25", "2027-03-25", "2027-03-25"]));
+  });
+
+  it.each([["task", {}], ["event", { at: "09:30" }]])("leaves no %s behind when an assessment is deleted during a pass, and goes on to the next one", async (_label, timed) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const essay = s.add("assessments", { course_id: course, title: "Essay", due: "2027-03-10", ...timed });
+    const report = s.add("assessments", { course_id: course, title: "Report", due: "2027-03-12" });
+    Object.assign(s.during, { path: `record_id=${essay}`, before: () => s.act("delete_assessment", { value: essay }, `${course}/${essay}`) });
+    await s.host.renderView("study", "study", `${course}/${essay}`);
+    await vi.waitFor(() => expect(s.data(report).task_id).toBeTruthy());
+    expect(s.records("assessments").map((r: any) => r.id)).toEqual([report]);
+    expect([s.tasks().map((t) => t.title), s.events()]).toEqual([["Report · Cell biology"], []]);
   });
 
   it.each([
