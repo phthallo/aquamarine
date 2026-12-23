@@ -74,9 +74,14 @@ export function CollectionTabs(props: { store: Store; nav: Nav; current: string;
   const viewOf = (route: string) => listedViews(props.store).find((v) => viewRoute(v.extensionId, v.id) === route);
   // Pressed at once, while the screen it opens is still on its way.
   const [chosen, setChosen] = createSignal(props.current);
-  function pick(route: string, { replace }: { replace: boolean }) {
-    if (props.main) setChosen(route);
-    else if (replace) return;
+  function pick(route: string, { replace, second }: { replace: boolean; second?: boolean }) {
+    if (props.main) {
+      const again = route === chosen();
+      if (again && (route === props.current || location.hash === `#/${route}`)) return;
+      // The second click of a double click opens a new tab, so this one stays
+      // where it was.
+      setChosen(again && second ? props.current : route);
+    } else if (replace || route === props.current) return;
     open(props.nav, route, replace);
   }
   let heading!: HTMLElement;
