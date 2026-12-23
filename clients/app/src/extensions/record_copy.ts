@@ -52,6 +52,11 @@ function storageKept(store: Store): Kept {
   };
 }
 
+// Stores whose copy stays in their own storage, such as the demo's, which
+// shares its origin, and so this database, with the real app.
+const IN_STORAGE = new WeakSet<Store>();
+export const keepCopyInStorage = (store: Store) => { IN_STORAGE.add(store); };
+
 const byRecent = (a: StoredRecord, b: StoredRecord) => (b.updated_at || "").localeCompare(a.updated_at || "") || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0);
 
 export class RecordCopy {
@@ -65,7 +70,7 @@ export class RecordCopy {
   private touches = 0;
 
   constructor(private store: Store) {
-    this.kept = typeof indexedDB === "undefined" ? storageKept(store) : indexedDbKept();
+    this.kept = typeof indexedDB === "undefined" || IN_STORAGE.has(store) ? storageKept(store) : indexedDbKept();
     // Leaving a workspace or signing out takes this copy with the snapshot.
     store.addEventListener(COPY_FORGOTTEN, (e) => {
       const gone = (e as CustomEvent<CopyForgotten>).detail;

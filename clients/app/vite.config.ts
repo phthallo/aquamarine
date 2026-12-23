@@ -175,6 +175,22 @@ function demoBuild(): Plugin {
   };
 }
 
+// `main.js?extension`: an extension's classic script as a module whose default
+// export runs it, for the demo, whose policy allows no code from text.
+function extensionModules(): Plugin {
+  const query = "?extension";
+  return {
+    name: "extension-modules",
+    enforce: "pre",
+    load(id) {
+      if (!id.endsWith(query)) return null;
+      const file = id.slice(0, -query.length);
+      this.addWatchFile(file);
+      return `export default (aquamarine) => {\n${readFileSync(file, "utf8")}\n};`;
+    }
+  };
+}
+
 const demo = !!process.env[DEMO_BUILD];
 const demoBuildOptions = {
   target: ["es2022", "safari16"],
@@ -187,8 +203,8 @@ const demoBuildOptions = {
 // Tauri serves the built files from dist and runs the dev server on 1420.
 export default defineConfig({
   plugins: demo
-    ? [solid(), tailwindcss(), removeStaleAssets("demo-assets")]
-    : [solid(), tailwindcss(), removeStaleAssets(), versionFile(), baseStylesFirst(), preloadWasm(), serviceWorker(), demoBuild()],
+    ? [extensionModules(), solid(), tailwindcss(), removeStaleAssets("demo-assets")]
+    : [extensionModules(), solid(), tailwindcss(), removeStaleAssets(), versionFile(), baseStylesFirst(), preloadWasm(), serviceWorker(), demoBuild()],
   css: { postcss: { plugins: [hoverOnlyWithPointer(), colorMixFallbacks()] } },
   clearScreen: false,
   // Extensions compare their minAppVersion against __APP_VERSION__.

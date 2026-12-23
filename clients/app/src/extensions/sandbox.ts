@@ -95,10 +95,10 @@ export function workerSandbox(code: string, init: SandboxInit): Sandbox {
   };
 }
 
-// Runs the guest in the host's own realm. Only for tests: it is not a
-// boundary, but it carries the same messages, so the host's checks are
-// exercised the same way.
-export function inlineSandbox(code: string, init: SandboxInit): Sandbox {
+// Runs the guest in the host's own realm. Only for tests and for the demo's
+// own extensions, which are part of its build: it is not a boundary, but it
+// carries the same messages, so the host's checks are exercised the same way.
+export function inlineSandbox(code: string | ((aquamarine: unknown) => void), init: SandboxInit): Sandbox {
   let toGuest: ((m: unknown) => void) | null = null;
   let toHost: ((m: unknown) => void) | null = null;
   // Structured clone, as postMessage would: functions and prototypes are lost.

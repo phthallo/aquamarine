@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import { useStore } from "../solid";
 import { draggable, dropTarget, markAt, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
-import { startsNoExtensions } from "../extensions/hosts";
+import { inDemo } from "../extensions/hosts";
 import { ExtensionSettingsItem } from "../extensions/menu";
 import { attempt } from "../notify";
 import { einkOn } from "../eink";
@@ -309,7 +309,7 @@ export function SidebarNav(props: {
   };
   const rows = (item: NavItem) => <Show when={props.editing} fallback={row(item)}>{editRow(item)}</Show>;
   // Only managers can install, so members get no entry that leads nowhere.
-  function canAdd() { return store().manager && !props.editing && !startsNoExtensions(props.store); }
+  function canAdd() { return store().manager && !props.editing && !inDemo(props.store); }
   // The icons with no room, in a menu at the column's end.
   const moreMenu = () => {
     const [open, setOpen] = createSignal(false);

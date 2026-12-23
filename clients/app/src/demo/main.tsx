@@ -1,8 +1,8 @@
 // demo.html's entry, served at /demo: the app on DemoBackend, signed in to
 // a workspace that exists only in this browser. It starts none of what
 // main.tsx starts that talks to a server or the device: the service
-// worker, crash reports, extensions, device workflows, reminders and the
-// reload on a new server version.
+// worker, crash reports, device workflows, reminders and the reload on a new
+// server version. Its extensions are part of its build.
 import "../styles/application.css";
 import "../styles/brand-buttons.css";
 import "../styles/app.css";
@@ -16,8 +16,9 @@ import { startEink } from "../eink_auto";
 import { fitViewport } from "../web_boot";
 import { watchErrors } from "../diagnostics";
 import { watchKeyboardInset } from "../ui/keyboard-inset";
-import { startNoExtensions } from "../extensions/hosts";
-import { DemoBackend } from "./backend";
+import { markDemo } from "../extensions/hosts";
+import { keptViewsKey } from "../extensions/kept_views";
+import { DEMO_EXTENSIONS, DemoBackend } from "./backend";
 import { DemoShell } from "./demo_bar";
 import { openDemoStorage, prefixedStorage } from "./storage";
 import { storageOutbox } from "../outbox_db";
@@ -50,7 +51,28 @@ if (local.getItem("account") !== backend.account) {
 // real app's outbox database.
 const store = await Store.open(local, { fetch: backend.fetch, session, account: backend.account, deviceName: "Demo", outbox: storageOutbox(local) });
 store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
-startNoExtensions(store);
+markDemo(store);
+// The extensions, as their last run on this device would have left them, so
+// the sidebar draws them. Their host and code load when a screen shows one.
+if (!local.getItem(keptViewsKey(backend.account))) {
+  const ids = JSON.stringify(DEMO_EXTENSIONS);
+  local.setItem(`ext_installed:${backend.account}`, ids);
+  local.setItem(`ext_enabled:${backend.account}`, ids);
+  local.setItem(keptViewsKey(backend.account), JSON.stringify([
+    { extensionId: "people", id: "people", name: "People", icon: "users", wide: false, listing: { collection: "people", name: "People", icon: "users", form: { singular: "person", path: "new" } } },
+    { extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false, listing: { collection: "recipes", name: "Recipes", icon: "chef-hat", form: { singular: "recipe", path: "new" } } },
+    { extensionId: "study", id: "study", name: "Study", icon: "graduation-cap", wide: false }
+  ]));
+}
+let started = false;
+function startShown() {
+  if (started || !(/^#\/(collections|ext\/|settings\/extensions)/.test(location.hash) || /"(ext[:/]|collections)/.test(JSON.stringify(store.preferences.layout ?? null)))) return;
+  started = true;
+  import("./extensions").then((m) => m.startExtensions(store)).catch(() => { started = false; });
+}
+startShown();
+window.addEventListener("hashchange", startShown);
+store.subscribe(startShown);
 startEink(false);
 render(() => (
   <DemoShell store={store} backend={backend} session={session}>

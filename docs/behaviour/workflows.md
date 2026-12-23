@@ -12,7 +12,7 @@ Both are on one screen, "Workflows and agents" (route `workflows`), reached from
 
 | Tab | Address | Holds |
 |---|---|---|
-| Workflows | `workflows` | Every workflow of the member in one list, whether it runs with an agent, the default model or no AI |
+| Workflows | `workflows?tab=workflows`, or `workflows` while there is a workflow | Every workflow of the member in one list, whether it runs with an agent, the default model or no AI |
 | Agents | `workflows?tab=agents` | The member's agents ("The Agents tab") |
 | Runs | `workflows?tab=runs` | The runs of every workflow ("The Runs tab") |
 | Ready-made | `workflows?tab=ready-made` | The agents and workflows that come with the app ("The Ready-made tab") |
@@ -291,7 +291,7 @@ A search box finds runs by their workflow's name, and filters narrow the list by
 
 ### The Ready-made tab
 
-The tab lists the agents that come with the app ([standing agents](agents/standing.md)) under a heading for each subject, with a search box and filters for the subject and for what they run with ("Default model" or "No AI"). "Add" makes the agent and its workflows and shows "<name> added, set to Ask" with the level they start on. An agent the member already has reads "Added". When the workspace has 10 agents the buttons are disabled and one line says "10 agents is the most a workspace can have.", with "Remove one to add another." when some of them are the member's.
+The tab lists the agents that come with the app ([standing agents](agents/standing.md)) under a heading for each subject, with a search box and filters for the subject and for what they run with ("Default model" or "No AI"). "Add" makes the agent and its workflows and shows "<name> added, set to Ask" with the level they start on. An agent the member already has reads "Added". When the workspace has 10 agents the buttons are disabled and one line says "10 agents is the most a workspace can have.", with "Remove one to add another." when some of them are the member's. The screen opens on this tab when the address names none and there are no workflows.
 
 ### Conditions
 

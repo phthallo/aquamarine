@@ -23,6 +23,7 @@ import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm, unsavedGuard } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
+import { inDemo } from "../../extensions/hosts";
 import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, startsPhrase, WorkflowBlocksForm, type BlocksDraft, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
 import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, type Level } from "../../workflow_levels";
@@ -951,8 +952,9 @@ export function Workflows(props: {
   const instructionsOff = () => !props.enabled && !editing()?.instructions;
   // Set while AI is off for a workflow that uses a model.
   const needsAi = (w: Workflow) => (props.enabled || !usesModel(w) ? {} : { disabled: true, title: NEEDS_AI });
+  const cantRun = (w: Workflow) => (inDemo(props.store) ? { disabled: true, title: "The demo doesn't run workflows" } : needsAi(w));
   // A run uses the saved workflow, not the open form's edits.
-  const needsSave = (w: Workflow) => (unsaved() ? { disabled: true, title: SAVE_FIRST } : needsAi(w));
+  const needsSave = (w: Workflow) => (unsaved() && !inDemo(props.store) ? { disabled: true, title: SAVE_FIRST } : cantRun(w));
   // Tasks are handed to an agent through this workflow, so it stays with it.
   const takesTasks = () => !!editing()?.agent_id && JSON.stringify(editing()!.conditions ?? null).includes('"task_assignee"');
   const runsWith = () => (allTools() ? "none" : agent());
@@ -1075,8 +1077,8 @@ export function Workflows(props: {
   // An extension's workflow has no Delete: it goes when the extension is uninstalled.
   const actionsOf = (w: Workflow): (MenuAction | false)[] => [
     !w.enabled && { label: "Resume", run: () => void resume(w), ...needsAi(w) },
-    !w.extension && { label: "Duplicate", run: () => leave(() => duplicate(w)) },
-    !w.extension && { label: "History", run: () => void history().then((m) => m.openWorkflowHistory(props.store, w, changed)) },
+    !w.extension && !inDemo(props.store) && { label: "Duplicate", run: () => leave(() => duplicate(w)) },
+    !w.extension && !inDemo(props.store) && { label: "History", run: () => void history().then((m) => m.openWorkflowHistory(props.store, w, changed)) },
     !w.extension && { label: "Export", run: () => void history().then((m) => m.exportWorkflow(w)) },
     !w.extension && { label: "Delete", run: () => remove(w) }
   ];
@@ -1112,7 +1114,7 @@ export function Workflows(props: {
           <td class="num workflows-last">{lastRunText(w)}</td>
           <td class="workflows-more">
             <MoreMenu label={`${w().name} actions`} actions={[
-              running(w()) ? { label: "Stop", run: () => void stop(w()) } : { label: "Run now", run: () => void run(w()), ...needsAi(w()) },
+              running(w()) ? { label: "Stop", run: () => void stop(w()) } : { label: "Run now", run: () => void run(w()), ...cantRun(w()) },
               { label: "Edit", run: () => openRow(w()) },
               ...actionsOf(w())
             ]} />

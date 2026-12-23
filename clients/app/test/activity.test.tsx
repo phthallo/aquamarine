@@ -135,9 +135,17 @@ describe("Activity", () => {
     search.value = "bank";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => expect(el.textContent).toContain("No changes match"));
+    expect(search.isConnected).toBe(true);
     [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "While you were away")!.click();
     await vi.waitFor(() => expect(asked()).toHaveLength(4));
     expect(asked().slice(1)).toEqual(["?writer=ai&limit=50", "?writer=ai&q=bank&limit=50", "?writer=ai&q=bank&limit=50&away=1"]);
+  });
+
+  it("has no search or filters while there is nothing to filter", async () => {
+    const { el } = await open([]);
+    await vi.waitFor(() => expect(el.textContent).toContain("No changes yet"));
+    expect(el.querySelector("input[type=search]")).toBeNull();
+    expect([...el.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Everyone");
   });
 
   it("shows the Daily brief line above the changes made while you were away", async () => {

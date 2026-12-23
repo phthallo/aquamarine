@@ -187,8 +187,8 @@ async fn demo() -> Response {
 }
 
 /// The web app's policy without `https:` in `connect-src`, inline scripts
-/// or the extension relay: the demo runs no extensions and talks to no
-/// server but its own.
+/// or the extension relay: the demo's extensions are part of its build, and
+/// it talks to no server but its own.
 fn set_demo_policy(response: &mut Response) {
     let policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; \
                   connect-src 'self'; img-src 'self' data: blob:; \

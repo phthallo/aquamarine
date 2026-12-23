@@ -1,7 +1,7 @@
 // Workflows and agents: the member's workflows, the agents they can run
 // with, every run, and the ready-made workflows to add. Loaded on first
 // visit (routes.ts).
-import { createMemo, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
 import { Bot, History, Package, Pause, Play, Plus, Workflow } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -10,6 +10,7 @@ import type { AiSettings } from "../types";
 import { attempt } from "../notify";
 import { lastKeptForm } from "../kept_edits";
 import { AGENT_LIMIT, fetchAgentList } from "../agents";
+import { inDemo } from "../extensions/hosts";
 import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -62,11 +63,19 @@ function askBudget(budget: number): Promise<number | null> {
   });
 }
 
-function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageTab, how?: { replace: boolean }) => void; links: Links }) {
+function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageTab, how?: { replace: boolean }) => void; links: Links; plain: boolean }) {
   const store = useStore(props.store);
   const settings = useLoad<AiSettings>(() => props.store.api.aiSettings());
   const agents = useLoad(() => fetchAgentList(props.store.api));
   const workflows = useLoad(() => props.store.api.workflows());
+  // Only the first list counts: deleting the last workflow stays on this tab.
+  let first = props.plain;
+  createEffect(() => {
+    const list = workflows.value();
+    if (!list || !first) return;
+    first = false;
+    if (!list.length && untrack(() => props.tab) === "workflows") props.setTab("ready-made", { replace: true });
+  });
   const reload = () => Promise.all([agents.load(), workflows.load()]);
 
   let addWorkflow: (() => void) | undefined;
@@ -98,10 +107,12 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
           <MoreMenu label="More" actions={[
             { label: `Interruptions a day: ${budget()}`, run: () => void changeBudget() },
             { label: "Weekly report", run: () => props.nav.go(`page/${report()}`), disabled: !report(), title: report() ? undefined : "No report yet" },
-            { label: "Import", run: () => void import("./settings/workflow_history").then((m) => m.importWorkflows(props.store, workflows.load)) }
+            !inDemo(props.store) && { label: "Import", run: () => void import("./settings/workflow_history").then((m) => m.importWorkflows(props.store, workflows.load)) }
           ]} />
           <Show when={props.tab === "agents"} fallback={
-            <AdaptiveButton label="New workflow" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !workflows.value()} onClick={() => { props.setTab("workflows"); addWorkflow?.(); }} />
+            <Show when={!inDemo(props.store)}>
+              <AdaptiveButton label="New workflow" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !workflows.value()} onClick={() => { props.setTab("workflows"); addWorkflow?.(); }} />
+            </Show>
           }>
             <AdaptiveButton label="New agent" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !agents.value() || !!agentsOff()} title={agentsOff()} onClick={newAgent} />
           </Show>
@@ -140,7 +151,7 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
   );
 }
 
-// `query`: `tab=agents`, `runs` or `ready-made` is the tab shown;
+// `query`: `tab=workflows`, `agents`, `runs` or `ready-made` is the tab shown;
 // `workflow=<id>` and `agent=<id>` open that one; `automate=<task|note>:<id>`
 // opens a new workflow that starts when that record changes; `draft=<json>`
 // opens a new one filled from the composer's Workflow reading.
@@ -150,9 +161,11 @@ export function workflowsScreen(store: Store, nav: Nav, query: string): Screen {
   const links: Links = { workflow: link("workflow"), agent: link("agent"), automate: link("automate"), draft: link("draft") };
   // A reload or a saved tab must not fill a new form again.
   if (links.automate || links.draft) nav.replace("workflows");
-  // An address that names no tab or record opens on the tab whose form was left with edits.
+  // An address that names no tab or record opens on the tab whose form was
+  // left with edits, else on Ready-made while there are no workflows.
   const plain = !params.has("tab") && !Object.values(links).some(Boolean);
-  const [tab, setTab] = createSignal<PageTab>(plain && lastKeptForm(store) === "agent" ? "agents" : tabOf(params));
+  const kept = plain ? lastKeptForm(store) : null;
+  const [tab, setTab] = createSignal<PageTab>(kept === "agent" ? "agents" : tabOf(params));
   const screen = mountScreen(() => {
     const live = useStore(store);
     // A workspace switch reads everything again, without the first one's links.
@@ -160,13 +173,14 @@ export function workflowsScreen(store: Store, nav: Nav, query: string): Screen {
     const first = workspace();
     return (
       <Show when={workspace()} keyed>{(generation) => (
-        <Page store={store} nav={nav} tab={tab()} links={generation === first ? links : {}} setTab={(next, how) => {
+        <Page store={store} nav={nav} tab={tab()} links={generation === first ? links : {}} plain={generation === first && plain && !kept} setTab={(next, how) => {
           if (tab() === next) return;
           setTab(next);
           // In the main view the address follows the tab, so it can be linked
           // to and gone back to; `show` below answers for it.
           if (!screen.el.closest(".main-leaf")) return;
-          const path = next === "workflows" ? "workflows" : `workflows?tab=${next}`;
+          // The bare address opens another tab while there are no workflows.
+          const path = `workflows?tab=${next}`;
           if (how?.replace) nav.replace(path);
           else location.hash = `/${path}`;
         }} />

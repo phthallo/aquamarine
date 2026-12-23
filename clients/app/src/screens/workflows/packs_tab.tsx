@@ -6,6 +6,7 @@ import { attempt, notice } from "../../notify";
 import { installPack, PACKS, packWorkflows, type AgentPack } from "../../agent_packs";
 import { AGENT_LIMIT, type AgentList } from "../../agents";
 import { levelName } from "../../workflow_levels";
+import { inDemo } from "../../extensions/hosts";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { capital, FilterMenu, SearchBox, Table, usesModel, type Loaded } from "./shared";
@@ -60,12 +61,14 @@ export function PacksTab(props: { store: Store; list: Loaded<AgentList>; onChang
                   <tr>
                     <td class="workflows-name"><b>{pack.name}</b><span class="hint workflows-under">{pack.description}</span></td>
                     <td class="workflows-result" title={pack.description}><span>{pack.description}</span></td>
-                    <td class="workflows-act">
-                      <Show when={!added(pack)} fallback={<span class="hint">Added</span>}>
-                        <Button variant="outline" size="sm" disabled={!props.list.value() || busy() !== null || full()} onClick={() => void add(pack)}
-                          aria-label={`Add ${pack.name}`} aria-describedby={full() ? "packs-full" : undefined}>Add</Button>
-                      </Show>
-                    </td>
+                    <Show when={!inDemo(props.store)}>
+                      <td class="workflows-act">
+                        <Show when={!added(pack)} fallback={<span class="hint">Added</span>}>
+                          <Button variant="outline" size="sm" disabled={!props.list.value() || busy() !== null || full()} onClick={() => void add(pack)}
+                            aria-label={`Add ${pack.name}`} aria-describedby={full() ? "packs-full" : undefined}>Add</Button>
+                        </Show>
+                      </td>
+                    </Show>
                   </tr>
                 )}</For>
               </tbody>
