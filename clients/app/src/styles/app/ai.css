@@ -18,11 +18,10 @@
 /* The line that matched is under the name, past the icon. */
 .palette li:has(> .snippet) { flex-wrap: wrap; row-gap: 0; }
 .palette li:has(> .snippet) .label { flex: 1 1 0; }
-.palette li:has(> .snippet) .kind { flex: none; }
 .palette li .snippet { flex: none; width: calc(100% - 28px); margin-left: 28px; font-size: var(--text-sm); color: var(--ink-3); }
 .palette li:has(> .snippet) :is(.label, .snippet) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette li .snippet b { font-weight: 600; color: var(--ink-2); }
-.palette li .kind { margin-left: auto; font-size: var(--text-xs); color: var(--ink-3); }
+.palette li .kind { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; font-size: var(--text-xs); color: var(--ink-3); }
 .palette li kbd { margin-left: auto; font: var(--text-xs) var(--font-mono, ui-monospace, monospace); color: var(--ink-3); }
 .palette li kbd + .kind { margin-left: 12px; }
 /* Touch screens hide the shortcut, so the kind takes the right edge again. */
