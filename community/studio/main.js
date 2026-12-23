@@ -8,12 +8,12 @@
 const { html } = aquamarine.ui;
 
 const PARTS = [
-  { id: "library", label: "Library", collection: "references", singular: "reference" },
-  { id: "boards", label: "Moodboards", collection: "boards", singular: "moodboard" },
-  { id: "palettes", label: "Palettes", collection: "palettes", singular: "palette" },
-  { id: "commissions", label: "Commissions", collection: "commissions", singular: "commission" },
-  { id: "posts", label: "Posts", collection: "posts", singular: "post" },
-  { id: "characters", label: "Characters", collection: "characters", singular: "character" }
+  { id: "library", label: "Library", icon: "book", collection: "references", singular: "reference" },
+  { id: "boards", label: "Moodboards", icon: "folder", collection: "boards", singular: "moodboard" },
+  { id: "palettes", label: "Palettes", icon: "palette", collection: "palettes", singular: "palette" },
+  { id: "commissions", label: "Commissions", icon: "briefcase", collection: "commissions", singular: "commission" },
+  { id: "posts", label: "Posts", icon: "share", collection: "posts", singular: "post" },
+  { id: "characters", label: "Characters", icon: "users", collection: "characters", singular: "character" }
 ];
 const PART_IDS = new Set(PARTS.map((p) => p.id));
 const BOARD_IMAGES = 40;
@@ -155,7 +155,7 @@ const BASE_CSS = `
 .studio-strip .studio-swatch:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .studio-hex { color: var(--ink-2); }
 .studio-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 16px; }
-.studio-nav .ext-tabs { flex: 999 1 auto; min-width: 0; margin: 0; }
+.studio-nav .tab-row { flex: 1 1 0; min-width: min(100%, 320px); margin: 0; }
 .studio-nav .ext-toggle { flex: none; margin-left: auto; }
 `;
 const shownHexes = new Set();
@@ -435,9 +435,9 @@ async function render({ path, size }) {
   if (part === "posts" && onList) await reconcile().catch(() => {});
   const body = await parts[part].render({ path: inner, size });
   // One row: the parts as tabs, and the part's "Show as" choice at its end.
-  const nav = onList ? html`<div class="studio-nav">${aquamarine.ui.tabs(PARTS.map((p) => ({ label: p.label, go: p.id })), part, { label: "Studio" })}${parts[part].showAs(inner)}</div>` : "";
+  const nav = onList ? html`<div class="studio-nav">${aquamarine.ui.tabs(PARTS.map((p) => ({ label: p.label, icon: p.icon, go: p.id })), part, { label: "Studio", panel: "studio-part" })}${parts[part].showAs(inner)}</div>` : "";
   flushSwatches();
-  return html`${nav}${body}`;
+  return onList ? html`${nav}<div id="studio-part">${body}</div>` : body;
 }
 
 async function act(name, data, ctx) {

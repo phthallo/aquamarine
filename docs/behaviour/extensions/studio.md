@@ -28,7 +28,7 @@ stateDiagram-v2
 
 ### Starting
 
-The tab opens on "Library". The parts show as tabs above each list, labelled "Library", "Moodboards", "Palettes", "Commissions", "Posts" and "Characters" (the group is named "Studio"). A part that can be shown more than one way has a small segmented control, "Show as", at the end of that row, such as "Gallery" and "Table" for "Library". The row is the page's only strip of tabs. Neither is shown on a record page or a form. A path other than a part's name is a record id, from a link or a calendar event; the tab finds which part holds that record and opens its page. An id that matches no record shows "This was deleted".
+The tab opens on "Library". The parts show as tabs above each list, labelled "Library", "Moodboards", "Palettes", "Commissions", "Posts" and "Characters" (the group is named "Studio"). A part that can be shown more than one way has a small segmented control, "Show as", at the end of that row, such as "Gallery" and "Table" for "Library". On a phone, and with Tabs set to "Tiles" in Settings, Appearance, it goes under the tabs. The row is the page's only strip of tabs. Neither is shown on a record page or a form. A path other than a part's name is a record id, from a link or a calendar event; the tab finds which part holds that record and opens its page. An id that matches no record shows "This was deleted".
 
 Each list has a "New <thing>" button (also the key `n`): "New reference", "New moodboard", "New palette", "New commission", "New post", "New character". With no records, a list shows "No <part> yet" (for example "No palettes yet") and the same button. Search boxes read "Search library", "Search moodboards" and so on. The lists' ways of showing records:
 
@@ -146,7 +146,7 @@ No tool deletes a record. The capture text tells the assistant to add a referenc
 | Moodboard without a tag | The newest library images go on it. | Same. |
 | No hex code on a palette line | The save is refused with the line quoted. | The form keeps the typed text. |
 | Member | Cannot turn extensions on. | Can use Studio once an admin turned it on. Saving a theme needs the `write:settings:theme` scope the admin confirmed. |
-| Narrow window (under 768 px) | The parts show as tabs over the list, with "Show as" at the end of the row. | The sidebar is a drawer ([narrow window](../shell/narrow-window.md)). |
+| Narrow window (under 768 px) | The parts show as tabs over the list, with "Show as" at the end of the row, or under it on a phone. Parts that don't fit are under "More". | The sidebar is a drawer ([narrow window](../shell/narrow-window.md)). |
 
 ## Cancel and interrupt
 

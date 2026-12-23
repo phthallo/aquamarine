@@ -202,7 +202,7 @@ The vocabulary has three layers: `aquamarine.ui.*` builders in
 | `ui.mentions` (308) | `div.ext-mentions` | BacklinkList | Yes |
 | `ui.image` (312) | `span.ext-image` | Avatar / Image | Yes |
 | `ui.imageInput` (318) | `label.ext-image-input` | ImageInput | Yes |
-| `ui.tabs` (324) | `nav.ext-tabs` | Tabs (link mode, with count) | Yes, needs link mode |
+| `ui.tabs` (324) | `div.tab-row` | Tabs (link mode, with count) | Yes, needs link mode |
 | `ui.confirm` (329) | `button` with `data-confirm*` | Button with ConfirmDialog | Yes |
 | `ui.adaptiveButton` (351) | `button.ext-adaptive` | AdaptiveButton | Yes |
 | `ui.overflowMenu` (363) | `div.ext-overflow` | ActionBar | Yes; second implementation of the app component |

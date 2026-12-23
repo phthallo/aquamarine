@@ -72,7 +72,7 @@ const INVERSE = {
   mother: "child", father: "child", son: "parent", daughter: "parent", sister: "sibling", brother: "sibling",
   husband: "spouse", wife: "spouse", boyfriend: "partner", girlfriend: "partner"
 };
-const TABS = [["", "Overview"], ["timeline", "Timeline"], ["gifts", "Gifts"], ["money", "Money"]];
+const TABS = [["", "Overview", "user"], ["timeline", "Timeline", "calendar"], ["gifts", "Gifts", "gift"], ["money", "Money", "credit-card"]];
 const UPCOMING_DAYS = 30;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -465,7 +465,7 @@ function relationsOf(record, everyone) {
 function profileHeader(record, tab, counts) {
   const p = shown(record.data);
   const subtitle = [p.pronouns || "", work(p)].filter(Boolean).join(", ");
-  const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
+  const tabs = TABS.map(([path, label, icon]) => ({ label, icon, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
   const header = aquamarine.ui.recordHeader({
     back: { label: "People", go: "" },
     title: p.name,
@@ -482,7 +482,7 @@ function profileHeader(record, tab, counts) {
   });
   return header +
     (p.archived ? `<p class="ext-notice ext-notice-quiet" role="status">${escape(p.name)} is archived, so they're left out of the list, reminders and your calendar. <button type="button" class="ext-link" data-action="archive">Unarchive</button></p>` : "") +
-    aquamarine.ui.tabs(tabs, tab ? `${record.id}/${tab}` : record.id, { label: `About ${p.name}` });
+    aquamarine.ui.tabs(tabs, tab ? `${record.id}/${tab}` : record.id, { label: `About ${p.name}`, panel: "person-page" });
 }
 
 function overviewTab(record, everyone, interactions) {
@@ -1046,7 +1046,7 @@ aquamarine.views.register({
         : tab === "gifts" ? giftsTab(record, everyone, gifts) + elsewhere()
           : tab === "money" ? moneyTab(record, everyone, debts) + elsewhere()
             : overviewTab(record, everyone, interactions);
-      return shown + profileHeader(record, tab, counts) + body;
+      return `${shown}${profileHeader(record, tab, counts)}<div id="person-page">${body}</div>`;
     } finally {
       problem = "";
       fieldErrors = {};

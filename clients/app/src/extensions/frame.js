@@ -219,6 +219,8 @@ function enhanceTabs(root, moved) {
     if (panel) {
       chosen.id = `${panel.id}-tab`;
       panel.setAttribute("role", "tabpanel");
+      // The styles for the top level of a view also apply inside a panel.
+      panel.classList.add("ext-html");
       panel.setAttribute("aria-labelledby", chosen.id);
     }
     var inMenu = "";
