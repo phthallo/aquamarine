@@ -65,14 +65,45 @@ function drawChart(fig) {
   fig.querySelectorAll(":scope > svg, :scope > .ext-chart-tip").forEach((n) => n.remove());
   if (!points.length || (type !== "bar" && type !== "line" && type !== "spark")) return;
   var spark = type === "spark";
-  var width = Math.max(fig.clientWidth || 0, spark ? 80 : 240);
   var height = spark ? 32 : 160;
   var values = points.map((p) => p[1]);
   var ends = axisEnds(values);
   // The axis's values in the extension's `format` when ui.chart sent them.
   var ticks = readAxis(fig, ends.length) || ends.map((v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)));
-  // About 7 px a character at the tick size, so a label such as "3h 20m" fits.
-  var pad = spark ? { l: 2, r: 4, t: 4, b: 4 } : { l: Math.max(40, 10 + 7 * Math.max(...ticks.map((t) => t.length))), r: 8, t: 8, b: 22 };
+
+  // The labels go in first, so that their widths decide the layout. Until
+  // the viewBox is set, one unit is one CSS pixel.
+  var root = svg(doc, "svg", { "aria-hidden": "true", class: `ext-chart-svg ${type}` });
+  fig.prepend(root);
+  var texts = (list, attrs) => list.map((s) => {
+    var t = svg(doc, "text", { class: "tick", ...attrs }, root);
+    t.textContent = s;
+    return t;
+  });
+  var widthOf = (t) => t.getBoundingClientRect().width;
+  var tickTexts = spark ? [] : texts(ticks, { "text-anchor": "end", "dominant-baseline": "middle" });
+  var labelTexts = spark ? [] : texts(points.map((p) => p[0]), { "text-anchor": "middle" });
+  var labelWidths = labelTexts.map(widthOf);
+
+  // At 11px text; e-ink's larger text needs more height.
+  var zoom = (parseFloat(doc.defaultView.getComputedStyle(fig).getPropertyValue("--text-2xs")) || 11) / 11;
+  var pad = spark ? { l: 2, r: 4, t: 4, b: 4 } : { l: Math.max(40, 10 + Math.max(...tickTexts.map(widthOf))), r: 8, t: zoom * 8, b: zoom * 22 };
+  // A narrower spark is drawn 80 wide and scaled down.
+  var width = spark ? Math.max(fig.clientWidth, 80) : fig.clientWidth || 240;
+  // Scaling would make the text too small to read, so a chart too narrow for
+  // its axis values goes without them.
+  if (!spark && width < pad.l + 56) {
+    tickTexts.forEach((t) => t.remove());
+    pad.l = pad.r = 4;
+  }
+  labelTexts.forEach((t, i) => {
+    var chars = [...t.textContent];
+    while (labelWidths[i] > width && chars.length > 1) {
+      chars.length = Math.min(chars.length - 1, Math.max(1, Math.floor((chars.length * width) / labelWidths[i])));
+      t.textContent = `${chars.join("").trimEnd()}…`;
+      labelWidths[i] = widthOf(t);
+    }
+  });
   var lo = ends[0];
   var hi = spark ? Math.max(...values) : ends[ends.length - 1];
   var min = spark ? Math.min(...values) : lo;
@@ -81,7 +112,7 @@ function drawChart(fig) {
   var plotH = height - pad.t - pad.b;
   var y = (v) => pad.t + plotH - ((v - min) / span) * plotH;
 
-  var root = svg(doc, "svg", { viewBox: `0 0 ${width} ${height}`, width, height, "aria-hidden": "true", class: `ext-chart-svg ${type}` });
+  for (var [k, v] of Object.entries({ viewBox: `0 0 ${width} ${height}`, width, height })) root.setAttribute(k, String(v));
   var tip = doc.createElement("div");
   tip.className = "ext-chart-tip";
   tip.hidden = true;
@@ -90,8 +121,8 @@ function drawChart(fig) {
     // Baseline and top gridline only, with their values.
     ends.forEach((v, i) => {
       svg(doc, "line", { x1: pad.l, x2: width - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "axis" : "grid" }, root);
-      var label = svg(doc, "text", { x: pad.l - 6, y: y(v), "text-anchor": "end", "dominant-baseline": "middle", class: "tick" }, root);
-      label.textContent = ticks[i];
+      tickTexts[i].setAttribute("x", String(pad.l - 6));
+      tickTexts[i].setAttribute("y", String(y(v)));
     });
   }
 
@@ -112,13 +143,20 @@ function drawChart(fig) {
   }
 
   if (!spark) {
-    // X labels: all of them when they fit, otherwise the first and last.
-    var every = points.length * 48 <= plotW;
-    points.forEach(([label], i) => {
-      if (!every && i !== 0 && i !== points.length - 1) return;
-      var anchor = every || type === "bar" ? "middle" : i === 0 ? "start" : "end";
-      var t = svg(doc, "text", { x: xAt(i), y: height - 6, "text-anchor": anchor, class: "tick" }, root);
-      t.textContent = label;
+    // X labels: every one that fits, otherwise every second or third and so
+    // on, counted back from the last so that the newest stays.
+    var last = points.length - 1;
+    var middles = labelWidths.map((w, i) => Math.min(Math.max(xAt(i), w / 2), width - w / 2));
+    var fits = (n) => {
+      for (var i = last; i >= n; i -= n) if (middles[i] - middles[i - n] < (labelWidths[i] + labelWidths[i - n]) / 2 + 6) return false;
+      return true;
+    };
+    var nth = 1;
+    while (!fits(nth)) nth++;
+    labelTexts.forEach((t, i) => {
+      if ((last - i) % nth) return t.remove();
+      t.setAttribute("x", String(middles[i]));
+      t.setAttribute("y", String(height - 6));
     });
   }
 
@@ -155,7 +193,6 @@ function drawChart(fig) {
   root.addEventListener("pointermove", point);
   root.addEventListener("pointerdown", point);
 
-  fig.prepend(root);
   fig.append(tip);
   fig.dataset.drawn = "";
 }
@@ -1381,7 +1418,7 @@ export function runFrame(root, port, keys, own) {
     if (m.t === "render") draw(m);
     else if (m.t === "ink" || m.t === "ink-paths") ink.message(m);
     else if (m.t === "idle") { idle(m.error); autosaveDone(true); }
-    else if (m.t === "style") { style(m); measure(); }
+    else if (m.t === "style") { style(m); drawCharts(root); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;
       data.tile = m.tile === "compact" || m.tile === "medium" ? m.tile : "full";
