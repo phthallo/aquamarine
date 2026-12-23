@@ -35,7 +35,7 @@ The server, the token and the workspace are saved in `aq.json` under `$XDG_STATE
 
 ### Adding a task
 
-`aq add <text>` reads the text as the composer does (`aquamarine_core::dates::intent`, the same reading the app's composer uses), in the workspace's time zone and date order. The words after `add` are one text, so quotes are optional. Dates, times, durations, `!` priorities, `#tags` and project keywords become the task's fields, as `taskAttrs` in `clients/app/src/composer_readings.ts` sets them: a time makes the task planned at that time on the workspace's clock, and its day becomes the due date. Several lines make several tasks.
+`aq add <text>` reads the text as the composer does (`aquamarine_core::dates::intent`, the same reading the app's composer uses), in the workspace's time zone and date order. The words after `add` are one text, so quotes are optional. Dates, times, durations, `!` priorities, `#tags` and project keywords become the task's fields, as `taskAttrs` in `clients/app/src/composer_readings.ts` sets them: a time makes the task planned at that time on the workspace's clock, and its day becomes the due date. Several lines make several tasks. One line makes one task, even when the composer would read several deadlines in it.
 
 The reply names each task and when it is planned or due. With `--json` it prints `{ "tasks": [...], "undo": "aq undo" }`.
 

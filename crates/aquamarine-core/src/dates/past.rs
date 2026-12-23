@@ -82,13 +82,17 @@ pub(super) fn day_before(word: &str) -> bool {
     yesterday(word) || last_night_joined(word).is_some()
 }
 
+pub(super) fn quoted(text: &str) -> Vec<Range<usize>> {
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| re(r#""[^"]*"|“[^”]*”|(?:^|[\s(])['‘][^'’]+['’](?:$|[\s),.:;!?])"#));
+    QUOTED.find_iter(text).map(|m| m.range()).collect()
+}
+
 /// The words of `text` outside quotes: a quoted day is a name ("watch
 /// "Yesterday" 7pm").
 fn words(text: &str) -> Vec<(Range<usize>, String)> {
     static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{N}]+"));
-    static QUOTED: LazyLock<Regex> =
-        LazyLock::new(|| re(r#""[^"]*"|“[^”]*”|(?:^|[\s(])['‘][^'’]+['’](?:$|[\s),.:;!?])"#));
-    let quoted: Vec<Range<usize>> = QUOTED.find_iter(text).map(|m| m.range()).collect();
+    let quoted = quoted(text);
     WORD.find_iter(text)
         .filter(|m| !quoted.iter().any(|q| q.contains(&m.start())))
         .map(|m| (m.range(), m.as_str().to_lowercase()))

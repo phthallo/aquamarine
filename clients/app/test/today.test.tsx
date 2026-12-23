@@ -1077,6 +1077,20 @@ describe("today tray readings", () => {
     store.stop();
   });
 
+  it("makes one task of a line read as several when that is picked with Tab", async () => {
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [] });
+    type(screen.el, "essay friday, quiz monday");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("2 tasks"));
+    expect([...screen.el.querySelectorAll(".tray-preview > span")].map((line) => line.textContent)).toEqual(["essay · Fri 6", "quiz · Mon 9"]);
+    box(screen.el).focus();
+    key(screen.el, "Tab");
+    await vi.waitFor(() => expect(reading(screen.el)).toEqual(["1 task", ["Adds a task: essay, quiz monday", "Fri 6"]]));
+    key(screen.el, "Enter");
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["essay, quiz monday"]));
+    screen.dispose!();
+    store.stop();
+  });
+
   it("suggests a length from similar done tasks and gives the new task that length only once tapped", async () => {
     await wasmReady;
     const done = (id: string) => ({ id, title: "Tidy the garage", status: "done", tags: [], completed_at: "2026-11-01T10:00:00Z", actual_minutes: 120 });
@@ -1090,6 +1104,25 @@ describe("today tray readings", () => {
     box(screen.el).focus();
     key(screen.el, "Enter");
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string; title: string }) => t.title === "tidy the garage")).toMatchObject({ duration_minutes: 120 }));
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("gives the tapped length to no task once the line makes several", async () => {
+    await wasmReady;
+    const done = (id: string) => ({ id, title: "Tidy the garage", status: "done", tags: [], completed_at: "2026-11-01T10:00:00Z", actual_minutes: 120 });
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [done("d1"), done("d2")] });
+    type(screen.el, "tidy the garage friday");
+    const chip = () => screen.el.querySelector<HTMLButtonElement>(".tray-length");
+    await vi.waitFor(() => expect(chip()?.textContent?.trim()).toBe("Tasks like this took about 2 h · Use 2 h"));
+    chip()!.click();
+    await vi.waitFor(() => expect(chip()!.getAttribute("aria-pressed")).toBe("true"));
+    type(screen.el, "tidy the garage friday, quiz monday");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("2 tasks"));
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+    const made = () => server.state.tasks.filter((t: { status?: string }) => t.status !== "done").map((t: { title: string; duration_minutes?: number | null }) => [t.title, t.duration_minutes ?? null]);
+    await vi.waitFor(() => expect(made()).toEqual([["tidy the garage", null], ["quiz", null]]));
     screen.dispose!();
     store.stop();
   });

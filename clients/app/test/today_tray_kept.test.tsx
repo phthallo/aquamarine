@@ -542,6 +542,9 @@ describe("today's tray photos and files", () => {
     const { store, server, box, body } = await tray();
     choose("Add file", png("lease.png"));
     await waiting();
+    fireEvent.input(box, { target: { value: "essay friday, quiz monday" } });
+    await screen.findByRole("radio", { name: "2 tasks", checked: true });
+    expect(screen.getByRole("radio", { name: "1 task" })).toBeTruthy();
     fireEvent.input(box, { target: { value: "call the landlord tomorrow 5pm" } });
     await screen.findByRole("radio", { name: /^Task/, checked: true });
     expect(screen.queryByRole("radio", { name: /^Event/ })).toBeNull();
@@ -549,6 +552,21 @@ describe("today's tray photos and files", () => {
     await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
     await store.flush();
     expect([...store.tasks.values()].find((t) => t.title === "call the landlord")?.notes).toBe("![[lease.png]]");
+    expect(body("p1")).toBe("## Journal\n");
+    store.stop();
+  });
+
+  it("puts a link in the notes of each task of a split line", async () => {
+    const { store, box, body } = await tray();
+    fireEvent.paste(box, { clipboardData: { files: [], getData: () => "https://tides.example/moon" } });
+    await screen.findByRole("button", { name: "Remove tides.example/moon" });
+    fireEvent.input(box, { target: { value: "essay friday, quiz monday" } });
+    await screen.findByRole("radio", { name: "2 tasks", checked: true });
+    send(box);
+    await screen.findByRole("dialog", { name: "2 tasks" });
+    await store.flush();
+    const made = [...store.tasks.values()].filter((t) => ["essay", "quiz"].includes(t.title));
+    expect(made.map((t) => t.notes)).toEqual([expect.stringContaining("https://tides.example/moon"), expect.stringContaining("https://tides.example/moon")]);
     expect(body("p1")).toBe("## Journal\n");
     store.stop();
   });
