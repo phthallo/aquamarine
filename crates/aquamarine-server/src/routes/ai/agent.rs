@@ -44,7 +44,7 @@ use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, Job};
 use crate::routes::tasks::Ws;
-use crate::routes::{workflow_keys, workflows};
+use crate::routes::{journal_runs, workflow_keys, workflows};
 use crate::{ApiError, jobs, time};
 
 pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
@@ -775,7 +775,15 @@ async fn end(
         }
         workflows::ended(&mut tx, id).await?;
     }
+    let followed = if finished && status == RunStatus::Done {
+        journal_runs::ended(&mut tx, id).await?
+    } else {
+        None
+    };
     tx.commit().await?;
+    if let Some(followed) = followed {
+        followed.go(pool).await;
+    }
     Ok(finished)
 }
 
@@ -1340,9 +1348,14 @@ impl Calls<'_> {
                     false,
                 ));
             } else if call.name == START_WORKFLOW && capture {
-                let (block, told) = blocks::start_workflow(&call.input, self.tools.workflows());
+                let (block, mut told) = blocks::start_workflow(&call.input, self.tools.workflows());
                 if let Some(block) = block {
                     blocks::keep(self.shown, block);
+                    if blocks::asked_several(self.shown) {
+                        told.push_str(
+                            " One message starts one workflow, so the one you started before will not run. Say that in your reply.",
+                        );
+                    }
                 }
                 results.push(result(&call.id, told, false));
             } else if call.name == SUGGEST_FILING && self.tools.files() {

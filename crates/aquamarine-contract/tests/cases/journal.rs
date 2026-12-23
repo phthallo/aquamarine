@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("journal/several-lines", several_lines),
     case("journal/repeat", repeat),
     case("journal/same-id-at-once", same_id_at_once),
+    case("journal/taken-by-the-app", taken_by_the_app),
     case("journal/two-devices", two_devices),
     case("journal/changed-meanwhile", changed_meanwhile),
     case("journal/archived", archived),
@@ -99,7 +100,7 @@ fn create(env: &Env) -> Outcome {
     let entry = walk(&format!("{day}T09:05:00Z"));
     let resp = ws.post("/journal", entry.clone())?;
     resp.status(201)?;
-    if resp.body != json!({ "id": entry["id"], "repeat": false }) {
+    if resp.body != json!({ "id": entry["id"], "repeat": false, "written": true }) {
         return Err(format!("the answer is {}", resp.body));
     }
     holds(
@@ -152,7 +153,9 @@ fn repeat(env: &Env) -> Outcome {
             .bind(ws.account_id)
             .bind(&day),
     )?;
-    ws.post("/journal", entry)?.status(200)?;
+    let again = ws.post("/journal", entry)?;
+    again.status(200)?;
+    again.same("/written", json!(true))?;
     holds(&ws, &day, "")?;
 
     let age = |days: i32| {
@@ -196,6 +199,62 @@ fn same_id_at_once(env: &Env) -> Outcome {
         return Err(format!("the two requests answered {statuses:?}"));
     }
     holds(&ws, &day, "## Journal\n\n**09:05** walk\n")
+}
+
+/// One side writes an entry: the server when it was sent first, or else the
+/// app that took it, and then the phone's send that arrives later writes
+/// nothing. Asking again gives the same answer, as the app may have closed
+/// before it wrote the line.
+fn taken_by_the_app(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let day = yesterday();
+    let entry = walk(&format!("{day}T09:05:00Z"));
+    let path = |entry: &Value| format!("/journal/{}/taken", entry["id"].as_str().unwrap_or(""));
+    let mine = json!({ "id": entry["id"], "written": false, "page_id": null, "anchor": null,
+        "left_note": false, "ai_run_id": null, "workflow": null, "workflow_run_id": entry["id"] });
+    let take = || ws.put(&path(&entry), json!({}));
+    take()?.same("", mine.clone())?;
+    let late = ws.post("/journal", entry.clone())?;
+    late.status(200)?;
+    late.same("/written", json!(false))?;
+    take()?.same("", mine)?;
+    if rows(&ws, "pages")? != 0 {
+        return Err("the server wrote an entry the app took".into());
+    }
+
+    let sent = walk(&format!("{day}T09:05:00Z"));
+    ws.post("/journal", sent.clone())?.status(201)?;
+    let page: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT id FROM pages WHERE account_id = $1 AND kind = 'page'")
+            .bind(ws.account_id),
+    )?;
+    ws.put(&path(&sent), json!({}))?.same(
+        "",
+        json!({ "id": sent["id"], "written": true, "page_id": page.to_string(), "anchor": "09:05",
+            "left_note": false, "ai_run_id": null, "workflow": null, "workflow_run_id": sent["id"] }),
+    )?;
+
+    // At once: whichever is second learns of the first.
+    let both = walk(&format!("{day}T10:00:00Z"));
+    let (posted, taken) = std::thread::scope(|scope| {
+        let posted = scope.spawn(|| ws.post("/journal", both.clone()));
+        let taken = ws.put(&path(&both), json!({}));
+        let panicked = |_| Err("a request panicked".to_string());
+        (posted.join().unwrap_or_else(panicked), taken)
+    });
+    if json!(posted?.status == 201) != *taken?.at("/written") {
+        return Err("both sides or neither write the entry".into());
+    }
+
+    let token = ws.scoped(&["write:notes"])?;
+    env.call(
+        "PUT",
+        &path(&entry),
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&json!({})),
+    )?
+    .status(403)
 }
 
 /// A phone's entry and a desktop's edit of the same note: the desktop's save
@@ -382,7 +441,12 @@ fn scopes(env: &Env) -> Outcome {
     for scope in ["read:notes", "write:tasks"] {
         send_as(&ws, &ws.scoped(&[scope])?, &entry)?.status(403)?;
     }
-    send_as(&ws, &ws.scoped(&["write:notes"])?, &entry)?.status(201)
+    let notes = ws.scoped(&["write:notes"])?;
+    let mut read = entry.clone();
+    read["read"] = json!(true);
+    send_as(&ws, &notes, &read)?
+        .refused(403, "Only a full token can have the AI read an entry.")?;
+    send_as(&ws, &notes, &entry)?.status(201)
 }
 
 fn refused(env: &Env) -> Outcome {

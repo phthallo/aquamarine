@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::ai::runs::{self, WrittenEntry};
 use super::related::note_refs;
 use super::{calendar, client_ids, pages};
 use crate::auth::{Controller, Ctx, Rule, Storage};
@@ -51,6 +52,15 @@ struct Entry {
     id: Uuid,
     text: String,
     written_at: NaiveDateTime,
+    /// The AI reads the entry, as it reads what the member writes in the app.
+    read: bool,
+    /// The text was shared from another app.
+    shared: bool,
+}
+
+/// The lock that orders everything written to a member's `journal_entries`.
+pub(super) fn lock_name(account: Uuid, user: Uuid) -> String {
+    format!("journal:{account}:{user}")
 }
 
 fn entry(params: &Params, now: NaiveDateTime, zone: Tz) -> Result<Entry, ApiError> {
@@ -91,48 +101,76 @@ fn entry(params: &Params, now: NaiveDateTime, zone: Tz) -> Result<Entry, ApiErro
             KEPT.num_days()
         )]));
     }
+    let flag = |key| {
+        params
+            .get(key)
+            .and_then(params::boolean)
+            .unwrap_or_default()
+    };
     Ok(Entry {
         id,
         text: text.to_string(),
         written_at,
+        read: flag("read"),
+        shared: flag("shared"),
     })
 }
 
 /// `id`, which the device picks, makes a repeat add nothing and answer 200.
+/// With `read`, which spends the member's model key and saves what the AI
+/// makes of the entry, the token must be a full one.
 async fn create(
     ctx: Ctx<JournalController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let entry = entry(&params, time::now(), ctx.zone)?;
-    let repeat = match add(&ctx, &state, &entry).await {
+    if entry.read && !ctx.session.full() {
+        return Err(ApiError::forbidden(
+            "Only a full token can have the AI read an entry.",
+        ));
+    }
+    let earlier = match add(&ctx, &state, &entry).await {
         Err(error) if error.deadlock() => pages::once_more(add(&ctx, &state, &entry).await),
         done => done,
     }?;
-    let status = if repeat {
+    let status = if earlier.is_some() {
         StatusCode::OK
     } else {
         StatusCode::CREATED
     };
     Ok((
         status,
-        Json(json!({ "id": entry.id.to_string(), "repeat": repeat })),
+        Json(json!({
+            "id": entry.id.to_string(),
+            "repeat": earlier.is_some(),
+            "written": earlier != Some(Earlier::Taken),
+        })),
     ))
 }
 
-/// Writes the entry unless it was written before, which it answers. The
-/// note and the entry's row commit together.
+/// What came of an entry that this server knew already.
+#[derive(PartialEq)]
+enum Earlier {
+    Written,
+    /// The app took it and writes the line.
+    Taken,
+}
+
+/// Writes the entry, or answers what came of it earlier. The note, the
+/// entry's row and its AI run commit together.
 async fn add(
     ctx: &Ctx<JournalController>,
     state: &AppState,
     entry: &Entry,
-) -> Result<bool, ApiError> {
+) -> Result<Option<Earlier>, ApiError> {
     let (account, user) = (ctx.account.id, ctx.user.id);
     let mut tx = state.pool.begin().await?;
     // One at a time for each member, so two can't both be the last allowed.
-    client_ids::xact_lock(&mut tx, &format!("journal:{account}:{user}")).await?;
-    let (written, recent): (bool, i64) = sqlx::query_as(
-        "SELECT COALESCE(bool_or(id = $3), false), count(*) FILTER (WHERE created_at > $4) \
+    client_ids::xact_lock(&mut tx, &lock_name(account, user)).await?;
+    let (written, recent): (Option<bool>, i64) = sqlx::query_as(
+        "SELECT bool_or(anchor IS NOT NULL) FILTER (WHERE id = $3), \
+         count(*) FILTER (WHERE created_at > $4 AND anchor IS NOT NULL) \
          FROM journal_entries WHERE account_id = $1 AND user_id = $2",
     )
     .bind(account)
@@ -141,8 +179,10 @@ async fn add(
     .bind(time::now() - RATE_WINDOW)
     .fetch_one(&mut *tx)
     .await?;
-    if written {
-        return Ok(true);
+    match written {
+        Some(true) => return Ok(Some(Earlier::Written)),
+        Some(false) => return Ok(Some(Earlier::Taken)),
+        None => {}
     }
     if recent >= RATE {
         return Err(ApiError::new(
@@ -175,10 +215,22 @@ async fn add(
         }
     })
     .await?;
+    let run = if entry.read {
+        let written = WrittenEntry {
+            text: &entry.text,
+            at: entry.written_at,
+            page,
+            anchor: &anchor,
+            shared: entry.shared,
+        };
+        runs::of_entry(&mut tx, state, ctx, written).await?
+    } else {
+        None
+    };
     sqlx::query(
         "INSERT INTO journal_entries \
-         (account_id, user_id, id, page_id, anchor, written_at, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+         (account_id, user_id, id, page_id, anchor, written_at, created_at, ai_run_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(account)
     .bind(user)
@@ -187,12 +239,13 @@ async fn add(
     .bind(&anchor)
     .bind(entry.written_at)
     .bind(time::now())
+    .bind(run)
     .execute(&mut *tx)
     .await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok(false)
+    Ok(None)
 }
 
 pub(crate) fn clock(at: NaiveDateTime) -> journal::Clock {

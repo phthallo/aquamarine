@@ -1,5 +1,5 @@
-//! Runs of workflows that the owner asked for and that wait to start. No
-//! route adds one yet, so the cases insert them.
+//! Runs of workflows that the owner asked for and that wait to start. The
+//! cases insert them; `capture_requests` has those that an entry asks for.
 use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -366,13 +366,20 @@ fn ended_with(env: &Env, ws: &Workspace, (workflow, run): (&str, &str), error: &
 }
 
 /// A run that could not start in time never starts by itself: no device can
-/// claim it, and the next job ends it with a run that says so, which doesn't
-/// count as a failure of the workflow.
+/// claim it, and the next job leaves it to the member's Run in Needs you.
 fn too_late(env: &Env) -> Outcome {
-    const ERROR: &str = "This run could not start in time. Run it again if you still want it.";
     let ws = enabled(env)?;
     let workflow = tidy(&ws, "device")?;
     let run = ask(env, &workflow, 5)?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO journal_entries (account_id, user_id, id, created_at) \
+             SELECT w.account_id, w.user_id, q.run_id, q.asked_at \
+             FROM workflow_requests q JOIN workflows w ON w.id = q.workflow_id \
+             WHERE q.run_id = $1",
+        )
+        .bind(uuid(&run)?),
+    )?;
     env.exec(
         sqlx::query("UPDATE workflow_requests SET start_by = asked_at WHERE run_id = $1")
             .bind(uuid(&run)?),
@@ -381,11 +388,18 @@ fn too_late(env: &Env) -> Outcome {
     ws.post(&format!("/workflows/{workflow}/claim"), json!({}))?
         .status(409)?;
     run_job(env, "WorkflowsDueJob", json!({}))?;
-    ended_with(env, &ws, (&workflow, &run), ERROR)?;
-    ws.get("/workflows")?.same("/0/failures", json!(0))?;
-    let told = ws.get("/notifications")?;
-    told.same("/0/kind", json!("workflow_failed"))?;
-    told.same("/0/title", json!("Tidy didn't run"))
+    if waits(env, &run)? {
+        return Err("the request still waits".into());
+    }
+    let runs = runs_of(&ws, &workflow)?;
+    if !runs.is_empty() {
+        return Err(format!("the workflow's runs are {runs:?}"));
+    }
+    let needs = ws.get("/needs")?;
+    needs.same("/count", json!(1))?;
+    needs.same("/items/0/kind", json!("to_start"))?;
+    needs.same("/items/0/id", json!(run))?;
+    needs.same("/items/0/workflow_id", json!(workflow))
 }
 
 /// A request that is too late but whose run was made after all is only

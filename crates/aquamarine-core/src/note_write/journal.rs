@@ -115,6 +115,11 @@ pub fn entry(at: Clock, text: &str, body: &str, author: Option<&str>) -> String 
         time = format!("{minute}:{s:02}");
         s += 1;
     }
+    line(&time, text, author)
+}
+
+/// The entry with the stamp `time` for the text `text`.
+pub fn line(time: &str, text: &str, author: Option<&str>) -> String {
     let name = author
         .map(|a| a.replace(['*', '\n'], ""))
         .map(|a| a.trim().to_string())

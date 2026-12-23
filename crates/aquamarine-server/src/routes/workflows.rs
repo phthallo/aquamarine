@@ -32,10 +32,10 @@ use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
 use super::workflow_levels::{self, Level};
 use super::workflow_notices;
-use super::workflow_requests;
 use super::workflow_sessions as sessions;
 use super::workflow_starts::{self, Kind, Start, Watch};
 use super::workflow_tries;
+use super::{journal_runs, workflow_requests};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::EXTENSION_RECORD;
 use crate::params::{self, Params, Patch};
@@ -4917,6 +4917,8 @@ async fn begin(
     // the client that asked and starts the run itself.
     if matches!(trigger, Trigger::Asked(Some(_)) | Trigger::Requested(_)) {
         workflow_requests::answered(conn, run).await?;
+        let owner = (row.try_get("account_id")?, row.try_get("user_id")?);
+        journal_runs::answered(conn, owner, run).await?;
     }
     if trigger == Trigger::Changed || call.is_some() {
         let name: String = row.try_get("name")?;
@@ -7170,18 +7172,6 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
                 return Ok(());
             }
             ("workflow_failed", format!("{name} didn't run"), Some(error))
-        }
-        // No failure either: no device was there to run it. Each was asked
-        // for, so the member is told of each.
-        RunStatus::Failed
-            if row.try_get::<Option<String>, _>("error")?.as_deref()
-                == Some(workflow_requests::NOT_IN_TIME) =>
-        {
-            (
-                "workflow_failed",
-                format!("{name} didn't run"),
-                Some(workflow_requests::NOT_IN_TIME.to_string()),
-            )
         }
         RunStatus::Failed => {
             // `paused`: this failure paused it. "Run now" also fails a

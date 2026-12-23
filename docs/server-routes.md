@@ -302,17 +302,62 @@ variant of the change feed is in unit 20.
 - [x] GET /api/v1/reports/time (`reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`)
 - [x] POST /api/v1/captures
 - [x] POST /api/v1/parse
-- [x] POST /api/v1/journal (`journal/*`)
+- [x] POST /api/v1/journal (`journal/*`, `capture_requests/an-entry-*`)
+- [x] PUT /api/v1/journal/:id/taken (`journal/taken-by-the-app`)
+- [x] DELETE /api/v1/journal/:id/workflow (`capture_requests/an-entry-the-ai-reads`)
 
 Each task a capture makes sends `task.created` through `webhooks.rs`.
 
 `POST /journal` adds one entry (`id`, `text`, `written_at`, all required) to
 the Journal section of the daily note, in order of time, or at the end of that
 section in the note of the one meeting on now. An `id` sent again within 90
-days answers 200 and writes nothing. It takes a full or a `write:notes` token
+days answers 200 and writes nothing. `written` is false when the app took the
+entry, and true when the server wrote its line, also after that line left the
+note. It takes a full or a `write:notes` token
 and writes at most 60 entries an hour for each member of a workspace. It
 answers 409 when the day's note is archived, and 403 with `locked` when notes
 are end-to-end encrypted.
+
+With `read: true`, which needs a full token, the same transaction makes the AI
+run that the app would make for the entry. The entry is written without a run
+when AI is off, no provider is set, the model is on the member's own device,
+the text is over 8,000 characters or the member's limit of AI runs is reached.
+`shared: true` marks text shared from another app, which counts as text from
+outside. When the run ends, the server saves a request for the workflow that the
+entry asked for, under the entry's id. In the same transaction it takes an entry
+that is only that one request out of the note, unless it was edited. Every other
+entry keeps its line: a request with no workflow, one for several workflows, and
+one whose workflow was deleted or waits for the member. A workflow waits for the
+member in `GET /needs` (`to_start`) when text from outside may have asked for
+it, when it could no longer start by itself (after the end of the day the entry
+was written on, or 15 minutes after it was written where that is later), or
+when 20 requests of the member wait already. An entry that asks for a workflow
+with a request waiting to start joins that request, which then has the later of
+the two end times. Of the entries that wait for one workflow only the newest is
+kept, and of all of a member's the newest 20. Entries older than 7 days are not
+listed and don't count.
+`POST /workflows/:id/run` with the entry's id starts it, and
+`DELETE /journal/:id/workflow` drops it. A failed AI run leaves the line in the
+note and is in `GET /working` under `finished`.
+
+An app that holds the same entry calls `PUT /journal/:id/taken` (full session)
+before it writes the line. `written: true` means that the server wrote it, and
+`page_id`, `anchor` and `ai_run_id` say where and which AI run read it.
+`left_note` says that the server took the line out again as a request; another
+entry can have that `anchor` since. `workflow` says what became of the workflow
+it asked for: `started` (it has a run), `queued` (its request waits), `asks` (it waits for the member) or
+`answered` (dismissed, or a newer entry took its place). It is null when the
+entry asked for none, when the workflow was deleted or when the request could
+not be saved. `workflow_run_id` is the id of that run, the entry's own or that
+of the request it joined. `written: false` leaves the line to the app, and a
+later `POST /journal` with that id answers 200 and writes nothing. The answer
+stays the same when the app asks again.
+
+A client that holds an entry until it is sent, such as the phone's capture box,
+marks the entry as sent before the request leaves, and never sends one that it
+handed to the app without that mark. It deletes its copy only on `written: true`
+or once the app says that it stored the entry. After `written: false` the app
+has it and will say so.
 
 Known differences from Rails:
 
@@ -1783,11 +1828,10 @@ model is on their own device. A key copy that does not fit (given for
 another model or expired) is kept and leaves the request to a device. A start
 that fails 3 times in a row saves a failed run. A request starts by itself
 only until the end of the day it was asked on, in the workspace's time zone,
-or for 15 minutes where that is later (`start_by`); then the job replaces it
-with a failed run, "This run could not start in time. Run it again if you
-still want it.", which counts as no failure of the workflow. A workflow has
-one request at most, and a member 20 (cases `workflow_requests/`). A time window includes
-both ends to the minute. A time start's next time skips the times they
+or for 15 minutes where that is later (`start_by`); then the job deletes the
+request, and the workflow waits for the member as `to_start` in `GET /needs`.
+A workflow has one request at most, and a member 20 (cases
+`workflow_requests/`). A time window includes both ends to the minute. A time start's next time skips the times they
 hold back, looking up to eight weeks ahead; an interval steps from its
 scheduled slot, taken to the minute, to the first slot after now. A time
 zone change works out schedules and intervals again, locking the
@@ -2694,7 +2738,7 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)
 
