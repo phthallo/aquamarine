@@ -22,25 +22,26 @@ beforeAll(() => {
   Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
   window.scrollBy ??= () => {};
 });
-afterEach(() => { document.body.innerHTML = ""; });
+// What a test took or undid would change what Auto does in the next one.
+afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
 
 // The AI's suggestions: the words, and the title of the note it names or of
-// the task it proposes.
-type AiLinks = [words: string, title: string, kind?: "link" | "task"][];
+// the task it proposes. With `same`, it says that open task is the same one.
+type AiLinks = [words: string, title: string, kind?: "link" | "task", same?: string][];
 
-async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null) {
+async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | null = null, tiers: Record<string, string> = {}) {
   const server = fakeServer({ pages: [
     { id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" },
     { id: "p2", title: "Home gym", body: "", updated_at: "2026-11-01T10:00:00Z" },
     { id: "p3", title: "Hobbies", body: "", updated_at: "2026-11-01T10:00:00Z" }
-  ] });
+  ], tasks: task ? [{ id: "t1", title: task, due_on: "2026-12-18", status: "inbox", position: 1, tags: [] }] : [], preferences: { suggest_tiers: tiers } });
   if (ai) server.me.user.ai_enabled = true;
   let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
-    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link"]) => {
+    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link", same]) => {
       const at = p.text.indexOf(words);
-      return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name }, blanks: [], confidence: 0.8, label: `Link · ${name}` };
+      return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name }, blanks: [], confidence: 0.8, label: name, ...(same ? { same_as: { id: same, p: 0.9 } } : {}) };
     })).filter((s) => s.span[0] >= 0);
     answered++;
     return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -214,6 +215,45 @@ describe("a link to a task in Read", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(screen.el.querySelector(".prose a.ref")!.textContent).toBe(seen);
     screen.dispose!();
+  });
+});
+
+describe("a line like an open task's title", () => {
+  const TASK = "call sam about the lease and the keys";
+  const rows: [line: string, main: string][] = [
+    ["call sam on friday about the lease and the keys", "Link"],
+    ["call tim on friday about the lease and the keys", "Add task"],
+    ["call [[Tim]] on friday about the lease and the keys", "Add task"]
+  ];
+  it.each((["Edit", "Source"] as const).flatMap((mode) => rows.map((row) => [mode, ...row] as const)))("is offered as that task only when it names nobody else: %s, %s", async (mode, line, main) => {
+    // The task is due on the friday that the line names.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const t = await edit("Trip", line, mode, null, TASK);
+    const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
+    dot.click();
+    const card = document.querySelector(".suggest-menu")!;
+    expect(card.querySelector(".sg-actions button")?.textContent).toBe(main);
+    expect(card.textContent!.includes(`Same as ${TASK}`)).toBe(main === "Link");
+    t.screen.dispose!();
+  });
+
+  // The server's answer is linked without asking, so a wrong one matters most.
+  it.each([
+    ["call sam", "[call sam about the lease and the keys](aquamarine:aquamarine/task-t1)"],
+    ["call tim", "call tim about the lease and the keys"]
+  ])("is linked by Auto, on the AI's word, only when it names nobody else: %s", async (who, body) => {
+    const line = `${who} about the lease and the keys`;
+    const t = await edit("Trip", "", "Source", [[line, line, "task", "t1"]], TASK, { link: "auto", task: "suggest" });
+    // Auto leaves the caret's own line alone.
+    write(t.screen.el, `${line}\n`);
+    source(t.screen.el).dispatch({ selection: { anchor: line.length + 1 } });
+    await vi.waitFor(() => expect(t.answered()).toBeGreaterThan(0), { timeout: 8000 });
+    const shown = () => source(t.screen.el).state.doc.toString();
+    if (body !== line) await vi.waitFor(() => expect(shown()).not.toBe(`${line}\n`), { timeout: 5000 });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(shown()).toBe(`${body}\n`);
+    t.screen.dispose!();
   });
 });
 

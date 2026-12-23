@@ -14,7 +14,7 @@ import { cellPipes, clauseBounds, isRepeat, linkBeside, linkBounds, localSameAs,
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { keepAskLater, openAskLater } from "../ask_later";
 import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
-import { forgetDecision, isDismissed, planSubject, type Proposed } from "../suggest_subject";
+import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../suggest_subject";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { notice, undoNote } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
@@ -690,6 +690,19 @@ const WRITTEN_LINK = /\[\[[^\]\n]*\]\]|\[[^\]\n]*\]\(([^)\s]*)\)/g;
 
 // `text` with its Markdown links as the words they show.
 const labelled = (text: string) => text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1");
+
+// The words in [start, end) of `block`, with its links as the words they
+// show.
+function shownWords(block: Block, start: number, end: number): string {
+  let text = "";
+  let at = start;
+  for (const l of block.linked ?? []) {
+    if (l.at < at || l.at >= end) continue;
+    text += block.text.slice(at, l.at) + l.text;
+    at = Math.min(l.at + l.size, end);
+  }
+  return labelled(text + block.text.slice(at, end));
+}
 
 // The links in `block` that hold `text` as part of them.
 const linksOver = (block: string, text: string) => [...block.matchAll(WRITTEN_LINK)].filter((m) => m[0].length > text.length && m[0].includes(text));
@@ -1872,20 +1885,20 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   // The existing record the words of the day at [from, to) are about: the
   // server's answer when there is one, else the device's guess. Another plan
-  // of the sentence, and its link, are not read.
+  // of the sentence, and its link, are not read. Never one that names
+  // someone else.
   function sameFor(s: SuggestSource, block: Block, from: number, to: number, day: string | null, server: { id: string; p: number } | null): Same | null {
     const records = (frameRecords ??= s.records());
-    if (server) {
-      const record = records.find((r) => r.id === server.id);
-      return record ? { record, p: server.p } : null;
-    }
     const [a, b] = [from - block.from, to - block.from];
     const days = daysIn(block);
-    const [start, end] = clauseBounds(block.text, a, b, days);
-    const linked = (block.linked ?? []).filter((l) => l.at >= start && l.at < end).map((l) => l.text);
     // "Fri" in "dentist Tue and Fri" has no words but the title "dentist".
     const title = days.some((d) => d.from === a && d.to === b) ? sentenceTitle(block.text, a, b, days) : "";
-    return localSameAs(records, day, [block.text.slice(start, end), ...linked, title].join(" "));
+    const text = `${shownWords(block, ...clauseBounds(block.text, a, b, days))}. ${title}`;
+    if (server) {
+      const record = records.find((r) => r.id === server.id);
+      return record && !namesDiffer(text, record.title) ? { record, p: server.p } : null;
+    }
+    return localSameAs(records.filter((r) => !namesDiffer(text, r.title)), day, text);
   }
 
   // The collection entries an AI person or link may be, best first: the

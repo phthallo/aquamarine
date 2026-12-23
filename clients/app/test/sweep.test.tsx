@@ -58,8 +58,9 @@ describe("journalEntries", () => {
 const BODY = "## Journal\n\n**09:05** Need to email the plumber about the leak.\n\n**12:30** Have to book the vet.\n\n**17:10** Should renew my passport before March.\n";
 
 // A daily note with three entries: one a task already links to, one with a
-// dismissed suggestion, and one the model finds a task in.
-function sweepServer() {
+// dismissed suggestion, and one the model finds a task in, which it says is
+// the open task `same`.
+function sweepServer(same?: string) {
   const server = fakeServer({
     today: "2026-11-03",
     preferences: { journal_sweep: "00:00", journal_swept_on: "" },
@@ -74,10 +75,10 @@ function sweepServer() {
     const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
     asked.push(body);
     const suggestions = body.paragraphs.flatMap((p) => {
-      const found = [["email the plumber", "Email the plumber"], ["renew my passport", "Renew passport"]].find(([quote]) => p.text.includes(quote));
+      const found = [["email the plumber", "Email the plumber"], ["email Tim", "Email Tim"], ["renew my passport", "Renew passport"]].find(([quote]) => p.text.includes(quote));
       if (!found) return [];
       const at = p.text.indexOf(found[0]);
-      return [{ paragraph_id: p.id, span: [at, at + found[0].length], kind: "task", fields: { title: found[1] }, blanks: [], confidence: 0.8, label: "Task" }];
+      return [{ paragraph_id: p.id, span: [at, at + found[0].length], kind: "task", fields: { title: found[1] }, blanks: [], confidence: 0.8, label: "Task", ...(same ? { same_as: { id: same, p: 0.9 } } : {}) }];
     });
     return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
@@ -168,6 +169,21 @@ describe("journal sweep in today's tray", () => {
     await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
     expect(asked).toHaveLength(1);
     expect(document.querySelector(".needs-group")).toBeNull();
+    store.stop();
+  });
+
+  it.each([
+    ["Contact Tim re the leak", []],
+    ["Email Sam about the leak", ["Email Tim"]]
+  ])("lists a task the AI says is already open only when that one names someone else: %s", async (open, listed) => {
+    const { server, fetch } = sweepServer("t2");
+    server.state.pages[0].body = BODY.replace("the plumber about the leak", "Tim about the leak, then call Sam back");
+    server.state.tasks.push({ id: "t2", title: open, status: "inbox", position: 2, tags: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await openChat(store);
+    if (!listed.length) await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
+    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-group .needs-text")].map((c) => c.firstChild!.textContent)).toEqual(listed));
     store.stop();
   });
 
