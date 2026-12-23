@@ -169,7 +169,7 @@ fn parse_rest(
         if possessive(line, c.get(0).expect("group 0").end()) {
             return false;
         }
-        let Some(day) = weekday_from(today, &c[1].to_lowercase(), false) else {
+        let Some(day) = weekday_from(today, &c[1].to_lowercase(), true) else {
             return false;
         };
         r.recurrence = Some("weekly");
@@ -264,13 +264,16 @@ fn parse_rest(
         true
     });
 
-    // A time with no day is today's; a day with a time is both.
-    let day = r.due_on.unwrap_or(today);
-    r.scheduled_at = match clock {
-        Some(time) => Some(day.and_time(time)),
-        None if midnight => day.succ_opt().map(|next| next.and_time(NaiveTime::MIN)),
-        None => None,
-    };
+    // A time with no day is today's; a day with a time is both. 24:00 is
+    // 00:00 of the next day, which the due day follows.
+    let mut day = r.due_on.unwrap_or(today);
+    if midnight && clock.is_none() {
+        day = day.succ_opt().unwrap_or(day);
+        r.due_on = r.due_on.map(|_| day);
+    }
+    r.scheduled_at = clock
+        .or(midnight.then_some(NaiveTime::MIN))
+        .map(|time| day.and_time(time));
     let squeezed = squeeze_spaces(&title);
     let trimmed = strip(&squeezed);
     let asked = without_reminder(trimmed);
@@ -383,6 +386,15 @@ pub fn event_line(
         parsed.duration_minutes = length;
     }
     parsed.recurrence = None;
+    // "Every friday at 24:00" meets on Saturdays at 00:00.
+    let at_midnight = parsed
+        .scheduled_at
+        .is_some_and(|at| at.time() == NaiveTime::MIN);
+    if at_midnight && PATTERNS.midnight.is_match(&text) {
+        repeat = repeat.map(|rule| {
+            recurrence::Rule::parse(&rule).map_or(rule, |rule| rule.shifted(1).to_string())
+        });
+    }
     (parsed, repeat)
 }
 
@@ -1060,12 +1072,36 @@ mod tests {
         }
     }
 
+    /// An event at 24:00 is on the next day at 00:00, and so is its repeat.
     #[test]
-    fn every_weekday_name_repeats_weekly_from_the_next_such_day() {
+    fn a_repeat_at_24_00_meets_on_the_next_days() {
+        let cases = [
+            ("gym every friday at 24:00", "FREQ=WEEKLY;BYDAY=SA"),
+            (
+                "gym every weekday at 24:00",
+                "FREQ=WEEKLY;BYDAY=TU,WE,TH,FR,SA",
+            ),
+            ("gym every sunday at 24:00", "FREQ=WEEKLY;BYDAY=MO"),
+            ("gym every day at 24:00", "FREQ=DAILY"),
+            ("gym every friday at midnight", "FREQ=WEEKLY;BYDAY=FR"),
+        ];
+        for (line, rule) in cases {
+            let (event, repeat) = event_line(line, TUESDAY, None, &[]);
+            assert_eq!(
+                (event.title.as_str(), repeat.as_deref()),
+                ("gym", Some(rule)),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_weekday_name_repeats_weekly_from_the_first_such_day() {
         let r = parsed("Gym every monday");
         assert_eq!(r.title, "Gym");
         assert_eq!(r.recurrence, Some("weekly"));
         assert_eq!(r.due_on, Some(date(2026, 11, 9)));
+        assert_eq!(parsed("Gym every tuesday").due_on, Some(date(2026, 11, 3)));
         assert_eq!(parsed("Stretch every day").recurrence, Some("daily"));
         assert_eq!(parsed("Standup every weekday").recurrence, Some("weekdays"));
         assert_eq!(parsed("Rent monthly").recurrence, Some("monthly"));

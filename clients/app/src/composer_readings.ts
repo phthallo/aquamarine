@@ -3,8 +3,8 @@ import type { CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./typ
 import { fmtDay } from "./format";
 import { cut } from "./point_context";
 import { describeParsed, readContext, readingsOf, takeMember, TASK_LINE, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
-import { instant } from "./zone";
-import { parseRule, shiftDay, withRule } from "./recurrence";
+import { instant, toInput } from "./zone";
+import { occurrenceDate, occurrencesIn, parseRule, shiftDay, withRule } from "./recurrence";
 
 // What the composer can do with the words in it. Task and Event come from
 // the core's readings (quick_parse.ts); Journal and Ask AI are the app's
@@ -164,7 +164,7 @@ export function readTasks(store: Store, r: Readings, day: string | null): Parsed
 
 function taskLabel(store: Store, reading: TaskReading, today?: string) {
   if (reading.tasks.length > 1) return `${reading.tasks.length} tasks`;
-  const t = reading.tasks[0];
+  const t = nextDue(store, reading.tasks[0]);
   const day = t.scheduled_at?.slice(0, 10) ?? t.due_on;
   if (!day) return "Task";
   const time = t.scheduled_at ? ` ${wallTime(store, t.scheduled_at)}` : "";
@@ -176,8 +176,46 @@ function eventLabel(store: Store, e: EventReading, today?: string) {
   return `Event · ${capital(fmtDay(eventDay(store, e), today))}${span}`;
 }
 
-// An event with no day in its words is made today.
-const eventDay = (store: Store, e: EventReading) => e.date ?? store.today?.date ?? new Date().toISOString().slice(0, 10);
+// The minutes into its day an event starts, and its length.
+function eventMinutes(e: EventReading, time: string) {
+  const [hour, minute] = time.split(":").map(Number);
+  return [hour * 60 + minute, e.duration_minutes && e.duration_minutes > 0 ? e.duration_minutes : 60];
+}
+
+// The first day from `day` on that a repeat meets on and that fits, or `day`
+// when none does.
+function firstDay(store: Store, repeat: string, day: string, fits: (on: string) => boolean) {
+  if (fits(day)) return day;
+  const noon = instant(day, 12, 0, store.timezone).toISOString();
+  const series = { starts_at: noon, ends_at: noon, recurrence: repeat, timezone: store.timezone } as CalendarEvent;
+  // Two weeks nearly always hold it, and a year of days is slow to list.
+  const within = (days: number) => occurrencesIn(series, day, shiftDay(day, days)).map(occurrenceDate).find((on) => on > day && fits(on));
+  return within(14) ?? within(400) ?? day;
+}
+
+// Today's time has gone by, so what repeats starts on a later day.
+const isOver = (store: Store, day: string, at: Date) => day === store.today?.date && at.getTime() <= Date.now();
+
+// The day an event starts on, today when its words name none. A repeating
+// event takes its times on the clock from its first meeting, so it starts on
+// the first one still ahead whose start and end no clock change skips.
+function eventDay(store: Store, e: EventReading) {
+  const day = e.date ?? store.today?.date ?? new Date().toISOString().slice(0, 10);
+  if (!e.repeat || !e.time) return day;
+  const zone = store.timezone;
+  const [start, length] = eventMinutes(e, e.time);
+  return firstDay(store, e.repeat, day, (on) => !isOver(store, on, instant(on, 0, start, zone)) && [start, start + length].every((at) =>
+    toInput(instant(on, 0, at, zone), zone) === toInput(instant(on, 0, at, "UTC"), "UTC")));
+}
+
+// A repeating task at a time today that has gone by is first due on its
+// next day.
+function nextDue(store: Store, t: IntentTask): IntentTask {
+  if (!t.recurrence || !t.scheduled_at) return t;
+  const [day, time] = t.scheduled_at.split("T");
+  const on = firstDay(store, t.recurrence, day, (at) => !isOver(store, at, new Date(wallInstant(store, `${at}T${time}`))));
+  return on === day ? t : { ...t, due_on: on, scheduled_at: `${on}T${time}` };
+}
 
 function eventSpan(store: Store, e: EventReading) {
   const { starts_at, ends_at } = eventTimes(store, e);
@@ -213,7 +251,8 @@ function eventPreview(store: Store, e: EventReading) {
 
 // A core task as the fields a new task is made with. A task without a day
 // written on another day's note is due that day.
-export function asParsed(store: Store, t: IntentTask, day: string | null): Parsed {
+export function asParsed(store: Store, read: IntentTask, day: string | null): Parsed {
+  const t = nextDue(store, read);
   return {
     title: t.title, due_on: t.due_on ?? (t.scheduled_at ? t.scheduled_at.slice(0, 10) : day), scheduled_at: t.scheduled_at ? wallInstant(store, t.scheduled_at) : null,
     duration_minutes: t.duration_minutes, priority: t.priority, tags: t.tags, project_id: t.project_id, recurrence: t.recurrence, location: t.location, assignee_id: null
@@ -236,10 +275,12 @@ function eventTimes(store: Store, e: EventReading) {
   const zone = store.timezone;
   const day = eventDay(store, e);
   if (!e.time) return { all_day: true, starts_at: instant(day, 0, 0, zone).toISOString(), ends_at: instant(shiftDay(day, 1), 0, 0, zone).toISOString() };
-  const [hour, minute] = e.time.split(":").map(Number);
-  const start = instant(day, hour, minute, zone);
-  const minutes = e.duration_minutes && e.duration_minutes > 0 ? e.duration_minutes : 60;
-  return { all_day: false, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + minutes * 60000).toISOString() };
+  const [at, length] = eventMinutes(e, e.time);
+  const start = instant(day, 0, at, zone);
+  // Each meeting is as long as the first is on the clock, so a repeating
+  // event ends by the clock too.
+  const end = e.repeat ? instant(day, 0, at + length, zone) : new Date(start.getTime() + length * 60000);
+  return { all_day: false, starts_at: start.toISOString(), ends_at: end.toISOString() };
 }
 
 export function eventAttrs(store: Store, e: EventReading): Partial<CalendarEvent> {

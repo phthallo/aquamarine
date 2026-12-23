@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { composerReadings, eventAttrs, readTasks, taskAttrs } from "../src/composer_readings";
 import { parseLine, readingsOf, workflowsNamed } from "../src/quick_parse";
+import { occurrencesIn } from "../src/recurrence";
 import type { Store } from "../src/store";
+import type { CalendarEvent } from "../src/types";
 import { wasmReady } from "../src/wasm";
 import { dateOrder } from "../src/date_phrases";
 
@@ -80,6 +82,9 @@ describe("a line typed on another day's page", () => {
     ["gym every weekday 9am", "2026-11-07", "Task · Today 09:00", "Event · Today 09:00–10:00", "2026-11-03", "2026-11-02T22:00:00.000Z"],
     ["watch tonight's game 5pm", "2026-11-04", "Task · Tomorrow 17:00", "Event · Tomorrow 17:00–18:00", "2026-11-04", "2026-11-04T06:00:00.000Z"],
     ["dinner at 5pm", "2026-11-04", "Task · Tomorrow 17:00", "Event · Tomorrow 17:00–18:00", "2026-11-04", "2026-11-04T06:00:00.000Z"],
+    ["gym every tuesday 5pm", "2026-11-10", "Task · Today 17:00", "Event · Today 17:00–18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"],
+    ["gym friday at 24:00", "2026-11-04", "Task · Sat 7 00:00", "Event · Sat 7 00:00–01:00", "2026-11-07", "2026-11-06T13:00:00.000Z"],
+    ["gym every friday at 24:00", "2026-11-04", "Task · Sat 7 00:00", "Event · Sat 7 00:00–01:00", "2026-11-07", "2026-11-06T13:00:00.000Z"],
     ["dinner at 5pm", "2026-11-02", "Task · Yesterday 17:00", "Event · Yesterday 17:00–18:00", "2026-11-02", "2026-11-02T06:00:00.000Z"],
     ["dinner today at 5pm", "2026-11-04", "Task · Today 17:00", "Event · Today 17:00–18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"],
     ["dinner tonight at 5pm", "2026-11-04", "Task · Today 17:00", "Event · Today 17:00–18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"]
@@ -105,6 +110,63 @@ describe("a line typed on another day's page", () => {
     const read = composerReadings(store, text, { ai: false, day });
     expect(read.fallback).toBe(picked);
     expect(read.list.map((r) => r.id)).toContain("task");
+  });
+});
+
+// Typed at 15:00 on Tuesday 3 November in Sydney.
+describe("something that repeats at a time that has gone by today", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["gym every tuesday 7am", "Tue 10 Nov 07:00", "2026-11-09T20:00:00.000Z"],
+    ["gym every tuesday 3pm", "Tue 10 Nov 15:00", "2026-11-10T04:00:00.000Z"],
+    ["gym every tuesday 5pm", "Today 17:00", "2026-11-03T06:00:00.000Z"],
+    ["gym every weekday 7am", "Tomorrow 07:00", "2026-11-03T20:00:00.000Z"],
+    ["gym every day 7am", "Tomorrow 07:00", "2026-11-03T20:00:00.000Z"],
+    ["gym 7am", "Today 07:00", "2026-11-02T20:00:00.000Z"]
+  ])("%j starts %s", async (text, when, at) => {
+    await wasmReady;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T04:00:00Z"));
+    const store = {
+      timezone: "Australia/Sydney", pref: () => undefined, projects: new Map(), members: [], today: { date: "2026-11-03" },
+      memberName: () => null, clock: (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Australia/Sydney", hour: "2-digit", minute: "2-digit" })
+    } as unknown as Store;
+    const read = composerReadings(store, text, { ai: false, day: null });
+    const label = (id: string) => read.list.find((r) => r.id === id)!.label;
+    expect(label("task")).toBe(`Task · ${when}`);
+    expect(label("event")).toMatch(`Event · ${when}–`);
+    expect(taskAttrs(readTasks(store, read, null)[0])).toMatchObject({ scheduled_at: at });
+    expect(eventAttrs(store, read.event!).starts_at).toBe(at);
+  });
+});
+
+// Sydney's clocks go back at 03:00 on Sunday 5 April 2026, and forward at
+// 02:00 on Sunday 4 October 2026. A series takes its clock times from its
+// first meeting, so a wrong first one is wrong every week.
+describe("an event that repeats across a clock change", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["yoga every sunday 2:30am", "2026-04-02", "Event · Sun 5 02:30–03:30", "2026-04-04T15:30:00.000Z"],
+    ["yoga every sunday 2:30am", "2026-10-01", "Event · Sun 11 Oct 02:30–03:30", "2026-10-10T15:30:00.000Z"],
+    ["yoga every sunday 1:30am", "2026-10-01", "Event · Sun 11 Oct 01:30–02:30", "2026-10-10T14:30:00.000Z"],
+    ["yoga every day 2:30am", "2026-10-04", "Event · Tomorrow 02:30–03:30", "2026-10-04T15:30:00.000Z"]
+  ])("%j typed on %s starts on a day that has its times", async (text, today, chip, starts_at) => {
+    await wasmReady;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${today}T02:00:00Z`));
+    const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Australia/Sydney", hour: "2-digit", minute: "2-digit" });
+    const store = {
+      timezone: "Australia/Sydney", pref: () => undefined, projects: new Map(), members: [], today: { date: today },
+      memberName: () => null, clock: time
+    } as unknown as Store;
+    const read = composerReadings(store, text, { ai: false, day: null });
+    expect(read.list.find((r) => r.id === "event")!.label).toBe(chip);
+    const saved = eventAttrs(store, read.event!) as CalendarEvent;
+    expect(saved.starts_at).toBe(starts_at);
+    const later = occurrencesIn(saved, "2026-11-08", "2026-11-08").filter((o) => o.starts_at.startsWith("2026-11-07"));
+    expect(later.map((o) => `${time(o.starts_at)}–${time(o.ends_at)}`)).toEqual([chip.slice(-11)]);
   });
 });
 

@@ -285,11 +285,16 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     out
 }
 
-/// The first day from today on that a repeat with named weekdays meets on,
+/// The first day from `from` on that a repeat with named weekdays meets on,
 /// or none for any other repeat.
-fn first_meeting(repeat: Option<&str>, today: NaiveDate) -> Option<NaiveDate> {
+fn first_meeting(repeat: Option<&str>, from: NaiveDate) -> Option<NaiveDate> {
     let rule = recurrence::Rule::parse(repeat?)?;
-    (!rule.days.is_empty()).then(|| rule.aligned_day(today))
+    (!rule.days.is_empty()).then(|| rule.aligned_day(from))
+}
+
+/// The day a line's time was put on: today, or tomorrow for 24:00.
+fn time_day(line: &Parsed, today: NaiveDate) -> NaiveDate {
+    line.scheduled_at.map_or(today, |at| at.date())
 }
 
 /// `readings` of words typed on the page of `day`: a task or an event that
@@ -325,17 +330,16 @@ pub fn readings_on(text: &str, s: &Settings, day: NaiveDate) -> Vec<Reading> {
                     if task.due_on.is_some() {
                         continue;
                     }
-                    let (_, repeat) = event_line(&line.text, s.today, s.order, &core(s));
-                    let to = first_meeting(repeat.as_deref(), s.today)
-                        .unwrap_or_else(|| day_of(&line.text));
-                    let due = match &mut task.scheduled_at {
-                        Some(at) => {
-                            let due = moved(&at[..10], to);
-                            *at = format!("{due}{}", &at[10..]);
-                            due
-                        }
-                        None => ymd(to),
+                    let (event, repeat) = event_line(&line.text, s.today, s.order, &core(s));
+                    let meets = first_meeting(repeat.as_deref(), time_day(&event, s.today));
+                    let due = match (meets, &task.scheduled_at) {
+                        (Some(day), _) => ymd(day),
+                        (None, Some(at)) => moved(&at[..10], day_of(&line.text)),
+                        (None, None) => ymd(day_of(&line.text)),
                     };
+                    if let Some(at) = &mut task.scheduled_at {
+                        *at = format!("{due}{}", &at[10..]);
+                    }
                     task.due_on = Some(due);
                 }
             }
@@ -663,7 +667,7 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     let (mut parsed, repeat) = event_line(text, s.today, s.order, &core(s));
     parsed.due_on = parsed
         .due_on
-        .or_else(|| first_meeting(repeat.as_deref(), s.today));
+        .or_else(|| first_meeting(repeat.as_deref(), time_day(&parsed, s.today)));
     let event = event_of(parsed, repeat, s);
     let noun = words.iter().any(|w| {
         EVENT_WORDS.contains(&w.lower.as_str())
@@ -1876,6 +1880,12 @@ mod tests {
             ("gym weekdays", 7, 3, None),
             ("gym every mon and wed 5pm", 2, 4, Some("2026-11-04T17:00")),
             ("gym every mon and wed 5pm", 7, 4, Some("2026-11-04T17:00")),
+            ("gym every tuesday 5pm", 10, 3, Some("2026-11-03T17:00")),
+            // 24:00 is the start of the next day.
+            ("gym friday at 24:00", 4, 7, Some("2026-11-07T00:00")),
+            ("gym at 24:00 on fridy", 4, 7, Some("2026-11-07T00:00")),
+            ("gym every friday at 24:00", 10, 7, Some("2026-11-07T00:00")),
+            ("gym every weekday at 24:00", 2, 4, Some("2026-11-04T00:00")),
         ];
         for (line, page, due, at) in tasks {
             let read = readings_on(line, &s, date(page));
@@ -1907,6 +1917,11 @@ mod tests {
             ("gym every weekday 9am", 7, 3, Some("09:00")),
             ("gym every mon and wed 5pm", 7, 4, Some("17:00")),
             ("gym every day 5pm", 10, 10, Some("17:00")),
+            ("gym every tuesday 5pm", 10, 3, Some("17:00")),
+            ("gym friday at 24:00", 4, 7, Some("00:00")),
+            ("gym at 24:00 on fridy", 4, 7, Some("00:00")),
+            ("gym every friday at 24:00", 10, 7, Some("00:00")),
+            ("gym every weekday at 24:00", 2, 4, Some("00:00")),
         ];
         for (line, page, day, time) in events {
             let read = readings_on(line, &s, date(page));
