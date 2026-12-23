@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import { byDay, fetchActivity, noun, RECORD_TYPES, undoPlan, verbLine, writerLabel, type Receipt, type WriterFilter } from "../activity";
+import { byDay, changedFields, fetchActivity, noun, RECORD_TYPES, undoPlan, verbLine, writerLabel, type Receipt, type WriterFilter } from "../activity";
 import { dayLabel, fmtFullDate, parseTime } from "../format";
 import { dayOf } from "../zone";
 import { summaryText } from "../ai_session";
@@ -163,7 +163,9 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
               <For each={x().items}>{(item) => (
                 <li>
                   <span>{itemTitle(props.store, item) ?? `An encrypted ${noun(item)}`}</span>
-                  <span class="hint">{item.action}{item.fields.length ? `: ${item.fields.join(", ").replace(/_/g, " ")}` : ""}</span>
+                  <Show when={[single() || (item.action === "updated" && item.fields.length) ? "" : item.action, changedFields(item)].filter(Boolean).join(", ")}>
+                    {(line) => <span class="hint">{line()}</span>}
+                  </Show>
                 </li>
               )}</For>
               <Show when={x().count > x().items.length}><li class="hint">{x().count - x().items.length} more</li></Show>

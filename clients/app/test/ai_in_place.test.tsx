@@ -98,6 +98,24 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("names a proposed change's fields and values in the app's words", async () => {
+    const tasks = [
+      { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [], assignee_id: "u1", reminder_minutes: 0, blocked_by: [] },
+      { id: "t2", title: "Find the list", status: "inbox", position: 2, tags: [] }
+    ];
+    const members = [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", you: true }, { id: "m2", role: "member", user_id: "u2", name: "Ben" }];
+    // The fake server's today is 3 November 2026.
+    const snooze = new Date(2026, 10, 4, 9);
+    const { store } = await ask("inbox", [
+      { id: "a1", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", assignee: "u2", blocked_by: ["t2"], reminder_minutes: 1440, snoozed_until: snooze.toISOString() } },
+      { id: "a2", tool: "tasks_update", summary: "Change task “Find the list”", arguments: { id: "t2", assignee: "me" } }
+    ], { server: { tasks, members } });
+    const fields = (id: string) => [...content().querySelectorAll(`[data-ref="task:${id}"] .ai-field`)].map((f) => f.textContent!.trim());
+    expect(fields("t1")).toEqual(["Assignee Ada → Ben", "Blocked by none → Find the list", "Reminder At the time → 1 day before", "Snooze none → tomorrow 09:00"]);
+    expect(fields("t2")).toEqual(["Assignee none → Ada"]);
+    store.stop();
+  });
+
   it("shows a proposed note edit as a diff without saving it, then replaces the body on Accept all", async () => {
     const pages = [{ id: "p1", title: "Shopping", body: "Buy eggs today", icon: null, updated_at: "2026-11-01T10:00:00Z" }];
     const { server, store } = await ask("page/p1", [{ id: "a1", tool: "notes_update", summary: "Edit note “Shopping”", arguments: { id: "p1", body: "Buy milk today" } }], { server: { pages } });

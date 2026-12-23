@@ -11,7 +11,7 @@ import { attempt, deleteNote, finishTask, notice, skipTask } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
-import { fmtDate, fmtMinutes, fmtTime, isoDate } from "../format";
+import { fmtBefore, fmtDate, fmtMinutes, fmtTime, isoDate } from "../format";
 import { formatRule, parseRule } from "../recurrence";
 import { taskRepeatToRule } from "../repeat";
 import { RepeatField } from "./repeat_field";
@@ -857,12 +857,11 @@ const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880];
 // time, or work start on the due date, as wall-clock "YYYY-MM-DDTHH:MM"),
 // with how far before it is. Without `at` only the distance shows.
 export function reminderLabel(minutes: number, at: string, timeFormat?: string) {
-  const before = minutes % 1440 === 0 ? `${minutes / 1440} ${minutes === 1440 ? "day" : "days"}` : fmtMinutes(minutes);
   const base = at ? new Date(at) : null;
-  if (!base || Number.isNaN(base.getTime())) return minutes === 0 ? "At the time" : `${before} before`;
+  if (!base || Number.isNaN(base.getTime())) return fmtBefore(minutes);
   const when = new Date(base.getTime() - minutes * 60000);
   const moment = `At ${fmtTime(when.toISOString(), timeFormat)} on ${fmtDate(when)}`;
-  return minutes === 0 ? moment : `${moment} · ${before} before`;
+  return minutes === 0 ? moment : `${moment} · ${fmtBefore(minutes)}`;
 }
 
 // The Add row, in the order people reach for them; `focus` is the control
