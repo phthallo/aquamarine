@@ -109,6 +109,7 @@ export type WorkRowProps = {
 // A piece of AI work that ended: its name, what came of it and when, and a
 // second line with the change or the error where there is one. `runs` is how
 // many the row stands for. `more` counts the changes `detail` doesn't name.
+// `also` follows `detail` and stays whole when `detail` is cut.
 export function FinishedRow(props: {
   writer: WorkWriter
   name: string
@@ -118,6 +119,7 @@ export function FinishedRow(props: {
   tone?: "quiet" | "review" | "failed" | undefined
   when: string
   detail?: string | undefined
+  also?: string
   more?: number
   onOpen: () => void
 }) {
@@ -138,7 +140,7 @@ export function FinishedRow(props: {
         <span class="uc-work-result">{props.result}</span>
         <span class="uc-work-when">{props.when}</span>
         <Show when={props.detail}>
-          <span class="uc-work-detail"><span>{props.detail}</span><Show when={props.more}><span class="uc-work-more">, and {props.more} more</span></Show></span>
+          <span class="uc-work-detail"><span>{props.detail}</span><Show when={props.also}><span> {props.also}</span></Show><Show when={props.more}><span class="uc-work-more">, and {props.more} more</span></Show></span>
         </Show>
       </button>
     </li>

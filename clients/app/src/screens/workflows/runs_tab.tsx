@@ -6,6 +6,7 @@ import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
 import { proseDates } from "../../note_links";
 import { attempt, notice } from "../../notify";
+import { asSentence } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
 import { Button } from "~/ui/button";
@@ -89,10 +90,14 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
 
   const filtered = () => !!(q() || workflow() || result() || days());
   const undoable = (r: AiRun) => r.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable && !a.remote);
-  const summary = (r: AiRun) => {
-    const state = runState(store(), r);
-    return r.status === "failed" && r.error ? `${state.text}: ${r.error}` : state.text;
+  // The result, with the error of a run that failed. What else came of that run
+  // is apart, so that a long error doesn't cut it off.
+  const parts = (r: AiRun): [string, string?] => {
+    const { text, result, also } = runState(store(), r);
+    if (r.status !== "failed" || !r.error) return [text];
+    return also ? [`${result}: ${asSentence(r.error)}`, also] : [`${result}: ${r.error}`];
   };
+  const summary = (r: AiRun) => parts(r).join(" ");
   // The first line of the reply of a run that changed nothing.
   const said = (r: AiRun) => (runState(store(), r).text === "No changes" && r.reply ? proseDates(r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]!) : "");
 
@@ -144,9 +149,11 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
                 const open = (run?: string) => { if (r.workflow) props.onOpen(r.workflow.id, run); };
                 const failed = () => runState(store(), r).tone === "error";
                 // A failed run's row and text open the workflow at that run.
-                const outcome = () => (
-                  <Show when={failed()} fallback={<>{summary(r)}<Show when={said(r)}>{(text) => <>{" "}<span class="workflows-said">{text()}</span></>}</Show></>}>
-                    <Button variant="link" data-tone="danger" class="workflows-failed" aria-label={`${summary(r)}, ${r.workflow?.name ?? "Workflow"}`} onClick={() => open(r.id)}>{summary(r)}</Button>
+                const outcome = (oneLine?: boolean) => (
+                  <Show when={failed()} fallback={<>{summary(r)}<Show when={said(r)}>{(text) => <>. <span class="workflows-said">{text()}</span></>}</Show></>}>
+                    <Button variant="link" data-tone="danger" class="workflows-failed" aria-label={`${summary(r)}, ${r.workflow?.name ?? "Workflow"}`} onClick={() => open(r.id)}>
+                      <Show when={oneLine} fallback={summary(r)}><span>{parts(r)[0]}</span><Show when={parts(r)[1]}>{(also) => <span> {also()}</span>}</Show></Show>
+                    </Button>
                   </Show>
                 );
                 return (
@@ -155,7 +162,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
                       <button type="button" class="gview-open" onClick={() => open()}>{r.workflow?.name ?? "Workflow"}</button>
                       <span class="hint workflows-under">{outcome()}</span>
                     </td>
-                    <td class="workflows-result" title={said(r) || summary(r)}><span>{outcome()}</span></td>
+                    <td class="workflows-result" title={said(r) || summary(r)}><span>{outcome(true)}</span></td>
                     <td class="num">{shortWhen(r.created_at, store().timeFormat, store().timezone)}</td>
                     <td class="workflows-act"><Show when={action(r)}>{(a) => (
                       <Button size="sm" variant="ghost" disabled={busy() === r.id} aria-label={`${a().label} ${r.workflow?.name ?? ""}`} onClick={() => void a().run()}>{a().label}</Button>

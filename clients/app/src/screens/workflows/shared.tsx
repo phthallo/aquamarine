@@ -30,8 +30,9 @@ export function shortWhen(iso: string, timeFormat?: string, tz?: string) {
   return day === today ? fmtTime(iso, timeFormat, tz) : dayLabel(day, today);
 }
 
-// How a run stands, in a few words, and whether its row starts open.
-export function runState(store: Store, r: AiRun): { text: string; tone?: "warn" | "error"; open?: boolean } {
+// How a run stands, in a few words, and whether its row starts open. `text` is
+// the `result` with what else came of the run (`also`).
+export function runState(store: Store, r: AiRun): { text: string; result: string; also?: string | undefined; tone?: "warn" | "error"; open?: boolean } {
   const latest = r.actions.map((a) => store.ai.latest(a));
   const count = (wanted: (a: AiAction) => boolean) => latest.filter(wanted).length;
   const saved = (a: AiAction) => a.status === "applied" || (a.status === "proposed" && !!a.auto_apply);
@@ -48,8 +49,11 @@ export function runState(store: Store, r: AiRun): { text: string; tone?: "warn" 
     dismissed: count((a) => a.status === "rejected"),
     sent: count((a) => saved(a) && told(a))
   });
+  const more = also && also.charAt(0).toLowerCase() + also.slice(1);
   return {
-    text: also ? `${text}, ${also.charAt(0).toLowerCase()}${also.slice(1)}` : text,
+    text: more ? `${text}, ${more}` : text,
+    result: text,
+    also: more,
     ...(tone === "review" ? { tone: "warn", open: true } : tone === "failed" && { tone: "error", open: true })
   };
 }

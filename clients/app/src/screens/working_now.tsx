@@ -10,7 +10,7 @@ import { sitesDone } from "../browser_task";
 import { fmtMinutes, fmtRelative, fmtTime, noteTitle, quotedDays } from "../format";
 import { plainText } from "../markdown";
 import { summaryText } from "../ai_session";
-import { changes, runResult, type RunResult } from "../run_result";
+import { asSentence, changes, runResult, type RunResult } from "../run_result";
 import { setTodayTab } from "../needs";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
@@ -126,15 +126,16 @@ function List(props: { store: Store; nav: Nav; items: WorkItem[]; steps?: number
 const resultOf = (item: FinishedItem) => runResult({ saving: 0, undone: 0, dismissed: 0, ...item, failed: item.failed ?? 0 });
 
 // What came of a run that ended, with the change or the error for a second
-// line.
-function outcomeOf(item: FinishedItem): { result: string; tone?: RunResult["tone"]; detail?: string | undefined; more?: number } {
+// line. What else came of it follows an error and stands before a change.
+function outcomeOf(item: FinishedItem): { result: string; tone?: RunResult["tone"]; detail?: string | undefined; also?: string; more?: number } {
   const { text, tone, also } = resultOf(item);
   const change = item.status !== "failed" && item.change;
   const line = change ? summaryText(change) : plainText(item.summary);
+  const error = item.status === "failed" && line;
   return {
     result: text,
     ...(tone && { tone }),
-    detail: [also, line].filter(Boolean).join(". "),
+    ...(error && also ? { detail: asSentence(error), also } : { detail: [also, line].filter(Boolean).join(". ") }),
     ...(change && { more: (item.proposed || item.failed || item.made) - 1 })
   };
 }

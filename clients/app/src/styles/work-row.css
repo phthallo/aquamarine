@@ -123,13 +123,17 @@
 :root[data-eink="on"] :is(.working-widget, .working-sheet) { --uc-ended-one: 56px; --uc-ended-two: 56px; }
 
 /* The smallest tiles, where a name beside the result would keep only a word:
-   the result goes under the name, in place of the change or the error, and
-   Stop under how far along the run is. 360px, and 408px on e-ink. */
+   the result goes under the name, in place of the change, and Stop under how
+   far along the run is. After "Failed" comes the reason, as far as it fits.
+   360px, and 408px on e-ink. */
 @container pane (width < 24em) {
   .working-widget { --uc-ended-one: var(--uc-ended-two); }
   .working-widget .uc-work-row { grid-template-columns: 18px minmax(0, 1fr); }
   .working-widget .uc-work-result { grid-area: 2 / 2; }
-  .working-widget .uc-work-detail { display: none; }
+  .working-widget .uc-work-ended:not([data-tone="failed"]) .uc-work-detail { display: none; }
+  .working-widget .uc-work-ended[data-tone="failed"] { grid-template-columns: 18px minmax(0, max-content) minmax(0, 1fr); }
+  .working-widget .uc-work-ended[data-tone="failed"] .uc-work-name { grid-column-end: -1; }
+  .working-widget .uc-work-ended[data-tone="failed"] .uc-work-detail { grid-area: 2 / 3; }
   .working-widget .uc-work-stop { grid-area: 3 / 2; margin-top: 4px; }
   .working-widget .working-ended-head { grid-template-columns: minmax(0, 1fr) auto; }
 }
