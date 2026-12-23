@@ -9,10 +9,14 @@
 :root[data-eink="on"] .needs-card { border-color: var(--line); }
 .needs-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .needs-card.needs-small { flex-direction: row; align-items: center; gap: 6px; min-height: 44px; padding: 4px 4px 4px 14px; }
-.needs-text { flex: 1; min-width: 0; font-size: var(--text-base); overflow: hidden; text-overflow: ellipsis; }
+.needs-text { flex: 1; min-width: 0; font-size: var(--text-base); overflow: hidden; overflow-wrap: anywhere; }
 /* The words a small suggestion came from, shown rather than in a tooltip
    so touch can read them. */
 .needs-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; font-size: var(--text-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+/* A detail that opens a note: not clipped, so its focus ring and its hit area
+   on touch show in full. */
+.needs-text:has(> .needs-open) { overflow: visible; }
+.needs-open { display: block; margin-top: 2px; border: 0; white-space: normal; text-align: start; }
 .needs-x { color: var(--ink-3); }
 /* An added, filed or dismissed one, in its place: quiet, with Undo. */
 .needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 14px; font-size: var(--text-sm); color: var(--ink-2); }
@@ -72,8 +76,8 @@
 .needs-status-agent { display: flex; flex-direction: column; gap: 8px; }
 /* Quiet links get a 44px hit area on touch without moving the text. */
 @media (pointer: coarse) {
-  .needs-agent-status [data-variant="link"], .needs-status [data-variant="link"], .needs-review [data-variant="link"] { position: relative; }
-  .needs-agent-status [data-variant="link"]::after, .needs-status [data-variant="link"]::after, .needs-review [data-variant="link"]::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+  .needs-agent-status [data-variant="link"], .needs-status [data-variant="link"], .needs-review [data-variant="link"], .needs-open { position: relative; }
+  .needs-agent-status [data-variant="link"]::after, .needs-status [data-variant="link"]::after, .needs-review [data-variant="link"]::after, .needs-open::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
 }
 /* A stuck task (screens/stuck_tasks.tsx): its title opens it. */
 .stuck-title { align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: 600; color: var(--ink); text-align: left; overflow-wrap: anywhere; cursor: pointer; }

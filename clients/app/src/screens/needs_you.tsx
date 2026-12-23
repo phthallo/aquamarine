@@ -11,17 +11,19 @@ import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, AiContext } from "../types";
-import type { FileFound } from "../capture";
+import { startAsked, type FileFound } from "../capture";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
 import { summaryText, type BulkVerb } from "../ai_session";
-import { noteTitle } from "../format";
+import { fmtDate, localDay, noteTitle } from "../format";
+import { dayOf } from "../zone";
+import { pageOf } from "../filing";
 import { askLater, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dropPaused, dropRemoteQuestion, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTitle, setTrayAnswering, todayOf, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow } from "../needs";
+import { agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dropPaused, dropRemoteQuestion, dropToStart, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTitle, setTrayAnswering, todayOf, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { needsWords } from "../needs_words";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
@@ -105,6 +107,10 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
   const browsing = () => (store(), browserNeeds(props.store));
+  // Those started here stay, as a line that says so, until the tab is left.
+  const [started, setStarted] = createSignal<ToStart[]>([]);
+  const toStart = () => (store(), [...workflowsToStart(props.store).filter((w) => !started().some((s) => s.id === w.id)), ...started()]
+    .sort((a, b) => b.at.localeCompare(a.at)));
   const offers = () => host()?.trayRows(today()) ?? [];
   const people = () => host()?.peopleProposals(today()) ?? [];
   // Mounted from the first proposal on, so the Added line and its Undo
@@ -117,12 +123,12 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const PeopleProposals = lazy(() => (hostFor(props.store) as ExtensionHost).peopleProposalView());
   const asks = () => askLater(props.store);
   const noteTitleOf = (id: string) => {
-    const page = props.store.pages.get(id) ?? [...props.store.pages.values()].find((p) => props.store.serverId(p.id) === id);
+    const page = pageOf(props.store, id);
     return page ? noteTitle(page) : "a note";
   };
   const watches = () => (store(), failingWatches(props.store));
   const status = () => statusOnly().length || watches().length;
-  const decisions = () => deciding().length || asked().length || remote().length || browsing().length || offers().length || proposing() || found().length || toFile().length || asks().length;
+  const decisions = () => deciding().length || asked().length || remote().length || browsing().length || offers().length || proposing() || found().length || toFile().length || asks().length || toStart().length;
 
   // The first agent or workflow with something to decide starts open,
   // unless this device folded it; a group stays as this device left it.
@@ -191,6 +197,27 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     const waiting = lines().filter((l) => l.send);
     setLines([]);
     for (const line of waiting) void attempt(line.send!);
+  };
+
+  const askedOn = (w: ToStart) => {
+    const day = dayOf(new Date(w.at), props.store.timezone);
+    return `Asked ${day === today() ? "today" : fmtDate(localDay(day))}`;
+  };
+  const run = async (w: ToStart) => {
+    try {
+      if (!(await startAsked(props.store, w.workflow_id, w.id))) return;
+      setStarted([...started(), w]);
+      props.store.captureChat.workflowAnswered(w.id, true);
+    } catch (e) {
+      // A start that failed can use up the request.
+      void refreshNeeds(props.store);
+      throw e;
+    }
+  };
+  const dismissStart = async (w: ToStart) => {
+    await props.store.api.dismissAskedWorkflow(w.id);
+    dropToStart(w.id);
+    props.store.captureChat.workflowAnswered(w.id, false);
   };
 
   let list!: HTMLDivElement;
@@ -288,6 +315,12 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
                 return true;
               }} />
           )}</For>
+          <Group title="Workflows to run" items={toStart()} action="Run" keyOf={laterKey.start}
+            label={(w) => w.workflow_name} detail={askedOn}
+            done={(w) => (started().includes(w) ? `Started “${w.workflow_name}”` : null)}
+            next={{ label: "Open workflow", go: (w) => props.nav.go(`workflows?workflow=${w.workflow_id}`) }}
+            open={(w) => { const page = pageOf(props.store, w.page_id); return page && (() => props.nav.page(page.id)); }}
+            add={run} dismiss={dismissStart} />
           <For each={browsing().map((b) => b.id)}>{(id) => (
             <Show when={browsing().find((b) => b.id === id)}>{(item) => <BrowserAsk store={props.store} nav={props.nav} item={item()} />}</Show>
           )}</For>
@@ -313,8 +346,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
             undo={(f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id))} />
           <Group title="Suggestions to answer" items={asks()} action="Open" keyOf={laterKey.ask}
             label={(a) => `${a.label} in ${noteTitleOf(a.pageId)}`} detail={(a) => a.text} done={() => null}
-            add={async (a) => props.nav.page(a.pageId)} dismiss={async (a) => dismissAskLater(props.store, a)}
-            undo={async () => {}} />
+            add={async (a) => props.nav.page(a.pageId)} dismiss={async (a) => dismissAskLater(props.store, a)} />
         </Show>
         <Show when={status()}>
           <section class="needs-status" aria-label="Agents and workflows">
@@ -492,14 +524,26 @@ function Reply(props: { store: Store; nav: Nav; id: string; agent: AgentRef | nu
   );
 }
 
-// "Dismissed “…”" with Undo, in the dismissed item's place. The dismissed
-// card took the focus with it, so Undo gets it.
+// Focuses `el` when the card it stands for took the focus with it.
+const take = (el: HTMLElement) => queueMicrotask(() => {
+  const at = document.activeElement;
+  if (!at || at === document.body) el.focus();
+});
+
+// What was done, in the item's place, with what to open next.
+function NextLine(props: { text: string; label: string; go: () => void }) {
+  const id = createUniqueId();
+  return (
+    <p class="needs-done" aria-live="polite">
+      <span id={id}>{props.text}</span>
+      <Button ref={take} variant="link" size="sm" tone="quiet" aria-describedby={id} onClick={props.go}>{props.label}</Button>
+    </p>
+  );
+}
+
+// "Dismissed “…”" with Undo, in the dismissed item's place.
 function DismissedLine(props: { line: Dismissed | undefined }) {
   const needs = useNeeds();
-  const take = (el: HTMLElement) => queueMicrotask(() => {
-    const at = document.activeElement;
-    if (!at || at === document.body) el.focus();
-  });
   return (
     <Show when={props.line}>{(line) => (
       <p class="needs-done" aria-live="polite">
@@ -746,10 +790,14 @@ function Group<T>(props: {
   keyOf: (item: T) => string;
   label: (item: T) => string;
   detail: (item: T) => string;
+  // Opens what the detail names, when there is something to open.
+  open?: (item: T) => (() => void) | undefined;
   done: (item: T) => string | null;
   add: (item: T) => Promise<unknown>;
   dismiss: (item: T) => Promise<unknown>;
-  undo: (item: T) => Promise<unknown>;
+  undo?: (item: T) => Promise<unknown>;
+  // Beside `done` in place of Undo, for an action that can't be undone.
+  next?: { label: string; go: (item: T) => void };
   // The item's action when it is not Add; such a group has no "all" actions.
   action?: string;
 }) {
@@ -771,11 +819,13 @@ function Group<T>(props: {
         </div>
         <For each={shown()}>{(item) => (
           <Show when={!laterDismissed().has(props.keyOf(item))} fallback={<DismissedLine line={needs.lines().find((l) => l.key === props.keyOf(item))} />}>
-            <Show when={props.done(item)} fallback={<GroupRow label={props.label(item)} detail={props.detail(item)} action={props.action ?? "Add"} add={() => attempt(() => props.add(item))} dismiss={() => dismiss(item)} />}>{(text) => (
-              <p class="needs-done" aria-live="polite">
-                <span>{text()}</span>
-                <Button variant="link" size="sm" tone="quiet" onClick={() => attempt(() => props.undo(item))}>Undo</Button>
-              </p>
+            <Show when={props.done(item)} fallback={<GroupRow label={props.label(item)} detail={props.detail(item)} open={props.open?.(item)} action={props.action ?? "Add"} add={() => attempt(() => props.add(item))} dismiss={() => dismiss(item)} />}>{(text) => (
+              <Show when={props.next} fallback={
+                <p class="needs-done" aria-live="polite">
+                  <span>{text()}</span>
+                  <Button variant="link" size="sm" tone="quiet" onClick={() => attempt(async () => props.undo?.(item))}>Undo</Button>
+                </p>
+              }>{(next) => <NextLine text={text()} label={next().label} go={() => next().go(item)} />}</Show>
             )}</Show>
           </Show>
         )}</For>
@@ -787,15 +837,19 @@ function Group<T>(props: {
   );
 }
 
-function GroupRow(props: { label: string; detail: string; action: string; add: () => void; dismiss: () => void }) {
+function GroupRow(props: { label: string; detail: string; open?: (() => void) | undefined; action: string; add: () => void; dismiss: () => void }) {
   const [ref, primary] = usePrimary();
   return (
     <div class="needs-card needs-small" data-need tabindex="-1" ref={ref}>
       <span class="needs-text">
         {props.label}
-        <Show when={props.detail && props.detail.trim().toLowerCase() !== props.label.toLowerCase()}><span class="needs-detail">{props.detail}</span></Show>
+        <Show when={props.detail && props.detail.trim().toLowerCase() !== props.label.toLowerCase()}>
+          <Show when={props.open} fallback={<span class="needs-detail">{props.detail}</span>}>{(open) => (
+            <Button variant="link" size="sm" tone="quiet" class="needs-open" aria-label={`${props.detail}, open the note`} onClick={() => open()()}>{props.detail}</Button>
+          )}</Show>
+        </Show>
       </span>
-      <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={props.add}>{props.action}</Button>
+      <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" aria-label={`${props.action} ${props.label}`} onClick={props.add}>{props.action}</Button>
       <Dismiss label={props.label} onClick={props.dismiss} />
     </div>
   );
@@ -806,6 +860,6 @@ function filingPlace(store: Store, item: FileFound) {
   const { kind, destination_id: id } = item.block;
   if (kind === "recipe") return "Recipes";
   if (kind === "project") return (id && store.projects.get(id)?.name) || "a project";
-  const page = id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined;
+  const page = pageOf(store, id ?? null);
   return page ? noteTitle(page) : "the top level";
 }

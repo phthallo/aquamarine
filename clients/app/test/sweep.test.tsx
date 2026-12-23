@@ -230,7 +230,7 @@ describe("entries held unfiled while filing is set to Suggest", () => {
     expect(within(section).getByText("Dragon heist in Novel")).toBeTruthy();
     // The entry shows under its chip, not only in a tooltip, so touch can read it.
     expect(within(section).getByText("the dragon steals the crown").className).toBe("needs-detail");
-    fireEvent.click(within(section).getByRole("button", { name: "Add" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Add Dragon heist in Novel" }));
     await within(section).findByText("Filed “Dragon heist” in Novel");
     await store.flush();
     expect(made().parent_id).toBe("f1");

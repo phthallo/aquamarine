@@ -1,5 +1,5 @@
 import { isLocal, type Store } from "./store";
-import { ApiError, Superseded } from "./api";
+import { ApiError, Superseded, type TakenEntry } from "./api";
 import { isoDate } from "./format";
 import { dayOf } from "./zone";
 import { TASK_LINE } from "./quick_parse";
@@ -99,9 +99,10 @@ export interface CaptureMessage {
 }
 
 // Text from the phone's capture box (android_capture.ts). `again`: the page
-// got it before and may have written it, but never said so. `links`: as in
+// got it before and may have written it, but never said so. `sent`: the phone
+// may have sent it to the server, which then wrote it. `links`: as in
 // CaptureMessage.
-export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean; links?: number }
+export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean; sent?: true; links?: number }
 
 const FILE_LINK = /^\s*!?\[\[[^\]]+\]\]\s*$/;
 // `text` without the first `links` lines, as far as they still are file links.
@@ -114,8 +115,9 @@ function withoutLinks(text: string, links: number) {
 
 // `id` and `name` are the workflow's; `runId` names its run, so a start sent
 // twice makes one run. "ask" waits for the person to press Run, with `error`
-// when a start was refused.
-export interface AskedWorkflow { id: string; name: string; runId: string; state: "ask" | "starting" | "started"; error?: string }
+// when a start was refused; "queued" starts by itself, on the server or on a
+// device of the person's.
+export interface AskedWorkflow { id: string; name: string; runId: string; state: "ask" | "queued" | "starting" | "started"; error?: string }
 const askedIn = (run: AiRun) => run.blocks?.find((b): b is WorkflowBlock => b.type === "workflow");
 
 // Where the messages not written to the daily note are kept (Store.keptKey),
@@ -154,17 +156,42 @@ const PROMPT_MAX = 8000;
 interface EntryPlace { pageId: string; anchor: string }
 interface ToRun extends EntryPlace { id: string; sent: string; length: number; links?: number | undefined }
 // `run` is the AI run's id. `filed`: its links are saved and its filing began.
-interface Running extends ToRun { run: string; quick: string[]; filed?: true }
-// What an earlier `settle` of the same run did.
-interface SettledBefore { noted?: boolean; filed?: boolean }
+// `server`: the server wrote the entry and started the run, so it also takes
+// a request out of the note and starts the workflow asked for.
+interface Running extends ToRun { run: string; quick: string[]; filed?: true; server?: true }
+// What an earlier `settle` of the same run, or the server, did.
+interface SettledBefore { noted?: boolean; filed?: boolean; server?: boolean }
 interface ToRunList { waiting: ToRun[]; running: Running[]; asked: string[] }
 // The AI runs of messages that may ask for a workflow, kept until the run has
 // ended without one or the workflow has started, so a restart loses no
-// request. Ids only, so in plain text. Offered again on `day` only.
+// request. Ids only, so in plain text. Offered again on `day` only. `leftOut`:
+// the server took the entry, written at `sent`, out of its note, so it stays
+// listed until the person puts it back.
 const TO_START = "capture_to_start";
-interface ToStart { id: string; run: string; runId: string; day: string }
+interface ToStart { id: string; run: string; runId: string; day: string; leftOut?: { sent: string; meeting: string | null } }
 
 const idsOn = (list: ToRunList) => new Set([...list.asked, ...[...list.waiting, ...list.running].map((w) => w.id)]);
+
+// The part of a message's id that the server knows it by.
+const uuidOf = (message: CaptureMessage) => message.id.replace(/^c-/, "");
+
+// Starts the workflow `id` as the run `runId`, once however often it is sent,
+// and answers the workflow that run is of. Null when the workspace changed.
+export async function startAsked(store: Store, id: string, runId: string) {
+  const generation = store.generation;
+  const { startRunOnce } = await import("./device_workflows");
+  const workflows = await store.api.workflows();
+  if (store.stale(generation)) return null;
+  const workflow = workflows.find((w) => w.id === id);
+  if (!workflow) throw new Error("That workflow was deleted.");
+  const { run_id, workflow_id } = await startRunOnce(store, workflow, runId);
+  if (store.stale(generation)) return null;
+  // A window that read the message first may have started another one.
+  const started = workflows.find((w) => w.id === workflow_id) ?? workflow;
+  void import("./needs").then((m) => m.dropToStart(runId));
+  void import("./background_notices").then((m) => m.noticeWhenDone(store, started, run_id));
+  return started;
+}
 
 function toRunItem({ id, sent, text, links }: CaptureMessage, { pageId, anchor }: EntryPlace): ToRun {
   return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length, links };
@@ -575,6 +602,7 @@ export class CaptureChat {
     for (const m of [...this.live.values()]) if (waitsForServer(m) && !m.retrying) void this.retry(m.id);
     this.runWaiting();
     void this.restoreToStart();
+    void this.refreshQueued();
     await this.queue;
   }
 
@@ -795,11 +823,12 @@ export class CaptureChat {
     const next = async () => {
       const done: string[] = [];
       const toRun: ToRun[] = [];
+      const running: Running[] = [];
       const wait = (message: CaptureMessage, place: EntryPlace) => toRun.push(toRunItem(message, place));
       const key = store.keptKey(TO_RUN);
       if (key == null) return;
       const known = idsOn(await this.readToRun(key));
-      for (const { id, text, written_at, again, links } of entries) {
+      for (const { id, text, written_at, again, sent: maybeSent, links } of entries) {
         if (store.stale(generation)) return;
         let message = this.live.get(`c-${id}`);
         // Its note may have been edited since, so it isn't looked up there.
@@ -810,6 +839,18 @@ export class CaptureChat {
         if (!message) {
           const sent = new Date(written_at);
           message = this.fromPhone(`c-${id}`, text, sent, links);
+          if (maybeSent) {
+            const written = await this.fromServer(message).catch(() => undefined);
+            if (store.stale(generation)) return;
+            // The server may have it, so it stays on the phone until it answers.
+            if (written === undefined) continue;
+            if (written) {
+              done.push(id);
+              if (written.item && written.run) running.push({ ...written.item, run: written.run, quick: [], server: true });
+              else if (written.item) toRun.push(written.item);
+              continue;
+            }
+          }
           if (message.day === store.today?.date) message.meeting = meetingNote(store, sent);
           if (again) {
             const place = await this.inNote(message).catch(() => undefined);
@@ -835,6 +876,9 @@ export class CaptureChat {
       const listed = await this.changeToRun((list) => {
         const ids = idsOn(list);
         list.waiting.push(...toRun.filter((w) => !ids.has(w.id)));
+        const read = running.filter((r) => !ids.has(r.id));
+        list.running.push(...read);
+        list.asked.push(...read.map((r) => r.id));
       });
       if (!listed || store.stale(generation)) return;
       done.forEach(stored);
@@ -842,6 +886,24 @@ export class CaptureChat {
     this.queue = this.queue.then(next, next);
     await this.queue;
     return refused;
+  }
+
+  // Asks which side writes an entry the phone may have sent. Null when it is
+  // this app; else the entry's place, unless its note is gone, and the run
+  // that reads it. Throws when the server can't tell.
+  private async fromServer(message: CaptureMessage): Promise<{ item: ToRun | null; run: string | null } | null> {
+    const store = this.store;
+    const { written, page_id, anchor, ai_run_id } = await store.api.takeJournalEntry(uuidOf(message));
+    if (!written) return null;
+    if (!page_id || !anchor) return { item: null, run: null };
+    try {
+      // The copy on this device can be from before the entry.
+      await store.loadPage(page_id);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+      return { item: null, run: null };
+    }
+    return { item: toRunItem(message, { pageId: page_id, anchor }), run: ai_run_id };
   }
 
   private fromPhone(id: string, text: string, sent: Date, links?: number): CaptureMessage {
@@ -939,14 +1001,21 @@ export class CaptureChat {
   // Goes on with a run whose end this device didn't see, or whose results it
   // may not have saved in full.
   private async resume(item: Running, generation: number) {
-    const found = this.live.get(item.id) ?? await this.fromNote(item);
+    // Once the server took the line out, another entry can have its time.
+    const left = item.server && (await this.store.api.takeJournalEntry(item.id.replace(/^c-/, ""))).left_note;
+    const found = this.live.get(item.id) ?? (left ? null : await this.fromNote(item));
     if (found === undefined || this.store.stale(generation)) return;
     // No longer in its note: what else the run found is still saved.
     const message = found ?? this.fromPhone(item.id, "", new Date(item.sent));
+    if (!found) {
+      const daily = this.store.dailyNoteOf(message.day!);
+      const page = this.store.serverId(item.pageId);
+      if (daily !== "archived" && page !== daily?.id) message.meeting = page;
+    }
     message.quick = item.quick;
     // The AI's links, or an edit, changed the entry's length.
     const changed = !!message.written && message.written.length - stampLength(message.written) !== item.length;
-    await this.follow(message, item.run, generation, { noted: !!item.filed || changed, filed: !!item.filed });
+    await this.follow(message, item.run, generation, { noted: !!item.filed || changed, filed: !!item.filed, server: !!item.server });
   }
 
   // A listed entry after a restart, read back from its note. Null when it is no
@@ -1150,7 +1219,7 @@ export class CaptureChat {
       const item: Running = { ...toRunItem(message, place), run: run.id, quick: quickIds };
       await this.changeToRun((list) => { list.running.push(item); });
     }
-    if (!store.stale(generation)) await this.changeToStart(message.id, () => ({ id: message.id, run: run.id, runId: message.id.replace(/^c-/, ""), day: this.today }));
+    if (!store.stale(generation)) await this.changeToStart(message.id, () => ({ id: message.id, run: run.id, runId: uuidOf(message), day: this.today }));
     await this.follow(message, run, generation);
   }
 
@@ -1174,13 +1243,18 @@ export class CaptureChat {
     }
   }
 
+  private nothingToStart(id: string) {
+    return this.changeToStart(id, (item) => item?.leftOut && item);
+  }
+
   private async readToStart(key: string): Promise<ToStart[]> {
     const text = await this.store.readKept(key);
     return text ? JSON.parse(text) as ToStart[] : [];
   }
 
   // Once after the app opens: offers Run for each workflow asked for that has
-  // not started. After a failed request the next sync tries again.
+  // not started, and shows the entries that the server took out of their note.
+  // After a failed request the next sync tries again.
   private async restoreToStart() {
     const store = this.store;
     const generation = store.generation;
@@ -1199,7 +1273,14 @@ export class CaptureChat {
         const item = (await this.readToStart(key)).find((k) => k.id === id);
         if (store.stale(generation)) return;
         if (!item || resumes || this.live.has(id)) continue;
-        if (asked) this.offer(this.fromPhone(id, "", new Date()), asked, item);
+        if (item.leftOut && run?.status === "done") {
+          const message = this.fromPhone(id, "", new Date(item.leftOut.sent));
+          message.meeting = item.leftOut.meeting;
+          const kept = asked ? await store.api.takeJournalEntry(uuidOf(message)) : null;
+          if (store.stale(generation)) return;
+          this.showLeftOut(message, run.prompt);
+          if (asked && kept) this.showAsked(message, asked, kept);
+        } else if (asked) this.offer(this.fromPhone(id, "", new Date()), asked, item.runId);
         else await this.changeToStart(id, () => undefined);
       }
     } catch {
@@ -1223,10 +1304,42 @@ export class CaptureChat {
     }
   }
 
-  // Shows a workflow with Run for a message that has no entry to show it at.
-  private offer(message: CaptureMessage, asked: WorkflowBlock, { runId }: ToStart) {
+  // Shows an entry that the server took out of its note. Only its run has the
+  // words: the note can have another entry at that time by now.
+  private showLeftOut(message: CaptureMessage, text: string) {
+    message.text = text;
+    message.written = null;
+    message.leftOut = true;
+    if (this.live.has(message.id)) this.update(message);
+    else this.show(message);
+  }
+
+  // Shows what the server says became of the workflow an entry asked for.
+  private showAsked(message: CaptureMessage, asked: Pick<WorkflowBlock, "id" | "name">, { workflow, workflow_run_id }: TakenEntry) {
+    if (workflow !== "answered") return this.offer(message, asked, workflow_run_id, workflow === "started" || workflow === "queued" ? workflow : "ask");
+    delete message.workflow;
+    this.update(message);
+  }
+
+  // The server or another device starts what "Waiting to start" stands for, or
+  // it runs out of time and waits for Run.
+  private async refreshQueued() {
+    const generation = this.store.generation;
+    for (const message of [...this.live.values()]) {
+      const asked = message.workflow;
+      if (asked?.state !== "queued") continue;
+      const kept = await this.store.api.takeJournalEntry(uuidOf(message)).catch(() => null);
+      if (!kept || this.store.stale(generation)) return;
+      if (message.workflow === asked && kept.workflow !== "queued") this.showAsked(message, asked, kept);
+    }
+  }
+
+  // Shows the workflow a message asked for, by itself when the message has no
+  // entry to show it at.
+  private offer(message: CaptureMessage, asked: Pick<WorkflowBlock, "id" | "name">, runId: string, state: AskedWorkflow["state"] = "ask") {
+    message.workflow = { id: asked.id, name: asked.name, runId, state };
+    if (this.live.has(message.id)) return this.update(message);
     message.chip = true;
-    message.workflow = { id: asked.id, name: asked.name, runId, state: "ask" };
     this.show(message);
   }
 
@@ -1256,7 +1369,7 @@ export class CaptureChat {
     }
     await this.settle(message, generation, before);
     if (store.stale(generation)) return;
-    if (!message.workflow) await this.changeToStart(message.id, () => undefined);
+    if (!message.workflow) await this.nothingToStart(message.id);
     await this.endRun(message);
   }
 
@@ -1368,6 +1481,7 @@ export class CaptureChat {
     if (!message?.leftOut) return;
     message.leftOut = false;
     await this.journal(message, this.store.generation);
+    await this.changeToStart(id, (item) => (item?.leftOut ? undefined : item));
   }
 
   // Before a switch or sign-out, once the wait for `settled` is over: a
@@ -1450,7 +1564,7 @@ export class CaptureChat {
   // keeps its words in the journal; a request, or a lone checkbox line,
   // leaves it.
   private async settle(message: CaptureMessage, generation: number, before?: SettledBefore) {
-    const { noted, filed } = before ?? {};
+    const { noted, filed, server } = before ?? {};
     const store = this.store;
     const run = message.run;
     if (!run || run.status === "running") return;
@@ -1463,14 +1577,26 @@ export class CaptureChat {
     if (saved.length) await store.ai.reload(saved);
     if (store.stale(generation) || run.status !== "done") return this.update(message);
 
+    const kept = server ? await store.api.takeJournalEntry(uuidOf(message)) : null;
+    if (store.stale(generation)) return;
+    if (kept?.left_note) {
+      // The copy on this device can still have the line.
+      if (message.pageId) await store.loadPage(store.serverId(message.pageId)).catch(() => {});
+      if (store.stale(generation)) return;
+      this.showLeftOut(message, run.prompt);
+      const leftOut = { sent: message.sent.toISOString(), meeting: message.meeting ?? null };
+      await this.changeToStart(message.id, () => ({ id: message.id, run: run.id, runId: kept.workflow_run_id, day: this.today, leftOut }));
+      if (store.stale(generation)) return;
+    }
     // Read before the entry may leave the note, which unlinks its tasks.
     const filings = await this.filings(message, run);
     if (store.stale(generation)) return;
     const journal = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
     const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
-    if (noted) {
-      // The entry has this run's links, or was edited since.
+    if (noted || (server && request)) {
+      // The entry has this run's links, was edited since, or is a request that
+      // the server decided about.
     } else if (oneCheckbox || request) {
       const held = !!message.written;
       await this.unjournal(message.id);
@@ -1497,18 +1623,17 @@ export class CaptureChat {
     if (!store.stale(generation)) await this.file(filings, filed);
     const asked = askedIn(run);
     if (!asked || store.stale(generation)) return;
+    if (kept) return this.showAsked(message, asked, kept);
     if (before) {
       // No longer listed: it started before the app closed.
       const key = store.keptKey(TO_START);
       const item = key == null ? undefined : (await this.readToStart(key)).find((k) => k.id === message.id);
       if (!item || store.stale(generation)) return;
-      if (!this.live.has(message.id)) return this.offer(message, asked, item);
-      message.workflow = { id: asked.id, name: asked.name, runId: item.runId, state: "ask" };
-      return this.update(message);
+      return this.offer(message, asked, item.runId);
     }
     // The uuid in the message's id: another window, or a second try after
     // the server's answer was lost, then starts nothing more.
-    message.workflow = { id: asked.id, name: asked.name, runId: message.id.replace(/^c-/, ""), state: "ask" };
+    message.workflow = { id: asked.id, name: asked.name, runId: uuidOf(message), state: "ask" };
     // The person starts it when text from outside may have asked for it, or
     // when the message is from an earlier day.
     if (asked.confirm || dayOf(message.sent, store.timezone) !== this.today) return this.update(message);
@@ -1528,18 +1653,10 @@ export class CaptureChat {
     };
     put({ state: "starting" });
     try {
-      const { startRunOnce } = await import("./device_workflows");
-      const workflows = await store.api.workflows();
-      const workflow = workflows.find((w) => w.id === asked.id);
-      if (store.stale(generation)) return;
-      if (!workflow) throw new Error("That workflow was deleted.");
-      const { run_id, workflow_id } = await startRunOnce(store, workflow, asked.runId);
-      if (store.stale(generation)) return;
-      // A window that read the message first may have started another one.
-      const started = workflows.find((w) => w.id === workflow_id) ?? workflow;
+      const started = await startAsked(store, asked.id, asked.runId);
+      if (!started) return;
       put({ id: started.id, name: started.name, state: "started" });
-      void this.changeToStart(message.id, () => undefined);
-      void import("./background_notices").then((m) => m.noticeWhenDone(store, started, run_id));
+      void this.nothingToStart(message.id);
     } catch (e) {
       if (store.stale(generation)) return;
       // A start that failed used up the run id, and its answer names the run.
@@ -1547,6 +1664,18 @@ export class CaptureChat {
       const runId = e instanceof ApiError && e.data?.run_id ? crypto.randomUUID() : asked.runId;
       put({ error: errorText(e), runId });
       if (runId !== asked.runId) await this.changeToStart(message.id, (item) => item && { ...item, runId });
+    }
+  }
+
+  // The workflow asked for as `runId` was started, or dismissed in Needs you.
+  // Several messages can have asked for the same run.
+  workflowAnswered(runId: string, started: boolean) {
+    for (const message of this.live.values()) {
+      const asked = message.workflow;
+      if (asked?.runId !== runId || !(asked.state === "ask" || asked.state === "queued")) continue;
+      if (started) message.workflow = { id: asked.id, name: asked.name, runId, state: "started" };
+      else delete message.workflow;
+      this.update(message);
     }
   }
 

@@ -174,6 +174,14 @@ export interface WebReading {
   json: WebReadBase & { as: "json"; data: unknown };
 }
 
+// What the server did with a journal entry from the phone. `left_note`: it took
+// the line out of the note again, so `anchor` can be another entry's by now.
+// `workflow`: whether
+// the workflow it asked for started as the run `workflow_run_id`, waits to
+// start by itself, waits for Run, or needs nothing more. Null when it asked
+// for none or that wasn't saved.
+export interface TakenEntry { written: boolean; page_id: string | null; anchor: string | null; left_note: boolean; ai_run_id: string | null; workflow: "started" | "queued" | "asks" | "answered" | null; workflow_run_id: string }
+
 // JSON client for /api/v1. Device tokens come from the sign-in flow; the
 // workspace goes in a header so one token serves every workspace.
 export class Api {
@@ -744,6 +752,11 @@ export class Api {
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.
   cancelAiRun(id: string) { return this.post<AiRun>(`/ai/runs/${id}/cancel`); }
+  // The workflow that entry `id` asked for is no longer wanted.
+  dismissAskedWorkflow(id: string) { return this.delete(`/journal/${id}/workflow`); }
+  // Says that this app writes the journal entry `id`, unless the server wrote
+  // it first; the answer is the same each time.
+  takeJournalEntry(id: string) { return this.put<TakenEntry>(`/journal/${id}/taken`, {}); }
   // A task in the member's own browser: its run, which chooses the sites and
   // then waits for the member to open its tab.
   startBrowserTask(attrs: { prompt: string; sites?: string[]; canvas_id?: string }) { return this.post<AiRun>("/browser/tasks", attrs); }

@@ -142,6 +142,33 @@ export function withoutJournalEntry(body: string, entry: string): string | null 
   return from === 0 ? rest.replace(/^\n+/, "") : body.slice(0, from) + (rest.startsWith("\n") ? rest : `\n${rest}`);
 }
 
+// The Journal section's entries as written, each with what stands under it up
+// to the next entry or heading.
+function journalBlocks(body: string): string[] {
+  const out: string[][] = [];
+  let inJournal = false;
+  for (const line of body.split("\n")) {
+    if (HEADING.test(line)) inJournal = SECTION.test(line);
+    else if (inJournal && entryAnchor(line)) out.push([line]);
+    else if (inJournal) out.at(-1)?.push(line);
+  }
+  return out.map((lines) => lines.join("\n").trimEnd());
+}
+
+// `mine` with the entries `theirs` has and `base` hasn't, each at its time, or
+// null when `theirs` differs from `base` in anything else. Without it, two
+// devices that each start a day's Journal section would make two of them.
+export function withEntriesOf(base: string, mine: string, theirs: string): string | null {
+  const had = new Set(journalBlocks(base));
+  const added = journalBlocks(theirs).filter((block) => !had.has(block));
+  if (!added.length) return null;
+  let rest: string | null = theirs;
+  for (const block of added) rest = rest && withoutJournalEntry(rest, block);
+  const plain = (body: string) => body.replace(/\n\s*\n/g, "\n").trim().replace(/(^|\n)##\s+journal$/i, "").trim();
+  if (rest == null || plain(rest) !== plain(base)) return null;
+  return added.reduce((body, block) => (blockAt(body, block) >= 0 ? body : withJournalEntry(body, block, { byStamp: true })), mine);
+}
+
 // Where `entry` sits as whole lines in `body`; the newest copy, since a
 // later message can repeat an earlier one.
 function blockAt(body: string, entry: string): number {

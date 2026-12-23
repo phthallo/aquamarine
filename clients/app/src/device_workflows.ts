@@ -340,6 +340,7 @@ async function runClaimed(store: Store, claim: Claim) {
     if (runId && e instanceof ApiError && e.unreachable) lost.set(store, { account: store.accountId, claim });
     throw e;
   }
+  if (runId) store.captureChat.workflowAnswered(runId, true);
   await run.done;
 }
 

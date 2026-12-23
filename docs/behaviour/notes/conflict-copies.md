@@ -48,6 +48,8 @@ Several edits made offline to the same note in a row do not make copies of each 
 
 When the server's body differs from both, the app merges the two edits, with the remembered body as the text both started from. Lines that only one side changed are taken from that side. When both changed the same line, its words are merged in the same way, so a sentence added at the start of a paragraph here and one added at its end elsewhere both stay in the note. The merged body is sent, and no copy is made.
 
+In a daily note, when the server's side only gained Journal entries, each goes into this device's Journal section at its time. Two devices that each start the day's Journal therefore end with one section.
+
 ### Becoming extended
 
 A copy is made when the server's body differs from the remembered body and from the body being sent, and the two edits cannot be merged. They cannot be merged when:
