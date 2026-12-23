@@ -2,8 +2,9 @@ import { createSignal, For, onCleanup, onMount, Show, type Component } from "sol
 import type { LucideProps } from "lucide-solid"
 
 import type { MenuEntry } from "~/actions/action"
-import { ownMenu } from "~/menu_target"
+import { menuAt, offerMenu, ownMenu } from "~/menu_target"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu"
+import { useMenuDefer } from "~/ui/menu-defer"
 import { cutLabel, tabForKey, watchTabs } from "~/ui/tab_row"
 import { tip } from "~/ui/tip"
 import { cn } from "~/lib/utils"
@@ -30,8 +31,9 @@ export function Tabs<T extends string>(props: {
   items: readonly TabItem<T>[]
   value: T
   // `replace`: an arrow key chose it, so it takes the place of the current
-  // step in the history.
-  onChange: (value: T, how: { replace: boolean }) => void
+  // step in the history. With onNewTab, a click on the chosen tab is told too:
+  // `second` says it is the second of a double click.
+  onChange: (value: T, how: { replace: boolean; second?: boolean }) => void
   // The panel's id, `<id>-panel` unless each tab has its own.
   panel?: (id: T) => string
   // Ctrl+click, ⌘+click and middle-click, where a tab leads to a route.
@@ -45,6 +47,7 @@ export function Tabs<T extends string>(props: {
   let row!: HTMLDivElement
   let list!: HTMLDivElement
   const [hidden, setHidden] = createSignal<string[]>([])
+  const [moreOpen, setMoreOpen] = createSignal(false)
   const ids = () => props.items.map((t) => t.id)
   const item = (id: string) => props.items.find((t) => t.id === id)
   const choose = (id: T, replace = false) => { if (id !== props.value) props.onChange(id, { replace }) }
@@ -78,7 +81,11 @@ export function Tabs<T extends string>(props: {
     let last!: TabItem<T>
     const t = () => (last = (item(own.id) as TabItem<T> | undefined) ?? last)
     const chosen = () => props.value === own.id
-    const click = (e: MouseEvent) => ((e.ctrlKey || e.metaKey) && props.onNewTab ? props.onNewTab(own.id) : choose(own.id))
+    const click = (e: MouseEvent) => {
+      if (!props.onNewTab) choose(own.id)
+      else if (e.ctrlKey || e.metaKey) props.onNewTab(own.id)
+      else props.onChange(own.id, { replace: false, second: e.detail === 2 })
+    }
     const attach = (el: HTMLButtonElement) => {
       tip(el, () => [cutLabel(el), t().dot].filter(Boolean).join(", "), "top")
       if (props.menu) ownMenu(el, () => props.menu!(own.id))
@@ -99,6 +106,45 @@ export function Tabs<T extends string>(props: {
     )
   }
 
+  // A tab in the More menu, with the clicks and the right-click menu it has in
+  // the row. The menu closes before anything opens.
+  const MoreItem = (own: { id: T; tab: TabItem<T> }) => {
+    const defer = useMenuDefer()
+    let newTab = false
+    const [closed, setClosed] = createSignal(false)
+    const close = (run: () => void) => { setClosed(true); setMoreOpen(false); defer(run) }
+    const select = () => (newTab && props.onNewTab ? props.onNewTab : choose)(own.id)
+    const context = (e: MouseEvent, el: HTMLElement) => {
+      const entries = () => props.menu!(own.id)
+      e.preventDefault()
+      e.stopPropagation()
+      const { x: clientX, y: clientY } = menuAt(e, { kind: "own", entries, el })
+      close(() => {
+        const again = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY })
+        offerMenu(again, { kind: "own", entries, el })
+        row.dispatchEvent(again)
+      })
+    }
+    const attach = (el: HTMLElement) => {
+      // The menu item's onSelect gets no event, so the keys are read before it.
+      el.addEventListener("pointerup", (e) => { newTab = e.ctrlKey || e.metaKey }, true)
+      if (!props.menu) return
+      ownMenu(el, () => props.menu!(own.id))
+      el.addEventListener("contextmenu", (e) => context(e, el))
+    }
+    return (
+      // A held item is also selected as the finger lifts, and a second `defer`
+      // would run the first one before the menu has closed.
+      <DropdownMenuItem ref={attach} aria-label={nameOf(own.tab)} disabled={!!own.tab.disabled} {...(closed() ? {} : { onSelect: select })}
+        onMouseDown={(e: MouseEvent) => { if (e.button === 1 && props.onNewTab) e.preventDefault() }}
+        onAuxClick={(e: MouseEvent) => { if (e.button === 1 && props.onNewTab) close(() => props.onNewTab!(own.id)) }}>
+        <Icon item={own.tab} size={14} />
+        {own.tab.label}
+        <Marks item={own.tab} />
+      </DropdownMenuItem>
+    )
+  }
+
   return (
     <div ref={row} class={cn("tab-row", props.class)} data-look={props.look}>
       <div ref={list} role="tablist" aria-label={props.label} onKeyDown={keydown}>
@@ -106,20 +152,14 @@ export function Tabs<T extends string>(props: {
       </div>
       {/* tab_row.js shows it when a tab doesn't fit. */}
       <div class="tab-more" hidden>
-        <DropdownMenu>
+        <DropdownMenu open={moreOpen()} onOpenChange={setMoreOpen}>
           <DropdownMenuTrigger aria-label={hiddenDots().length ? `More, ${hiddenDots().join(", ")}` : undefined}>
             More
             <Show when={hiddenDots().length}><span class="presence-dot" aria-hidden="true" /></Show>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <For each={hidden()}>{(id) => (
-              <Show when={item(id)}>{(t) => (
-                <DropdownMenuItem aria-label={nameOf(t())} disabled={!!t().disabled} onSelect={() => choose(id as T)}>
-                  <Icon item={t()} size={14} />
-                  {t().label}
-                  <Marks item={t()} />
-                </DropdownMenuItem>
-              )}</Show>
+              <Show when={item(id)}>{(t) => <MoreItem id={id as T} tab={t() as TabItem<T>} />}</Show>
             )}</For>
           </DropdownMenuContent>
         </DropdownMenu>

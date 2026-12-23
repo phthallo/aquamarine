@@ -204,6 +204,70 @@ describe("the Collections screen", () => {
     }
   });
 
+  it("opens a collection in More the same ways", async () => {
+    // Room for one tab of three.
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 60, 20));
+    try {
+      const { page, leave, open } = await collections([]);
+      const appTabs = () => document.querySelectorAll(".tabs .tab").length;
+      const entry = (name: string) => vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent!.trim() === name) ?? Promise.reject(new Error(`no ${name}`)));
+      const films = async () => {
+        const more = await vi.waitFor(() => page().querySelector<HTMLElement>(".tab-more:not([hidden]) button") ?? Promise.reject(new Error("no More")));
+        more.focus();
+        fireEvent.keyDown(more, { key: "Enter" });
+        return entry("Films");
+      };
+      const press = (el: HTMLElement, how: MouseEventInit) => {
+        el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, ...how }));
+        el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, ...how }));
+        el.dispatchEvent(new MouseEvent(how.button ? "auxclick" : "click", { bubbles: true, cancelable: true, ...how }));
+      };
+      const ways: ((el: HTMLElement) => unknown)[] = [
+        (el) => press(el, { ctrlKey: true }),
+        (el) => press(el, { button: 1 }),
+        async (el) => {
+          fireEvent.contextMenu(el);
+          const item = await entry("Open in new tab");
+          item.focus();
+          fireEvent.keyDown(item, { key: "Enter" });
+        }
+      ];
+      for (const [i, way] of ways.entries()) {
+        const item = await films();
+        await leave(() => void way(item));
+        expect([location.hash, appTabs()]).toEqual(["#/ext/films/library", i + 2]);
+        await open(() => { location.hash = "#/collections"; });
+      }
+    } finally {
+      width.mockRestore();
+      box.mockRestore();
+    }
+  });
+
+  it("waits for a second click where a double click opens a new tab", async () => {
+    const { tab, tabs, leave, open } = await collections([], { before: (_server, store) => store.updatePreferences({ double_click_new_tab: true }) });
+    const appTabs = () => document.querySelectorAll(".tabs .tab").length;
+    fireEvent.click(tab("Films"), { detail: 1 });
+    expect([location.hash, tabs()]).toEqual(["#/collections", ["All", "Films (chosen)", "Plants"]]);
+    await leave(() => fireEvent.click(tab("Films"), { detail: 2 }));
+    expect([location.hash, appTabs()]).toEqual(["#/ext/films/library", 2]);
+    // The first app tab still shows All.
+    await open(() => document.querySelector<HTMLElement>(".tabs .tab")!.click());
+    expect([location.hash, tabs()]).toEqual(["#/collections", ["All (chosen)", "Films", "Plants"]]);
+  });
+
+  it("keeps the tab an arrow key chose while Enter opens it", async () => {
+    const { tab, tabs, leave } = await collections([]);
+    fireEvent.keyDown(tab("All"), { key: "ArrowRight" });
+    await leave(() => {
+      // What a browser sends for Enter.
+      fireEvent.click(tab("Films"), { detail: 0 });
+      expect(tabs()).toEqual(["All", "Films (chosen)", "Plants"]);
+    });
+    expect(location.hash).toBe("#/ext/films/library");
+  });
+
   it("opens a collection in the main view from the tabs of a split pane", async () => {
     const { store } = await collections([]);
     const went: string[] = [];
@@ -212,6 +276,7 @@ describe("the Collections screen", () => {
     const tab = (name: string) => [...pane.el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent!.trim() === name)!;
     await vi.waitFor(() => expect(tab("Films")).toBeTruthy());
     fireEvent.keyDown(tab("All"), { key: "ArrowRight" });
+    tab("All").click();
     expect(went).toEqual([]);
     tab("Films").click();
     expect(went).toEqual(["ext/films/library"]);
