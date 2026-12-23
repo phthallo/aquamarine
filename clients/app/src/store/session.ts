@@ -38,9 +38,10 @@ export abstract class StoreSession extends StoreSaved {
   // other window of a sign-out, and `account` of the next sign-in. That
   // sign-in may have cleared `session_ended` again before this window hears.
   protected async keychainChanged(key: string | null, value: string | null) {
-    if (key === "session_ended" && value && this._keychainToken) {
+    if (key === "session_ended" && value && (this._keychainToken || this.keychainLocked)) {
       // Nothing shared is this window's to clear: the next session may be there already.
       this._keychainToken = null;
+      this.keychainOpened();
       await this.leave("token", () => {
         this.dropSession();
         this.changed();
@@ -58,7 +59,9 @@ export abstract class StoreSession extends StoreSaved {
   get signedOut() { return this.read("session_ended") === "signout"; }
 
   protected begin() {
-    this.restore();
+    // A copy here with no session is from one that ended without a sign-out.
+    // The next sign-in says whose it may be (finishSignIn).
+    if (this.signedIn) this.restore();
     // Signed out, possibly in a tab that no longer held storage's session:
     // no token stored. A keychain that could not be read says nothing.
     if (inTauri() ? this._keychainToken === null : !this.signedIn) forgetKeyAnswers(this);
@@ -277,25 +280,43 @@ export abstract class StoreSession extends StoreSaved {
   // Resolves once a sign-out in progress, if any, has finished.
   whenSignedOut() { return this._signingOut ?? Promise.resolve(); }
 
-  // Reads the token from the keychain, moving one an earlier version kept
-  // in localStorage there. A keychain that cannot be used leaves the token
-  // in localStorage. A locked one is asked again before giving up.
+  // The sign-in this window's token is from. `sign_in` in localStorage names
+  // the latest one and is stored with the token, since a keychain that
+  // refuses a write keeps an earlier token. Null for a token that a version
+  // without these ids stored.
+  private _signIn: string | null = null;
+
+  // Another window may have signed out or in since.
+  protected override get sessionCurrent() {
+    return super.sessionCurrent && (this._keychainToken === undefined || this._signIn === this.read("sign_in"));
+  }
+
+  private keepInKeychain(token: string | null, signIn: string | null) {
+    return keychain("session_token_set", { token: token && signIn ? `${token}\n${signIn}` : token });
+  }
+
+  private keychainOpened() {
+    if (!this.keychainLocked) return;
+    this.keychainLocked = false;
+    this._api = null;
+    if (this.error === KEYCHAIN_LOCKED) this.error = null;
+  }
+
+  // Reads the token from the keychain, moving one kept in localStorage there:
+  // it is newer than the keychain's. A keychain that cannot be used leaves
+  // the token in localStorage. A locked one is asked again before giving up.
   protected async takeKeychainToken(tries = KEYCHAIN_TRIES) {
-    const legacy = this.read("token");
     for (let attempt = 1; ; attempt++) {
       try {
-        let token = await keychain<string | null>("session_token_get");
-        if (token == null && legacy) {
-          await keychain("session_token_set", { token: legacy });
-          token = legacy;
-        }
-        this._keychainToken = token;
+        const [kept, from = null] = (await keychain<string | null>("session_token_get"))?.split("\n") ?? [];
+        const signIn = this.read("sign_in"), moved = this.read("token");
+        // While it was locked, this window showed the copy of the sign-in it opened with.
+        const ended = this.keychainLocked && this._signIn !== signIn;
+        if (moved) await this.keepInKeychain(moved, signIn);
+        this._signIn = signIn;
+        this._keychainToken = ended ? null : moved || (from === signIn && kept) || null;
         this.storage.removeItem("token");
-        if (this.keychainLocked) {
-          this.keychainLocked = false;
-          this._api = null;
-          if (this.error === KEYCHAIN_LOCKED) this.error = null;
-        }
+        this.keychainOpened();
         return;
       } catch (e) {
         if ((e as { kind?: string } | null)?.kind !== "locked") {
@@ -305,33 +326,44 @@ export abstract class StoreSession extends StoreSaved {
         if (attempt >= tries) break;
       }
     }
-    // An earlier version's token in localStorage still serves.
-    if (legacy) {
+    // A token in localStorage still serves.
+    if (this.read("token")) {
       this._keychainToken = undefined;
       return;
     }
+    if (!this.keychainLocked) this._signIn = this.read("sign_in");
     this._keychainToken = null;
     this.keychainLocked = true;
     this.error = KEYCHAIN_LOCKED;
   }
 
-  // False while the keychain stays locked; each call asks it once more.
+  // False while the keychain stays locked; each call asks it once more. One
+  // that opens without a token has ended the session: unsent writes and the
+  // copy stay for the same person's next sign-in.
   protected async unlocked() {
     if (!this.keychainLocked) return true;
     await this.takeKeychainToken(1);
     if (this.keychainLocked) this.changed();
-    return !this.keychainLocked;
+    else if (!this.signedIn) {
+      // Asked twice at once, a second leave could end the next session.
+      await (this._leaving ?? this.leave("token", () => {
+        this.dropSession();
+        this.changed();
+      }));
+    }
+    return !this.keychainLocked && this.signedIn;
   }
 
   // Desktop: kept in the keychain. A keychain that fails to store it keeps
   // it in memory, so the next launch asks to sign in again.
   protected async setToken(token: string | null) {
+    if (inTauri()) this.write("sign_in", (this._signIn = crypto.randomUUID()));
     if (this._keychainToken === undefined) {
       this._token = token;
       this.write("token", token);
     } else {
       this._keychainToken = token;
-      await keychain("session_token_set", { token }).catch(() => {});
+      await this.keepInKeychain(token, this._signIn).catch(() => {});
     }
     if (token != null) this.write("session_ended", null);
   }
@@ -408,12 +440,53 @@ export abstract class StoreSession extends StoreSaved {
     return "done";
   }
 
+  // The session before may have ended without a sign-out, such as when the
+  // keychain lost its token. Its copies and workspace serve only the same person.
   async finishSignIn(result: SignInResult) {
+    const owner = this.copyOwner();
+    const same = owner != null && owner.user.id === result.user?.id;
+    if (!same) {
+      this.forgetCopies();
+      this.clearPerson();
+      // Said before the new token is here: extensions drop their tokens
+      // while no one is signed in.
+      this.changed();
+    }
+    // The launcher may still have the last session, or show its copy while
+    // the keychain is locked. setToken clears this again.
+    if (inTauri() && !this.read("session_ended")) this.write("session_ended", "lost");
     await this.setToken(result.token ?? null);
     this.write("needs_profile", result.user == null);
     this.keepBrowserSignIn(null);
     this._api = null;
-    this.takeAccounts(result);
+    const last = this.read("account");
+    if (same) {
+      this.me = owner;
+      this._account = null;
+      this.remember("account", null);
+      // Chosen again below: the change tells the launcher of the sign-in.
+      this.write("account", null);
+    }
+    this.takeAccounts(result, last);
+  }
+
+  // The person whose copies are on this device. Null with no copies, or when
+  // one is another server's, another person's or can't be read.
+  protected copyOwner(): Me | null {
+    let owner: Me | null = null;
+    for (const key of this.storedKeys()) {
+      if (key !== "snapshot" && !key.startsWith("snapshot:")) continue;
+      if (!key.startsWith(`snapshot:${this.server}|`)) return null;
+      let me: Me | null | undefined;
+      try {
+        me = JSON.parse(this.read(key) || "null")?.me;
+      } catch {
+        return null;
+      }
+      if (!me?.user?.id || (owner && owner.user.id !== me.user.id)) return null;
+      owner = me;
+    }
+    return owner;
   }
 
   // First sign-in: name and timezone make the user and their first
@@ -511,9 +584,11 @@ export abstract class StoreSession extends StoreSaved {
     return unsent;
   }
 
-  takeAccounts(result: SignInResult) {
+  // Opens the only workspace, or `last` while the person is still in it.
+  takeAccounts(result: SignInResult, last: string | null = null) {
     this.accounts = result.accounts || [];
-    if (this.accounts.length === 1) this.chooseWorkspace(this.accounts[0].id);
+    const open = this.accounts.length === 1 ? this.accounts[0] : this.accounts.find((a) => a.id === last);
+    if (open) this.chooseWorkspace(open.id);
     else this.changed();
   }
 
@@ -618,18 +693,27 @@ export abstract class StoreSession extends StoreSaved {
   dropSession(ended: "signout" | "lost" = "lost") {
     if (this.sessionCurrent) {
       this.write("session_ended", ended);
-      for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
-      for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
-      this.dispatchEvent(new CustomEvent<CopyForgotten>(COPY_FORGOTTEN, { detail: null }));
-      forgetKeyAnswers(this);
-      if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
-      else this.write("token", null);
+      this.forgetCopies();
+      this._tokenDropped = this.setToken(null);
     }
     this._token = null;
-    this._account = null;
-    this.remember("account", null);
     this.keychainLocked = false;
     this._api = null;
+    this.clearPerson();
+  }
+
+  // Removes what a session keeps on this device, but the outbox and the token.
+  private forgetCopies() {
+    for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
+    for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
+    this.dispatchEvent(new CustomEvent<CopyForgotten>(COPY_FORGOTTEN, { detail: null }));
+    forgetKeyAnswers(this);
+  }
+
+  // Empties what this window holds of the person and their workspace.
+  private clearPerson() {
+    this._account = null;
+    this.remember("account", null);
     this.nextGeneration();
     this.me = null;
     this.accounts = [];
