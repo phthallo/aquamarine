@@ -1478,14 +1478,13 @@ describe("the aquamarine object", () => {
       try {
         const question = "Who are the people you see or talk to most?";
         await vi.waitFor(() => expect(offer()?.querySelector(".needs-text")?.textContent).toBe(`Personal asks ${question}`));
-        // Words typed before the question is picked stay in the box and become the answer.
-        fireEvent.input(box, { target: { value: "Sam, my sister" } });
         answer().click();
         await vi.waitFor(() => expect(document.activeElement).toBe(box));
         expect([box.placeholder, box.getAttribute("aria-label")]).toEqual(["Sam, my sister; Ana from work", "Answer: Who are the people you see or talk to most?"]);
         fireEvent.keyDown(box, { key: "Escape" });
-        expect([box.value, box.getAttribute("aria-label")]).toEqual(["Sam, my sister", "Write to today's note"]);
+        expect(box.getAttribute("aria-label")).toBe("Write to today's note");
         answer().click();
+        fireEvent.input(box, { target: { value: "Sam, my sister" } });
         fireEvent.keyDown(box, { key: "Enter" });
         await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("I like tea.\n\n## People who matter\n\nSam, my sister\n"));
         await vi.waitFor(() => expect(offer()).toBeNull());

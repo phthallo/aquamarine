@@ -81,11 +81,12 @@ The sheet does not take focus, so the user can type the next line at once. It st
 |---|---|---|
 | Escape | Closes the docked tray ([quick capture](quick-capture.md)). With the sheet open, closes the sheet first. | Same. |
 | Click outside | No effect. | No effect; the sheet stays. |
-| Navigate away | The docked tray stays; the text stays in its box. | Same; the sheet stays. |
-| Switch workspace | The tray is rebuilt; the text and the sheet are gone. | Same. Undo from before the switch is cleared. |
-| Window hidden or closed | The text is lost. | A made record is already queued and is sent later. |
-| Server unreachable | Reading works offline. | Tasks and events are made on this device and sent once back online. |
-| Signed out | The text is lost. | Queued writes are kept ([sign out](../start/sign-out.md)). |
+| Navigate away | The docked tray stays, with its text. The docked tray and Today's own box show the same text, picked chip and picked length, so text typed in one is in the other. It is kept in memory while neither is on screen, and is there when either opens again. | The sheet stays with the docked tray. On Today, the page's own box takes over the sheet, or the AI's open answer, from the docked tray. Leaving Today closes them. |
+| Answer an extension's question | The box empties for the answer. Text typed before comes back afterwards, with its picked chip and length. An answer that was not sent joins that text as a new line. | Same. |
+| Switch workspace | The box shows the text typed in the other workspace, if any; each person and workspace has its own. | The sheet closes. Undo from before the switch is cleared. |
+| Window closed or reloaded | The text is lost. | A made record is already queued and is sent later. |
+| Server unreachable | Reading works offline. A question that could not be sent goes back into the text, in front of anything typed since. | Tasks and events are made on this device and sent once back online. |
+| Signed out | The text is lost, in every workspace. | Queued writes are kept ([sign out](../start/sign-out.md)). |
 | Key unavailable | No effect on reading. | An event in an encrypted calendar with no key here cannot be saved; the write is refused with the server's message. |
 | Changed elsewhere | No effect. | The sheet shows the task as it is now on this device. |
 | Deleted elsewhere | No effect. | Undo of a task deleted elsewhere fails with the server's message. |
@@ -131,4 +132,4 @@ The sheet does not take focus, so the user can type the next line at once. It st
 - Not confirmed: whether the box empties after an extension's reading runs; the code returns the result of the run as Task and Event do.
 - The tray's rows for extension questions, people proposals and found tasks moved to [Needs you](../today/needs-you.md); the composer is unchanged by that.
 - Kept tests for extension readings: `clients/app/test/extensions.test.tsx` "hands Today's text to a reading only after its keyword, waits 50 ms for the preview, and runs it as a command"; "refuses a manifest reading the app cannot offer".
-- Kept tests: `clients/app/test/today.test.tsx` "today tray readings" (the reading table, Ask AI, the Workflow reading, the landing sheet and its Undo, Tab and Shift+Tab, @name while encrypted). `clients/app/test/undo.test.ts` "merges done notices of one kind within 2 seconds into one whose Undo all undoes each, and starts over after".
+- Kept tests: `clients/app/test/today.test.tsx` "today tray readings" (the reading table, Ask AI, the Workflow reading, the landing sheet and its Undo, Tab and Shift+Tab, @name while encrypted). `clients/app/test/tray_draft.test.tsx` (text not sent, an open answer and the sheet across Today and the docked tray). `clients/app/test/undo.test.ts` "merges done notices of one kind within 2 seconds into one whose Undo all undoes each, and starts over after".

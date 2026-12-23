@@ -203,6 +203,29 @@ describe("the phone shell", () => {
     dispose();
   });
 
+  it("moves the docked tray's words and focus to Today's own box when Today comes on screen", async () => {
+    screen(390, 844, "coarse");
+    const { root, dispose } = await mount();
+    const docked = () => root.querySelector<HTMLElement>(".app > .today-tray.docked");
+    const todayBox = () => root.querySelector<HTMLTextAreaElement>(".content .today-tray[data-today] textarea");
+    await vi.waitFor(() => expect(todayBox()).not.toBeNull());
+    location.hash = "#/tasks";
+    await vi.waitFor(() => expect(todayBox()).toBeNull());
+    root.querySelector<HTMLElement>(".bottom-nav button[aria-label='Capture']")!.click();
+    const typed = docked()!.querySelector("textarea")!;
+    typed.value = "ring the venue";
+    typed.dispatchEvent(new InputEvent("input", { bubbles: true }));
+
+    location.hash = "#/today";
+    await vi.waitFor(() => expect(todayBox()).not.toBeNull());
+    await vi.waitFor(() => expect(docked()).toBeNull());
+    const box = todayBox()!;
+    expect(box.value).toBe("ring the venue");
+    expect(document.activeElement).toBe(box);
+    expect(root.querySelector<HTMLElement>(".bottom-nav")!.hidden).toBe(false);
+    dispose();
+  });
+
   it("hides the bottom bar while Android's keyboard shrinks the window under a focused field", async () => {
     screen(390, 844, "coarse");
     const height = window.innerHeight;

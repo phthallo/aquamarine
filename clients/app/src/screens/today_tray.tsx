@@ -32,6 +32,7 @@ import type { ExtensionReading } from "../extensions/host";
 import { anchoredAsk, askMode, setAskMode } from "../ask_mode";
 import { screenContext } from "../screen_context";
 import { foundNotes } from "../found_notes";
+import { addLine, joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
 
 // What a card asked from the box points at on a wide window.
 const BESIDE_BOX = ".today-tray .composer";
@@ -69,6 +70,9 @@ export function DayTray(props: {
   // Turns the box to answering a question: its words go to `send`, which
   // resolves false to keep them in the box.
   answer?: TrayAnswer | null | undefined;
+  // Today's draft, shared by the trays of the same person and workspace.
+  // Without one the box keeps its words only while it is on screen.
+  draft?: TrayDraft;
 }) {
   const store = useStore(props.store);
   const daily = () => store().dailyNoteOf(props.date);
@@ -196,13 +200,19 @@ export function DayTray(props: {
   const answering = () => props.answer ?? null;
   // How the box's words will be read: the person's pick, else the one
   // composerReadings picks. A pick holds until the box is emptied.
-  const [draft, setDraft] = createSignal("");
-  const [picked, setPicked] = createSignal<ReadingId | null>(null);
+  const own = newTrayDraft();
+  const box = () => props.draft ?? own;
+  const draft = () => box().text[0]();
+  const picked = () => box().picked[0]();
+  const setPicked = (id: ReadingId | null) => box().picked[1](id);
+  const me = Symbol();
+  createEffect(() => onCleanup(joinDraft(box(), me)));
   const aiOn = () => store().aiEnabled && !!props.nav.ai;
   // Ctrl+J's ask mode. Only one tray is open to type in at a time.
   const asking = () => askMode() && aiOn() && !answering();
   // The answer to the last question asked here, above the box.
-  const [answerShown, setAnswerShown] = createSignal(false);
+  const answerShown = () => box().answerIn[0]() === me;
+  const hideAnswer = () => box().answerIn[1]((shown) => (shown === me ? null : shown));
   const [wasm, setWasm] = createSignal(wasmLoaded());
   if (!wasm()) void wasmReady.then(() => setWasm(true), () => {});
   // Extension readings whose keyword starts the box; only then does the
@@ -226,19 +236,21 @@ export function DayTray(props: {
   const shown = () => read()?.list.find((r) => r.id === reading()) ?? null;
   // A length for a new task, from the done tasks like it; set only when
   // the suggestion is tapped, and dropped when the box empties.
-  const [useLength, setUseLength] = createSignal<number | null>(null);
+  const useLength = () => box().length[0]();
+  const setUseLength = (minutes: number | null) => box().length[1](minutes);
   const lengthless = createMemo(() => {
     const r = read();
     const one = reading() === "task" && r?.task?.tasks.length === 1 ? r.task.tasks[0] : null;
     return one && !one.duration_minutes ? one.title : null;
   });
   // The box empties before its words are handed over, so the reading they
-  // had is kept as it empties.
+  // had is kept as it empties. A question's answer leaves the draft alone.
   let sending: { text: string; id: ReadingId; read: Readings | null; length: number | null } | null = null;
   const change = (text: string) => {
-    if (!text.trim()) sending = { text: draft(), id: reading(), read: read(), length: useLength() };
-    setDraft(text);
-    if (!text.trim()) { setPicked(null); setUseLength(null); }
+    if (answering() || text.trim()) return;
+    sending = { text: draft(), id: reading(), read: read(), length: useLength() };
+    setPicked(null);
+    setUseLength(null);
   };
   // Tab and Shift+Tab step through the readings; past either end the key
   // moves focus as usual, so the box never holds the keyboard.
@@ -250,10 +262,24 @@ export function DayTray(props: {
     return true;
   };
   // Focus moves within the Answer press, or a phone keeps its keyboard closed.
-  createEffect(on(answering, (a) => { change(""); if (a) input?.focus(); }, { defer: true }));
-  createEffect(on(() => props.date, () => change(""), { defer: true }));
-  const [landed, setLanded] = createSignal<Landed | null>(null);
-  const land = (made: Landed) => { if (props.onMade) props.onMade(made); else setLanded(made); };
+  createEffect(on(answering, (a) => { if (a) input?.focus(); }, { defer: true }));
+  // Words left when the question ends without them join the draft. Only the
+  // tray that answers questions has an `answer` that is null.
+  createEffect(() => {
+    const [answer, setAnswer] = box().answer;
+    const left = answer();
+    if (props.answer !== null || !left.trim()) return;
+    setAnswer("");
+    box().text[1]((text) => addLine(text, left));
+  });
+  const landed = () => { const l = box().landed[0](); return l?.tray === me ? l.made : null; };
+  const closeLanded = () => box().landed[1]((l) => (l?.tray === me ? null : l));
+  // `to`: the draft the record was made from, read before any wait.
+  const land = (to: TrayDraft, made: Landed) => {
+    if (props.onMade) return props.onMade(made);
+    const tray = trayFor(to, me);
+    if (tray) to.landed[1]({ tray, made });
+  };
   // The newest entry is at the bottom. One taller than the log shows from
   // its first line.
   const toNewest = () => {
@@ -329,6 +355,7 @@ export function DayTray(props: {
     return attempt(() => host.runReading(reading, text));
   }
   async function makeTasks(r: Readings, length: number | null) {
+    const to = box();
     const ids: string[] = [];
     const ok = await attempt(async () => {
       for (const f of readTasks(props.store, r, isToday() ? null : props.date)) {
@@ -338,15 +365,16 @@ export function DayTray(props: {
     if (!ok) return false;
     const label = ids.length === 1 ? `Added task ${props.store.tasks.get(ids[0])?.title ?? ""}`.trim() : `Added ${ids.length} tasks`;
     const undo = silentUndo(label, async () => { for (const id of ids) await props.store.deleteTask(props.store.serverId(id)); });
-    land({ kind: "task", ids, undo });
+    land(to, { kind: "task", ids, undo });
     return true;
   }
   async function makeEvent(r: Readings) {
+    const to = box();
     const attrs = eventAttrs(props.store, r.event!);
     let id = "";
     if (!(await attempt(() => { id = props.store.createEvent(attrs); }))) return false;
     const undo = silentUndo(`Added event ${attrs.title}`, () => props.store.deleteEvent(props.store.serverId(id)));
-    land({ kind: "event", id, attrs, undo });
+    land(to, { kind: "event", id, attrs, undo });
     return true;
   }
   // Asked in the AI's current conversation, with what was selected on the
@@ -354,6 +382,7 @@ export function DayTray(props: {
   // wide window it shows in a card beside the box instead, whose own field
   // takes the replies, so the box goes back to writing to the note.
   async function ask(text: string) {
+    const from = box();
     const context = { ...screenContext(props.route?.() ?? "today"), search_first: true, ...(await foundNotes(props.store, text)) };
     if (anchoredAsk()) {
       const current = props.store.ai.thread;
@@ -366,8 +395,8 @@ export function DayTray(props: {
     // Ask mode holds while the answer shows, so the next words reply to it.
     // The answer takes the place of a saved record's sheet, which would cover it.
     if (sent) {
-      setLanded(null);
-      setAnswerShown(true);
+      from.landed[1](null);
+      from.answerIn[1](trayFor(from, me));
     }
     return sent;
   }
@@ -422,10 +451,10 @@ export function DayTray(props: {
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         {/* Asking about a record shows what it is, and what is sent of it, before the first answer. */}
         <Show when={aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label))}>
-          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { setAnswerShown(false); setAskMode(false); }} onOpen={(id) => props.nav.aiThread?.(id)} focusBox={() => input?.focus()} />
+          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => props.nav.aiThread?.(id)} focusBox={() => input?.focus()} />
         </Show>
         <Composer placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
-          ref={(el) => { input = el; watchHeight(el); }} onSend={(text) => answering()?.send(text) ?? run(text)} onChange={change} onTab={cycle}
+          ref={(el) => { input = el; watchHeight(el); }} onSend={(text) => answering()?.send(text) ?? run(text)} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
           reading={<Show when={read()}>{(r) => (
             <div class="tray-reading" ref={(el) => { keepHeight(el, picked); watchHeight(el); }}>
               <div class="composer-chips">
@@ -439,7 +468,7 @@ export function DayTray(props: {
               )}</Show>
             </div>
           )}</Show>}
-          onEscape={landed() ? () => setLanded(null) : asking() || answerShown() ? () => { setAskMode(false); setAnswerShown(false); } : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
+          onEscape={landed() ? closeLanded : asking() || answerShown() ? () => { setAskMode(false); hideAnswer(); } : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
           context={answering() && (<>
             <p>{answering()!.question}</p>
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
@@ -453,7 +482,7 @@ export function DayTray(props: {
           </>} />
       </Show>
       <Show when={landed()}>
-        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={() => setLanded(null)} avoid={() => input?.closest(".composer") ?? undefined} />
+        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={closeLanded} avoid={() => input?.closest(".composer") ?? undefined} />
       </Show>
     </section>
   );

@@ -5,6 +5,7 @@ import { hostFor } from "../extensions/hosts";
 import type { ExtensionHost } from "../extensions/host";
 import { attempt } from "../notify";
 import { setTrayAnswering, trayAnswering } from "../needs";
+import { todayDraft } from "../tray_draft";
 import { DayTray, type TrayAnswer } from "./today_tray";
 import type { Nav } from "./shell";
 
@@ -21,6 +22,7 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
     const p = trayAnswering();
     return (p && rows().find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
   });
+  const draft = todayDraft(props.store);
   let sending = false;
   const answer = createMemo((): TrayAnswer | null => {
     const o = offer();
@@ -44,7 +46,7 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
     };
   });
   return (
-    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} answer={answer()}>
+    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()}>
       {props.children}
     </DayTray>
   );

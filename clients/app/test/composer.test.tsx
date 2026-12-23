@@ -51,7 +51,7 @@ describe("the write row", () => {
     c.dispose();
   });
 
-  it("puts the words back when a send fails, unless new words were typed meanwhile", async () => {
+  it("puts the words back when a send fails, in front of words typed meanwhile", async () => {
     let fail!: () => void;
     const onSend = vi.fn(() => new Promise<boolean>((resolve) => { fail = () => resolve(false); }));
     const c = mount(undefined, onSend);
@@ -63,9 +63,7 @@ describe("the write row", () => {
     c.enter();
     c.type("something else");
     fail();
-    await vi.waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(c.box.value).toBe("something else");
+    await vi.waitFor(() => expect(c.box.value).toBe("what is due\nsomething else"));
     c.dispose();
   });
 });
