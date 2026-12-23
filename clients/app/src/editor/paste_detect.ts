@@ -122,7 +122,11 @@ export function pasteOffers(text: string, read: (line: string) => Reading[], tod
     }
   }
   if (itemsAt.length && itemsAt.length <= MAX_TASKS) {
-    offers.push({ kind: "tasks", items: itemsAt.map((i) => ({ text: marked[i].text, task: taskOf(marked[i].text, read) })), p });
+    // An item with a time on a day already gone is a record, not a plan.
+    const items = itemsAt
+      .map((i) => ({ text: marked[i].text, task: taskOf(marked[i].text, read) }))
+      .filter(({ task }) => !task.scheduled_at || task.scheduled_at.slice(0, 10) >= today);
+    if (items.length) offers.push({ kind: "tasks", items, p });
   }
 
   // The first line, among the first EVENT_LINES that are not tasks or the
