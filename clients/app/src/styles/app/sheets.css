@@ -150,7 +150,7 @@
 .when-date:focus-within { background-color: var(--field-fill-on); }
 .erow .when-date input, .erow .when-date input:focus { background: none; }
 /* Reached by keyboard, or where the picker cannot open, the input shows for typing. */
-.erow .when-date:is(.typing, :has(input:focus-visible)) input { opacity: 1; padding: 0 10px; }
+.erow .when-date:is(.typing, :has(input:focus-visible)) input { width: auto; opacity: 1; padding: 0 10px; }
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
 .when-date:has(input:disabled), .when-date.blank { color: var(--ink-3); }
 .when-clear { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; }

@@ -36,6 +36,42 @@ const minutesOf = (value: string) => {
 };
 const shifted = (value: string, minutes: number) => new Date((minutesOf(value) + minutes) * 60000).toISOString().slice(0, 16);
 
+// The browser's date input, which has no value while a date is typed only in
+// part, and years such as 0002 on the way to 2026. Deleting a date by keyboard
+// sends one input event, while the rest of it still stands. So an empty field
+// clears an optional date, and restores any other, once the person leaves it
+// or presses Enter or Escape. A year typed as 27 is read as 2027 then; one
+// under 21 may be the start of a year, so it restores the date.
+export function DateInput(props: { id: string; label?: string; value: string; onPick: (day: string) => void; onClear?: (() => void) | undefined; onClick?: ((e: { currentTarget: HTMLInputElement }) => void) | undefined; onBlur?: () => void }) {
+  const picked = (el: HTMLInputElement) => el.value >= "1000";
+  const settle = (el: HTMLInputElement) => {
+    if (picked(el)) return;
+    if (el.value >= "0021" && el.value < "0100") {
+      el.value = `20${el.value.slice(2)}`;
+      props.onPick(el.value);
+    } else if (!el.value && !el.validity.badInput && props.onClear) { if (props.value) props.onClear(); }
+    else el.value = props.value;
+  };
+  return (
+    <input
+      id={props.id}
+      type="date"
+      aria-label={props.label}
+      value={props.value}
+      onInput={(e) => {
+        const el = e.currentTarget;
+        if (picked(el)) props.onPick(el.value);
+        else if (!el.value && !el.validity.badInput) props.onClear?.();
+      }}
+      onClick={(e) => props.onClick?.(e)}
+      // Before the handlers of the form or dialog around it, which save or
+      // ask whether to discard.
+      on:keydown={(e) => { if (e.key === "Enter" || e.key === "Escape") settle(e.currentTarget); }}
+      onBlur={(e) => { props.onBlur?.(); settle(e.currentTarget); }}
+    />
+  );
+}
+
 // A date as text, with the browser's date picker behind it: a click or a
 // key on it opens the picker.
 // With `onClear` the date is optional: it reads `empty` while blank and has
@@ -53,12 +89,12 @@ export function DateButton(props: { id: string; label: string; value: string; on
     <>
     <span class="when-date" classList={{ typing: typing(), blank: !props.value }}>
       <span aria-hidden="true">{text()}</span>
-      <input
+      <DateInput
         id={props.id}
-        type="date"
-        aria-label={props.label}
+        label={props.label}
         value={props.value}
-        onInput={(e) => { if (e.currentTarget.value) props.onPick(e.currentTarget.value); else props.onClear?.(); }}
+        onPick={props.onPick}
+        onClear={props.onClear}
         onClick={(e) => {
           // Where the picker cannot open, the input shows so the date can be typed.
           try { e.currentTarget.showPicker(); } catch { setTyping(true); }

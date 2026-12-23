@@ -6,7 +6,7 @@ import type { Page, Task } from "../types";
 import { tagChipClass } from "../views/task_views";
 import { Button } from "~/ui/button";
 import { ChipCombobox } from "~/ui/chip-combobox";
-import { DateButton } from "./when_field";
+import { DateButton, DateInput } from "./when_field";
 
 // A labelled control. The id ties the label to the input. With an icon the
 // label shows the icon and keeps its text for screen readers.
@@ -90,11 +90,11 @@ export function LocationField(props: SharedFieldProps & { store: Store; seen?: s
 export function DateField(props: SharedFieldProps & { label?: string; shown?: string }) {
   const id = () => `${props.prefix}-date`;
   const input = (overlay: boolean) => (
-    <input
-      type="date"
+    <DateInput
       id={id()}
       value={props.value}
-      onInput={(e) => props.onInput(e.currentTarget.value)}
+      onPick={props.onInput}
+      onClear={() => props.onInput("")}
       onClick={overlay ? (e) => { try { e.currentTarget.showPicker?.(); } catch { /* not allowed here; typing still works */ } } : undefined}
     />
   );
