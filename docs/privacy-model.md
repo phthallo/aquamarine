@@ -467,6 +467,32 @@ An agent has no identity and no membership row, so a query that reads members th
 | Extension token | `POST /settings/devices` with `kind: extension`, minted by the app with the manifest's scopes | the manifest's scopes, plus those of the `scopeChoices` option the member picked; reaches its own extension's records and files without a scope, and never another extension's. Made without `scopes` or `extension_id`, it is refused with 422. A `device` token that names an `extension_id` is refused without `scopes` too, and a token of either kind with an `extension_id` stored without scopes before these rules is read as having none, so no token made for an extension has every scope | no | `src/auth.rs`, `session_from`; `src/routes/settings_devices.rs`, `inherit`; `src/routes/extension_records.rs`, `require_extension_data_scope`; `clients/app/src/extensions/host.ts` (token minted where `kind: "extension"` is sent) |
 | Key token | Desktop only, see 3.3 | limited set | yes | `src/routes/settings_devices.rs`, `create_key_token` |
 | Runner | `POST /settings/runners` from a desktop that holds the whole account key; the token is shown once | none; reaches only the routes in 4.4, in the workspace it was made in | no; its keys stay on its own machine (4.4) | `src/routes/settings_runners.rs`, `create`; `src/auth.rs`, `require_scope` |
+| Capture token | `POST /settings/capture_token` from the app's own session; one for each such session and workspace, and a new one ends the one before | none; reaches only `POST /journal`, in the workspace it was made for | no | `src/routes/capture_token.rs`; `src/auth.rs`, `Controller::CAPTURE_WRITE` |
+
+A capture token can't read notes or other records, not even the entry it
+wrote. An error can still say something about the workspace: a send answers
+409 when the note for that day is archived. Someone who steals a token can add
+up to 60 entries an hour. The AI reads each one as it reads what the member
+writes in the app, with the member's own model key. So an entry can:
+
+- make and change tasks, events, notes and extension records
+- open the links in the entry, search the web, and read from connected
+  services with the tools that the member allowed
+- start one of the member's workflows
+
+A web search runs without asking, and so does a read from a service through a
+tool that the member allowed. The search text or the request can contain text
+from the workspace. The member's settings for what the AI may do after it
+reads outside text or encrypted records still apply. All of this is the same
+for an entry written in the open app. The changes that an entry makes count as
+the member's own, so a workflow that they start has its full reach.
+
+The token ends with the session of the app that made it: when the app signs
+out, when it is removed in Settings > Devices, which doesn't list the token,
+and when that session expires (`sessions.parent_session_id`, migration
+`20261224150000`). It also ends when the member leaves the workspace or is
+removed from it, which deletes their tokens for that workspace
+(`src/routes/members.rs`).
 
 A token made by a scoped token can only hold scopes the maker holds, needs
 `write:settings`, and is bound to the maker's workspace

@@ -20,7 +20,9 @@ use uuid::Uuid;
 use aquamarine_core::{crypto, messages};
 
 use super::keys;
-use crate::auth::{Controller, Ctx, Rule, covers, extension_scope, known_scope, scopes_message};
+use crate::auth::{
+    CAPTURE, Controller, Ctx, Rule, covers, extension_scope, known_scope, scopes_message,
+};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time, token};
 
@@ -160,8 +162,10 @@ async fn index(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Session>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
+    // A capture box's token goes with the app's session that made it.
     let devices: Vec<Device> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $1 ORDER BY created_at DESC"
+        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $1 AND kind <> '{CAPTURE}' \
+         ORDER BY created_at DESC"
     ))
     .bind(ctx.session.identity_id)
     .fetch_all(&mut *conn)

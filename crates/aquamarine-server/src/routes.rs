@@ -24,6 +24,7 @@ pub mod ai;
 pub mod attachments;
 pub mod calendar;
 pub mod calendar_feeds;
+pub mod capture_token;
 pub mod captures;
 pub mod changelog;
 pub(crate) mod client_ids;

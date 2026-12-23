@@ -28,6 +28,7 @@ impl Controller for JournalController {
     const READ: Rule = Rule::Refused;
     const WRITE: Rule = Rule::All(&["write:notes"]);
     const STORAGE: Storage = Storage::SealedWhen("pages");
+    const CAPTURE_WRITE: bool = true;
 }
 
 pub fn router() -> Router<AppState> {
@@ -118,14 +119,14 @@ fn entry(params: &Params, now: NaiveDateTime, zone: Tz) -> Result<Entry, ApiErro
 
 /// `id`, which the device picks, makes a repeat add nothing and answer 200.
 /// With `read`, which spends the member's model key and saves what the AI
-/// makes of the entry, the token must be a full one.
+/// makes of the entry, the token must be a full one or the capture box's.
 async fn create(
     ctx: Ctx<JournalController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let entry = entry(&params, time::now(), ctx.zone)?;
-    if entry.read && !ctx.session.full() {
+    if entry.read && !ctx.session.full() && !ctx.session.capture() {
         return Err(ApiError::forbidden(
             "Only a full token can have the AI read an entry.",
         ));
