@@ -85,6 +85,7 @@ The fetch takes at most 10 seconds and reads at most 1 MB, redirects included ([
   | `code` | inline code |
   | `a` with an http or https address | `[text](address)`, made absolute; any other link is its text |
   | bold, italics, images, tables | their text only |
+  | elements more than 100 levels deep | their text, without their own headings, lists, quotes or links |
 
   Text outside code shows as written: Markdown's marks are escaped with a backslash, `[[` among them, and a `#word`, `==` and `%%` are written `&#35;word`, `&#61;=` and `&#37;%`. So the page adds no tags, links to notes, highlights, comments or formatting to the workspace. Code keeps its text, since the workspace reads no tags or links in code. A text page is a paragraph for each line.
 - **In the note:** the property row under the title shows `source` as the site's name, a link that opens the page, and `clipped` as a date in the workspace's date format, in edit and in read mode. `untrusted` is not shown. The same row shows `source` for any note with that property, such as one made by Obsidian Web Clipper.
