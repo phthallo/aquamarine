@@ -4,9 +4,14 @@ import type { Store } from "./store";
 import type { AiSettings } from "./types";
 import { AUTONOMIES, POLICY_KINDS, type Autonomy, type Counts, type PolicyKind } from "./suggest_policy";
 
-// Bumped on each save, so open editors pick up a change made in Settings.
+// Bumped on each save, so open editors pick up a change made in Settings,
+// in this tab or another.
 const [saves, setSaves] = createSignal(0);
 export const suggestionSaves = saves;
+globalThis.window?.addEventListener("storage", ({ key }) => {
+  // A null key: the storage was cleared.
+  if (!key || [KEY, CHECKS_KEY, AI_KEY, NOTES_KEY].some((name) => key.startsWith(`${name}.`))) setSaves((n) => n + 1);
+});
 
 // "Suggestions while writing", kept on this device per workspace. Unset, it
 // is on unless the workspace's notes are end-to-end encrypted.

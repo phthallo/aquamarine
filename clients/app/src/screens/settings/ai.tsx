@@ -14,7 +14,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
 import { ManagersOnly, PrefRow, prefField } from "./prefs";
-import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
+import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, savedSuggestions, saveSuggestions, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
@@ -173,18 +173,12 @@ export function DecisionModelPanel(props: { store: Store }) {
 // Underlines in notes from this device's records; no model is called, so it
 // does not follow "Use AI".
 function WritingSuggestions(props: { store: Store }) {
-  const [on, setOn] = createSignal(false);
-  const [sealed, setSealed] = createSignal(false);
+  const [sealed, setSealed] = createSignal<boolean | null>(null);
   void notesSealed(props.store).then(setSealed);
-  let chosen = false;
-  void suggestionsOn(props.store).then((value) => { if (!chosen) setOn(value); });
-  function toggle(next: boolean) {
-    chosen = true;
-    saveSuggestions(props.store, next);
-    setOn(next);
-  }
+  const saved = () => (suggestionSaves(), savedSuggestions(props.store));
+  const on = () => (saved() ? saved() === "on" : sealed() === false);
   return (
-    <SwitchRow label="Suggest names and dates" checked={on()} onChange={toggle}
+    <SwitchRow label="Suggest names and dates" checked={on()} onChange={(next) => saveSuggestions(props.store, next)}
       title="Links them, or turns them into events and tasks. Works without AI."
       hint={sealed() ? "Off by default for encrypted notes." : null} />
   );
@@ -195,16 +189,14 @@ function WritingSuggestions(props: { store: Store }) {
 // In an encrypted workspace turning it on names every host that receives
 // text, and a host added later turns it off until the person agrees again.
 function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings: AiSettings }) {
-  const [on, setOn] = createSignal(false);
-  const [sealed, setSealed] = createSignal(false);
-  const [agreed, setAgreed] = createSignal(savedAiHosts(props.store));
+  // Null until the keys have loaded. The switch shows off until then.
+  const [sealed, setSealed] = createSignal<boolean | null>(null);
+  const saved = () => (suggestionSaves(), savedAiSuggestions(props.store));
+  const agreed = () => (suggestionSaves(), savedAiHosts(props.store));
+  const on = () => sealed() != null && (saved() ? saved() === "on" : !sealed());
   const endpoints = () => aiEndpoints(props.settings);
   const changed = () => sealed() && on() && !endpoints().every((e) => agreed().includes(e.host));
-  let chosen = false;
-  void notesSealed(props.store).then((value) => {
-    setSealed(value);
-    if (!chosen) setOn(savedAiSuggestions(props.store) ? savedAiSuggestions(props.store) === "on" : !value);
-  });
+  void notesSealed(props.store).then(setSealed);
   async function toggle(turnOn: boolean) {
     // Only hosts named in the question are kept: they count as agreed to once
     // the notes are encrypted.
@@ -215,10 +207,7 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
       hosts = named.map((e) => e.host);
       setSealed(true);
     }
-    chosen = true;
     saveAiSuggestions(props.store, turnOn, hosts);
-    setAgreed(hosts);
-    setOn(turnOn);
   }
   const hint = () => {
     if (!props.enabled || !sealed()) return null;
@@ -233,7 +222,7 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
 }
 
 function MistakeChecks(props: { store: Store; enabled: boolean }) {
-  const [on, setOn] = createSignal(mistakeChecksOn(props.store));
+  const on = () => (suggestionSaves(), mistakeChecksOn(props.store));
   // Checks run only while "Check with AI" is on on this device. The source
   // changes on every save so the resource refetches.
   const [checking] = createResource(() => props.enabled && suggestionSaves() + 1, () => aiSuggestionsOn(props.store).then((r) => r.on));
@@ -241,7 +230,7 @@ function MistakeChecks(props: { store: Store; enabled: boolean }) {
   return (
     <SwitchRow label="Point out mistakes" disabled={!usable()} checked={usable() && on()}
       title={!props.enabled ? NEEDS_AI : checking() === false ? "Turn on Check with AI first." : undefined}
-      onChange={(next) => { saveMistakeChecks(props.store, next); setOn(next); }} />
+      onChange={(next) => saveMistakeChecks(props.store, next)} />
   );
 }
 

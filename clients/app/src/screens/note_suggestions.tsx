@@ -11,7 +11,7 @@ import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { cellPipes, clauseBounds, isRepeat, linkBeside, linkBounds, localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds, type Span } from "../suggest_card";
-import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
+import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, savedAiSuggestions, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { keepAskLater, openAskLater } from "../ask_later";
 import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../suggest_subject";
@@ -291,6 +291,8 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   createEffect(on([suggestionSaves, page.pageId, () => watched().aiEnabled, tiers], () => {
     const current = ++asked;
     setAutonomy(autonomyIn(store, page.pageId()));
+    // An "off" doesn't wait for the settings below, which may ask the server.
+    if (savedAiSuggestions(store) === "off") setAi((model) => ({ ...model, on: false }));
     void Promise.all([suggestionsOn(store), aiSuggestionsOn(store), notesSealed(store)]).then(([local, model, isSealed]) => {
       if (current !== asked) return;
       if (isSealed) {

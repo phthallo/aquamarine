@@ -50,7 +50,7 @@ With at least 180 pixels free to the right of the text, a mistake and an answer 
 
 ### Starting
 
-AI must be on and a provider chosen ([models and servers](models-and-servers.md)). "Check with AI", a switch in the group "While writing" (line "Saved on this device.") in Settings, Behaviour, must also be on. Like "Point out mistakes", it is kept on each device for the person and workspace. It is separate from "Suggest names and dates", which works without AI. "Check with AI" is disabled when "Use AI" is off. A second switch, "Point out mistakes", is disabled until "Check with AI" is on; it sends paragraphs to be checked for wrong facts once the caret leaves them, and the underlines it adds can be dismissed like suggestions.
+AI must be on and a provider chosen ([models and servers](models-and-servers.md)). "Check with AI", a switch in the group "While writing" (line "Saved on this device.") in Settings, Behaviour, must also be on. Like "Point out mistakes", it is kept on each device for the person and workspace. Turning it off in one tab also stops notes that are open in other tabs from sending paragraphs. It is separate from "Suggest names and dates", which works without AI. "Check with AI" is disabled when "Use AI" is off. A second switch, "Point out mistakes", is disabled until "Check with AI" is on; it sends paragraphs to be checked for wrong facts once the caret leaves them, and the underlines it adds can be dismissed like suggestions.
 
 The app sends changed paragraphs at settle points: Enter, the end of a sentence, or a 4-second pause. The pause counts only when no match is still being typed at the caret. Dictation is not built, so it has no settle point.
 
