@@ -200,11 +200,3 @@ export function suggestedProjects(uses: Use[]): string[] {
 export function hoursPreset(id: Hours | null) {
   return HOURS.find((h) => h.id === id) || null;
 }
-
-// "09:00" in the workspace's clock.
-export function clock(time: unknown, format: unknown): string {
-  const [h, m] = String(time || "").split(":").map(Number);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return "";
-  const mm = String(m).padStart(2, "0");
-  return format === "12h" ? `${h % 12 || 12}:${mm} ${h < 12 ? "am" : "pm"}` : `${String(h).padStart(2, "0")}:${mm}`;
-}

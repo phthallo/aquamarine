@@ -18,7 +18,6 @@ import { ownedTasks } from "../views/task_filters";
 import { ArrowUpRight, CalendarCheck, Ellipsis } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { projectTasks } from "../project_tasks";
-import { WeekCard } from "./week_card";
 import { openRecord } from "./open_reference";
 import { tagRoute } from "./routes";
 import { tagChipClass, taskDay } from "../views/task_views";
@@ -44,6 +43,7 @@ const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ de
 const NeedsWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.NeedsWidget })));
 const WorkingWidget = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingWidget })));
 const NoteWidget = lazy(() => import("./screen_widget").then((m) => ({ default: m.NoteWidget })));
+const WeekCard = lazy(() => import("./week_card").then((m) => ({ default: m.WeekCard })));
 // Markdown rendering (DOMPurify) stays out of the startup scripts.
 const TaskWidget = lazy(() => import("./record_widgets").then((m) => ({ default: m.TaskWidget })));
 

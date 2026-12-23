@@ -58,7 +58,7 @@ async function pickSetting(name: string) {
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
 
 describe("week widgets", () => {
-  beforeAll(() => preload("screens/task_list_widget"));
+  beforeAll(() => preload("screens/task_list_widget", "screens/week_card"));
   it("lists the next seven days with only the busy ones holding items, and no week report", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { container, done } = await mountWidget("week", { tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] });
