@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { Store } from "../src/store";
 import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
@@ -12,6 +12,7 @@ import { fireEvent } from "@solidjs/testing-library";
 import { CalendarSources } from "../src/screens/settings/connections";
 import { IntegrationPage, Integrations } from "../src/screens/settings/integrations";
 import { keysFor } from "../src/collection_keys";
+import { createSpeech } from "../src/speech";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
@@ -73,6 +74,39 @@ describe("settings", () => {
     const elsewhere = ["theme", "accent", "background_paused"];
     const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => !elsewhere.includes(key) && !shown.has(key));
     expect(missing, "preferences with no control").toEqual([]);
+  });
+
+  it("takes back the answer about the browser's voice service, and the microphone asks again", async () => {
+    onTestFinished(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
+    vi.stubGlobal("webkitSpeechRecognition", class { start() {} abort() {} });
+    vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
+    const LABEL = "Voice typing through Apple";
+    const speech = createSpeech({ account: () => "a1", text: () => "", caret: () => 0, write: () => {} });
+    await tick();
+    const before = await open({}, "general");
+    expect(before.rowOf("Start page")).toBeDefined();
+    expect(before.rowOf(LABEL)).toBeUndefined();
+    before.el.remove();
+    speech.toggle();
+    speech.agree();
+    speech.leave();
+
+    const { el, rowOf } = await open({}, "general");
+    const input = () => rowOf(LABEL).querySelector("input")!;
+    expect(input().checked).toBe(true);
+    input().click();
+    expect(input().checked).toBe(false);
+    speech.toggle();
+    expect(speech.line()).toBe("Apple gets the audio and may send it online");
+    // Agreed again in a write box beside the open page.
+    speech.agree();
+    speech.leave();
+    expect(input().checked).toBe(true);
+    input().click();
+    el.remove();
+    const after = await open({}, "general");
+    expect(after.rowOf(LABEL)).toBeUndefined();
+    after.el.remove();
   });
 
   it("puts the shown section in the address in the main view, and is rebuilt for any other address", async () => {

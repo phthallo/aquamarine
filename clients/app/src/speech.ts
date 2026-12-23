@@ -84,7 +84,7 @@ async function onDevice(): Promise<Way | undefined> {
 
 // Only the browsers whose service has a name we know. Edge, Opera and
 // Chromium also say "Chrome" in their user agent, but not in their brands.
-function online(): Service | undefined {
+export function voiceService(): Service | undefined {
   if (brands()?.includes("Google Chrome")) return { id: "google", name: "Google" }
   if (navigator.vendor.startsWith("Apple")) return { id: "apple", name: "Apple" }
 }
@@ -92,13 +92,21 @@ function online(): Service | undefined {
 // Set once the person agreed to the service, on this device and for this
 // account.
 const answerKey = (service: Service, account: string) => `aquamarine.voice.${service.id}.${account}`
+// Settings can be open beside a write box, so its switch follows the answer.
+const [answers, setAnswers] = createSignal(0)
+export const agreedTo = (service: Service, account: string) => (answers(), localStorage.getItem(answerKey(service, account)) !== null)
+export function saveAnswer(service: Service, account: string, agreed: boolean) {
+  if (agreed) localStorage.setItem(answerKey(service, account), "agreed")
+  else localStorage.removeItem(answerKey(service, account))
+  setAnswers((n) => n + 1)
+}
 // "worked" once the service has returned words, or the browser version whose
 // service refused, so that an update tries again. The same for every account.
 const serviceKey = (service: Service) => `aquamarine.voice-service.${service.id}`
 
 async function findWays(): Promise<Way[]> {
   if (!recognition() || window.isSecureContext === false) return []
-  const service = online()
+  const service = voiceService()
   const usable = service && localStorage.getItem(serviceKey(service)) !== navigator.userAgent
   return [await onDevice(), usable ? { lang: navigator.language, service } : undefined].filter((w) => w !== undefined)
 }
@@ -131,7 +139,7 @@ export function createSpeech(box: SpeechBox) {
     if (!way) return
     said = { from: 0, text: "" }
     if (!way.service) return void beginOnDevice()
-    if (!localStorage.getItem(answerKey(way.service, box.account()))) return setState("consent")
+    if (!agreedTo(way.service, box.account())) return setState("consent")
     if (!navigator.onLine) return setState("offline")
     listen(way)
   }
@@ -252,7 +260,7 @@ export function createSpeech(box: SpeechBox) {
     agree: () => {
       const service = ways()[0]?.service
       if (!service) return
-      localStorage.setItem(answerKey(service, box.account()), "agreed")
+      saveAnswer(service, box.account(), true)
       begin()
     },
     // Runs from the press itself: a browser refuses a download without one.
