@@ -19,6 +19,10 @@ pub const CASES: &[Case] = &[
         back_to_back,
     ),
     case("marks/a-later-step-waits-for-an-open-note", step_waits),
+    case(
+        "marks/a-change-the-app-has-not-loaded-stays-unseen",
+        seen_up_to,
+    ),
 ];
 
 const BODY: &str = "Sponsors: Northside Robotics confirmed.";
@@ -179,6 +183,12 @@ fn open_note(env: &Env) -> Outcome {
     after.same("/unseen", json!(0))?;
     after.same("/marks", json!([]))?;
     ws.get("/records/unseen")?.same("/pages", json!([]))?;
+    // The note's Changes button still shows it, with the text it left.
+    let again = ws.get(&format!("{marks}?seen=1"))?;
+    again.same("/unseen", json!(0))?;
+    again.same("/marks/0/id", json!(action))?;
+    again.same("/marks/0/seen", json!(true))?;
+    again.same("/marks/0/after", json!(body(&ws, &note)?))?;
     // History keeps a seen change.
     let history = ws.get(&format!("/activity?record_type=Page&record_id={note}"))?;
     history.ok()?;
@@ -304,6 +314,31 @@ fn back_to_back(env: &Env) -> Outcome {
         return Err(format!("the note does not have both lines: {text}"));
     }
     Ok(())
+}
+
+/// The app loads a note's marks, and another change lands before the member
+/// opens them: only the loaded one counts as seen. Without `texts` the list
+/// names each change but carries no copy of the note.
+fn seen_up_to(env: &Env) -> Outcome {
+    let (ws, note, workflow) = setup(env)?;
+    other_writer(&ws, &note)?;
+    let marks = format!("/records/page/{note}/marks");
+    let loaded = ws.get(&format!("{marks}?seen=1&texts=0"))?;
+    loaded.same("/unseen", json!(1))?;
+    loaded.same("/marks/0/writer/name", json!("Budget watcher"))?;
+    loaded.same("/marks/0/before", json!(null))?;
+    loaded.same("/marks/0/after", json!(null))?;
+    loaded.same("/marks/0/arguments", json!({}))?;
+    run(&ws, &workflow, 1)?;
+    ws.post(
+        &format!("/records/page/{note}/seen"),
+        json!({ "at": loaded.at("/marks/0/at") }),
+    )?
+    .status(204)?;
+    let left = ws.get(&marks)?;
+    left.same("/unseen", json!(1))?;
+    left.same("/marks/0/writer/name", json!("Link gardener"))?;
+    left.same("/marks/1", json!(null))
 }
 
 /// In a workflow of steps, a later step that writes a note open on screen

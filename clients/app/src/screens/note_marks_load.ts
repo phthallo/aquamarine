@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { isLocal, type Store } from "../store";
 import type { MarksPage } from "../editor/marks";
 
@@ -14,26 +14,30 @@ export function noteMarks(store: Store, noteId: () => string | null, updated: ()
   const id = createMemo(noteId);
   const updatedAt = createMemo(updated);
   const [page, setPage] = createSignal<MarksPage | null>(null);
-  let wanted: string | null = null;
+  // The page's changes have their texts. Each can hold the whole note twice,
+  // so they are fetched only once the member asks to see the changes.
+  const [texts, setTexts] = createSignal(false);
+  let wantTexts = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // `decided`: changes just undone, added or dismissed. Other changes shown
-  // since the note opened stay after they count as seen, until it is left.
-  const load = async (decided: string[] = []) => {
-    const at = id();
-    wanted = at;
+  const fetchMarks = async () => {
+    const at = id(), full = wantTexts;
     if (!at || isLocal(at)) { setPage(null); return; }
+    const got = await store.api.get<MarksPage>(`/records/page/${at}/marks?seen=1${full ? "" : "&texts=0"}`);
+    if (id() !== at || full !== wantTexts) return;
+    batch(() => { setPage(got.marks.length ? got : null); setTexts(full); });
+  };
+  // Offline: the marks show on the next load.
+  const load = () => fetchMarks().catch(() => {});
+  const loadTexts = async () => {
+    wantTexts = true;
     try {
-      const got = await store.api.get<MarksPage>(`/records/page/${at}/marks`);
-      if (wanted !== at) return;
-      const ids = new Set(got.marks.map((m) => m.id));
-      const kept = (page()?.marks ?? []).filter((m) => !ids.has(m.id) && !decided.includes(m.id) && m.kind === "change").map((m) => ({ ...m, seen: true }));
-      const marks = [...kept, ...got.marks].sort((a, b) => a.at.localeCompare(b.at));
-      setPage(marks.length ? { ...got, marks } : null);
-    } catch {
-      // Offline: the marks show on the next load.
+      await fetchMarks();
+    } catch (e) {
+      wantTexts = texts();
+      throw e;
     }
   };
-  createEffect(on(id, () => { setPage(null); void load(); }));
+  createEffect(on(id, () => { wantTexts = false; batch(() => { setPage(null); setTexts(false); }); void load(); }));
   // The note changed elsewhere, such as an agent's save.
   createEffect(on(updatedAt, () => {
     clearTimeout(timer);
@@ -41,7 +45,7 @@ export function noteMarks(store: Store, noteId: () => string | null, updated: ()
     timer = setTimeout(() => void load(), RELOAD_MS);
   }, { defer: true }));
   onCleanup(() => clearTimeout(timer));
-  return { page, load, seen: () => setPage((p) => p && { ...p, unseen: 0 }) };
+  return { page, texts, load, loadTexts, seen: () => setPage((p) => p && { ...p, unseen: 0 }) };
 }
 
 // While the member uses the note it is reported on screen every RENEW_MS;

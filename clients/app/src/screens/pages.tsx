@@ -1103,8 +1103,8 @@ function PageEditor(props: PageViewProps) {
       </Show></Show>
       <Show when={!proposed() && !merging() && marks.page() && noteRoot() && serverId()}>
         <Suspense>
-          <NoteMarks store={props.store} pageId={serverId()!} page={marks.page()!} body={body()} root={noteRoot()!} slot={marksSlot()}
-            onSeen={marks.seen} onChanged={(decided) => void marks.load(decided)} />
+          <NoteMarks store={props.store} pageId={serverId()!} page={marks.page()!} texts={marks.texts()} body={body()} root={noteRoot()!} slot={marksSlot()}
+            loadTexts={marks.loadTexts} onSeen={marks.seen} onChanged={() => void marks.load()} />
         </Suspense>
       </Show>
       {uploads()}

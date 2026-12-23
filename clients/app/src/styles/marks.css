@@ -1,8 +1,10 @@
 /* Change marks and the changes button (screens/note_marks.tsx). Loaded with
-   that module. Quiet at rest: a mark per changed block in the margin
-   (mark-dot.css), nothing in the text. */
-.changes-btn { width: auto; gap: 4px; padding-inline: 6px; }
-.changes-btn .changes-count { font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+   that module. At rest only a waiting suggestion has a mark (mark-dot.css);
+   changes already made show while the button is pressed. */
+.changes-btn { position: relative; }
+/* Something unseen; the button's title and name count it. */
+.changes-dot { position: absolute; top: calc(50% - 9px); left: calc(50% + 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+:root[data-eink="on"] .changes-dot { background: currentColor; }
 
 .marks-layer { position: fixed; inset: 0; z-index: var(--z-sticky); pointer-events: none; }
 
@@ -21,19 +23,20 @@
 .mark-pop-why + .mark-pop-what { margin-top: 2px; }
 /* New text from an ask in place, to insert below the block. */
 .mark-pop-draft { margin: 6px 0 10px; --uc-draft-pad: 8px 10px; }
+.mark-pop-draft:last-child { margin-bottom: 2px; }
 .mark-pop-draft .uc-draft-title { white-space: normal; overflow-wrap: anywhere; font-weight: 400; }
-.marks-row-actions { display: flex; gap: 6px; padding: 0 0 10px 17px; }
+.marks-row-actions { flex: 1 0 100%; display: flex; gap: 6px; padding: 0 0 10px 17px; }
 .mark-pop-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mark-pop-nav { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .mark-pop-count { white-space: nowrap; font-size: var(--text-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 .marks-list { margin: 0; padding: 0; list-style: none; }
 .marks-list li + li { border-top: 1px solid var(--line); }
-.marks-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.marks-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.marks-row { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .marks-row .mark-pop-dot { align-self: flex-start; margin-top: 7px; }
 .marks-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .marks-row-where { font-size: var(--text-xs); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.marks-row > svg { flex: none; color: var(--ink-3); }
 .marks-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
 
 /* E-ink: borders and weight, not hue. */

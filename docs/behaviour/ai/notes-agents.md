@@ -10,9 +10,9 @@ The packs are in `community/agents/notes/` and listed in `community/agents/index
 
 | Agent | Pack | Starts | Tier it starts on | What it proposes | Where it shows |
 |---|---|---|---|---|---|
-| Link gardener | `link-gardener` | Every hour | Auto | A plain-text mention of another note's title or alias made a link | Exact ones are saved, each with a change mark. Near ones are suggestion marks. |
+| Link gardener | `link-gardener` | Every hour | Auto | A plain-text mention of another note's title or alias made a link | Exact ones are saved and listed behind the note's Changes button. Near ones are suggestion marks. |
 | Contradiction check | `contradiction-check` | Daily at 06:00 | Suggest | A line whose day has passed, or a "to be decided" line that a newer note settles | Suggestion marks |
-| Distiller | `distiller` | Sundays at 17:00 | Ask | Daily-note lines added to the note they link or tag, under "From daily notes" | Needs you, then a mark on the note |
+| Distiller | `distiller` | Sundays at 17:00 | Ask | Daily-note lines added to the note they link or tag, under "From daily notes" | Needs you, then the note's Changes button |
 | Template spotting | `template-spotting` | Every 6 hours | Ask | A template made from three or more notes with the same headings | Needs you |
 | Merge finder | `merge-finder` | Daily at 03:00 | Ask | Two notes, or two open tasks, merged into one | Needs you |
 | Homes and tags | `homes-and-tags` | Sundays at 17:30 | Ask | A folder and links for a note with neither, and near-duplicate tags merged | Needs you |
@@ -87,7 +87,7 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 | AI off | No change. The passes use no model. |
 | Encrypted notes | Sealed notes are skipped and counted in the reply. Where notes are end-to-end encrypted, `notes_merge` and `tags_merge` are not offered at all, since the server can't rewrite the text. |
 | Link style | Wikilinks or Markdown links, as the workspace writes them. |
-| Narrow note, phone | No margin, so the Changes button stays while a suggestion waits, even one seen on another device. Its sheet lists each suggestion with its reason and its own "Link" or "Update line" and "Ignore" buttons. |
+| Narrow note, phone | No margin, so the suggestions show only behind the Changes button. Its sheet lists each suggestion with its reason and its own "Link" or "Update line" and "Ignore" buttons. |
 
 ## Interactions with other systems
 
