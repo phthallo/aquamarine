@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use aquamarine_core::note_write::journal;
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::{Map, json};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
 use super::study_agents::{earlier, own_tool};
+use crate::routes::journal::{author, clock};
 use crate::routes::tasks::Ws;
 use crate::{ApiError, time};
 
@@ -136,14 +137,7 @@ async fn dev_log(
         .filter_map(|(_, a)| a["text"].as_str().map(str::to_string))
         .collect();
     // Entries are signed only where someone else could have written them.
-    let author: Option<String> = sqlx::query_scalar(
-        "SELECT u.name FROM users u WHERE u.id = $2 \
-         AND (SELECT count(*) FROM memberships WHERE account_id = $1) > 1",
-    )
-    .bind(account)
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let author = author(&mut conn, account, user).await?;
     let mut bodies: HashMap<NaiveDate, String> = HashMap::new();
     let mut proposed = 0;
     for (title, url, completed_at) in done {
@@ -166,12 +160,7 @@ async fn dev_log(
                 slot.insert(body.unwrap_or_default())
             }
         };
-        let clock = journal::Clock {
-            hour: at.hour(),
-            minute: at.minute(),
-            second: at.second(),
-        };
-        let entry = journal::entry(clock, &log_text(&title, &url), body, author.as_deref());
+        let entry = journal::entry(clock(at), &log_text(&title, &url), body, author.as_deref());
         // Two lines in one run each get a stamp of their own.
         *body = journal::with_entry(body, &entry);
         let mut args = Map::new();

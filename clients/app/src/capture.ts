@@ -4,7 +4,7 @@ import { isoDate } from "./format";
 import { dayOf } from "./zone";
 import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
-import { entryAnchor, entryAt, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
+import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
 import { entryLinks, linkEntry } from "./journal_links";
 import { errorText, notice } from "./notify";
 import { parseCoreRef } from "./references";
@@ -155,7 +155,7 @@ interface ToStart { id: string; run: string; runId: string; day: string }
 const idsOn = (list: ToRunList) => new Set([...list.asked, ...[...list.waiting, ...list.running].map((w) => w.id)]);
 
 function toRunItem({ id, sent, text }: CaptureMessage, { pageId, anchor }: EntryPlace): ToRun {
-  return { id, sent: sent.toISOString(), pageId, anchor, length: text.trim().length };
+  return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length };
 }
 
 // Runs `work` while no other tab of this browser writes `key`.
@@ -1395,9 +1395,11 @@ export class CaptureChat {
       current();
       if (body == null) throw new Error("The daily note couldn't be opened.");
       const entry = journalEntry(message.sent, message.text, body, this.store.timezone, journalAuthor(this.store.me));
+      // A repeating meeting has one note, and stamps have no date, so its
+      // entries are only ever appended.
       // The write is queued before updatePage first waits; marked written
       // at once, so abandonWrites never keeps a message already in the note.
-      const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry, { byStamp: message.phone }) });
+      const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry, { byStamp: message.phone && page !== meeting }) });
       message.pageId = page.id;
       message.written = entry;
       message.failed = null;

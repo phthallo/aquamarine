@@ -20,6 +20,7 @@ mod extensions;
 mod focus;
 mod ink;
 mod integrations;
+mod journal;
 mod keys;
 mod live;
 mod mail;
@@ -99,6 +100,7 @@ pub fn all() -> Vec<Case> {
         published::CASES,
         ai::CASES,
         capture_requests::CASES,
+        journal::CASES,
         browser::CASES,
         keys::CASES,
         live::CASES,
@@ -153,7 +155,15 @@ pub fn run_job(env: &Env, kind: &str, args: serde_json::Value) -> Outcome {
         )?;
         match failed {
             None => return Ok(()),
-            Some(true) => return Err(format!("the job {kind} failed")),
+            Some(true) => {
+                let error: Option<String> = env.scalar(
+                    sqlx::query_scalar("SELECT last_error FROM queue_jobs WHERE id = $1").bind(job),
+                )?;
+                return Err(format!(
+                    "the job {kind} failed: {}",
+                    error.unwrap_or_default()
+                ));
+            }
             Some(false) if std::time::Instant::now() > deadline => {
                 return Err(format!("the job {kind} did not end"));
             }

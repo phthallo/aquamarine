@@ -1269,7 +1269,7 @@ async fn create(
 }
 
 /// The second try after a deadlock: a deadlock again answers 409.
-fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
+pub(crate) fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
     match done {
         Err(error) if error.deadlock() => Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -1615,6 +1615,35 @@ async fn titled(
     Ok(None)
 }
 
+/// Refuses as locked when the workspace's notes are end-to-end encrypted.
+pub(crate) async fn refuse_sealed(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiError> {
+    if sealed::current_version(conn, account, SEALED)
+        .await?
+        .is_some()
+    {
+        return Err(locked(
+            "this note is end-to-end encrypted; change it on a device that holds the key",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the workspace has an archived note titled `title`.
+pub(crate) async fn archived_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    title: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND title = $2 \
+         AND kind = 'page' AND NOT template AND archived_at IS NOT NULL)",
+    )
+    .bind(account)
+    .bind(title)
+    .fetch_one(conn)
+    .await
+}
+
 /// The id of the daily note for `day`, and whether it was made now because
 /// it was missing. Without `keys`, a workspace whose notes are end-to-end
 /// encrypted is refused as locked: its daily note cannot be found by title,
@@ -1626,14 +1655,8 @@ pub(crate) async fn find_or_create_daily(
     keys: Option<&Keys>,
     changes: &mut Changes,
 ) -> Result<(Uuid, bool), ApiError> {
-    if keys.is_none()
-        && sealed::current_version(conn, account, SEALED)
-            .await?
-            .is_some()
-    {
-        return Err(locked(
-            "this note is end-to-end encrypted; change it on a device that holds the key",
-        ));
+    if keys.is_none() {
+        refuse_sealed(conn, account).await?;
     }
     let (page, created) = daily_note(conn, account, day, keys, changes).await?;
     Ok((page.id, created))
@@ -1809,6 +1832,30 @@ async fn set(
     let mut save = Save::update(page);
     change(&mut save.page);
     save.run(conn, account, changes, keys).await
+}
+
+/// Changes the body of note `id`, read once its row is locked, so another
+/// device's save comes wholly before or after. An encrypted note is refused
+/// as locked, and one archived meanwhile with 409.
+pub(crate) async fn change_body(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    id: Uuid,
+    change: impl FnOnce(&str) -> String,
+) -> Result<(), ApiError> {
+    let page = find_for_update(conn, account, id).await?;
+    if page.archived_at.is_some() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "This note is archived.",
+        ));
+    }
+    set(conn, account, changes, page, None, |page| {
+        page.body = change(&page.body)
+    })
+    .await?;
+    Ok(())
 }
 
 /// `POST /pages/:id/archive`. What a folder or section held moves up to

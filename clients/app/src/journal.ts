@@ -21,10 +21,18 @@ export function journalEntry(at: Date, text: string, body = "", tz?: string, aut
   let time = minute;
   for (let s = at.getSeconds(); used.has(time) && s < 60; s++) time = `${minute}:${pad(s)}`;
   const name = author?.replace(/[*\n]/g, "").trim();
-  return `**${time}${name ? ` · ${name}` : ""}** ${text.trim()}`;
+  return `**${time}${name ? ` · ${name}` : ""}** ${entryText(text)}`;
 }
 
 const STAMP = /^\*\*(\d{2}:\d{2}(?::\d{2})?)(?: · [^*\n]+)?\*\*\s/;
+
+// `text` as an entry holds it. A line after the first that would read as a
+// heading or another entry's stamp gets a space in front, which Markdown
+// renders the same outside a code block.
+export function entryText(text: string): string {
+  return text.trim().split(/\r\n?|\n/)
+    .map((line, i) => (i > 0 && (HEADING.test(line) || STAMP.test(line)) ? ` ${line}` : line)).join("\n");
+}
 
 // The writer's name for a journal entry: the person's own, in a workspace
 // with other members; none in a workspace of one.

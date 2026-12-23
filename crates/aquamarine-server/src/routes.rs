@@ -41,6 +41,7 @@ pub mod focus;
 pub mod home;
 pub mod ink;
 pub mod integrations;
+pub mod journal;
 pub mod keys;
 pub mod launch_signups;
 pub mod live;

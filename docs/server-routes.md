@@ -302,8 +302,17 @@ variant of the change feed is in unit 20.
 - [x] GET /api/v1/reports/time (`reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`)
 - [x] POST /api/v1/captures
 - [x] POST /api/v1/parse
+- [x] POST /api/v1/journal (`journal/*`)
 
 Each task a capture makes sends `task.created` through `webhooks.rs`.
+
+`POST /journal` adds one entry (`id`, `text`, `written_at`, all required) to
+the Journal section of the daily note, in order of time, or at the end of that
+section in the note of the one meeting on now. An `id` sent again within 90
+days answers 200 and writes nothing. It takes a full or a `write:notes` token
+and writes at most 60 entries an hour for each member of a workspace. It
+answers 409 when the day's note is archived, and 403 with `locked` when notes
+are end-to-end encrypted.
 
 Known differences from Rails:
 

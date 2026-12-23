@@ -62,7 +62,11 @@ fn templates_match_the_client() {
 
 #[test]
 fn journal_entries_match_the_client() {
-    for (case, client) in pairs("journal") {
+    let written = pairs("journal").into_iter().map(|pair| (pair, false));
+    let by_stamp = pairs("journal_by_stamp")
+        .into_iter()
+        .map(|pair| (pair, true));
+    for ((case, client), by_stamp) in written.chain(by_stamp) {
         let at: Vec<u32> = case["at"]
             .as_array()
             .unwrap()
@@ -76,7 +80,11 @@ fn journal_entries_match_the_client() {
         };
         let body = s(&case, "body");
         let entry = journal::entry(clock, s(&case, "text"), body, case["author"].as_str());
-        let got = journal::with_entry(body, &entry);
+        let got = if by_stamp {
+            journal::with_entry_by_stamp(body, &entry)
+        } else {
+            journal::with_entry(body, &entry)
+        };
         assert_eq!(json!(got), client["out"], "{}", case["name"]);
     }
     for (case, client) in pairs("without_journal") {

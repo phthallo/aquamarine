@@ -57,6 +57,11 @@ pub fn local(zone: Tz, at: NaiveDateTime) -> NaiveDateTime {
     }
 }
 
+/// A UTC time as the clock and calendar of `zone` show it.
+pub fn wall(at: NaiveDateTime, zone: Tz) -> NaiveDateTime {
+    zone.from_utc_datetime(&at).naive_local()
+}
+
 /// The local date of a UTC time in `zone`.
 pub fn date_in(at: NaiveDateTime, zone: Tz) -> NaiveDate {
     zone.from_utc_datetime(&at).date_naive()
