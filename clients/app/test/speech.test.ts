@@ -19,6 +19,12 @@ const SAFARI = { vendor: "Apple Computer, Inc." };
 // Each start(), with where its audio would go.
 let starts: { lang: string; onDevice: boolean }[];
 let session: any;
+// Whether the browser was asked for its language packs.
+let asked: boolean;
+// Ends the download that install() began.
+let installed: (ok: boolean) => Promise<void>;
+
+const tick = () => new Promise<void>((resolve) => { setTimeout(resolve); });
 
 function browser({ packs, brand, vendor = "", language = "en-AU", offline = false }: Browser) {
   class Recognition {
@@ -32,8 +38,10 @@ function browser({ packs, brand, vendor = "", language = "en-AU", offline = fals
   if (packs) {
     Object.defineProperty(Recognition.prototype, "processLocally", { writable: true, value: false });
     Object.assign(Recognition, {
-      available: async ({ langs: [lang] }: { langs: string[] }) => packs[lang!] ?? "unavailable",
-      install: async ({ langs: [lang] }: { langs: string[] }) => { packs[lang!] = "available"; return true; }
+      available: async ({ langs: [lang] }: { langs: string[] }) => { asked = true; return packs[lang!] ?? "unavailable"; },
+      install: ({ langs: [lang] }: { langs: string[] }) => new Promise<boolean>((resolve) => {
+        installed = (ok) => { if (ok) packs[lang!] = "available"; resolve(ok); return tick(); };
+      })
     });
   }
   vi.stubGlobal("webkitSpeechRecognition", Recognition);
@@ -45,10 +53,11 @@ function browser({ packs, brand, vendor = "", language = "en-AU", offline = fals
 
 const say = (...parts: [string, boolean][]) => session.onresult({ results: parts.map(([transcript, isFinal]) => ({ isFinal, 0: { transcript } })) });
 
+// A "|" in the text is the caret, which is otherwise at its end.
 async function open(text = "") {
-  const box = { text };
-  const speech = createSpeech({ text: () => box.text, write: (next) => { box.text = next; } });
-  await new Promise((resolve) => setTimeout(resolve));
+  const box = { account: "a1", text: text.replace("|", ""), caret: text.indexOf("|") };
+  const speech = createSpeech({ account: () => box.account, text: () => box.text, caret: () => (box.caret < 0 ? box.text.length : box.caret), write: (next) => { box.text = next; } });
+  await tick();
   const type = (next: string) => { speech.typed(box.text, next); box.text = next; };
   return { box, speech, type };
 }
@@ -56,11 +65,14 @@ async function open(text = "") {
 async function listening(text = "") {
   const opened = await open(text);
   opened.speech.toggle();
+  await tick();
   session.onstart();
   return opened;
 }
 
-beforeEach(() => { starts = []; session = null; localStorage.clear(); });
+const AGREED = "aquamarine.voice.apple.a1";
+
+beforeEach(() => { starts = []; session = null; asked = false; localStorage.clear(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Reflect.deleteProperty(navigator, "userAgentData"); });
 
 describe("where the audio goes", () => {
@@ -79,11 +91,19 @@ describe("where the audio goes", () => {
     const { speech } = await open();
     expect(speech.available()).toBe(line !== null);
     speech.toggle();
+    await tick();
     expect(speech.line()).toBe(line ?? "");
     expect(starts).toEqual(expected);
   });
 
-  it("asks once for each service and starts only after the answer", async () => {
+  // The question crashes a Chromium without the speech service behind it.
+  it("doesn't ask an unnamed Chromium for its packs", async () => {
+    browser({ packs: { "en-US": "available" }, brand: "HeadlessChrome" });
+    expect((await open()).speech.available()).toBe(false);
+    expect(asked).toBe(false);
+  });
+
+  it("asks once for each service and account, and starts only after the answer", async () => {
     browser(CHROME);
     const chrome = await open();
     chrome.speech.toggle();
@@ -98,6 +118,10 @@ describe("where the audio goes", () => {
     again.speech.toggle();
     expect(starts).toHaveLength(2);
     again.speech.leave();
+
+    again.box.account = "a2";
+    again.speech.toggle();
+    expect(again.speech.line()).toContain("Google");
 
     browser(SAFARI);
     const safari = await open();
@@ -114,14 +138,57 @@ describe("where the audio goes", () => {
     expect(starts).toEqual([{ lang: "en-US", onDevice: true }]);
   });
 
-  it("listens on the device after the download", async () => {
+  it("follows a download through typing and a new box, then listens on the device", async () => {
+    browser({ packs: { "en-US": "downloadable" } });
+    const first = await open();
+    first.speech.toggle();
+    await tick();
+    void first.speech.download();
+    first.type("a");
+    expect(first.speech.line()).toBe("Downloading English");
+    const { speech } = await open();
+    speech.toggle();
+    await tick();
+    expect(speech.line()).toBe("Downloading English");
+    await installed(true);
+    expect(speech.line()).toBe("English is downloaded");
+    speech.toggle();
+    await tick();
+    expect(starts).toEqual([{ lang: "en-US", onDevice: true }]);
+  });
+
+  it("asks for the pack again on each press", async () => {
+    const packs: Record<string, Pack> = { "en-US": "downloading" };
+    browser({ packs });
+    const { speech } = await open();
+    speech.toggle();
+    await tick();
+    expect(speech.line()).toBe("Downloading English");
+    packs["en-US"] = "available";
+    speech.toggle();
+    await tick();
+    expect(starts).toEqual([{ lang: "en-US", onDevice: true }]);
+  });
+
+  it("says that a download failed, and can try again", async () => {
     browser({ packs: { "en-US": "downloadable" } });
     const { speech } = await open();
     speech.toggle();
-    await speech.download();
+    await tick();
+    void speech.download();
+    await installed(false);
+    expect(speech.line()).toBe("Download failed");
+    void speech.download();
+    await installed(true);
     expect(speech.line()).toBe("English is downloaded");
-    speech.toggle();
-    expect(starts).toEqual([{ lang: "en-US", onDevice: true }]);
+  });
+
+  it("starts once when Speak is pressed three times while the pack is looked up", async () => {
+    browser({ packs: { "en-US": "available" } });
+    const { speech } = await open();
+    for (let i = 0; i < 3; i++) speech.toggle();
+    await tick();
+    expect(starts).toHaveLength(1);
   });
 });
 
@@ -130,12 +197,13 @@ describe("a session that fails", () => {
     ["not-allowed", SAFARI, "Microphone access is off", true],
     ["no-speech", SAFARI, "Nothing heard", true],
     ["audio-capture", SAFARI, "Voice stopped", true],
-    ["service-not-allowed", SAFARI, "No speech service", true],
+    ["service-not-allowed", SAFARI, "No voice service", true],
+    ["service-not-allowed", { packs: { "en-US": "available" } }, "English is not downloaded", true],
     ["network", { ...SAFARI, offline: true }, "Voice needs a connection", true],
-    ["network", SAFARI, "No speech service", false]
+    ["network", SAFARI, "No voice service", false]
   ])("%s", async (error, as, line, offered) => {
     browser({ ...as, offline: false });
-    localStorage.setItem("speech:apple", "agreed");
+    localStorage.setItem(AGREED, "agreed");
     const { speech } = await listening();
     if (as.offline) vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     session.onerror({ error });
@@ -145,13 +213,14 @@ describe("a session that fails", () => {
 
   it("keeps offering a service that has worked, and tries a refused one again after an update", async () => {
     browser(SAFARI);
-    localStorage.setItem("speech:apple", "agreed");
+    localStorage.setItem(AGREED, "agreed");
     const { speech } = await listening();
     say(["hello", true]);
     session.onerror({ error: "network" });
     expect(speech.line()).toBe("Voice needs a connection");
 
-    localStorage.setItem("speech:apple", "agreed");
+    localStorage.clear();
+    localStorage.setItem(AGREED, "agreed");
     await listening();
     session.onerror({ error: "network" });
     expect((await open()).speech.available()).toBe(false);
@@ -162,6 +231,18 @@ describe("a session that fails", () => {
 
 describe("the words", () => {
   beforeEach(() => browser({ packs: { "en-US": "available" } }));
+
+  it.each([
+    ["en-AU", "Buy | for Noor", ["oat", "oat milk"], "Buy oat milk for Noor"],
+    ["en-AU", "|Noor", ["ask", "ask"], "ask Noor"],
+    ["ja-JP", "明日|会議", ["午後", "午後の"], "明日午後の会議"]
+  ])("puts words at the caret (%s, %s)", async (language, text, [first, last], expected) => {
+    browser({ packs: { "en-US": "available", "ja-JP": "available" }, language });
+    const { box } = await listening(text);
+    say([first!, false]);
+    say([last!, true]);
+    expect(box.text).toBe(expected);
+  });
 
   it("replaces the session's words with each result and marks the ones that may change", async () => {
     const { box, speech } = await listening("Friday:");
@@ -208,6 +289,7 @@ describe("the words", () => {
       await vi.advanceTimersByTimeAsync(1);
       const { box, speech } = await opening;
       speech.toggle();
+      await vi.advanceTimersByTimeAsync(1);
       session.onstart();
       say(["call", false]);
       const done = vi.fn();
@@ -228,6 +310,7 @@ describe("the words", () => {
     say(["call", false]);
     const sent = speech.finish();
     speech.toggle();
+    await tick();
     session.onstart();
     await sent;
     expect(speech.line()).toBe("Listening");

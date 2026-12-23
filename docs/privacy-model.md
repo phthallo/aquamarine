@@ -258,9 +258,11 @@ turns the speech into text, and the app gets the words but never the audio. If
 the browser can do this on the device, the app tells it to, and the audio stays
 there. Otherwise the browser sends the audio to its maker's service: Google's in
 Chrome, Apple's in Safari. The box then names the company and starts nothing
-until the person agrees, in encrypted workspaces too. The browser stores the
-answer for each service, and other devices ask again. In a browser with neither,
-the box has no microphone (`clients/app/src/speech.ts`).
+until the person agrees, in encrypted workspaces too. The answer is kept
+in the browser's local storage for each account and service, so another account
+or device asks again. Clearing the site's data in the browser removes it, and
+blocking the microphone for the site stops all listening. In a browser with
+neither, the box has no microphone (`clients/app/src/speech.ts`).
 
 Operations on the keys happen only on a desktop with the whole account key:
 making or rotating the account key, turning encryption on, re-keying, passing
