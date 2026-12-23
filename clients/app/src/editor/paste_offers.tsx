@@ -9,7 +9,7 @@ import type { Store } from "../store";
 import type { SuggestSource } from "../screens/note_suggestions";
 import { attempt, errorText, notice } from "../notify";
 import { wasmReady } from "../wasm";
-import { readContext, readingsOf } from "../quick_parse";
+import { readContext, readingsWhole } from "../quick_parse";
 import { asParsed, eventAttrs, taskAttrs } from "../composer_readings";
 import { offerAfterPaste, type PolicyKind } from "../suggest_policy";
 import { notesSealed } from "../suggest_setting";
@@ -37,9 +37,9 @@ export async function offersFor(text: string, store: Store, suggest: SuggestSour
   // In another day's note, a time with no day is on that day, as for a line
   // typed there. A line with no time gets no day from its note.
   const read = (line: string) => {
-    const readings = readingsOf(line, cx);
+    const readings = readingsWhole(line, cx);
     const timed = readings.some((r) => (r.kind === "event" && r.time) || (r.kind === "task" && r.tasks[0]?.scheduled_at));
-    return timed && day && day !== cx.today ? readingsOf(line, cx, day) : readings;
+    return timed && day && day !== cx.today ? readingsWhole(line, cx, day) : readings;
   };
   const offers = pasteOffers(text, read, cx.today);
   if (!offers.length) return [];

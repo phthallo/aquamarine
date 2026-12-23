@@ -44,7 +44,8 @@ export type WorkflowStart =
   | { kind: "change"; on_record: "Task" | "CalendarEvent" | "Page"; on_action: "created" | "updated" | "deleted" | "completed" };
 
 export type Intent =
-  | { kind: "task"; tasks: IntentTask[] }
+  // `parts`: the words of each task, when one line gives several.
+  | { kind: "task"; tasks: IntentTask[]; parts?: string[] }
   | { kind: "event"; title: string; date: string | null; time: string | null; duration_minutes: number | null; repeat: string | null; location: string | null; tags: string[]; project_id: string | null }
   | { kind: "routine"; name: string; days: string | null; time: string | null; steps: { name: string; minutes: number | null }[] }
   | { kind: "workflow"; start: WorkflowStart; instructions: string }
@@ -75,6 +76,13 @@ export function readContext(store: Store): ReadContext {
 export function readingsOf(text: string, cx: ReadContext, on: string | null = null): Reading[] {
   if (!wasmLoaded()) return [];
   return JSON.parse(intent_readings(text, cx.today, cx.order ?? "", JSON.stringify(cx.projects), on ?? ""));
+}
+
+// The readings of one line kept whole: with a task box, the core reads no
+// more than one task in it.
+export function readingsWhole(line: string, cx: ReadContext, on: string | null = null): Reading[] {
+  const read = readingsOf(line, cx, on);
+  return read.some((r) => r.kind === "task" && r.parts) ? readingsOf(`- [ ] ${line}`, cx, on) : read;
 }
 
 // The workflows a line names, as places in `names` (dates/run_line.rs), and
@@ -142,8 +150,9 @@ const MENTION = /(^|\s)@([\p{L}\p{N}][\p{L}\p{N}_'’-]*)(?:[ \t]+([\p{L}\p{N}][
 // The member or agent an "@name" in `line` names, and the line without it.
 // A full name wins over a first name, and a first name two of them share
 // names nobody. Only a workspace with someone besides you has anyone to name.
+// `at` is where in the title the name stood.
 type Named = Pick<Member, "user_id" | "name">;
-export function takeMember(line: string, members: readonly Named[]): { title: string; member: Named } | null {
+export function takeMember(line: string, members: readonly Named[]): { title: string; member: Named; at: number } | null {
   if (members.length < 2) return null;
   const named = (name: string) => {
     const only = (found: readonly Named[]) => (found.length === 1 ? found[0] : undefined);
@@ -157,9 +166,11 @@ export function takeMember(line: string, members: readonly Named[]): { title: st
     const found = tries.map(([name, text]) => [named(name), text] as const).find(([member]) => member);
     if (!found) continue;
     const [member, text] = found;
-    const title = (line.slice(0, match.index) + line.slice(match.index + text.length)).replace(/\s{2,}/g, " ").trim();
+    const squeeze = (s: string) => s.replace(/\s{2,}/g, " ").trim();
+    const before = line.slice(0, match.index);
+    const title = squeeze(before + line.slice(match.index + text.length));
     // A line of only the name is a task called that name.
-    if (title) return { title, member: member! };
+    if (title) return { title, member: member!, at: squeeze(before).length };
   }
   return null;
 }

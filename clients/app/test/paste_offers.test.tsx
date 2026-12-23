@@ -93,6 +93,15 @@ describe("paste offers", () => {
     t.done();
   });
 
+  it("make one task of a line that names several days", async () => {
+    const t = await setUp("- pay rent friday, call mum monday\n- milk");
+    await t.open("- pay rent friday, call mum monday\n- milk");
+    pick("2 tasks");
+    await t.store.flush();
+    expect(fromNote(t.server.state.tasks).map((x) => x.title)).toEqual([expect.stringMatching(/^pay rent.* call mum monday$/), "milk"]);
+    t.done();
+  });
+
   it("make the event on its day, linked to the note, until Undo", async () => {
     const t = await setUp("");
     await t.open("Dentist on Monday at 3pm");

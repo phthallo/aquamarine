@@ -2,7 +2,7 @@
 //! app would save (`asParsed` and `taskAttrs` in
 //! `clients/app/src/composer_readings.ts`).
 use aquamarine_core::dates::DateOrder;
-use aquamarine_core::dates::intent::{self, Intent, Project, Settings};
+use aquamarine_core::dates::intent::{self, Project, Settings};
 use chrono::{NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -23,8 +23,8 @@ pub fn wall_instant(wall: &str, zone: Tz) -> Option<String> {
     )
 }
 
-/// The `POST /tasks` bodies for `text`, one per task the composer reads in
-/// it.
+/// The `POST /tasks` bodies for `text`, one per line. The composer may read
+/// several tasks in a line, and shows them before it saves; `aq add` can't.
 pub fn tasks(
     text: &str,
     today: NaiveDate,
@@ -37,14 +37,8 @@ pub fn tasks(
         order,
         projects,
     };
-    let read = intent::readings(text, &settings)
+    intent::tasks(text, &settings)
         .into_iter()
-        .find_map(|r| match r.intent {
-            Intent::Task { tasks } => Some(tasks),
-            _ => None,
-        })
-        .unwrap_or_default();
-    read.into_iter()
         .filter(|t| !t.title.trim().is_empty())
         .map(|t| {
             let mut attrs = Map::new();
@@ -109,6 +103,18 @@ mod tests {
         assert_eq!(task["status"], "planned");
         // 3pm in Sydney's summer time (UTC+11).
         assert_eq!(task["scheduled_at"], "2026-12-25T04:00:00.000Z");
+    }
+
+    #[test]
+    fn a_line_is_one_task_however_many_days_it_names() {
+        let got = tasks(
+            "quiz friday and essay monday",
+            day(),
+            None,
+            &[],
+            chrono_tz::UTC,
+        );
+        assert_eq!(got.len(), 1);
     }
 
     #[test]

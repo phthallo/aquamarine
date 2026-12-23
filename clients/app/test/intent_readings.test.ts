@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { composerReadings, eventAttrs, readTasks, taskAttrs } from "../src/composer_readings";
+import { composerReadings, eventAttrs, readTasks, taskAttrs, tasksFor } from "../src/composer_readings";
 import { parseLine, readingsOf, workflowsNamed } from "../src/quick_parse";
 import { occurrencesIn } from "../src/recurrence";
 import type { Store } from "../src/store";
@@ -57,6 +57,54 @@ describe("the Event chip", () => {
     const read = composerReadings(store, text, { ai: false, day: null });
     const event = read.list.find((r) => r.id === "event")!;
     expect([event.label, event.preview!.parts[0], eventAttrs(store, read.event!).starts_at]).toEqual([chip, line, starts_at]);
+  });
+});
+
+// The rules are in
+// `a_line_is_several_tasks_only_when_each_part_has_a_day_of_its_own`
+// (intent.rs); this checks the preview, that an "@name" goes to its part, and
+// the choice of one task instead.
+describe("several deadlines in one line", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const members = [{ user_id: "u1", name: "Ada" }, { user_id: "u2", name: "Ben Okafor" }];
+  const store = {
+    timezone: "UTC", pref: () => undefined, projects: new Map(), members, today: { date: "2026-11-03" },
+    memberName: (id: string | null) => members.find((m) => m.user_id === id)?.name ?? null, clock: (iso: string) => iso.slice(11, 16)
+  } as unknown as Store;
+
+  it.each([
+    ["essay on tides due next friday, stats quiz 12 jan, library books back by monday", ["essay on tides · Fri 6", "stats quiz · Tue 12 Jan 2027", "library books back · Mon 9"], [null, null, null]],
+    ["essay friday, quiz monday @ben", ["essay · Fri 6", "quiz · Mon 9 · For Ben Okafor"], [null, "u2"]],
+    ["essay friday @ada, @ben call the plumber monday", ["essay · Fri 6 · For Ada", "call the plumber · Mon 9 · For Ben Okafor"], ["u1", "u2"]],
+    ["essay friday  @ben and quiz monday", ["essay · Fri 6 · For Ben Okafor", "quiz · Mon 9"], ["u2", null]],
+    ["essay friday @ada, then quiz monday @ben", ["essay · Fri 6 · For Ada", "quiz · Mon 9 · For Ben Okafor"], ["u1", "u2"]]
+  ])("previews %j", async (text, lines, assignees) => {
+    await wasmReady;
+    const read = composerReadings(store, text, { ai: false, day: null });
+    expect(read.list.find((r) => r.id === "task")!.preview).toEqual({ head: `Adds ${lines.length} tasks`, parts: [], lines });
+    expect(read.fallback).toBe("task");
+    expect(readTasks(store, read, null).map((t) => t.assignee_id)).toEqual(assignees);
+  });
+
+  it("offers one task beside several, and only then", async () => {
+    await wasmReady;
+    const chips = (text: string) => composerReadings(store, text, { ai: false, day: null }).list.map((r) => r.label);
+    const read = composerReadings(store, "essay friday, quiz monday @ben", { ai: false, day: null });
+    expect(read.list.slice(0, 2).map((r) => r.label)).toEqual(["2 tasks", "1 task"]);
+    expect(read.list[1].preview).toEqual({ head: "Adds a task: essay, quiz monday", parts: ["Fri 6", "For Ben Okafor"] });
+    expect(readTasks(store, tasksFor(read, "whole")!, null).map((t) => [t.title, t.assignee_id])).toEqual([["essay, quiz monday", "u2"]]);
+    for (const text of ["essay friday", "- [ ] essay friday, quiz monday", "- [ ] essay friday\n- [ ] quiz monday"]) expect(chips(text)).not.toContain("1 task");
+  });
+
+  it("keeps a line whole when one part names two members", async () => {
+    await wasmReady;
+    const read = composerReadings(store, "essay friday, quiz monday @ben @ada", { ai: false, day: null });
+    expect(readTasks(store, read, null).map((t) => t.assignee_id)).toEqual(["u2"]);
   });
 });
 
