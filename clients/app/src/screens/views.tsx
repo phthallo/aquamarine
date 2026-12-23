@@ -13,7 +13,7 @@ import { autoplanSheet, resetMyDay } from "./autoplan";
 import { createListSelection, SelectionSlot } from "../views/selection";
 import { ProjectBar } from "./projects";
 import { DraftNotice } from "./tasks";
-import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
+import { VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
@@ -117,21 +117,13 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     }
   }
 
-  async function apply(task: Task, patch: Patch) {
-    for (const step of planMove(task, patch)) {
-      if (step[0] === "complete") await props.store.completeTask(task.id);
-      else if (step[0] === "reopen") await props.store.reopenTask(task.id);
-      else await props.store.updateTask(task.id, step[1]);
-    }
-  }
-
   // A drag between columns goes on the undo list: undo puts back the fields
   // the move changed, completing or reopening the task as its column says.
   async function move(task: Task, patch: Patch) {
-    await apply(task, patch);
+    await applyMove(props.store, task, patch);
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Patch;
     const live = () => props.store.tasks.get(task.id) ?? task;
-    undoNote(`Moved ${task.title}`, () => apply(live(), before), () => apply(live(), patch));
+    undoNote(`Moved ${task.title}`, () => applyMove(props.store, live(), before), () => applyMove(props.store, live(), patch));
   }
 
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
