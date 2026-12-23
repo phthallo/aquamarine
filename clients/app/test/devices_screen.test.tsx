@@ -42,8 +42,29 @@ describe("sign-in and devices", () => {
     store.stop();
   });
 
-  it("turns Share context on for a token, and back off when the server refuses", async () => {
-    const server = fakeServer({ devices: [device("d1", "device", { name: "Laptop" })] });
+  it("counts the areas a token is limited to and lists each one when the count is opened", async () => {
+    const server = fakeServer({
+      devices: [
+        device("d1", "device", { name: "Claude", scopes: ["read:notes", "write:notes", "read:calendar", "read:extensions:recipes", "run:workflows", "browser:tasks", "write:settings:theme"] }),
+        device("d2", "device", { name: "Script", scopes: ["read:notes", "write:notes"] })
+      ]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { findByLabelText, getByText, getAllByRole } = render(() => <Devices store={store} />);
+    const count = await findByLabelText("Limited to 6 areas, Claude");
+    expect(count.textContent).toBe("Limited to 6 areas");
+    const list = count.closest("details")!;
+    expect(getByText(/limited to notes \(read and change\)$/)).toBeTruthy();
+    expect(list.open).toBe(false);
+    count.click();
+    expect(list.open).toBe(true);
+    expect(getAllByRole("listitem").map((li) => li.textContent)).toEqual(["notes (read and change)", "calendar (read)", "recipes extension (read)", "workflows (run)", "browser tasks (run)", "saved themes (add)"]);
+    store.stop();
+  });
+
+  it("turns Share context on for a token, and back off when the server refuses, with its list of areas left open", async () => {
+    const server = fakeServer({ devices: [device("d1", "device", { name: "Laptop", scopes: ["read:notes", "read:tasks", "read:calendar"] })] });
     const sent: unknown[] = [];
     let refuse = false;
     const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -55,10 +76,10 @@ describe("sign-in and devices", () => {
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const { getByLabelText } = render(() => <Devices store={store} />);
-    // The row is drawn again on each change, so the switch is found afresh.
+    const { getByLabelText, getByText } = render(() => <Devices store={store} />);
     const share = () => getByLabelText("Share context") as HTMLInputElement;
     await vi.waitFor(() => expect(share().checked).toBe(false));
+    getByText("Limited to 3 areas").click();
     share().click();
     await vi.waitFor(() => expect(sent).toEqual([{ share_context: true }]));
     expect(share().checked).toBe(true);
@@ -66,6 +87,13 @@ describe("sign-in and devices", () => {
     share().click();
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     await vi.waitFor(() => expect(share().checked).toBe(true));
+    // Two quick clicks, both refused.
+    share().click();
+    share().click();
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(share().checked).toBe(true);
+    expect(getByText("Limited to 3 areas").closest("details")!.open).toBe(true);
     store.stop();
   });
 });

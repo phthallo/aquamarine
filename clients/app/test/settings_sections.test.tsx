@@ -93,7 +93,9 @@ describe("settings sections", () => {
     submit(form());
     await tick();
     expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar", "run:workflows", "propose:workflows"]);
-    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change), workflows (run and propose)");
+    const row = rowOf(el, "Widget");
+    expect(row.querySelector("summary")!.textContent).toBe("Limited to 3 areas");
+    expect([...row.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["notes (read)", "calendar (read and change)", "workflows (run and propose)"]);
   });
 
   // The Workflows group of Models and tools, under fake timers.

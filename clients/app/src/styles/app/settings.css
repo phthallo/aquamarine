@@ -125,6 +125,24 @@
 .settings .row .hint { font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); line-height: 1.25; }
 .settings .row:not(.block) > div:first-child > label { line-height: 1.35; }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+/* Several controls keep their own width and go under the text when it would
+   get less than 14rem beside them, or less than its own width when that is
+   shorter: max-width limits what the text asks for, and min-width, which wins,
+   lets it fill what it gets. */
+.settings .row .row > div:first-child { min-width: auto; overflow-wrap: normal; }
+.settings .row:not(.block):has(> div:first-child + div.row) { flex-wrap: wrap; row-gap: 6px; }
+.settings .row:not(.block):has(> div:first-child + div.row) > div:first-child { flex: 1 1 auto; }
+.settings .row:not(.block):has(> div:first-child + div.row) > div:first-child > :is(label, .hint) { max-width: 14rem; min-width: 100%; }
+.settings .row:not(.block):has(> div:first-child + div.row) > div:first-child > label { display: block; }
+.settings .row:not(.block) > div:first-child + div.row { max-width: 100%; margin-left: auto; }
+.settings .row:not(.block) > div:first-child + div.row:not(:has(> .folder-path)) { flex-wrap: wrap; }
+/* Controls beside the text stay in place when its list opens. */
+.settings .row:has(> div:first-child > .hint > details) { align-items: flex-start; }
+.settings .row:not(.block) > div:first-child + div.row > select { flex: none; width: auto; }
+.settings .row .hint > details > summary { width: fit-content; }
+.settings .row .hint > details > ul { margin: 2px 0 0; padding-left: 14px; list-style: none; }
+@media (pointer: coarse) { .settings .row .hint > details > summary { min-height: 44px; line-height: 44px; } }
+:root[data-eink="on"] .settings .row .hint > details > summary { min-height: 48px; line-height: 48px; }
 .settings .row select { min-width: 140px; max-width: 100%; }
 /* .ext-toggle is the extension name for the same control (docs/extensions/guide.md). */
 /* No track: separate labels, and the chosen one is a pressed key with a
