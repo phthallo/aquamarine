@@ -1175,7 +1175,7 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .ext-chip-remove::after { content: ""; position: absolute; inset: -15px -6px; }
   :root .ext-back { min-height: 44px; margin-bottom: 0; }
   :root .ext-html :is(.btn, .btn-quiet, .btn-primary, .btn-danger) { min-width: 44px; }
-  :root :is(.ext-more-items > button, .ext-tabs > button, .ext-rows > li > button[data-go], .ext-table th button, .ext-html textarea) { min-height: 44px; }
+  :root :is(.ext-more-items > button, .ext-rows > li > button[data-go], .ext-table th button, .ext-html textarea) { min-height: 44px; }
   :root .ext-combo-list li { display: flex; align-items: center; min-height: 44px; }
   :root .ext-tag-input > input { min-height: 34px; }
   /* The box sits at the label's start: the label reaches 16px before it. */

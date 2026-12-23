@@ -360,7 +360,7 @@ async function renderTime({ path }) {
   const [from, to] = current.range(now);
   const report = await aquamarine.reports.time({ from, to }).catch(() => null);
   const days = daysBetween(from, to) + 1;
-  const header = html`<header><h1>Time</h1></header>${aquamarine.ui.tabs(RANGES.map((r) => ({ label: r.label, go: r.go })), current.go, { label: "Range" })}`;
+  const header = html`<header><h1>Time</h1><div class="actions"><select data-action="range" aria-label="Range">${RANGES.map((r) => html`<option value="${r.go}"${r === current ? html` selected` : ""}>${r.label}</option>`)}</select></div></header>`;
   if (!report) return header + aquamarine.ui.empty("Time needs a connection to your server");
   if (!report.minutes) return header + aquamarine.ui.empty(`No focus sessions or done tasks ${current.go === "" ? "this week" : "in this range"}`);
   return header +
@@ -405,6 +405,6 @@ aquamarine.ui.style(`
 `);
 
 aquamarine.views.register({ id: "goals", name: "Goals", icon: "target", render: renderGoals, action: actGoals });
-aquamarine.views.register({ id: "time", name: "Time", icon: "hourglass", render: renderTime, action: () => null });
+aquamarine.views.register({ id: "time", name: "Time", icon: "hourglass", render: renderTime, action: (name, data) => (name === "range" ? { go: String(data.value) } : null) });
 aquamarine.widgets.register({ kind: "goals", name: "Goals", render: goalsWidget });
 aquamarine.widgets.register({ kind: "time", name: "Time this week", render: timeWidget });

@@ -171,10 +171,13 @@ describe("goals extension", () => {
     ["last-week", { from: "2027-03-01", to: "2027-03-07" }],
     ["30-days", { from: "2027-02-09", to: "2027-03-10" }],
     ["year", { from: "2026-03-11", to: "2027-03-10" }]
-  ])("asks the Time view's %j range for its dates", async (path, range) => {
+  ])("goes to the Time view's %j range and asks for its dates", async (path, range) => {
     today("2027-03-10");
     const s = await goals();
+    const chosen = await s.host.viewAction("goals", "time", "range", { value: path }, "elsewhere");
+    expect(chosen.path).toBe(path);
     const div = await s.page("time", path);
+    expect(div.querySelector<HTMLSelectElement>('select[data-action="range"]')!.value).toBe(path);
     expect(s.server.state.timeReportAsks.at(-1)).toEqual(range);
     expect([...div.querySelectorAll(".ext-stat")].map((el) => el.querySelector("dd")!.textContent)).toEqual(["2h 45m", path === "" ? "55m" : expect.any(String), "3"]);
   });

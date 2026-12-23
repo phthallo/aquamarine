@@ -118,7 +118,7 @@ The workflow runs on Sundays at 18:00. It has no `saves` setting, so it asks fir
 
 ### The Time tab
 
-Tabs "This week", "Last week", "30 days" and "12 months" switch the range. With a report, the tab shows:
+A menu in the page's header, "Range", has "This week", "Last week", "30 days" and "12 months". Choosing one replaces the last range in the history, so Back leaves the page. With a report, the tab shows:
 
 - stats "Total", "A day on average" (the total divided by the days in the range) and "Tasks";
 - a bar chart by day, or by week when the range is longer than 31 days;

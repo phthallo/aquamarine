@@ -967,7 +967,8 @@ shown.
 - `label` on the row is the name a screen reader announces for it. It
   defaults to "Sections".
 - `panel` is the id of the element that holds the shown section. The app
-  gives that element `role="tabpanel"` and the chosen tab's name.
+  gives that element `role="tabpanel"` and the chosen tab's name, and a
+  `header` at its top looks like the one of a view.
 - `count` shows a number next to the label. 0 shows nothing.
 - `disabled` greys the tab out.
 - `icon` is a name from the [icon list](#icons). It shows only in the Tiles
