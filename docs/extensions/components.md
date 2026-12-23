@@ -1134,7 +1134,8 @@ while the tab is on screen and they are not typing in a field:
 ```
 
 Use a single letter or a key name such as `Escape`. Shortcuts with Ctrl,
-Alt or Cmd are left to the app.
+Alt or Cmd are left to the app. On a field, `data-key` moves the cursor
+there: the search field of `ui.list` and `ui.crud` has `data-key="/"`.
 
 ## Paging records
 

@@ -288,8 +288,10 @@ collection end to end. The extension's code does not change, because the app
 seals and opens the records on the device.
 
 A collection may have a `listing` beside its `schema`, which puts it on the
-app's Collections screen: a tile, its records in Recent and in the screen's
-search, its filters, and an entry under New.
+app's Collections screen: a tab, its records in Recent and in the screen's
+search, its filters, and an entry under New. The view opens under the tabs of
+that screen, where the app draws the heading and hides the `h1` in the
+view's own `<header>`. In a widget it shows.
 
 | Key | Required | Meaning |
 | --- | --- | --- |

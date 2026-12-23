@@ -808,6 +808,13 @@ function shortcutTarget(root, key, shift) {
   return null;
 }
 
+// Clicks a button, and puts the cursor in a field.
+function press(el) {
+  if (!typing(el)) return el?.click();
+  el.focus();
+  el.select?.();
+}
+
 // Events -----------------------------------------------------------------------
 
 function fields(form, submitter) {
@@ -1366,7 +1373,7 @@ export function runFrame(root, port, keys, own) {
     }
     else if (m.t === "suggested-rows" || m.t === "decided" || m.t === "show-row") suggested.message(m, shownPath);
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
-    else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
+    else if (m.t === "key") press(shortcutTarget(root, String(m.key), !!m.shift));
     else if (m.t === "escape") closeLayer();
     else if (m.t === "pick") { var item = menuItems[m.index]; if (item && root.contains(item.el)) item.el.click(); }
     else if (m.t === "reveal") {
@@ -1537,7 +1544,7 @@ export function runFrame(root, port, keys, own) {
     var el = shortcutTarget(root, e.key, e.shiftKey);
     if (!el) return;
     e.preventDefault();
-    el.click();
+    press(el);
   });
 
   if (own) {

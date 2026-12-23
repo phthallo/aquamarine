@@ -21,7 +21,7 @@ An index entry the app would refuse (a bad id, no name, a folder outside the com
 
 ## The simple case
 
-A signed-in member opens `/extensions`, reads that Recipes reaches only its own records and adds four MCP tools, and presses Install. The app opens on Settings → Extensions with the Recipes row in view and asks "Install Recipes?" with "It asks for no access to your data." They press Install. Recipes is installed and turned on, and a Recipes tile appears on the Collections screen.
+A signed-in member opens `/extensions`, reads that Recipes reaches only its own records and adds four MCP tools, and presses Install. The app opens on Settings → Extensions with the Recipes row in view and asks "Install Recipes?" with "It asks for no access to your data." They press Install. Recipes is installed and turned on, and a Recipes tab appears on the Collections screen.
 
 ## The interaction, event by event
 

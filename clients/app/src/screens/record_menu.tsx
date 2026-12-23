@@ -103,8 +103,8 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; tabs?: R
     ?? (t.kind === "project" ? store().project(id)?.name : undefined) ?? (t.el.dataset.refLabel || t.el.textContent?.trim()));
 
   return (
-    <DropdownMenu open onOpenChange={(open) => { if (!open) props.onClose(); }} placement={props.at.beside ? "right-start" : "bottom-start"} gutter={props.at.beside ? 4 : 0}>
-      <DropdownMenuTrigger as="span" aria-hidden="true" tabIndex={-1} style={{ position: "fixed", left: `${props.at.x}px`, top: `${props.at.y}px`, width: `${props.at.beside?.width ?? 0}px`, height: `${props.at.beside?.height ?? 0}px`, "pointer-events": "none" }} />
+    <DropdownMenu open onOpenChange={(open) => { if (!open) props.onClose(); }} placement="bottom-start" gutter={0}>
+      <DropdownMenuTrigger as="span" aria-hidden="true" tabIndex={-1} style={{ position: "fixed", left: `${props.at.x}px`, top: `${props.at.y}px`, width: "0px", height: "0px", "pointer-events": "none" }} />
       <DropdownMenuContent mount={props.at.within ?? undefined} class="min-w-48" sheet={title()} onCloseAutoFocus={returnFocus}>
         <ActionMenuItems entries={entries} slots />
       </DropdownMenuContent>

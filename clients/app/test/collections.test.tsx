@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { ExtensionHost } from "../src/extensions/host";
+import { inlineFrame } from "../src/extensions/frame_host";
 import { startNoExtensions } from "../src/extensions/hosts";
 import { inlineSandbox } from "../src/extensions/sandbox";
 import { Shell } from "../src/screens/shell";
@@ -53,9 +54,10 @@ async function collections(records: ReturnType<typeof record>[], { answer, befor
     const id = url.split("/").at(-2)!;
     if (url.endsWith("index.json")) return new Response(JSON.stringify(Object.keys(BOTH).map((name) => ({ id: name, name, url: `${name}/` }))));
     if (url.endsWith("manifest.json")) return new Response(JSON.stringify({ id, name: `The ${id} extension`, version: "1.0.0", minAppVersion: "0.1.0", scopes: [], main: "main.js", collections: { [id]: BOTH[id] } }));
-    return new Response(`aquamarine.views.register({ id: "stats", name: "Stats", render: () => "" }); aquamarine.views.register({ id: "${BOTH[id]!.listing.view}", name: "${id}", render: ({ path }) => "<p>" + path + "</p>" });`);
+    return new Response(`aquamarine.views.register({ id: "stats", name: "Stats", render: () => "" }); aquamarine.views.register({ id: "${BOTH[id]!.listing.view}", name: "${id}", render: ({ path }) => path ? "<h1>" + path + "</h1>" : '<header><h1>${id}</h1><button data-go="new" data-key="n">New</button><button data-go="map">Map</button></header><input type="search" data-key="/">' });`);
   }) as typeof globalThis.fetch;
   const host = new ExtensionHost(store, { fetch: files, sandbox: inlineSandbox });
+  host.makeFrame = inlineFrame;
   await host.load();
   for (const entry of await host.index()) { await host.install(entry); await host.enable(entry.id); }
   await vi.waitFor(() => expect(host.collections().filter((c) => c.listing)).toHaveLength(2));
@@ -71,9 +73,13 @@ async function collections(records: ReturnType<typeof record>[], { answer, befor
   const page = () => root.querySelector<HTMLElement>(".collections-screen")!;
   const rows = () => [...root.querySelectorAll(".collections-screen .page-row")].map((r) => r.querySelector(".name")!.textContent);
   const field = () => page().querySelector<HTMLInputElement>("input[type=search]")!;
-  const button = (name: string) => [...page().querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
+  const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>(".main .page > :not(.ext-view-body) button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
   return {
-    server, store, page, rows, urls, field, button,
+    server, store, host, page, rows, urls, field, button,
+    // Collections' tabs, the chosen one marked.
+    tabs: () => [...root.querySelectorAll<HTMLElement>(".main .page [role=tab]")].map((t) => `${t.textContent!.trim()}${t.getAttribute("aria-selected") === "true" ? " (chosen)" : ""}`),
+    tab: (name: string) => [...root.querySelectorAll<HTMLElement>(".main .page [role=tab]")].find((t) => t.textContent!.trim() === name)!,
+    view: () => root.querySelector<HTMLElement>(".main .ext-view-body")!,
     async leave(go: () => void) { go(); await vi.waitFor(() => expect(page()).toBeNull()); },
     async open(go: () => void) { go(); await vi.waitFor(() => expect(page()).not.toBeNull()); },
     type: (text: string) => { field().value = text; field().dispatchEvent(new InputEvent("input", { bubbles: true })); },
@@ -103,9 +109,9 @@ async function commandsFor(words: string) {
 }
 
 describe("the Collections screen", () => {
-  it("gives a collection its tile, rows, search, filters and New from the extension's manifest alone", async () => {
+  it("gives a collection its tab, rows, search, filters and New from the extension's manifest alone", async () => {
     const reel = record("films", day(1), { name: "Harbour Lights", director: "Ines", format: "reel" });
-    const { page, rows, type, pick, button } = await collections([
+    const { page, rows, type, pick, button, tabs, tab } = await collections([
       reel,
       record("films", day(3), { name: "Night Bus", director: "Omar", format: "disc" }),
       record("films", day(4), { name: "Old Cut", archived: true }),
@@ -113,13 +119,13 @@ describe("the Collections screen", () => {
       record("plants", day(2), {})
     ]);
     await vi.waitFor(() => expect(rows()).toEqual(["Fern", "Harbour Lights", "Untitled", "Night Bus"]));
-    expect([...page().querySelectorAll(".collections-tile")].map((t) => [t.textContent!.trim(), t.getAttribute("href")])).toEqual([["Films", "#/ext/films/library"], ["Plants", "#/ext/plants/garden"]]);
-    expect(page().querySelectorAll(".collections-tile")[1]!.querySelector(".lucide-puzzle")).not.toBeNull();
+    expect(tabs()).toEqual(["All (chosen)", "Films", "Plants"]);
+    expect(tab("Plants").querySelector(".lucide-puzzle")).not.toBeNull();
     expect(page().querySelectorAll(".page-row")[1]!.getAttribute("href")).toBe(`#/ext/films/library/${reel.id}`);
 
     type("harbour");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
-    expect(page().querySelector(".collections-tile")).toBeNull();
+    expect(tabs()).toHaveLength(3);
     type("");
     await pick("Collection", "Films");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights", "Night Bus"]));
@@ -134,35 +140,54 @@ describe("the Collections screen", () => {
     expect(location.hash).toBe("#/ext/films/library/new");
   });
 
-  it("stands in the sidebar for every listed view, until the tile's menu gives one a link of its own", async () => {
-    const { server, store, page, pick, leave, open } = await collections([]);
+  it("opens a collection under the same tabs, hides them over its form, and falls back to All when its extension is turned off", async () => {
+    const { host, page, button, tabs, tab, view, open } = await collections([]);
+    tab("Films").focus();
+    tab("Films").click();
+    await vi.waitFor(() => expect(page()).toBeNull());
+    expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All", "Films (chosen)", "Plants"]]);
+    await vi.waitFor(() => expect(document.activeElement).toBe(tab("Films")));
+    // The heading above has the title, so the view's own is hidden.
+    const shown = () => [...view().querySelectorAll<HTMLElement>("h1, button")].filter((el) => !el.closest("[hidden]")).map((el) => el.textContent);
+    await vi.waitFor(() => expect(shown()).toEqual(["New", "Map"]));
+    fireEvent.keyDown(document.body, { key: "/" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(view().querySelector("input")));
+    (document.activeElement as HTMLElement).blur();
+
+    fireEvent.keyDown(document.body, { key: "n" });
+    await vi.waitFor(() => expect(shown()).toEqual(["new"]));
+    expect([location.hash, tabs()]).toEqual(["#/ext/films/library/new", []]);
+    history.back();
+    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Films (chosen)", "Plants"]));
+
+    tab("Plants").click();
+    await vi.waitFor(() => expect(button("Plants actions")).toBeTruthy());
+    await vi.waitFor(() => expect(button("Films actions")).toBeUndefined());
+    expect(tabs()).toEqual(["All", "Films", "Plants (chosen)"]);
+    await open(() => void host.disable("plants"));
+    expect([location.hash, tabs()]).toEqual(["#/collections", ["All (chosen)", "Films"]]);
+    expect(page().querySelector("[role=tabpanel]")!.getAttribute("aria-labelledby")).toBe(tab("All").id);
+  });
+
+  it("stands in the sidebar for every listed view, until its menu gives one a link of its own", async () => {
+    const { server, store, pick, leave, open, tab } = await collections([]);
     const links = () => [...document.querySelectorAll('nav[aria-labelledby="side-extensions"] a:not(.nav-add)')].map((a) => `${a.textContent!.trim()}${a.hasAttribute("aria-current") ? " (current)" : ""}`);
     const path = () => [...document.querySelectorAll(".path-crumbs .crumb")].map((c) => c.textContent);
-    const tile = () => page().querySelector<HTMLElement>(".collections-tile")!;
-    const choose = async (entry: string) => {
-      fireEvent.contextMenu(tile());
-      const item = await vi.waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === entry); expect(el).toBeTruthy(); return el!; });
-      item.focus();
-      fireEvent.keyDown(item, { key: "Enter" });
-    };
     // A view that no listing names keeps its own link.
     await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]));
-    await leave(() => { location.hash = "#/ext/films/library"; });
+    await leave(() => tab("Films").click());
     expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]);
     expect(path()).toEqual(["Collections", "Films"]);
 
-    await open(() => document.querySelector<HTMLElement>(".path-crumbs a.crumb")!.click());
-    expect(path()).toEqual([]);
-    await choose("Show in sidebar");
-    await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Films", "Stats"]));
+    await pick("Films actions", "Show in sidebar");
+    await vi.waitFor(() => expect(links()).toEqual(["Collections", "Stats", "Films (current)", "Stats"]));
     await store.flush();
     expect(server.me.account.preferences.sidebar).toEqual({ shown: ["ext/films/library"] });
-    await leave(() => { location.hash = "#/ext/films/library"; });
-    expect(links()).toEqual(["Collections", "Stats", "Films (current)", "Stats"]);
-
-    await open(() => { location.hash = "#/collections"; });
     await pick("Films actions", "Hide from sidebar");
     await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]));
+
+    await open(() => document.querySelector<HTMLElement>(".path-crumbs a.crumb")!.click());
+    expect(path()).toEqual([]);
     expect(await commandsFor("collections")).toContain("Collections");
   });
 
@@ -268,7 +293,7 @@ describe("the Collections screen", () => {
     expect(field().value).toBe("");
   });
 
-  it("changes the tiles and the rows together once the answer is here, and drops the answer to a search that was typed over", async () => {
+  it("keeps the rows until the answer is here, and drops the answer to a search that was typed over", async () => {
     let answer = () => {};
     const held = new Promise<void>((r) => { answer = r; });
     let asked = false;
@@ -279,10 +304,9 @@ describe("the Collections screen", () => {
     type("night");
     await vi.waitFor(() => expect(asked).toBe(true));
     await vi.waitFor(() => expect([...page().querySelectorAll("[role=status]")].map((s) => s.textContent)).toContain("Loading"));
-    expect([rows().length, page().querySelectorAll(".collections-tile").length]).toEqual([2, 2]);
+    expect(rows()).toHaveLength(2);
     type("harbour");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
-    expect(page().querySelector(".collections-tile")).toBeNull();
     answer();
     await wait(TYPED);
     expect(rows()).toEqual(["Harbour Lights"]);

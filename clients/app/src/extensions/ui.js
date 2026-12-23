@@ -725,7 +725,7 @@ function createList(def) {
     const clear = filtered && total ? html`<button type="button" class="btn small" data-action="${action("clear")}">Clear</button>` : "";
     // Read out by the frame as the list changes.
     const results = state.search || filtered ? `${total || "No"} result${total === 1 ? "" : "s"}` : null;
-    return html`<div class="ext-toolbar"${raw(attr("data-results", results))}><form class="ext-search" data-action="${action("search")}" role="search"><input type="search" name="query" data-refresh="search" value="${state.search}" placeholder="${placeholder}" aria-label="${placeholder}"></form>${filterMenus}${sortMenu}${clear}</div>`;
+    return html`<div class="ext-toolbar"${raw(attr("data-results", results))}><form class="ext-search" data-action="${action("search")}" role="search"><input type="search" name="query" data-refresh="search" data-key="/" value="${state.search}" placeholder="${placeholder}" aria-label="${placeholder}"></form>${filterMenus}${sortMenu}${clear}</div>`;
   }
 
   const api = Object.freeze({

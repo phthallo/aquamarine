@@ -164,7 +164,7 @@ ${E} .week .head .day-note { width: 48px; height: 48px; top: 4px; right: 4px; co
 ${E} .calendar-page > header.compact { flex-wrap: wrap; }
 ${E} .calendar-page > header.compact .title-group { flex-basis: 100%; }
 ${E} .calendar-page > header.compact .actions { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
-${E} a:not(.btn, .btn-primary, .btn-quiet, [role], [aria-current], .tree-row, .bottom-nav > a, nav a, .tab, .note-card, .note-folder, .collections-tile, .collections-rows .page-row) { text-decoration: underline; text-underline-offset: 2px; }
+${E} a:not(.btn, .btn-primary, .btn-quiet, [role], [aria-current], .tree-row, .bottom-nav > a, nav a, .tab, .note-card, .note-folder, .collections-rows .page-row) { text-decoration: underline; text-underline-offset: 2px; }
 ${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 2px; }
 
 ${FLOATING} { border: 1px solid #000; box-shadow: none; }
