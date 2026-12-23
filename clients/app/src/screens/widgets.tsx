@@ -9,7 +9,8 @@ import type { Widget } from "../layout";
 import type { CalendarWidgetSettings } from "./calendar";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
-import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate, noteTitle } from "../format";
+import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, noteTitle } from "../format";
+import { todayOf } from "../needs";
 import { wallClock } from "../zone";
 import { outline } from "../markdown";
 import { byDue } from "./tasks";
@@ -390,7 +391,7 @@ function CalendarWidget(props: WidgetProps) {
 
 function MonthCalendar(props: WidgetProps) {
   const store = useStore(props.store);
-  const today = () => store().today?.date || isoDate(new Date());
+  const today = () => todayOf(store());
   const [month, setMonth] = createSignal(today().slice(0, 7));
   const weekStart = () => (store().pref("week_start") === "sunday" ? 0 : 1);
   const first = () => { const [y, m] = month().split("-").map(Number); return new Date(y, m - 1, 1); };
@@ -524,7 +525,7 @@ const byRank = (a: { rank: string }, b: { rank: string }) => (a.rank < b.rank ? 
 // Tasks come from the store so edits show at once; events are fetched.
 function WeekWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const today = () => store().today?.date || isoDate(new Date());
+  const today = () => todayOf(store());
   const dates = () => Array.from({ length: 7 }, (_, i) => addDays(today(), i));
   const { events, loaded, reload } = useEvents(props.store, () => [today(), addDays(today(), 6)]);
   // As the calendar does: an extension's event opens its record.
@@ -683,7 +684,7 @@ function RoutineWidget(props: WidgetProps) {
 
 function CountsWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const today = () => store().today?.date || isoDate(new Date());
+  const today = () => todayOf(store());
   const open = () => ownedTasks(store(), store().openTasks);
   const dueToday = () => open().filter((t) => taskDay(t, store().pref("timezone")) === today()).length;
   const overdue = () => open().filter((t) => { const d = taskDay(t, store().pref("timezone")); return d && d < today(); }).length;

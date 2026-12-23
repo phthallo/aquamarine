@@ -1,7 +1,7 @@
 // What dropping a task on another part of the app does to it.
 
 import type { Store } from "./store";
-import { isoDate } from "./format";
+import { todayOf } from "./needs";
 import { isClosed } from "./task_status";
 
 export type TaskDestination =
@@ -12,7 +12,7 @@ export type TaskDestination =
 
 // The sidebar routes a task can be dropped on.
 export function routeDestination(route: string, store: Store): TaskDestination | null {
-  if (route === "today") return { kind: "day", date: store.today?.date || isoDate(new Date()) };
+  if (route === "today") return { kind: "day", date: todayOf(store) };
   if (route === "inbox") return { kind: "inbox" };
   return null;
 }

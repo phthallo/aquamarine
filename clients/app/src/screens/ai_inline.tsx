@@ -11,7 +11,7 @@ import type { AiAction, Task } from "../types";
 import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, summaryText, targetOf, type BulkVerb } from "../ai_session";
 import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
-import { todayDate } from "./tasks";
+import { todayOf } from "../needs";
 import { compose, diffText, hunks, type Part } from "../text_diff";
 import { marks } from "./ai_marks";
 
@@ -44,7 +44,7 @@ function placeOf(store: Store, action: AiAction): { path?: string; task?: string
     if (t.page_id) return { page: t.page_id };
     if (t.project_id) return { path: `project/${t.project_id}` };
     const at = parseTime(t.scheduled_at);
-    if (t.due_on === todayDate(store) || (at && isoDate(at) === todayDate(store))) return { path: "today" };
+    if (t.due_on === todayOf(store) || (at && isoDate(at) === todayOf(store))) return { path: "today" };
     return { path: t.scheduled_at ? "tasks" : "inbox" };
   }
   return null;
@@ -163,7 +163,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
 }
 
 function taskMeta(store: Store, task: Task, showTime?: boolean) {
-  const today = todayDate(store);
+  const today = todayOf(store);
   const out: string[] = [];
   if (task.scheduled_at && !showTime) {
     const at = parseTime(task.scheduled_at);
@@ -223,7 +223,7 @@ export function PendingTasks(props: { store: Store; bulkKey: string; where: (tas
 
 // One field of a proposed task change as "old → new".
 function fieldChange(store: Store, task: Task, key: string, next: unknown): { label: string; from: string; to: string } | null {
-  const today = todayDate(store);
+  const today = todayOf(store);
   const show = (value: unknown): string => {
     if (value == null || value === "" || (Array.isArray(value) && !value.length)) return "none";
     switch (key) {

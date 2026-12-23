@@ -4,7 +4,7 @@ import type { Store } from "../store";
 import type { Task } from "../types";
 import { CheckButton } from "~/ui/check-button";
 import { Button } from "~/ui/button";
-import { isoDate } from "../format";
+import { todayOf } from "../needs";
 import { openBlockers, taskMeta } from "../views/task_meta";
 import { isClosed, isWontDo } from "../task_status";
 import { TaskMetaLine, type MetaItem } from "../views/task_meta_line";
@@ -43,12 +43,12 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   const live = () => store().tasks.get(props.task.id) || props.task;
   const done = () => isClosed(live());
   const project = () => store().project(live().project_id);
-  const overdue = () => !!props.showDue && !done() && !!live().due_on && live().due_on! < todayDate(store());
+  const overdue = () => !!props.showDue && !done() && !!live().due_on && live().due_on! < todayOf(store());
   const meta = (): MetaItem[] => {
     const t = live();
     const parent = props.showParent && t.parent_id ? store().tasks.get(t.parent_id) : undefined;
     const blockers = openBlockers(t, (id) => store().tasks.get(id)).map((b) => b.title);
-    const parts = taskMeta(t, { today: todayDate(store()), project: project() ?? undefined, due: props.showDue, blockers });
+    const parts = taskMeta(t, { today: todayOf(store()), project: project() ?? undefined, due: props.showDue, blockers });
     return parent ? [{ kind: "text", text: `in ${parent.title}` }, ...parts] : parts;
   };
   const toggle = (e: MouseEvent) => {
@@ -79,8 +79,6 @@ export function taskSheet(store: Store, id: string) {
   noteOpened(store, "task", id);
   return import("./task_editor").then((m) => m.taskEditor(store, { id }));
 }
-
-export const todayDate = (store: Store) => store.today?.date || isoDate(new Date());
 
 // Open tasks by due date, undated last; then position and age.
 export function byDue(a: Task, b: Task) {

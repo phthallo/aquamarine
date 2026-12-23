@@ -4,7 +4,8 @@ import type { Task } from "../types";
 import { attempt, finishTask } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
 import { draggable } from "../dnd";
-import { dayLabel, isoDate } from "../format";
+import { dayLabel } from "../format";
+import { todayOf } from "../needs";
 import { render } from "../markdown_render";
 import { tagChipClass, taskDay } from "../views/task_views";
 import { CheckButton } from "~/ui/check-button";
@@ -18,7 +19,7 @@ import { OpenButton, type WidgetProps } from "./widgets";
 export function TaskWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const task = () => (store().tasks.get(props.config.task_id!) as Task | undefined) || null;
-  const today = () => store().today?.date || isoDate(new Date());
+  const today = () => todayOf(store());
   const roomy = () => atLeast(props.size(), "medium");
   const subtasks = createMemo(() => {
     const id = props.config.task_id;
