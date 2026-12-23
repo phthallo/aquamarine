@@ -166,6 +166,16 @@ describe("bulk actions", () => {
     expect(["a", "c"].map((id) => changed(store.tasks.get(id)!))).toEqual([false, false]);
   });
 
+  it("keeps the date a task was given since, and Undo puts the others back", async () => {
+    const { store } = await storeWith();
+    act(contextOf(store, ["a", "c"]), "Set date", "Tomorrow");
+    await wait();
+    await store.updateTask("a", { due_on: "2026-11-20" });
+    await undoLast();
+    expect(["a", "c"].map((id) => store.tasks.get(id)!.due_on)).toEqual(["2026-11-20", "2026-11-03"]);
+    expect(document.getElementById("note")!.firstChild!.textContent).toBe("This was edited after the change, so undo would lose that edit.");
+  });
+
   it("deletes every selected task, and one Undo brings all of them back", async () => {
     const { store } = await storeWith();
     act(contextOf(store, ["a", "b"]), "Delete");

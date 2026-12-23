@@ -3,8 +3,8 @@
 import type { Store } from "./store";
 import type { Task } from "./types";
 import { todayOf } from "./needs";
-import { undoNote } from "./notify";
 import { isClosed } from "./task_status";
+import { saveWithUndo } from "./task_undo";
 import { moveToDay } from "./views/task_views";
 
 export type TaskDestination =
@@ -20,21 +20,12 @@ export function routeDestination(route: string, store: Store): TaskDestination |
   return null;
 }
 
-// Saves a drop on a task with `save` and puts it on the undo list: undo saves
-// the fields it changed as they were. The task's create may be answered in
-// between, so `save` looks its id up each time.
-export async function moveWithUndo(task: Task, patch: Partial<Task>, save: (patch: Partial<Task>) => unknown, text = `Moved ${task.title}`) {
-  const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Partial<Task>;
-  await save(patch);
-  undoNote(text, () => save(before), () => save(patch));
-}
-
 export async function moveTask(store: Store, id: string, to: TaskDestination) {
   const task = store.tasks.get(id);
   if (!task || isClosed(task)) return;
   const patch = dropPatch(task, to, store.timezone);
   if (!patch) return;
-  await moveWithUndo(task, patch, (fields) => {
+  await saveWithUndo(store, task, patch, (fields) => {
     const now = store.serverId(id);
     return fields.scheduled_at === null ? store.unscheduleTask(now) : store.updateTask(now, fields);
   }, dropText(store, task, to));
@@ -43,7 +34,7 @@ export async function moveTask(store: Store, id: string, to: TaskDestination) {
 function dropText(store: Store, task: Task, to: TaskDestination) {
   if (to.kind === "inbox") return `Unscheduled ${task.title}`;
   const place = to.kind === "day" ? "Today" : to.kind === "project" ? store.projects.get(to.project_id)?.name : null;
-  return place ? `Moved ${task.title} to ${place}` : undefined;
+  return `Moved ${task.title}${place ? ` to ${place}` : ""}`;
 }
 
 // The one field a drop changes, or null when the task is there already.

@@ -96,7 +96,7 @@ The user is left on the same list, with nothing or everything acted on.
 
 **Other devices and members.** They see each row change as its write arrives.
 
-**History and undo.** One "Undo" for the whole action. Undo of "Complete" reopens only tasks that do not repeat: a repeating task has already made its next occurrence. Undo of "Delete" keeps every task; the deletes are held until the note goes ([complete, pause and reopen](complete-pause-and-reopen.md)).
+**History and undo.** One "Undo" for the whole action. Undo of "Move to", "Tag" or "Set date" leaves a task whose same field was edited since as it is, puts the others back and then says why one was left ([drag tasks](drag-tasks.md)). Undo of "Complete" reopens only tasks that do not repeat: a repeating task has already made its next occurrence. Undo of "Delete" keeps every task; the deletes are held until the note goes ([complete, pause and reopen](complete-pause-and-reopen.md)).
 
 **Containers.** "Move to" lists projects for tasks and folders or sections for notes.
 
