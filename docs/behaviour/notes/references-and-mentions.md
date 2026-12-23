@@ -32,7 +32,7 @@ A reference is shown whenever a note that contains one is shown: in read mode, i
 
 ### Ending at once
 
-A pill first shows the label saved in the note, with the icon of the extension's claim if the label starts with the claim's prefix. This happens at once and needs no request. If the record can be read on this device, the pill then changes to the record's current name, without the prefix.
+A pill first shows the label saved in the note, with the icon of the extension's claim if the label starts with the claim's prefix. This happens at once and needs no request. If the record can be read on this device, the pill then changes to the record's current name, without the prefix. A link to a task or event keeps its label when the label holds a day or time ("call sam on friday about the lease").
 
 ### Becoming extended
 

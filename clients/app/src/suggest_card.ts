@@ -16,11 +16,20 @@ const DANGLING = /\s+(?:for|on|at|by|due|from|until|till|in|to|before|b4)$/i;
 const DANGLING_ONLY = /(?:^|\s)(?:for|on|at|by|due|from|until|till|in|to|before|b4)\s*$/i;
 const MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
 
-// [start, end) of the sentence of `text` holding [from, to).
+// A row of a Markdown table with its outer pipes.
+export const TABLE_ROW = /^\s*\|.*\|\s*$/;
+
+// Where the pipes that part table cells are in `text`: not one escaped or in
+// a wikilink.
+export const cellPipes = (text: string) => [...text.matchAll(/\\.|\[\[[^\]\n]*\]\]|\|/g)].filter((m) => m[0] === "|");
+
+// [start, end) of the sentence of `text` holding [from, to), which ends with
+// its cell in a table row.
 export function sentenceBounds(text: string, from: number, to: number): [number, number] {
   let start = 0;
   let end = text.length;
-  for (const m of text.matchAll(SENTENCE_BREAK)) {
+  const breaks = [...text.matchAll(SENTENCE_BREAK), ...(TABLE_ROW.test(text) ? cellPipes(text) : [])].sort((a, b) => a.index! - b.index!);
+  for (const m of breaks) {
     const at = m.index!;
     if (at + m[0].length <= from) start = at + m[0].length;
     else if (at >= to) { end = at; break; }
@@ -48,12 +57,13 @@ function daysBeside(text: string, from: number, to: number, days: Span[]) {
 // sentence, or its part of it when the sentence names other `days`. The
 // words between two days part at a comma, else at an "and". Without either
 // they go with the next day, unless each day stands before its words.
-function clauseBounds(text: string, from: number, to: number, days: Span[]): [number, number] {
+export function clauseBounds(text: string, from: number, to: number, days: Span[]): [number, number] {
   const [start, end] = sentenceBounds(text, from, to);
-  const here = daysBeside(text, from, to, days);
+  const here = [...daysBeside(text, from, to, days), ...repeatsBeside(text, start, end, { from, to }, days)].sort((a, b) => a.from - b.from);
   const open = [...here.filter((d) => !d.made), { from, to }].sort((a, b) => a.from - b.from);
   const dayFirst = !hasWords(text.slice(start, open[0].from)) && hasWords(text.slice(open.at(-1)!.to, end));
-  const part = (a: Span, b: Span): [number, number] => {
+  const part = (day: Span, b: Span): [number, number] => {
+    const a = day.made ? day : { ...day, to: day.to + tailAfter(text.slice(day.to, b.from)) };
     const words = text.slice(a.to, b.from);
     const first = a.to + words.match(AND_FIRST)![0].length;
     const last = a.to + words.search(AND_LAST);
@@ -70,9 +80,16 @@ function clauseBounds(text: string, from: number, to: number, days: Span[]): [nu
 }
 
 // [start, end) of the words a title from the phrase at [from, to) is made
-// of, phrase included: what a link to that record replaces.
+// of, phrase included: what a link to that record replaces. "tomorrow" in
+// "tomorrow evening dinner at 7pm" takes the words of the time as well.
 export function titleBounds(text: string, from: number, to: number, days: Span[] = []): [number, number] {
   let [start, end] = clauseBounds(text, from, to, days);
+  const lent = titleFrom(text, from, to, days)?.day;
+  if (lent && lent.from !== from) {
+    const between = lent.from < from ? text.slice(lent.to, from) : text.slice(to, lent.from);
+    const [a, b] = clauseBounds(text, lent.from, lent.to, days);
+    if (!COMMA.test(between) && !AND.test(between)) [start, end] = [Math.min(start, a), Math.max(end, b)];
+  }
   const sentence = start;
   for (const m of text.slice(sentence, from).matchAll(CLAUSE_BREAK)) start = sentence + m.index! + m[0].length;
   const head = text.slice(start, from);
@@ -83,6 +100,209 @@ export function titleBounds(text: string, from: number, to: number, days: Span[]
   return [start, end];
 }
 
+const UNIT = "(?:day|weekday|weekend|week|fortnight|month|year|morning|afternoon|evening|night|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)s?";
+// "every", also mistyped, with how often: "every other", "evry 2nd", "every 2".
+const EVERY = String.raw`(?:every|each|evry|evrey|evey|eveyr|everry)(?:\s+(?:other|second|third|fourth|two|three|four|few|couple\s+of|\d{1,2}(?:st|nd|rd|th)?))?`;
+const OFTEN = "(?:daily|weekly|fortnightly|monthly|yearly)";
+const EVERY_DAY = new RegExp(String.raw`(?<![\p{L}\p{N}])${EVERY}\s+(?:${UNIT}(?:\s*(?:,|and|&)\s*|\s+))*$`, "iu");
+const EVERY_LAST = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${EVERY}\s+${UNIT}|(?<!\b(?:the|a|my|our|your|his|her|their)\s+)${OFTEN})\s*,?\s*(?:(?:from|starting|beginning|until|till)(?:\s+(?:on|from))?\s*)?$`, "iu");
+const EVERY_NEXT = new RegExp(String.raw`^\s*,?\s*(?:${EVERY}\s+${UNIT}(?![\p{L}\p{N}'’])|${OFTEN}\s*(?:$|[.,;:!?)]))`, "iu");
+const REPEATS = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${EVERY}\s+${UNIT}(?![\p{L}\p{N}'’])|${OFTEN}(?=\s*(?:$|[.,;:!?)])))`, "giu");
+
+// The repeats in [start, end) that a comma or "and" and words of their own
+// part from the phrase at `day`: "stretch every day" beside "call mum on
+// friday".
+function repeatsBeside(text: string, start: number, end: number, day: Span, days: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const m of text.slice(start, end).matchAll(REPEATS)) {
+    const at = { from: start + m.index!, to: start + m.index! + m[0].length };
+    if ([day, ...days].some((d) => at.from < d.to && at.to > d.from)) continue;
+    const between = at.to <= day.from ? text.slice(at.to, day.from) : text.slice(day.to, at.from);
+    if ((COMMA.test(between) || AND.test(between)) && hasWords(between.replace(AND_FIRST, ""))) out.push(at);
+  }
+  return out;
+}
+
+// The words before a day that belong to it: "due by the end of friday",
+// "every friday". A phrase that holds its own preposition ("on friday") takes
+// no other, so "check in on friday" keeps its "in". "on" and "in" are part of
+// the words before a day that they can't tie in: "log on tomorrow", "check in
+// 25 dec", "hand in next week".
+const TIE = "for|at|by|from|until|till|to|before|b4|after";
+const dayLead = (ties: string) => new RegExp(String.raw`(?:^|\s)(?:due\s+)?(?:(?:${ties})(?:\s+(?:the|this|next))?|(?:(?:${ties})\s+)?(?:(?:the\s+)?(?:start|beginning|middle|end)\s+of(?:\s+(?:the|this|next))?|${EVERY}|around|this|next|the)|due)$`, "i");
+const DAY_LEAD = dayLead(`${TIE}|on`);
+const NEAR_LEAD = dayLead(`${TIE}|in\\s+the`);
+const MONTH_LEAD = dayLead(`${TIE}|on|in`);
+const DUE = /(?:^|\s)due$/i;
+const HAS_TIE = new RegExp(`^(?:due|in|on|${TIE})\\b`, "i");
+// "today", "tomorrow", "next week", "this month".
+const NEAR = /^(?:to|tmr|tmw|2mo|(?:next|this)\s+(?:week(?!end)|month|year))/i;
+const MONTH = /^(?:(?:early|mid|late|next|this)[\s-]+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?!\s+\d{1,2}(?!\d))/i;
+const DAY_TAIL = /^\s+(?:morning|afternoon|arvo|evening|night|lunchtime|first\s+thing)\b(?!['’])/i;
+const tailAfter = (after: string) => after.match(DAY_TAIL)?.[0].length ?? 0;
+// Verbs whose "on" is not the day's when they stand alone: "carry on friday".
+const VERB_ON = /^\s*(?:carry|log|hang)\s*$/i;
+
+// The words that tie the day or time phrase `day` to those before it.
+const leadBefore = (day: string) => (HAS_TIE.test(day) ? DUE : NEAR.test(day) ? NEAR_LEAD : MONTH.test(day) ? MONTH_LEAD : DAY_LEAD);
+
+// [from, to) of all the words in [start, end) that belong to the day or time
+// phrase `day`: those that tie it in and "morning" after it. The title and
+// the link of a record both leave out exactly these.
+function dayWords(text: string, start: number, end: number, day: Span): [number, number] {
+  let { from, to } = day;
+  const phrase = text.slice(from, to);
+  const head = text.slice(start, from);
+  const on = phrase.match(/^on\s+/i);
+  if (on && VERB_ON.test(head.replace(MARKERS, "").replace(LEADING_FILLER, ""))) from += on[0].length;
+  else {
+    // A mark, quote or bracket may open between the two: "by **friday**".
+    const near = head.replace(/(?:\s|(?<=^|\s)(?:[*_~=]+|["'“‘(]))+$/, "");
+    const lead = near.match(leadBefore(phrase));
+    if (lead) from = start + lead.index!;
+  }
+  return [from, to + tailAfter(text.slice(to, end))];
+}
+
+// Whether the day or time phrase at [from, to) of `text` repeats: "every
+// friday", "every day at 7am", "on friday, weekly".
+export function isRepeat(text: string, from: number, to: number) {
+  const before = text.slice(0, from);
+  return (!HAS_TIE.test(text.slice(from, to)) && EVERY_DAY.test(before)) || EVERY_LAST.test(before) || EVERY_NEXT.test(text.slice(to));
+}
+
+const EDGE_LAST = /(?:[\s,;:.!?([–—-]|(?<=^|\s)(?:[*_~=]+|["'“‘]))$/;
+const EDGE_FIRST = /^(?:[\s,;:.!?)\]–—-]|(?:[*_~=]+|["'”’])(?=\s|$))/;
+const WORDS = /[\p{L}\p{N}\uFFFC]/u;
+const LINKED = /\[\[[^\]\n]*\]\]|\[[^\]\n]*\]\([^)\s]*\)|\uFFFC/g;
+
+const AND_BEFORE = /(?:^|\s)(?:and|then)$/i;
+
+// [from, to) of `text` without the punctuation and joining words at the ends
+// that stand beside a day or a link: its start when `first`, its end unless
+// `last`.
+function trimmed(text: string, from: number, to: number, first: boolean, last: boolean): [number, number] {
+  const cut = (pattern: RegExp) => text.slice(from, to).match(pattern)?.[0].length ?? 0;
+  for (let n = 1; first && n; ) from += n = cut(EDGE_FIRST) || cut(LEADING_FILLER);
+  if (last) to -= cut(/[\s,;:.!?]+$/);
+  else for (let n = 1; n; ) to -= n = cut(EDGE_LAST) || cut(AND_BEFORE);
+  return [from, Math.max(from, to)];
+}
+
+const STYLES = [/\*\*\*/g, /(?<!\*)\*\*(?!\*)/g,/(?<!\*)(?:(?<=\S)\*|\*(?=\S))(?!\*)/g, /~~/g, /==/g, /`/g, /(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu];
+
+// The text at [from, to) without its paired Markdown marks.
+function unmarked(text: string, from: number, to: number) {
+  const marks = STYLES.map((style) => [...text.matchAll(style)]).filter((list) => list.length % 2 === 0).flat();
+  let out = "";
+  let at = from;
+  for (const m of marks.filter((m) => m.index! >= from && m.index! + m[0].length <= to).sort((a, b) => a.index! - b.index!)) {
+    out += text.slice(at, m.index!);
+    at = m.index! + m[0].length;
+  }
+  return out + text.slice(at, to);
+}
+
+// [from, to) with both or neither of each pair of Markdown marks, as a link
+// keeps one apart from the other: "**call mum" before "on friday**" loses its
+// mark, and "call **mum" takes in the rest of the bold words.
+function paired(text: string, [from, to]: [number, number]): [number, number] {
+  for (const style of STYLES) {
+    const marks = [...text.matchAll(style)].map((m) => ({ from: m.index!, to: m.index! + m[0].length }));
+    const within = marks.filter((m) => m.from >= from && m.to <= to);
+    if (within.length % 2 === 0) continue;
+    const before = marks.filter((m) => m.from < from);
+    // The mark without its other half: the first when that opens before the
+    // words, else the last.
+    const odd = before.length % 2 ? within[0] : within.at(-1)!;
+    if (!WORDS.test(text.slice(from, odd.from))) from = odd.to;
+    else if (!WORDS.test(text.slice(odd.to, to))) to = odd.from;
+    else if (before.length % 2) from = before.at(-1)!.from;
+    else to = marks.find((m) => m.from >= to)?.to ?? odd.from;
+  }
+  return [from, to];
+}
+
+// [start, end) of the words of `text` that a link to its task or event
+// replaces. A day of `days` at either end of the words stays as text, so it
+// can still be read. One in the middle is linked with them, and the editor
+// then draws the link's own words. The other `links` stay, and of the parts
+// between them the longest one with a day is linked. Words that are only a day
+// are linked whole. The editor draws the record's `title` in a link without a
+// day, so the link takes in the words that the title would repeat beside it:
+// all of them when the title is `dated`.
+export function linkBounds(text: string, days: Span[], links: Span[] = [], title: { text: string; dated: boolean } = { text: "", dated: false }): [number, number] {
+  if (title.dated && days.length) return linkBounds(text, [], links);
+  const named = [...days.map((d) => ({ ...d, day: true })), ...links.map((l) => ({ ...l, day: false }))].sort((a, b) => a.from - b.from);
+  if (!named.length) return [0, text.length];
+  const stays = named.map((n, i) => {
+    if (!n.day) return n;
+    const [from, to] = dayWords(text, named[i - 1]?.to ?? 0, named[i + 1]?.from ?? text.length, n);
+    return { from, to, day: true };
+  });
+  const parts: { from: number; to: number; day: boolean }[] = [];
+  let joins = false;
+  for (let i = 0; i <= stays.length; i++) {
+    const [before, after] = [stays[i - 1], stays[i]];
+    if (before && !before.day) joins = false;
+    const [from, to] = trimmed(text, before?.to ?? 0, after?.from ?? text.length, !!before, !after);
+    if (!WORDS.test(text.slice(from, to))) continue;
+    parts.push({ from: joins ? parts.pop()!.from : from, to, day: !!before?.day || !!after?.day });
+    joins = true;
+  }
+  let best: { at: [number, number]; day: boolean; size: number } | null = null;
+  for (const { from, to, day } of parts) {
+    const at = paired(text, [from, to]);
+    const words = text.slice(...at);
+    if (!WORDS.test(words)) continue;
+    // An address in Markdown is not something the person reads.
+    const size = words.replace(LINKED, "").trim().length;
+    if (!best || (day === best.day ? size > best.size : day)) best = { at, day, size };
+  }
+  if (best) {
+    const [from, to] = best.at;
+    const first = Math.max(0, ...links.filter((l) => l.to <= from).map((l) => l.to));
+    const [less, more] = repeated(title.text, text.slice(first, from), text.slice(to, links.find((l) => l.from >= to)?.from));
+    return less || more ? paired(text, [from - less, to + more]) : best.at;
+  }
+  return links.length ? [days[0]?.from ?? 0, days[0]?.to ?? 0] : [0, text.length];
+}
+
+// How much of the end of `before` are the first words of `title`, and how
+// much of the start of `after` its last ones.
+function repeated(title: string, before: string, after: string): [number, number] {
+  const wordsOf = (s: string) => [...s.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)];
+  const said = wordsOf(title).map((m) => m[0]);
+  const last = wordsOf(before);
+  const next = wordsOf(after);
+  const most = (list: RegExpMatchArray[], same: (n: number) => boolean) => {
+    for (let n = Math.min(said.length, list.length); n > 0; n--) if (same(n)) return n;
+    return 0;
+  };
+  const b = most(last, (n) => last.slice(-n).every((m, i) => m[0] === said[i]));
+  const a = most(next, (n) => said.slice(-n).every((w, i) => w === next[i][0]));
+  return [b ? before.length - last.at(-b)!.index! : 0, a ? next[a - 1].index! + next[a - 1][0].length : 0];
+}
+
+// The link to a task or event that the day at [from, to) stands beside,
+// with nothing but day words between them: the day is that record's. `apart`
+// when a comma or "and" parts them and the day has words of its own, which
+// may be about something else.
+export function linkBeside(text: string, from: number, to: number, days: Span[]): { link: Span; apart: boolean } | null {
+  const [start, end] = sentenceBounds(text, from, to);
+  for (const link of days) {
+    if (!link.made || link.to <= start || link.from >= end) continue;
+    const linkFirst = link.to <= from;
+    if (!linkFirst && to > link.from) continue;
+    const [first, last] = dayWords(text, linkFirst ? link.to : start, linkFirst ? end : link.from, { from, to });
+    const between = linkFirst ? text.slice(link.to, first) : text.slice(last, link.from);
+    const [x, y] = trimmed(between, 0, between.length, true, false);
+    if (/[\p{L}\p{N}]/u.test(between.slice(x, y).replace(LINKED, ""))) continue;
+    return { link, apart: (COMMA.test(between) || AND.test(between)) && !!clauseTitle(text, from, to, days) };
+  }
+  return null;
+}
+
 // The sentence around the phrase at [from, to) without the phrase, the
 // word that tied it in ("for", "on", "at"), list markers and leading
 // fillers, cut to about 60 characters at a word. "" when nothing worth a
@@ -90,24 +310,26 @@ export function titleBounds(text: string, from: number, to: number, days: Span[]
 // `days` in the sentence, only the words that go with this one; a day with
 // none of its own takes those of the nearest ("dentist Tue and Fri").
 export function sentenceTitle(text: string, from: number, to: number, days: Span[] = []) {
-  const own = clauseTitle(text, from, to, days);
-  if (own) return own;
-  const others = daysBeside(text, from, to, days).filter((d) => !d.made);
-  for (const d of others.sort((a, b) => Math.abs(a.from - from) - Math.abs(b.from - from))) {
-    const title = clauseTitle(text, d.from, d.to, days);
-    if (title) return title;
+  return titleFrom(text, from, to, days)?.title ?? "";
+}
+
+// sentenceTitle and the day whose words it is made of.
+function titleFrom(text: string, from: number, to: number, days: Span[]): { title: string; day: Span } | null {
+  const others = daysBeside(text, from, to, days).filter((d) => !d.made).sort((a, b) => Math.abs(a.from - from) - Math.abs(b.from - from));
+  for (const day of [{ from, to }, ...others]) {
+    const title = clauseTitle(text, day.from, day.to, days);
+    if (title) return { title, day };
   }
-  return "";
+  return null;
 }
 
 function clauseTitle(text: string, from: number, to: number, days: Span[]) {
   const [start, end] = clauseBounds(text, from, to, days);
-  let before = text.slice(start, from);
-  let cut = 0;
-  for (const m of before.matchAll(CLAUSE_BREAK)) cut = m.index! + m[0].length;
-  before = before.slice(cut).replace(MARKERS, "").replace(/\s+$/, "").replace(DANGLING, "");
+  const [first, last] = from < to ? dayWords(text, start, end, { from, to }) : [from, to];
+  let cut = start;
+  for (const m of text.slice(start, first).matchAll(CLAUSE_BREAK)) cut = start + m.index! + m[0].length;
   // U+FFFC stands in for a link node, which has no words to keep.
-  let title = `${before} ${text.slice(to, end)}`
+  let title = `${unmarked(text, cut, first).replace(MARKERS, "")} ${unmarked(text, last, end)}`
     .replaceAll("￼", "")
     .replace(/\s+/g, " ")
     .trim()
@@ -120,7 +342,6 @@ function clauseTitle(text: string, from: number, to: number, days: Span[]) {
   // The writer's words, as typed: no capital is added.
   return /[\p{L}\p{N}]{2,}/u.test(title) ? title : "";
 }
-
 
 const STOP = new Set(["the", "and", "for", "with", "about", "this", "that", "from", "into", "our", "their", "they", "them", "was", "were", "are", "has", "have", "had", "will", "would", "can", "could", "just", "then", "than", "but", "not", "you", "your", "her", "his", "its", "all", "out", "get", "got", "let", "lets", "did", "does", "done", "again", "some", "more", "week", "last", "next", "today", "tomorrow", "yesterday"]);
 

@@ -2,7 +2,9 @@ import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { askLater, keepAskLater } from "../src/ask_later";
 import type { Store } from "../src/store";
 import { decide, linkWins } from "../src/suggest_policy";
-import { localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
+import { linkBeside, linkBounds, localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
+import { datePhrases } from "../src/date_phrases";
+import { maskText } from "../src/suggestions";
 import { updateProposal } from "../src/screens/suggest_records";
 import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS, SENTENCE_PAUSE_MS } from "../src/ai_suggest";
 import { ApiError } from "../src/api";
@@ -46,6 +48,17 @@ describe("titles from a sentence", () => {
     ["go ahead, so they rescheduled for tomorrow. The meeting moved", "tomorrow", "they rescheduled"],
     ["- [ ] Call the dentist on Friday", "on Friday", "Call the dentist"],    ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it"],
     ["Lunch with Ada, Bob and Carol at 1pm", "at 1pm", "Lunch with Ada, Bob and Carol"],
+    ["finish the report by the end of friday", "friday", "finish the report"],
+    ["send the deck at the start of next week", "next week", "send the deck"],
+    ["call mum on friday morning", "on friday", "call mum"],
+    ["friday morning: call mum", "friday", "call mum"],
+    ["friday morning run", "friday", "run"],
+    ["write the end of the story friday", "friday", "write the end of the story"],
+    ["check in on friday", "on friday", "check in"],
+    ["ask what this is for on friday", "on friday", "ask what this is for"],
+    ["check in friday", "friday", "check in"],
+    ["send the invoice due by friday", "friday", "send the invoice"],
+    ["pay rent every friday", "friday", "pay rent"],
     ["Tomorrow.", "Tomorrow", ""]
   ])("%s", (text, phrase, title) => {
     const from = text.indexOf(phrase);
@@ -58,10 +71,124 @@ describe("titles from a sentence", () => {
     ["call the landlord on friday", "on friday", "call the landlord on friday"],
     ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it on Friday 3pm"],
     ["Tomorrow.", "Tomorrow", "Tomorrow"]
-  ])("links replace the words of the title: %s", (text, phrase, words) => {
+  ])("the words a title is made of, with the day: %s", (text, phrase, words) => {
     const from = text.indexOf(phrase);
     const [start, end] = titleBounds(text, from, from + phrase.length);
     expect(text.slice(start, end)).toBe(words);
+  });
+
+  // The words a task's link replaces are in braces.
+  it.each([
+    "{call the landlord} on friday",
+    "Tomorrow, {email the venue}.",
+    "tomorrow i need to {email the venue}",
+    "{finish the report} by the end of friday",
+    "{call mum} on friday morning",
+    "friday morning: {call mum}",
+    "{dentist} friday",
+    "{dentist} (friday)",
+    "{Ask Bob about it} on Friday 3pm",
+    "{call sam on friday about the lease and the keys}",
+    "Friday {call sam before monday about it}.",
+    "{call **sam on friday** about it}",
+    "on friday {call the landlord} before monday",
+    "call [[Sam]] on friday {about the lease}",
+    "{call sam on friday about the lease}, [[Notes]]",
+    "{merge the lazy chunk}",
+    "{friday}",
+    "**{call mum} on friday**",
+    "**friday** {call mum}",
+    "read [[Plan]] {notes} on friday",
+    "{call} [[Sam]] on friday",
+    "{lunch on friday with [@Alice](aquamarine:people/a1)}",
+    "{meet with [@Alice](aquamarine:people/a1)} on friday",
+    "{[@Alice](aquamarine:people/a1)} friday",
+    "{check in} on friday",
+    "{check in} friday",
+    "{ask what this is for} on friday",
+    "{call mum} by sat",
+    "{call mum} next friday",
+    "{send the invoice} due by friday",
+    "{lunch} at 1pm",
+    "{dinner with Theo} saturday 7pm",
+    "{pay rent} every friday",
+    "{gym} every other friday"
+  ])("a link leaves a day at either end as text: %s", (marked) => {
+    expect(linked(marked)).toBe(marked);
+  });
+
+  // What the device calls the record, and the words its link then replaces.
+  it.each([
+    ["tomorrow morning {call mum}", "call mum"],
+    ["tomorrow afternoon {email dad}", "email dad"],
+    ["25 dec morning {call mum}", "call mum"],
+    ["tomorrow morning {meeting with bob}", "meeting with bob"],
+    ["monday morning {standup notes}", "standup notes"],
+    ["tomorrow {morning's standup notes}", "morning's standup notes"],
+    ["{call mum} tomorrow night", "call mum"],
+    ["{call **mum on friday**}", "call mum"],
+    ["{call ==mum on friday==}", "call mum"],
+    ["{call *mum on friday*}", "call mum"],
+    ["**{call mum} on friday**", "call mum"],
+    ["{***call mum***} on friday", "call mum"],
+    ["{call sam on **friday** about the lease}", "call sam about the lease"],
+    ["{buy 2 * 3 boxes} on friday", "buy 2 * 3 boxes"],
+    ["{hand in} next week", "hand in"],
+    ["{check in} 25 dec", "check in"],
+    ["{log in} 25 december", "log in"],
+    ["{log on} tomorrow", "log on"],
+    ["{carry on} friday", "carry on"],
+    ["{log my hours} on friday", "log my hours"],
+    ["{finish it} in the next week", "finish it"],
+    ["{call mum} on friday, stretch every day", "call mum"],
+    ["stretch every day, {call mum} on friday", "call mum"],
+    ["| {call mum} on friday | soon |", "call mum"]
+  ])("a record's title and link leave out the same words: %s, titled %s", (marked, title) => {
+    const text = marked.replace(/[{}]/g, "");
+    const [day] = datePhrases(text);
+    const own = sentenceTitle(text, day.from, day.to, [day]);
+    const [start, end] = titleBounds(text, day.from, day.to, [day]);
+    const [from, to] = linkBounds(text.slice(start, end), datePhrases(text.slice(start, end)), [], { text: own, dated: false });
+    expect([`${text.slice(0, start + from)}{${text.slice(start + from, start + to)}}${text.slice(start + to)}`, own]).toEqual([marked, title]);
+  });
+
+  // The editor draws the record's title in the link, beside the words left out.
+  it.each([
+    ["{log on} friday", "log on"],
+    ["{ask what it is for} friday", "ask what it is for"],
+    ["{dentist friday}", "Dentist friday"],
+    ["{Friday dentist}", "Friday dentist"],
+    ["{dentist on friday}", "Dentist Fri"],
+    ["{call mum} on friday", "call mum about friends"]
+  ])("a link leaves out no word its record's title repeats: %s, titled %s", (marked, title) => {
+    expect(linked(marked, title)).toBe(marked);
+  });
+
+  function linked(marked: string, title = "") {
+    const text = marked.replace(/[{}]/g, "");
+    const notes = [...text.matchAll(/\[\[[^\]]*\]\]/g)].map((m) => ({ from: m.index, to: m.index + m[0].length }));
+    const [start, end] = linkBounds(text, datePhrases(maskText(text)), notes, { text: title, dated: datePhrases(title).length > 0 });
+    return `${text.slice(0, start)}{${text.slice(start, end)}}${text.slice(end)}`;
+  }
+
+  // The task's link is written <words>.
+  it.each([
+    ["<call the landlord> on friday", "its day"],
+    ["<finish the report> by the end of friday", "its day"],
+    ["Tomorrow, <email the venue>.", "its day"],
+    ["call sam on friday <about the lease>", "its day"],
+    ["<dentist>, friday", "its day"],
+    ["<gym> every friday", "its day"],
+    ["<gym>, dentist friday", "another"],
+    ["<gym>. Friday dentist", "another"],
+    ["<gym>, friday dentist", "apart"],
+    ["dentist friday and <gym>", "apart"]
+  ])("a day beside a task's link: %s is %s", (marked, whose) => {
+    const text = marked.replace(/<([^>]*)>/, "[$1](aquamarine:aquamarine/task-t1)");
+    const day = datePhrases(maskText(text))[0];
+    const from = text.indexOf("[");
+    const found = linkBeside(text, day.from, day.to, [day, { from, to: text.indexOf(")") + 1, made: true }]);
+    expect(!found ? "another" : found.apart ? "apart" : "its day").toBe(whose);
   });
 
   it.each([
