@@ -35,7 +35,7 @@ import { ThemeEditor } from "./settings/theme";
 import { EinkDisplay, EinkThemeNote } from "./settings/eink";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
-import { LauncherKey } from "./settings/shortcuts";
+import { LauncherKeys } from "./settings/shortcuts";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
 import { DeleteAccount } from "./settings/delete_account";
@@ -151,7 +151,7 @@ function General(props: { store: Store }) {
         </Show>
       </Show>
       <StartOnLogin />
-      <LauncherKey />
+      <LauncherKeys />
     </div>
   );
 }

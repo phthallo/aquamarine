@@ -1,4 +1,5 @@
-import { createSignal, onMount, Show } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
+import { createStore } from "solid-js/store";
 import "../../styles/launcher.css";
 import { Button } from "~/ui/button";
 import { inTauri } from "../../platform";
@@ -8,8 +9,9 @@ import { Row } from "./row";
 // The launcher's window title, which the window rules below match
 // (src-tauri/src/launcher.rs).
 const TITLE = "^(Aquamarine launcher)$";
-export const HYPRLAND_LINES = [
+const HYPRLAND_LINES = [
   "bind = SUPER SHIFT, SPACE, exec, aquamarine --launcher",
+  "bind = SUPER SHIFT, N, exec, aquamarine --capture",
   ...["float", "center", "pin", "stay_focused"].map((rule) => `windowrule = ${rule} on, match:title ${TITLE}`)
 ].join("\n");
 
@@ -31,48 +33,64 @@ export function accelerator(e: Pick<KeyboardEvent, "ctrlKey" | "altKey" | "shift
 
 const invoke = <T,>(cmd: string, args?: Record<string, unknown>) => import("@tauri-apps/api/core").then((m) => m.invoke<T>(cmd, args));
 
-// The desktop app's key for the launcher. Where the desktop gives no app a
-// key of its own (Wayland), the lines to bind one in Hyprland instead.
-export function LauncherKey() {
-  const [key, setKey] = createSignal<LauncherKey | null>(null);
-  // A key the app could not take; the one before it stays.
-  const [refused, setRefused] = createSignal<string | null>(null);
+type Entry = "launcher" | "capture";
+const ENTRIES: [Entry, string][] = [["launcher", "Quick search key"], ["capture", "Quick capture key"]];
+
+// The desktop app's keys for the launcher: on Search, and on Write. Where
+// the desktop gives no app a key of its own (Wayland), the lines to bind
+// both in Hyprland instead.
+export function LauncherKeys() {
+  const [keys, setKeys] = createStore<Partial<Record<Entry, LauncherKey>>>({});
+  // The last key the app could not take; that entry keeps the one before it.
+  // Any key set since may have made way for it, so that clears it.
+  const [refused, setRefused] = createSignal<{ entry: Entry; why: string } | null>(null);
+  const ask = async (entry: Entry, next: string | null) => setKeys(entry, await invoke<LauncherKey>("launcher_key", { entry, keys: next }));
   onMount(() => {
-    if (inTauri()) invoke<LauncherKey>("launcher_key", { keys: null }).then(setKey, () => {});
+    if (inTauri()) for (const [entry] of ENTRIES) void ask(entry, null).catch(() => {});
   });
-  async function set(keys: string) {
+  async function set(entry: Entry, next: string) {
     try {
-      setKey(await invoke<LauncherKey>("launcher_key", { keys }));
+      await ask(entry, next);
       setRefused(null);
     } catch (e) {
-      setRefused(e instanceof Error ? e.message : String(e));
+      setRefused({ entry, why: e instanceof Error ? e.message : String(e) });
     }
   }
-  const problem = () => refused() ?? key()?.error ?? null;
   const copy = () => attempt(async () => { await navigator.clipboard.writeText(HYPRLAND_LINES); notice({ text: "Copied" }); });
+  return (
+    <Show when={keys.launcher?.mode === "command"} fallback={
+      <For each={ENTRIES}>{([entry, label]) => (
+        <Show when={keys[entry]}>{(k) => (
+          <EntryKey id={`${entry}-key`} label={label} keys={k().keys} onSet={(next) => void set(entry, next)}
+            problem={(refused()?.entry === entry ? refused()!.why : k().error) ?? null} />
+        )}</Show>
+      )}</For>
+    }>
+      <Row label="Quick search and capture keys" hint="Bind keys to “aquamarine --launcher” and “aquamarine --capture”. Hyprland:" block>
+        <pre class="launcher-lines">{HYPRLAND_LINES}</pre>
+        <div><Button size="sm" variant="outline" onClick={copy}>Copy</Button></div>
+      </Row>
+    </Show>
+  );
+}
+
+function EntryKey(props: { id: string; label: string; keys: string | null; problem: string | null; onSet: (keys: string) => void }) {
   function capture(e: KeyboardEvent) {
     if (e.key === "Tab" || (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey)) return;
     e.preventDefault();
     const keys = accelerator(e);
-    if (keys) void set(keys);
+    if (keys) props.onSet(keys);
   }
   return (
-    <Show when={key()}>{(k) => (
-      <Show when={k().mode === "global"} fallback={
-        <Row label="Quick search key" hint="Bind a key to “aquamarine --launcher”. Hyprland:" block>
-          <pre class="launcher-lines">{HYPRLAND_LINES}</pre>
-          <div><Button size="sm" variant="outline" onClick={copy}>Copy</Button></div>
-        </Row>
-      }>
-        <Row label="Quick search key" for="launcher-key">
-          <div class="row">
-            <input id="launcher-key" class="launcher-key" readonly value={k().keys ?? "Off"} aria-describedby="launcher-key-label"
-              title="Press the new keys" onKeyDown={capture} />
-            <Show when={k().keys}><Button size="sm" variant="ghost" onClick={() => void set("")}>Turn off</Button></Show>
-          </div>
-          <Show when={problem()}><p class="error" role="alert">{problem()}</p></Show>
-        </Row>
-      </Show>
-    )}</Show>
+    <Row label={props.label} for={props.id}>
+      <div class="launcher-key">
+        <div class="row">
+          <input id={props.id} type="text" readonly value={props.keys ?? "Off"} aria-describedby={props.problem ? `${props.id}-error` : undefined}
+            title="Press the new keys" onKeyDown={capture} />
+          <Show when={props.keys}><Button size="sm" variant="ghost" aria-label={`Turn off ${props.label}`} onClick={() => props.onSet("")}>Turn off</Button></Show>
+        </div>
+        <Show when={props.problem}><p class="error" id={`${props.id}-error`} role="alert">{props.problem}</p></Show>
+      </div>
+    </Row>
   );
 }
