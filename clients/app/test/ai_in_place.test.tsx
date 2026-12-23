@@ -77,13 +77,14 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
-  it("marks a proposed rename on the task's row, and Dismiss leaves the task as it was", async () => {
-    const { server, store, ai } = await ask("inbox", [{ id: "a1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" } }]);
+  it("marks a proposed rename and a daily note by its day on the task's row, and Dismiss leaves the task as it was", async () => {
+    const day = { id: "p-day", kind: "page", title: "2024-12-18", body: "", tags: [], links: [], updated_at: "2024-12-18T00:00:00Z" };
+    const { server, store, ai } = await ask("inbox", [{ id: "a1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk", page_id: "p-day" } }], { server: { pages: [day] } });
 
     // The list draws the card again when the proposal goes.
     const row = () => content().querySelector<HTMLElement>('[data-ref="task:t1"]')!;
     expect(row().querySelector(".ai-change del")!.textContent).toBe("Buy milk");
-    expect(row().querySelector(".ai-change ins")!.textContent).toBe("Oat milk");
+    expect([...row().querySelectorAll(".ai-change ins")].map((ins) => ins.textContent)).toEqual(["Oat milk", "18 Dec 2024"]);
 
     fireEvent.click(button(row(), "Dismiss"));
     await wait(60);
