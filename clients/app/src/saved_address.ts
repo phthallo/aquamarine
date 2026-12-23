@@ -1,0 +1,73 @@
+// The rules for the address of a saved page (saved.ts): when two addresses are
+// one page, which may be read by the server, and the link line of an entry.
+// Loaded with the first address in a capture box.
+import { linkTarget, quoted } from "./editor/paste_apply";
+import { referenceHref } from "./references";
+
+export const SAVED = "saved";
+const TITLE_MAX = 120;
+
+const TRACKING = /^(utm_.*|fbclid|gclid)$/i;
+// Some sites have each page after "#/" or "#!".
+const HASH_PAGE = /^#[/!]/;
+
+// The form in which two addresses of one page are equal. The Saved extension
+// has the same rule (community/saved/main.js).
+export function keyOf(address: string): string {
+  const url = new URL(address);
+  for (const name of [...url.searchParams.keys()]) if (TRACKING.test(name)) url.searchParams.delete(name);
+  return `${url.host}${url.pathname.replace(/\/$/, "")}${url.search}${HASH_PAGE.test(url.hash) ? url.hash : ""}`;
+}
+
+export const siteOf = (address: string) => new URL(address).hostname.replace(/^www\./, "");
+
+// The address without its scheme, for reading: the site, then the path.
+export function pathOf(address: string): string {
+  const path = new URL(address).pathname.replace(/\/$/, "");
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
+}
+
+const SECRET_NAME = /^(.*[-_])?(token|key|apikey|sig|signature|code|secret|password|passwd|pwd|auth|session|sid|otp|jwt|ticket)$|^x-(amz|goog)-/i;
+const UUID = /(^|[^\da-f])[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}([^\da-f]|$)/i;
+// A long run of letters and digits, or one with "-" and "_" that a title's
+// words don't look like: with capitals, small letters and digits.
+const random = (text: string) => UUID.test(text)
+  || (text.match(/[a-z\d]{20,}/gi) ?? []).some((run) => /\d/.test(run) && /[a-z]/i.test(run))
+  || (text.match(/[\w-]{20,}/g) ?? []).some((run) => /\d/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run) && !/[-_].*[-_].*[-_]/.test(run));
+
+// Whether the server may be asked to read the page. An address that may open
+// something private by itself stays on this device, and so does one whose page
+// is named after the "#", which is never sent.
+export function mayRead(address: string): boolean {
+  const url = new URL(address);
+  if (HASH_PAGE.test(url.hash) || url.protocol !== "https:" || url.username || url.password) return false;
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host.includes(".") || host.startsWith("[") || /^[\d.]+$/.test(host) || /\.(local|localhost|internal|intranet|lan|home|corp|test|arpa|onion|ts\.net)$/.test(host)) return false;
+  for (const [name, value] of url.searchParams) if (SECRET_NAME.test(name) || random(value)) return false;
+  return !url.pathname.split("/").some(random);
+}
+
+// What is sent of an address: never the part after "#".
+export const sentOf = (address: string) => address.replace(/#.*$/, "");
+
+const line = (words: string, target: string) => `[${words}](${target})`;
+const wordsOf = (address: string) => quoted(siteOf(address) + pathOf(address), TITLE_MAX);
+
+// An entry's line for an address, and the ones that take its place once the
+// address is saved and once its title is known. `record`: "<extension>/<id>".
+export const addressLine = (address: string) => line(wordsOf(address), linkTarget(address));
+// The link in `body` with the target of `recordLink` but other words, and the
+// same words linking the address. Null when the link is gone.
+export function editedLine(body: string, recordLink: string, address: string): { from: string; to: string } | null {
+  const target = recordLink.slice(recordLink.lastIndexOf("](") + 2, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = new RegExp(String.raw`\[((?:\\.|[^\\\]\n])*)\]\(${target}\)`).exec(body);
+  return found && { from: found[0], to: line(found[1], linkTarget(address)) };
+}
+export function recordLine(address: string, record: string, title?: string | null) {
+  const [extension, id] = record.split("/");
+  return line(quoted(title ?? null, TITLE_MAX) || wordsOf(address), referenceHref(extension, id));
+}

@@ -1,7 +1,10 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
-import { Pause, Play, X } from "lucide-solid"
+import { Link2, Pause, Play, X } from "lucide-solid"
 
 import type { OverLimit, Piece } from "~/capture_kinds"
+import { fmtDayMonth } from "~/format"
+import { pathOf, siteOf } from "~/saved_address"
+import type { LinkPiece } from "~/tray_draft"
 import { cn } from "~/lib/utils"
 import { fileSize } from "~/markdown"
 import { canFrame, createFileUrl, FileFrame, KindIcon, mediaLength, stopsLoading } from "./file_frame"
@@ -12,11 +15,16 @@ import "../styles/composer_pieces.css"
 // How far a press moves before it scrolls the row.
 const DRAG = 4
 
-// The files waiting in a write box, in one row that scrolls sideways. The row
-// is one tab stop: the arrow keys, Home and End move between its buttons.
+const counted = (n: number, noun: string) => (n ? [`${n} ${noun}${n === 1 ? "" : "s"}`] : [])
+
+// The files and web addresses waiting in a write box, in one row that scrolls
+// sideways. The row is one tab stop: the arrow keys, Home and End move between
+// its buttons.
 export default function ComposerPieces(props: {
   pieces: readonly Piece[]
+  links: readonly LinkPiece[]
   over: ReadonlyMap<string, OverLimit>
+  savedOn?: ((url: string) => Promise<string | null>) | undefined
   onRemove: (id: string) => void
   focusText: () => void
 }) {
@@ -33,18 +41,19 @@ export default function ComposerPieces(props: {
     tabStop()
     onCleanup(() => observer.disconnect())
   })
-  createEffect(on(() => props.pieces.length, (now, before = 0) => {
+  const ids = () => [...props.pieces, ...props.links].map((p) => p.id)
+  createEffect(on(() => ids().length, (now, before = 0) => {
     if (now > before) row.scrollLeft = row.scrollWidth
     return now
   }))
 
   function remove(id: string) {
-    const at = props.pieces.findIndex((p) => p.id === id)
-    const next = props.pieces[at + 1] ?? props.pieces[at - 1]
+    const at = ids().indexOf(id)
+    const next = ids()[at + 1] ?? ids()[at - 1]
     const focused = row.contains(document.activeElement)
     props.onRemove(id)
     if (!focused) return
-    if (next) row.querySelector<HTMLElement>(`[data-piece="${next.id}"] .piece-remove`)?.focus()
+    if (next) row.querySelector<HTMLElement>(`[data-piece="${next}"] .piece-remove`)?.focus()
     else props.focusText()
   }
   function keydown(e: KeyboardEvent) {
@@ -75,14 +84,14 @@ export default function ComposerPieces(props: {
   const [said, setSaid] = createSignal("")
   createEffect(() => {
     const over = props.pieces.filter((p) => props.over.has(p.id)).map((p) => `${p.name}: ${props.over.get(p.id)}`)
-    const going = props.pieces.length - over.length
-    const words = [...(going ? [`${going} ${going === 1 ? "file" : "files"} to send`] : []), ...over].join(". ")
+    const going = [...counted(props.pieces.length - over.length, "file"), ...counted(props.links.length, "link")].join(" and ")
+    const words = [...(going ? [`${going} to send`] : []), ...over].join(". ")
     const timer = setTimeout(() => setSaid(words), 100)
     onCleanup(() => clearTimeout(timer))
   })
 
   return (<>
-    <ul ref={row} class="composer-pieces" role="list" aria-label="Files to send" onKeyDown={keydown} onWheel={wheel}
+    <ul ref={row} class="composer-pieces" role="list" aria-label={[props.pieces.length && "Files", props.links.length && "Links"].filter(Boolean).join(" and ") + " to send"} onKeyDown={keydown} onWheel={wheel}
       onFocusIn={(e) => {
         const button = e.target as HTMLElement
         if (button instanceof HTMLButtonElement) tabStop(button)
@@ -93,9 +102,28 @@ export default function ComposerPieces(props: {
       onPointerDown={(e) => { drag = e.pointerType === "mouse" && e.button === 0 ? { x: e.clientX, left: row.scrollLeft, moved: false } : null }}
       onPointerMove={pointermove}>
       <For each={props.pieces}>{(piece) => <Item piece={piece} over={props.over.get(piece.id)} onRemove={() => remove(piece.id)} />}</For>
+      <For each={props.links}>{(link) => <LinkItem link={link} savedOn={props.savedOn} onRemove={() => remove(link.id)} />}</For>
     </ul>
     <p class="sr-only" role="status">{said()}</p>
   </>)
+}
+
+function LinkItem(props: { link: LinkPiece; savedOn: ((url: string) => Promise<string | null>) | undefined; onRemove: () => void }) {
+  // eslint-disable-next-line solid/reactivity -- a link never changes; the row has one item for each.
+  const { id, url } = props.link
+  const [saved, setSaved] = createSignal("")
+  props.savedOn?.(url).then((at) => { if (at) setSaved(`Saved ${fmtDayMonth(new Date(at))}`) }, () => {})
+  const under = () => saved() || pathOf(url)
+  return (
+    <li class="composer-piece" data-piece={id} title={url}>
+      <span class="piece-icon"><Link2 size={18} aria-hidden="true" /></span>
+      <span class="piece-text">
+        <span class="piece-name">{siteOf(url)}</span>
+        <Show when={under()}><span class="piece-size">{under()}</span></Show>
+      </span>
+      <IconButton label={`Remove ${siteOf(url)}${pathOf(url)}`} class="piece-remove" tabIndex={-1} onClick={() => props.onRemove()}><X size={16} aria-hidden="true" /></IconButton>
+    </li>
+  )
 }
 
 function Item(props: { piece: Piece; over: OverLimit | undefined; onRemove: () => void }) {

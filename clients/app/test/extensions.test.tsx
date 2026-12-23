@@ -262,7 +262,7 @@ describe("install, enable, disable, uninstall", () => {
       { id: "00000000-0000-4000-8000-000000000002", title: "Trip", body: "four five", updated_at: "2026-11-01T09:00:00Z" }
     ] });
     const entries = await host.index();
-    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal", "subscriptions", "highlights", "study", "flashcards", "citations", "studio", "trackers", "entities", "goals", "meetings"]);
+    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal", "subscriptions", "highlights", "study", "flashcards", "citations", "studio", "trackers", "entities", "goals", "meetings", "saved"]);
     await host.install(entries[0]);
     expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index", official: true }]);
 

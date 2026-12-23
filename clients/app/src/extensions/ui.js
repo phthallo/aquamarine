@@ -411,15 +411,15 @@ export function confirmButton({ label, action, value, message, body, confirm, da
 const SIZES = ["compact", "medium"];
 
 // What a button does: run a view action, open a view path, run a command
-// (the one a widget can use), copy the text in `copy`, or with `ask: true`
-// ask the app's AI about the record marked by the closest `data-record`
-// around the button. `key` makes it a keyboard shortcut.
+// (the one a widget can use), copy the text in `copy`, open the address in
+// `url`, or with `ask: true` ask the app's AI about the record marked by the
+// closest `data-record` around the button. `key` makes it a keyboard shortcut.
 function doing(a, { key = true } = {}) {
   if (!a || typeof a.label !== "string" || !a.label) throw new Error("a button needs a label");
-  const ways = [a.action, a.go, a.command, a.export, a.copy].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
-  if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command, export, copy or ask`);
+  const ways = [a.action, a.go, a.command, a.export, a.copy, a.url].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
+  if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command, export, copy, url or ask`);
   const copies = typeof a.copy === "string";
-  return attr("data-action", copies ? `${COPY}::text` : a.action) + attr("data-value", copies ? a.copy : a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-export", a.export) + attr("data-ask", a.ask === true)
+  return attr("data-action", copies ? `${COPY}::text` : a.action) + attr("data-value", copies ? a.copy : a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-export", a.export) + attr("data-url", a.url) + attr("data-ask", a.ask === true)
     + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm)
     + (a.confirm ? attr("data-confirm-body", a.body) + attr("data-confirm-label", a.label) + attr("data-confirm-danger", a.danger === true) : "");
 }
@@ -480,7 +480,7 @@ function moreMenu(actions, label, collapseOf = () => "always") {
 // the row opens the same items in the app's menu, after Open when the row
 // has a data-go button of its own. A row action acts on a record other than
 // the page's, so give each one the record's id as its `value`.
-/** @param {Array<{ label: string, icon?: string, action?: string, go?: string, ask?: boolean, value?: string, danger?: boolean, confirm?: string, body?: string }>} actions */
+/** @param {Array<{ label: string, icon?: string, action?: string, go?: string, url?: string, ask?: boolean, value?: string, danger?: boolean, confirm?: string, body?: string }>} actions */
 export function rowMenu(actions, { label = "More actions" } = {}) {
   const list = (actions || []).filter(Boolean);
   return list.length ? html`<div class="ext-row-menu">${moreMenu(list, label)}</div>` : "";
@@ -489,7 +489,7 @@ export function rowMenu(actions, { label = "More actions" } = {}) {
 // Right-click actions for a record marked `data-record` that shows no ⋯
 // button, such as a card or a calendar entry: the app's menu offers them,
 // after Open, and nothing shows on the page. Put it inside the record.
-/** @param {Array<{ label: string, icon?: string, action?: string, go?: string, ask?: boolean, value?: string, danger?: boolean, confirm?: string, body?: string }>} actions */
+/** @param {Array<{ label: string, icon?: string, action?: string, go?: string, url?: string, ask?: boolean, value?: string, danger?: boolean, confirm?: string, body?: string }>} actions */
 export function contextMenu(actions) {
   const list = (actions || []).filter(Boolean);
   return list.length ? html`<div class="ext-context-items" hidden>${list.map((a) =>

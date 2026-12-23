@@ -14,6 +14,7 @@ import { attempt, notice, undoNote } from "../notify";
 import { editedAt, fmtRelative, MONTHS_LONG, noteTitle } from "../format";
 import { groupDailyNotes } from "../daily_groups";
 import { DAILY_FOLDER } from "../store/shared";
+import { leavingSaved } from "../saved_folder";
 import { dayOf } from "../zone";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
@@ -93,11 +94,13 @@ export function moveDestinations(store: Store, p: Pick<Page, "id" | "kind" | "pa
 // that would break the tree, which adds nothing to the list.
 export function movePage(store: Store, id: string, parentId: string | null) {
   const page = store.pages.get(id);
-  const before = page?.parent_id ?? null;
+  if (!page) return;
+  const left = leavingSaved(store, [page], parentId);
+  const before = page.parent_id ?? null;
   store.movePage(id, parentId);
   const after = store.pages.get(id)?.parent_id ?? null;
-  if (!page || after === before) return;
-  undoNote(`Moved ${noteTitle(page)}`, () => store.movePage(id, before), () => store.movePage(id, after));
+  if (after === before) return;
+  undoNote(`Moved ${noteTitle(page)}${left}`, () => store.movePage(id, before), () => store.movePage(id, after));
 }
 
 // Pages, folders and sections. Loose folders and pages come first, then

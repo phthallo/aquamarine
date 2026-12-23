@@ -106,6 +106,12 @@ Files that wait in the box or aren't uploaded yet are kept in memory only. The b
 
 After a deploy, a part of the app that is missing reloads the page by itself, but not while a box holds words or files: a note then offers Reload.
 
+## Web addresses
+
+A pasted `http` or `https` address becomes a link in the same row when it is the whole paste and the caret's line has no words. It shows the page's site, and under it the path, or "Saved 12 Dec" when the page was saved before. An address that is typed, or pasted inside a sentence, stays text, and so does one pasted while the box asks the AI. A link has the same remove button as a file, is sent with Enter with or without words, and goes back in the box when the send fails. As with a file, the chips are Task and Journal, and only Journal where notes are encrypted.
+
+On Journal each link is a line of the entry, before the words, and the page goes to [Saved](../extensions/saved.md). The entry says where it was filed, such as "Filed to Saved", with Undo. On Task the links go in the task's notes and nothing is saved.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |

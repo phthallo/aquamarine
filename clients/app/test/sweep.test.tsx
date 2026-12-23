@@ -186,13 +186,13 @@ describe("journal sweep in today's tray", () => {
   it("sends no file names and only the words of a link, as the entry itself did", async () => {
     const { server, asked, fetch } = sweepServer();
     const page = server.state.pages.find((p: any) => p.id === "p1");
-    page.body = "## Journal\n\n**08:00** ![[scan-of-passport.png]] renew this before March\n\n**09:00** [[tax-return.pdf]]\n\n**10:00** test the [[Release 0.2|release]] with [sam](aquamarine:people/r1)\n";
+    page.body = "## Journal\n\n**08:00** ![[scan-of-passport.png]] renew this before March\n\n**09:00** [[tax-return.pdf]]\n\n**10:00** test the [[Release 0.2|release]] with [sam](aquamarine:people/r1)\n\n**11:00** [Pay the ferry fine today](aquamarine:saved/r2)\nbook the ferry\n";
     server.state.pages.push({ id: "rel", kind: "page", title: "Release 0.2", body: "", updated_at: "2026-11-01T10:00:00Z" });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     await openChat(store);
     await vi.waitFor(() => expect(asked).toHaveLength(1));
-    expect(asked[0].paragraphs.map((p: any) => p.text)).toEqual(["renew this before March", "test the release with sam"]);
+    expect(asked[0].paragraphs.map((p: any) => p.text)).toEqual(["renew this before March", "test the release with sam", "book the ferry"]);
     store.stop();
   });
 

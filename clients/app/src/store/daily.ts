@@ -135,7 +135,7 @@ export abstract class StoreDaily extends StorePages {
     return this.createPage(date, this.templateBody(DAILY_TEMPLATE, date, date), folder.id);
   }
 
-  protected topFolder(title: string) {
+  topFolder(title: string) {
     return [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === title);
   }
 

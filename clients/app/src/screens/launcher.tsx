@@ -6,6 +6,7 @@ import "../styles/launcher.css";
 import type { Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { useStore } from "../solid";
+import { startNoExtensions } from "../extensions/hosts";
 import { attempt } from "../notify";
 import { noteTitle } from "../format";
 import { todayOf } from "../needs";
@@ -122,6 +123,7 @@ function BeforeSend(props: { beforeSend: (e: Event) => void; children: JSX.Eleme
 
 export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: LauncherTab | undefined }) {
   const store = useStore(props.store);
+  startNoExtensions(props.store);
   const nav = forwardingNav(props.bridge);
   // As in App: the theme sheets are rewritten only when the look changes.
   const [display, setDisplay] = createSignal(0);

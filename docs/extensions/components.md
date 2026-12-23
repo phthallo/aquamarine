@@ -674,9 +674,10 @@ aquamarine.ui.overflowMenu([
 ```
 
 Each action has a `label` and exactly one of `action`, `go`, `command`,
-`export`, `copy` or `ask: true`. Views use `action` and `go`; widgets use `command`.
+`export`, `copy`, `url` or `ask: true`. Views use `action` and `go`; widgets use `command`.
 In a view, `copy: text` copies that text and the app says "Copied"; the
-extension needs no action of its own for it.
+extension needs no action of its own for it. In a view, `url: address` opens
+the address the way a `data-url` button does.
 In a view, `export: "<collection>"` saves one of the extension's own
 collections as a CSV file, made by the app on this device: `id`, the
 collection's declared fields, any other field, then `workspace_tags`,
@@ -728,12 +729,12 @@ page puts in its More menu:
 ```
 
 Put it last in an `<li data-record="<collection>/<id>">` whose first child is
-the row's `data-go` button. The ⋯ shows while the pointer is over the row
-or the row has focus, in the place of the row's `ext-aside`. On touch
-screens and in the e-ink look it always shows, beside the aside.
+the row's `data-go` or `data-note` button. The ⋯ shows while the pointer is
+over the row or the row has focus, in the place of the row's `ext-aside`. On
+touch screens and in the e-ink look it always shows, beside the aside.
 
 Right-clicking the row opens the app's own menu with Open (the row's
-`data-go`), then these items, then Extension settings. A row without a
+own button), then these items, then Extension settings. A row without a
 `rowMenu` gets Open and Extension settings. Row actions run on the list's
 path, not the record's, so give each one the record's id as `value` and
 read it in the action. Items take the fields of an
@@ -755,8 +756,8 @@ a calendar entry or a chart's point:
 Put it inside the element marked `data-record`. Nothing shows on the page.
 Right-clicking the record, holding it on a touch screen or pressing
 Shift+F10 on it opens the app's menu with these items, after Open when the
-record is an `<li>` whose first child is a `data-go` button, and before
-Extension settings. Danger items go last. Items take the same fields as
+record is an `<li>` whose first child is a `data-go` or `data-note` button,
+and before Extension settings. Danger items go last. Items take the same fields as
 [ui.rowMenu](#uirowmenu) items, and actions run on the view's path, so give
 each one the record's id as `value`. A row that has a `rowMenu` doesn't need
 one: its ⋯ items are offered already.

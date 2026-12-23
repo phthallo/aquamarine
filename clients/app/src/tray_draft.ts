@@ -5,6 +5,8 @@ import type { Landed } from "./screens/landed";
 import { useStore } from "./solid";
 import type { Store } from "./store";
 
+export interface LinkPiece { id: string; url: string }
+
 // A day's write box, whichever tray draws it: the words not sent yet and what
 // the box shows with them. In memory only; Store.trayDrafts holds one for each
 // day, person and workspace until sign-out.
@@ -12,6 +14,8 @@ export interface TrayDraft {
   text: Signal<string>;
   // The photos and files sent with the words.
   pieces: Signal<Piece[]>;
+  // The web addresses pasted on their own, which are sent as links.
+  links: Signal<LinkPiece[]>;
   // The reading and the task length the person picked for the words.
   picked: Signal<ReadingId | null>;
   length: Signal<number | null>;
@@ -27,6 +31,7 @@ export interface TrayDraft {
 export const newTrayDraft = (): TrayDraft => ({
   text: createSignal(""),
   pieces: createSignal<Piece[]>([]),
+  links: createSignal<LinkPiece[]>([]),
   picked: createSignal<ReadingId | null>(null),
   length: createSignal<number | null>(null),
   answer: createSignal(""),
@@ -54,8 +59,10 @@ export function keptDraft(store: Store, keyOf: () => string | null): Accessor<Tr
     if (kept) {
       const typed = untrack(own.text[0]);
       const added = untrack(own.pieces[0]);
-      if (typed.trim() || added.length) own = newTrayDraft();
+      const links = untrack(own.links[0]);
+      if (typed.trim() || added.length || links.length) own = newTrayDraft();
       if (typed.trim()) kept.text[1]((text) => addLine(text, typed));
+      if (links.length) kept.links[1]((list) => [...list, ...links]);
       if (added.length) kept.pieces[1]((pieces) => [...pieces, ...added]);
       return kept;
     }

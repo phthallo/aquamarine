@@ -774,18 +774,18 @@ function enhanceReorder(root, done) {
 // Shortcuts --------------------------------------------------------------------
 
 // What the app's menu offers for a record: Open when the row opens with a
-// data-go button of its own, then its buttons and ⋯ items once each (a
-// header's button and its menu copy share a label). "Ask about this" is
-// left out: the app's menu has its own.
+// data-go or data-note button of its own, then its buttons and ⋯ items once
+// each (a header's button and its menu copy share a label). "Ask about this"
+// is left out: the app's menu has its own.
 var MENU_ITEMS = 12;
 function recordMenuItems(about) {
   var found = [];
-  var open = about.matches("li") ? about.querySelector(":scope > [data-go]") : null;
+  var open = about.matches("li") ? about.querySelector(":scope > :is([data-go], [data-note])") : null;
   if (open) found.push({ el: open, label: "Open", icon: "file", danger: false });
   var seen = new Set();
   about.querySelectorAll(".ext-overflow > button, .ext-more-items > button, .ext-context-items > button").forEach((b) => {
     var label = (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
-    if (!label || seen.has(label) || b.disabled || b.closest(".tab-more") || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command || b.dataset.export)) return;
+    if (!label || seen.has(label) || b.disabled || b.closest(".tab-more") || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command || b.dataset.export || b.dataset.url)) return;
     seen.add(label);
     found.push({ el: b, label, icon: b.querySelector(".ext-icon")?.dataset.icon || "", danger: b.classList.contains("ext-danger") || b.classList.contains("btn-danger") });
   });

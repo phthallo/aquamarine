@@ -568,11 +568,14 @@ describe("today's tray photos and files", () => {
   it("puts the words and files back when another day's note can't be opened", async () => {
     const { store, server, box } = await tray({ date: "2026-11-02", opens: false });
     choose("Choose photo", png("ridge.png"));
+    fireEvent.paste(box, { clipboardData: { files: [], getData: () => "https://tides.example/moon" } });
     fireEvent.input(box, { target: { value: "the view" } });
-    await waiting();
+    const removes = () => screen.queryAllByRole("button", { name: /^Remove / }).map((b) => b.getAttribute("aria-label"));
+    await vi.waitFor(() => expect(removes()).toHaveLength(2));
     send(box);
+    expect(removes()).toEqual([]);
     await vi.waitFor(() => expect(box.value).toBe("the view"));
-    expect(await waiting()).toHaveLength(1);
+    await vi.waitFor(() => expect(removes()).toEqual(["Remove ridge.png", "Remove tides.example/moon"]));
     expect(server.state.attachments).toEqual([]);
     store.stop();
   });

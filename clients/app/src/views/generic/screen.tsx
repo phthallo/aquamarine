@@ -418,7 +418,7 @@ export function SavedViewWidget(props: WidgetProps) {
   const box = useBox(root);
   const size = (): TileSize => ((patch().kind ?? view()?.kind) === "calendar" && !fitsMonthOfCards(box()) ? "compact" : props.size());
   return (
-    <WidgetBody ref={setRoot} class="saved-view-widget">
+    <WidgetBody ref={setRoot} class="gview-widget">
       <Show when={view()} fallback={
         <Show when={views().length} fallback={<WidgetEmpty text={props.config.view_id ? "This view was deleted" : "No saved views"} action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
           <ul class="gview-index" aria-label="Show a saved view">

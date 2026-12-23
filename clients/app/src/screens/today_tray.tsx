@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
 import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { keyLabel } from "./palette";
 import { groupActions, isSentNotification, sentText } from "../ai_session";
@@ -7,7 +7,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page, Task, Workflow } from "../types";
 import { Superseded } from "../api";
-import { changeTaskNotes, waitsForServer, type AskedWorkflow, type CaptureMessage } from "../capture";
+import { changeTaskNotes, waitsForServer, type AskedWorkflow, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
 import { replaceLink, splitFiles, type NoteEdit, type Upload } from "../attachments";
 import { newPiece, overLimit } from "../capture_kinds";
@@ -17,7 +17,7 @@ import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt, notice, silentUndo } from "../notify";
-import { CaptureConsent } from "./capture_consent";
+import { CaptureConsent, LinksConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Composer, loadPieces } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
@@ -214,23 +214,32 @@ export function DayTray(props: {
   const draft = () => box().text[0]();
   const picked = () => box().picked[0]();
   const setPicked = (id: ReadingId | null) => box().picked[1](id);
-  // The files waiting in the box go to the note or to a task, never to the AI.
+  // The files and links waiting in the box go to the note or to a task, never
+  // to the AI.
   const pieces = () => (answering() ? [] : box().pieces[0]());
-  const hasPieces = createMemo(() => pieces().length > 0);
+  const links = () => (answering() ? [] : box().links[0]());
+  const hasPieces = createMemo(() => pieces().length + links().length > 0);
+  const addLink = (url: string) => {
+    setAskMode(false);
+    box().links[1]((list) => [...list, { id: crypto.randomUUID(), url }]);
+  };
   const addPieces = (files: File[]) => {
     setAskMode(false);
     box().pieces[1]((list) => [...list, ...files.map(newPiece)]);
   };
+  function takeOut<T extends { id: string }>([list, setList]: Signal<T[]>, id: string, name: (one: T) => string) {
+    const at = list().findIndex((one) => one.id === id);
+    const one = list()[at];
+    if (!one) return;
+    setList((all) => all.filter((other) => other !== one));
+    notice({ text: `Removed ${name(one)}`, undo: { run: () => { setList((all) => [...all.slice(0, at), one, ...all.slice(at)]); } } });
+  }
   const removePiece = (id: string) => {
-    const [pieces, setPieces] = box().pieces;
-    const at = pieces().findIndex((p) => p.id === id);
-    const piece = pieces()[at];
-    if (!piece) return;
-    setPieces((list) => list.filter((p) => p !== piece));
-    notice({ text: `Removed ${piece.name}`, undo: { run: () => { setPieces((list) => [...list.slice(0, at), piece, ...list.slice(at)]); } } });
+    takeOut(box().pieces, id, (piece) => piece.name);
+    takeOut(box().links, id, (link) => new URL(link.url).hostname);
   };
   // A task is not end-to-end encrypted, so where notes are, a file's name
-  // stays out of tasks.
+  // or a web address stays out of tasks.
   const [sealed] = createResource(() => hasPieces() && `workspace ${store().accountId}`, () => notesSealed(props.store));
   const filesInTasks = () => sealed.state === "ready" && !sealed();
   const me = Symbol();
@@ -371,8 +380,7 @@ export function DayTray(props: {
     const uploads = files.map((file) => props.store.attachments.add(file, { insert: (link) => links.push(link), replace }, page, { inTurn: true }));
     return { uploads, links };
   }
-  async function writeTo(text: string, files: File[]) {
-    const date = props.date;
+  async function writeTo(date: string, text: string, files: File[], addresses: SentAddress[]) {
     const same = sameWorkspace();
     let uploads: Upload[] = [];
     const ok = await attempt(async () => {
@@ -383,29 +391,46 @@ export function DayTray(props: {
       const body = current.body || "";
       const added = upload(files, current.id);
       uploads = added.uploads;
-      const entry = [...added.links, text].filter((line) => line.trim()).join("\n");
+      const entry = [...added.links, ...addresses.map((a) => a.line), text].filter((line) => line.trim()).join("\n");
       await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), entry, body, props.store.timezone, journalAuthor(props.store.me))) }, { base: body });
+      if (addresses.length) void import("../saved").then((m) => m.saveWritten(props.store, addresses.map((a) => a.url), current.id)).catch(() => {});
     });
     if (!ok) props.store.attachments.stop(uploads);
     return ok;
   }
-  // Enter: the words go where their reading says (plan U3), with the files
-  // that can go. A send that resolves false puts both back in the box.
+  // Enter: the words go where their reading says (plan U3), with the links and
+  // the files that can go. A send that resolves false puts all back in the box.
   async function run(text: string): Promise<boolean> {
     const [waiting, setWaiting] = box().pieces;
+    const [waitingLinks, setLinks] = box().links;
     const over = overLimit(waiting());
     const going = waiting().filter((p) => !over.has(p.id));
+    const urls = waitingLinks();
     if (going.length) setWaiting((list) => list.filter((p) => !going.includes(p)));
-    const ok = await runWith(text, going.map((p) => p.file));
+    if (urls.length) setLinks([]);
+    const ok = await runWith(text, going.map((p) => p.file), urls.map((l) => l.url));
     if (!ok && going.length) setWaiting((list) => [...going, ...list]);
+    if (!ok && urls.length) setLinks((list) => [...urls, ...list]);
     return ok;
   }
-  async function runWith(text: string, files: File[]): Promise<boolean> {
+  async function runWith(text: string, files: File[], urls: string[]): Promise<boolean> {
     const kept = sending?.text.trim() === text.trim() ? sending : null;
     sending = null;
     const id = kept?.id ?? "journal";
     const r = kept?.read;
-    if (id === "task" && r?.task) return makeTasks(r, kept?.length ?? null, files);
+    const { date } = props;
+    const today = isToday();
+    const addresses: SentAddress[] = [];
+    if (urls.length) {
+      const same = sameWorkspace();
+      const known = await attempt(async () => {
+        const { addressLine } = await import("../saved_address");
+        same();
+        for (const url of urls) addresses.push({ url, line: addressLine(url) });
+      });
+      if (!known) return false;
+    }
+    if (id === "task" && r?.task) return makeTasks(r, kept?.length ?? null, files, addresses.map((a) => a.line));
     if (id === "event" && r?.event) return makeEvent(r);
     if (id === "ask") return ask(text);
     // The form opens filled in a tab of its own, as from "Automate…";
@@ -413,21 +438,20 @@ export function DayTray(props: {
     if (id === "workflow" && r?.workflow) { (props.nav.open ?? props.nav.go)(workflowDraftQuery(r.workflow)); return true; }
     const start = r?.run.find((w) => id === `run:${w.id}`);
     if (start) {
-      const today = isToday();
-      const written = r!.runMore && !today ? writeTo(text, []) : true;
+      const written = r!.runMore && !today ? writeTo(date, text, [], []) : true;
       // An empty prompt keeps the AI from reading the line as well.
       if (r!.runMore && today) void props.store.captureChat.send(text, { prompt: "" });
       void props.store.captureChat.startWorkflow(start, !today);
       return written;
     }
     if (id.startsWith("ext:")) return runReading(id, text);
-    if (!isToday()) {
-      const written = writeTo(text, files);
+    if (!today) {
+      const written = writeTo(date, text, files, addresses);
       props.onSent?.(written);
       return written;
     }
     const chat = props.store.captureChat;
-    const sent = files.length ? chat.sendFiles(files, text) : chat.send(text);
+    const sent = files.length || addresses.length ? chat.sendFiles(files, text, addresses) : chat.send(text);
     props.onSent?.(sent);
     return true;
   }
@@ -437,7 +461,7 @@ export function DayTray(props: {
     if (!host || !reading) return false;
     return attempt(() => host.runReading(reading, text));
   }
-  async function makeTasks(r: Readings, length: number | null, files: File[]) {
+  async function makeTasks(r: Readings, length: number | null, files: File[], addresses: string[]) {
     const to = box();
     const same = sameWorkspace();
     const ids: string[] = [];
@@ -449,7 +473,8 @@ export function DayTray(props: {
     });
     if (!ok) return false;
     const { uploads, links } = upload(files, "", (link, next) => changeTaskNotes(props.store, ids, (notes) => replaceLink(notes, link, next)));
-    if (links.length) changeTaskNotes(props.store, ids, (notes) => [notes, ...links].filter(Boolean).join("\n"));
+    const lines = [...links, ...addresses];
+    if (lines.length) changeTaskNotes(props.store, ids, (notes) => [notes, ...lines].filter(Boolean).join("\n"));
     const label = ids.length === 1 ? `Added task ${props.store.tasks.get(ids[0])?.title ?? ""}`.trim() : `Added ${ids.length} tasks`;
     const undo = silentUndo(label, async () => {
       for (const id of ids) await props.store.deleteTask(props.store.serverId(id));
@@ -520,7 +545,7 @@ export function DayTray(props: {
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
-            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} />}>
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
             {(run) => {
               // Index can give this row a message with no reply before Show
               // removes it, so what is drawn until then is the last reply.
@@ -530,7 +555,7 @@ export function DayTray(props: {
               }, { message: e().message!, run: run() });
               const f = fold(() => had().message, () => had().run);
               return (
-                <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} fold={f}>
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
                   <Show when={f.open()}>{replyFor(() => had().run, () => e().message === last())}</Show>
                 </Entry>
               );
@@ -545,7 +570,7 @@ export function DayTray(props: {
         <Button variant="link" size="sm" class="tray-more h-auto p-0" onClick={() => void openNote()}>{n()} more {n() === 1 ? "line" : "lines"} in the note</Button>
       )}</Show>
       {props.children}
-      <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
+      <Show when={isToday()}><CaptureConsent store={props.store} focusBox={() => input?.focus()} /><LinksConsent store={props.store} focusBox={() => input?.focus()} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         {/* Asking about a record shows what it is, and what is sent of it, before the first answer. */}
         <Show when={aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label))}>
@@ -568,6 +593,7 @@ export function DayTray(props: {
           )}</Show>}
           onEscape={landed() ? closeLanded : asking() || answerShown() ? () => { setAskMode(false); hideAnswer(); } : answering()?.cancel}
           pieces={pieces()} onAdd={answering() ? undefined : addPieces} onRemove={removePiece}
+          links={links()} onLink={answering() ? undefined : addLink} savedOn={(url) => import("../saved").then((m) => m.savedBefore(props.store, url))}
           context={answering() && (<>
             <p>{answering()!.question}</p>
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
@@ -694,13 +720,19 @@ interface Fold {
 // One journal entry, its words in full. A message sent this session also
 // shows what became of it, with Undo, and a line under the words that
 // opens its reply.
-function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; fold?: Fold; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
   let check!: HTMLButtonElement;
   const tipFocused = () => !!document.activeElement?.closest(".tray-tip");
   const noHover = useMedia("(hover: none)");
   const m = () => props.message;
+  // The button goes with its line, so the focus goes to the box, except on
+  // touch, where that opens the keyboard.
+  const undo = (line: "saved" | "linked", run: (id: string) => Promise<void>) => attempt(async () => {
+    await run(m()!.id);
+    if (!m()?.[line] && !noHover()) props.focusBox();
+  });
   // A task made without the entry's stamp, such as Make it a task, counts
   // only on the message.
   const made = () => Math.max(m()?.tasks ?? 0, props.tasks?.length ?? 0);
@@ -728,7 +760,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   // A task's words are not end-to-end encrypted, so where notes are, an entry
   // with files can't become one (CaptureChat.toTask).
   const [sealed] = createResource(() => m()?.plain && !!m()?.links && `workspace ${store().accountId}`, () => notesSealed(props.store));
-  const canBeTask = () => !!m()?.plain && !!parts().words && !m()!.chip && !m()!.tasks && !m()!.failed && (!m()!.links || (sealed.state === "ready" && !sealed()));
+  const canBeTask = () => !!m()?.plain && !!parts().words && !m()!.chip && !m()!.tasks && !m()!.failed && (!m()!.links || (m()!.prompt !== "" && sealed.state === "ready" && !sealed()));
   const files = () => <Show when={parts().files.length}><EntryFiles store={props.store} nav={props.nav} names={parts().files} /></Show>;
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!earlier() }}>
@@ -755,16 +787,22 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
           <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
         <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>
+        <Show when={m()?.saved}>{(saved) => (
+          <span class="tray-filed">
+            <span class="tray-filed-where">Filed to {saved().names.join(", ")}</span>
+            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => undo("saved", (id) => props.store.captureChat.unsave(id))}>Undo</Button>
+          </span>
+        )}</Show>
         <Show when={m()?.linked}>{(linked) => (
           <span class="tray-filed">
             <span class="tray-filed-where" title={linked().names.join(", ")}>Linked to {linked().names.join(", ")}</span>
-            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.captureChat.unlink(m()!.id, (id) => props.nav.page(id)))}>Undo</Button>
+            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => undo("linked", (id) => props.store.captureChat.unlink(id, (note) => props.nav.page(note)))}>Undo</Button>
           </span>
         )}</Show>
         <Show when={m()?.written && !m()?.filed}>
           {/* Without hover it is a line of its own, except under an entry with
-              an AI line, so its Undo and the AI line's don't stack. */}
-          <Show when={noHover() && !props.fold} fallback={
+              an AI line or saved links, so two Undos don't stack. */}
+          <Show when={noHover() && !props.fold && !m()?.saved} fallback={
             <Popover {...tip.root} placement="top-end">
               <PopoverTrigger as="button" ref={check} class="tray-check" aria-label={writtenTo()} {...tip.trigger}><Check size={16} aria-hidden="true" /></PopoverTrigger>
               {/* A press keeps the focus in the write box, whose rows would

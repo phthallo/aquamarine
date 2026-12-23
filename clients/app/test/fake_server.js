@@ -1074,8 +1074,18 @@ export function fakeServer(options = {}) {
       notification.read_at = body.read === false ? null : notification.read_at || new Date().toISOString();
       return json(notification);
     }
-    // `options.webPages`: each page address's JSON-LD items, as the server reads them.
+    // `options.webPages`: each page address's JSON-LD items, as the server
+    // reads them. `options.savedPages`: what each address answers for "save",
+    // or the reason that it can't be read.
     if (path === "/web/read" && method === "POST") {
+      if (body.as === "save") {
+        const read = options.savedPages?.[body.url] ?? "This page could not be read.";
+        if (typeof read === "string") return json({ error: read }, read.startsWith("Too many") ? 429 : 422);
+        return json({
+          as: "save", url: body.url, untrusted: true, title: null, description: null, site_name: null, image: null, type: null, author: null,
+          published: null, canonical: null, doi: null, schema_type: null, schema: null, markdown: "", ...read
+        });
+      }
       const items = options.webPages?.[body.url];
       if (!items) return json({ error: "This page could not be read." }, 422);
       return json({ as: body.as, url: body.url, untrusted: true, items });
