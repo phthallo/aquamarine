@@ -8,7 +8,7 @@ This document covers the person's side: making, using and revoking a token, and 
 
 ## The simple case
 
-The user opens Settings, Sign-in and devices, presses "Add device token", types "Home server" in "Device name" and presses "Create". A row "New token" appears with the token and the hint "It is shown once." They copy it and paste it into the other program. The program acts as the user in this workspace, with full access. The device appears in the "Apps and tokens" list as "Home server" and can be signed out later.
+The user opens Settings, Sign-in and devices, presses "Add device token", types "Home server" in "Device name" and presses "Create". A row "New token" appears with the token and the hint "Shown once". They copy it and paste it into the other program. The program acts as the user in this workspace, with full access. The device appears in the "Apps and tokens" list as "Home server" and can be signed out later.
 
 ## The interaction, event by event
 

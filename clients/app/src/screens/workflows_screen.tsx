@@ -88,16 +88,16 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
           <Show when={PAUSED in prefs()}>
             <AdaptiveButton label={paused() ? "Resume all" : "Pause all"} icon={paused() ? Play : Pause} variant={paused() ? "outline" : "ghost"} onClick={() => void save(PAUSED, !paused())} />
           </Show>
-          <Show when={props.tab === "agents"} fallback={
-            <AdaptiveButton label="New workflow" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !workflows.value()} onClick={() => { props.setTab("workflows"); addWorkflow?.(); }} />
-          }>
-            <AdaptiveButton label="New agent" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !agents.value() || !!agentsOff()} title={agentsOff()} onClick={newAgent} />
-          </Show>
           <MoreMenu label="More" actions={[
             { label: `Interruptions a day: ${budget()}`, run: () => void changeBudget() },
             { label: "Weekly report", run: () => props.nav.go(`page/${report()}`), disabled: !report(), title: report() ? undefined : "No report yet" },
             { label: "Import", run: () => void import("./settings/workflow_history").then((m) => m.importWorkflows(props.store, workflows.load)) }
           ]} />
+          <Show when={props.tab === "agents"} fallback={
+            <AdaptiveButton label="New workflow" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !workflows.value()} onClick={() => { props.setTab("workflows"); addWorkflow?.(); }} />
+          }>
+            <AdaptiveButton label="New agent" icon={Plus} variant="default" class="workflows-new" disabled={!settings.value() || !agents.value() || !!agentsOff()} title={agentsOff()} onClick={newAgent} />
+          </Show>
         </div>
       </header>
       <div class="workflows-tabs">

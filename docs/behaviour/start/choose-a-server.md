@@ -8,7 +8,7 @@ The web app never shows this screen. The server that serves the web app writes i
 
 ## The simple case
 
-The user opens the desktop app for the first time. The screen says "Aquamarine" with "Connect to your server" under it and one field, "Server", already containing "https://" and focused. They type the rest of the address and press "Continue" (or Enter). The button is disabled while the app asks the server. A moment later the sign-in screen appears and starts the sign-in method this server offers.
+The user opens the desktop app for the first time. The screen says "Connect to your server" and has one field, "Server", already containing "https://" and focused. They type the rest of the address and press "Continue" (or Enter). The button is disabled while the app asks the server. A moment later the sign-in screen appears and starts the sign-in method this server offers.
 
 ## The interaction, event by event
 

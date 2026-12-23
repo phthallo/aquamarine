@@ -745,11 +745,11 @@ export function Onboarding(props: { store: Store }) {
           </Match>
           <Match when={step() === "model"}>
             <div class="stack">
-              <p class="muted">A model adds follow-up questions, the AI bar, note suggestions and workflows. Add one later in Settings, AI.</p>
+              <p class="muted">Needed for the AI bar, note suggestions and workflows. You can add one later in Settings, AI.</p>
               <label class="onb-card" classList={{ on: modelChoice() === "skip" }}>
                 <input type="radio" name="onb-model" aria-labelledby="onb-skip" aria-describedby="onb-skip-text" checked={modelChoice() === "skip"} onChange={() => setModelChoice("skip")} />
                 <span class="onb-card-title" id="onb-skip">Skip for now</span>
-                <span class="onb-card-text" id="onb-skip-text">Answer four short questions yourself. Answers stay as typed.</span>
+                <span class="onb-card-text" id="onb-skip-text">Four short questions. Answers stay as typed.</span>
               </label>
               <div class="onb-card" classList={{ on: modelChoice() === "connect" }}>
                 <label class="onb-card-pick">
@@ -802,7 +802,7 @@ export function Onboarding(props: { store: Store }) {
                 }}
               />
               <Show when={joining && qAt() === 0 && !asking()}>
-                <p class="muted">Your answers go to About me in Settings, which only you see.</p>
+                <p class="muted">Saved to About me in Settings. Only you see it.</p>
               </Show>
               <Show when={withModel() && qAt() === 0 && !asking() && providerHost(model()!)}>
                 <p class="muted">Answers are sent to {providerHost(model()!)} to write follow-ups.</p>

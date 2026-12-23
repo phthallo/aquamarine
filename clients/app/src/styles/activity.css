@@ -6,7 +6,9 @@
 .activity-of { font-size: var(--text-md); font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-filters { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
 .activity-filters .search-box { max-width: 420px; }
+.activity-filters > .chip { align-self: flex-start; }
 .activity-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (pointer: coarse) { .activity-filters .chip { min-height: 44px; min-width: 44px; padding-inline: 12px; justify-content: center; } }
 .activity-brief { margin: 12px 0 0; overflow-wrap: anywhere; }
 .activity-day { margin-top: 12px; }
 .activity-day h2 {

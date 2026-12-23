@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the route requests the newest 50 receipts. While the first page is on its way the screen shows "Loading". An empty answer shows "Nothing has changed yet" (one record's History: "No changes yet"; with a chip or search text: "No changes match"). A failed request shows the error text, or "Activity didn't load.", with "Try again".
+Opening the route requests the newest 50 receipts. While the first page is on its way the screen shows "Loading". An empty answer shows "No changes yet", and so does one record's History ("No changes match" with a chip or search text). A failed request shows the error text, or "Activity didn't load.", with "Try again".
 
 Each row has, from the left, a coloured dot, the writer's name in bold, the verb as a button, the record's name, a line under them, the time, and at most one button.
 
@@ -136,7 +136,7 @@ The user is left on Activity, with the list as it was.
 
 **Preferences.** The workspace's time zone sets the day headings; the time format sets the clock.
 
-**The widget.** The "Activity" widget lists the newest receipts that fit its tile (6 when the tile has not been measured), with the same rows and Undo. Its pane header has "Open Activity". An empty list says "Nothing has changed yet".
+**The widget.** The "Activity" widget lists the newest receipts that fit its tile (6 when the tile has not been measured), with the same rows and Undo. Its pane header has "Open Activity". An empty list says "No changes yet".
 
 ## Edge cases
 

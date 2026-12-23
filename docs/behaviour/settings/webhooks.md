@@ -48,7 +48,7 @@ The rest of Settings works. The list does not refresh by itself.
 
 ### Finishing
 
-**Add.** The address is trimmed and sent with the ticked events. The server refuses an address that does not start with `http://` or `https://`, is not a valid address, is over 2000 characters, or whose host resolves to a private or loopback address (the error reads "Url points at a private or local address"), and refuses an unknown event. On acceptance the secret shows once in "New secret" (hint "It is shown once."), the new row is added at the end, the form closes and the address field clears (the ticks stay as they were). On refusal an error note shows the reason and the form is kept.
+**Add.** The address is trimmed and sent with the ticked events. The server refuses an address that does not start with `http://` or `https://`, is not a valid address, is over 2000 characters, or whose host resolves to a private or loopback address (the error reads "Url points at a private or local address"), and refuses an unknown event. On acceptance the secret shows once in "New secret" (hint "Shown once"), the new row is added at the end, the form closes and the address field clears (the ticks stay as they were). On refusal an error note shows the reason and the form is kept.
 
 **Switch off or on.** Sends at once. If the server refuses, the switch goes back. A webhook that is off is kept and sends nothing.
 

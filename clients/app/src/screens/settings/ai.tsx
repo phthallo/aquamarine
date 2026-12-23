@@ -10,6 +10,7 @@ import { attempt, errorText, notice } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
+import { COARSE, useMedia } from "~/ui/responsive";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
 import { ManagersOnly, PrefRow, prefField } from "./prefs";
@@ -67,6 +68,7 @@ export function AiSettingsPanel(props: { store: Store }) {
     if (await attempt(async () => setState(await api().updateAiSettings({ ai_about_me: text })))) notice({ text: "About me saved" });
   }
   const live = useStore(props.store);
+  const touch = useMedia(COARSE);
   // Every reader finds the note by this title, in any case: notes made
   // before it was capitalised are titled "memory".
   async function openMemory() {
@@ -79,14 +81,14 @@ export function AiSettingsPanel(props: { store: Store }) {
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
         <div class="group">
-          <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI.`}>
+          <Row label="Use AI" hint={touch() ? null : `${keyLabel("Mod+J")} opens the AI.`}>
             <Switch checked={moving() ?? s().ai_enabled} onChange={toggle}><SwitchControl size="sm" label="Use AI"><SwitchThumb /></SwitchControl></Switch>
           </Row>
           <Row label="Instructions" hint="Sent with every request." block>
             <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} placeholder={s().ai_instructions_default} ref={(el) => queueMicrotask(() => fitText(el))}
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
-          <Row label="About me" hint="Sent with every request, plus note “Memory”." block>
+          <Row label="About me" hint="Sent with every request, with the note “Memory”." block>
             <textarea rows={3} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
           </Row>

@@ -19,6 +19,9 @@
     .page > header:has(.overflow-menu) > .actions button { min-width: 44px; }
   }
 }
+/* A phone's top bar holds the title, so the view controls start the row; ⋯ and the primary action end it. */
+:root[data-phone="on"] .page > header > h1.repeats-bar + .actions { flex: 1 1 auto; justify-content: flex-end; }
+:root[data-phone="on"] .page > header > h1.repeats-bar + .actions > .overflow-menu { margin-left: auto; border-left: 0; }
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
 .calendar-page > header .today-btn { margin-inline: 2px; }

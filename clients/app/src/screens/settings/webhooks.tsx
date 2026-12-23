@@ -103,7 +103,7 @@ export function Webhooks(props: { store: Store }) {
       )} />
       {/* Under the add row, so the list above it stays where it was. */}
       <Show when={secret()}>
-        <Row label="New secret" hint="It is shown once." block>
+        <Row label="New secret" hint="Shown once" block>
           <Secret value={secret()!} />
         </Row>
       </Show>

@@ -31,7 +31,7 @@ stateDiagram-v2
 
 ### Starting
 
-A routine opens at the route `routines/<id>` from search, the palette, a note's routine chip, a routine pill on Today, a notification link or a saved tab. Opening it does not start a run. If a run is already in progress for that routine, on this or another device, the screen resumes it at once with no click. Otherwise the screen shows the Start view: the routine's icon and name, "About <time> · done around <clock time>" when the routine has a predicted time, a "Start" button and the list of its steps with their times. The run starts only when the user clicks "Start". There is no confirmation. If the routine has no steps, "Start" is disabled and the list reads "This routine has no steps yet."
+A routine opens at the route `routines/<id>` from search, the palette, a note's routine chip, a routine pill on Today, a notification link or a saved tab. Opening it does not start a run. If a run is already in progress for that routine, on this or another device, the screen resumes it at once with no click. Otherwise the screen shows the Start view: the routine's icon and name, "About <time> · done around <clock time>" when the routine has a predicted time, a "Start" button and the list of its steps with their times. The run starts only when the user clicks "Start". There is no confirmation. If the routine has no steps, "Start" is disabled and the list reads "No steps yet".
 
 The "Start" button on a row of the Routines list and the "Start" button of a routine widget start a run at once. They open `routines/<id>/start`; once the server has said whether a run is in progress, the screen replaces the address, and the tab's saved route, with `routines/<id>`, then resumes the run in progress or starts a new one. A reload or a reopened tab therefore shows the Start view or the run in progress and never starts another run.
 
@@ -136,7 +136,7 @@ A step's predicted time is its estimate until the routine has two finished runs 
 
 ## Edge cases
 
-- Opening a routine with no steps shows the Start view with "Start" disabled and "This routine has no steps yet." No run starts.
+- Opening a routine with no steps shows the Start view with "Start" disabled and "No steps yet". No run starts.
 - A reload, or a tab reopened from its saved route, on a routine that was started from a Start button shows the run in progress. It does not start another.
 - Pressing "Later" on the only waiting step moves it to the end of the same list and starts it again with a fresh clock.
 - The total time shown at the end is the sum of the steps' own times, which can be less than the run's wall clock (time between steps is zero; "Later" resets a step's clock).

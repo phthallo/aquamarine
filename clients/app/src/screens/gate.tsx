@@ -159,13 +159,13 @@ export function Setup(props: { store: Store }) {
     }
   }
 
-  const option = (value: "hosted" | "own", label: string, detail: string) => (
+  const option = (value: "hosted" | "own", label: string, detail?: string) => (
     <label class="scope-option">
       <input type="radio" name="server-choice" value={value} checked={choice() === value} onChange={() => choose(value)}
         ref={(el) => { if (choice() === value && value === "hosted") focusOnMount(el); }} />
       <span class="stack">
         <span>{label}</span>
-        <span class="muted">{detail}</span>
+        <Show when={detail}><span class="muted">{detail}</span></Show>
       </span>
     </label>
   );
@@ -174,12 +174,11 @@ export function Setup(props: { store: Store }) {
     <Gate>
       <SetupSteps at={0} returning={props.store.setUpBefore} />
       <h1 id="setup-title"><Logo size={24} />{hosted ? "Where are your notes?" : "Connect to your server"}</h1>
-      <div class="brand">Aquamarine</div>
       <div class="stack">
         <Show when={hosted}>
           <fieldset class="scope-choice" aria-labelledby="setup-title" onKeyDown={onEnter(save)}>
             {option("hosted", host(hosted), "The hosted server. Sign in with GitHub or email.")}
-            {option("own", "My own server", "The address you host Aquamarine at.")}
+            {option("own", "My own server")}
           </fieldset>
           <Show when={!own() && error()}><p class="error" role="alert">{error()}</p></Show>
         </Show>

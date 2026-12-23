@@ -101,7 +101,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
       <Show when={!error()} fallback={<LoadState error={error()} retry={() => load(null)} />}>
         <Show when={brief()}>{(line) => <p class="activity-brief">{line()}</p>}</Show>
         <Show when={receipts().length || loading()} fallback={
-          <EmptyState title={filtered() ? "No changes match" : props.record ? "No changes yet" : "Nothing has changed yet"} />
+          <EmptyState title={filtered() ? "No changes match" : "No changes yet"} />
         }>
           <For each={days()}>{(group) => (
             <section class="activity-day">

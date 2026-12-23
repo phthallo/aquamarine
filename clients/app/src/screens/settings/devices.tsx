@@ -190,7 +190,7 @@ export function Devices(props: { store: Store }) {
         )} />
         {/* Under the add row, so the list above it stays where it was. */}
         <Show when={token()}>
-          <Row label="New token" hint="It is shown once." block>
+          <Row label="New token" hint="Shown once" block>
             <Secret value={token()!} />
           </Row>
         </Show>
@@ -295,7 +295,7 @@ export function McpAccess(props: { store: Store }) {
           )} />
         </Show>
         <Show when={token()}>
-          <Row label="New token" hint="It is shown once." block>
+          <Row label="New token" hint="Shown once" block>
             <Secret value={token()!} />
           </Row>
         </Show>
