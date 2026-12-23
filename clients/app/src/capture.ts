@@ -89,6 +89,8 @@ export interface CaptureMessage {
   // What the AI reads in place of `text`, which holds file links; with no
   // caption the AI doesn't run.
   prompt?: string;
+  // How many file links the text of one from the phone starts with, one to a line.
+  links?: number;
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
   unkept?: boolean | undefined;
@@ -97,8 +99,18 @@ export interface CaptureMessage {
 }
 
 // Text from the phone's capture box (android_capture.ts). `again`: the page
-// got it before and may have written it, but never said so.
-export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean }
+// got it before and may have written it, but never said so. `links`: as in
+// CaptureMessage.
+export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean; links?: number }
+
+const FILE_LINK = /^\s*!?\[\[[^\]]+\]\]\s*$/;
+// `text` without the first `links` lines, as far as they still are file links.
+function withoutLinks(text: string, links: number) {
+  const lines = text.split("\n");
+  let from = 0;
+  while (from < links && FILE_LINK.test(lines[from] ?? "")) from++;
+  return lines.slice(from).join("\n").trim();
+}
 
 // `id` and `name` are the workflow's; `runId` names its run, so a start sent
 // twice makes one run. "ask" waits for the person to press Run, with `error`
@@ -140,7 +152,7 @@ const ASKED_MAX = 500;
 // The server refuses a longer prompt (runs.rs PROMPT_LIMIT).
 const PROMPT_MAX = 8000;
 interface EntryPlace { pageId: string; anchor: string }
-interface ToRun extends EntryPlace { id: string; sent: string; length: number }
+interface ToRun extends EntryPlace { id: string; sent: string; length: number; links?: number | undefined }
 // `run` is the AI run's id. `filed`: its links are saved and its filing began.
 interface Running extends ToRun { run: string; quick: string[]; filed?: true }
 // What an earlier `settle` of the same run did.
@@ -154,8 +166,8 @@ interface ToStart { id: string; run: string; runId: string; day: string }
 
 const idsOn = (list: ToRunList) => new Set([...list.asked, ...[...list.waiting, ...list.running].map((w) => w.id)]);
 
-function toRunItem({ id, sent, text }: CaptureMessage, { pageId, anchor }: EntryPlace): ToRun {
-  return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length };
+function toRunItem({ id, sent, text, links }: CaptureMessage, { pageId, anchor }: EntryPlace): ToRun {
+  return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length, links };
 }
 
 // Runs `work` while no other tab of this browser writes `key`.
@@ -768,9 +780,9 @@ export class CaptureChat {
   }
   private queue: Promise<void> = Promise.resolve();
 
-  // Takes in what the phone's capture box holds, oldest first. Every entry
-  // is written to its note before the AI reads the first, so none waits for
-  // another's run. `stored` hears of each entry that is in its note, once
+  // Takes in what the phone's capture box holds, oldest first. The caller
+  // lets the AI read them (`runWaiting`) once all are in their notes, so none
+  // waits for another's run. `stored` hears of each entry that is in its note, once
   // that change is kept on this device. The phone keeps any other entry and
   // gives it again, so none goes on this chat's kept list. Answers why an
   // entry can't be written, unless it only waits for the server.
@@ -785,7 +797,7 @@ export class CaptureChat {
       const key = store.keptKey(TO_RUN);
       if (key == null) return;
       const known = idsOn(await this.readToRun(key));
-      for (const { id, text, written_at, again } of entries) {
+      for (const { id, text, written_at, again, links } of entries) {
         if (store.stale(generation)) return;
         let message = this.live.get(`c-${id}`);
         // Its note may have been edited since, so it isn't looked up there.
@@ -795,7 +807,7 @@ export class CaptureChat {
         }
         if (!message) {
           const sent = new Date(written_at);
-          message = this.fromPhone(`c-${id}`, text, sent);
+          message = this.fromPhone(`c-${id}`, text, sent, links);
           if (message.day === store.today?.date) message.meeting = meetingNote(store, sent);
           if (again) {
             const place = await this.inNote(message).catch(() => undefined);
@@ -824,17 +836,17 @@ export class CaptureChat {
       });
       if (!listed || store.stale(generation)) return;
       done.forEach(stored);
-      this.runWaiting();
     };
     this.queue = this.queue.then(next, next);
     await this.queue;
     return refused;
   }
 
-  private fromPhone(id: string, text: string, sent: Date): CaptureMessage {
+  private fromPhone(id: string, text: string, sent: Date, links?: number): CaptureMessage {
     return {
       id, text, chip: false, pageId: null, written: null, leftOut: false, sent, phone: true, run: null,
-      plain: false, tasks: 0, quick: [], error: null, day: dayOf(sent, this.store.timezone), failed: null
+      plain: false, tasks: 0, quick: [], error: null, day: dayOf(sent, this.store.timezone), failed: null,
+      ...(links && { links, prompt: withoutLinks(text, links) })
     };
   }
 
@@ -875,8 +887,8 @@ export class CaptureChat {
   // before is done, so text typed meanwhile goes first. One that can't be
   // handled now stays listed for the next sync, and after a failed request
   // the others wait for it too.
-  private runWaiting() {
-    if (this.runningWaiting || !this.store.phone) return;
+  runWaiting() {
+    if (this.runningWaiting || !this.store.phone || this.store.phone.taking) return;
     this.runningWaiting = true;
     const generation = this.store.generation;
     const tried = new Set<string>();
@@ -937,7 +949,7 @@ export class CaptureChat {
 
   // A listed entry after a restart, read back from its note. Null when it is no
   // longer there, undefined when the note can't be read now.
-  private async fromNote({ id, sent, pageId, anchor, length }: ToRun): Promise<CaptureMessage | null | undefined> {
+  private async fromNote({ id, sent, pageId, anchor, length, links }: ToRun): Promise<CaptureMessage | null | undefined> {
     const store = this.store;
     const message = this.fromPhone(id, "", new Date(sent));
     const daily = store.dailyNoteOf(message.day!);
@@ -958,6 +970,7 @@ export class CaptureChat {
     const written = entryAt(body, anchor, length);
     if (!written) return store.outbox.some((e) => "id" in e && e.id === page) ? undefined : null;
     message.text = written.slice(stampLength(written));
+    if (links) Object.assign(message, { links, prompt: withoutLinks(message.text, links) });
     message.written = written;
     message.pageId = page;
     if (page !== dailyId) message.meeting = page;
@@ -1053,7 +1066,11 @@ export class CaptureChat {
     }
     if (!message.chip && !message.written) await this.journal(message, generation);
     if (store.stale(generation) || this.abandoned.has(message.id)) return;
-    if (message.prompt === "") return this.update(message);
+    if (message.prompt === "") {
+      // Nothing for the AI to read: one from the phone comes off its list.
+      await this.startRun(message);
+      return this.update(message);
+    }
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
     // One from the phone stays listed until the server can be reached.
     if (message.phone && store.aiEnabled && store.offline) return;

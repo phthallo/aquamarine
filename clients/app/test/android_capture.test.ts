@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Text from the phone's capture box (src/android_capture.ts, takeIn in src/capture.ts).
+import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchCapture } from "../src/android_capture";
 import { ApiError } from "../src/api";
@@ -13,17 +14,25 @@ const TODAY = { id: "today", title: "2026-11-03", body: "", updated_at: "2026-11
 const YESTERDAY = { id: "yesterday", title: "2026-11-02", body: "", updated_at: "2026-11-02T10:00:00Z" };
 const MEETING = { id: "m1", kind: "page", title: "Design review", body: "", updated_at: "2026-11-01T10:00:00Z" };
 
-interface Waiting { id: string; at: string; text: string; again?: boolean; account?: string }
+interface Waiting { id: string; at: string; text: string; again?: boolean; account?: string; files?: Shared[] }
+// Without `words` the phone can no longer read the file.
+interface Shared { id: string; name: string; type: string; words?: string }
+const PHOTO: Shared = { id: "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7da1", name: "Lease page 1.jpg", type: "image/jpeg", words: "a photo of the lease" };
+const PDF: Shared = { id: "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7da2", name: "lease.pdf", type: "application/pdf", words: "" };
 
 describe("text from the phone's capture box", () => {
   let store: Store;
   beforeEach(() => {
     localStorage.clear();
+    // The fake server's `Response` can't read the bytes of jsdom's own File.
+    vi.stubGlobal("File", NodeFile);
+    vi.stubGlobal("Blob", NodeBlob);
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-03T10:15:00Z"));
   });
   afterEach(() => {
     store.stop();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     delete window.aquamarineCapture;
   });
@@ -46,8 +55,15 @@ describe("text from the phone's capture box", () => {
         if (message.do === "taken") phone.waiting = phone.waiting.filter((e) => e.id !== message.id);
         if (message.ask == null) return;
         const entries = phone.waiting.filter((e) => (e.account ?? "a1") === message.account)
-          .map(({ id, at, text, again = false }) => ({ id, text, again, written_at: Date.parse(at) }));
+          .map(({ id, at, text, again = false, files }) => ({
+            id, text, again, written_at: Date.parse(at), ...(files && { files: files.map(({ words = "", ...file }) => ({ ...file, size: words.length })) })
+          }));
         const answer: Record<string, unknown> = message.do === "take" ? { entries, lost: 0 } : {};
+        if (message.do === "file") {
+          const words = phone.waiting.find((e) => e.id === message.id)?.files?.find((f) => f.id === message.file)?.words;
+          const end = (message.at + 1) * 8;
+          Object.assign(answer, words == null ? { gone: true } : { data: btoa(words.slice(end - 8, end)), last: end >= words.length });
+        }
         if (message.do === "drop") {
           const gone = phone.waiting.filter((e) => !message.accounts.includes(e.account ?? "a1"));
           phone.waiting = phone.waiting.filter((e) => !gone.includes(e));
@@ -335,6 +351,93 @@ describe("text from the phone's capture box", () => {
     await settled(phone);
     await store.flush();
     expect(body("today").match(/went for a/g)).toHaveLength(1);
+  });
+
+  const uploaded = (server: { state: { attachments: any[] } }) => server.state.attachments.map((a) => [a.id, a.name, a.content_type, new TextDecoder().decode(a.bytes)]);
+
+  it("has the files shared with it above its words, and the AI gets the words only, also after a restart", async () => {
+    const { server, phone, prompts, start, body } = await open([
+      { id: OTHER, at: "2026-11-03T08:00:00Z", text: "went for a run" },
+      { id: UUID, at: "2026-11-03T09:00:00Z", text: "signed today", files: [PHOTO, PDF] }
+    ]);
+    // The first entry's run never answers, so the AI doesn't get to the second.
+    vi.spyOn(store.api, "aiRunStatus").mockReturnValue(new Promise(() => {}));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(prompts).toEqual(["went for a run"]));
+    await store.flush();
+    expect(uploaded(server)).toEqual([[PHOTO.id, PHOTO.name, PHOTO.type, PHOTO.words], [PDF.id, PDF.name, PDF.type, PDF.words]]);
+    expect(body("today")).toContain("**09:00** ![[Lease page 1.jpg]]\n[[lease.pdf]]\nsigned today");
+
+    start();
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(prompts).toEqual(["went for a run", "signed today"]));
+  });
+
+  it("is not read by the AI when it has files and no words", async () => {
+    const { phone, prompts, storage, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "", files: [PHOTO] }]);
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(JSON.parse(storage.getItem(keptLists(storage)[0])!)).toMatchObject({ waiting: [], asked: [`c-${UUID}`] }));
+    await store.flush();
+    expect(body("today")).toContain("**08:00** ![[Lease page 1.jpg]]");
+    expect(prompts).toEqual([]);
+  });
+
+  it("has its file once when the phone hands it over again", async () => {
+    const entry = { id: UUID, at: "2026-11-03T08:00:00Z", text: "signed today", files: [PHOTO] };
+    const { server, phone, start, body } = await open([entry]);
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+
+    phone.waiting = [{ ...entry, again: true }];
+    start();
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+    expect(uploaded(server)).toHaveLength(1);
+    expect(body("today").match(/Lease page 1/g)).toHaveLength(1);
+  });
+
+  it("stays on the phone with its files while they can't be uploaded, and other text doesn't wait for it", async () => {
+    const { server, phone, body } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "signed today", files: [PHOTO] },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "went for a run" }
+    ]);
+    server.state.uploadsUnreachable = true;
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(phone.waiting.map((e) => e.id)).toEqual([UUID]));
+    await store.flush();
+    expect(body("today")).toContain("went for a run");
+    expect(body("today")).not.toContain("signed today");
+
+    server.state.uploadsUnreachable = false;
+    vi.setSystemTime(new Date("2026-11-03T10:16:00Z"));
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+    expect(body("today")).toContain("![[Lease page 1.jpg]]\nsigned today");
+  });
+
+  it.each([
+    ["the phone can't read", [{ ...PHOTO, words: undefined }, PDF], null, "**08:00** [[lease.pdf]]\nsigned today"],
+    ["the server finds too large", [PHOTO], "Files can be at most 25 MB", "**08:00** signed today"]
+  ])("goes in without a file that %s, and the person is told which", async (_, shared, refusal, written) => {
+    const { server, phone, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "signed today", files: shared as Shared[] }]);
+    server.state.refuseUploads = refusal;
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+    expect(body("today")).toContain(written);
+    expect(document.body.textContent).toContain("Not added from the phone's box: Lease page 1.jpg.");
   });
 
   it("is taken only into the workspace it was written for", async () => {

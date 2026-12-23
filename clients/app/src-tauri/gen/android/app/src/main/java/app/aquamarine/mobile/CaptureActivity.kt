@@ -48,7 +48,9 @@ import kotlin.math.ceil
 // text in the note the next time it is open.
 class CaptureActivity : AppCompatActivity() {
   private val store by lazy { Captures.store(applicationContext) }
-  private val box by lazy { CaptureBox(store, System::currentTimeMillis, Captures, ::draw) }
+  private val box by lazy { Captures.boxes(applicationContext).current() }
+  // One object, by which the box knows this window.
+  private val view: () -> Unit = ::draw
   private val timer = Handler(Looper.getMainLooper())
   // The capture whose row this window is sized for.
   private var shown: String? = null
@@ -56,6 +58,7 @@ class CaptureActivity : AppCompatActivity() {
   private val root by lazy { findViewById<View>(R.id.capture) }
   private val panel by lazy { findViewById<View>(R.id.capture_box) }
   private val field by lazy { findViewById<EditText>(R.id.capture_text) }
+  private val files by lazy { findViewById<FilesView>(R.id.capture_files) }
 
   // The page knows whether the e-ink look is on. Until it has said so, the maker does.
   private val eink by lazy { store.target()?.eink ?: einkMaker() }
@@ -110,9 +113,16 @@ class CaptureActivity : AppCompatActivity() {
     root.setOnClickListener { finishAndRemoveTask() }
     findViewById<View>(R.id.capture_close).setOnClickListener { finishAndRemoveTask() }
     findViewById<View>(R.id.capture_act).setOnClickListener {
-      if (box.offer == CaptureBox.Offer.CLEAR) box.clear() else box.undoClear()
+      when (box.offer) {
+        CaptureBox.Offer.CLEAR -> box.clear()
+        CaptureBox.Offer.UNDO_CLEAR -> box.undoClear()
+        else -> box.undoRemove()
+      }
       speech.dismiss()
     }
+    files.after = field
+    files.onRemove = box::remove
+    files.read = { file -> file.stored?.let { stored -> box.target?.key?.let { store.bytes(it, stored) } } }
     findViewById<View>(R.id.capture_save).setOnClickListener {
       speech.finish {
         box.save()
@@ -130,7 +140,11 @@ class CaptureActivity : AppCompatActivity() {
         else -> speech.download()
       }
     }
-    findViewById<View>(R.id.capture_undo).setOnClickListener { box.undo() }
+    findViewById<View>(R.id.capture_undo).setOnClickListener {
+      if (box.saved != null) box.undo()
+      else if (box.canClear) box.clear()
+      else box.undoClear()
+    }
     findViewById<View>(R.id.capture_go).setOnClickListener {
       startActivity(appIntent(this))
       finishAndRemoveTask()
@@ -161,17 +175,22 @@ class CaptureActivity : AppCompatActivity() {
         if (!speech.active) super.sendAccessibilityEventUnchecked(host, event)
       }
     }
-    start(intent, savedInstanceState == null)
-    Captures.onTaken = box::taken
-    box.open()
+    start(intent, savedInstanceState == null, true)
+    if (box.saving) timer.postDelayed(slowly, SLOW)
   }
 
   // `fresh`: this start isn't a repeat of an intent that was already handled.
-  private fun start(intent: Intent, fresh: Boolean) {
-    speakNext = fresh && intent.action == SPEAK && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+  // `open`: the box starts again, or shows what it still copies or saves.
+  private fun start(intent: Intent, fresh: Boolean, open: Boolean) {
+    val new = fresh && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+    // Other apps start this window as ShareCapture, and must not start a recording.
+    val own = intent.component?.className == CaptureActivity::class.java.name
+    speakNext = new && own && intent.action == SPEAK
     typing = !speakNext || !speech.available
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
       if (typing) WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE else WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+    if (open) box.open(view)
+    if (new) sharedFrom(applicationContext, intent)?.let(box::share)
   }
 
   // The person wants to type: listening pauses, and the keyboard opens.
@@ -199,8 +218,7 @@ class CaptureActivity : AppCompatActivity() {
   // A widget was tapped while the box was open. Only the "Saved" row gives way to a new box.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    start(intent, true)
-    if (box.saved != null) box.open()
+    start(intent, true, box.saved != null)
   }
 
   override fun onResume() {
@@ -221,13 +239,13 @@ class CaptureActivity : AppCompatActivity() {
   // Home, another app or the screen going off closes the box.
   override fun onStop() {
     super.onStop()
+    box.close(view)
     if (!isChangingConfigurations) finishAndRemoveTask()
   }
 
   override fun onDestroy() {
     timer.removeCallbacksAndMessages(null)
     speech.release()
-    if (Captures.onTaken == box::taken) Captures.onTaken = null
     super.onDestroy()
   }
 
@@ -253,13 +271,11 @@ class CaptureActivity : AppCompatActivity() {
   }
 
   private fun draw() {
+    if (isFinishing || isDestroyed) return
     if (box.saved != shown) {
-      WriteWidget.redraw(applicationContext)
-      if (isFinishing || isDestroyed) return
       shown = box.saved
       if (shown != null) saved() else expand()
     }
-    if (isFinishing || isDestroyed) return
     val target = box.target
     val writing = target?.key != null && box.saved == null
     if (target?.encrypted == true) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -268,6 +284,9 @@ class CaptureActivity : AppCompatActivity() {
     findViewById<View>(R.id.capture_write).isVisible = writing
     findViewById<View>(R.id.capture_row).isVisible = !writing
     fill()
+    files.show(box.files)
+    val fieldHeight = dp(if (box.files.isEmpty()) FIELD else FIELD_WITH_FILES)
+    if (field.minimumHeight != fieldHeight) field.minimumHeight = fieldHeight
     root.keepScreenOn = speech.active
     if (!box.saving) {
       slow = false
@@ -277,7 +296,7 @@ class CaptureActivity : AppCompatActivity() {
     field.isEnabled = box.takesText
     if (opened) askForKeyboard()
     if (writing) {
-      findViewById<View>(R.id.capture_save).isInvisible = box.text.isBlank()
+      findViewById<View>(R.id.capture_save).isInvisible = !box.canSave
       place()
       return
     }
@@ -285,12 +304,37 @@ class CaptureActivity : AppCompatActivity() {
     go.isVisible = box.saved == null
     val unknown = target == null || target.signedIn
     go.setText(if (unknown) R.string.capture_open else R.string.capture_sign_in)
-    findViewById<View>(R.id.capture_undo).isVisible = box.canUndo
-    say(R.id.capture_said, when {
+    val undo = findViewById<Button>(R.id.capture_undo)
+    val clears = box.saved == null && box.canClear
+    undo.isVisible = clears || box.canUndo || box.offer == CaptureBox.Offer.UNDO_CLEAR
+    undo.setText(if (clears) R.string.capture_clear else R.string.capture_undo)
+    val said = getString(when {
       box.saved != null -> R.string.capture_saved
+      box.failed -> R.string.capture_failed
+      !box.isEmpty -> if (unknown) R.string.capture_kept_once else R.string.capture_kept_signed_out
       unknown -> R.string.capture_open_once
       else -> R.string.capture_signed_out
     })
+    val left = if (box.saved != null) null else notAdded()
+    say(R.id.capture_said, listOfNotNull(said, left).joinToString("\n"))
+    stack(box.saved == null && resources.configuration.let { it.fontScale > STACKED_ABOVE || (undo.isVisible && it.screenWidthDp < NARROW) })
+  }
+
+  private fun notAdded(): String? = when {
+    box.tooMany -> getString(R.string.capture_too_many, CaptureBox.FILES_MAX)
+    box.notAdded > 0 -> resources.getQuantityString(R.plurals.capture_not_added, box.notAdded, box.notAdded)
+    else -> null
+  }
+
+  // Puts the row's buttons below its text, which keeps clear of the close button.
+  private fun stack(stacked: Boolean) {
+    findViewById<LinearLayout>(R.id.capture_row).orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+    findViewById<View>(R.id.capture_row_end).isVisible = !stacked
+    findViewById<View>(R.id.capture_said).updateLayoutParams<LinearLayout.LayoutParams> {
+      width = if (stacked) ViewGroup.LayoutParams.MATCH_PARENT else 0
+      weight = if (stacked) 0f else 1f
+      marginEnd = dp(if (stacked) CLOSE else 8)
+    }
   }
 
   // Changes only what differs, so the cursor stays in its place while words arrive.
@@ -313,9 +357,11 @@ class CaptureActivity : AppCompatActivity() {
   private fun say(view: Int, text: Int) = say(view, getString(text))
   private fun say(view: Int, text: String) = findViewById<TextView>(view).let { if (it.text.toString() != text) it.text = text }
 
-  private fun status() = when {
+  private fun status(): Int? = when {
     box.failed -> R.string.capture_failed
     slow -> R.string.capture_saving
+    box.tooMany -> R.string.capture_too_many
+    box.notAdded > 0 && !speech.active -> R.plurals.capture_not_added
     else -> when (speech.state) {
       Speech.State.STARTING -> R.string.capture_starting
       Speech.State.LISTENING -> R.string.capture_listening
@@ -382,20 +428,26 @@ class CaptureActivity : AppCompatActivity() {
 
     val offered = box.offer != CaptureBox.Offer.NONE
     act.isVisible = offered
-    if (offered) act.setText(if (box.offer == CaptureBox.Offer.CLEAR) R.string.capture_clear else R.string.capture_undo_clear)
+    if (offered) act.setText(when (box.offer) {
+      CaptureBox.Offer.CLEAR -> R.string.capture_clear
+      CaptureBox.Offer.UNDO_CLEAR -> R.string.capture_undo_clear
+      else -> R.string.capture_undo
+    })
     val text = status()
     val told = text != null
     state.isVisible = told
-    if (text != null) say(R.id.capture_status, text)
+    if (text != null) say(R.id.capture_status,
+      if (text == R.plurals.capture_not_added) resources.getQuantityString(text, box.notAdded, box.notAdded) else getString(text, CaptureBox.FILES_MAX))
     // TalkBack kept quiet while the words came, so it reads them now.
     val read = if (text == R.string.capture_paused && speech.state == Speech.State.PAUSED) getString(R.string.capture_paused_with, box.text) else null
     if (status.contentDescription != read) status.contentDescription = read
-    val several = box.target?.several == true
-    name.isVisible = several
-    name.text = if (several) box.target?.name.orEmpty() else ""
+    // A share made with no workspace open went to this one without a choice.
+    val tells = box.target?.several == true || box.adopted != null
+    name.isVisible = tells
+    name.text = if (tells) box.target?.name.orEmpty() else ""
 
     val room = panel.layoutParams.width - dp(ROW_TAKEN)
-    val named = if (several) wide(name, name.text) else 0
+    val named = if (tells) wide(name, name.text) else 0
     val short = minOf(named, dp(NAME_MIN))
     // The status keeps its place from the first word to Pause, so the text above it doesn't move.
     val beside = when (text) {
@@ -408,7 +460,7 @@ class CaptureActivity : AppCompatActivity() {
     val taken = (if (told && fits) wide(status, status.text) else 0) + if (offered) cleared(act, act.text) else 0
     move(state, if (fits) left else above, 0)
     move(name, if (taken + short <= room) left else above, -1)
-    above.isVisible = (told && !fits) || (several && name.parent == above)
+    above.isVisible = (told && !fits) || (tells && name.parent == above)
   }
 
   private fun wide(view: TextView, text: CharSequence) = ceil(view.paint.measureText(text.toString())).toInt()
@@ -490,10 +542,14 @@ class CaptureActivity : AppCompatActivity() {
     const val SLOW = 500L
     const val ROW_TIME = 5000
     const val PANEL_MAX = 600
+    const val FIELD = 92
+    const val FIELD_WITH_FILES = 64
     const val MARGIN = 8
+    const val CLOSE = 52
     // Above this text size a narrow phone has no room for a message and its
     // button, or for two buttons, beside each other.
     const val STACKED_ABOVE = 1.5f
+    const val NARROW = 360
     // The bottom row without its left part: paddings, the gap between the
     // status and the name, the microphone's place and Save's.
     const val ROW_TAKEN = 12 + 14 + 14 + 48 + 8 + 48

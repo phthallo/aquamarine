@@ -1,0 +1,20 @@
+{
+  "limits": { "things": 10, "each": 26214400, "together": 104857600 },
+  "kinds": [
+    { "type": "image/jpeg", "name": "Lighthouse.jpg", "kind": "photo" },
+    { "type": "IMAGE/PNG", "name": "", "kind": "photo" },
+    { "type": "video/mp4", "name": "Regatta.mp4", "kind": "video" },
+    { "type": "audio/mpeg", "name": "Tide.mp3", "kind": "sound" },
+    { "type": "audio/ogg; codecs=opus", "name": "voice", "kind": "sound" },
+    { "type": "application/pdf", "name": "Ferry timetable.pdf", "kind": "file" },
+    { "type": "text/plain", "name": "notes.jpg", "kind": "file" },
+    { "type": "", "name": "IMG_0001.HEIC", "kind": "photo" },
+    { "type": "", "name": "clip.final.mov", "kind": "video" },
+    { "type": "", "name": "Recording.m4a", "kind": "sound" },
+    { "type": "", "name": "budget.xlsx", "kind": "file" },
+    { "type": "", "name": "jpg", "kind": "file" },
+    { "type": "", "name": "", "kind": "file" },
+    { "type": "application/octet-stream", "name": "Lighthouse.webp", "kind": "photo" },
+    { "type": "application/octet-stream", "name": "backup.bin", "kind": "file" }
+  ]
+}

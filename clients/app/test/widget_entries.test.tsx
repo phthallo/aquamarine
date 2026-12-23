@@ -4,7 +4,6 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { runEntry } from "../src/android_entry";
-import { compose } from "../src/ui/composer";
 import { askMode, setAskMode } from "../src/ask_mode";
 import { Shell } from "../src/screens/shell";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -108,16 +107,6 @@ describe("a widget's question", () => {
     await vi.waitFor(() => expect(tray()).not.toBeNull());
     await new Promise((r) => setTimeout(r, 60));
     expect(tray()!.value).toBe("");
-  });
-
-  it("leaves the composer writing to the note when the write button comes after it", async () => {
-    phone();
-    const { store, mount } = await start({ aiEnabled: true });
-    mount();
-    runEntry(store, ask(""));
-    const asking = await vi.waitFor(() => tray()!.placeholder);
-    compose("");
-    await vi.waitFor(() => expect(tray()!.placeholder).not.toBe(asking));
   });
 });
 

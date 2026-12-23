@@ -4,13 +4,8 @@ import { ArrowUp } from "lucide-solid"
 import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
 import { COARSE } from "~/ui/responsive"
-import { entryPoint } from "../entry_point"
 import type { Speech } from "../speech"
 import { voiceOn } from "../voice_on"
-
-// Text from outside the app's own boxes, such as Android's share sheet, for
-// the composer the shell opens. It is put in the box, not sent.
-export const { set: setComposeEntry, send: compose } = entryPoint<string>()
 
 // Whether a write box already has the text, on lines of its own.
 export const holdsText = (box: HTMLTextAreaElement, text: string) => `\n${box.value.trim()}\n`.includes(`\n${text}\n`)

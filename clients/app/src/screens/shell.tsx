@@ -20,7 +20,7 @@ import { keepScreenContext, screenContext, trackScreenContext } from "../screen_
 import { reportRouteFrom } from "../screen_report";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { addText, holdsText, setComposeEntry } from "~/ui/composer";
+import { addText, holdsText } from "~/ui/composer";
 import { askEntry, navEntry } from "../entry_point";
 import { IconButton } from "~/ui/icon-button";
 import { tip } from "~/ui/tip";
@@ -599,20 +599,13 @@ export function Shell(props: { store: Store }) {
     onCleanup(() => observer.disconnect());
   });
 
-  // Shared text (ui/composer.tsx `compose`) lands in the tray's box, unsent.
-  // Text that waited registers here before the screen is drawn, and a docked
-  // tray draws its box after the signal, so each step waits a frame.
+  // A question that waited registers here before the screen is drawn, and a
+  // docked tray draws its box after the signal, so each step waits a frame.
   const fillTray = (text: string) => requestAnimationFrame(() => {
     const focused = document.activeElement;
     const box = focused instanceof HTMLTextAreaElement && focused.closest(".today-tray") ? focused : ws.main.ownerDocument.querySelector<HTMLTextAreaElement>(".today-tray textarea");
     if (box) addText(box, text);
   });
-  onCleanup(setComposeEntry((text) => requestAnimationFrame(() => {
-    // Text for the note, even when the box was last left asking the AI.
-    setAskMode(false);
-    openTray();
-    if (text) fillTray(text);
-  })));
   // A widget's question, unsent. With the AI off the box writes to the note,
   // so it opens without the question, which is no note entry.
   onCleanup(askEntry.set((question) => requestAnimationFrame(() => {

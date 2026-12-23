@@ -15,4 +15,6 @@
     <color name="capture_box">#FF2E3035</color>
     <color name="capture_saved">#FF3A3D42</color>
     <color name="capture_live">#FFEF9F6A</color>
+    <color name="capture_piece">#FF1C1E21</color>
+    <color name="capture_problem">#FFF08A90</color>
 </resources>
