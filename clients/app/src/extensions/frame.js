@@ -1278,6 +1278,9 @@ export function runFrame(root, port, keys, own) {
     suggested.hold();
     for (var stop of tabRows) stop();
     root.innerHTML = html;
+    // The answer to a save: what was sent is no longer an edit, unless the
+    // view found an error or the person typed on.
+    if (submitted && was && was.el === sentField?.el && was.value === sentField.value && !root.querySelector(".ext-field-error, .ext-error, .ext-field.invalid")) was.edited = false;
     restore(was);
     if (was?.edited) markChanged(doc.activeElement?.form);
     // A form the frame checks itself, so the browser's bubbles never show.
@@ -1340,9 +1343,16 @@ export function runFrame(root, port, keys, own) {
   var shownPath = null;
   var failed = null;
   var sent = null;
+  // The field in use in the form when it was sent, and the page it was on.
+  var sentField = null;
   // `error`: why the app could not save the form, shown by its Save.
   function idle(error) {
     if (error && sent) {
+      // A render during the save, such as one after a sync, dropped the text.
+      if (!root.contains(sent) && sentField?.path === shownPath) {
+        var field = [...(formFor(sent.dataset.action)?.querySelectorAll("[name]") || [])].filter((f) => f.name === sentField.name)[sentField.index];
+        if (field && field.value === field.defaultValue) { field.value = sentField.value; markChanged(field.form); }
+      }
       failed = { path: shownPath, action: sent.dataset.action, text: String(error) };
       formError(root.contains(sent) ? sent : formFor(failed.action), failed.text, true);
     }
@@ -1519,6 +1529,8 @@ export function runFrame(root, port, keys, own) {
     submitted = true;
     failed = null;
     sent = form;
+    var typedIn = fieldInUse();
+    sentField = typedIn?.el.form === form ? { ...typedIn, path: shownPath } : null;
     port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });
     var button = e.submitter || form.querySelector("button[type=submit]");
     if (!button) return;

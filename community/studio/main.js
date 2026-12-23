@@ -434,7 +434,8 @@ async function render({ path, size }) {
   const tabs = aquamarine.ui.tabs(PARTS.map((p) => ({ label: p.label, icon: p.icon, go: p.id })), part, { label: "Studio", panel });
   const page = await parts[part].render({ path: inner, size, under: { title: "Studio", tabs, panel } });
   flushSwatches();
-  return page;
+  // App 0.1.11 and older ignore `under`.
+  return onList && !String(page).includes(`id="${panel}"`) ? html`${tabs}${page}` : page;
 }
 
 async function act(name, data, ctx) {
