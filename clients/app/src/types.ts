@@ -1080,6 +1080,8 @@ export interface AiRun {
   usage?: { input_tokens?: number; output_tokens?: number } | null;
   // A workflow run that failed on a provider error waits for its one retry.
   retrying?: boolean;
+  // It ended with a question that is in Needs you.
+  asks?: boolean;
   // The failed run this one retries.
   retry_of?: string | null;
   // Only in the runs of every workflow (`allWorkflowRuns`).

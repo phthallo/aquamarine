@@ -4,10 +4,10 @@ import { createEffect, For, onCleanup, type JSX } from "solid-js";
 import { ArrowLeft, ChevronDown, X } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../../store";
-import type { AiRun, Workflow } from "../../types";
+import type { AiAction, AiRun, Workflow } from "../../types";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { isSentNotification, sentText } from "../../ai_session";
+import { runResult } from "../../run_result";
 import { dayLabel, fmtDay, fmtTime } from "../../format";
 import { dayOf } from "../../zone";
 import { LEVEL_NOTES, levelName, LEVELS, type Level } from "../../workflow_levels";
@@ -30,22 +30,28 @@ export function shortWhen(iso: string, timeFormat?: string, tz?: string) {
   return day === today ? fmtTime(iso, timeFormat, tz) : dayLabel(day, today);
 }
 
-// How a run stands, in a word or two, and whether its row starts open.
+// How a run stands, in a few words, and whether its row starts open.
 export function runState(store: Store, r: AiRun): { text: string; tone?: "warn" | "error"; open?: boolean } {
-  if (r.status === "running") return { text: "Running" };
-  if (r.status === "cancelled") return { text: "Stopped" };
-  if (r.status === "failed" && r.retrying) return { text: "Failed, retries in 5 min", tone: "warn", open: true };
   const latest = r.actions.map((a) => store.ai.latest(a));
-  if (r.status === "failed" || latest.some((a) => a.status === "failed")) return { text: "Failed", tone: "error", open: true };
-  const waiting = latest.filter((a) => a.status === "proposed" && !a.auto_apply).length;
-  if (waiting) return { text: `${waiting} to review`, tone: "warn", open: true };
-  if (latest.some((a) => a.status === "proposed")) return { text: "Waiting for a device" };
-  const changes = latest.filter((a) => !isSentNotification(a));
-  const made = changes.filter((a) => a.status === "applied").length;
-  if (made) return { text: `${made} ${made === 1 ? "change" : "changes"} made` };
-  if (changes.length) return { text: changes.every((a) => a.status === "undone") ? "Undone" : "Dismissed" };
-  if (latest.length) return { text: sentText(latest.length) };
-  return { text: r.reply ? "Done" : "No changes" };
+  const count = (wanted: (a: AiAction) => boolean) => latest.filter(wanted).length;
+  const saved = (a: AiAction) => a.status === "applied" || (a.status === "proposed" && !!a.auto_apply);
+  const told = (a: AiAction) => a.tool === "notify_me";
+  const { text, tone, also } = runResult({
+    status: r.status === "cancelled" ? "stopped" : r.status,
+    retrying: r.retrying,
+    asks: r.asks,
+    proposed: count((a) => a.status === "proposed" && !a.auto_apply),
+    failed: count((a) => a.status === "failed"),
+    made: count((a) => saved(a) && !told(a)),
+    saving: count((a) => a.status === "proposed" && saved(a) && !told(a)),
+    undone: count((a) => a.status === "undone"),
+    dismissed: count((a) => a.status === "rejected"),
+    sent: count((a) => saved(a) && told(a))
+  });
+  return {
+    text: also ? `${text}, ${also.charAt(0).toLowerCase()}${also.slice(1)}` : text,
+    ...(tone === "review" ? { tone: "warn", open: true } : tone === "failed" && { tone: "error", open: true })
+  };
 }
 
 // A workflow's level as quiet text that opens the four levels.

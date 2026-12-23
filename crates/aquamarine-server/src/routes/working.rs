@@ -292,11 +292,12 @@ async fn index(
 
 /// The member's last conversations and sessions with a run that ended, the
 /// latest first: each as its newest such run, with the changes of all of
-/// them. A workflow's that left nothing are one row, and those that failed
-/// with the same error and left nothing are another. Left out are tries,
-/// booking requests, failed runs that a second run took over, and rows that
-/// only record changes (those of the Reviewer, tuning and task splits),
-/// which are made `done` and never ran.
+/// them. A workflow's that left nothing are one row, those whose changes were
+/// all dismissed or undone two more, and those that failed with the same
+/// error and left nothing another. Left out are tries, booking requests,
+/// failed runs that a second run took over, and rows that only record changes
+/// (those of the Reviewer, tuning and task splits), which are made `done` and
+/// never ran.
 async fn finished(
     conn: &mut PgConnection,
     ctx: &Ctx<WorkingController>,
@@ -313,36 +314,45 @@ async fn finished(
     let rows = sqlx::query(&format!(
         "WITH ended AS (SELECT r.id, coalesce(r.session_id, r.conversation_id) AS chain, \
              r.workflow_id, r.status, r.error, r.updated_at AS at, ({asks}) AS asks, \
-             EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id \
-               AND a.status IN ('applied', 'proposed', 'failed')) AS left_any \
-           FROM ai_runs r WHERE r.account_id = $1 AND r.user_id = $2 \
+             r.context ? 'retrying' AS retrying, \
+             o.left_any, o.dismissed, o.undone \
+           FROM ai_runs r CROSS JOIN LATERAL (SELECT \
+               bool_or(a.status IN ('applied', 'proposed', 'failed')) AS left_any, \
+               bool_or(a.status = 'rejected') AS dismissed, bool_or(a.status = 'undone') AS undone \
+             FROM ai_actions a WHERE a.ai_run_id = r.id) o \
+           WHERE r.account_id = $1 AND r.user_id = $2 \
              AND r.status <> 'running' AND r.updated_at > $3 \
              AND NOT r.context ?| array['replay', 'retried', $4] \
              AND NOT (r.status = 'done' AND r.updated_at = r.created_at)), \
-         latest AS (SELECT DISTINCT ON (chain) *, bool_or(left_any) OVER (PARTITION BY chain) AS chain_left \
-           FROM ended ORDER BY chain, at DESC, id DESC), \
+         latest AS (SELECT DISTINCT ON (chain) *, bool_or(left_any) OVER of_chain AS chain_left, \
+             bool_or(dismissed) OVER of_chain AS chain_dismissed, bool_or(undone) OVER of_chain AS chain_undone \
+           FROM ended WINDOW of_chain AS (PARTITION BY chain) ORDER BY chain, at DESC, id DESC), \
          folded AS (SELECT l.*, count(*) OVER (PARTITION BY l.fold) AS runs, \
              row_number() OVER (PARTITION BY l.fold ORDER BY l.at DESC, l.id DESC) AS nth \
-           FROM (SELECT *, CASE WHEN workflow_id IS NULL OR chain_left OR asks THEN id::text \
-               WHEN status = 'done' THEN workflow_id::text \
+           FROM (SELECT *, CASE WHEN workflow_id IS NULL OR chain_left OR asks OR retrying THEN id::text \
+               WHEN status = 'done' THEN workflow_id || CASE WHEN chain_dismissed THEN '/dismissed' \
+                 WHEN chain_undone THEN '/undone' ELSE '' END \
                WHEN status = 'failed' THEN workflow_id || ' ' || \
                  rtrim(left(split_part(btrim(coalesce(error, ''), E' \\t\\r\\n'), E'\\n', 1), \
                    {TITLE_CHARS} - 1), E' \\t\\r') \
                ELSE id::text END AS fold FROM latest) l), \
          kept AS (SELECT * FROM folded WHERE nth = 1 ORDER BY at DESC, id DESC LIMIT {FINISHED}) \
-         SELECT g.id, g.chain, g.workflow_id, g.status, g.error, g.at, g.asks, g.runs, c.*, \
+         SELECT g.id, g.chain, g.workflow_id, g.status, g.error, g.at, g.asks, g.retrying, g.runs, c.*, \
            r.prompt, r.context, w.name AS workflow, ag.name AS agent \
          FROM kept g JOIN ai_runs r ON r.id = g.id \
          CROSS JOIN LATERAL (SELECT \
              count(*) FILTER (WHERE k.made) AS made, \
+             count(*) FILTER (WHERE k.made AND k.status = 'proposed') AS saving, \
+             count(*) FILTER (WHERE k.status = 'undone') AS undone, \
+             count(*) FILTER (WHERE k.status = 'rejected') AS dismissed, \
              count(*) FILTER (WHERE k.sent) AS sent, \
              count(*) FILTER (WHERE k.failed) AS failed, \
              count(*) FILTER (WHERE k.proposed) AS proposed, \
              count(*) FILTER (WHERE k.waiting) AS waiting, \
              (array_agg(jsonb_build_object('tool', k.tool, 'remote', k.remote, 'summary', k.summary) \
-                 ORDER BY k.proposed DESC, k.failed DESC, k.created_at, k.id) \
+                 ORDER BY k.proposed DESC, k.failed DESC, k.status = 'proposed' DESC, k.created_at, k.id) \
                FILTER (WHERE k.made OR k.failed OR k.proposed))[1] AS change \
-           FROM (SELECT a.id, a.tool, a.summary, a.created_at, \
+           FROM (SELECT a.id, a.tool, a.status, a.summary, a.created_at, \
                (a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%') AS remote, \
                (a.status = 'applied' OR {saving}) AND a.tool <> $5 AS made, \
                (a.status = 'applied' OR {saving}) AND a.tool = $5 AS sent, \
@@ -385,7 +395,11 @@ async fn finished(
             "workflow_id": row.try_get::<Option<Uuid>, _>("workflow_id")?.map(|id| id.to_string()),
             "runs": row.try_get::<i64, _>("runs")?,
             "asks": row.try_get::<bool, _>("asks")?,
+            "retrying": row.try_get::<bool, _>("retrying")?,
             "made": row.try_get::<i64, _>("made")?,
+            "saving": row.try_get::<i64, _>("saving")?,
+            "undone": row.try_get::<i64, _>("undone")?,
+            "dismissed": row.try_get::<i64, _>("dismissed")?,
             "sent": row.try_get::<i64, _>("sent")?,
             "failed": row.try_get::<i64, _>("failed")?,
             "proposed": row.try_get::<i64, _>("proposed")?,

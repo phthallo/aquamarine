@@ -943,6 +943,25 @@ fn runs_of_every_workflow(env: &Env) -> Outcome {
     }
     ws.get("/workflows/runs?result=lost")?.status(422)?;
 
+    // A run that ended well is under "failed" too when a change of it failed.
+    env.exec(sqlx::query("UPDATE ai_actions SET status = 'failed' WHERE id = $1").bind(skipped))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_runs SET question = '{\"text\": \"Which one?\"}' \
+             WHERE id = (SELECT ai_run_id FROM ai_actions WHERE id = $1)",
+        )
+        .bind(skipped),
+    )?;
+    let failed = ws.get("/workflows/runs?result=failed")?;
+    if failed.pluck("", "workflow") != [json!({ "id": tidy, "name": "Tidy notes" })] {
+        return Err(format!("the run with a failed change: {}", failed.body));
+    }
+    failed.same("/0/asks", json!(true))?;
+    ws.get(&format!("/workflows/{brief}/runs"))?
+        .same("/0/asks", json!(false))?;
+    ws.get(&format!("/workflows/{tidy}/runs"))?
+        .same("/0/asks", json!(true))?;
+
     let (_, lee, _, lee_token) = env.identity("lee", Some("Lee"))?;
     env.member(ws.account_id, lee.ok_or("Lee has no user")?, 0)?;
     env.call(

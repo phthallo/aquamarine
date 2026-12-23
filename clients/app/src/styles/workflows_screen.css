@@ -31,6 +31,7 @@
 .workflows-table .gview-open { display: inline-flex; align-items: center; min-height: 24px; }
 .workflows-failed { min-height: 24px; font-size: inherit; font-weight: inherit; text-align: left; white-space: normal; }
 .workflows-result > span > .workflows-failed { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflows-said { margin-left: 4px; color: var(--ink-3); }
 .workflows-review { display: flex; width: fit-content; min-height: 24px; margin-left: -1px; font-size: var(--text-sm); font-weight: 500; color: var(--ink); }
 .workflows-table :is(.num, .workflows-level, .workflows-with) { white-space: nowrap; }
 .workflows-with { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
