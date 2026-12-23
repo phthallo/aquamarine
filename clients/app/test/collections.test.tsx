@@ -147,23 +147,29 @@ describe("the Collections screen", () => {
     await vi.waitFor(() => expect(page()).toBeNull());
     expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All", "Films (chosen)", "Plants"]]);
     await vi.waitFor(() => expect(document.activeElement).toBe(tab("Films")));
-    // The heading above has the title, so the view's own is hidden.
+    // The heading above has the title and New, so the view's own are hidden.
     const shown = () => [...view().querySelectorAll<HTMLElement>("h1, button")].filter((el) => !el.closest("[hidden]")).map((el) => el.textContent);
-    await vi.waitFor(() => expect(shown()).toEqual(["New", "Map"]));
+    await vi.waitFor(() => expect(shown()).toEqual(["Map"]));
     fireEvent.keyDown(document.body, { key: "/" });
     await vi.waitFor(() => expect(document.activeElement).toBe(view().querySelector("input")));
     (document.activeElement as HTMLElement).blur();
 
+    // The key of the hidden button still opens the form.
     fireEvent.keyDown(document.body, { key: "n" });
     await vi.waitFor(() => expect(shown()).toEqual(["new"]));
     expect([location.hash, tabs()]).toEqual(["#/ext/films/library/new", []]);
     history.back();
     await vi.waitFor(() => expect(tabs()).toEqual(["All", "Films (chosen)", "Plants"]));
+    button("New film").click();
+    await vi.waitFor(() => expect(tabs()).toEqual([]));
+    history.back();
+    await vi.waitFor(() => expect(tabs()).toHaveLength(3));
 
+    // Plants has no form.
     tab("Plants").click();
     await vi.waitFor(() => expect(button("Plants actions")).toBeTruthy());
     await vi.waitFor(() => expect(button("Films actions")).toBeUndefined());
-    expect(tabs()).toEqual(["All", "Films", "Plants (chosen)"]);
+    expect([tabs(), button("New plant")]).toEqual([["All", "Films", "Plants (chosen)"], undefined]);
     await open(() => void host.disable("plants"));
     expect([location.hash, tabs()]).toEqual(["#/collections", ["All (chosen)", "Films"]]);
     expect(page().querySelector("[role=tabpanel]")!.getAttribute("aria-labelledby")).toBe(tab("All").id);

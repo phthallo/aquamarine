@@ -22,7 +22,8 @@ const isEntry = (v: any): v is ViewEntry =>
   !!v && typeof v === "object" && typeof v.extensionId === "string" && typeof v.id === "string" && typeof v.name === "string" && typeof v.icon === "string";
 
 const isListing = (l: any): l is NonNullable<ViewEntry["listing"]> =>
-  !!l && typeof l === "object" && typeof l.collection === "string" && typeof l.name === "string" && typeof l.icon === "string";
+  !!l && typeof l === "object" && typeof l.collection === "string" && typeof l.name === "string" && typeof l.icon === "string"
+  && (l.form === undefined || (typeof l.form?.singular === "string" && typeof l.form.path === "string"));
 
 // The kept tabs of extensions still installed and turned on here.
 export function keptViews(store: Storage): ViewEntry[] {

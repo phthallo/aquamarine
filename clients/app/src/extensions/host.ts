@@ -87,8 +87,8 @@ export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
 // `ink`: the view takes handwriting on its records (frame_ink.ts).
 // `listing`: the collection whose listing names this view, with the
-// listing's name and icon.
-export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean; listing?: { collection: string; name: string; icon: string } }
+// listing's name and icon, and its form for a new record if it has one.
+export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean; listing?: { collection: string; name: string; icon: string; form?: { singular: string; path: string } } }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
 // `saved` is the name written into the note when it must not be the title.
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
@@ -1331,10 +1331,10 @@ export class ExtensionHost extends EventTarget {
         if (!KIND.test(id)) throw new Error("view id must be lowercase letters, digits and dashes");
         if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
         const icon = Object.hasOwn(VIEW_ICONS, String(d.icon)) ? String(d.icon) : "box";
-        const listed = Object.entries(ext.manifest.collections).find(([, c]) => c.listing?.view === id);
+        const [collection, listing] = Object.entries(ext.manifest.collections).map(([key, c]) => [key, c.listing] as const).find(([, l]) => l?.view === id) ?? [];
         ext.views.set(id, {
           extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true, ...(d.ink === true && { ink: true }),
-          ...(listed && { listing: { collection: listed[0], name: listed[1].listing!.name, icon: listed[1].listing!.icon } })
+          ...(collection && listing && { listing: { collection, name: listing.name, icon: listing.icon, ...(listing.new && { form: { singular: listing.singular, path: listing.new } }) } })
         });
         if (ext.ready) this.keepViews();
       } else if (what === "command") {

@@ -3244,7 +3244,7 @@ describe("extension tabs", () => {
     const { host, server, store } = await community("recipes");
     expect(server.state.extensions.recipes).toMatchObject({ name: "Recipes", collections: { recipes: { schema: { required: ["name", "steps"] } } } });
     expect(server.state.extensions.recipes.tools.map((t: any) => t.name)).toEqual(["import", "list", "get", "update"]);
-    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false, listing: { collection: "recipes", name: "Recipes", icon: "chef-hat" } }]);
+    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false, listing: { collection: "recipes", name: "Recipes", icon: "chef-hat", form: { singular: "recipe", path: "new" } } }]);
 
     // Moving "Cream together" above the preheat note goes through the redrawn
     // form; "Beat in" must follow it to its new number for the table to match.
