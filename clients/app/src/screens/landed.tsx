@@ -4,7 +4,7 @@ import type { CalendarEvent, Task } from "../types";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { fmtDay, fmtMinutes } from "../format";
-import { REPEATS } from "../task_choices";
+import { repeatLabel } from "../repeat";
 import { dayOf } from "../zone";
 import { Button } from "../ui/button";
 import { Sheet } from "../ui/sheet";
@@ -88,7 +88,7 @@ function TaskFields(props: { store: Store; task: Task }) {
     return t.due_on ? fmtDay(t.due_on, today()) : null;
   };
   const project = () => (props.task.project_id ? props.store.projects.get(props.task.project_id)?.name : null);
-  const repeat = () => (props.task.recurrence ? REPEATS.find(([v]) => v === props.task.recurrence)?.[1] ?? props.task.recurrence : null);
+  const repeat = () => (props.task.recurrence ? repeatLabel(props.task.recurrence, today() || "") : null);
   return (
     <Fields rows={[
       ["When", when()],

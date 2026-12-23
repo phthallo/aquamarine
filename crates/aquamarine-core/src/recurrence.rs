@@ -370,8 +370,21 @@ pub struct Phrase {
     pub rest: String,
 }
 
+/// "Until", its short forms and usual misspellings.
+pub(crate) const UNTIL: &str = "until|till|til|untill|unitl|untl|utnil|untli|intil";
+/// Other words for an end, which also mean other things ("the sale ends
+/// friday").
+pub(crate) const ENDING: &str = r"through|thru|ending|ends|finishing|up[\t ]+to";
+
 struct Patterns {
     day: Regex,
+    /// What is between the two days of a range ("mon-fri").
+    range: Regex,
+    /// The words of any repeat.
+    repeat: Regex,
+    /// Nothing but what may stand between a repeat and its end, or after the
+    /// end: times, a first day, lengths, parts of the day, tags and a place.
+    details: Regex,
     /// One day: a weekday, a date, a day of the month or "tomorrow".
     date: Regex,
     clock: Regex,
@@ -395,7 +408,8 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
                |thu(?:r(?:s(?:day)?)?)?|thurday|thrusday|fri(?:day)?|firday|sat(?:urday)?\
                |satuday|sun(?:day)?)s?";
     let full = "(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s";
-    let join = r"(?:\s*,\s*(?:and\s+)?|\s*[/&+]\s*|\s+and\s+|\s+)";
+    let range = r"(?:\s*[-–—]\s*|\s+(?:to|through|thru)\s+)";
+    let join = format!(r"(?:\s*,\s*(?:and\s+)?|\s*[/&+]\s*|\s+and\s+|{range}|\s+)");
     let list = format!(r"{day}(?:{join}{day})*");
     let month = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?\
                  |sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
@@ -405,9 +419,31 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         r"(\d{{4}}-\d{{2}}-\d{{2}}|{month}\.?\s+{ordinal}{year}|{ordinal}\s+(?:of\s+)?{month}\.?{year})"
     );
     let number = r"(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
+    let every = r"(?:every|each)\s+";
+    let nth = r"(?:(?:other|second|2nd|third|3rd|two|three|four|\d{1,2})\s+)?";
+    let repeat = format!(
+        r"(?:{every}(?:(?:other|second|2nd)\s+)?{list}|{every}week\s?days?|weekdays|(?:{every}{nth}(?:day|week|month|year)s?|daily|everyday|weekly|monthly|yearly|annually|fortnightly|bi-?weekly)(?:\s+on\s+{list})?|{full}(?:{join}{day})*)"
+    );
+    let time = r"\d{1,2}(?::\d{2})?\s?(?:am|pm|a|p)?";
+    let detail = [
+        format!(r"(?:starting|starts|from|beginning)\s+(?:on\s+)?{date}"),
+        format!(
+            r"(?:(?:from|at|@)\s*)?(?:noon|midday|midnight|{time}(?:\s*(?:-|–|—|to)\s*{time})?)"
+        ),
+        r"(?:for\s+)?(?:\d{1,3}(?:\.\d)?|an?|half\s+an|one|two|three)\s?(?:m|mins?|minutes?|h|hrs?|hours?)"
+            .to_string(),
+        r"(?:(?:in\s+the|at)\s+)?(?:morning|afternoon|evening|night)s?".to_string(),
+        r"[#@!][\w-]+|@[^,]*".to_string(),
+    ]
+    .join("|");
     let re = |pattern: String| Regex::new(&pattern).expect("a valid pattern");
     Patterns {
         day: re(format!(r"(?i)\b{day}\b")),
+        range: re(format!("(?i)^{range}$")),
+        repeat: re(format!(r"(?i)\b{repeat}\b")),
+        details: re(format!(
+            r"(?i)^(?:[\s,.;:!?()]+(?:{detail}))*[\s,.;:!?()]*$"
+        )),
         date: re(format!(
             r"(?i)\b(?:{day}|{date}|\d{{1,2}}(?:st|nd|rd|th)|\d{{1,2}}/\d{{1,2}}|next\s+(?:week|month)|today|tonight|tomm?orr?ow|tmrw?)\b"
         )),
@@ -432,7 +468,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
                 .to_string(),
         ),
         until: re(format!(
-            r"(?i)\b(?:until|till|til|through|thru|ending|ends)\s+(?:on\s+)?{date}\b"
+            r"(?i)\b(?:{UNTIL}|{ENDING})\s+(?:on\s+)?{date}\b"
         )),
         starting: re(format!(
             r"(?i)\b(?:starting|starts|from|beginning)\s+(?:on\s+)?{date}\b"
@@ -681,13 +717,8 @@ pub(crate) fn part_of_name(line: &str, word: &Range<usize>) -> bool {
 /// them. `repeats` says whether the "daily" or "weekly" at a place is one.
 fn repeat(line: &str, repeats: impl Fn(&Range<usize>) -> bool) -> Option<(Rule, String)> {
     let p = &*PATTERNS;
-    if let Some((caps, rest)) = cut(line, &p.every_days) {
-        let rule = Rule {
-            interval: if caps.get(1).is_some() { 2 } else { 1 },
-            days: day_list(&caps[2]),
-            ..Rule::every(Freq::Weekly)
-        };
-        return Some((rule, rest));
+    if let Some(found) = every_days(line) {
+        return Some(found);
     }
     if let Some((_, rest)) = cut(line, &p.weekdays) {
         let rule = Rule {
@@ -744,6 +775,64 @@ fn repeat(line: &str, repeats: impl Fn(&Range<usize>) -> bool) -> Option<(Rule, 
     Some((rule, rest))
 }
 
+/// The weekdays after "every" in `line` ("every tue", "every other mon and
+/// wed") as a weekly rule, and the line without them.
+pub(crate) fn every_days(line: &str) -> Option<(Rule, String)> {
+    let (caps, rest) = cut(line, &PATTERNS.every_days)?;
+    let rule = Rule {
+        interval: if caps.get(1).is_some() { 2 } else { 1 },
+        days: day_list(&caps[2]),
+        ..Rule::every(Freq::Weekly)
+    };
+    Some((rule, rest))
+}
+
+/// The words of the repeat that ends on a day of `line`: `word` is "until"
+/// or the like, the day ends at `to`, and `dated` says that it is a date and
+/// no weekday. With only times, a place and such between them, the repeat
+/// before it does. "Until", or any of the words with a date, may also follow
+/// the title ("every tue gym until friday") when the line ends there, and
+/// "until friday" may stand right before the repeat.
+pub(crate) fn repeat_ending(
+    line: &str,
+    word: &Range<usize>,
+    to: usize,
+    dated: bool,
+) -> Option<Range<usize>> {
+    static SURE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"(?i)^(?:{UNTIL})\s")).expect("a valid pattern"));
+    let p = &*PATTERNS;
+    let until = SURE.is_match(&line[word.clone()]);
+    let repeats: Vec<_> = p
+        .repeat
+        .find_iter(line)
+        .map(|found| found.range())
+        .filter(|found| !part_of_name(line, found))
+        .collect();
+    if let Some(before) = repeats.iter().rfind(|found| found.end <= word.start)
+        && (p.details.is_match(&line[before.end..word.start])
+            || (until || dated) && p.details.is_match(&line[to..]))
+    {
+        return Some(before.clone());
+    }
+    repeats
+        .into_iter()
+        .find(|found| until && found.start >= to && line[to..found.start].trim().is_empty())
+}
+
+/// The date the line says its repeat starts on.
+pub(crate) fn first_day(line: &str, today: NaiveDate) -> Option<NaiveDate> {
+    dated(line, &PATTERNS.starting, today).map(|(date, _)| date)
+}
+
+/// Whether the byte `at` is inside a repeat's list of days, as "through" is
+/// in "every mon through fri".
+pub(crate) fn in_days(line: &str, at: usize) -> bool {
+    [&PATTERNS.every_days, &PATTERNS.plural_days]
+        .iter()
+        .any(|re| re.find_iter(line).any(|days| days.range().contains(&at)))
+}
+
 /// The first match of `re` in `text` that is not the start of a longer
 /// word ("every Friday's"), and the text without it.
 fn cut<'t>(text: &'t str, re: &Regex) -> Option<(regex::Captures<'t>, String)> {
@@ -776,24 +865,37 @@ fn without(text: &str, range: Range<usize>) -> String {
     format!("{before} {}", &text[range.end..])
 }
 
-/// The weekdays a list such as "mon, wed and fri" names, Monday first.
+/// The weekdays a list such as "mon, wed and fri" or "mon-fri" names, Monday
+/// first. "mon-wed-fri" is three days and no range.
 fn day_list(list: &str) -> Vec<Weekday> {
-    let mut days: Vec<Weekday> = PATTERNS
-        .day
-        .find_iter(list)
-        .filter_map(|name| {
-            let name = name.as_str().to_lowercase();
-            Some(match name.get(..2)? {
-                "mo" => Weekday::Mon,
-                "tu" => Weekday::Tue,
-                "we" => Weekday::Wed,
-                "th" => Weekday::Thu,
-                "fr" | "fi" => Weekday::Fri,
-                "sa" => Weekday::Sat,
-                _ => Weekday::Sun,
-            })
+    let p = &*PATTERNS;
+    let names: Vec<_> = p.day.find_iter(list).collect();
+    let mut days: Vec<Weekday> = names
+        .iter()
+        .map(|name| match name.as_str().to_lowercase().get(..2) {
+            Some("mo") => Weekday::Mon,
+            Some("tu") => Weekday::Tue,
+            Some("we") => Weekday::Wed,
+            Some("th") => Weekday::Thu,
+            Some("fr" | "fi") => Weekday::Fri,
+            Some("sa") => Weekday::Sat,
+            _ => Weekday::Sun,
         })
         .collect();
+    let ranges: Vec<bool> = names
+        .windows(2)
+        .map(|pair| p.range.is_match(&list[pair[0].end()..pair[1].start()]))
+        .collect();
+    for at in (0..ranges.len()).filter(|&at| ranges[at]) {
+        if at > 0 && ranges[at - 1] || ranges.get(at + 1) == Some(&true) {
+            continue;
+        }
+        let mut day = days[at].succ();
+        while day != days[at + 1] {
+            days.push(day);
+            day = day.succ();
+        }
+    }
     days.sort_by_key(Weekday::num_days_from_monday);
     days.dedup();
     days

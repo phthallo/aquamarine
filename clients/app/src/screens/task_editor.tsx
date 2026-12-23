@@ -13,7 +13,7 @@ import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
 import { fmtBefore, fmtDate, fmtMinutes, fmtTime, isoDate } from "../format";
 import { formatRule, parseRule } from "../recurrence";
-import { taskRepeatToRule } from "../repeat";
+import { repeatLabel, taskRepeatToRule } from "../repeat";
 import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, BlockedByField, SnoozeField, linkedPage, splitTags } from "./shared_fields";
@@ -306,7 +306,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       case "duration_minutes": return fmtMinutes(Number(value));
       case "priority": return `${PRIORITY_NAMES[Number(value)] || PRIORITY_NAMES[0]} priority`;
       case "project_id": return props.store.projects.get(value)?.name || "Project";
-      case "recurrence": return REPEATS.find(([v]) => v === value)?.[1] || "Repeats";
+      case "recurrence": return repeatLabel(value, props.store.today?.date || "");
       case "location": return `@ ${value}`;
       case "assignee_id": return `For ${props.store.memberName(value) || "a former member"}`;
       default: return splitTags(value).filter((t) => !(task.tags || []).includes(t)).map((t) => `#${t}`).join(" ");

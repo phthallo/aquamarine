@@ -87,7 +87,7 @@ struct Parsed {
     priority: i64,
     tags: Vec<String>,
     project_id: Option<Uuid>,
-    recurrence: Option<&'static str>,
+    recurrence: Option<String>,
     location: Option<String>,
     title: String,
 }
@@ -377,7 +377,7 @@ async fn capture(
             scheduled_at: parsed.scheduled_at,
             duration_minutes: parsed.duration_minutes,
             priority: Some(parsed.priority),
-            recurrence: parsed.recurrence.map(str::to_string),
+            recurrence: parsed.recurrence,
             location: parsed.location,
             page_id: entry.as_ref().map(|(page, _)| *page),
             source_anchor: entry.as_ref().and_then(|(_, anchor)| anchor.clone()),
@@ -712,7 +712,7 @@ mod tests {
 
         // A task title keeps the words an event title reads.
         let task = parse_line("CS101 every monday 10-11:30am", UTC_TUESDAY, &[]);
-        assert_eq!(task.recurrence, Some("weekly"));
+        assert_eq!(task.recurrence.as_deref(), Some("weekly"));
         assert_eq!(task.duration_minutes, None);
     }
 

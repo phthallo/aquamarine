@@ -84,7 +84,7 @@ pub struct Task {
     pub priority: i64,
     pub tags: Vec<String>,
     pub project_id: Option<String>,
-    pub recurrence: Option<&'static str>,
+    pub recurrence: Option<String>,
     pub location: Option<String>,
 }
 
@@ -414,7 +414,7 @@ fn task_of(p: &Parsed, s: &Settings) -> Task {
         priority: p.priority,
         tags: p.tags.clone(),
         project_id: project_id(p.project, s),
-        recurrence: p.recurrence,
+        recurrence: p.recurrence.clone(),
         location: p.location.clone(),
     }
 }
