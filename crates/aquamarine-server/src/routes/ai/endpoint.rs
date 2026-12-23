@@ -314,6 +314,9 @@ async fn sign_in(parts: &Parts, state: AppState) -> Result<Caller, ApiError> {
     if session.runner() {
         return Err(ApiError::forbidden("a runner cannot use mcp"));
     }
+    if session.capture() {
+        return Err(ApiError::forbidden("the capture box cannot use mcp"));
+    }
     let (_, user) = auth::identity_user(&state.pool, session.identity_id).await?;
     let user = user.ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
     let requested = auth::requested_account(parts);

@@ -273,10 +273,16 @@ pub trait Controller {
     /// it. It holds no scopes, so `READ` and `WRITE` never apply to it.
     const RUNNER_READ: Rule = Rule::Refused;
     const RUNNER_WRITE: Rule = Rule::Refused;
+    /// Whether the capture box's token may write here. It reaches nothing
+    /// else, whatever `READ` and `WRITE` say.
+    const CAPTURE_WRITE: bool = false;
 }
 
 /// `sessions.kind` of a self-hosted runner.
 pub const RUNNER: &str = "runner";
+
+/// `sessions.kind` of the phone's capture box.
+pub const CAPTURE: &str = "capture";
 
 /// How a controller's writes keep their text, for [`refuse_plain_copy`].
 pub enum Storage {
@@ -418,6 +424,11 @@ impl Session {
         self.kind == RUNNER
     }
 
+    /// The token of the phone's capture box ([`Controller::CAPTURE_WRITE`]).
+    pub fn capture(&self) -> bool {
+        self.kind == CAPTURE
+    }
+
     /// The app's own session: made by signing in (the desktop app, the web
     /// app or a browser), with every scope and not for an extension. A token
     /// the member made in Settings > Devices or over OAuth is not one, even
@@ -500,9 +511,11 @@ impl Session {
     }
 
     /// The session as the changes it makes keep it. An extension's token
-    /// reaches its own extension's records whatever its scopes say.
+    /// reaches its own extension's records whatever its scopes say. What the
+    /// member wrote in the capture box counts as their own, as it does when
+    /// the open app sends it.
     pub fn writer(&self) -> crate::changes::Writer {
-        let scopes = (!self.members_own()).then(|| {
+        let scopes = (!self.members_own() && !self.capture()).then(|| {
             let mut scopes = match &self.scopes {
                 Some(scopes) => scopes.clone(),
                 None => ALL_SCOPES.iter().map(|s| s.to_string()).collect(),
@@ -1133,6 +1146,16 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
                 "a runner cannot use {}",
                 C::PATH
             ))),
+        };
+    }
+    if session.capture() {
+        return if C::CAPTURE_WRITE && !read_verb(method) {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden(format!(
+                "the capture box cannot use {}",
+                C::PATH
+            )))
         };
     }
     let rule = if read_verb(method) { C::READ } else { C::WRITE };
