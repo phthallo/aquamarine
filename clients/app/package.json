@@ -9,6 +9,7 @@
     "build:wasm": "node script/build-wasm.mjs",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:changed": "node script/test-changed.mjs",
     "check": "tsc --noEmit",
     "lint": "oxlint --quiet src test",
     "click-walk": "node script/click-walk.mjs",
