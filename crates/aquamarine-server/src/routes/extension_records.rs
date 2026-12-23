@@ -254,10 +254,6 @@ fn locked(records: &Records) -> ApiError {
     ))
 }
 
-fn unprocessable(message: &str) -> ApiError {
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-}
-
 /// `UUID` in the controller: 8-4-4-4-12 hex digits.
 pub(crate) fn uuid_text(text: &str) -> bool {
     let groups: Vec<&str> = text.split('-').collect();
@@ -568,7 +564,7 @@ async fn index(
     let query = params.get("query").filter(|q| params::present(q));
     let ciphertext_only = records.install.encrypted(&records.collection) && records.keys.is_none();
     if ciphertext_only && (filter.is_some() || query.is_some()) {
-        return Err(unprocessable(
+        return Err(ApiError::unprocessable(
             "an end-to-end encrypted collection is searched on the device",
         ));
     }

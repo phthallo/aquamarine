@@ -40,10 +40,6 @@ pub fn router() -> Router<AppState> {
 const NAME_LIMIT: usize = 100;
 const DUPLICATE: &str = "That calendar is already added.";
 
-fn unprocessable(message: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-}
-
 async fn find(conn: &mut PgConnection, ctx: &FeedCtx, id: &str) -> Result<Feed, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     Feed::load(conn, ctx.account.id, id)
@@ -78,7 +74,7 @@ async fn create(
     let url = feeds::normalize_url(&params.text("url"))
         .filter(|url| url.len() <= 2000)
         .ok_or_else(|| {
-            unprocessable("Paste a calendar link that starts with https:// or webcal://.")
+            ApiError::unprocessable("Paste a calendar link that starts with https:// or webcal://.")
         })?;
     let digest = feeds::digest(&url);
     let exists: bool = sqlx::query_scalar(
@@ -89,7 +85,7 @@ async fn create(
     .fetch_one(&state.pool)
     .await?;
     if exists {
-        return Err(unprocessable(DUPLICATE));
+        return Err(ApiError::unprocessable(DUPLICATE));
     }
     // No connection is held while the feed is fetched.
     let (text, etag, last_modified) = match feeds::fetch(url.clone(), (None, None)).await {
@@ -98,15 +94,15 @@ async fn create(
             etag,
             last_modified,
         }) => (text, etag, last_modified),
-        Ok(Fetched::NotModified) => return Err(unprocessable(feeds::NOT_A_CALENDAR)),
-        Err(message) => return Err(unprocessable(message)),
+        Ok(Fetched::NotModified) => return Err(ApiError::unprocessable(feeds::NOT_A_CALENDAR)),
+        Err(message) => return Err(ApiError::unprocessable(message)),
     };
     let calendar = feeds::parse(
         &text,
         feeds::window(time::today(ctx.zone), ctx.zone),
         ctx.zone,
     )
-    .map_err(unprocessable)?;
+    .map_err(ApiError::unprocessable)?;
     let name: String = calendar
         .name
         .unwrap_or_else(|| feeds::host(&url))
@@ -137,7 +133,7 @@ async fn create(
     .bind(now)
     .fetch_optional(&mut *tx)
     .await?;
-    let id = id.ok_or_else(|| unprocessable(DUPLICATE))?;
+    let id = id.ok_or_else(|| ApiError::unprocessable(DUPLICATE))?;
     feeds::replace_rows(&mut tx, account, id, &calendar.occurrences).await?;
     let feed = Feed::load(&mut tx, account, id)
         .await?
@@ -264,10 +260,10 @@ async fn refresh(
         find(&mut conn, &ctx, &id).await?
     };
     if !feed.visible {
-        return Err(unprocessable("Show the calendar to refresh it."));
+        return Err(ApiError::unprocessable("Show the calendar to refresh it."));
     }
     if let Refreshed::Failed(message) = feeds::refresh(&state.pool, &feed, ctx.zone).await? {
-        return Err(unprocessable(message));
+        return Err(ApiError::unprocessable(message));
     }
     let mut conn = state.pool.acquire().await?;
     let feed = find(&mut conn, &ctx, &id).await?;

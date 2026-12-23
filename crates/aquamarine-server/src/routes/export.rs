@@ -540,10 +540,6 @@ enum Field {
     File { name: String, bytes: Vec<u8> },
 }
 
-fn unprocessable(message: &str) -> ApiError {
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-}
-
 fn too_large() -> ApiError {
     ApiError::new(
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -663,7 +659,9 @@ async fn import(
             })
             .collect::<Result<_, _>>()?
     } else {
-        return Err(unprocessable("Choose a vault zip or some .md files."));
+        return Err(ApiError::unprocessable(
+            "Choose a vault zip or some .md files.",
+        ));
     };
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
@@ -685,10 +683,10 @@ type NamedFile = (String, Vec<u8>);
 /// `VaultImport#import_zip`'s reading: the `.md` files of a zip, and how
 /// many were over 2 MB. Entry names that are not UTF-8 are passed over.
 fn read_zip(bytes: &[u8]) -> Result<(Vec<NamedFile>, u64), ApiError> {
-    let not_zip = || unprocessable("That file is not a zip archive.");
+    let not_zip = || ApiError::unprocessable("That file is not a zip archive.");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| not_zip())?;
     if archive.len() > MAX_ENTRIES {
-        return Err(unprocessable(&format!(
+        return Err(ApiError::unprocessable(format!(
             "The archive has more than {MAX_ENTRIES} files."
         )));
     }
@@ -720,7 +718,7 @@ fn read_zip(bytes: &[u8]) -> Result<(Vec<NamedFile>, u64), ApiError> {
         // Every note is held in memory until the import ends.
         total += contents.len();
         if total > MAX_UPLOAD_BYTES {
-            return Err(unprocessable(&format!(
+            return Err(ApiError::unprocessable(format!(
                 "The notes in the archive are larger than {MAX_UPLOAD_MB} MB together."
             )));
         }
