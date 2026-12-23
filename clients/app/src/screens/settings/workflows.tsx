@@ -507,10 +507,10 @@ export function Workflows(props: {
   const focusTitle = () => requestAnimationFrame(() => document.getElementById("workflow-pane-title")?.focus());
   // What the last save refused, shown under its card until the next edit.
   const [invalid, setInvalid] = createSignal<BlocksProblem | null>(null);
-  // Closing the form puts focus back where it was opened from.
-  function reset() {
+  function reset() { forget(); close(); }
+  // Keeps the edits, and puts focus back where the form was opened from.
+  function close() {
     const edited = editing()?.id;
-    forget();
     batch(() => { setAdding(false); setEditing(null); setCopied(null); setOpen(null); setRuns([]); setTools(null); fill(null); setInvalid(null); });
     requestAnimationFrame(() => (edited ? rowButton(edited) : newButton())?.focus());
   }
@@ -1203,7 +1203,7 @@ export function Workflows(props: {
       </div>
       {/* A pane of the screen, beside the list or over it in a narrow tile, rather than an overlay. */}
       <Show when={formOpen()}>
-      <Pane id="workflow-pane-title" title={paneTitle()} record={editing()?.id} onClose={() => leave(reset)} actions={
+      <Pane id="workflow-pane-title" title={paneTitle()} record={editing()?.id} onBack={close} onClose={() => leave(reset)} actions={
         <Show when={current()}>{(w) => (
           <>
             <Show when={running(w())} fallback={<Button size="sm" variant="outline" onClick={() => void run(w())} {...needsSave(w())}>Run now</Button>}>

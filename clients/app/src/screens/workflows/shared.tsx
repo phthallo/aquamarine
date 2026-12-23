@@ -101,9 +101,10 @@ export function Table(props: { label?: string; labelledBy?: string; children: JS
 }
 
 // The open record beside its list. In a narrow tile or on a phone it takes
-// the whole page, with the close button as a back arrow on the left.
+// the whole page, with a back arrow on the left in place of Close. Back leaves
+// for the list, so like any way off the screen it keeps edits without asking.
 // `record`: the open record's id; its row scrolls into view in the list.
-export function Pane(props: { id: string; title: string; record?: string | undefined; onClose: () => void; actions?: JSX.Element; children: JSX.Element }) {
+export function Pane(props: { id: string; title: string; record?: string | undefined; onBack: () => void; onClose: () => void; actions?: JSX.Element; children: JSX.Element }) {
   let pane!: HTMLElement;
   createEffect(() => {
     void props.record;
@@ -125,11 +126,10 @@ export function Pane(props: { id: string; title: string; record?: string | undef
     // `settings`: the forms in it are drawn by styles/app/settings.css.
     <aside ref={pane} class="workflow-pane settings" aria-labelledby={props.id} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.onClose(); } }}>
       <header class="workflow-pane-head">
+        <IconButton label="Back" size="sm" class="workflow-pane-back" onClick={() => props.onBack()}><ArrowLeft size={18} aria-hidden="true" /></IconButton>
         <h2 id={props.id} tabIndex={-1}>{props.title}</h2>
         {props.actions}
-        <IconButton label="Close" size="sm" class="workflow-pane-close" onClick={() => props.onClose()}>
-          <ArrowLeft size={18} class="workflow-pane-back" aria-hidden="true" /><X size={16} class="workflow-pane-x" aria-hidden="true" />
-        </IconButton>
+        <IconButton label="Close" size="sm" class="workflow-pane-close" onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
       </header>
       {props.children}
     </aside>
