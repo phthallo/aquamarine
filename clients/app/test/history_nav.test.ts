@@ -42,6 +42,19 @@ describe("the app's place in the session history", () => {
     expect([canGoBack(), canGoForward()]).toEqual([false, true]);
   });
 
+  it("replaces only the screen on the served page, which has a <base>", () => {
+    const base = document.head.appendChild(document.createElement("base"));
+    base.href = "/client/";
+    try {
+      const { pathname } = location;
+      pushRoute("ext/people");
+      replaceHash("ext/recipes");
+      expect([location.pathname, location.hash]).toEqual([pathname, "#/ext/recipes"]);
+    } finally {
+      base.remove();
+    }
+  });
+
   it("counts a screen reached by a followed link", async () => {
     await arrive(() => { location.hash = "#/settings"; });
     expect(canGoBack()).toBe(true);

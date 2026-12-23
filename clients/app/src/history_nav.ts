@@ -81,9 +81,11 @@ export function pushRoute(route: string) {
   if (posOf(history.state) === null) mark(pos() + 1);
 }
 
-// Goes to `route` in place of the current entry, keeping its place.
+// Goes to `route` in place of the current entry, keeping its place. The path is
+// needed: the web page's <base href="/client/"> would send a bare "#/route" to
+// another page.
 export function replaceHash(route: string) {
-  location.replace(`#/${route}`);
+  location.replace(`${location.pathname}${location.search}#/${route}`);
   if (posOf(history.state) === null) mark(pos(), false);
 }
 
