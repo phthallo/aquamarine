@@ -979,9 +979,11 @@ shown.
 
 The row looks like the app's own tabs. Under Settings > Appearance > Tabs
 the person chooses the look: in Text, tabs that don't fit go into a More
-menu; in Tiles, every tab shows in a grid with its icon. Left, Right, Home
-and End move between the tabs, and in Tiles Up and Down as well. Choosing a
-tab by click adds a step to the history; these keys replace the current one.
+menu; in Tiles, every tab shows in a grid with its icon. On a phone, tiles
+that would take more than two lines take one line that scrolls sideways,
+except on e-ink. Left, Right, Home and End move between the tabs, and Up and
+Down do as well in the grid. Choosing a tab by click adds a step to the
+history; these keys replace the current one.
 
 Don't use tabs for a choice of view, such as table or board: that is an
 `ext-toggle`.
