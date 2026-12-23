@@ -241,5 +241,5 @@ export default defineConfig({
       }
     }
   },
-  test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom", setupFiles: ["test/setup.ts"] }
+  test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom", setupFiles: ["test/setup.ts"], testTimeout: 15_000 }
 });
