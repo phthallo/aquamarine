@@ -949,12 +949,12 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         ...(records.length ? [{ label: "Export as CSV", icon: "download", export: collection, collapse: "always" }] : []),
         { label: `New ${one}`, go: at("new"), key: "n", primary: true }
       ])}</div></header>`;
-      const switcher = kindToggle(kind);
+      const switcher = records.length && def.switcher !== false ? kindToggle(kind) : "";
       const page = !records.length ? emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`)
         : !total ? html`${toolbar}${emptyState("Nothing matches", { label: "Clear", action: control.clearAction })}`
         : html`${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body(kind, items)}${more}`;
       if (under) return html`${head}<div class="ext-tabs">${under.tabs}${switcher}</div><div id="${under.panel}">${page}</div>`;
-      return html`${head}${records.length ? switcher : ""}${page}`;
+      return html`${head}${switcher}${page}`;
     }
 
     function renderForm(path, values, heading, back) {
@@ -1061,7 +1061,14 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     // `register: false` leaves the tab to the extension, which shows the
     // crud inside one of its own views through `render` and `action`.
     if (def.register !== false) registerView(view);
-    return { render: view.render, action: view.action };
+    // Extensions published before `under` pass `switcher: false` and draw the
+    // "Show as" choice themselves with `showAs(path)`. An installed one stays
+    // on that version until someone who manages the workspace updates it.
+    const showAs = (path) => {
+      const kind = String(path || "").replace(/^as-/, "");
+      return kindToggle(kinds.includes(kind) ? kind : kinds[0]);
+    };
+    return { render: view.render, action: view.action, showAs };
   }
 
   const form = (ref, values, opts) => buildForm(schemaOf(ref), values, opts);

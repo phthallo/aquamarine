@@ -39,6 +39,7 @@
    Names are never cut, and the wider columns keep long words whole. */
 :root[data-eink="on"] .tab-row :is([role="tab"], .tab-more > :is(button, summary)) { min-height: 48px; color: #000; }
 :root[data-eink="on"] .tab-row :is(.tab-icon, .count) { color: inherit; }
+:root[data-eink="on"] .tab-row .presence-dot { --dot: currentColor; }
 :root[data-eink="on"] .tab-row .tab-label { display: block; }
 :root[data-eink="on"] .tab-more > .ext-more-items { width: max-content; max-width: 320px; }
 :root[data-eink="on"][data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"] { min-height: 48px; background: none; box-shadow: inset 0 0 0 1px #000; }

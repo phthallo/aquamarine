@@ -20,9 +20,9 @@ const MANIFEST = { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: 
     water: { type: "integer" },
     photo: { type: "string", "x-input": "image" }
   } } } } };
-const CODE = `aquamarine.ui.crud({ id: "plants", name: "Plants", icon: "leaf", collection: "plants", singular: "plant", views: ["table", "board", "gallery"] })`;
+const PLANTS = `aquamarine.ui.crud({ id: "plants", name: "Plants", icon: "leaf", collection: "plants", singular: "plant", views: ["table", "board", "gallery"] })`;
 
-async function setUp() {
+async function setUp(CODE = PLANTS) {
   const server = fakeServer({});
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
@@ -63,6 +63,14 @@ describe("ui.crud views", () => {
     expect(gallery.querySelectorAll(".ext-gallery > li")).toHaveLength(3);
     expect(gallery.querySelector(".ext-gallery [data-image]")!.getAttribute("data-image")).toBe("img-p1");
     expect(gallery.querySelector(".ext-gallery button")!.getAttribute("data-go")).toBe("p1");
+  });
+
+  it("shows one Show as choice in an installed extension that still draws its own", async () => {
+    const page = await setUp(`const plants = aquamarine.ui.crud({ id: "plants", name: "Plants", collection: "plants", register: false, switcher: false, views: ["table", "board"] });
+      aquamarine.views.register({ id: "plants", name: "Plants", render: async ({ path }) => aquamarine.ui.html\`\${plants.showAs(path)}\${await plants.render({ path })}\` });`);
+    const board = await page("as-board");
+    expect(board.querySelectorAll("[aria-label='Show as']")).toHaveLength(1);
+    expect(texts(board, "[aria-label='Show as'] > [aria-pressed=true]")).toEqual(["Board"]);
   });
 
   it("offers the collection as a CSV file from the list's More menu", async () => {

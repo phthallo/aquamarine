@@ -37,6 +37,8 @@
 /* The tabs over a ui.crud list, with its "Show as" choice at the row's end. */
 .ext-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
 .ext-tabs > .tab-row { flex: 1 1 0; min-width: min(100%, 320px); margin: 0; }
+/* More follows the last tab, away from "Show as". */
+:root:not([data-tab-look="tiles"]) .ext-tabs > .tab-row > [role="tablist"] { flex: 0 1 auto; }
 .ext-tabs > .ext-toggle { flex: none; margin-left: auto; }
 .ext-search { position: relative; display: flex; gap: 6px; margin-bottom: 8px; }
 .ext-search input { flex: 1; }

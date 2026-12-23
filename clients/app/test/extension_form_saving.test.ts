@@ -73,6 +73,48 @@ describe("extension form submit", () => {
     frame.el.remove();
   });
 
+  it("empties the field in use once its form is saved, and keeps text typed during the save or sent back with an error", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const sent: unknown[] = [];
+    const went: (string | null)[] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (_action, data) => sent.push(data.summary), go: (_path, ask) => went.push(ask?.title ?? null) });
+    const draw = async (error = "") => {
+      frame.post({ t: "render", path: "ana", html: `<button type="button" data-go="ana/gifts">Gifts</button><form data-action="log" data-guard>${error}<textarea name="summary"></textarea><button>Log</button></form>` });
+      await settle();
+    };
+    const text = () => frame.el.querySelector("textarea")!;
+    const type = (value: string) => { text().focus(); text().value = value; text().dispatchEvent(new InputEvent("input", { bubbles: true })); };
+    const save = async () => { text().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true })); await settle(); };
+    const leave = async () => { frame.el.querySelector<HTMLElement>("[data-go]")!.click(); await settle(); return went.at(-1); };
+
+    await draw();
+    type("The trip");
+    await save();
+    await draw();
+    expect([sent, text().value, document.activeElement === text()]).toEqual([["The trip"], "", true]);
+    expect(await leave()).toBeNull();
+
+    type("Lunch");
+    await save();
+    type("Lunch, then a walk");
+    await draw();
+    expect([text().value, await leave()]).toEqual(["Lunch, then a walk", "Discard changes?"]);
+
+    await save();
+    await draw(`<div class="ext-error">Pick a day.</div>`);
+    expect(text().value).toBe("Lunch, then a walk");
+
+    // A sync draws the view during a save that then fails.
+    await save();
+    await draw();
+    frame.post({ t: "idle", error: "Offline" });
+    await settle();
+    expect([text().value, await leave()]).toEqual(["Lunch, then a walk", "Discard changes?"]);
+    frame.destroy();
+    frame.el.remove();
+  });
+
   it("leaves an untouched form without asking after the view sends it back with errors, and asks once it differs", async () => {
     const frame = inlineFrame("view");
     document.body.append(frame.el);
