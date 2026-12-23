@@ -126,7 +126,7 @@ Each answer or button writes the task as described above, through the outbox ([r
 
 **Other devices and members.** The day's tasks and note are the workspace's.
 
-**History and undo.** "Undo" on a question answer, and on "Added to the timeline". "Done" shows the usual completion note with "Undo". "Drop" has none.
+**History and undo.** "Undo" on a question answer, and on "Added to the timeline"; it refuses if the same field was edited since ([drag tasks](../tasks/drag-tasks.md)). "Done" shows the usual completion note with "Undo". "Drop" has none.
 
 **Containers.** Each workspace has its own day.
 

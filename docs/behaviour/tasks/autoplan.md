@@ -119,7 +119,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 **Other devices and members.** They see the new blocks within 30 seconds. A device that runs it at the same time as another can plan the same task twice; the last write wins. Not confirmed.
 
-**History and undo.** The "Planned N tasks" note, and its two warning variants, carry an "Undo" button for 8 seconds when at least one task was planned. "Undo" unschedules each task the plan placed, with one queued write per task. After that, to take a block back use "Unschedule" in the task editor or drag the block off the calendar ([task editor](task-editor.md), [calendar events](../calendar/calendar-events.md)).
+**History and undo.** The "Planned N tasks" note, and its two warning variants, carry an "Undo" button for 8 seconds when at least one task was planned. "Undo" puts back the time each placed task had, or unschedules it if it had none, with one queued write per task. A task whose time was changed since keeps the new time, and a note says so ([drag tasks](drag-tasks.md)). After that, to take a block back use "Unschedule" in the task editor or drag the block off the calendar ([task editor](task-editor.md), [calendar events](../calendar/calendar-events.md)).
 
 **Containers.** Projects and tags do not matter.
 

@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtTime } from "../format";
 import { dayOf } from "../zone";
-import { attempt, notice } from "../notify";
+import { attempt, EditedSince, notice } from "../notify";
+import { editedSince, runAll } from "../task_undo";
 
 const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   too_long: "longer than work hours",
@@ -116,13 +117,18 @@ export function applyPlan(store: Store, from: string, to: string, kept: Autoplan
     // A task that had no time is unscheduled again. Otherwise a length is
     // sent back only when Autoplan changed it, so Undo never sets the
     // task's estimate (task `estimated_minutes`).
-    const restore = (id: string) => {
+    const restores = placed.map(({ id }) => {
       const old = before.get(id)!;
-      if (!old.scheduled_at) return store.unscheduleTask(id);
-      const same = store.tasks.get(id)?.duration_minutes === old.duration_minutes;
-      return store.updateTask(id, same ? { scheduled_at: old.scheduled_at } : old);
-    };
-    const undo = planned ? { label: "Undo", run: () => { void attempt(async () => { for (const p of placed) await restore(p.id); }); } } : undefined;
+      const { scheduled_at = null, duration_minutes = null } = store.tasks.get(id) ?? {};
+      const lengthToo = old.scheduled_at && duration_minutes !== old.duration_minutes;
+      const edited = editedSince(store, id, lengthToo ? { scheduled_at, duration_minutes } : { scheduled_at });
+      return () => {
+        if (edited()) throw new EditedSince("undo");
+        if (!old.scheduled_at) return store.unscheduleTask(id);
+        return store.updateTask(id, lengthToo ? old : { scheduled_at: old.scheduled_at });
+      };
+    });
+    const undo = planned ? { label: "Undo", run: () => { void attempt(() => runAll(restores)); } } : undefined;
     if (planned < kept.length) notice({ kind: "warning", text: `Planned ${planned} of ${tasks(kept.length)}. The free time changed since the preview.`, action: undo });
     else if (moved) notice({ kind: "warning", text: `Planned ${tasks(planned)}. ${moved} moved because the previewed time was taken.`, action: undo });
     else notice({ text: planned ? `Planned ${tasks(planned)}` : "Nothing left to plan.", action: undo });

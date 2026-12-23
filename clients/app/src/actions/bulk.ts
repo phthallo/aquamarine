@@ -5,6 +5,7 @@ import { isClosed } from "../task_status";
 import { isNoteOrCanvas } from "../page_kind";
 import { noteTitle } from "../format";
 import { attempt, deleteNote, undoNote } from "../notify";
+import { runAll, undoable, type Step } from "../task_undo";
 import { confirm } from "../screens/confirm";
 import { moveDestinations } from "../screens/page_tree";
 import { addDays } from "../calendar";
@@ -27,24 +28,18 @@ export interface BulkContext {
 
 const plural = (n: number, noun: string) => `${n} ${n === 1 ? noun : `${noun}s`}`;
 
-// One undo for a set of changes, each undone and redone in turn.
-function undoSet(text: string, steps: { undo: () => unknown; redo: () => unknown }[]) {
-  if (!steps.length) return;
-  undoNote(text, async () => { for (const s of steps) await s.undo(); }, async () => { for (const s of steps) await s.redo(); });
+// One undo for a set of changes, each undone and redone in turn. A record
+// edited since keeps that edit, and the note says so once the others are done.
+function undoSet(text: string, steps: Step[]) {
+  if (steps.length) undoNote(text, () => runAll(steps.map((s) => s.undo)), () => runAll(steps.map((s) => s.redo)));
 }
-
-// The fields `patch` changes, as they are on `task` now.
-const before = (task: Task, patch: Patch) => Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Patch;
 
 function updateTasks(store: Store, tasks: Task[], patchOf: (t: Task) => Patch | null, text: string) {
   return attempt(async () => {
-    const steps: { undo: () => unknown; redo: () => unknown }[] = [];
+    const steps: Step[] = [];
     for (const task of tasks) {
       const patch = patchOf(task);
-      if (!patch) continue;
-      const old = before(task, patch);
-      await store.updateTask(task.id, patch);
-      steps.push({ undo: () => store.updateTask(task.id, old), redo: () => store.updateTask(task.id, patch) });
+      if (patch) steps.push(await undoable(store, task, patch, (fields) => store.updateTask(store.serverId(task.id), fields)));
     }
     undoSet(text, steps);
   });
