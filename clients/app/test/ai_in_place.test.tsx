@@ -191,8 +191,9 @@ describe("AI changes in place", () => {
   });
 
   it("says in the popover of a proposed event that its time has passed, and opens it with the focus on Dismiss", async () => {
-    // Midnight to 00:01 today: over at any minute the suite is likely to run.
-    const day = isoDate(new Date());
+    // Midnight to 00:01 today, over at any minute the suite is likely to run.
+    // The day is the workspace's, in UTC, which can be behind the machine's.
+    const day = new Date().toISOString().slice(0, 10);
     const event = { title: "Dentist", starts_at: `${day}T00:00:00`, ends_at: `${day}T00:01:00` };
     const { store } = await ask("calendar", [{ id: "a1", tool: "events_create", created_at: "2026-11-01T10:00:00Z", summary: "Add event “Dentist”", arguments: event }], { server: { today: day } });
     fireEvent.click(await waitFor(() => button(content(), "Proposed: Dentist, 00:00. This time has passed.") ?? Promise.reject(new Error("no block"))));
@@ -246,13 +247,39 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
-  it("leaves an event whose time has passed out of the calendar bar's Add, which says how many it adds", async () => {
+  it("leaves an event whose time has passed, and one that uses it, out of the calendar bar's Add, which says so", async () => {
     const day = isoDate(new Date());
-    const event = (id: string, title: string, on: string) => ({ id, run_id: "new", created_at: "2026-11-01T10:00:00Z", tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${on}T10:00:00Z`, ends_at: `${on}T11:00:00Z` } });
-    const { server, store } = await ask("calendar", [event("a1", "Dentist", "2026-11-02"), event("a2", "Reading", "2099-11-02")], { server: { today: day } });
-    fireEvent.click(button(content().querySelector(".ai-proposal-bar")!, "Add 1"));
+    const event = (id: string, title: string, on: string, more: object = {}) => ({ id, run_id: "new", created_at: "2026-11-01T10:00:00Z", tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${on}T10:00:00Z`, ends_at: `${on}T11:00:00Z` }, ...more });
+    // The follow-up uses the event through a task, which the calendar's bar doesn't list.
+    const { server, store } = await ask("calendar", [
+      event("a1", "Dentist", "2026-11-02"), event("a2", "Reading", "2099-11-02"),
+      { ...task("a3", { title: "Book follow-up" }), run_id: "new", depends_on: ["a1"] },
+      event("a4", "Dentist follow-up", "2099-11-03", { depends_on: ["a3"] })
+    ], { server: { today: day } });
+    const bar = content().querySelector<HTMLElement>(".ai-proposal-bar")!;
+    const notice = () => bar.querySelector(":scope > .wait-reason")?.textContent;
+    const decide = () => [...bar.querySelectorAll(":scope > .ai-decide > button")].map((b) => b.textContent);
+    expect(notice()).toBe("Leaves out Dentist (passed) and Dentist follow-up.");
+    fireEvent.click(bar.querySelector(".label")!);
+    expect([...bar.querySelectorAll("li")].map((li) => li.querySelector(".wait-reason")?.textContent)).toEqual(["This time has passed.", undefined, "Uses Dentist"]);
+    fireEvent.click(button(bar, "Add 1"));
     await waitFor(() => expect(server.state.events.map((e: any) => e.title)).toEqual(["Reading"]));
-    await waitFor(() => expect(store.ai.proposals.map((a) => a.id)).toEqual(["a1"]));
+    await waitFor(() => expect(store.ai.proposals.map((a) => a.id)).toEqual(["a1", "a3", "a4"]));
+    // One of the two left is still to come, so the buttons stay as they were.
+    expect(notice()).toBe("Dentist has passed.");
+    expect(decide()).toEqual(["Add all", "Dismiss all"]);
+    expect(bar.querySelector(":scope > .ai-decide")!.hasAttribute("data-passed")).toBe(false);
+    store.stop();
+  });
+
+  it("offers a passed event that failed as it was, not in Try again", async () => {
+    const event = (id: string, title: string) => ({ id, run_id: "new", created_at: "2026-11-01T10:00:00Z", tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: "2026-11-02T10:00:00Z", ends_at: "2026-11-02T11:00:00Z" } });
+    const { store } = await ask("calendar", [event("a1", "Dentist"), event("a2", "Reading")], { server: { today: isoDate(new Date()) }, fail: { a2: "calendar is full" } });
+    const bar = content().querySelector<HTMLElement>(".ai-proposal-bar")!;
+    fireEvent.click(button(bar, "Add all"));
+    await waitFor(() => expect(bar.querySelector(".ai-bulk")?.textContent).toContain("1 failed: calendar is full"));
+    expect(button(bar, "Try again")).toBeUndefined();
+    expect([button(bar, "Add"), button(bar, "Dismiss")].every(Boolean)).toBe(true);
     store.stop();
   });
 

@@ -13,6 +13,7 @@ import { FIELD_LABELS } from "../field_labels";
 import { fmtBefore, fmtDay, fmtMinutes, isoDate, noteTitle, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
 import { TIME_PASSED, timePassed } from "../event_times";
+import { leftOutText, passedText, UsesPassed, usesTexts, withUsers } from "../linked_changes";
 import { todayOf } from "../needs";
 import { compose, diffText, hunks, type Part } from "../text_diff";
 import { marks } from "./ai_marks";
@@ -75,21 +76,40 @@ export { Decide };
 
 const DOING: Record<BulkVerb, string> = { apply: "Accepting", reject: "Dismissing", undo: "Undoing", reopen: "Putting back" };
 
+// The changes of `actions` whose time has passed, and those that accepting
+// all of them adds: the ones that neither have passed nor use one that has.
+// `among`: every change waiting, for what they use on other screens.
+function splitPassed(store: Store, actions: AiAction[], now: number, among = actions) {
+  const past = actions.filter((a) => timePassed(store, a, now));
+  const left = withUsers(among, past.map((a) => a.id));
+  return { past, current: actions.filter((a) => !left.has(a.id)) };
+}
+
+// The failed changes that "Try again" sends: not an event whose time has
+// passed since.
+function useRetryable(store: () => Store, key: () => string) {
+  const now = useNow();
+  return createMemo(() => {
+    const bulk = store().ai.bulks.get(key());
+    if (!bulk || bulk.running) return [];
+    const failed = bulk.failed.map((f) => store().ai.latest(f.action));
+    return bulk.verb === "apply" ? splitPassed(store(), failed, now()).current : failed;
+  });
+}
+
 // Progress of Accept all and the like, then what failed and why.
 export function BulkStatus(props: { store: Store; bulkKey: string }) {
   const store = useStore(props.store);
   const bulk = () => store().ai.bulks.get(props.bulkKey);
-  const retry = () => {
-    const b = bulk()!;
-    props.store.ai.bulk(props.bulkKey, b.failed.map((f) => store().ai.latest(f.action)), b.verb, true);
-  };
+  const retryable = useRetryable(store, () => props.bulkKey);
+  const retry = () => props.store.ai.bulk(props.bulkKey, retryable(), bulk()!.verb, true);
   return (
     <Show when={bulk()}>{(b) => (
       <Show when={b().running} fallback={
         <Show when={b().failed.length}>
           <span class="ai-bulk" role="status" title={b().failed.map((f) => f.error).join("\n")}>
             {b().done} {b().past}, {b().failed.length} failed: {b().failed[0].error}
-            <Button variant="ghost" size="sm" onClick={retry}>Try again</Button>
+            <Show when={retryable().length}><Button variant="ghost" size="sm" onClick={retry}>Try again</Button></Show>
           </span>
         </Show>
       }>
@@ -106,16 +126,33 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
 // the label always opens that list, where each change is decided alone.
 // `earlier`: changes of other answers, counted beside the label and listed
 // under their own heading. The buttons never decide them. `when` is a
-// change's day and time, shown after its name in the list.
-export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; earlier?: AiAction[]; when?: (action: AiAction) => string; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
+// change's day and time, shown after its name in the list. `among`: every
+// change waiting, when `actions` leaves out some that link the others.
+export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; earlier?: AiAction[]; among?: AiAction[]; when?: (action: AiAction) => string; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
   const store = useStore(props.store);
   const now = useNow();
-  const current = createMemo(() => props.actions.filter((a) => !timePassed(store(), a, now())));
-  const passed = () => props.actions.length > 0 && !current().length;
-  // Accepting leaves out the changes whose time has passed, unless all have.
+  const split = createMemo(() => splitPassed(store(), props.actions, now(), props.among));
+  const past = () => split().past;
+  const current = () => split().current;
+  const passed = () => props.actions.length > 0 && past().length === props.actions.length;
+  // Accepting leaves out the changes whose time has passed, and those that
+  // use them, unless that leaves none.
   const accepts = () => (current().length ? current() : props.actions);
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
+  const retryable = useRetryable(store, () => props.bulkKey);
+  const deciding = () => running() || retryable().length > 0;
+  // What accepting leaves out, or that it adds events that have passed. The
+  // rows of an open list say the latter when that is all of them.
+  const notice = () => {
+    if (passed()) return listed() ? null : TIME_PASSED;
+    if (!past().length || deciding()) return null;
+    return current().length ? leftOutText(past(), props.actions.filter((a) => !past().includes(a) && !current().includes(a))) : passedText(past());
+  };
+  const uses = createMemo(() => {
+    const all = props.among ?? props.actions;
+    return usesTexts(all, all.filter((a) => timePassed(store(), a, now())));
+  });
   const [listed, setListed] = createSignal(false);
   // A workflow's changes say which workflow proposed them: on the label
   // when all of them are one workflow's, otherwise on each change.
@@ -149,23 +186,25 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         {/* Above the label: the calendar's bar grows upwards, so its buttons
             stay where they are when the time passes. */}
-        <Show when={passed() && !listed()}><span class="wait-reason passed">{TIME_PASSED}</span></Show>
+        <Show when={notice()}>{(text) => <span class="wait-reason passed">{text()}</span>}</Show>
         <Show when={props.actions.length}>
           <Show when={props.nav || props.list} fallback={<span class="label" title={props.label}>{text()}</span>}>
             <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map(summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}<Show when={props.list}>{" "}{listed() ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}</Show><Show when={earlier().length}><span class="earlier">{earlier().length} more from earlier</span></Show></button>
           </Show>
         </Show>
         <Show when={listed() && props.actions.length}>
-          <ul class="ai-proposal-list">
-            <For each={props.actions}>{row}</For>
-            <Show when={earlier().length}>
-              <li class="heading">From earlier</li>
-              <For each={earlier()}>{row}</For>
-            </Show>
-          </ul>
+          <UsesPassed.Provider value={uses}>
+            <ul class="ai-proposal-list">
+              <For each={props.actions}>{row}</For>
+              <Show when={earlier().length}>
+                <li class="heading">From earlier</li>
+                <For each={earlier()}>{row}</For>
+              </Show>
+            </ul>
+          </UsesPassed.Provider>
         </Show>
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
-        <Show when={props.actions.length && !running() && !failed()}>
+        <Show when={props.actions.length && !deciding()}>
           <span class="ai-decide" data-passed={passed() ? "" : undefined}>
             <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, accepts(), "apply")}>{acceptLabel()}</Button>
             <Button variant={passed() ? "outline" : "ghost"} size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : all("Dismiss all")}</Button>

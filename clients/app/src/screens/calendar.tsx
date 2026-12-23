@@ -550,6 +550,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     // Paged, every page keeps the first page's hour height.
     return Math.max(least, Math.floor((hoursSpace() / (hourPages() > 1 ? hoursPerPage() : n)) * 4) / 4);
   });
+  // How far the hours run past the grid when even the least height is too
+  // much for a short pane. The bar of proposed events goes below them.
+  const hoursOver = () => Math.max(0, Math.ceil(shownHours().length * hourHeight() - hoursSpace()));
   // The rows drawn: one per hour, or longer intervals when an hour is too
   // short to label. The last interval stops at the last hour.
   const rows = createMemo(() => {
@@ -1011,7 +1014,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       )}</Show>
       <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={error()}><LoadState error={error()} retry={reload} /></Show>
-        <div class="week-wrap">
+        <div class="week-wrap" style={fit() && hoursSpace() > 0 ? { "--hours-space": `${hoursSpace()}px`, "--hours-over": `${hoursOver()}px` } : undefined}>
           <div
             class="week"
             classList={{ fit: fit() }}
@@ -1189,7 +1192,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           </div>
           <Show when={proposed().length > (eink() ? 0 : 1) || deciding()}>
             <div class="calendar-proposals">
-              <ProposalBar store={props.store} bulkKey="calendar" actions={answer().actions} earlier={answer().others} when={proposedWhen} list />
+              <ProposalBar store={props.store} bulkKey="calendar" actions={answer().actions} earlier={answer().others} among={store().ai.proposals} when={proposedWhen} list />
             </div>
           </Show>
           {/* The pen's tools stay at the corner of the grid while it scrolls. */}

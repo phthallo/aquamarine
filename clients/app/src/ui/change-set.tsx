@@ -1,7 +1,8 @@
 import { createComputed, createMemo, createSignal, For, on, Show, type JSX } from "solid-js"
 
 import { TIME_PASSED } from "~/event_times"
-import { allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, summaryText, type Verb } from "~/ai_session"
+import { allVerb, doneLabel, kindSummary, pastOfAll, summaryText, type Verb } from "~/ai_session"
+import { leftOutText, linked, UsesPassed, usesTexts, withUsers } from "~/linked_changes"
 import type { AiAction } from "~/types"
 import { cn } from "~/lib/utils"
 import { Check, Undo2, X } from "lucide-solid"
@@ -10,6 +11,7 @@ import { ownMenu } from "~/menu_target"
 import { Button } from "~/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog"
 import { useNow } from "~/solid"
+import { wasmLoaded, wasmReady } from "~/wasm"
 
 import "../styles/change-set.css"
 
@@ -21,23 +23,6 @@ import "../styles/change-set.css"
 // come from the `--uc-*` tokens in change-set.css, which a theme can set.
 
 export const LONG_SET = 10
-
-// The ids of the changes in `actions` that use what `id` makes, however
-// far down, or with `up`, the ones `id` uses.
-export function linked(actions: AiAction[], id: string, up = false): Set<string> {
-  const uses = new Map(actions.map((a) => [a.id, madeIdsUsed(a)]))
-  const found = new Set<string>()
-  const visit = (at: string) => {
-    const next = up ? uses.get(at) ?? [] : actions.filter((a) => uses.get(a.id)?.includes(at)).map((a) => a.id)
-    for (const other of next) {
-      if (found.has(other) || other === id) continue
-      found.add(other)
-      visit(other)
-    }
-  }
-  visit(id)
-  return found
-}
 
 export type ChangeSetProps = {
   // What the card is called while changes wait: "Add 3 tasks".
@@ -80,18 +65,23 @@ export type ChangeSetProps = {
 export function ChangeSet(props: ChangeSetProps) {
   const now = useNow()
   const proposed = () => props.actions.filter((a) => a.status === "proposed")
-  const passed = createMemo(() => proposed().length > 0 && proposed().every((a) => props.passed?.(a, now())))
+  // `passed` can't tell for a repeating event until the WebAssembly loads.
+  const [ready, setReady] = createSignal(wasmLoaded())
+  if (!ready()) void wasmReady.then(() => setReady(true))
+  const past = createMemo(() => (ready(), proposed().filter((a) => props.passed?.(a, now()))))
+  const passed = createMemo(() => proposed().length > 0 && past().length === proposed().length)
+  const uses = createMemo(() => usesTexts(proposed(), past()))
   // A change whose time has already passed when it comes to the card starts
   // unticked, unless that leaves none. A tick never changes by itself later.
   const late = () => {
-    const ids = new Set(proposed().filter((a) => props.passed?.(a, now())).flatMap((a) => [a.id, ...linked(props.actions, a.id)]))
+    const ids = withUsers(props.actions, past().map((a) => a.id))
     return proposed().every((a) => ids.has(a.id)) ? [] : [...ids]
   }
   const [cleared, setCleared] = createSignal<ReadonlySet<string>>(new Set())
   const seen = new Set<string>()
-  createComputed(on(() => props.actions, (actions) => {
+  createComputed(on([() => props.actions, ready], ([actions, known]) => {
     const joined = late().filter((id) => !seen.has(id))
-    for (const a of actions) seen.add(a.id)
+    if (known) for (const a of actions) seen.add(a.id)
     if (joined.length) setCleared(new Set([...cleared(), ...joined]))
   }))
   // The last change left has no tick, so its buttons are for it.
@@ -110,7 +100,10 @@ export function ChangeSet(props: ChangeSetProps) {
   const toggle = (action: AiAction, on: boolean) => {
     const next = new Set(cleared())
     const moved = [action.id, ...linked(props.actions, action.id, on)]
-    for (const id of moved) on ? next.delete(id) : next.add(id)
+    for (const id of moved) {
+      on ? next.delete(id) : next.add(id)
+      seen.add(id)
+    }
     setCleared(next)
   }
   const tick = (action: AiAction) => {
@@ -128,8 +121,13 @@ export function ChangeSet(props: ChangeSetProps) {
   }
   const acceptLabel = () => props.verbs?.accept ?? (ticked().length !== proposed().length ? `Accept ${ticked().length}` : allVerb(proposed()))
   const dismissLabel = () => props.verbs?.dismiss ?? (foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all")
+  const leftOut = () => {
+    const out = proposed().filter((a) => unticked().has(a.id))
+    const own = out.filter((a) => past().includes(a))
+    return own.length ? leftOutText(own, out.filter((a) => uses().has(a.id))) : null
+  }
   // A long set's rows, which say this themselves, are in its sheet.
-  const notice = () => <Show when={long() && passed()}><p class="wait-reason passed">{TIME_PASSED}</p></Show>
+  const notice = () => <Show when={long() && (passed() ? TIME_PASSED : leftOut())}>{(text) => <p class="wait-reason passed">{text()}</p>}</Show>
   const main = () => (props.inDialog || props.primary ? "default" : "outline")
   const buttons = () => (
     <>
@@ -151,7 +149,9 @@ export function ChangeSet(props: ChangeSetProps) {
   )
   const list = () => (
     <ul class="uc-items">
-      <For each={props.actions}>{(action) => props.item(action, tick(action))}</For>
+      <UsesPassed.Provider value={uses}>
+        <For each={props.actions}>{(action) => props.item(action, tick(action))}</For>
+      </UsesPassed.Provider>
     </ul>
   )
   const review = () => (

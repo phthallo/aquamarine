@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { describe, it, expect, onTestFinished } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { ChangeSet } from "../src/ui/change-set";
 import { countLabel, kindSummary, rowLabel, summaryText } from "../src/ai_session";
 import type { AiAction } from "../src/types";
+
+// Stands in for the WebAssembly's download, which a slow network delays.
+const wasm = vi.hoisted(() => ({ loaded: true, ready: Promise.resolve() }));
+vi.mock("../src/wasm", () => ({ wasmLoaded: () => wasm.loaded, get wasmReady() { return wasm.ready; } }));
 
 const task = (id: string, title: string) => ({ id, run_id: "r1", tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title }, status: "proposed" }) as unknown as AiAction;
 
@@ -23,12 +27,12 @@ describe("ChangeSet", () => {
   });
 
   // A card whose changes can be decided and can grow while it is open.
-  function open(start: AiAction[], passed: string[] = []) {
+  function open(start: AiAction[], passed: string[] | ((id: string) => boolean) = []) {
     const [actions, setActions] = createSignal(start);
     const decided: string[][] = [];
     const el = document.body.appendChild(document.createElement("div"));
     const dispose = render(() => (
-      <ChangeSet label="Changes" actions={actions()} passed={(a) => passed.includes(a.id)} item={(a, tick) => <li>{tick}{a.summary}</li>} decide={(chosen) => {
+      <ChangeSet label="Changes" actions={actions()} passed={(a) => (typeof passed === "function" ? passed(a.id) : passed.includes(a.id))} item={(a, tick) => <li>{tick}{a.summary}</li>} decide={(chosen) => {
         const ids = chosen.map((a) => a.id);
         decided.push(ids);
         setActions(actions().map((a) => (ids.includes(a.id) ? { ...a, status: "applied" } : a)));
@@ -37,6 +41,7 @@ describe("ChangeSet", () => {
     onTestFinished(() => { dispose(); el.remove(); });
     return {
       decided, setActions,
+      notice: () => el.querySelector(".wait-reason")?.textContent,
       ticks: () => [...el.querySelectorAll<HTMLInputElement>(".uc-tick")],
       accept: () => el.querySelector<HTMLButtonElement>(".uc-decide .accept")!
     };
@@ -63,6 +68,38 @@ describe("ChangeSet", () => {
     card.ticks()[2].click();
     card.setActions([...first, task("a4", "Stand-up"), task("a5", "Post the letter")]);
     expect(card.ticks().map((t) => t.checked)).toEqual([true, false, true, false, true]);
+  });
+
+  // The last time of a repeating event is known once the WebAssembly loads.
+  it("unticks a repeating event that ended when that is known after the card opens, except one the person ticked", async () => {
+    let load = () => {};
+    Object.assign(wasm, { loaded: false, ready: new Promise<void>((done) => { load = () => { wasm.loaded = true; done(); }; }) });
+    onTestFinished(load);
+    const card = open([task("a1", "Swim class"), task("a2", "Choir"), task("a3", "Pay rent")], (id) => wasm.loaded && id !== "a3");
+    card.ticks()[1].click();
+    card.ticks()[1].click();
+    load();
+    await wasm.ready;
+    expect(card.ticks().map((t) => t.checked)).toEqual([false, true, true]);
+  });
+
+  // Accepting only the skipped day lost that time of the series.
+  it("keeps the two changes of a moved time of a repeating event together", () => {
+    const skip = { ...task("a1", "Standup"), tool: "events_update", arguments: { id: "s1", excluded_dates: ["2026-12-24"] } } as AiAction;
+    const moved = { ...task("a2", "Standup"), tool: "events_create", arguments: { series_id: "s1", original_date: "2026-12-24" } } as AiAction;
+    const card = open([skip, moved, task("a3", "Pay rent")], ["a2"]);
+    const ticks = () => card.ticks().map((t) => t.checked);
+    expect(ticks()).toEqual([false, false, true]);
+    card.ticks()[0].click();
+    expect(ticks()).toEqual([true, true, true]);
+    card.ticks()[1].click();
+    expect(ticks()).toEqual([false, false, true]);
+  });
+
+  it("says why a long set, whose rows are in its sheet, accepts fewer than all", () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({ ...task(`a${i}`, `Task ${i}`), depends_on: i === 2 || i === 3 ? ["a1"] : [] }) as AiAction);
+    const card = open(many, ["a1"]);
+    expect([card.accept().textContent, card.notice()]).toEqual(["Accept 8", "Leaves out 1 past event and 2 changes that use it."]);
   });
 
   // One new person read "1 people".

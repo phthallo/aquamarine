@@ -310,6 +310,12 @@ describe("Needs you", () => {
       ["a change with no time", false, passed({ id: "e1", title: "Call" }, { tool: "events_update" })],
       ["over before it was proposed", false, passed(over, { created_at: "2026-12-22T11:30:00Z" })],
       ["repeating", false, passed({ ...over, recurrence: "FREQ=WEEKLY" })],
+      ["repeating, with a time to come", false, passed({ ...over, recurrence: "FREQ=DAILY;COUNT=2" })],
+      ["repeating, over by its count", true, passed({ starts_at: "2026-12-21T10:00:00Z", ends_at: "2026-12-21T11:00:00Z", recurrence: "FREQ=DAILY;COUNT=2" })],
+      ["repeating, over by its last day", true, passed({ starts_at: "2026-12-08T10:00:00Z", ends_at: "2026-12-08T11:00:00Z", recurrence: "FREQ=WEEKLY;UNTIL=20261224" })],
+      ["repeating, with only a skipped day to come", true, passed({ ...over, recurrence: "FREQ=DAILY;COUNT=2", excluded_dates: ["2026-12-23"] })],
+      ["repeating, with the next time years away", false, passed({ ...over, recurrence: "FREQ=YEARLY;INTERVAL=3;UNTIL=20400101" })],
+      ["repeating, over before it was proposed", false, passed({ starts_at: "2026-12-14T10:00:00Z", ends_at: "2026-12-14T11:00:00Z", recurrence: "FREQ=DAILY;COUNT=3" })],
       ["an all-day event that names its one day twice", false, passed({ starts_at: "2026-12-22T00:00:00Z", ends_at: "2026-12-22T00:00:00Z", all_day: true })],
       ["already added", false, passed(over, { status: "applied" })],
       ["a task", false, passed({ starts_at: over.starts_at }, { tool: "tasks_create" })]
