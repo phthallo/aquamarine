@@ -13,16 +13,25 @@ import { confirm } from "../screens/confirm"
 // a layer that is animating closed with data-closed. An extension frame
 // with a menu open carries data-open-layer (frame_host.ts).
 const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar'], [data-open-layer]"
-const openLayers = () => [...document.querySelectorAll(OPEN_LAYER)].filter((el) => !el.hasAttribute("data-closed")).length
+const openLayers = (under?: Element | null) => [...document.querySelectorAll(OPEN_LAYER)].filter((el) => !el.hasAttribute("data-closed") && !under?.contains(el)).length
+// Returns whether something used the key.
+const escape = (el: HTMLElement) => !el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }))
 
-// Whether Escape closed a layer. A layer that ignores Escape does not hold
-// the step.
+// Whether Escape closed a layer or something in it. A layer that ignores
+// Escape does not hold the step.
 export function closeLayer(): boolean {
-  const open = openLayers()
-  if (!open) return false
   const target = document.activeElement instanceof HTMLElement ? document.activeElement : document.body
-  target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }))
-  return openLayers() < open
+  // The phone's docked note tray leaves the page usable, so focus can be
+  // outside it, or still in it with a dialog on top. The tray closes last.
+  const tray = document.querySelector<HTMLElement>(".today-tray[data-open-layer]")
+  const inTray = !!tray?.contains(target)
+  const open = openLayers(tray)
+  // The drawer first uses Escape to stop editing the sidebar.
+  if (open && (escape(inTray ? document.body : target) || openLayers(tray) < open)) return true
+  if (!tray) return false
+  // The write box first uses Escape to close an open answer.
+  const field = inTray && target.matches("input, textarea") ? target : tray.querySelector("textarea") ?? tray
+  return escape(field) || !tray.isConnected
 }
 
 // Whether a changed extension form holds the step while it asks, as its own

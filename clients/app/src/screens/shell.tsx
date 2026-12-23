@@ -743,6 +743,7 @@ export function Shell(props: { store: Store }) {
     if (e.defaultPrevented) return;
     // A dialog over the drawer, such as the workspace sheet, takes its own Escape.
     if (e.key === "Escape" && drawer() && !document.querySelector("[role=dialog]")) {
+      e.preventDefault();
       if (editing()) doneEditing();
       else setDrawer(false);
       return;
@@ -1364,7 +1365,7 @@ export function Shell(props: { store: Store }) {
       <main class="content" id="main">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
       <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
-        <DayTray store={s} nav={nav} date={date} offset={0} draft={draft()} route={route} docked onClose={() => setChatOpen(false)} />
+        <DayTray store={s} nav={nav} date={date} offset={0} draft={draft()} route={route} docked sheet={narrow()} onClose={() => setChatOpen(false)} />
       )}</Show>
       {/* A conversation opened in full from its answer. */}
       <Show when={aiOpen() && store().aiEnabled}>
@@ -1390,7 +1391,7 @@ export function Shell(props: { store: Store }) {
         </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} needs={(store(), needsWords(s))} />
+        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={() => { if (chatOpen()) setChatOpen(false); else openTray(); }} needs={(store(), needsWords(s))} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         {/* A menu opened from the sheet opens once the sheet has given focus back. */}

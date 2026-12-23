@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { CalendarDays, Ellipsis, FileText, ListChecks, Plus, Sun } from "lucide-solid";
 import { IconButton } from "../ui/icon-button";
 import { tip } from "../ui/tip";
@@ -50,6 +50,18 @@ export function BottomNav(props: {
   needs?: string;
 }) {
   const keyboard = keyboardUp();
+  let capture!: HTMLButtonElement;
+  // The bar is hidden while the keyboard is up, so a tray closed by then
+  // cannot hand focus back to the button. The button gets it once the bar shows.
+  let wasOpen = false, returning = false;
+  createEffect(() => {
+    const open = props.trayOpen;
+    returning = !open && (wasOpen || returning);
+    wasOpen = open;
+    if (!returning || keyboard()) return;
+    returning = false;
+    queueMicrotask(() => { if (document.activeElement === document.body) capture.focus(); });
+  });
   const head = () => props.route.split("/")[0];
   const link = ([route, label, Glyph, current]: (typeof LINKS)[number]) => {
     const waiting = () => (route === "today" ? props.needs ?? "" : "");
@@ -60,9 +72,9 @@ export function BottomNav(props: {
     );
   };
   return (
-    <nav class="bottom-nav" aria-label="Main" data-bottom-chrome hidden={props.trayOpen || keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
+    <nav class="bottom-nav" aria-label="Main" data-bottom-chrome hidden={keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
       <For each={LINKS.slice(0, 2)}>{link}</For>
-      <button type="button" class="capture" aria-label="Capture" onClick={() => props.onCapture()}><span><Plus size={24} aria-hidden="true" /></span></button>
+      <button type="button" class="capture" aria-label="Capture" aria-expanded={props.trayOpen ? "true" : head() === "today" ? undefined : "false"} ref={(el) => { capture = el; }} onClick={() => props.onCapture()}><span><Plus size={24} aria-hidden="true" /></span></button>
       <For each={LINKS.slice(2)}>{link}</For>
     </nav>
   );

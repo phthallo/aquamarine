@@ -19,10 +19,16 @@ export function ReadingChips<T extends string>(props: {
   class?: string
 }) {
   let group!: HTMLDivElement
-  // The chips can sit in a line that scrolls sideways.
+  // The chips can sit in a line that scrolls sideways. scrollIntoView would
+  // also scroll the page to a box that starts below its end.
   createEffect(on(() => props.value, (id) => {
-    if (id) group.querySelector(`[data-reading="${id}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
-  }, { defer: true }))
+    const line = group.parentElement
+    const chip = id && group.querySelector(`[data-reading="${id}"]`)?.getBoundingClientRect()
+    if (!line || !chip) return
+    const { left, right } = line.getBoundingClientRect()
+    if (chip.left < left) line.scrollLeft += chip.left - left
+    else if (chip.right > right) line.scrollLeft += chip.right - right
+  }))
   const pick = (id: T, focus: boolean) => {
     props.onChange(id)
     if (focus) queueMicrotask(() => group.querySelector<HTMLElement>(`[data-reading="${id}"]`)?.focus())
