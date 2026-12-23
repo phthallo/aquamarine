@@ -1895,14 +1895,19 @@ export class ExtensionHost extends EventTarget {
   }
 
   // A record made as the extension, so an encrypted collection is sealed on
-  // the device. Null while the extension isn't running.
-  async createRecord(extensionId: string, collection: string, data: Record<string, unknown>): Promise<string | null> {
+  // the device. Null while the extension isn't running. `id`: a UUID.
+  async createRecord(extensionId: string, collection: string, data: Record<string, unknown>, id?: string): Promise<string | null> {
     const ext = this.running.get(extensionId);
     if (!ext) return null;
-    const row = await HANDLERS["records.create"].call(this, ext, [collection, data, undefined]) as StoredRecord;
+    const row = await HANDLERS["records.create"].call(this, ext, [collection, data, id && { id }]) as StoredRecord;
     this.store.extensionRecordsVersion++;
     this.changed();
     return row.id;
+  }
+
+  // Whether the person has turned the extension off or removed it here.
+  turnedOff(id: string): boolean {
+    return !!this.store.read(this.key("ext_removed", id)) || (this.installed.has(id) && !this.list(this.enabledKey).includes(id));
   }
 
   // Installs and starts an official extension that asks for no scopes, for
@@ -1927,6 +1932,16 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(extensionId);
     if (!ext) return [];
     return await HANDLERS["records.list"].call(this, ext, [collection, opts]) as StoredRecord[];
+  }
+
+  // One record, or null when it's gone or the extension isn't running.
+  async record(extensionId: string, collection: string, recordId: string): Promise<StoredRecord | null> {
+    const ext = this.running.get(extensionId);
+    if (!ext) return null;
+    return (HANDLERS["records.get"].call(this, ext, [collection, recordId]) as Promise<StoredRecord>).catch((e) => {
+      if ((e as Error).message === "not found") return null;
+      throw e;
+    });
   }
 
   async deleteRecord(extensionId: string, collection: string, recordId: string) {
@@ -2099,8 +2114,19 @@ export class ExtensionHost extends EventTarget {
     const scope = METHOD_SCOPES[method];
     if (scope && !running.manifest.scopes.includes(scope)) throw new ScopeError(running.manifest.name, scope);
     if (PLAIN_WRITES.has(method) && running.manifest.scopes.includes("read:notes")) await this.refusePlainCopy(method);
+    const savedItem = running.manifest.id === "saved" && RECORD_WRITES.has(method);
+    // A deleted item's note is archived, and only the item names it.
+    const before = savedItem && method === "records.delete" ? await this.record("saved", String(args[0]), String(args[1])).catch(() => null) : null;
+    // A new address or title isn't kept as plain text where notes are encrypted.
+    // An item with an id is a deleted one that Undo brings back.
+    const given = args[2] as { id?: unknown; title?: unknown } | null | undefined;
+    if (savedItem && (method === "records.create" ? !given?.id : method === "records.update" && given?.title)) await (await import("../saved")).sealItems(this.store);
     const result = await HANDLERS[method].call(this, running, args);
     if (RECORD_WRITES.has(method)) this.store.recordsWritten();
+    if (savedItem) {
+      const [itemId, data] = method === "records.create" ? [(result as StoredRecord).id, args[1]] : [String(args[1]), args[2]];
+      void import("../saved").then((m) => m.itemWritten(this.store, method, itemId, data, before?.data)).catch(() => {});
+    }
     return result;
   }
 

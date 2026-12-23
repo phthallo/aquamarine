@@ -103,7 +103,9 @@ describe("two tabs", () => {
     server.state.down = false;
     const read = vi.spyOn(storage, "getItem");
     await a.sync();
-    expect(read.mock.calls.filter(([k]) => k.startsWith("outbox:"))).toEqual([]);
+    // The list of pages still to read is no tab's outbox. It is looked at after each sync.
+    const toRead = `outbox:${a.keptKey("saved_to_read")}`;
+    expect(read.mock.calls.map(([k]) => k).filter((k) => k.startsWith("outbox:") && k !== toRead)).toEqual([]);
   });
 
   it("sends a closed tab's edit of a task this tab made offline and has since sent to the task's server id", async () => {

@@ -4,7 +4,7 @@
 import { isLocal, type Store } from "./store";
 import type { AiSuggestion } from "./types";
 import { journalEntries } from "./journal";
-import { linkWords } from "./journal_links";
+import { LINK_LINE, linkWords } from "./journal_links";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "./ai_suggest";
 import { aiSuggestionsOn, savedAutonomy } from "./suggest_setting";
 import { isDismissed, planSubject } from "./suggest_subject";
@@ -100,10 +100,10 @@ export async function journalSweep(store: Store, day: string, after: string | nu
 
 // File names stay on the device, as when the entry was sent: embeds and
 // links to attachments are left out. A link to a note such as "Release 0.2"
-// only looks like one.
+// only looks like one. A web page's title is not the person's words either.
 const FILE_LINK = /!\[\[[^\]]*\]\]|\[\[([^\]|#]+\.[a-z0-9]{1,5})(?:\|[^\]]*)?\]\]/gi;
 function withoutFiles(store: Store, text: string) {
-  return text.replace(FILE_LINK, (link, title?: string) => (title && store.linkTarget(title) ? link : "")).replace(/ {2,}/g, " ").trim();
+  return text.split("\n").filter((line) => !LINK_LINE.test(line)).join("\n").replace(FILE_LINK, (link, title?: string) => (title && store.linkTarget(title) ? link : "")).replace(/ {2,}/g, " ").trim();
 }
 
 function wanted(s: AiSuggestion) {

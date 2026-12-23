@@ -67,11 +67,14 @@ const MAX_DESCRIPTION = 300;
 
 // Outside text as one line of Markdown that shows as written: no links,
 // emphasis, HTML or line breaks of its own.
-function quoted(text: string | null, max: number) {
+export function quoted(text: string | null, max: number) {
   const flat = (text ?? "").replace(/\s+/g, " ").trim();
   const cut = flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
   return cut.replace(/[\\`*_[\]<>#|~!]/g, "\\$&");
 }
+
+// An address as the target of a Markdown link.
+export const linkTarget = (url: string) => url.replace(/[()<>\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
 
 // A link card: a callout of type "link" marked untrusted, since its words
 // come from the page, with the page's title linking the address and its
@@ -80,8 +83,7 @@ export function cardMarkdown(url: string, meta: PageMeta): string {
   const host = new URL(url).hostname.replace(/^www\./, "");
   const title = quoted(meta.title, MAX_TITLE) || quoted(meta.site_name, MAX_TITLE) || host;
   const description = quoted(meta.description, MAX_DESCRIPTION);
-  const href = url.replace(/[()<>\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
-  return [`> [!link|untrusted] [${title}](${href})`, ...(description ? [`> ${description}`] : [])].join("\n");
+  return [`> [!link|untrusted] [${title}](${linkTarget(url)})`, ...(description ? [`> ${description}`] : [])].join("\n");
 }
 
 const LINKED = /^\[([^\]\n]*)\]\(([^)\s]+)\)$/;

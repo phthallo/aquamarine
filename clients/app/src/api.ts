@@ -178,7 +178,7 @@ export interface TimeReport {
 export interface PublishedText { title: string; body: string; link_targets: Record<string, string> }
 
 // What POST /web/read answers for each `as`; `url` is the page after redirects.
-export type WebReadAs = "article" | "metadata" | "jsonld" | "json";
+export type WebReadAs = "article" | "metadata" | "jsonld" | "json" | "save";
 interface WebReadBase { url: string; untrusted: true }
 type PageText = string | null;
 export interface WebReading {
@@ -186,6 +186,9 @@ export interface WebReading {
   metadata: WebReadBase & { as: "metadata"; title: PageText; description: PageText; site_name: PageText; image: PageText; type: PageText; author: PageText; published: PageText; canonical: PageText };
   jsonld: WebReadBase & { as: "jsonld"; items: unknown[] };
   json: WebReadBase & { as: "json"; data: unknown };
+  // `schema`: the JSON-LD item that says what the page is about, of type
+  // `schema_type`. `markdown`: "" when the page has no text to read.
+  save: WebReadBase & Omit<WebReading["metadata"], "as"> & { as: "save"; doi: PageText; schema_type: PageText; schema: unknown; markdown: string };
 }
 
 // What the server did with a journal entry from the phone. `left_note`: it took

@@ -418,9 +418,9 @@ export abstract class StoreSaved extends StoreViews {
   }
   // Closing now would lose something.
   get losesOnClose() { return this.unsaved || this.heldFiles(true) > 0; }
-  // A write box has words, which are in memory only, or a file is held.
+  // A write box has words or links, which are in memory only, or a file is held.
   get holdsDraft() {
-    return this.heldFiles(true) > 0 || [...this.trayDrafts.values()].some((draft) => !!(draft.text[0]().trim() || draft.answer[0]().trim()));
+    return this.heldFiles(true) > 0 || [...this.trayDrafts.values()].some((draft) => !!(draft.text[0]().trim() || draft.links[0]().length || draft.answer[0]().trim()));
   }
   private get writesUnsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0; }
 

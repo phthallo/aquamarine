@@ -189,7 +189,7 @@ describe("launcher window", () => {
     // A picture waits in the box with the words.
     fireEvent.paste(box, { clipboardData: { files: [photo], getData: () => "" } });
     // The box's own handling of pasted text is the browser's, unless stopped.
-    expect(fireEvent.paste(box, { clipboardData: { files: [], types: ["text/plain"] } })).toBe(true);
+    expect(fireEvent.paste(box, { clipboardData: { files: [], types: ["text/plain"], getData: () => "a note" } })).toBe(true);
     expect(store.accountId).toBe("a1");
     expect(box.value).toBe("call the dentist");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));

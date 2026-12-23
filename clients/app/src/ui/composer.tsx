@@ -7,6 +7,7 @@ import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
 import { COARSE } from "~/ui/responsive"
 import type { Speech } from "../speech"
+import type { LinkPiece } from "../tray_draft"
 import { voiceOn } from "../voice_on"
 
 const ComposerPieces = lazy(() => import("./composer_pieces"))
@@ -22,6 +23,14 @@ export function addText(box: HTMLTextAreaElement, text: string) {
   if (!holdsText(box, text)) box.value = box.value.trim() ? `${box.value}\n${text}` : text
   box.dispatchEvent(new Event("input", { bubbles: true }))
   box.focus()
+}
+
+// The address a paste holds and nothing else, on a line with no words.
+function pastedAddress(data: DataTransfer | null, box: HTMLTextAreaElement) {
+  const url = data?.getData("text/plain").trim() ?? ""
+  if (url.length > 2000 || !/^https?:\/\/\S+$/i.test(url) || !URL.canParse(url)) return null
+  const line = box.value.slice(0, box.selectionStart).split("\n").at(-1)! + box.value.slice(box.selectionEnd).split("\n")[0]
+  return line.trim() ? null : url
 }
 
 // A dropped folder is listed as a file, which can't be read.
@@ -66,6 +75,12 @@ export function Composer(props: {
   pieces?: readonly Piece[] | undefined
   // Files pasted or dropped into the box.
   onAdd?: ((files: File[]) => void) | undefined
+  // The web addresses waiting in the same row. `onLink` takes one that was
+  // pasted on a line of its own; without it, or in a sentence, it stays text.
+  links?: readonly LinkPiece[] | undefined
+  onLink?: ((url: string) => void) | undefined
+  // When the page at an address was saved before.
+  savedOn?: ((url: string) => Promise<string | null>) | undefined
   onRemove?: ((id: string) => void) | undefined
   // The text and caret position after each edit or caret move. Called with
   // "" just before a send empties the box.
@@ -81,7 +96,8 @@ export function Composer(props: {
   const changed = () => props.onChange?.(input.value, input.selectionStart ?? input.value.length)
   createEffect(() => { text(); fitText(input) })
   const over = createMemo(() => overLimit(props.pieces ?? []))
-  const empty = () => !text().trim() && !props.pieces?.some((p) => !over().has(p.id))
+  const waiting = () => (props.pieces?.length ?? 0) + (props.links?.length ?? 0)
+  const empty = () => !text().trim() && !props.links?.length && !props.pieces?.some((p) => !over().has(p.id))
   const tools = children(() => props.tools)
   let speech: Speech | undefined
   // Not `lazy`, which would hide the whole screen while the file loads.
@@ -129,15 +145,15 @@ export function Composer(props: {
     <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); void send() }}>
       <Show when={props.context}>{(context) => <div class="composer-context">{context()}</div>}</Show>
       {/* A press on the box's padding puts the caret in the text. */}
-      <div class="composer-box" data-pieces={props.pieces?.length ? "" : undefined}
+      <div class="composer-box" data-pieces={waiting() ? "" : undefined}
         onPointerDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); input.focus() } }}
         onDragEnter={(e) => { if (dragsFiles(e)) loadPieces() }}
         onDragOver={(e) => { if (dragsFiles(e)) e.preventDefault() }}
         onDrop={(e) => { if (!dragsFiles(e)) return; e.preventDefault(); add(droppedFiles(e.dataTransfer!)) }}>
-        <Show when={props.pieces?.length}>
-          {/* Without the row's code, the files can still be sent. */}
-          <ErrorBoundary fallback={<p class="muted">{props.pieces?.length === 1 ? "1 file" : `${props.pieces?.length} files`}</p>}>
-            <Suspense><ComposerPieces pieces={props.pieces!} over={over()} onRemove={(id) => props.onRemove?.(id)} focusText={() => input.focus()} /></Suspense>
+        <Show when={waiting()}>
+          {/* Without the row's code, what it holds can still be sent. */}
+          <ErrorBoundary fallback={<p class="muted">{waiting()} to send</p>}>
+            <Suspense><ComposerPieces pieces={props.pieces ?? []} links={props.links ?? []} over={over()} savedOn={props.savedOn} onRemove={(id) => props.onRemove?.(id)} focusText={() => input.focus()} /></Suspense>
           </ErrorBoundary>
         </Show>
         <Show when={tools.toArray().length}>
@@ -158,9 +174,14 @@ export function Composer(props: {
           onClick={changed}
           onPaste={(e) => {
             const files = pastedFiles(e.clipboardData)
-            if (!files.length || !props.onAdd) return
+            if (files.length && props.onAdd) {
+              e.preventDefault()
+              return add(files)
+            }
+            const url = props.onLink && pastedAddress(e.clipboardData, e.currentTarget)
+            if (!url) return
             e.preventDefault()
-            add(files)
+            props.onLink!(url)
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

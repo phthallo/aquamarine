@@ -102,6 +102,7 @@ import { showGraph } from "../link_open";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
 import { isClosed } from "../task_status";
+import { inSaved } from "../saved_folder";
 import "../styles/notes.css";
 
 // Opens the record a reference link names in its extension's tab.
@@ -118,6 +119,7 @@ const NoteDraft = lazy(() => import("./run_drafts").then((m) => ({ default: m.No
 const NoteGallery = lazy(() => import("./note_gallery").then((m) => ({ default: m.NoteGallery })));
 const FolderCrumbs = lazy(() => import("./note_gallery").then((m) => ({ default: m.FolderCrumbs })));
 const NoteMarks = lazy(() => import("./note_marks"));
+const SavedTools = lazy(() => import("./saved_tools"));
 // The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
 const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
@@ -939,6 +941,7 @@ function PageEditor(props: PageViewProps) {
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
+              <Show when={!p().archived_at && inSaved(props.store, p())}><Suspense><SavedTools store={props.store} nav={props.nav} pageId={p().id} /></Suspense></Show>
               <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
               <Show when={!folded()}><IconButton size="sm" label="Star" pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></IconButton></Show>
               <Show when={p().archived_at}>

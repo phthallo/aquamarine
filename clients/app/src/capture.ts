@@ -5,7 +5,7 @@ import { dayOf } from "./zone";
 import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
-import { entryLinks, linkEntry } from "./journal_links";
+import { entryLinks, LINK_LINE, linkEntry } from "./journal_links";
 import { errorText, notice } from "./notify";
 import { parseCoreRef } from "./references";
 import { embedMarkdown, replaceLink, withFileBack, withFileLine, type Upload } from "./attachments";
@@ -16,6 +16,7 @@ import { openTwin } from "./task_twin";
 import { recordDecision } from "./suggest_decisions";
 import { captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
 import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
+import type { Filing } from "./saved";
 
 // Loaded when the chat opens: it reaches the note editor's suggestion code,
 // which the store's other users don't need.
@@ -86,10 +87,12 @@ export interface CaptureMessage {
   // The links the AI put on the entry's words, until undone: the names of
   // their records, and the entry before.
   linked?: { names: string[]; typed: string } | null;
-  // What the AI reads in place of `text`, which holds file links; with no
-  // caption the AI doesn't run.
+  // Where its web addresses were filed, until undone.
+  saved?: { names: string[] } | null;
+  // What the AI reads in place of `text`, which holds links; with no caption
+  // the AI doesn't run.
   prompt?: string;
-  // How many file links the text starts with, one to a line.
+  // How many links to files and web pages the text starts with, one to a line.
   links?: number;
   // Some of its text came from another app, so the person starts a workflow
   // that it asks for.
@@ -111,13 +114,17 @@ export interface CaptureMessage {
 // `shared`: as in CaptureMessage.
 export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean; sent?: true; links?: number; shared?: true }
 
+// A web address sent as a link, and its line in the entry (saved_address.ts).
+export interface SentAddress { url: string; line: string }
+
 const FILE_LINK = /^\s*!?\[\[[^\]]+\]\]\s*$/;
-// `text` in two: its first `links` lines, as far as they still are file links,
-// and the words after them.
+const isLinkLine = (line = "") => FILE_LINK.test(line) || LINK_LINE.test(line);
+// `text` in two: its first `links` lines, as far as they still are links, and
+// the words after them.
 function splitLinks(text: string, links = 0) {
   const lines = text.split("\n");
   let from = 0;
-  while (from < links && FILE_LINK.test(lines[from] ?? "")) from++;
+  while (from < links && isLinkLine(lines[from])) from++;
   return { files: lines.slice(0, from), words: lines.slice(from).join("\n").trim() };
 }
 
@@ -167,6 +174,8 @@ type ToFileList = { items: FileFound[]; removed: string[] };
 // holds those it is reading, until what it found is saved. `asked` holds the
 // message ids it was asked about, so none is asked about twice.
 export const TO_RUN = "capture_to_run";
+// Where the saved pages that this device still has to read are kept (saved.ts).
+export const TO_READ = "saved_to_read";
 const ASKED_MAX = 500;
 // The server refuses a longer prompt (runs.rs PROMPT_LIMIT).
 const PROMPT_MAX = 8000;
@@ -216,7 +225,6 @@ function toRunItem({ id, sent, text, links, shared }: CaptureMessage, { pageId, 
   return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length, links, shared };
 }
 
-// Runs `work` while no other tab of this browser writes `key`.
 // Says why `unfile` took nothing back: Recipes isn't running, or the block
 // added to a note was edited since.
 function notUnfiled(store: Store, filed: Filed, verb: "remove" | "move", openNote?: (pageId: string) => void) {
@@ -228,10 +236,21 @@ function notUnfiled(store: Store, filed: Filed, verb: "remove" | "move", openNot
   notice({ kind: "failed", text: `Couldn't ${verb} it because it was edited.`, action: openNote && { label: "Open note", run: () => openNote(pageId) } });
 }
 
-function underLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+// Runs `work` while no other tab of this browser writes `key`.
+export function underLock<T>(key: string, work: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
   return locks ? locks.request(`aquamarine:${key}`, work) : work();
 }
+
+// Undoes every filing that can be undone, and then throws the first reason one
+// couldn't.
+export async function undoAll(filings: (Filing | null)[]) {
+  const reasons: unknown[] = [];
+  for (const filing of filings) await filing?.undo().catch((e: unknown) => { reasons.push(e); });
+  if (reasons.length) throw reasons[0];
+}
+
+const failed = (e: unknown) => { if (!(e instanceof Superseded)) notice({ kind: "failed", text: errorText(e) }); };
 
 // A conversation holds at most this many messages before the next starts a
 // new one; the server refuses the 31st.
@@ -336,6 +355,8 @@ export class CaptureChat {
     this.lastWrite = Promise.resolve();
     this.abandoned.clear();
     this.files.clear();
+    this.addresses.clear();
+    this.savings.clear();
     this.onDisk.clear();
     this.runningWaiting = false;
     this.phoneTasks = [];
@@ -367,7 +388,7 @@ export class CaptureChat {
   // the kept list meanwhile.
   private writing = new Set<string>();
   private writes = new Map<string, Promise<void>>();
-  private lastWrite: Promise<void> = Promise.resolve();
+  private lastWrite: Promise<unknown> = Promise.resolve();
   // Writes given up before a switch or sign-out: they write nothing.
   private abandoned = new Set<string>();
   // The uploads sent with each message, also once they have ended.
@@ -623,7 +644,14 @@ export class CaptureChat {
     this.runWaiting();
     void this.restoreToStart();
     void this.refreshQueued();
+    void this.readSaved().catch(() => {});
     await this.queue;
+  }
+
+  private async readSaved() {
+    const { store } = this;
+    const key = store.keptKey(TO_READ);
+    if (key != null && await store.readKept(key)) await (await import("./saved")).readWaiting(store);
   }
 
   // Writes a message that could not be written to the daily note again. One
@@ -675,13 +703,16 @@ export class CaptureChat {
     this.unkeep(message);
     void this.persist();
     const stopped = attachments.stop(this.files.get(id) ?? []);
-    notice({ text: "Entry discarded", undo: { run: () => {
+    const unsaved = this.unsave(id).catch(failed);
+    notice({ text: "Entry discarded", undo: { run: async () => {
+      await unsaved;
       if (this.store.stale(generation) || this.live.has(id)) return;
       for (const upload of stopped) {
         const link = embedMarkdown(upload.name);
         message.text = replaceLink(message.text, link, attachments.restart(upload));
       }
       this.show(message);
+      this.saveLinks(message);
       return this.persist();
     } } });
   }
@@ -1153,22 +1184,95 @@ export class CaptureChat {
   }
 
   // Photos and files: each goes up through the attachment store, sealed
-  // where notes are, and the entry is their links followed by `text`.
-  sendFiles(files: File[], text = "") {
+  // where notes are. The entry is their links, those of the web pages in
+  // `addresses`, which are filed in Saved, and `text`.
+  sendFiles(files: File[], text = "", addresses: SentAddress[] = []) {
     const links: string[] = [];
     let message: CaptureMessage | undefined;
     const relinked = (markdown: string, next: string) => { if (message) this.relinked(message, markdown, next); };
     const edit = { insert: (markdown: string) => { links.push(markdown); }, replace: relinked, relinked };
     // In no note until `write` puts the entry in one.
     const uploads = files.map((file) => this.store.attachments.add(file, edit, "", { inTurn: true }));
-    // The AI reads the caption only: a sealed file's name stays on the device.
-    const sent = this.send([...links, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim(), links: links.length });
+    const lines = [...links, ...addresses.map((a) => a.line)];
+    // The AI reads the caption only: a sealed file's name stays on the device,
+    // and a page's title is not the person's words.
+    const sent = this.send([...lines, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim(), links: lines.length });
     message = this.live.get(this.messages.at(-1)!.id);
-    if (message) this.files.set(message.id, uploads);
+    if (message) {
+      this.files.set(message.id, uploads);
+      this.addresses.set(message.id, addresses);
+      this.saveLinks(message);
+    }
     return sent;
   }
 
-  // A file's link was renamed, or taken out when `next` is "".
+  // The web addresses of each message sent in this session, and their filing.
+  private addresses = new Map<string, SentAddress[]>();
+  private savings = new Map<string, Promise<Filing | null>[]>();
+
+  // Files the message's web addresses in Saved. One that can't be filed stays
+  // a link in the entry.
+  private saveLinks(message: CaptureMessage) {
+    const { store } = this;
+    const { generation } = store;
+    const places: (string | null)[] = [];
+    this.savings.set(message.id, (this.addresses.get(message.id) ?? []).map(async ({ url }, i) => {
+      try {
+        const { saveLink } = await import("./saved");
+        return await saveLink(store, url, {
+          page: () => message.pageId,
+          day: message.day,
+          repoint: (line, next) => this.repoint(message, null, line, next),
+          changed: (place) => {
+            places[i] = place;
+            const names = [...new Set(places.filter((name) => name != null))];
+            message.saved = names.length ? { names } : null;
+            this.update(message);
+          }
+        });
+      } catch (e) {
+        if (!store.stale(generation)) notice({ kind: "failed", text: `Couldn't save the link: ${errorText(e)}` });
+        return null;
+      }
+    }));
+  }
+
+  // Takes the message's web addresses back out of where they were filed.
+  async unsave(id: string) {
+    await undoAll(await Promise.all(this.savings.get(id) ?? []));
+  }
+
+  // Puts `next` in place of a link's line `line`, in the entry and in the note
+  // it was written to. False when that line was edited or removed. Without a
+  // message, one sent before the app last closed, the line is looked for in
+  // note `pageId`.
+  repoint(message: CaptureMessage | null, pageId: string | null, line: string, next: string): Promise<boolean> {
+    const { store } = this;
+    const { generation } = store;
+    return this.inTurn(async () => {
+      const written = message?.written ? message.pageId : message ? null : pageId;
+      if (written) await this.body(store.serverId(written));
+      if (store.stale(generation)) return false;
+      const page = written ? store.serverId(written) : null;
+      const sent = message ?? [...this.live.values()].find((m) => m.written?.includes(line) && m.pageId && store.serverId(m.pageId) === page);
+      if (sent && !sent.written) {
+        if (!sent.text.includes(line)) return false;
+        this.relinked(sent, line, next);
+        return true;
+      }
+      const body = page && store.pages.get(page)?.body;
+      if (!body) return false;
+      const replaced = (sent?.written ? withEntryReplaced(body, sent.written, replaceLink(sent.written, line, next)) : null)
+        // The entry was edited, but this line of it wasn't.
+        ?? (body.split(line).length === 2 ? replaceLink(body, line, next) : null);
+      if (replaced == null) return false;
+      if (sent) this.relinked(sent, line, next);
+      await store.updatePage(page, { body: replaced });
+      return true;
+    });
+  }
+
+  // A link was renamed, or taken out when `next` is "".
   private relinked(message: CaptureMessage, markdown: string, next: string) {
     message.text = replaceLink(message.text, markdown, next);
     if (!next && message.links) message.links--;
@@ -1263,6 +1367,7 @@ export class CaptureChat {
     const message = this.live.get(id);
     await this.unjournal(id, openNote);
     if (!message || message.written) return;
+    await this.unsave(id).catch(failed);
     const { attachments, generation } = this.store;
     const stopped = attachments.stop(this.files.get(id) ?? []);
     if (!stopped.length) return;
@@ -1275,6 +1380,7 @@ export class CaptureChat {
       Object.assign(message, { text, links });
       if (this.live.has(id)) this.update(message);
       else this.show(message);
+      this.saveLinks(message);
       await this.journal(message, generation);
     } } });
   }
@@ -1691,13 +1797,17 @@ export class CaptureChat {
   // and the second would remove the first.
   private journal(message: CaptureMessage, generation: number) {
     this.writing.add(message.id);
-    const next = () => this.write(message, generation);
-    const run = this.lastWrite.then(next, next).finally(() => {
+    const run = this.inTurn(() => this.write(message, generation).finally(() => {
       this.writing.delete(message.id);
       this.writes.delete(message.id);
-    });
-    this.lastWrite = run;
+    }));
     this.writes.set(message.id, run);
+    return run;
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.lastWrite.then(work, work);
+    this.lastWrite = run;
     return run;
   }
 

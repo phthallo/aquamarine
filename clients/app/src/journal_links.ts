@@ -81,9 +81,16 @@ export function linkEntry(entry: string, links: EntryLink[]): { entry: string; n
 
 const WIKI = /(?<!!)\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]/g;
 const RECORD_OR_NOTE = /(?<!!)\[((?:\\.|[^\]\\\n])+)\]\((?:aquamarine:[\w/-]+|(?![a-z][a-z\d+.-]*:)[^()\s]+\.md)\)/gi;
+const WEB_LINE = /^[^\S\n]*\[((?:\\.|[^\]\\\n])+)\]\(https?:[^()\s]*\)[^\S\n]*$/gim;
 
-// Text with each link to a note or a record as its words alone.
+// A line that a link sent from a capture box makes (saved_address.ts). Its
+// words are the page's, not the person's.
+export const LINK_LINE = /^\s*\[(?:\\.|[^\]\\])*\]\((?:https?:|aquamarine:(?:saved|recipes|entities)\/)[^()\s]*\)\s*$/;
+
+// Text with each link to a note or a record as its words alone, and so a web
+// page's on a line of its own. One among other words keeps its address.
 export function linkWords(text: string) {
+  const words = (_: string, label: string) => label.replace(/\\([!-/:-@[-`{-~])/g, "$1");
   return text.replace(WIKI, (_, title: string, alias?: string) => (alias?.trim() ? alias : title))
-    .replace(RECORD_OR_NOTE, (_, label: string) => label.replace(/\\([[\]\\|`])/g, "$1"));
+    .replace(RECORD_OR_NOTE, words).replace(WEB_LINE, words);
 }

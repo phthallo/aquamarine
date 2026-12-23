@@ -37,6 +37,7 @@ import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 import { LauncherKeys } from "./settings/shortcuts";
 import { VoiceRow } from "./settings/voice_row";
+import { LinksRow } from "./settings/links_row";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
 import { DeleteAccount } from "./settings/delete_account";
@@ -155,6 +156,7 @@ function General(props: { store: Store }) {
       <StartOnLogin />
       <LauncherKeys />
       <VoiceRow store={props.store} />
+      <LinksRow store={props.store} />
     </div>
   );
 }

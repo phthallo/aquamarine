@@ -1,0 +1,47 @@
+{
+  "id": "saved",
+  "name": "Saved",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.11",
+  "description": "A Saved tab for the links you send from a capture box: the text of each page as a note, what you have and haven't read, tags, and an archive.",
+  "author": "Aquamarine",
+  "scopes": [],
+  "main": "main.js",
+  "collections": {
+    "items": {
+      "description": "One saved page. Its readable text is the note named by `note`; an item without one is a link only.",
+      "listing": { "name": "Saved", "singular": "saved page", "icon": "book", "view": "saved", "title": "title", "subtitle": "site", "filters": ["status", "kind"], "new": "new" },
+      "schema": {
+        "type": "object",
+        "required": ["url", "title"],
+        "properties": {
+          "url": { "type": "string", "maxLength": 2000, "pattern": "^https?://", "title": "Address" },
+          "canonical": { "type": "string", "maxLength": 2000, "pattern": "^https?://", "description": "The address the page gives for itself, when it is on the same site" },
+          "keys": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 2000 }, "readOnly": true, "description": "Kept by the app: the addresses in the form that finds an item saved twice" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 300, "title": "Title" },
+          "site": { "type": "string", "maxLength": 200, "title": "Site" },
+          "author": { "type": "string", "maxLength": 200, "title": "Author" },
+          "published": { "type": "string", "maxLength": 40, "title": "Published" },
+          "doi": { "type": "string", "maxLength": 200, "pattern": "^10\\.\\d{4,9}/\\S+$", "title": "DOI" },
+          "kind": { "enum": ["page", "video", "photo", "sound", "file"], "title": "Kind", "x-labels": { "page": "Page", "video": "Video", "photo": "Photo", "sound": "Sound", "file": "File" } },
+          "length": { "type": "integer", "minimum": 0, "title": "Length", "description": "In seconds, for a video or a sound" },
+          "picture": { "type": "string", "maxLength": 80, "title": "Picture" },
+          "status": { "enum": ["unread", "read"], "title": "Status", "x-labels": { "unread": "Unread", "read": "Read" } },
+          "archived": { "type": "boolean", "title": "Archived" },
+          "saved_at": { "type": "string", "maxLength": 40, "title": "Saved" },
+          "note": { "type": "string", "maxLength": 80, "readOnly": true, "description": "Kept by the app: the note with the page's text" },
+          "attachment": { "type": "string", "maxLength": 80, "readOnly": true },
+          "problem": { "enum": ["sign-in", "not found", "no text", "not sent", "permission", "error"], "readOnly": true, "description": "Kept by the app: why there is no text. `not sent`: an address the app never sends to the server. `permission`: waits for the person to let the server open links" },
+          "wanted": { "type": "boolean", "readOnly": true, "description": "Kept by the app: the page is still to be read" }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "list", "collection": "items", "action": "list", "description": "List saved pages; `query` matches a title, site or author." },
+    { "name": "get", "collection": "items", "action": "get", "description": "One saved page. Its text is the note in `note`." }
+  ],
+  "references": [
+    { "prefix": "", "icon": "book", "collection": "items", "title": "title", "subtitle": "site", "view": "saved" }
+  ]
+}

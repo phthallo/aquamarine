@@ -782,17 +782,17 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* A board in a tile fits it: the boxes share the room under the filters,
    sized by that room (`board`), and each box's cards scroll. The width and
    height choose the columns, so every heading and add button is in view. */
-.widget-body:has(> .compact-views :is(.vboard, .vmatrix, .vgrid, .vcal)), .compact-views:has(:is(.vboard, .vmatrix, .vgrid, .vcal)), .saved-view-widget:has(> .view > :is(.vboard, .vcal)) { display: flex; flex-direction: column; }
+.widget-body:has(> .compact-views :is(.vboard, .vmatrix, .vgrid, .vcal)), .compact-views:has(:is(.vboard, .vmatrix, .vgrid, .vcal)), .gview-widget:has(> .view > :is(.vboard, .vcal)) { display: flex; flex-direction: column; }
 .widget-body > .compact-views:has(:is(.vboard, .vmatrix, .vgrid, .vcal)) { flex: 1 0 auto; }
 .compact-views > :not(.view) { flex: none; }
-:is(.compact-views, .saved-view-widget) .view:has(> :is(.vboard, .vmatrix, .vgrid, .vcal)) { flex: 1 0 0; min-height: 120px; display: flex; flex-direction: column; gap: 6px; container: board / size; }
-:is(.compact-views, .saved-view-widget) .view > .vnav { flex: none; flex-wrap: wrap; margin-bottom: 0; }
-:is(.compact-views, .saved-view-widget) .view > :is(.vboard, .vmatrix, .vgrid) { flex: 1 1 0; min-height: 0; gap: 8px; padding: 0; overflow: visible; grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); align-items: stretch; }
-:is(.compact-views, .saved-view-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol { min-height: 0; max-height: none; }
+:is(.compact-views, .gview-widget) .view:has(> :is(.vboard, .vmatrix, .vgrid, .vcal)) { flex: 1 0 0; min-height: 120px; display: flex; flex-direction: column; gap: 6px; container: board / size; }
+:is(.compact-views, .gview-widget) .view > .vnav { flex: none; flex-wrap: wrap; margin-bottom: 0; }
+:is(.compact-views, .gview-widget) .view > :is(.vboard, .vmatrix, .vgrid) { flex: 1 1 0; min-height: 0; gap: 8px; padding: 0; overflow: visible; grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); align-items: stretch; }
+:is(.compact-views, .gview-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol { min-height: 0; max-height: none; }
 /* Each box measures itself, so its own height decides how it draws cards. */
-:is(.compact-views, .saved-view-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol:not(.folded) { container: box / size; }
-:is(.compact-views, .saved-view-widget) .vcol .vcards { min-height: 0; overflow-y: auto; }
-:is(.compact-views, .saved-view-widget) .vcol .vcards > .vcard { flex: none; }
+:is(.compact-views, .gview-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol:not(.folded) { container: box / size; }
+:is(.compact-views, .gview-widget) .vcol .vcards { min-height: 0; overflow-y: auto; }
+:is(.compact-views, .gview-widget) .vcol .vcards > .vcard { flex: none; }
 @container board (width < 300px) {
   .compact-views .view > :is(.vboard, .vmatrix) { display: flex; flex-direction: column; }
   .compact-views :is(.vboard, .vmatrix) > .vcol { flex: 1 1 0; }
@@ -829,51 +829,51 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 }
 /* A box per project or per choice: any number of them, so the boxes scroll
    as a list once each is only its heading. */
-:is(.compact-views .view > .vgrid, .saved-view-widget .view > .vboard) { display: flex; flex-wrap: wrap; align-content: stretch; overflow-y: auto; }
-:is(.compact-views .vgrid, .saved-view-widget .vboard) > .vcol { flex: 1 1 min(100%, 160px); min-height: var(--row-widget); }
+:is(.compact-views .view > .vgrid, .gview-widget .view > .vboard) { display: flex; flex-wrap: wrap; align-content: stretch; overflow-y: auto; }
+:is(.compact-views .vgrid, .gview-widget .vboard) > .vcol { flex: 1 1 min(100%, 160px); min-height: var(--row-widget); }
 @container board (height < 340px) {
-  :is(.compact-views, .saved-view-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol { padding: 4px 6px; }
-  :is(.compact-views, .saved-view-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol > h2 { padding: 0 2px 2px; }
+  :is(.compact-views, .gview-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol { padding: 4px 6px; }
+  :is(.compact-views, .gview-widget) :is(.vboard, .vmatrix, .vgrid) > .vcol > h2 { padding: 0 2px 2px; }
 }
 /* A short box shows each card as one line. */
 @container box (height < 240px) {
-  :is(.compact-views, .saved-view-widget) .vcards { gap: 2px; }
-  :is(.compact-views, .saved-view-widget) .vcard { align-items: center; padding: 2px 6px; gap: 6px; border-radius: var(--radius); }
-  :is(.compact-views, .saved-view-widget) .vcard .vtitle { font-size: var(--text-sm); }
-  :is(.compact-views, .saved-view-widget) .vcard .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  :is(.compact-views, .saved-view-widget) .vcard .check-btn { margin-top: 0; }
-  :is(.compact-views, .saved-view-widget) .vcol :is(.vmeta, .vextra, .vnone) { display: none; }
+  :is(.compact-views, .gview-widget) .vcards { gap: 2px; }
+  :is(.compact-views, .gview-widget) .vcard { align-items: center; padding: 2px 6px; gap: 6px; border-radius: var(--radius); }
+  :is(.compact-views, .gview-widget) .vcard .vtitle { font-size: var(--text-sm); }
+  :is(.compact-views, .gview-widget) .vcard .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :is(.compact-views, .gview-widget) .vcard .check-btn { margin-top: 0; }
+  :is(.compact-views, .gview-widget) .vcol :is(.vmeta, .vextra, .vnone) { display: none; }
 }
 /* A narrow box: wider cards with smaller titles, so a long word is not broken in two. */
 @container box (width < 180px) {
-  :is(.compact-views, .saved-view-widget) .vcol .vcards { margin-inline: -4px; }
-  :is(.compact-views, .saved-view-widget) .vcard { padding-inline: 4px; gap: 4px; }
-  :is(.compact-views, .saved-view-widget) .vcard .vtitle { font-size: var(--text-sm); gap: 4px; }
+  :is(.compact-views, .gview-widget) .vcol .vcards { margin-inline: -4px; }
+  :is(.compact-views, .gview-widget) .vcard { padding-inline: 4px; gap: 4px; }
+  :is(.compact-views, .gview-widget) .vcard .vtitle { font-size: var(--text-sm); gap: 4px; }
 }
 /* A box too short for one card shows its heading and count. */
 @container box (height < 60px) {
-  :is(.compact-views, .saved-view-widget) .vcol .vcards { display: none; }
-  :is(.compact-views, .saved-view-widget) .vcol > h2 { margin-block: auto; padding-block: 0; }
+  :is(.compact-views, .gview-widget) .vcol .vcards { display: none; }
+  :is(.compact-views, .gview-widget) .vcol > h2 { margin-block: auto; padding-block: 0; }
 }
 @media (pointer: coarse) {
   @container box (height < 90px) {
-    :is(.compact-views, .saved-view-widget) .vcol .vcards { display: none; }
-    :is(.compact-views, .saved-view-widget) .vcol > h2 { margin-block: auto; padding-block: 0; }
+    :is(.compact-views, .gview-widget) .vcol .vcards { display: none; }
+    :is(.compact-views, .gview-widget) .vcol > h2 { margin-block: auto; padding-block: 0; }
   }
   /* No room for four headings with 44 px buttons (see .icon-btn below). */
   @container board (height < 240px) {
-    :is(.compact-views, .saved-view-widget) .vcol .vadd { height: 24px; min-height: 24px !important; }
+    :is(.compact-views, .gview-widget) .vcol .vadd { height: 24px; min-height: 24px !important; }
   }
 }
 /* The month in a tile (screens/month_fit.ts picks the tiles it fits): its
    weeks share the height, cards are one line and a busy day scrolls. */
-:is(.compact-views, .saved-view-widget) .view > .vcal { flex: 1 1 0; min-height: 0; grid-template-rows: auto; grid-auto-rows: minmax(0, 1fr); }
-:is(.compact-views, .saved-view-widget) .vcal-day { min-height: 0; padding: 2px 4px; gap: 2px; overflow-y: auto; }
-:is(.compact-views, .saved-view-widget) .vcal-day > * { flex: none; }
-:is(.compact-views, .saved-view-widget) .vcal-day .vcard { padding-block: 1px; }
-:is(.compact-views, .saved-view-widget) .vcal-day .vmeta { display: none; }
-:is(.compact-views, .saved-view-widget) .vcal-day .vtitle { display: flex; }
-:is(.compact-views, .saved-view-widget) .vcal-day .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:is(.compact-views, .gview-widget) .view > .vcal { flex: 1 1 0; min-height: 0; grid-template-rows: auto; grid-auto-rows: minmax(0, 1fr); }
+:is(.compact-views, .gview-widget) .vcal-day { min-height: 0; padding: 2px 4px; gap: 2px; overflow-y: auto; }
+:is(.compact-views, .gview-widget) .vcal-day > * { flex: none; }
+:is(.compact-views, .gview-widget) .vcal-day .vcard { padding-block: 1px; }
+:is(.compact-views, .gview-widget) .vcal-day .vmeta { display: none; }
+:is(.compact-views, .gview-widget) .vcal-day .vtitle { display: flex; }
+:is(.compact-views, .gview-widget) .vcal-day .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Calendar */
 .week { display: grid; grid-template-columns: 48px repeat(7, 1fr); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }

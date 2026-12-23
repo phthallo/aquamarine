@@ -7,6 +7,7 @@ import { noteTitle } from "../format";
 import { attempt, closing, deleteNote, together, undoable, undoNote, type Step } from "../notify";
 import { confirm } from "../screens/confirm";
 import { moveDestinations } from "../screens/page_tree";
+import { leavingSaved } from "../saved_folder";
 import { addDays } from "../calendar";
 import { endOfWeek, moveToDay, type Patch } from "../views/task_views";
 import { SEPARATOR, type Action, type ActionGroup, type MenuEntry } from "./action";
@@ -103,13 +104,14 @@ export async function archivePages(store: Store, pages: Page[]) {
 }
 
 export function movePages(store: Store, pages: Page[], parentId: string | null, label: string) {
+  const left = leavingSaved(store, pages, parentId);
   const steps: { undo: () => unknown; redo: () => unknown }[] = [];
   for (const p of pages) {
     const from = p.parent_id ?? null;
     store.movePage(p.id, parentId);
     if ((store.pages.get(p.id)?.parent_id ?? null) !== from) steps.push({ undo: () => store.movePage(p.id, from), redo: () => store.movePage(p.id, parentId) });
   }
-  undoSet((n) => `Moved ${plural(n, pages.every(isNoteOrCanvas) ? "note" : "item")} to ${label}`, steps);
+  undoSet((n) => `Moved ${plural(n, pages.every(isNoteOrCanvas) ? "note" : "item")} to ${label}${left}`, steps);
 }
 
 // The day presets of "Set date". A scheduled task keeps its clock time.

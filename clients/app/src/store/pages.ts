@@ -7,6 +7,8 @@ import { NO_PAGE_KEY } from "../sealing";
 import { derivedFields } from "../markdown";
 import type { PublishedText } from "../api";
 import { isNote } from "../page_kind";
+import { SAVED_FOLDER } from "../saved_folder";
+import type { Store } from "../store";
 import { SWITCHED, isLocal, localId, renderTemplate } from "./shared";
 import { StoreTasks } from "./tasks";
 
@@ -46,6 +48,15 @@ export abstract class StorePages extends StoreTasks {
     return page;
   }
 
+  // The item of a saved page follows its note, which is or was in `parentId`.
+  private savedNoteChanged(id: string, ...parentIds: (string | null | undefined)[]) {
+    const saved = parentIds.some((parentId) => {
+      const parent = parentId ? this.pages.get(parentId) : undefined;
+      return parent?.kind === "folder" && !parent.parent_id && parent.title === SAVED_FOLDER;
+    });
+    if (saved) void import("../saved").then((m) => m.noteChanged(this as unknown as Store, id)).catch(() => {});
+  }
+
   // Puts a page or folder in a folder or section, or at the top level with
   // `parentId` null. Sections stay at the top level and a folder never goes
   // under a note or inside itself; a move that breaks that is ignored.
@@ -59,6 +70,7 @@ export abstract class StorePages extends StoreTasks {
     }
     this.patchPage(id, { parent_id: parentId });
     this.enqueue({ kind: "page.update", id, attrs: { parent_id: parentId } });
+    this.savedNoteChanged(id, page.parent_id, parentId);
   }
 
   // `base`: the body the edit started from, when an editor took it before
@@ -80,6 +92,7 @@ export abstract class StorePages extends StoreTasks {
     const stamp = base != null && base !== known?.body ? undefined
       : waiting ? (waiting.kind === "page.update" ? waiting.base_updated_at : undefined) : known?.updated_at;
     this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}) });
+    if (attrs.title != null && attrs.title !== known?.title) this.savedNoteChanged(id, page.parent_id);
     return page;
   }
 
@@ -97,6 +110,7 @@ export abstract class StorePages extends StoreTasks {
     }
     const page = this.patchPage(id, { archived_at: new Date().toISOString() });
     this.enqueue(confirmTakedown ? { kind: "page.archive", id, confirm_takedown: true } : { kind: "page.archive", id });
+    this.savedNoteChanged(id, known?.parent_id);
     return page;
   }
 
@@ -167,13 +181,16 @@ export abstract class StorePages extends StoreTasks {
   async restorePage(id: string) {
     const page = this.patchPage(id, { archived_at: null });
     this.enqueue({ kind: "page.restore", id });
+    this.savedNoteChanged(id, this.pages.get(id)?.parent_id);
     return page;
   }
 
   // Erases an archived page on the server. Not queued: it cannot be undone.
   async deletePage(id: string) {
     await this.api.delete(`/pages/${id}`);
+    const parentId = this.pages.get(id)?.parent_id;
     this.pages.delete(id);
+    this.savedNoteChanged(id, parentId);
     this.deletedPages.add(id);
     this.snapshot();
     this.changed();

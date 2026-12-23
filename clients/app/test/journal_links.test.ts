@@ -48,7 +48,8 @@ describe("linkWords", () => {
   it.each([
     [`on [[${AQ}|aquamarine]] with [[Sam]]`, "on aquamarine with Sam"],
     ["[a \\[b\\]](Work/A%20b.md) and [shurui](aquamarine:people/r1)", "a [b] and shurui"],
-    ["![[photo.png]] [site](https://example.com/a.md)", "![[photo.png]] [site](https://example.com/a.md)"]
+    ["![[photo.png]] [site](https://example.com/a.md)", "![[photo.png]] [site](https://example.com/a.md)"],
+    ["[tides.example/moon \\*new\\*](https://tides.example/moon)\nread [site](https://example.com/a)", "tides.example/moon *new*\nread [site](https://example.com/a)"]
   ])("%s", (text, want) => {
     expect(linkWords(text)).toBe(want);
   });

@@ -226,6 +226,46 @@ describe("the microphone", () => {
   });
 });
 
+describe("a web address pasted into the write box", () => {
+  const LINK = "https://tides.example/moon";
+  function pasted(text: string, { typed = "", taken = true } = {}) {
+    const onLink = vi.fn();
+    const c = mount(taken ? { onLink } : {});
+    c.type(typed);
+    c.box.setSelectionRange(typed.length, typed.length);
+    const event = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { files: [], getData: () => text } });
+    c.box.dispatchEvent(event);
+    c.dispose();
+    return { links: onLink.mock.calls.flat(), staysText: !event.defaultPrevented };
+  }
+
+  it("is a link when it is all that was pasted, on a line of its own", () => {
+    for (const typed of ["", "for the boat trip\n"]) expect(pasted(` ${LINK}\n`, { typed })).toEqual({ links: [LINK], staysText: false });
+  });
+
+  it.each([
+    ["in a sentence", LINK, { typed: "read " }],
+    ["with other words", `see ${LINK}`, {}],
+    ["with a second address", `${LINK}\n${LINK}/2`, {}],
+    ["of another kind", "ftp://tides.example/moon", {}],
+    ["in a box that takes no links", LINK, { taken: false }]
+  ])("stays text %s", (_, text, options) => {
+    expect(pasted(text, options)).toEqual({ links: [], staysText: true });
+  });
+
+  it("shows its site and path, or when it was saved, and is sent without words", async () => {
+    const onRemove = vi.fn();
+    const c = mount({ links: [{ id: "l1", url: `https://www.tides.example/moon` }, { id: "l2", url: "https://cook.example/" }], onLink: vi.fn(), onRemove, savedOn: async (url) => (url.includes("cook") ? "2026-12-12T09:00:00Z" : null) });
+    await vi.waitFor(() => expect([...c.root.querySelectorAll(".composer-piece")].map((li) => li.textContent)).toEqual(["tides.example/moon", expect.stringMatching(/^cook\.exampleSaved .*12/)]));
+    await vi.waitFor(() => expect(c.root.querySelector("[role=status]")?.textContent).toBe("2 links to send"));
+    c.root.querySelector<HTMLButtonElement>('button[aria-label="Remove tides.example/moon"]')!.click();
+    expect(onRemove).toHaveBeenCalledWith("l1");
+    c.enter();
+    expect(c.onSend).toHaveBeenCalledWith("");
+    c.dispose();
+  });
+});
+
 describe("the files in the write box", () => {
   // jsdom has no blob URLs.
   beforeEach(() => { Object.assign(URL, { createObjectURL: () => "blob:test/1", revokeObjectURL: () => {} }); });
