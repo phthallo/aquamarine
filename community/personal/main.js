@@ -360,9 +360,12 @@ function indexPage(notes, old, status, unread, left, close) {
   const groups = sections.length
     ? sections.map(([label, of]) => ui.section(label, html`<ul class="ext-rows ext-rows-no-dividers personal-rows">${of.map((n) => row(n, unread))}</ul>`, { count: of.length.toLocaleString() }))
     : mine.length ? empty("Nothing matches", { label: "Clear", action: pageList.clearAction }) : empty("No notes tagged personal yet");
-  const intro = searching && mine.length ? "" : html`${moveNotice(old)}${introduction(memory)}`;
+  // A search shows only what it found.
+  const alone = searching && mine.length;
+  const intro = alone ? "" : html`${moveNotice(old)}${introduction(memory)}`;
+  const side = alone ? "" : html`<aside class="ext-side personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside>`;
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` + toolbar +
-    html`<div class="ext-split"><div class="ext-main personal-main">${intro}${groups}</div><aside class="ext-side personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
+    html`<div class="ext-split"><div class="ext-main personal-main">${intro}${groups}</div>${side}</div>`;
 }
 
 function relationshipsPage(relationships) {
