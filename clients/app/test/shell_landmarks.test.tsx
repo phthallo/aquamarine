@@ -7,7 +7,7 @@ import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
 import { preload } from "./preload";
 
-beforeAll(() => preload("screens/today"));
+beforeAll(() => preload("screens/today", "ui/history-buttons"));
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -25,6 +25,8 @@ describe("the shell's landmarks", () => {
     const dispose = render(() => <Shell store={store} />, root);
     const main = root.querySelector("main")!;
     await vi.waitFor(() => main.querySelector(".today-tray") ?? Promise.reject(new Error("no tray")));
+    // The shell loads these on its own, and draws them even after dispose().
+    await vi.waitFor(() => expect(root.querySelector(".history-buttons [aria-label='Back']")).not.toBeNull());
 
     expect(main.querySelectorAll("aside, [role=complementary]")).toHaveLength(0);
     expect(main.querySelector(".today-tray")!.getAttribute("aria-label")).toBeTruthy();

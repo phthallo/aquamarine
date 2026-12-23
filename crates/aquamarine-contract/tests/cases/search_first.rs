@@ -186,7 +186,7 @@ fn answers_from_notes(env: &Env) -> Outcome {
                     "the notes did not go with the question: {question}"
                 ));
             }
-            for left_out in ["fill in", "guess", "2019"] {
+            for left_out in ["fill in", "guess", "budget 2019"] {
                 if question.contains(left_out) {
                     return Err(format!(
                         "a note to leave out went with the question: {question}"

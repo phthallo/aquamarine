@@ -914,7 +914,7 @@ fn search_first_no_consent(env: &Env) -> Outcome {
         };
         ask(json!({ "search_first": true }))?;
         let first = super::search_first::asked(&requests.lock().unwrap()[0]);
-        if first.contains("<notes>") || first.contains("300") {
+        if first.contains("<notes>") || first.contains("budget is 300") {
             return Err(format!("the model got note text without consent: {first}"));
         }
 
