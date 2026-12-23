@@ -104,6 +104,12 @@ export interface Workspace {
   // The shown pane's title, and a menu of every pane when there are more,
   // that the shell puts in its top bar on narrow screens.
   switcher: HTMLElement;
+  // The Widgets button and its tray, for the shell's header on wide screens.
+  // A click on a tile adds the widget beside the main view.
+  widgetPicker: HTMLElement;
+  // Whether a pane shown full screen covers the shell's header.
+  full(): boolean;
+  leaveFull(): void;
   // The main view's tabs by name, for screens where the tab strip is hidden.
   tabs(): { label: string; active: boolean }[];
   // Whether the main view's tab strip starts at the left edge, so `lead` shows.
@@ -114,8 +120,8 @@ export interface Workspace {
   reopenTab(): boolean;
   splitRight(): Promise<void>;
   newTab(): void;
-  // The widgets the tab strip's picker offers, and adding one as a pane
-  // beside the largest pane, shown at once on a narrow screen.
+  // The widgets the picker offers, and adding one as a pane beside the
+  // largest pane, shown at once on a narrow screen.
   widgetKinds(): { kind: string; name: string }[];
   addWidget(kind: string): Promise<void>;
   // Brings forward an open widget of `kind`, or adds one as addWidget does.
@@ -176,7 +182,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // window widens.
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
-  const onNarrow = () => setNarrow(!!narrowQuery?.matches);
+  const onNarrow = () => {
+    setNarrow(!!narrowQuery?.matches);
+    // A narrow window has no header row to show the tray in.
+    if (narrow()) setTrayOpen(false);
+  };
   narrowQuery?.addEventListener("change", onNarrow);
   const [pane, setPane] = createSignal(0);
   const panes = () => (structure(), leaves(layout));
@@ -412,9 +422,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     }
     changed({ structure: true });
   }
-  // Where a widget added with a click goes: beside `from`, the pane it was
-  // picked in, or else the largest pane, on its longer side. The room comes
-  // out of that pane alone, not out of every pane in the row.
+  const mainNode = () => leaves(layout).find((n) => n.type === "main");
+  // Where a widget added with a click goes: beside `from`, or else the
+  // largest pane, on its longer side. The room comes out of that pane
+  // alone, not out of every pane in the row.
   function beside(from?: LayoutNode): Target {
     const all = leaves(layout);
     const { rects } = geometry();
@@ -480,16 +491,40 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // The active tab moved into a pane of its own on the right, as dropping
   // it on the main view's right edge does.
   async function splitRight() {
-    const node = leaves(layout).find((n) => n.type === "main");
+    const node = mainNode();
     if (node) await place({ type: "tab", index: layout.active }, { node, side: "right" });
   }
 
-  // A click on a tray tile rebuilds the strip before the event reaches the
-  // document, so the target is checked against the strip it was in.
   function onDocumentClick(e: MouseEvent) {
-    if (trayOpen() && !(e.target as Element).closest?.(".tabs")) setTrayOpen(false);
+    if (trayOpen() && !widgetPicker.contains(e.target as Node)) setTrayOpen(false);
   }
   document.addEventListener("click", onDocumentClick);
+
+  function WidgetPicker() {
+    let button!: HTMLButtonElement;
+    const add = (kind: string) => {
+      // The tile goes with the tray.
+      button.focus();
+      void place({ type: "kind", kind }, beside(mainNode()));
+    };
+    return <>
+      <IconButton ref={button} label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={() => { preloadWidgets(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={16} aria-hidden="true" /></IconButton>
+      <div class="tray" hidden={!trayOpen()} onKeyDown={(e) => arrowKeys(e, e.currentTarget)}>
+        <Show when={trayOpen()}>
+          <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (
+            <ExtensionMenu extensionId={extensionOf(def.kind)} go={(path) => { setTrayOpen(false); nav.go(path); }}>
+              <button
+                class="widget-tile"
+                title="Drag anywhere, or click to add beside the main view"
+                onClick={() => add(def.kind)}
+                {...draggable({ type: "kind", kind: def.kind }, def.name)}
+              ><WidgetIcon def={def} /><span class="label">{def.name}</span></button>
+            </ExtensionMenu>
+          )}</For>
+        </Show>
+      </div>
+    </>;
+  }
 
   function FullToggle(props: { node: LayoutNode }) {
     const on = () => full() === props.node;
@@ -604,21 +639,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         <IconButton label="New tab" title={desktopKeys() ? `New tab (${keyLabel("Mod+T")})` : undefined} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></IconButton>
         <span class="spacer" />
         <FullToggle node={props.node} />
-        <IconButton label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); preloadWidgets(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={14} /></IconButton>
-        <div class="tray" hidden={!trayOpen()} onKeyDown={(e) => arrowKeys(e, e.currentTarget)}>
-          <Show when={trayOpen()}>
-            <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (
-              <ExtensionMenu extensionId={extensionOf(def.kind)} go={(path) => { setTrayOpen(false); nav.go(path); }}>
-                <button
-                  class="widget-tile"
-                  title="Drag anywhere, or click to add beside this view"
-                  onClick={() => place({ type: "kind", kind: def.kind }, beside(props.node))}
-                  {...draggable({ type: "kind", kind: def.kind }, def.name)}
-                ><WidgetIcon def={def} /><span class="label">{def.name}</span></button>
-              </ExtensionMenu>
-            )}</For>
-          </Show>
-        </div>
       </div>
     );
   }
@@ -1019,11 +1039,17 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const switcher = document.createElement("div");
   switcher.className = "pane-switch-slot";
   const disposeSwitcher = mount(() => <Switcher />, switcher);
+  const widgetPicker = document.createElement("div");
+  widgetPicker.className = "widget-picker";
+  const disposePicker = mount(() => <WidgetPicker />, widgetPicker);
 
   return {
     el,
     main,
     switcher,
+    widgetPicker,
+    full: () => !!full(),
+    leaveFull: () => setFull(null),
     tabs: () => (tick(), layout.tabs.map((tab, i) => ({ label: tabName(tab), active: i === layout.active }))),
     stripAtLeft,
     activateTab: activate,
@@ -1146,7 +1172,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       if (e.key === "Escape" && trayOpen()) {
         e.preventDefault();
         setTrayOpen(false);
-        el.querySelector<HTMLElement>('.tabs [aria-label="Widgets"]')?.focus();
+        widgetPicker.querySelector("button")?.focus();
         return true;
       }
       if (e.key === "Escape" && full()) { e.preventDefault(); setFull(null); return true; }
@@ -1180,6 +1206,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       narrowQuery?.removeEventListener("change", onNarrow);
       dispose();
       disposeSwitcher();
+      disposePicker();
     }
   };
 }

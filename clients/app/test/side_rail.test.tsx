@@ -46,11 +46,12 @@ describe("the desktop sidebar", () => {
     expect(side.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(status.querySelector(".sync")!.textContent).toMatch(/^Sync/);
     expect(labels(status).at(-1)).toBe("Settings");
-    const ends = side.querySelectorAll(".side-rail > .rail-end");
-    expect(ends).toHaveLength(1);
-    const bottom = ends[0]!;
-    expect(labels(bottom)).toEqual(["Notifications"]);
-    const links = [...side.querySelectorAll<HTMLAnchorElement>(".rail-nav nav a")];
+    expect(labels(head).slice(-2)).toEqual(["Widgets", "Notifications"]);
+    const below = [side, root.querySelector(".workspace"), status].flatMap(labels);
+    expect(below).not.toContain("Widgets");
+    expect(below).not.toContain("Notifications");
+    const nav = side.querySelector(".rail-nav")!;
+    const links = [...nav.querySelectorAll<HTMLAnchorElement>("nav a")];
     expect(links.map(linkName)).toEqual(expect.arrayContaining(["Today", "Calendar", "Lists"]));
     const today = links.find((a) => linkName(a) === "Today")!;
     expect(today.getAttribute("aria-current")).toBe("page");
@@ -66,7 +67,7 @@ describe("the desktop sidebar", () => {
     expect(panel.firstElementChild!.classList.contains("note-actions")).toBe(true);
     expect(labels(panel.querySelector(".note-actions"))).toEqual(["New note", "More new items", "New folder"]);
     expect(panel.querySelector("nav")).toBeNull();
-    expect(bottom.compareDocumentPosition(panel.querySelector(".note-actions button")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(nav.compareDocumentPosition(panel.querySelector(".note-actions button")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     dispose();
   });
 
@@ -226,11 +227,10 @@ describe("the desktop sidebar", () => {
     dispose();
   });
 
-  it("puts the button above the bell when a widget pane, not the tab strip, is at the left edge", async () => {
+  it("puts the button in the icon column when a widget pane, not the tab strip, is at the left edge", async () => {
     const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", children: [{ type: "leaf", widgets: [{ kind: "recent" }] }, { type: "main" }], sizes: [1, 2] } };
     const { side, root, dispose } = await mount({}, { layout });
-    const bottom = side.querySelector(".side-rail > .rail-end");
-    await vi.waitFor(() => expect(labels(bottom)).toEqual(["Back", "Forward", "Collapse sidebar", "Notifications"]));
+    await vi.waitFor(() => expect(labels(side.querySelector(".side-rail > .rail-end"))).toEqual(["Back", "Forward", "Collapse sidebar"]));
     expect(root.querySelector(".workspace .tabs .sidebar-toggle")).toBeNull();
     dispose();
   });

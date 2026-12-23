@@ -121,13 +121,13 @@ async function checkControls() {
       return page.evaluate(([fn, sel, sk]) => new Function(`return (${fn})`)()(sel, sk), [appLabels.toString(), selector, skip]);
     };
     const actual = {
-      head: await read("today", "header.app-head", ".head-search"),
+      head: await read("today", "header.app-head", ".head-search, .head-event, .head-focus"),
       sidebar: await read("today", "div.side", '.tree, nav[aria-labelledby="side-extensions"] a:not(.nav-add), .side-resizer'),
       tabs: await read("today", ".workspace .tabs", ".tab-list"),
       calendar: await read("calendar", SCREEN_HEADER, ".title-group"),
       lists: await read("tasks", SCREEN_HEADER),
       notes: await read("pages", SCREEN_HEADER),
-      status: await read("today", "footer.status", ".sync, .update, .ai-working, .running")
+      status: await read("today", "footer.status", ".sync, .update, .ai-working")
     };
     const compare = (where, want, got) => {
       if (JSON.stringify(want) !== JSON.stringify(got)) failures.push(`${where}:\n    app:  ${JSON.stringify(want)}\n    copy: ${JSON.stringify(got)}`);

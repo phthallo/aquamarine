@@ -194,8 +194,9 @@
 @media (prefers-reduced-motion: no-preference) { :root:not([data-motion="off"], [data-eink="on"]) [data-lift] { transition: margin var(--t-state) var(--ease-out); } }
 .tabs.drop-active, .leaf-head.drop-active { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
-/* The widget tray drops down from the tab strip. */
-.tray { position: absolute; right: 8px; top: 100%; z-index: calc(var(--z-sticky) + 1); width: min(360px, calc(100% - 16px)); padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; transform-origin: top right; animation: tray-in 150ms var(--ease-out); }
+/* The widget tray drops down from its button in the header. */
+.widget-picker { position: relative; display: flex; }
+.tray { position: absolute; right: 0; top: calc(100% + 6px); z-index: calc(var(--z-sticky) + 1); width: 360px; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; transform-origin: top right; animation: tray-in 150ms var(--ease-out); }
 @keyframes tray-in { from { opacity: 0; transform: scale(0.96); } }
 .widget-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--ink-2); font-size: var(--text-2xs); cursor: grab; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out); min-width: 0; }
 .widget-tile svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }

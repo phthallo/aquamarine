@@ -7,6 +7,7 @@ import { NAV } from "../screens/nav";
 import { NARROW } from "./responsive";
 import { SidebarNav } from "../screens/sidebar";
 import { BottomNav } from "../screens/bottom_nav";
+import { NextEvent } from "../screens/head_status";
 import { PageTree } from "../screens/page_tree";
 import { TimelineScreen } from "../screens/today_timeline";
 import { NOOP_NAV, previewRecords, timelineActions, type PreviewDay } from "./today_preview";
@@ -106,13 +107,17 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             <div class="head-search">
               <label class="head-field"><Search size={14} /><input type="search" placeholder="Search or run a command" tabIndex={-1} /></label>
             </div>
+            <div class="head-status">
+              <div class="head-status-row">
+                <NextEvent store={store} nav={NOOP_NAV} at={now()} />
+                <IconButton label="Widgets"><LayoutGrid size={16} /></IconButton>
+                <IconButton label="Notifications"><Bell size={16} /></IconButton>
+              </div>
+            </div>
           </header>
           <aside class="side rail">
             <div class="side-rail">
               <div class="rail-nav"><SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} collapsed /></div>
-              <div class="rail-end">
-                <IconButton label="Notifications"><Bell size={16} /></IconButton>
-              </div>
             </div>
             <div class="side-panel">
               <div class="note-actions" classList={{ hl: props.highlight === "notes" }}>
@@ -135,7 +140,6 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
                 <IconButton label="New tab"><Plus size={14} /></IconButton>
                 <span class="spacer" />
                 <IconButton class="full-toggle" label="Full screen"><Maximize2 size={14} /></IconButton>
-                <IconButton label="Widgets"><LayoutGrid size={14} /></IconButton>
               </div>
               <div class="leaf-body">
                 <div class="main">

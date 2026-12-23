@@ -2,7 +2,7 @@
 
 ## Summary
 
-A focus session is a timed stretch of work, usually on one task. The Focus screen offers what to work on, runs the session with a countdown, and lets the user extend, shorten, pause, stop or finish it. Only one session runs at a time. While one runs, the footer shows its task's title (or "Focus") with a timer icon, as a link back to the screen. Finished sessions are listed under "Recent".
+A focus session is a timed stretch of work, usually on one task. The Focus screen offers what to work on, runs the session with a countdown, and lets the user extend, shorten, pause, stop or finish it. Only one session runs at a time. While one runs, the [header row](../shell/sidebar.md#the-header-row) shows its task's title (or "Focus") and the time left, as a link back to the screen, with a Pause button beside it. Finished sessions are listed under "Recent".
 
 Starting, extending, auto-extend, finishing and marking notifications are saved on this device and queued, so a session can be run entirely offline and is sent later with its own start and end times ([records and sync](../foundations/records-and-sync.md#edge-cases)). Finished sessions feed the [week report](../today/week-report.md). Tasks, their blocks on the calendar and subtasks are owned by the tasks documents; this document covers what a session does to them.
 
@@ -60,7 +60,7 @@ Opening Focus and leaving without starting changes nothing. Starting is one pres
 
 ### Becoming extended
 
-The session is running as soon as it starts. The clock counts from the start time, not from when the screen was opened. A running session continues when the user leaves the screen; the clock is on the screen only while it is open, and the footer shows the session wherever the user is.
+The session is running as soon as it starts. The clock counts from the start time, not from when the screen was opened. A running session continues when the user leaves the screen; the header row shows the session and its time left wherever the user is.
 
 ### While extended
 
@@ -133,7 +133,7 @@ If the server refuses a write, the session or task goes back to the server's ver
 |---|---|---|
 | Escape | Closes the actions or extend menu, or the "Add a subtask" field. Otherwise no effect. It does not stop the session. | Same. |
 | Click outside | Closes menus. | Same. |
-| Navigate away | The offer is gone. | The session keeps running; the footer shows it. The clock stops with the screen; auto-extend keeps running. |
+| Navigate away | The offer is gone. | The session keeps running, and the header row shows it. Auto-extend keeps running. |
 | Switch workspace | The screen closes. | Queued focus writes for the old workspace are kept on this device and sent when the same person is back in it; the other workspace's running session (if any) shows ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to lose. | The session keeps running by its start time. On next open the clock shows the true time, possibly over. Queued writes are kept on this device. |
 | Server unreachable | Start works; the write waits. | Every control works offline; writes wait and go in order. |

@@ -52,9 +52,13 @@ async function setup(layout) {
   let changes = 0;
   const ws = workspace(store, nav, { onTabChange: () => { changes++; } });
   // Pointer events reach the window only from an attached tree.
-  document.body.replaceChildren(ws.el);
+  document.body.replaceChildren(ws.widgetPicker, ws.el);
   return { server, store, ws, tabChanges: () => changes };
 }
+const tiles = (ws) => {
+  ws.widgetPicker.querySelector('[aria-label="Widgets"]').click();
+  return [...ws.widgetPicker.querySelectorAll(".tray .widget-tile")];
+};
 
 describe("workspace", () => {
   // Screens and extension widgets load with a dynamic import. A cold import can finish after
@@ -501,21 +505,42 @@ describe("workspace", () => {
   it("adds a widget from the tray with a click", async () => {
     const { ws } = await setup();
     ws.setRoute("today");
-    ws.el.querySelector('[aria-label="Widgets"]').click();
-    [...ws.el.querySelectorAll(".tray .widget-tile")].find((c) => c.textContent === "Recent notes").click();
+    tiles(ws).find((c) => c.textContent === "Recent notes").click();
     await wait(10);
     expect(kinds(ws)).toEqual(["main", "recent"]);
-    expect(ws.el.querySelector(".tray").hidden).toBe(true);
+    expect(ws.widgetPicker.querySelector(".tray").hidden).toBe(true);
+    expect(document.activeElement.getAttribute("aria-label")).toBe("Widgets");
   });
 
-  it("takes a widget added from the tray out of the view it was picked in, leaving the other panes their size", async () => {
-    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.3, 0.7] } });
+  it("takes a widget added from the tray out of the main view, also when another pane is larger", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.7, 0.3] } });
     ws.setRoute("today");
-    ws.el.querySelector('[aria-label="Widgets"]').click();
-    [...ws.el.querySelectorAll(".tray .widget-tile")].find((c) => c.textContent === "Recent notes").click();
+    tiles(ws).find((c) => c.textContent === "Recent notes").click();
     await wait(10);
     expect(kinds(ws)).toEqual(["tags", "main", "recent"]);
-    expect(ws.layout.root.sizes).toEqual([0.3, 0.35, 0.35]);
+    expect(ws.layout.root.sizes).toEqual([0.7, 0.15, 0.15]);
+  });
+
+  it("drops a widget dragged from the tray where it is let go", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.3, 0.7] } });
+    ws.setRoute("today");
+    drag(tiles(ws).find((c) => c.textContent === "Recent notes"), ws.el.querySelector('[data-kind="tags"] .leaf-body'));
+    await wait(10);
+    expect(kinds(ws)).toEqual(["recent", "tags", "main"]);
+    expect(ws.widgetPicker.querySelector(".tray").hidden).toBe(true);
+  });
+
+  it("closes the tray on a click outside it, and on Escape with focus back on its button", async () => {
+    const { ws } = await setup();
+    ws.setRoute("today");
+    const tray = ws.widgetPicker.querySelector(".tray");
+    tiles(ws);
+    ws.el.click();
+    expect(tray.hidden).toBe(true);
+    tiles(ws)[0].focus();
+    expect(ws.shortcut(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))).toBe(true);
+    expect(tray.hidden).toBe(true);
+    expect(document.activeElement.getAttribute("aria-label")).toBe("Widgets");
   });
 
   it("adds a widget from the app's menu beside the largest pane", async () => {
@@ -529,17 +554,16 @@ describe("workspace", () => {
   it("moves between the tray's widgets with the arrow keys", async () => {
     const { ws } = await setup();
     ws.setRoute("today");
-    ws.el.querySelector('[aria-label="Widgets"]').click();
-    const tiles = [...ws.el.querySelectorAll(".tray .widget-tile")];
+    const all = tiles(ws);
     const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-    tiles[0].focus();
+    all[0].focus();
     key("ArrowRight");
-    expect(document.activeElement).toBe(tiles[1]);
+    expect(document.activeElement).toBe(all[1]);
     key("ArrowLeft");
     key("ArrowUp");
-    expect(document.activeElement).toBe(tiles.at(-1));
+    expect(document.activeElement).toBe(all.at(-1));
     key("Home");
-    expect(document.activeElement).toBe(tiles[0]);
+    expect(document.activeElement).toBe(all[0]);
   });
 
   it("opens the server's layout over a stale kept copy, saving nothing over it before the refresh", async () => {
