@@ -10,7 +10,7 @@ import { attempt, notice, undoNote } from "../notify";
 import { dayOf, validTimezone } from "../zone";
 import { addDays } from "../calendar";
 import { slippedTasks } from "./slipped";
-import { LeftForLater, applyPlan, placementEnd } from "../screens/autoplan";
+import { LeftForLater, applyPlan, placementEnd, placementRow } from "../screens/autoplan";
 import { taskSheet } from "../screens/tasks";
 import { givenLine, realisticChoice, RealisticSwitch } from "../screens/autoplan_lengths";
 import "../styles/reset_day.css";
@@ -24,14 +24,6 @@ import "../styles/reset_day.css";
 
 // Today and the six days after it.
 const DAYS = 7;
-
-// A placement as a row of the set, in the shape the AI's changes have.
-function row(p: AutoplanPlacement, summary: string): AiAction {
-  return {
-    id: p.id, tool: "tasks_schedule", summary, arguments: { scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes },
-    status: "proposed", error: null, remote: false, server: null, undoable: true, client: null, created_at: new Date().toISOString()
-  };
-}
 
 const plural = (n: number, noun: string) => `${n} ${n === 1 ? noun : `${noun}s`}`;
 
@@ -98,7 +90,7 @@ export async function resetDaySheet(store: Store) {
     // The set of changes, drawn again for each preview.
     const changes = (current: Autoplan) => {
       const byId = new Map(current.placements.map((p) => [p.id, p]));
-      const rows = current.placements.map((p) => row(p, `Plan “${p.title || "Untitled"}” at ${time(p)}`));
+      const rows = current.placements.map((p) => placementRow(p,`Plan “${p.title || "Untitled"}” at ${time(p)}`));
       const item = (action: AiAction, tick: JSX.Element | null) => {
         const p = byId.get(action.id)!;
         return (
