@@ -1,6 +1,8 @@
 //! `/pages/:id/suggestion_decisions`: what the signed-in person did with
 //! each AI suggestion on a note, kept per person and page so a dismissed
 //! suggestion stays dismissed on every device, and the per-kind counts.
+//! `/suggestion_decisions/people` lists the people dismissed on any page, as
+//! the device hides a dismissed new person in every note.
 //!
 //! The suggestion itself is `data`, plain like a page's body. While the
 //! workspace's pages are end-to-end encrypted the device seals it under the
@@ -40,6 +42,7 @@ type DecisionCtx = Ctx<SuggestionDecisionsController>;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/suggestion_decisions/counts", get(counts))
+        .route("/suggestion_decisions/people", get(people))
         .route("/pages/{id}/suggestion_decisions", get(index).post(create))
         .route(
             "/pages/{id}/suggestion_decisions/{decision_id}",
@@ -72,6 +75,8 @@ const SKIPPED: &[&str] = &["dismissed", "undone"];
 const MAX_DATA_BYTES: usize = 16 * 1024;
 /// Rows kept per person and page; older ones are dropped on create.
 const LIMIT: i64 = 200;
+/// The dismissed people sent at once, over all the person's pages.
+const PEOPLE_LIMIT: i64 = 1000;
 
 const COLUMNS: &str =
     "id, page_id, kind, decision, data, ciphertext, key_version, created_at, updated_at";
@@ -236,6 +241,22 @@ async fn index(
     .bind(owner.page)
     .bind(VALUE)
     .fetch_all(&mut *conn)
+    .await?;
+    let out = rows.iter().map(|row| row.json(ctx.zone)).collect();
+    Ok(json_response(StatusCode::OK, Value::Array(out)))
+}
+
+/// `GET /suggestion_decisions/people`: the people the person dismissed on
+/// any page, newest first.
+async fn people(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
+    let rows: Vec<Decision> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM suggestion_decisions \
+         WHERE account_id = $1 AND user_id = $2 AND kind = 'person' AND decision = 'dismissed' \
+         ORDER BY created_at DESC, id DESC LIMIT {PEOPLE_LIMIT}"
+    ))
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_all(&state.pool)
     .await?;
     let out = rows.iter().map(|row| row.json(ctx.zone)).collect();
     Ok(json_response(StatusCode::OK, Value::Array(out)))

@@ -1817,7 +1817,29 @@ fn suggestion_decisions(env: &Env) -> Outcome {
         json!({ "kind": "task", "decision": "accepted", "data": { "text": "Sow peas" } }),
     )?;
     ws.get("/suggestion_decisions/counts")?
-        .same("/task", json!({ "accepted": 1, "skipped": 1, "streak": 1 }))
+        .same("/task", json!({ "accepted": 1, "skipped": 1, "streak": 1 }))?;
+
+    // People dismissed on any page, for hiding them in every note.
+    let other = ws.create("/pages", json!({ "title": "Band", "body": "" }))?;
+    let mut people = Vec::new();
+    for (page, decision, name) in [
+        (&page, "dismissed", "Mereba"),
+        (&page, "accepted", "Ada"),
+        (&other, "dismissed", "Greg"),
+    ] {
+        people.push(ws.create(
+            &format!("/pages/{page}/suggestion_decisions"),
+            json!({ "kind": "person", "decision": decision, "data": { "text": name } }),
+        )?);
+    }
+    let listed = ws.get("/suggestion_decisions/people")?;
+    listed.status(200)?;
+    let ids = listed.pluck("", "id");
+    if ids != [json!(people[2]), json!(people[0])] {
+        return Err(format!("dismissed people, newest first: {ids:?}"));
+    }
+    listed.same("/0/page_id", json!(other))?;
+    listed.same("/0/data", json!({ "text": "Greg" }))
 }
 
 /// Turning on pages encryption seals the plain decisions and note answers
@@ -1873,15 +1895,18 @@ fn suggestion_decisions_sealed(env: &Env) -> Outcome {
     let ciphertext = keys::blob()?;
     let made = ws.post(
         &path,
-        json!({ "id": id, "kind": "task", "decision": "dismissed",
+        json!({ "id": id, "kind": "person", "decision": "dismissed",
                 "ciphertext": ciphertext, "key_version": 1 }),
     )?;
     made.status(201)?;
     made.same("/data", Value::Null)?;
-    let listed = ws.get(&path)?;
-    listed.same("/0/id", json!(id))?;
-    listed.same("/0/ciphertext", json!(ciphertext))?;
-    listed.same("/0/key_version", json!(1))
+    for path in [path.as_str(), "/suggestion_decisions/people"] {
+        let listed = ws.get(path)?;
+        listed.same("/0/id", json!(id))?;
+        listed.same("/0/ciphertext", json!(ciphertext))?;
+        listed.same("/0/key_version", json!(1))?;
+    }
+    Ok(())
 }
 
 /// Answers kept on a note until dismissed: per page, oldest first, filled

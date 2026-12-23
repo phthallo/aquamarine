@@ -13,7 +13,8 @@ import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { keepAskLater, openAskLater } from "../ask_later";
-import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
+import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
+import { isDismissed, planSubject, type Proposed } from "../suggest_subject";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { notice, undoNote } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
@@ -22,7 +23,7 @@ import { derivedFields, properties } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
 import { answerStore, forgetAnswers, type AnswerStore } from "../ai_answers";
-import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionVerdict } from "../types";
+import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionDecision, SuggestionSubject, SuggestionVerdict } from "../types";
 import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, takeBack, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
@@ -75,8 +76,8 @@ export interface SuggestSource {
   autonomy: Accessor<Record<PolicyKind, Autonomy>>;
   counts: () => Partial<Record<PolicyKind, Counts>>;
   // Counts the decision and keeps it with the note. `key` is the
-  // suggestion's dismissal key.
-  count: (kind: PolicyKind, decision: SuggestionVerdict, about: { key: string; text: string }) => void;
+  // suggestion's dismissal key, `about` what a dismissed one proposed.
+  count: (kind: PolicyKind, decision: SuggestionVerdict, of: { key: string; text: string; about?: SuggestionSubject }) => void;
   // The trust ladder: whether "Do this without asking" is offered for the
   // kind, taking it (the kind becomes Auto), and Auto dropping to Ask after
   // an Undo of something it applied. `last`: what the person last
@@ -84,9 +85,12 @@ export interface SuggestSource {
   trust?: { offer: (kind: PolicyKind) => boolean; shown: (kind: PolicyKind) => void; take: (kind: PolicyKind) => void; drop: (kind: PolicyKind) => void; last: () => Accept | null };
   // Keeps the Ask-tier suggestions still unanswered as the note closes, for
   // Needs you on this device.
-  askLater?: (pageId: string, items: { key: string; kind: PolicyKind; label: string; text: string }[]) => void;
-  // The keys of the note's suggestions dismissed on any device.
-  dismissed: () => Set<string>;
+  askLater?: (pageId: string, items: { key: string; kind: PolicyKind; label: string; text: string; about: SuggestionSubject }[]) => void;
+  // The note's decisions made on any device, and the people not in People
+  // dismissed in any note.
+  decisions: () => { note: SuggestionDecision[]; people: SuggestionDecision[] };
+  // Keeps with the note what was dismissed before it was first saved.
+  saved: (dismissed: SuggestionDecision[]) => void;
   open: (ref: SuggestionRef) => void;
   // Settings › Models and tools, from "AI didn't answer".
   settings?: () => void;
@@ -223,7 +227,7 @@ const collectionLabel = (collection: string) => {
 type Entry = Known["records"][number];
 
 // Whether `name` is written in `text` as whole words, in any case.
-function namedIn(text: string, name: string) {
+export function namedIn(text: string, name: string) {
   const lower = text.toLowerCase();
   const want = name.trim().toLowerCase();
   if (want.length < 3) return false;
@@ -367,11 +371,11 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     dateOrder: () => dateOrder(String(store.me?.account?.preferences?.date_format ?? "")),
     autonomy,
     counts: () => suggestionCounts(store),
-    count(kind, decision, about) {
-      if (decision === "accepted") lastAccept = { kind, at: Date.now(), about };
+    count(kind, decision, of) {
+      if (decision === "accepted") lastAccept = { kind, at: Date.now(), about: of };
       countSuggestion(store, kind, decision === "accepted" || decision === "kept");
       const id = page.pageId();
-      if (id) recordDecision(store, id, kind, decision, { key: about.key, text: about.text.slice(0, 500) });
+      if (id) recordDecision(store, id, kind, decision, { key: of.key, text: of.text.slice(0, 500), ...(of.about ? { about: of.about } : {}) });
     },
     trust: {
       offer: (kind) => trustOffer(store, kind),
@@ -381,9 +385,13 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       last: () => lastAccept
     },
     askLater: (pageId, items) => keepAskLater(store, store.serverId(pageId), items, sealed()),
-    dismissed() {
+    decisions() {
       const id = page.pageId();
-      return id ? dismissedKeys(noteDecisions(store, id)()) : new Set();
+      return { note: id ? noteDecisions(store, id)() : [], people: dismissedPeople(store)() };
+    },
+    saved(dismissed) {
+      const id = page.pageId();
+      if (id) for (const d of [...dismissed].reverse()) if (d.data) recordDecision(store, id, d.kind, "dismissed", d.data);
     },
     open(ref) {
       if (ref.kind === "note") page.open({ wiki: ref.title });
@@ -853,13 +861,42 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // one's menu.
   const alias = new Map<string, string>();
   const placed = new Map<string, Placed>();
-  // Dismissed suggestions, by what they were and the words they were about,
-  // so one stays dismissed when its text moves.
-  const dismissed = new Set<string>();
+  // What is dismissed in a note not yet saved, newest first; the note takes
+  // it over once it has an id.
+  let dismissed: SuggestionDecision[] = [];
+  const keepDismissed = (kind: SuggestionDecision["kind"], data: NonNullable<SuggestionDecision["data"]>) => {
+    if (!source()?.pageId()) dismissed = [{ id: data.key, kind, decision: "dismissed", data, created_at: "" }, ...dismissed];
+  };
+  createEffect(on(() => source()?.pageId() ?? null, (id) => {
+    if (!id || !dismissed.length) return;
+    const rows = dismissed;
+    dismissed = [];
+    source()!.saved(rows);
+  }, { defer: true }));
   // The mistakes underlined in the last frame, by key.
   const checksShown = new Map<string, CheckShown>();
   const aiQuote = (item: AiShown) => `ai|${item.suggestion.kind}|${item.text.toLowerCase()}`;
   const localQuote = (v: Shown) => `local|${v.kind}|${v.text.toLowerCase()}`;
+  // What each proposes, as a dismissal of it is kept and looked up.
+  const aiSubject = (item: AiShown, s: SuggestSource): SuggestionSubject => {
+    const { kind, fields, same_as } = item.suggestion;
+    if (kind === "task" || kind === "event") return planSubject(fields, item.block.text, item.from - item.block.from, item.to - item.block.from);
+    const [entry] = entriesFor(s, item.suggestion);
+    return { names: [fields.name || fields.title || item.text], record: same_as?.id ?? (entry ? entryId(entry) : null) };
+  };
+  const localSubject = (v: Shown): SuggestionSubject => {
+    if (v.kind === "date") {
+      const { date, time } = v.refs[0] as DateRef;
+      const block = blockAt(v.from);
+      const at = date ? `${date}${time ? `T${time}` : ""}` : time ? `T${time}` : "";
+      return block ? planSubject({ title: localTitle(v.from, v.to), due_on: at }, block.text, v.from - block.from, v.to - block.from) : {};
+    }
+    const id = (r: SuggestionRef) => (r.kind === "record" ? entryId(r) : r.kind === "note" ? r.id : r.kind === "tag" ? `#${r.name}` : null);
+    return {
+      names: [...new Set([v.text, ...v.refs.map((r) => (r.kind === "note" ? r.title : r.kind === "record" || r.kind === "tag" ? r.name : v.text))])],
+      record: v.refs.length === 1 ? id(v.refs[0]) : null
+    };
+  };
   const applied = new Set<string>();
   // What a suggestion's card or menu was opened on, by kind and sentence: the
   // person decides on it, so Auto leaves it alone. A match's own key won't
@@ -898,7 +935,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // when the note closes, the editor moves to another note or the window
   // goes. `keep` is taken from the source then: by the time the editor's
   // cleanup runs, the source may be gone.
-  let asking: { pageId: string | null; items: { key: string; kind: PolicyKind; label: string; text: string }[]; keep?: SuggestSource["askLater"] } = { pageId: null, items: [] };
+  let asking: { pageId: string | null; items: Parameters<NonNullable<SuggestSource["askLater"]>>[1]; keep?: SuggestSource["askLater"] } = { pageId: null, items: [] };
   const keepAsking = () => {
     if (asking.keep && asking.pageId) asking.keep(asking.pageId, asking.items);
     asking = { pageId: null, items: [] };
@@ -1097,11 +1134,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // keystroke included; the memos hold back the refresh until they differ.
   const valuesSpec = createMemo(() => JSON.stringify(source()?.values?.spec() ?? null));
   const decided = createMemo(() => JSON.stringify([...(source()?.values?.decided() ?? [])]));
-  const dismissedCount = createMemo(() => source()?.dismissed().size);
+  const dismissals = createMemo(() => {
+    const d = source()?.decisions();
+    return d && [...d.note.filter((x) => x.decision === "dismissed"), ...d.people].map((x) => x.id).join(" ");
+  });
   createEffect(on([valuesSpec, decided], () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
-  createEffect(on(dismissedCount, () => edit.refresh(), { defer: true }));
+  createEffect(on(dismissals, () => edit.refresh(), { defer: true }));
   // The note's Suggestions choice and the reading of what kind of note it is.
   const anyway = createMemo(() => source()?.anyway());
   const noteKind = createMemo(() => source()?.context().kind);
@@ -1131,9 +1171,18 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const caretBlock = caret == null ? null : frame.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
     const autonomy = s.autonomy();
     const counts = s.counts();
-    const elsewhere = s.dismissed();
-    // A note not yet saved keeps its dismissals for this session only.
-    const gone = (key: string) => (s.pageId() ? elsewhere.has(key) : dismissed.has(key));
+    const { note, people } = s.decisions();
+    const decisions = [...dismissed, ...note].filter((d) => d.decision === "dismissed");
+    // The note's text without the sentence holding [from, to).
+    const others = (from: number, to: number) => () => {
+      const own = blockAt(from);
+      return frame.blocks.flatMap((b) => {
+        if (b !== own) return [b.text];
+        const [start, end] = sentenceBounds(b.text, from - b.from, to - b.from);
+        return [b.text.slice(0, start), b.text.slice(end)];
+      });
+    };
+    const gone = (x: { from: number; to: number }, p: () => Proposed) => (decisions.length + people.length > 0) && isDismissed(decisions, people, p(), others(x.from, x.to));
 
     const ctx = s.context();
     const today = isoDate(new Date());
@@ -1152,7 +1201,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     const localAutos: LocalAuto[] = [];
     let visible = s.on() ? input.visible.filter((v) => {
-      if (gone(localQuote(v))) return false;
+      if (gone(v, () => ({ key: localQuote(v), kind: v.kind === "date" ? "task" : "link", text: v.text, about: localSubject(v) }))) return false;
       const block = blockAt(v.from);
       if (v.kind === "date" && block) {
         if (isMaking("task", v.text, block)) return false;
@@ -1229,7 +1278,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const group = ids.map((id) => grouped.get(id)).find(Boolean);
       if (group) { also.push({ from: item.from, to: item.to, key: group, style: "ai" }); continue; }
       for (const id of ids) grouped.set(id, item.key);
-      if (gone(aiQuote(item)) || applied.has(item.key) || isMaking(sug.kind, item.text, item.block)) continue;
+      if (applied.has(item.key) || isMaking(sug.kind, item.text, item.block)) continue;
+      if (gone(item, () => ({ key: aiQuote(item), kind: sug.kind, text: item.text, about: aiSubject(item, s) }))) continue;
       // An answer about the words of the card that is open.
       if (deciding && item.block.text.includes(deciding.text) && item.from < deciding.to && deciding.from < item.to) held.add(holdKey(sug.kind, item));
       if ((sug.kind === "task" || sug.kind === "event") && accepted.length) {
@@ -1309,10 +1359,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       pageId: pageNow,
       keep: s.askLater,
       items: [
-        ...shownAi.filter((a) => autonomy[a.suggestion.kind] === "ask").map((a) => ({ key: aiQuote(a), kind: a.suggestion.kind, label: a.suggestion.label, text: a.text })),
+        ...shownAi.filter((a) => autonomy[a.suggestion.kind] === "ask").map((a) => ({ key: aiQuote(a), kind: a.suggestion.kind, label: a.suggestion.label, text: a.text, about: aiSubject(a, s) })),
         ...visible.flatMap((v) => {
           const kind = localKind(v, blockAt(v.from), frame.blocks, places);
-          return autonomy[kind] === "ask" ? [{ key: localQuote(v), kind, label: `${ASK_LABEL[kind]} “${v.text}”`, text: v.text }] : [];
+          return autonomy[kind] === "ask" ? [{ key: localQuote(v), kind, label: `${ASK_LABEL[kind]} “${v.text}”`, text: v.text, about: localSubject(v) }] : [];
         })
       ]
     };
@@ -1335,7 +1385,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     checksShown.clear();
     if (s.ai().on && s.checks()) {
       for (const c of ai.checks(frame.blocks)) {
-        if (gone(c.dismissKey) || extra.some((x) => x.from < c.to && c.from < x.to)) continue;
+        if (decisions.some((d) => d.data?.key === c.dismissKey) || extra.some((x) => x.from < c.to && c.from < x.to)) continue;
         checksShown.set(c.key, c);
         extra.push({ from: c.from, to: c.to, key: c.key, style: "check" });
       }
@@ -2010,8 +2060,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   }
 
   function dismissAi(item: AiShown, src: SuggestSource) {
-    dismissed.add(aiQuote(item));
-    src.count(item.suggestion.kind, "dismissed", { key: aiQuote(item), text: item.text });
+    const of = { key: aiQuote(item), text: item.text, about: aiSubject(item, src) };
+    keepDismissed(item.suggestion.kind, of);
+    src.count(item.suggestion.kind, "dismissed", of);
   }
 
   // Words to look for related records with.
@@ -2173,7 +2224,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   }
 
   function dismissLocal(s: Shown, kind: PolicyKind, src: SuggestSource, run: (fn: () => void) => () => void): Action {
-    return { label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(localQuote(s)); src.count(kind, "dismissed", { key: localQuote(s), text: s.text }); edit.refresh(); }) };
+    return { label: "Dismiss", slot: "dismiss", run: run(() => {
+      const of = { key: localQuote(s), text: s.text, about: localSubject(s) };
+      keepDismissed(kind, of);
+      src.count(kind, "dismissed", of);
+      edit.refresh();
+    }) };
   }
 
   function aiGroups(p: Placed, src: SuggestSource, run: (fn: () => void) => () => void): Group[] {
@@ -2306,7 +2362,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // Another dot's card only closes, on Escape.
   function dotKey(e: KeyboardEvent, d: Dot) {
     if (!open() || !["Enter", "Escape", "ArrowDown", "ArrowUp"].includes(e.key)) return;
-    if (!isOpen(d)) { if (e.key === "Escape") { e.preventDefault(); closeMenu(); } return; }
+    if (!isOpen(d)) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); } return; }
     if (e.repeat && e.key === "Enter") e.preventDefault();
     else key(e);
   }
@@ -2428,7 +2484,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const dismiss = () => {
       const { dismissKey, check } = c();
       close();
-      dismissed.add(dismissKey);
+      keepDismissed("check", { key: dismissKey, text: check.quote });
       source()?.dismissCheck(dismissKey, check.quote);
       edit.refresh();
     };

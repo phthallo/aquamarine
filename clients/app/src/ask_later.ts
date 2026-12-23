@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import type { Store } from "./store";
 import type { PolicyKind } from "./suggest_policy";
+import type { SuggestionSubject } from "./types";
 import { countSuggestion } from "./suggest_setting";
 import { recordDecision } from "./suggest_decisions";
 import { PERSON_RULES } from "./ai_answers";
@@ -10,7 +11,7 @@ import { PERSON_RULES } from "./ai_answers";
 // answered in the note or dismissed. Where notes are encrypted they are
 // kept in memory only, as their words are the note's. A person carries the
 // rules they were proposed under.
-export interface AskLater { key: string; pageId: string; kind: PolicyKind; label: string; text: string; rules?: number }
+export interface AskLater { key: string; pageId: string; kind: PolicyKind; label: string; text: string; about?: SuggestionSubject; rules?: number }
 
 const KEY = "aquamarine.ask-later";
 const LIMIT = 50;
@@ -64,5 +65,5 @@ export function openAskLater(store: Store, pageId: string) {
 export function dismissAskLater(store: Store, item: AskLater) {
   save(store, askLater(store).filter((a) => !(a.pageId === item.pageId && a.key === item.key)), inMemory.has(store.accountId ?? ""));
   countSuggestion(store, item.kind, false);
-  recordDecision(store, item.pageId, item.kind, "dismissed", { key: item.key, text: item.text.slice(0, 500) });
+  recordDecision(store, item.pageId, item.kind, "dismissed", { key: item.key, text: item.text.slice(0, 500), ...(item.about ? { about: item.about } : {}) });
 }
