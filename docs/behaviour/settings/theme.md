@@ -126,7 +126,7 @@ After any of these the user is left on the Appearance tab (or the subpage they w
 - Beside a small month, each coming item's title has a line of its own.
 - The star on a note in the page tree shows only on starred notes; "Star" and "Unstar" stay in the row's menu.
 - The narrow-window drawer covers the page in white, with a black line on its edge.
-- In a landscape window under 1280 px wide there is no tab strip; the screen shown fills the pane, and the button that collapses the sidebar sits above the bell in the sidebar's icon column.
+- In a landscape window under 1280 px wide there is no tab strip; the screen shown fills the pane, and the button that collapses the sidebar sits near the bottom of the sidebar's icon column.
 - On the Notes screen the sidebar's Notes panel closes, as the screen shows the notes itself, and a Notes link shows in the sidebar's icon column. Neither is saved to the member's sidebar preference. The collapse button is hidden there, as the panel can't open.
 - The task lists show a bar under the pane with "Previous", "Page N of M" and "Next" instead of a scroll bar's worth of scrolling; a page is the pane's height less 48 px, so the last row of one page is the first of the next.
 - The calendar's hours are at least 56 px high. With "Fit day" on, the hours that fit show at once and a bar under the grid reads "Earlier", the hours shown, and "Later"; it opens on the page with the current hour. Held upright, the calendar opens on 3 days until a view is picked in that session. A day's daily note button is 48 px.
