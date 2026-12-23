@@ -92,7 +92,8 @@ export function AiSettingsPanel(props: { store: Store }) {
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
           <Row label="About me" hint="Sent with every request, with the note “Memory”." block>
-            <textarea rows={3} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
+            <textarea class="instructions" rows={4} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} ref={(el) => queueMicrotask(() => fitText(el))}
+              onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
           </Row>
         </div>

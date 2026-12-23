@@ -397,9 +397,6 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
   onMount(() => { for (const section of [Extensions, ExtensionSources, Import]) void section.preload(); });
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
-  let panel: HTMLDivElement | undefined;
-  // Only the section scrolls beside the list, so a new section starts at its top.
-  createEffect(on([tab, sub], () => { if (panel) panel.scrollTop = 0; }, { defer: true }));
   const tile = useTileSize(() => head);
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
@@ -485,17 +482,13 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                   <button
                     type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
                     aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={(e) => { setTab(name); followRoute(e.currentTarget); }}
-                    ref={(el) => createEffect(() => {
-                      // At narrow widths the tabs scroll sideways; keep the chosen one in view.
-                      if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
-                    })}
                   >{name}</button>
                 )}</For>
               </div>
             )}</For>
           </div>
           <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}
-            ref={(el) => { panel = el; el.addEventListener("keydown", panelKey); }}>
+            ref={(el) => el.addEventListener("keydown", panelKey)}>
             <h2 class="settings-title">
               <Show when={subLabel()} fallback={tab()}>{(label) => (
                 <>
