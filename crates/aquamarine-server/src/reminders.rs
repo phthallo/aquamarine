@@ -24,6 +24,11 @@ const DAY_START: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).expect("a valid ti
 const LATE: TimeDelta = TimeDelta::hours(12);
 /// At most this many reminders a run, so one run stays short.
 const BATCH: i64 = 500;
+/// The time a task's reminder is for and how long before it, as text. Each
+/// one sent is kept in `reminded_for`, so a task moved away and back is not
+/// reminded of the same time twice.
+const REMINDS_FOR: &str =
+    "(COALESCE(t.scheduled_at::text, t.due_on::text) || ' ' || t.reminder_minutes)";
 
 /// When a task's reminder is due, in UTC.
 pub(crate) fn due_at(
@@ -89,18 +94,19 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
     let now = time::now();
     let mut tx = pool.begin().await?;
     // Due dates are read a day ahead: the zone decides the exact time.
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT t.id, t.account_id, t.title, t.scheduled_at, t.due_on, t.reminder_minutes, \
            COALESCE(t.assignee_id, t.reminder_user_id) AS reminded_user, a.preferences \
          FROM tasks t JOIN accounts a ON a.id = t.account_id \
          WHERE t.reminder_minutes IS NOT NULL AND t.reminded_at IS NULL \
+           AND {REMINDS_FOR} <> ALL (t.reminded_for) \
            AND t.status NOT IN ('done', 'wont_do') \
            AND ((t.scheduled_at IS NOT NULL \
                  AND t.scheduled_at - make_interval(mins => t.reminder_minutes) <= $1) \
              OR (t.scheduled_at IS NULL AND t.due_on <= ($1::date + 1 + t.reminder_minutes / 1440))) \
          ORDER BY t.scheduled_at NULLS LAST, t.due_on LIMIT $2 \
-         FOR UPDATE OF t SKIP LOCKED",
-    )
+         FOR UPDATE OF t SKIP LOCKED"
+    ))
     .bind(now)
     .bind(BATCH)
     .fetch_all(&mut *tx)
@@ -119,6 +125,7 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
         if at > now {
             continue;
         }
+        let mut sent = false;
         if now - at <= LATE {
             let title: String = row.try_get("title")?;
             let body = when(scheduled_at, due_on, zone, &stored);
@@ -138,6 +145,7 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
                 .then_some(user),
                 None => None,
             };
+            sent = user.is_none() || member.is_some();
             match (user, member) {
                 (Some(_), Some(user)) => {
                     notifications::notify_member(
@@ -167,11 +175,16 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
                 }
             }
         }
-        sqlx::query("UPDATE tasks SET reminded_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(&format!(
+            "UPDATE tasks t SET reminded_at = $2, reminded_for = CASE WHEN $3 \
+               THEN reminded_for || {REMINDS_FOR} ELSE reminded_for END \
+             WHERE id = $1"
+        ))
+        .bind(id)
+        .bind(now)
+        .bind(sent)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(())

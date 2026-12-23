@@ -517,7 +517,8 @@ impl Stored {
         if resized && !self.resizing_for_focus {
             self.f.duration_before_focus = None;
         }
-        // A reminder is sent once for each time the task is set to.
+        // A reminder is sent once for each time the task is set to; the times
+        // already sent for stay in `reminded_for`.
         if before.is_some_and(|b| {
             (b.scheduled_at, b.due_on, b.reminder_minutes)
                 != (self.f.scheduled_at, self.f.due_on, self.f.reminder_minutes)
