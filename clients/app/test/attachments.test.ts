@@ -24,12 +24,15 @@ function server() {
   const posts: { query: URLSearchParams; type: string; body: Uint8Array }[] = [];
   let refuse: { status: number; body: Record<string, unknown> } | null = null;
   let loseAnswer = false;
+  let offline = false;
+  let held: Promise<void> | null = null;
   let onRead: (() => void) | null = null;
   const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
   const fetch = async (input: string, init: RequestInit = {}) => {
     const url = new URL(input);
     const path = url.pathname.replace("/api/v1", "");
     if (init.method === "POST" && path === "/attachments") {
+      if (offline) throw new TypeError("Failed to fetch");
       const body = init.body instanceof Uint8Array ? init.body : new Uint8Array(await (init.body as Blob).arrayBuffer());
       const type = (init.headers as Record<string, string>)["Content-Type"];
       posts.push({ query: url.searchParams, type, body });
@@ -47,6 +50,7 @@ function server() {
       };
       rows.push(row);
       bytes.set(row.id, body);
+      await held;
       if (loseAnswer) return json(503, { error: "the answer was lost" });
       return json(201, row);
     }
@@ -84,6 +88,14 @@ function server() {
     // `extra`: the rest of the error body, as the 413 of a full workspace has.
     refuse: (reason: string | null, status = 422, extra: Record<string, unknown> = {}) => { refuse = reason == null ? null : { status, body: { error: reason, ...extra } }; },
     loseAnswers: (on: boolean) => { loseAnswer = on; },
+    unreachable: (on: boolean) => { offline = on; },
+    // Files are stored, but their uploads aren't answered until the returned
+    // function is called.
+    holdAnswers: () => {
+      let release = () => {};
+      held = new Promise((done) => { release = () => { held = null; done(); }; });
+      return () => release();
+    },
     reading: (fn: (() => void) | null) => { onRead = fn; }
   };
 }
@@ -258,6 +270,85 @@ describe("attachments", () => {
     expect(earlier!.id).toBe(kept);
     expect(earlier!.content_type).toBe("image/png");
     expect([...(await other.versionBytes(now, earlier!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("tries an upload that found no server again after a sync, and leaves a refused one", async () => {
+    const { srv, attachments } = setUp();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      srv.refuse("Files can be at most 25 MB", 413);
+      attachments.add(png("large.png"), note().edit);
+      await idle(attachments);
+      srv.refuse(null);
+      srv.unreachable(true);
+      attachments.add(png(), note().edit);
+      await idle(attachments);
+      srv.unreachable(false);
+      vi.advanceTimersByTime(60_000);
+      attachments.retryUnsent();
+      await vi.waitFor(() => expect(attachments.uploads.map((u) => u.name)).toEqual(["large.png"]));
+      expect(srv.rows.map((r) => r.name)).toEqual(["photo.png"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("sends files of one capture one after another, and skips one that is discarded while it waits", async () => {
+    const { srv, attachments } = setUp();
+    const { doc, edit } = note();
+    const answer = srv.holdAnswers();
+    const [, second] = ["a.png", "b.png", "c.png"].map((name) => attachments.add(png(name), edit, null, { inTurn: true }));
+    await vi.waitFor(() => expect(attachments.uploads.map((u) => u.waiting)).toEqual([false, true, true]));
+    attachments.discard(second.id);
+    answer();
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    expect(srv.rows.map((r) => r.name)).toEqual(["a.png", "c.png"]);
+    expect(doc.text).toBe("![[a.png]]![[c.png]]");
+  });
+
+  it("stores one file when an upload is stopped as it ends and then started again", async () => {
+    const { srv, attachments } = setUp();
+    const answer = srv.holdAnswers();
+    const upload = attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(srv.rows).toHaveLength(1));
+    const first = upload.id;
+    expect(attachments.stop([upload])).toEqual([upload]);
+    expect(attachments.restart(upload)).toBe("![[photo.png]]");
+    answer();
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    await vi.waitFor(() => expect(srv.rows).toHaveLength(1));
+    expect(srv.rows[0].id).toBe(upload.id);
+    expect(upload.id).not.toBe(first);
+    expect(attachments.list()).toHaveLength(1);
+  });
+
+  it("sends nothing once the workspace is left while a file is being sealed", async () => {
+    const keys = sealedKeys();
+    let sealed!: () => void;
+    const slow = new Promise<void>((done) => { sealed = done; });
+    const seal = vi.fn(async (...args: Parameters<AttachmentKeys["seal"]>) => { await slow; return keys.seal(...args); });
+    const { srv, attachments, held } = setUp({ ...keys, seal });
+    const upload = attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(seal).toHaveBeenCalled());
+    held.generation++;
+    held.account = "a-other";
+    attachments.clear();
+    sealed();
+    await upload.sent;
+    expect(srv.posts).toEqual([]);
+    expect(attachments.list()).toEqual([]);
+  });
+
+  it("deletes a file from the server when it is discarded as its upload ends", async () => {
+    const { srv, attachments } = setUp();
+    const { doc, edit } = note();
+    const answer = srv.holdAnswers();
+    const upload = attachments.add(png(), edit);
+    await vi.waitFor(() => expect(srv.rows).toHaveLength(1));
+    attachments.discard(upload.id);
+    answer();
+    await vi.waitFor(() => expect(srv.rows).toEqual([]));
+    await upload.sent;
+    expect(attachments.find("photo.png")).toBeNull();
+    expect(doc.text).toBe("");
   });
 
   it("keeps the file key the server stored when a sealed upload is tried again after a lost answer", async () => {

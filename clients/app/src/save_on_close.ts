@@ -7,11 +7,11 @@ const CLOSE_WAIT_MS = 3000;
 // Saves the store's newest state when the app is closed, reloaded or hidden.
 // A sealed save is asynchronous, so the browser is asked to hold the page
 // ("leave site?") while one is running, and the desktop window waits for it.
-// Changes still not kept on this device after that wait (Store.unsaved: a
-// save that did not finish, writes it could not seal, capture messages held
-// in memory) are lost on quitting, so the desktop app's Quit asks
-// `closeAnyway` first and stays open unless it answers true. Closing the
-// desktop window only hides it to the tray.
+// Changes still not kept on this device after that wait (Store.losesOnClose:
+// a save that did not finish, writes it could not seal, capture messages
+// held in memory, files not uploaded) are lost on quitting, so the desktop
+// app's Quit asks `closeAnyway` first and stays open unless it answers true.
+// Closing the desktop window only hides it to the tray.
 // Deletes waiting out their Undo window are sent only once the page is
 // really going (pagehide, the desktop window closing to the tray or
 // quitting): a hidden page, or one whose "leave site?" is answered with
@@ -28,7 +28,7 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
   };
   const leaving = (e: BeforeUnloadEvent) => {
     save();
-    if (store.unsaved) e.preventDefault();
+    if (store.losesOnClose) e.preventDefault();
   };
   // The desktop window waits on its close request instead; a reload there
   // saves without asking.
@@ -62,7 +62,7 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
       // hold says so to the tray, which otherwise takes the webview for dead.
       if (asking) return void invoke("quit_hold", { hold: true }).catch(() => {});
       await saved();
-      if (store.unsaved) {
+      if (store.losesOnClose) {
         asking = true;
         // The tray ends the app on its own if the webview never answers; this
         // stops it while the person decides.

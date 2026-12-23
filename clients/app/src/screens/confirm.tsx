@@ -46,15 +46,22 @@ export async function withUnopenedKeys(title: string, anyway: string, act: (conf
   }
 }
 
+// Files not uploaded yet are lost with the workspace, so leaving asks first.
 // Writes not yet sent stay on this device and go once this person opens the
 // workspace again. Only signing out puts that off until the next sign-in,
-// so only it asks. Resolves true when there are none.
-export async function confirmLeave(store: { pending: number }, action: string): Promise<boolean> {
-  const n = store.pending;
-  if (!n || action !== "Sign out") return true;
-  return confirm(`${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet`, {
-    body: `${n === 1 ? "It syncs" : "They sync"} when you sign in again on this device.`, action
-  });
+// so only it asks about them. Resolves true when there is nothing to ask.
+export async function confirmLeave(store: { pending: number; heldFiles(signOut: boolean): number }, action: string): Promise<boolean> {
+  const signOut = action === "Sign out";
+  const files = store.heldFiles(signOut);
+  const n = signOut ? store.pending : 0;
+  const unsynced = `${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet`;
+  const syncs = `${n === 1 ? "It syncs" : "They sync"} when you sign in again on this device.`;
+  if (files) {
+    return confirm(`${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet`, {
+      body: `If you ${signOut ? "sign out" : "leave this workspace"} now, you lose ${files === 1 ? "it" : "them"}.${n ? ` ${unsynced}. ${syncs}` : ""}`, action, danger: true
+    });
+  }
+  return !n || confirm(unsynced, { body: syncs, action });
 }
 
 // For an editor dialog: `touched` goes on its input and change events, and

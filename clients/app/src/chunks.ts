@@ -41,6 +41,8 @@ function markReload() {
 export interface Reloading {
   serverVersion: () => Promise<ServerVersion | null>;
   save: () => Promise<unknown>;
+  // Words or files wait in a write box, which the save doesn't keep.
+  holdsDraft: () => boolean;
 }
 let app: Reloading | null = null;
 export function reloadWith(reloading: Reloading) {
@@ -61,7 +63,7 @@ export async function missingChunk() {
   if (inTauri()) return void ask(UPDATED);
   // With the server still on this build, a reload would load the same files.
   if (app && !staleClient(await app.serverVersion().catch(() => null))) return void ask(NOT_LOADED);
-  if (!markReload()) return void ask(UPDATED);
+  if (app?.holdsDraft() || !markReload()) return void ask(UPDATED);
   if (app) await app.save().catch(() => {});
   reloadApp();
 }

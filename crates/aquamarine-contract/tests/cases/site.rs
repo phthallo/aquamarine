@@ -694,7 +694,7 @@ fn web_app_policy(resp: &Resp) -> Outcome {
     let relay = STANDARD.encode(Sha256::digest(relay.trim()));
     let expected = format!(
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-{relay}' 'nonce-{nonce}'; worker-src 'self' blob:; \
-         connect-src 'self' https:; img-src 'self' data: blob: http: https:; \
+         connect-src 'self' https:; img-src 'self' data: blob: http: https:; media-src 'self' blob:; \
          style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
          base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     );

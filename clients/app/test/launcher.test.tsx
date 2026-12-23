@@ -56,6 +56,10 @@ async function boot(options: { signedIn?: boolean; clipboard?: string | null; ta
   return { server, storage, store, bridge, show, capture };
 }
 
+// jsdom has no blob URLs.
+Object.assign(URL, { createObjectURL: () => "blob:test/1", revokeObjectURL: () => {} });
+const photo = new File(["x"], "image.png", { type: "image/png" });
+
 const writeBox = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Write to today's note" });
 const openTab = () => screen.getByRole("tab", { selected: true }).textContent;
 
@@ -182,10 +186,8 @@ describe("launcher window", () => {
     expect(box.value).toBe("");
     fireEvent.input(box, { target: { value: "call the dentist" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    // A picture is sent with the words as soon as it is pasted or dropped.
-    const files = { files: [new File(["x"], "photo.png", { type: "image/png" })], types: ["Files"] };
-    fireEvent.paste(box, { clipboardData: files });
-    fireEvent.drop(box, { dataTransfer: files });
+    // A picture waits in the box with the words.
+    fireEvent.paste(box, { clipboardData: { files: [photo], getData: () => "" } });
     // The box's own handling of pasted text is the browser's, unless stopped.
     expect(fireEvent.paste(box, { clipboardData: { files: [], types: ["text/plain"] } })).toBe(true);
     expect(store.accountId).toBe("a1");
@@ -197,9 +199,46 @@ describe("launcher window", () => {
     await vi.waitFor(() => expect(store.accountId).toBe("a2"));
     await vi.waitFor(async () => expect((await writeBox()).value).toBe("call the dentist"));
     expect(document.activeElement).toBe(await writeBox());
+    expect(await screen.findByRole("list", { name: "Files to send" })).toBeTruthy();
     expect(JSON.stringify(server.state.pages)).not.toContain("call the dentist");
+    expect(server.state.attachments).toEqual([]);
     await store.switchWorkspace("a1");
     await vi.waitFor(async () => expect((await writeBox()).value).toBe("for the first"));
+    expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
+    store.stop();
+  });
+
+  it("asks before it follows the main window's switch while a file isn't uploaded", async () => {
+    const { server, storage, store, show } = await boot({ tab: "write" });
+    server.state.uploadsUnreachable = true;
+    const box = await writeBox();
+    fireEvent.paste(box, { clipboardData: { files: [photo], getData: () => "" } });
+    await screen.findByRole("list", { name: "Files to send" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await vi.waitFor(() => expect(store.attachments.uploads).toHaveLength(1));
+    storage.setItem("account", "a2");
+    show("write");
+    const ask = () => screen.findByRole("dialog", { name: "1 file hasn't uploaded yet" });
+    fireEvent.click(within(await ask()).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(store.accountId).toBe("a1");
+    expect(store.attachments.uploads).toHaveLength(1);
+    show("write");
+    fireEvent.click(within(await ask()).getByRole("button", { name: "Switch" }));
+    await vi.waitFor(() => expect(store.accountId).toBe("a2"));
+    store.stop();
+  });
+
+  it("keeps a photo that isn't sent over tab changes and closing", async () => {
+    const { show, store } = await boot({ tab: "write" });
+    fireEvent.paste(await writeBox(), { clipboardData: { files: [photo], getData: () => "" } });
+    const waiting = () => screen.findByRole("button", { name: /^Remove Pasted image/ });
+    await waiting();
+    fireEvent.click(screen.getByRole("tab", { name: "Search" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Write" }));
+    await waiting();
+    show("write");
+    await waiting();
     store.stop();
   });
 

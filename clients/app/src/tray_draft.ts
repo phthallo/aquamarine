@@ -1,14 +1,17 @@
 import { createMemo, createSignal, untrack, type Accessor, type Signal } from "solid-js";
+import type { Piece } from "./capture_kinds";
 import type { ReadingId } from "./composer_readings";
 import type { Landed } from "./screens/landed";
 import { useStore } from "./solid";
 import type { Store } from "./store";
 
-// Today's write box, whichever tray draws it: the words not sent yet and what
+// A day's write box, whichever tray draws it: the words not sent yet and what
 // the box shows with them. In memory only; Store.trayDrafts holds one for each
-// person and workspace until sign-out.
+// day, person and workspace until sign-out.
 export interface TrayDraft {
   text: Signal<string>;
+  // The photos and files sent with the words.
+  pieces: Signal<Piece[]>;
   // The reading and the task length the person picked for the words.
   picked: Signal<ReadingId | null>;
   length: Signal<number | null>;
@@ -23,6 +26,7 @@ export interface TrayDraft {
 
 export const newTrayDraft = (): TrayDraft => ({
   text: createSignal(""),
+  pieces: createSignal<Piece[]>([]),
   picked: createSignal<ReadingId | null>(null),
   length: createSignal<number | null>(null),
   answer: createSignal(""),
@@ -33,21 +37,26 @@ export const newTrayDraft = (): TrayDraft => ({
 
 export const addLine = (text: string, line: string) => (text.trim() ? `${text}\n${line}` : line);
 
-// The draft of the open person and workspace. Until the person is known the
-// tray has one of its own, which then becomes theirs or joins the one they have.
-export function todayDraft(store: Store): Accessor<TrayDraft> {
+// The draft for today of the open person and workspace.
+export const todayDraft = (store: Store) => keptDraft(store, () => store.keptKey("draft"));
+
+// The draft kept under `key`, which names the person and workspace. Until the
+// person is known (null) the tray has one of its own, which then becomes theirs
+// or joins the one they have.
+export function keptDraft(store: Store, keyOf: () => string | null): Accessor<TrayDraft> {
   const current = useStore(store);
   let own = newTrayDraft();
   return createMemo(() => {
-    const key = current().keptKey("draft");
+    current();
+    const key = keyOf();
     if (!key) return own;
     const kept = store.trayDrafts.get(key);
     if (kept) {
       const typed = untrack(own.text[0]);
-      if (typed.trim()) {
-        own = newTrayDraft();
-        kept.text[1]((text) => addLine(text, typed));
-      }
+      const added = untrack(own.pieces[0]);
+      if (typed.trim() || added.length) own = newTrayDraft();
+      if (typed.trim()) kept.text[1]((text) => addLine(text, typed));
+      if (added.length) kept.pieces[1]((pieces) => [...pieces, ...added]);
       return kept;
     }
     const draft = own;

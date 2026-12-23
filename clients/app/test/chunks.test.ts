@@ -54,18 +54,26 @@ describe("a lazy file missing after a deploy", () => {
     const order: string[] = [];
     reloadApp.mockImplementation(() => order.push("reload"));
     let chunks = await page();
-    chunks.reloadWith({ serverVersion: serving("0000000"), save: async () => { await Promise.resolve(); order.push("saved"); } });
+    chunks.reloadWith({ serverVersion: serving("0000000"), save: async () => { await Promise.resolve(); order.push("saved"); }, holdsDraft: () => false });
     reject(new TypeError(MISSING));
     await vi.waitFor(() => expect(order).toEqual(["saved", "reload"]));
 
     sessionStorage.clear();
     order.length = 0;
     chunks = await page();
-    chunks.reloadWith({ serverVersion: serving(CLIENT_VERSION.commit), save: async () => { order.push("saved"); } });
+    chunks.reloadWith({ serverVersion: serving(CLIENT_VERSION.commit), save: async () => { order.push("saved"); }, holdsDraft: () => false });
     reject(new TypeError(MISSING));
     await vi.waitFor(() => expect(shown()).toBe("Part of Aquamarine didn't load. Reload to try again.Reload"));
     expect(order).toEqual([]);
     reloadApp.mockReset();
+  });
+
+  it("asks before reloading into a newer build while a write box holds something", async () => {
+    const chunks = await page();
+    chunks.reloadWith({ serverVersion: serving("0000000"), save: async () => {}, holdsDraft: () => true });
+    reject(new TypeError(MISSING));
+    await vi.waitFor(() => expect(shown()).toBe("Aquamarine was updated. Reload to get the latest version.Reload"));
+    expect(reloadApp).not.toHaveBeenCalled();
   });
 
   it("reloads again once the window has passed, and counts Chrome's MIME type wording", async () => {
