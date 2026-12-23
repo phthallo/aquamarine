@@ -803,8 +803,9 @@ fn tidy(text: &str) -> String {
     rest.to_string()
 }
 
-/// The text with "every" written as such where it was mistyped ("evry
-/// friday"), for the repeat rules, which read only the word itself.
+/// The text with "every" and its days written as such where they were
+/// mistyped ("evry fridy"), for the repeat rules, which read only the words
+/// themselves.
 fn every_fixed(text: &str) -> String {
     let mut out = text.to_string();
     for w in words(text).iter().rev() {
@@ -812,7 +813,7 @@ fn every_fixed(text: &str) -> String {
             out.replace_range(w.start..w.end, "every");
         }
     }
-    out
+    recurrence::days_spelled(&out).into_owned()
 }
 
 /// The text with the byte ranges `cut` taken out.
@@ -2216,6 +2217,7 @@ mod tests {
             "evry monday tidy my tasks",
             "every weekday at 9am send me a digest of overdue tasks",
             "evry friday sumarise the notes i wrote",
+            "every fridy summarise the notes i wrote",
             "every sunday review my projects and draft next week's plan",
             "every 6 hours tidy my inbox notes",
             "every monday give me a list of tasks without a project",
