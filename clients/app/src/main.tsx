@@ -21,6 +21,7 @@ import { reloadWith, watchMissingChunks } from "./chunks";
 import { preloadRoutes } from "./screens/routes";
 import { preloadSavedPanes } from "./screens/widgets";
 import { registerOfflineShell } from "./offline_shell";
+import { startVoice } from "./voice_on";
 
 watchErrors();
 watchMissingChunks();
@@ -28,6 +29,7 @@ registerOfflineShell();
 fitViewport();
 if (inTauriMobile()) watchAndroidInsets();
 watchKeyboardInset();
+if (!inTauri()) startVoice();
 // The desktop app's launcher window runs the same files with a store of
 // its own, and no workspace folder, extensions, device workflows or task
 // reminders: those run once, in the main window.

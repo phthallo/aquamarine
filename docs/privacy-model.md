@@ -252,6 +252,15 @@ service and records nothing until the person agrees to it. That service gets
 the audio and may send it to its own servers. The answer is stored on the phone
 for that service (`Speech.kt`, `PhoneRecogniser.kt`).
 
+In the web app, text can also be spoken into Today's write box. The browser
+turns the speech into text, and the app gets the words but never the audio. If
+the browser can do this on the device, the app tells it to, and the audio stays
+there. Otherwise the browser sends the audio to its maker's service: Google's in
+Chrome, Apple's in Safari. The box then names the company and starts nothing
+until the person agrees, in encrypted workspaces too. The browser stores the
+answer for each service, and other devices ask again. In a browser with neither,
+the box has no microphone (`clients/app/src/speech.ts`).
+
 Operations on the keys happen only on a desktop with the whole account key:
 making or rotating the account key, turning encryption on, re-keying, passing
 keys on, and making a key token. The server refuses them from other sessions

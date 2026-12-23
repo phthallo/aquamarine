@@ -1,0 +1,285 @@
+// Speaking into the write box with the browser's own SpeechRecognition. The
+// app never gets the audio, only the words. The states and their words match
+// Speech.kt, the Android capture box.
+import { createSignal } from "solid-js"
+
+type Pack = "available" | "downloadable" | "downloading" | "unavailable"
+interface PackOptions { langs: string[]; processLocally: true }
+interface Heard { readonly isFinal: boolean; readonly 0: { readonly transcript: string } }
+
+// TypeScript's own DOM types have neither the constructor nor processLocally.
+interface Recognition {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  processLocally?: boolean
+  onstart: (() => void) | null
+  onresult: ((e: { results: ArrayLike<Heard> }) => void) | null
+  onerror: ((e: { error: string }) => void) | null
+  onend: (() => void) | null
+  start(): void
+  stop(): void
+  abort(): void
+}
+interface RecognitionType {
+  new (): Recognition
+  readonly prototype: Recognition
+  available?: (options: PackOptions) => Promise<Pack>
+  install?: (options: PackOptions) => Promise<boolean>
+}
+
+interface Service { id: "google" | "apple"; name: string }
+// Without a service, recognition runs on the device.
+interface Way { lang: string; service?: Service; pack?: Pack }
+
+export type SpeechState =
+  | "idle" | "consent" | "missing" | "downloading" | "downloaded"
+  | "starting" | "listening" | "stopping"
+  | "paused" | "silent" | "refused" | "stopped" | "offline" | "no-service"
+
+// The write box, as speech needs it.
+export interface SpeechBox {
+  text: () => string
+  // Puts `text` in the box. What followed `to` in the old text now follows
+  // the new words.
+  write: (text: string, to: number) => void
+}
+
+// How long the last words may take after the microphone is stopped.
+const LAST_WORDS = 1000
+
+const recognition = () => {
+  const w = window as { SpeechRecognition?: RecognitionType; webkitSpeechRecognition?: RecognitionType }
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition
+}
+
+// The person's variant of the language, then the one most packs exist for:
+// en-AU, then en-US.
+function variants(lang: string) {
+  const base = new Intl.Locale(lang).language
+  return [...new Set([lang, `${base}-${new Intl.Locale(base).maximize().region}`])]
+}
+
+async function onDevice(Type: RecognitionType): Promise<Way | undefined> {
+  // A browser that doesn't know processLocally ignores it and sends the audio
+  // to its service.
+  if (!Type.available || !Type.install || !("processLocally" in Type.prototype)) return
+  const ways: Way[] = []
+  for (const lang of variants(navigator.language)) {
+    ways.push({ lang, pack: await Type.available({ langs: [lang], processLocally: true }).catch(() => "unavailable" as const) })
+  }
+  return ways.find((w) => w.pack === "available") ?? ways.find((w) => w.pack !== "unavailable")
+}
+
+// Only the browsers whose service has a name we know. Edge, Opera and
+// Chromium also say "Chrome" in their user agent, but not in their brands.
+function online(): Service | undefined {
+  const brands = (navigator as { userAgentData?: { brands: { brand: string }[] } }).userAgentData?.brands
+  if (brands?.some((b) => b.brand === "Google Chrome")) return { id: "google", name: "Google" }
+  if (navigator.vendor.startsWith("Apple")) return { id: "apple", name: "Apple" }
+}
+
+// "agreed", then "worked" once the service has returned words.
+const answerKey = (service: Service) => `speech:${service.id}`
+// Holds the browser version whose service refused, so an update tries again.
+const refusedKey = (service: Service) => `speech_refused:${service.id}`
+
+async function findWays(): Promise<Way[]> {
+  const Type = recognition()
+  if (!Type || window.isSecureContext === false) return []
+  const service = online()
+  const usable = service && localStorage.getItem(refusedKey(service)) !== navigator.userAgent
+  return [await onDevice(Type), usable ? { lang: navigator.language, service } : undefined].filter((w) => w !== undefined)
+}
+
+const languageName = (lang: string) => new Intl.DisplayNames(["en"], { type: "language" }).of(new Intl.Locale(lang).language)
+
+export function createSpeech(box: SpeechBox) {
+  // In order of preference.
+  const [ways, setWays] = createSignal<Way[]>([])
+  const [state, setState] = createSignal<SpeechState>("idle")
+  // Where the words that may still change are in the box's text.
+  const [unsure, setUnsure] = createSignal<{ from: number; to: number } | null>(null)
+  void findWays().then(setWays)
+
+  let session: Recognition | null = null
+  // The words heard in this session, which each result replaces.
+  let said = { from: 0, text: "" }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let ended: (() => void)[] = []
+
+  const active = () => ["starting", "listening", "stopping"].includes(state())
+
+  function begin() {
+    const way = ways()[0]
+    if (!way) return
+    if (way.service) {
+      if (!localStorage.getItem(answerKey(way.service))) return setState("consent")
+      if (!navigator.onLine) return setState("offline")
+    } else if (way.pack !== "available") {
+      return setState(way.pack === "downloading" ? "downloading" : "missing")
+    }
+    listen(way)
+  }
+
+  function listen(way: Way) {
+    const one = new (recognition()!)()
+    session = one
+    said = { from: box.text().length, text: "" }
+    one.lang = way.lang
+    one.interimResults = true
+    // Chrome on Android repeats earlier words in a continuous session.
+    one.continuous = !/Android/.test(navigator.userAgent)
+    if (!way.service) one.processLocally = true
+    one.onstart = () => { if (session === one && state() === "starting") setState("listening") }
+    one.onresult = (e) => { if (session === one) hear(Array.from(e.results), way) }
+    one.onerror = (e) => { if (session === one) fail(e.error, way) }
+    one.onend = () => { if (session === one) end("paused") }
+    setState("starting")
+    try { one.start() } catch { end("stopped") }
+  }
+
+  function hear(results: Heard[], way: Way) {
+    const text = box.text()
+    const to = said.from + said.text.length
+    // Something else emptied or replaced the text.
+    if (text.slice(said.from, to) !== said.text) return end("paused")
+    const gap = /^(zh|ja|th)\b/.test(way.lang) ? "" : " "
+    const join = (part: Heard[]) => part.map((r) => r[0].transcript.trim()).filter(Boolean).join(gap)
+    const sure = join(results.filter((r) => r.isFinal))
+    const all = join(results)
+    if (!all) return
+    if (way.service) localStorage.setItem(answerKey(way.service), "worked")
+    const [before, after] = [text.slice(0, said.from), text.slice(to)]
+    const lead = before && !/\s$/.test(before) ? " " : ""
+    said = { from: before.length, text: lead + all + (/^[\p{L}\p{N}]/u.test(after) ? " " : "") }
+    box.write(before + said.text + after, to)
+    const from = before.length + lead.length
+    setUnsure(all.length > sure.length ? { from: from + sure.length, to: from + all.length } : null)
+  }
+
+  function fail(error: string, way: Way) {
+    // After Pause the person already has what they asked for.
+    if (state() === "stopping") return end("paused")
+    if (error === "no-speech") return end("paused")
+    if (error === "not-allowed") return end("refused")
+    if (error === "language-not-supported" && ways().length > 1) {
+      end("idle")
+      setWays((all) => all.slice(1))
+      return begin()
+    }
+    if (!way.service) return end("stopped")
+    if (error === "service-not-allowed") return end("no-service")
+    if (error !== "network") return end("stopped")
+    if (!navigator.onLine || localStorage.getItem(answerKey(way.service)) === "worked") return end("offline")
+    localStorage.setItem(refusedKey(way.service), navigator.userAgent)
+    setWays((all) => all.filter((w) => w !== way))
+    end("no-service")
+  }
+
+  // Every session ends here. The words already in the box stay.
+  function end(next: SpeechState) {
+    const last = session
+    session = null
+    clearTimeout(timer)
+    setUnsure(null)
+    setState(next === "paused" && !said.text ? "silent" : next)
+    last?.abort()
+    for (const done of ended.splice(0)) done()
+  }
+
+  function pause() {
+    if (state() === "starting") return end("idle")
+    if (state() !== "listening") return
+    setState("stopping")
+    session?.stop()
+    timer = setTimeout(() => end("paused"), LAST_WORDS)
+  }
+
+  // Clears the line. Speak may have been pressed again while a send waited for
+  // the last words, and that session goes on.
+  function dismiss() {
+    if (!active()) setState("idle")
+  }
+
+  return {
+    state,
+    unsure,
+    active,
+    available: () => ways().length > 0,
+    toggle: () => {
+      if (state() === "stopping") end("paused")
+      else if (active()) return pause()
+      begin()
+    },
+    agree: () => {
+      const service = ways()[0]?.service
+      if (!service) return
+      localStorage.setItem(answerKey(service), "agreed")
+      begin()
+    },
+    // Runs from the press itself: a browser refuses a download without one.
+    download: async () => {
+      const way = ways()[0]
+      const install = recognition()?.install
+      if (!way || !install) return
+      setState("downloading")
+      const ok = await install.call(recognition(), { langs: [way.lang], processLocally: true }).catch(() => false)
+      if (ok) setWays((all) => all.map((w) => (w === way ? { ...w, pack: "available" } : w)))
+      if (state() === "downloading") setState(ok ? "downloaded" : "missing")
+    },
+    // The person changed the text from `old` to `next`. Each result repeats
+    // all of the session's words, so after an edit inside them there is no
+    // telling which are new, and listening pauses.
+    typed: (old: string, next: string) => {
+      if (!active()) return dismiss()
+      if (!said.text) return void (said.from = next.length)
+      let from = 0
+      while (from < old.length && old[from] === next[from]) from++
+      let same = 0
+      while (same < old.length - from && same < next.length - from && old.at(-1 - same) === next.at(-1 - same)) same++
+      const moved = next.length - old.length
+      if (from >= said.from + said.text.length) return
+      if (old.length - same > said.from) return end("paused")
+      said.from += moved
+      setUnsure((at) => at && { from: at.from + moved, to: at.to + moved })
+    },
+    // Stops, and resolves when the last words are in the box.
+    finish: async () => {
+      if (state() === "starting") end("idle")
+      if (active()) {
+        const last = new Promise<void>((resolve) => ended.push(resolve))
+        pause()
+        await last
+      }
+      dismiss()
+    },
+    pause,
+    // The person left the box: nothing may listen any more.
+    leave: () => { if (active()) end(state() === "starting" ? "idle" : "paused") },
+    dismiss,
+    // What the box says about the state.
+    line: (): string => {
+      const way = ways()[0]
+      const language = way && languageName(way.lang)
+      switch (state()) {
+        case "idle": return ""
+        case "consent": return `${way?.service?.name} gets the audio and may send it online`
+        case "missing": return `${language} is not downloaded`
+        case "downloading": return `Downloading ${language}`
+        case "downloaded": return `${language} is downloaded`
+        case "starting": return "Starting"
+        case "listening": return "Listening"
+        case "stopping":
+        case "paused": return "Paused"
+        case "silent": return "Nothing heard"
+        case "refused": return "Microphone access is off"
+        case "stopped": return "Voice stopped"
+        case "offline": return "Voice needs a connection"
+        case "no-service": return "No speech service"
+      }
+    }
+  }
+}
+
+export type Speech = ReturnType<typeof createSpeech>
