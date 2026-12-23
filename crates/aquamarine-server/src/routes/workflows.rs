@@ -3478,8 +3478,9 @@ async fn runs_index(
     };
     let mut conn = state.pool.acquire().await?;
     let (workflow, _) = find(&mut conn, &ctx, &id).await?;
+    let (account, user) = (ctx.account.id, ctx.user.id);
     Ok(Json(
-        runs::of_workflow(&mut conn, workflow.id, before, ctx.zone).await?,
+        runs::of_workflow(&mut conn, account, user, workflow.id, before, ctx.zone).await?,
     ))
 }
 

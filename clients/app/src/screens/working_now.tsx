@@ -9,7 +9,8 @@ import type { BrowserTask } from "../types";
 import { sitesDone } from "../browser_task";
 import { fmtMinutes, fmtRelative, fmtTime, noteTitle, quotedDays } from "../format";
 import { plainText } from "../markdown";
-import { sentText, summaryText } from "../ai_session";
+import { summaryText } from "../ai_session";
+import { changes, runResult, type RunResult } from "../run_result";
 import { setTodayTab } from "../needs";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
@@ -19,8 +20,6 @@ import { Button } from "~/ui/button";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { useBox } from "~/ui/responsive";
 import { OpenButton, type WidgetProps } from "./widgets";
-
-const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 
 // Where a run goes on, when not on the server.
 function where(item: WorkItem) {
@@ -124,34 +123,30 @@ function List(props: { store: Store; nav: Nav; items: WorkItem[]; steps?: number
   );
 }
 
-// What came of a run that ended, the first of these that applies, with the
-// change or the error for a second line.
-function outcomeOf(item: FinishedItem): { result: string; tone?: "quiet" | "review" | "failed"; detail?: string | undefined; more?: number } {
-  const review = item.proposed ? `${item.proposed} to review` : "";
-  if (item.status === "failed") {
-    const error = plainText(item.summary);
-    return { result: "Failed", tone: "failed", detail: review && error ? `${review}. ${error}` : review || error };
-  }
-  const failed = item.failed ? `${item.failed} failed` : "";
-  const change = { detail: item.change ? summaryText(item.change) : undefined, more: (item.proposed || item.failed || item.made) - 1 };
-  const after = (count: string) => (count && change.detail ? { ...change, detail: `${count}. ${change.detail}` } : change);
-  if (item.asks) return { result: "Needs an answer", tone: "review", ...after(review || failed) };
-  if (review) return { result: review, tone: "review", ...change };
-  if (failed && !item.made) return { result: failed, tone: "failed", ...change };
-  const sent = item.sent ? { detail: sentText(item.sent) } : undefined;
-  if (item.status === "stopped") return { result: "Stopped", ...(item.made ? after(failed) : sent) };
-  if (item.made) return { result: changes(item.made), ...after(failed) };
-  if (sent) return { result: "Notified you", ...(item.sent > 1 ? sent : undefined) };
-  return { result: "No changes", tone: "quiet" };
+const resultOf = (item: FinishedItem) => runResult({ saving: 0, undone: 0, dismissed: 0, ...item, failed: item.failed ?? 0 });
+
+// What came of a run that ended, with the change or the error for a second
+// line.
+function outcomeOf(item: FinishedItem): { result: string; tone?: RunResult["tone"]; detail?: string | undefined; more?: number } {
+  const { text, tone, also } = resultOf(item);
+  const change = item.status !== "failed" && item.change;
+  const line = change ? summaryText(change) : plainText(item.summary);
+  return {
+    result: text,
+    ...(tone && { tone }),
+    detail: [also, line].filter(Boolean).join(". "),
+    ...(change && { more: (item.proposed || item.failed || item.made) - 1 })
+  };
 }
 
-// The server counts a workflow's runs that left nothing in one row, and those
-// that failed with one error in another. The latest run of such a row
-// changes, so its id is the workflow and the error, which keeps its focus.
+// The server counts a workflow's runs that left nothing in one row, those
+// whose changes were all dismissed or undone in two more, and those that
+// failed with one error in another. The latest run of such a row changes, so
+// its id is the workflow, the result and the error, which keeps its focus.
 // Any other row is a conversation or a session, whose latest run changes too.
 function rowId(item: FinishedItem) {
-  const left = item.asks || item.made || item.sent || item.proposed || item.failed || item.status === "stopped";
-  return item.runs && item.workflow_id && !left ? `${item.workflow_id} ${item.status} ${item.summary}` : item.group_id ?? item.id;
+  const left = item.asks || item.retrying || item.made || item.sent || item.proposed || item.failed || item.status === "stopped";
+  return item.runs && item.workflow_id && !left ? `${item.workflow_id} ${resultOf(item).text} ${item.summary}` : item.group_id ?? item.id;
 }
 
 function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; after?: () => HTMLElement | null | undefined }) {

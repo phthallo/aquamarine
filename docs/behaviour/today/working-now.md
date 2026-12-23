@@ -65,7 +65,7 @@ While no stream is open, or the server's stream does not send these notices, the
 
 ## The tile
 
-Running and finished rows share four columns: the icon, the title, the result (150 px wide) and the time. These widths, and the two limits below, grow with the text on e-ink. A running row has how far along it is in the third column and "Stop" in the fourth. Where the list is 420 px wide or less (476 px on e-ink), in a tile or in the sheet on a phone, there is no time column and the third is 117 px wide: "Stop" and "Show all" start on the same left edge as the results, how far along a run is goes under its title, and a second line leaves out "and 1 more". A widget that narrow also leaves out the steps and the line "From <agent>". In a tile under 285 px wide (323 px on e-ink) the result goes under the title, in place of the change or the error, and "Stop" goes under how far along the run is. The widget has a button that opens Today.
+Running and finished rows share four columns: the icon, the title, the result (150 px wide) and the time. These widths, and the two limits below, grow with the text on e-ink. A running row has how far along it is in the third column and "Stop" in the fourth. Where the list is 420 px wide or less (476 px on e-ink), in a tile or in the sheet on a phone, there is no time column and the third is 130 px wide: "Stop" and "Show all" start on the same left edge as the results, how far along a run is goes under its title, and a second line leaves out "and 1 more". A widget that narrow also leaves out the steps and the line "From <agent>". In a tile under 360 px wide (408 px on e-ink) the result goes under the title, in place of the change or the error, and "Stop" goes under how far along the run is. The widget has a button that opens Today.
 
 Under the running rows, the heading "Recently finished" lists the last runs that ended, the latest first, as many as fit the room left. A tile 280 px tall or more keeps room for one of them while work runs. With nothing running the list has the tile to itself and shows at least one row. "Show all" beside the heading opens the sheet when some are left out. Where no finished row fits under the running rows, the heading and "Show all" show alone, if that line fits.
 
@@ -73,18 +73,24 @@ The widget is blank until the first answer. When that request fails it reads "Wo
 
 A finished row has the icon and the title of a running row, the result, and when the run ended ("5 min ago"). The result is the first of these that applies:
 
-1. "Failed", in bold red;
-2. "Needs an answer", in bold, when it ended with a question to the member that is in "Needs you";
-3. "2 to review", in bold, while changes it proposed are not decided;
-4. "1 failed", in bold red, when a change could not be made and none was made;
-5. "Stopped";
-6. "3 changes";
-7. "Notified you", when it changed nothing but sent the member a notification;
-8. "No changes".
+1. "Retries in 5 min", in bold, when it failed and the server runs it once more;
+2. "Failed", in bold red;
+3. "Needs an answer", in bold, when it ended with a question to the member that is in "Needs you";
+4. "2 to review", in bold, while changes it proposed are not decided;
+5. "1 failed", or "2 changes, 1 failed" when others were made, in bold red, when a change could not be made;
+6. "Stopped";
+7. "Waiting for a device", when it made a change that a device has yet to save;
+8. "3 changes";
+9. "Dismissed", when the member dismissed a change and none is left;
+10. "Undone", when its changes were all undone;
+11. "Notified you", when it changed nothing but sent the member a notification;
+12. "No changes".
 
-A conversation or a session is one row with the title of its last run, and the changes of all its runs are counted. A run that failed has a second line with the error's first line, after "2 to review. " when it also left changes to decide. A run with changes has a second line that names the first one to review, else the first that failed, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "2 to review. " on a row that reads "Needs an answer", and "1 failed. " on one with a failed change that reads "3 changes", "Stopped", or "Needs an answer" with nothing to review. A row with changes to review leaves the failed ones out until those are decided. A run that reads "Notified you" has "2 notifications sent" there when it sent more than one, and a stopped run that changed nothing has "Notification sent" or "2 notifications sent". Other rows have one line. The AI's reply is not shown.
+The [Runs tab](../workflows.md#the-runs-tab) uses the same words for one run. A row here counts the whole session.
 
-A workflow's runs that left nothing (no change made, failed or to review, no notification and no question) are one row at the place of the latest, with "×3" beside the workflow's name. Those that failed with the same first line of the error and left nothing are another such row.
+A conversation or a session is one row with the title of its last run, and the changes of all its runs are counted. A run that failed has a second line with the error's first line, after "2 to review. " when it also left changes to decide. A run with changes has a second line that names the first one to review, else the first that failed, else the first that a device has yet to save, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "2 to review. " on a row that reads "Needs an answer", or "1 failed. " when that row has nothing to review. A row that reads "2 changes, 1 failed" has "Stopped. " or "Waiting for a device. " there when that is so too. A row with changes to review leaves the failed ones out until those are decided. A stopped run that changed nothing has "Notification sent" or "2 notifications sent" on its second line. Other rows have one line. The AI's reply is not shown.
+
+A workflow's runs that left nothing (no change made, failed or to review, no notification, no question and no retry to come) are one row at the place of the latest, with "×3" beside the workflow's name. Those that read "Dismissed" are another such row, those that read "Undone" another, and those that failed with the same first line of the error and left nothing another.
 
 Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab. Pressing another row of a workflow or an agent opens that workflow with its runs. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History.
 
@@ -106,7 +112,7 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab. Press
 | `step_count` | The number of steps in all. |
 | `browser` | On a browser task only: its state, its sites with their last steps, and what waits for the member. |
 
-`finished` holds up to 10 runs that ended in the last 7 days, the latest first: the last of each conversation or session, one for all of a workflow's that left nothing, and one for all of a workflow's that failed with the same error and left nothing. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, and records of changes made without a run. Each has:
+`finished` holds up to 10 runs that ended in the last 7 days, the latest first: the last of each conversation or session, one for all of a workflow's that left nothing, one for all of a workflow's with a change that was dismissed and none left, one for those whose changes were all undone, and one for all of a workflow's that failed with the same error and left nothing. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, and records of changes made without a run. Each has:
 
 | Field | Meaning |
 |---|---|
@@ -117,12 +123,15 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab. Press
 | `workflow_id` | The workflow it was a run of, or null. |
 | `runs` | How many conversations or sessions the item stands for. Over 1 only for a workflow's that left nothing. |
 | `asks` | True when the run ended with a question to the member that is in "Needs you". |
+| `retrying` | True when the run failed and the server runs it once more within 5 minutes. |
 | `made` | How many changes it made, with those that the app saves without asking. This and the counts below are of all runs of the conversation or session in the 7 days. |
+| `saving` | How many of `made` a device has yet to save. |
+| `undone`, `dismissed` | How many of its changes were undone, and how many the member dismissed. |
 | `failed` | How many of its changes could not be made. |
 | `sent` | How many notifications it sent the member. `made` leaves them out. |
 | `proposed` | How many other changes it proposed that are not decided. |
 | `waiting` | How many of its changes wait for a review in "Needs you". The changes of a workflow on Suggest are not counted: they show where they apply. |
-| `change` | `{tool, remote, summary}` of the first change in `proposed`, else of the first in `failed`, else of the first in `made`, else null. The summary is cut to 120 characters. |
+| `change` | `{tool, remote, summary}` of the first change in `proposed`, else of the first in `failed`, else of the first in `saving`, else of the first in `made`, else null. The summary is cut to 120 characters. |
 | `summary` | The first line of the error of a failed run, cut to 120 characters, else empty. |
 
 `GET /api/v1/live` sends the event `working` with no contents to the member's full sessions when the answer changed, with AI on or off. Its `ready` event has `working: true` for a session that gets them.
@@ -196,6 +205,6 @@ The columns have fixed widths, so every title is cut at the same point and the r
 
 ## Open questions and verification
 
-- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/finished-counts-the-whole-session`, `working/finished-with-a-question`, `working/finished-with-a-failed-change`, `working/finished-same-failures-in-one-row`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
+- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/finished-counts-the-whole-session`, `working/finished-with-a-question`, `working/finished-with-a-failed-change`, `working/finished-same-failures-in-one-row`, `working/finished-dismissed-or-undone`, `working/finished-waiting-for-a-device`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

@@ -21,7 +21,7 @@ use super::agent::{self, SELECTION_LIMIT};
 use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::routes::{tasks, workflows};
+use crate::routes::{needs, tasks, workflows};
 use crate::{ApiError, AppState, time};
 
 pub struct RunsController;
@@ -257,19 +257,26 @@ pub(crate) async fn last_try(
 
 /// A page of a workflow's runs, newest first, older than the run `before`
 /// when given, each as a run of a conversation is answered, with
-/// `asked_by`: the outside client that asked for it, or null.
+/// `asked_by`: the outside client that asked for it, or null. `asks` is about
+/// member `user` of workspace `account`.
 pub(crate) async fn of_workflow(
     conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
     workflow: Uuid,
     before: Option<Uuid>,
     zone: Tz,
 ) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS}, started_by, usage FROM ai_runs WHERE workflow_id = $1 \
-         AND NOT context ? 'replay' AND ($2::uuid IS NULL OR (created_at, id) < \
-           (SELECT created_at, id FROM ai_runs WHERE id = $2 AND workflow_id = $1)) \
-         ORDER BY created_at DESC, id DESC LIMIT {RUNS_PAGE}"
+        "SELECT {COLUMNS}, started_by, usage, ({}) AS asks FROM ai_runs r \
+         WHERE workflow_id = $3 \
+         AND NOT context ? 'replay' AND ($4::uuid IS NULL OR (created_at, id) < \
+           (SELECT created_at, id FROM ai_runs WHERE id = $4 AND workflow_id = $3)) \
+         ORDER BY created_at DESC, id DESC LIMIT {RUNS_PAGE}",
+        needs::question_sql()
     ))
+    .bind(account)
+    .bind(user)
     .bind(workflow)
     .bind(before)
     .fetch_all(&mut *conn)
@@ -282,6 +289,7 @@ pub(crate) struct RunFilter<'a> {
     pub(crate) before: Option<Uuid>,
     pub(crate) workflow: Option<Uuid>,
     /// A [`RunStatus`], or `review` for a run with changes still to review.
+    /// `failed` also finds an ended run with a change that failed.
     pub(crate) result: Option<&'a str>,
     pub(crate) days: Option<i32>,
     /// Part of the workflow's name.
@@ -312,7 +320,7 @@ pub(crate) async fn of_member(
         .join(", ");
     let rows = sqlx::query(&format!(
         "SELECT {columns}, r.started_by, r.usage, w.id AS workflow_id, \
-         w.name AS workflow_name \
+         w.name AS workflow_name, ({}) AS asks \
          FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
          WHERE w.account_id = $1 AND w.user_id = $2 AND NOT r.context ? 'replay' \
          AND ($3::uuid IS NULL OR (r.created_at, r.id) < \
@@ -320,10 +328,12 @@ pub(crate) async fn of_member(
          AND ($4::uuid IS NULL OR w.id = $4) \
          AND ($5::text IS NULL OR r.status = $5 OR ($5 = 'review' AND EXISTS \
            (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed' \
-            AND NOT {}))) \
+            AND NOT {})) OR ($5 = 'failed' AND r.status <> 'running' AND EXISTS \
+           (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'failed'))) \
          AND ($6::timestamp IS NULL OR r.created_at >= $6) \
          AND ($7::text IS NULL OR position(lower($7) IN lower(w.name)) > 0) \
          ORDER BY r.created_at DESC, r.id DESC LIMIT {MEMBER_RUNS_PAGE}",
+        needs::question_sql(),
         super::agent::auto_apply_sql()
     ))
     .bind(account)
@@ -349,7 +359,8 @@ pub(crate) async fn of_member(
     Ok(out)
 }
 
-/// The workflow runs `rows`, [`COLUMNS`] with `started_by` and `usage`.
+/// The workflow runs `rows`, [`COLUMNS`] with `started_by`, `usage` and
+/// `asks`: whether Needs you lists the run's question.
 async fn of_rows(
     conn: &mut PgConnection,
     rows: &[PgRow],
@@ -379,6 +390,7 @@ async fn of_rows(
         json["usage"] = row
             .try_get::<Option<Value>, _>("usage")?
             .unwrap_or(Value::Null);
+        json["asks"] = json!(row.try_get::<bool, _>("asks")?);
         // Set on the one retry of a run that failed on a provider error, and
         // on that failed run while its retry waits.
         json["retry_of"] = run.context.get("retry_of").cloned().unwrap_or(Value::Null);

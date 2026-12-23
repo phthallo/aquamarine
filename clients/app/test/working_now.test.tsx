@@ -242,7 +242,7 @@ describe("Working now widget", () => {
     const shown = (row: Element) => [".uc-work-result", ".uc-work-detail"].map((part) => row.querySelector(part)?.textContent);
     const [failed, tidy, notified] = [...el.querySelectorAll(".uc-work-ended")];
     expect(shown(failed)).toEqual(["Failed", "2 to review. No model."]);
-    expect(shown(notified)).toEqual(["Notified you", "2 notifications sent"]);
+    expect(shown(notified)).toEqual(["Notified you", undefined]);
     expect([...tidy.querySelector(".uc-work-name")!.children].map((c) => c.textContent)).toEqual(["Weekly tidy", "Scout"]);
     page.finished = [finished("f4", "Bin night", { sent: 1 })];
     send("working", {});
@@ -263,7 +263,7 @@ describe("Working now widget", () => {
     const rows = [...el.querySelectorAll<HTMLButtonElement>(".uc-work-ended")];
     expect(rows.map((r) => [".uc-work-result", ".uc-work-detail"].map((part) => r.querySelector(part)?.textContent))).toEqual([
       ["Needs an answer", "2 to review. Create task Read, and 1 more"],
-      ["2 changes", "1 failed. Create task Write"],
+      ["2 changes, 1 failed", "Create task Write"],
       ["1 to review", "Create event Mon"]
     ]);
     setTodayTab("timeline");
@@ -273,34 +273,56 @@ describe("Working now widget", () => {
     expect(todayTab()).toBe("needs");
   });
 
-  it("reads \"1 failed\" as the result only when the run saved nothing", async () => {
+  it("says that a change waits for a device, and that a failed run is tried again", async () => {
+    const { el } = await openWidget({ working: true }, {
+      items: [],
+      finished: [
+        finished("f1", "Tidy notes", { made: 2, saving: 1, change: change("Edit note Plan") }),
+        finished("f2", "Lecture recap", { status: "failed", retrying: true, summary: "529 overloaded" })
+      ]
+    });
+    const rows = [...el.querySelectorAll<HTMLElement>(".uc-work-ended")];
+    expect(rows.map((r) => [r.dataset.tone, r.querySelector(".uc-work-result")?.textContent, r.querySelector(".uc-work-detail")?.textContent])).toEqual([
+      [undefined, "Waiting for a device", "Edit note Plan, and 1 more"],
+      ["review", "Retries in 5 min", "529 overloaded"]
+    ]);
+  });
+
+  it("keeps a failed change in the result", async () => {
     const failed = { failed: 1, change: change("Create task Write") };
     const { el } = await openWidget({ working: true }, {
       items: [],
-      finished: [finished("f1", "Plan the week", failed), finished("f2", "Tidy tags", { ...failed, made: 3 }), finished("f3", "Bin night", { ...failed, made: 1, status: "stopped" })]
+      finished: [
+        finished("f1", "Plan the week", failed), finished("f2", "Tidy tags", { ...failed, made: 3 }), finished("f3", "Bin night", { ...failed, made: 1, status: "stopped" })
+      ]
     });
     const rows = [...el.querySelectorAll<HTMLButtonElement>(".uc-work-ended")];
     expect(rows.map((r) => [r.dataset.tone, r.querySelector(".uc-work-result")?.textContent, r.querySelector(".uc-work-detail")?.textContent])).toEqual([
       ["failed", "1 failed", "Create task Write"],
-      [undefined, "3 changes", "1 failed. Create task Write"],
-      [undefined, "Stopped", "1 failed. Create task Write"]
+      ["failed", "3 changes, 1 failed", "Create task Write"],
+      ["failed", "1 change, 1 failed", "Stopped. Create task Write"]
     ]);
   });
 
-  it("counts a workflow's runs that left nothing in one row, and those with one error in another, which keep the focus when it runs again", async () => {
+  it("gives a workflow's runs that left nothing one row for each result, which keeps the focus when it runs again", async () => {
     const people = (id: string, runs: number, more: object = {}) => finished(id, "People pages", { writer: { kind: "workflow", name: "People pages" }, workflow_id: "w1", runs, ...more });
-    const error = { status: "failed", summary: "No model." };
-    const { el, page, send } = await openWidget({ working: true }, { items: [], finished: [people("f3", 3), people("f2", 2, error)] });
-    const rows = [...el.querySelectorAll<HTMLElement>(".uc-work-ended")];
-    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("People pages×33 runsNo changes"), expect.stringContaining("People pages×22 runsFailed")]);
-    for (const [row, runs] of [[rows[0], 4], [rows[1], 5]] as const) {
+    const kinds = [{}, { status: "failed", summary: "No model." }, { undone: 2 }, { dismissed: 1, undone: 1 }];
+    const { el, page, send } = await openWidget({ working: true }, { items: [], finished: kinds.map((more, i) => people(`f${i}`, 3, more)) });
+    // As many rows as the server sends, which the widget cuts to three.
+    fireEvent.click([...el.querySelectorAll("button")].find((b) => b.textContent === "Show all")!);
+    const rows = [...document.querySelectorAll<HTMLElement>(".working-sheet .uc-work-ended")];
+    expect(rows.map((r) => r.querySelector(".uc-work-result")!.textContent)).toEqual(["No changes", "Failed", "Undone", "Dismissed"]);
+    for (const [i, row] of rows.entries()) {
+      const runs = 4 + i;
       row.focus();
-      page.finished = [people(`f${runs}`, runs), people(`e${runs}`, runs, error)];
+      page.finished = kinds.map((more, k) => people(`f${runs}${k}`, runs, more));
       send("working", {});
       await vi.advanceTimersByTimeAsync(1000);
       expect(row.textContent).toContain(`${runs} runs`);
       expect(document.activeElement).toBe(row);
     }
+    // The shared afterEach closes the sheet and waits on a real timer.
+    vi.useRealTimers();
   });
 
   it("keeps the focus in a finished row when work starts, and gives it to the running row where no finished one fits", async () => {

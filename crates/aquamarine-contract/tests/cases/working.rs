@@ -12,6 +12,8 @@ pub const CASES: &[Case] = &[
     case("working/finished-with-a-question", question),
     case("working/finished-with-a-failed-change", failed_change),
     case("working/finished-same-failures-in-one-row", same_failures),
+    case("working/finished-dismissed-or-undone", decided),
+    case("working/finished-waiting-for-a-device", saving),
     case("working/stop-ends-a-run-and-its-session", stop),
 ];
 
@@ -93,6 +95,67 @@ fn expect(got: Vec<Value>, wanted: Vec<Value>) -> Outcome {
         return Err(format!("expected {wanted:?}, got {got:?}"));
     }
     Ok(())
+}
+
+/// A row that stands for several runs holds only those with the same result:
+/// dismissed, undone or no changes.
+fn decided(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agenda = workflow(&ws, "Stand-up agenda")?;
+    let left: [&[&str]; 7] = [
+        &["undone", "undone"],
+        &[],
+        &["rejected"],
+        &["undone"],
+        &["rejected", "undone"],
+        &[],
+        &["applied", "undone"],
+    ];
+    let mut ids = vec![];
+    for (minutes, statuses) in (1..).zip(left) {
+        let id = ended(&ws, "Agenda", json!({}), Some(agenda), "done", minutes)?;
+        for status in statuses {
+            action(&ws, id, status, "Create task Read")?;
+        }
+        ids.push(id.to_string());
+    }
+    expect(
+        rows(&ws, &["id", "runs", "made", "undone", "dismissed"])?,
+        vec![
+            json!([ids[0], 2, 0, 2, 0]),
+            json!([ids[1], 2, 0, 0, 0]),
+            json!([ids[2], 2, 0, 0, 1]),
+            json!([ids[6], 1, 1, 1, 0]),
+        ],
+    )
+}
+
+/// A note that a workflow may save, where notes are end-to-end encrypted, is
+/// saved by a device: it counts as made and as still to be saved, and is
+/// named before the changes that are saved.
+fn saving(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    let recap = workflow(&ws, "Lecture recap")?;
+    let context = json!({ "unattended": true, "saves": true });
+    let id = ended(&ws, "Recap", context, Some(recap), "done", 1)?;
+    action(&ws, id, "applied", "Create task Read")?;
+    action(&ws, id, "proposed", "Create note Recap")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET tool = 'notes_create' WHERE ai_run_id = $1 AND status = 'proposed'",
+        )
+        .bind(id),
+    )?;
+    expect(
+        rows(&ws, &["made", "saving", "proposed", "change"])?,
+        vec![json!([
+            2,
+            1,
+            0,
+            { "tool": "notes_create", "remote": false, "summary": "Create note Recap" }
+        ])],
+    )
 }
 
 /// A session or a chat is one row, whose counts and named change are those
@@ -200,7 +263,8 @@ fn failed_change(env: &Env) -> Outcome {
 }
 
 /// A workflow's runs that failed with one error and left nothing are one
-/// row, so a workflow at its limit leaves room for the others.
+/// row, so a workflow at its limit leaves room for the others. One that the
+/// server is about to retry has a row of its own.
 fn same_failures(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let recap = workflow(&ws, "Lecture recap")?;
@@ -221,13 +285,31 @@ fn same_failures(env: &Env) -> Outcome {
     action(&ws, partly, "applied", "Create task Read")?;
     let other = fail(14, "No model.")?;
     let idle = ended(&ws, "Recap", json!({}), Some(recap), "done", 15)?;
+    let retrying = fail(16, "No model.")?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET context = '{\"retrying\": true}' WHERE id = $1")
+            .bind(retrying),
+    )?;
     expect(
-        rows(&ws, &["id", "status", "summary", "runs"])?,
+        rows(&ws, &["id", "status", "summary", "runs", "retrying"])?,
         vec![
-            json!([limit.to_string(), "failed", "Daily limit reached.", 12]),
-            json!([partly.to_string(), "failed", "Daily limit reached.", 1]),
-            json!([other.to_string(), "failed", "No model.", 1]),
-            json!([idle.to_string(), "done", "", 1]),
+            json!([
+                limit.to_string(),
+                "failed",
+                "Daily limit reached.",
+                12,
+                false
+            ]),
+            json!([
+                partly.to_string(),
+                "failed",
+                "Daily limit reached.",
+                1,
+                false
+            ]),
+            json!([other.to_string(), "failed", "No model.", 1, false]),
+            json!([idle.to_string(), "done", "", 1, false]),
+            json!([retrying.to_string(), "failed", "No model.", 1, true]),
         ],
     )
 }
@@ -347,7 +429,7 @@ fn finished(env: &Env) -> Outcome {
     for room in ["Mon", "Tue", "Wed", "Thu"] {
         action(asked, "proposed", &format!("Create event {room}"))?;
     }
-    action(asked, "dismissed", "Create event Sun")?;
+    action(asked, "rejected", "Create event Sun")?;
     let stopped = ended("Sort the inbox", json!({}), None, "cancelled", 3)?;
     action(stopped, "applied", "Move to Bills")?;
     // More runs than the list holds, so one is folded before the list is cut.

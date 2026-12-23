@@ -49,6 +49,8 @@ export interface FinishedItem {
   runs?: number;
   // It ended with a question that is in Needs you.
   asks?: boolean;
+  // It failed, and the server runs it again within 5 minutes.
+  retrying?: boolean;
   // The changes that could not be made.
   failed?: number;
   // The changes it made, those not decided yet, and how many of these are in
@@ -56,6 +58,11 @@ export interface FinishedItem {
   made: number;
   proposed: number;
   waiting: number;
+  // Those of `made` that a device has yet to save, and the changes undone and
+  // dismissed. Missing from an older server's answer.
+  saving?: number;
+  undone?: number;
+  dismissed?: number;
   // The notifications it sent the member, which `made` leaves out.
   sent: number;
   // The first not decided yet, else the first that failed, else the first made.

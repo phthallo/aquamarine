@@ -1,9 +1,9 @@
 /* Working now rows (ui/work-row.tsx). A theme can set the --uc-* tokens. */
 .working-widget, .working-sheet {
-  /* Sized by the longest texts, with room for a wider font: "Needs an answer"
-     alone, and beside a time also "next run 12:59 pm" and "12 changes,
-     12 min". 117px, 150px and 78px at 13px text. */
-  --uc-work-narrow: calc(9 * var(--text-sm));
+  /* Sized by the longest texts, with room for a wider font: "Waiting for a
+     device" alone, and beside a time also "next run 12:59 pm" and
+     "12 changes, 12 min". 130px, 150px and 78px at 13px text. */
+  --uc-work-narrow: calc(10 * var(--text-sm));
   --uc-work-columns: 18px minmax(0, 1fr) calc(11.5 * var(--text-sm)) calc(6 * var(--text-sm));
   --uc-work-column-gap: 10px;
   /* A row's text lines up with what is around the list, and its hover fill
@@ -98,8 +98,8 @@
 
 /* Narrow: no time, the facts of a running row under its name, and Stop and
    "Show all" on the results' left edge. In em, so that the larger text of
-   e-ink takes this layout in a wider tile: 420px, and 476px there. */
-@container (max-width: 28em) {
+   e-ink takes this layout in a wider tile: 450px, and 510px there. */
+@container (max-width: 30em) {
   .uc-work-row { grid-template-columns: 18px minmax(0, 1fr) var(--uc-work-narrow); }
   .uc-work-when, .uc-work-more { display: none; }
   .uc-work-meta { grid-area: 2 / 2 / auto / -1; }
@@ -124,8 +124,8 @@
 
 /* The smallest tiles, where a name beside the result would keep only a word:
    the result goes under the name, in place of the change or the error, and
-   Stop under how far along the run is. 285px, and 323px on e-ink. */
-@container pane (width < 19em) {
+   Stop under how far along the run is. 360px, and 408px on e-ink. */
+@container pane (width < 24em) {
   .working-widget { --uc-ended-one: var(--uc-ended-two); }
   .working-widget .uc-work-row { grid-template-columns: 18px minmax(0, 1fr); }
   .working-widget .uc-work-result { grid-area: 2 / 2; }

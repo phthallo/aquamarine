@@ -79,9 +79,10 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
   const undoable = (r: AiRun) => r.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable && !a.remote);
   const summary = (r: AiRun) => {
     const state = runState(store(), r);
-    if (r.status === "failed" && r.error) return `${state.text}: ${r.error}`;
-    return state.text === "Done" && r.reply ? proseDates(r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]!) : state.text;
+    return r.status === "failed" && r.error ? `${state.text}: ${r.error}` : state.text;
   };
+  // The first line of the reply of a run that changed nothing.
+  const said = (r: AiRun) => (runState(store(), r).text === "No changes" && r.reply ? proseDates(r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]!) : "");
 
   async function act(r: AiRun, run: () => Promise<unknown>) {
     setBusy(r.id);
@@ -132,7 +133,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
                 const failed = () => runState(store(), r).tone === "error";
                 // A failed run's row and text open the workflow at that run.
                 const outcome = () => (
-                  <Show when={failed()} fallback={summary(r)}>
+                  <Show when={failed()} fallback={<>{summary(r)}<Show when={said(r)}>{(text) => <>{" "}<span class="workflows-said">{text()}</span></>}</Show></>}>
                     <Button variant="link" data-tone="danger" class="workflows-failed" aria-label={`${summary(r)}, ${r.workflow?.name ?? "Workflow"}`} onClick={() => open(r.id)}>{summary(r)}</Button>
                   </Show>
                 );
@@ -142,7 +143,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
                       <button type="button" class="gview-open" onClick={() => open()}>{r.workflow?.name ?? "Workflow"}</button>
                       <span class="hint workflows-under">{outcome()}</span>
                     </td>
-                    <td class="workflows-result" title={summary(r)}><span>{outcome()}</span></td>
+                    <td class="workflows-result" title={said(r) || summary(r)}><span>{outcome()}</span></td>
                     <td class="num">{shortWhen(r.created_at, store().timeFormat, store().timezone)}</td>
                     <td class="workflows-act"><Show when={action(r)}>{(a) => (
                       <Button size="sm" variant="ghost" disabled={busy() === r.id} aria-label={`${a().label} ${r.workflow?.name ?? ""}`} onClick={() => void a().run()}>{a().label}</Button>
