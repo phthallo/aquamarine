@@ -311,7 +311,7 @@ function planFor(data, today) {
     next,
     event: active ? { title: `${data.name} renews · ${price}`, day: anchor, recurrence: cycleRule(cycle) } : null,
     reminder: active && remind > 0
-      ? { title: `Cancel or keep ${data.name}?`, due_on: due < today ? today : due, notes: `Renews ${dayWords(next)} for ${price}.`, for: next }
+      ? { title: `Cancel or keep ${data.name}?`, due_on: due < today ? today : due, notes: `Renews ${dayWords(next)} for ${price}.`, for: next, planned: due }
       : null
   };
 }
@@ -365,18 +365,24 @@ async function syncReminder(record, wanted) {
   const open = task && task.status !== "done" && task.status !== "wont_do" ? task : null;
   if (!wanted) {
     if (open) await aquamarine.tasks.delete(open.id);
-    return { reminder_task_id: null, reminder_for: null };
+    return { reminder_task_id: null, reminder_for: null, reminder_due: null };
   }
   const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes, record_id: record.id };
-  // The title is left alone, so a task the person retitled stays so.
+  const fields = (id) => ({ reminder_task_id: id, reminder_for: wanted.for, reminder_due: wanted.planned });
+  const sameRenewal = data.reminder_for === wanted.for;
+  // The due date is set again only when the renewal or remind_days changes,
+  // so one the person chose stays. Records saved by 1.9.1 or earlier have no
+  // reminder_due. The title is left alone, so a retitled task stays so.
   if (open) {
-    if (open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes, record_id: record.id });
-    return { reminder_task_id: open.id, reminder_for: wanted.for };
+    const planned = sameRenewal && (data.reminder_due ?? wanted.planned) === wanted.planned;
+    if (!planned && open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes, record_id: record.id });
+    return fields(open.id);
   }
-  // This renewal's reminder was done or deleted: it is answered.
-  if (data.reminder_task_id && data.reminder_for === wanted.for) return { reminder_task_id: data.reminder_task_id, reminder_for: wanted.for };
+  // This renewal's reminder was done or deleted: it is answered. reminder_due
+  // stays as it was, so a reopened task still gets a later change of date.
+  if (data.reminder_task_id && sameRenewal) return { reminder_task_id: data.reminder_task_id, reminder_for: wanted.for };
   const made = await aquamarine.tasks.create(attrs);
-  return { reminder_task_id: made.id, reminder_for: wanted.for };
+  return fields(made.id);
 }
 
 // The fields of `patch` that differ from `data`, with null for removal.
