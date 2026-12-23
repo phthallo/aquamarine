@@ -7,7 +7,8 @@
 // An assessment with a due date and a time is one calendar event; one with
 // a due date and no time is one task due that day, done once it has a
 // score. `reconcile` keeps both in line with the records, so an assessment
-// added over MCP or by the outline workflow gets them too. Study sessions
+// added over MCP or by the outline workflow gets them too, and takes over a
+// date or tick that the person changed in Lists. Study sessions
 // are tasks linked to the assessment and due before it, with no time: the
 // person's Autoplan places them.
 const COURSES = "courses";
@@ -109,6 +110,8 @@ function daysBetween(from, to) {
 // Grades -------------------------------------------------------------------
 
 const marked = (d) => typeof d.score === "number";
+// `done`: its task is finished, which can be before it is marked.
+const open = (d) => !marked(d) && !d.done;
 const fraction = (d) => d.score / (typeof d.out_of === "number" && d.out_of > 0 ? d.out_of : 100);
 
 // The weighted grade of the marked assessments, and what the unmarked rest
@@ -172,7 +175,7 @@ function wantedEvent(a, course, zone) {
 function wantedTask(a, course) {
   const d = a.data;
   if (!DAY.test(d.due || "") || TIME.test(d.at || "")) return null;
-  return { title: taskTitle(a, course), due_on: d.due, record_id: a.id, done: marked(d) };
+  return { title: taskTitle(a, course), due_on: d.due, record_id: a.id };
 }
 
 const sameEvent = (e, w) => e.title === w.title && Date.parse(e.starts_at) === Date.parse(w.starts_at) &&
@@ -183,25 +186,47 @@ async function taskOrNull(id) {
   return aquamarine.tasks.get(id).catch(() => null);
 }
 
-async function syncTask(a, wanted) {
-  const task = await taskOrNull(a.data.task_id);
-  if (!wanted) {
-    if (task && task.status !== "done" && task.status !== "wont_do") await aquamarine.tasks.delete(task.id).catch(() => {});
-    return task ? { task_id: null } : {};
+// The fields of `next` that differ from the record's. Unset ones are null.
+const changedFields = (d, next) => Object.fromEntries(Object.entries(next).filter(([k, v]) => (d[k] ?? null) !== v));
+
+// `task_due` and `task_scored` are what the record had at the last pass, so a
+// record that still has them was not changed since, and a task that differs
+// was changed in Lists. The record then follows the task. A record without
+// `task_due` is from before Study kept it, and follows the task too.
+// A closed task stays with an assessment that no longer wants one, so it is
+// the same task again once the assessment does.
+async function syncTask(a, wanted, undo) {
+  const d = a.data;
+  const task = await taskOrNull(d.task_id);
+  if (!wanted && !(task && (task.status === "done" || task.status === "wont_do"))) {
+    if (task) await aquamarine.tasks.delete(task.id).catch(() => {});
+    return changedFields(d, { task_id: null, task_due: null, task_scored: null, done: null });
   }
+  const scored = marked(d);
   if (!task) {
     const made = await aquamarine.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id });
-    if (wanted.done) await aquamarine.tasks.complete(made.id);
-    return { task_id: made.id };
+    undo.push(() => aquamarine.tasks.delete(made.id));
+    const done = scored || d.done === true;
+    if (done) await aquamarine.tasks.complete(made.id);
+    return changedFields(d, { task_id: made.id, task_due: wanted.due_on, task_scored: scored || null, done: done || null });
   }
-  // The title is left alone: the person may have retitled the task.
-  if (task.due_on !== wanted.due_on) await aquamarine.tasks.update(task.id, { due_on: wanted.due_on });
-  if (wanted.done && task.status !== "done") await aquamarine.tasks.complete(task.id);
-  if (!wanted.done && task.status === "done") await aquamarine.tasks.reopen(task.id);
-  return {};
+  // The title is left alone: the person may have retitled the task. A date
+  // removed in Lists stays removed there, and the assessment keeps its own.
+  const dates = {};
+  if (wanted) {
+    const recordMoved = d.task_due != null && d.task_due !== d.due;
+    dates.due = dates.task_due = recordMoved ? d.due : task.due_on || d.due;
+    if (recordMoved && task.due_on !== d.due) await aquamarine.tasks.update(task.id, { due_on: d.due });
+  }
+  let done = task.status === "done";
+  if (scored !== (d.task_scored === true) && scored !== done) {
+    await (scored ? aquamarine.tasks.complete(task.id) : aquamarine.tasks.reopen(task.id));
+    done = scored;
+  }
+  return changedFields(d, { ...dates, task_scored: scored || null, done: done || null });
 }
 
-async function syncEvent(a, wanted) {
+async function syncEvent(a, wanted, undo) {
   const events = await aquamarine.calendar.list({ record_id: a.id }).catch(() => []);
   const mine = events.find((e) => e.id === a.data.event_id) || events[0] || null;
   for (const extra of events) if (extra !== mine) await aquamarine.calendar.delete(extra.id).catch(() => {});
@@ -209,7 +234,11 @@ async function syncEvent(a, wanted) {
     if (mine) await aquamarine.calendar.delete(mine.id).catch(() => {});
     return a.data.event_id ? { event_id: null } : {};
   }
-  if (!mine) return { event_id: (await aquamarine.calendar.create(wanted)).id };
+  if (!mine) {
+    const made = await aquamarine.calendar.create(wanted);
+    undo.push(() => aquamarine.calendar.delete(made.id));
+    return { event_id: made.id };
+  }
   if (!sameEvent(mine, wanted)) await aquamarine.calendar.update(mine.id, wanted);
   return mine.id === a.data.event_id ? {} : { event_id: mine.id };
 }
@@ -239,10 +268,26 @@ function reconcile() {
 async function reconcileAll() {
   const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
   const byId = new Map(courses.map((c) => [c.id, c]));
-  for (const a of assessments) {
-    const course = byId.get(a.data.course_id);
-    const patch = { ...(await syncTask(a, wantedTask(a, course))), ...(await syncEvent(a, wantedEvent(a, course, zone))) };
+  for (const { id } of assessments) {
+    // Read again: the assessment may have been changed or deleted since the list.
+    const a = await getOrNull(ASSESSMENTS, id);
+    if (a) await syncAssessment(a, byId.get(a.data.course_id), zone);
+  }
+}
+
+async function syncAssessment(a, course, zone) {
+  // Deletes each task and event made here.
+  const undo = [];
+  try {
+    const patch = { ...(await syncTask(a, wantedTask(a, course), undo)), ...(await syncEvent(a, wantedEvent(a, course, zone), undo)) };
+    // A due date saved since the record was read wins. The note in `task_due`
+    // makes the next pass move the task to it.
+    if ("due" in patch && (await getOrNull(ASSESSMENTS, a.id))?.data.due !== a.data.due) delete patch.due;
     if (Object.keys(patch).length) await aquamarine.records.update(ASSESSMENTS, a.id, patch);
+  } catch (e) {
+    if (await getOrNull(ASSESSMENTS, a.id)) throw e;
+    // The assessment was deleted meanwhile.
+    for (const remove of undo) await remove().catch(() => {});
   }
 }
 
@@ -298,17 +343,18 @@ async function removeSessions(a) {
 // Deletes the assessment with its event, open task and open sessions, and
 // returns what Undo needs to put them back.
 async function deleteAssessment(a) {
+  // First, so that a pass running now doesn't make its task or event again.
+  await aquamarine.records.delete(ASSESSMENTS, a.id);
   const sessions = await removeSessions(a);
   for (const e of await aquamarine.calendar.list({ record_id: a.id }).catch(() => [])) await aquamarine.calendar.delete(e.id).catch(() => {});
   const task = await taskOrNull(a.data.task_id);
   if (task && task.status !== "done") await aquamarine.tasks.delete(task.id).catch(() => {});
-  await aquamarine.records.delete(ASSESSMENTS, a.id);
   return { a, sessions };
 }
 
 async function restoreAssessment({ a, sessions }) {
-  // reconcile makes its task and event again.
-  const data = withoutNulls({ ...a.data, task_id: null, event_id: null, session_ids: null });
+  // reconcile makes its event again, and its task unless a finished one is still there.
+  const data = withoutNulls({ ...a.data, event_id: null, session_ids: null });
   await aquamarine.records.create(ASSESSMENTS, data, { id: a.id, tags: a.tags || [] });
   if (sessions.length) {
     const ids = await makeSessions(a, sessions.map(sessionPlan));
@@ -350,7 +396,7 @@ async function homePage() {
   const today = dayIn(new Date(), zone);
   const until = addDays(today, SOON_DAYS - 1);
   const byId = new Map(courses.map((c) => [c.id, c]));
-  const soon = assessments.filter((a) => !marked(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today && a.data.due <= until).sort(byDue);
+  const soon = assessments.filter((a) => open(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today && a.data.due <= until).sort(byDue);
   const sorted = [...courses].sort((a, b) => courseName(a).localeCompare(courseName(b)));
   const courseRow = (c) => {
     const g = grade(c, assessments.filter((a) => a.data.course_id === c.id));
@@ -367,8 +413,9 @@ async function coursePage(course) {
   // encrypted collection.
   const [assessments, { aiOff }] = await Promise.all([listAll(ASSESSMENTS), workspaceInfo()]);
   const mine = assessments.filter((a) => a.data.course_id === course.id).sort(byDue);
-  const upcoming = mine.filter((a) => !marked(a.data));
-  const done = mine.filter((a) => marked(a.data));
+  const upcoming = mine.filter((a) => open(a.data));
+  const done = mine.filter((a) => !marked(a.data) && a.data.done);
+  const graded = mine.filter((a) => marked(a.data));
   const actions = [
     { label: "New assessment", icon: "plus", go: `${course.id}/new`, key: "n", primary: true },
     { label: "Edit", icon: "pencil", go: `${course.id}/edit`, key: "e" },
@@ -387,7 +434,8 @@ async function coursePage(course) {
     gradeBlock(grade(course, mine)) +
     (mine.length ? "" : aquamarine.ui.empty("No assessments yet")) +
     (upcoming.length ? aquamarine.ui.section("Upcoming", list(upcoming), { count: upcoming.length }) : "") +
-    (done.length ? aquamarine.ui.section("Marked", list(done), { count: done.length }) : "") +
+    (done.length ? aquamarine.ui.section("Done", list(done), { count: done.length }) : "") +
+    (graded.length ? aquamarine.ui.section("Marked", list(graded), { count: graded.length }) : "") +
     (course.data.notes ? html`<p class="ext-lede">${course.data.notes}</p>` : "") +
     html`<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(course.id, { empty: "Nothing links this course yet" })}</section>`;
 }
@@ -397,7 +445,7 @@ async function assessmentPage(course, a) {
   const sessions = await Promise.all((d.session_ids || []).map(taskOrNull));
   const live = sessions.filter(Boolean);
   const fact = (label, value) => (value ? html`<dt>${label}</dt><dd>${value}</dd>` : "");
-  const canPlan = !marked(d) && DAY.test(d.due || "");
+  const canPlan = open(d) && DAY.test(d.due || "");
   return aquamarine.ui.recordHeader({
     back: { label: course.data.name, go: course.id },
     title: d.title,
@@ -467,14 +515,17 @@ aquamarine.views.register({
   icon: "graduation-cap",
   async render({ path }) {
     const [cid, second = "", third = ""] = path.split("/");
-    if (!cid) {
+    // A pass that writes redraws the page, which starts one more pass. That one
+    // finds nothing to write, so it ends there.
+    const visit = (page) => {
       reconcile().catch(() => {});
-      return homePage();
-    }
+      return page;
+    };
+    if (!cid) return visit(homePage());
     if (cid === "new") return formFor(COURSES, path, null, { title: "New course", back: { label: "Study", go: "" } });
     const course = await getOrNull(COURSES, cid);
     if (!course) return html`${aquamarine.ui.back({ label: "Study", go: "" })}${aquamarine.ui.empty("This course was deleted")}`;
-    if (!second) return coursePage(course);
+    if (!second) return visit(coursePage(course));
     if (second === "edit") return formFor(COURSES, path, course.data, { title: `Edit ${course.data.name}`, back: { label: course.data.name, go: cid } });
     if (second === "new") return formFor(ASSESSMENTS, path, { course_id: cid }, { title: "New assessment", back: { label: course.data.name, go: cid } });
     if (second === "outline") return outlinePage(course);
@@ -482,7 +533,7 @@ aquamarine.views.register({
     if (!a) return html`${aquamarine.ui.back({ label: course.data.name, go: cid })}${aquamarine.ui.empty("This assessment was deleted")}`;
     if (third === "edit") return formFor(ASSESSMENTS, path, a.data, { title: `Edit ${a.data.title}`, back: { label: a.data.title, go: `${cid}/${a.id}` } });
     if (third === "sessions") return sessionsPage(course, a, dayIn(new Date(), (await workspaceInfo()).zone));
-    return assessmentPage(course, a);
+    return visit(assessmentPage(course, a));
   },
   async action(name, data, { path }) {
     const [cid, second = "", third = ""] = path.split("/");
@@ -504,6 +555,10 @@ aquamarine.views.register({
         reconcile().catch(() => {});
         return { go: `${cid}/${made.id}` };
       }
+      // A record from before Study kept `task_due` gets it with its first new
+      // date, so the next pass moves the task instead of taking its old date.
+      const { data: before } = await aquamarine.records.get(ASSESSMENTS, second);
+      if (before.task_id && before.task_due == null && before.due !== values.due) values.task_due = before.due;
       await aquamarine.records.update(ASSESSMENTS, second, values);
       reconcile().catch(() => {});
       return { go: `${cid}/${second}` };
@@ -572,7 +627,7 @@ aquamarine.widgets.register({
     const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
     const today = dayIn(new Date(), zone);
     const byId = new Map(courses.map((c) => [c.id, c]));
-    const soon = assessments.filter((a) => !marked(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today).sort(byDue).slice(0, 5);
+    const soon = assessments.filter((a) => open(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today).sort(byDue).slice(0, 5);
     if (!soon.length) return aquamarine.ui.empty("Nothing due");
     return html`<ul class="ext-rows ext-rows-no-dividers">${soon.map((a) => html`<li><span class="ext-item-text"><strong>${a.data.title}</strong><span class="muted">${shortName(byId.get(a.data.course_id))}</span></span><span class="ext-aside">${aquamarine.ui.date(a.data.due, { relative: true })}</span></li>`)}</ul>`;
   }

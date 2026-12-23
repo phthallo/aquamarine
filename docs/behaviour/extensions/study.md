@@ -26,9 +26,9 @@ The person opens Study, presses "New course" and saves "Cell biology" with code 
 
 | Path | Shows |
 |---|---|
-| `""` | "Next two weeks" (unmarked assessments due in the next 14 days, across courses), then "Courses" with each course's grade so far |
+| `""` | "Next two weeks" (assessments neither done nor marked, due in the next 14 days, across courses), then "Courses" with each course's grade so far |
 | `new` | The course form |
-| `<course>` | The course page: grade lines, "Upcoming", "Marked", "Linked from" |
+| `<course>` | The course page: grade lines, "Upcoming", "Done", "Marked", "Linked from" |
 | `<course>/edit`, `<course>/new` | The course form; a new assessment's form |
 | `<course>/<assessment>` | The assessment page, with its study sessions |
 | `<course>/<assessment>/edit`, `/sessions` | The assessment form; "Plan study sessions" |
@@ -39,8 +39,9 @@ The person opens Study, presses "New course" and saves "Cell biology" with code 
 On every visit to the tab, and after each save, Study brings each assessment's task or event in line with the record:
 
 - **A due date and a time:** one calendar event in the workspace's time zone. It runs for `minutes`, or 60 when unset, and carries the location. A changed date, time, length, title or location moves the event.
-- **A due date and no time:** one task, titled "<title> · <course code or name>" and due that day. It is ticked once the assessment has a score, and reopened if the score is removed. A changed due date moves the task. The title is set once, so the person can retitle the task.
-- **No due date:** neither. Removing a due date deletes an open task, and removing a time deletes the event.
+- **A due date and no time:** one task, titled "<title> · <course code or name>" and due that day. It is ticked once the assessment has a score, and reopened if the score is removed. A due date changed in Study moves the task. The title is set once, so the person can retitle the task.
+- **A task changed in Lists:** the assessment takes over a new due date and whether the task is finished. A due date removed there stays removed, and the assessment keeps its own. A finished task without a score puts the assessment under "Done"; one set to "Won't do" leaves it under "Upcoming". When the due date changed in both places since the last visit, the one in Study is kept.
+- **No due date:** neither. Removing a due date or adding a time deletes an open task, and removing a time deletes the event. A finished task is kept and the assessment stays under "Done". Setting a due date again, or removing the time, uses the same task.
 
 An assessment added over MCP or by the outline workflow gets its task or event on the next visit.
 
@@ -56,7 +57,7 @@ With nothing marked, the page reads "Nothing marked yet".
 
 ### Study sessions
 
-"Plan study sessions" appears on an unmarked assessment that has a due date. It offers 1 to 10 sessions, up to one a day, and suggests one for every 5% of weight (3 when there is no weight). "Minutes each" sets the length, 15 to 240, 60 by default. Planning adds that many tasks named "Study for <title> (i/n)", linked to the assessment, with that length and no time. Their due dates are spread evenly from today to the day before the assessment. Autoplan, the C7 scheduler, then places them in free time before their due dates. Planning again replaces the open sessions, and done sessions stay. The status note "Added n study sessions for <title>" carries Undo, which deletes the new sessions and adds the replaced ones back.
+"Plan study sessions" appears on an assessment that has a due date and is neither done nor marked. It offers 1 to 10 sessions, up to one a day, and suggests one for every 5% of weight (3 when there is no weight). "Minutes each" sets the length, 15 to 240, 60 by default. Planning adds that many tasks named "Study for <title> (i/n)", linked to the assessment, with that length and no time. Their due dates are spread evenly from today to the day before the assessment. Autoplan, the C7 scheduler, then places them in free time before their due dates. Planning again replaces the open sessions, and done sessions stay. The status note "Added n study sessions for <title>" carries Undo, which deletes the new sessions and adds the replaced ones back.
 
 ### Reading an outline
 
@@ -113,10 +114,11 @@ The table stays available as the Semester blueprint's saved view, which is where
 
 - An assessment whose course was deleted over MCP keeps its task or event, titled with no course, and is not listed.
 - A task or event deleted by the person comes back on the next pass while the assessment has a due date.
+- When an assessment is deleted while a pass runs, the pass deletes the task or event it made for it and goes on to the next assessment.
 - Sessions can't be planned on the due date or after it; the action then reports "<title> is due today or has passed".
 - An assessment keeps the ids of its last 20 session tasks.
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/study.test.ts`, which covers tasks and events, the grade table, sessions with Undo, and deleting a course with Undo. The contract case `extensions/study-pack` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/study.test.ts`, which covers tasks and events, changes made in Lists, the grade table, sessions with Undo, and deleting a course with Undo. The contract case `extensions/study-pack` checks that the manifests register, what the schemas refuse, and the MCP tools.
 - Not verified: an outline run against a real model.
