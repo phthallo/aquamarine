@@ -90,6 +90,26 @@ export function occurrencesIn(event: CalendarEvent, from: string, to: string): C
     }));
 }
 
+// Whether an occurrence of a repeating event ends after `time`. Needs the
+// WebAssembly.
+export function occursAfter(event: CalendarEvent, time: number): boolean {
+  const rule = parseRule(event.recurrence);
+  if (!rule?.until && !rule?.count) return true;
+  const tz = zoneOf(event);
+  const [start, end] = [Date.parse(seriesStart(event)), Date.parse(seriesEnd(event))];
+  const first = dayOf(new Date(start), tz);
+  const skipped = new Set(event.excluded_dates || []);
+  // One that started a full length before `time` is over by then.
+  const near = shiftDay(dayOf(new Date(time - (end - start)), tz), -1);
+  const from = near > first ? near : first;
+  // A year holds the next one of most rules. All the days up to a far
+  // `until` can be millions.
+  return [shiftDay(from, 366), "9999-12-31"].some((to) => {
+    const day = ruleDays(rule, first, from, to).filter((date) => !skipped.has(date)).at(-1);
+    return !!day && occurrencesIn(event, day, day).some((one) => Date.parse(one.ends_at) > time);
+  });
+}
+
 // What an event known on this device becomes with `attrs` written to it.
 // The known one may be an occurrence, so times not written go back to the
 // event's own.

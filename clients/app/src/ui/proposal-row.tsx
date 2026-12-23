@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show, splitProps, type JSX } from "solid-js"
+import { createMemo, createSignal, Show, splitProps, useContext, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { Check, ChevronRight, Undo2, X } from "lucide-solid"
 import type { MenuEntry } from "~/actions/action"
@@ -8,6 +8,7 @@ import type { Store } from "~/store"
 import type { AiAction } from "~/types"
 import { acceptVerb, type Verb } from "~/ai_session"
 import { TIME_PASSED, timePassed } from "~/event_times"
+import { UsesPassed } from "~/linked_changes"
 import { openNeeds } from "~/needs"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
@@ -38,9 +39,12 @@ export function usePassed(store: Store, action: () => AiAction) {
   return createMemo(() => timePassed(live(), action(), now()))
 }
 
+// Why accepting a set leaves this change out: its time has passed, or it
+// uses an event whose time has.
 export function TimePassed(props: { store: Store; action: AiAction; id?: string }) {
   const passed = usePassed(props.store, () => props.action)
-  return <Show when={passed()}><span id={props.id} class="wait-reason passed">{TIME_PASSED}</span></Show>
+  const uses = useContext(UsesPassed)
+  return <Show when={passed() ? TIME_PASSED : uses().get(props.action.id)}>{(text) => <span id={props.id} class="wait-reason passed">{text()}</span>}</Show>
 }
 
 type DecideProps = {

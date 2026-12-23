@@ -2,6 +2,8 @@
 import type { Store } from "./store";
 import type { AiAction, CalendarEvent } from "./types";
 import { parseTime } from "./format";
+import { occursAfter } from "./recurrence";
+import { wasmLoaded } from "./wasm";
 import { instant, validTimezone } from "./zone";
 
 export const TIME_PASSED = "This time has passed.";
@@ -40,10 +42,10 @@ export function eventTimes(store: Store, action: AiAction): { start: Date | null
   return { start, end, allDay, zone };
 }
 
-// Whether the time a proposed event is for went by while it waited. An
-// event that was already over when proposed is a record of the past, and a
-// repeating one still has times to come. A move needs the event itself, for
-// the times it doesn't name.
+// Whether the time a proposed event is for went by while it waited: for a
+// repeating one, its last time. An event that was already over when proposed
+// is a record of the past. A move needs the event itself, for the times it
+// doesn't name. False for a repeating one until the WebAssembly has loaded.
 export function timePassed(store: Store, action: AiAction, now: number): boolean {
   if (action.status !== "proposed") return false;
   const args = action.arguments;
@@ -51,9 +53,16 @@ export function timePassed(store: Store, action: AiAction, now: number): boolean
   if (!move && action.tool !== "events_create") return false;
   const before = move ? eventOf(store, action) : undefined;
   if (move && (!before || (!args.starts_at && !args.ends_at))) return false;
-  if (args.recurrence === undefined ? before?.recurrence : args.recurrence) return false;
-  const { start, end } = eventTimes(store, action);
+  const { start, end, zone } = eventTimes(store, action);
   if (!start) return false;
   const over = Math.max(start.getTime(), end?.getTime() ?? 0);
-  return over <= now && !(new Date(action.created_at).getTime() >= over);
+  const proposed = new Date(action.created_at).getTime();
+  const recurrence = args.recurrence === undefined ? before?.recurrence : args.recurrence;
+  if (!recurrence) return over <= now && !(proposed >= over);
+  if (!wasmLoaded()) return false;
+  const series = {
+    recurrence, timezone: zone, excluded_dates: args.excluded_dates ?? before?.excluded_dates,
+    starts_at: start.toISOString(), ends_at: new Date(over).toISOString()
+  } as CalendarEvent;
+  return !occursAfter(series, now) && occursAfter(series, proposed);
 }
