@@ -11,10 +11,15 @@ pub struct Clock {
     pub second: u32,
 }
 
+/// Whitespace here or in the client's `\s`, which counts U+FEFF.
+fn space(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
 fn is_section(line: &str) -> bool {
     line.strip_prefix("##")
-        .filter(|rest| rest.starts_with(char::is_whitespace))
-        .is_some_and(|rest| rest.trim().eq_ignore_ascii_case("journal"))
+        .filter(|rest| rest.starts_with(space))
+        .is_some_and(|rest| rest.trim_matches(space).eq_ignore_ascii_case("journal"))
 }
 
 /// `#` or `##` and a space: a heading that ends the Journal section.
@@ -23,16 +28,16 @@ fn is_heading(line: &str) -> bool {
         .strip_prefix("##")
         .or_else(|| line.strip_prefix('#'))
         .unwrap_or(line);
-    rest.len() < line.len() && rest.starts_with(char::is_whitespace)
+    rest.len() < line.len() && rest.starts_with(space)
 }
 
 /// The `HH:MM` or `HH:MM:SS` stamp an entry starts with: `**HH:MM**` or
 /// `**HH:MM · Name**`, then whitespace.
-fn anchor(line: &str) -> Option<&str> {
+pub fn anchor(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("**")?;
     let end = rest.find("**")?;
     let (inside, after) = (&rest[..end], &rest[end + 2..]);
-    if !after.starts_with(char::is_whitespace) {
+    if !after.starts_with(space) {
         return None;
     }
     let (time, name) = match inside.split_once(" · ") {
@@ -78,6 +83,25 @@ fn anchors(body: &str) -> Vec<&str> {
         .collect()
 }
 
+/// `text` as an entry holds it. A line after the first that would read as a
+/// heading or another entry's stamp gets a space in front, which Markdown
+/// renders the same outside a code block.
+fn words(text: &str) -> String {
+    let text = text.trim().replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<String> = text
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            if i > 0 && (is_heading(line) || anchor(line).is_some()) {
+                format!(" {line}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
 /// The user's words after the time they were sent. Tasks link to an entry
 /// by its stamp, so one in a minute `body` already has gets the seconds
 /// too, moved on until the stamp is free. `author`: the writer's name, in a
@@ -95,15 +119,26 @@ pub fn entry(at: Clock, text: &str, body: &str, author: Option<&str>) -> String 
         .map(|a| a.replace(['*', '\n'], ""))
         .map(|a| a.trim().to_string())
         .filter(|a| !a.is_empty());
+    let words = words(text);
     match name {
-        Some(name) => format!("**{time} · {name}** {}", text.trim()),
-        None => format!("**{time}** {}", text.trim()),
+        Some(name) => format!("**{time} · {name}** {words}"),
+        None => format!("**{time}** {words}"),
     }
 }
 
 /// `body` with `entry` at the end of its Journal section, which is added at
 /// the end of the note when missing.
 pub fn with_entry(body: &str, entry: &str) -> String {
+    insert(body, entry, false)
+}
+
+/// [`with_entry`], but before the first entry with a later stamp, for an
+/// entry written before it is put in.
+pub fn with_entry_by_stamp(body: &str, entry: &str) -> String {
+    insert(body, entry, true)
+}
+
+fn insert(body: &str, entry: &str, by_stamp: bool) -> String {
     let lines: Vec<&str> = body.split('\n').collect();
     let Some(start) = lines.iter().position(|l| is_section(l)) else {
         let kept = body.trim_end();
@@ -119,6 +154,19 @@ pub fn with_entry(body: &str, entry: &str) -> String {
         .enumerate()
         .position(|(i, l)| i > start && is_heading(l))
         .unwrap_or(lines.len());
+    let stamp = anchor(entry).filter(|_| by_stamp);
+    let later = stamp.and_then(|stamp| {
+        (start + 1..end).find(|&i| anchor(lines[i]).is_some_and(|other| other > stamp))
+    });
+    if let Some(later) = later {
+        let mut out = lines[..later].to_vec();
+        if !lines[later - 1].trim().is_empty() {
+            out.push("");
+        }
+        out.extend([entry, ""]);
+        out.extend_from_slice(&lines[later..]);
+        return out.join("\n");
+    }
     let mut last = end;
     while last > start + 1 && lines[last - 1].trim().is_empty() {
         last -= 1;

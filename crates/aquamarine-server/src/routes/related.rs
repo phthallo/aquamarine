@@ -109,7 +109,7 @@ pub(crate) async fn on(
 }
 
 /// The notes in `aquamarine/note-<id>` refs.
-fn note_refs<'a>(refs: impl Iterator<Item = &'a str>) -> Vec<Uuid> {
+pub(crate) fn note_refs<'a>(refs: impl Iterator<Item = &'a str>) -> Vec<Uuid> {
     refs.filter_map(|r| r.trim().strip_prefix("aquamarine/note-"))
         .filter_map(|id| Uuid::parse_str(id).ok())
         .collect()

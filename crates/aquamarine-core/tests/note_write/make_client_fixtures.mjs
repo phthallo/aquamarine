@@ -59,6 +59,12 @@ const source = (pattern) => {
 };
 const renderTemplate = new Function(`${source(/^export (const renderTemplate = .*;)$/m)}; return renderTemplate;`)();
 
+// The entry is written at `at` (hour, minute, second) on a UTC clock.
+const withEntry = (c, byStamp) => {
+  const at = new Date(Date.UTC(2026, 11, 19, ...c.at));
+  return journal.withJournalEntry(c.body, journal.journalEntry(at, c.text, c.body, "UTC", c.author), { byStamp });
+};
+
 const cases = JSON.parse(readFileSync(join(here, "cases.json"), "utf8"));
 const result = {
   with_section: cases.with_section.map((c) => ({ name: c.name, out: sections.withSection(c.body, c.heading, c.text) })),
@@ -67,11 +73,8 @@ const result = {
     return { name: c.name, category: d.category, date: d.date, tags: d.tags };
   }),
   template: cases.template.map((c) => ({ name: c.name, out: renderTemplate(c.body, c.title, c.date) })),
-  // The entry is written at `at` (hour, minute, second) on a UTC clock.
-  journal: cases.journal.map((c) => {
-    const at = new Date(Date.UTC(2026, 11, 19, ...c.at));
-    return { name: c.name, out: journal.withJournalEntry(c.body, journal.journalEntry(at, c.text, c.body, "UTC", c.author)) };
-  }),
+  journal: cases.journal.map((c) => ({ name: c.name, out: withEntry(c, false) })),
+  journal_by_stamp: cases.journal_by_stamp.map((c) => ({ name: c.name, out: withEntry(c, true) })),
   without_journal: cases.without_journal.map((c) => ({ name: c.name, out: journal.withoutJournalEntry(c.body, c.entry) }))
 };
 writeFileSync(join(here, "client.json"), JSON.stringify(result, null, 2) + "\n");

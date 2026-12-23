@@ -1339,6 +1339,22 @@ pub(crate) async fn occurring_json(
     serialize_all(conn, &found, zone).await
 }
 
+/// The record refs of the one timed event on at `at` that isn't a task's
+/// block. `None` with no such event or several; a sealed one isn't counted.
+pub(crate) async fn meeting_refs(
+    conn: &mut PgConnection,
+    account: Uuid,
+    at: NaiveDateTime,
+    zone: Tz,
+) -> Result<Option<String>, sqlx::Error> {
+    let mut on = occurring(conn, account, at, at + TimeDelta::microseconds(1), zone).await?;
+    on.retain(|e| e.all_day != Some(true) && e.task_id.is_none() && !e.sealed());
+    Ok(match &on[..] {
+        [event] => Some(event.record_refs.clone()),
+        _ => None,
+    })
+}
+
 /// An event occurrence that starts in a window, as reminders read it.
 pub(crate) struct Starting {
     pub(crate) id: Uuid,

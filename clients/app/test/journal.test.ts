@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { entryAnchor, entryAt, journalAuthor, journalEntries, journalEntry, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
@@ -15,6 +15,15 @@ describe("journal entries in the daily note", () => {
     ["America/New_York", "**19:30** late train"]
   ])("stamps the time on the workspace clock in %s, not the device's", (tz, expected) => {
     expect(journalEntry(new Date("2026-11-03T00:30:00Z"), "late train", "", tz)).toBe(expected);
+  });
+
+  it("keeps an entry with a heading, a stamp and a code block in it whole when the next one is placed", () => {
+    const text = "plans\r\n## Plan\n**14:00 · Bob** joins\n\n```\n# x\n```";
+    const entry = journalEntry(new Date(2026, 10, 21, 9, 5), text);
+    expect(entry).toBe("**09:05** plans\n ## Plan\n **14:00 · Bob** joins\n\n```\n # x\n```");
+    const body = withJournalEntry(withJournalEntry("", entry), "**10:00** walk", { byStamp: true });
+    expect(body).toBe(`## Journal\n\n${entry}\n\n**10:00** walk\n`);
+    expect(entryAt(body, "09:05", entryText(text).length)).toBe(entry);
   });
 
   it("names the writer in a workspace with other members, and the stamp still reads as the entry's anchor", () => {

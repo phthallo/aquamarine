@@ -181,6 +181,40 @@
     {
       "name": "a lower-case heading is the section",
       "out": "## journal\n\n**07:00** up\n\n**08:45** walk\n\n# Next\n"
+    },
+    {
+      "name": "an entry with a heading or a stamp in it stays one entry",
+      "out": "## Journal\n\n**08:00** coffee\n\n**08:45 · Kim** **07:00** first\n ## Plan\n # Notes\n### Kept\n#tag\n\n **14:00** Bob joins\n **14:00 · Bob** joins\n**bold** words\n```\n # x\n **15:00** y\n```\n"
+    }
+  ],
+  "journal_by_stamp": [
+    {
+      "name": "an entry goes before a later one",
+      "out": "## Journal\n\n**08:00** coffee\n\n**08:45** walk\n\n**14:00** lunch\n\n## Tasks\n"
+    },
+    {
+      "name": "under a line without a stamp",
+      "out": "## Journal\n### Day\n\n**08:45** walk\n\n**14:00** lunch\n"
+    },
+    {
+      "name": "after one of the same minute",
+      "out": "## Journal\n\n**08:45** tea\n\n**08:45:03** walk\n\n**08:46** rain\n"
+    },
+    {
+      "name": "at the end when none is later",
+      "out": "## Journal\n\n**08:00** coffee\n\n**08:45** walk\n\n## Tasks\n"
+    },
+    {
+      "name": "a later stamp outside the section does not count",
+      "out": "## Plan\n**14:00** lunch\n\n## Journal\n\n**08:45** walk\n\n## Later\n**15:00** tea\n"
+    },
+    {
+      "name": "a note without the section gets it",
+      "out": "**14:00** lunch\n\n## Journal\n\n**08:45** walk\n"
+    },
+    {
+      "name": "after a whole entry with a heading and a later stamp in it",
+      "out": "## Journal\n\n**08:00** coffee\n ## Plan\n **14:00** Bob joins\n\n**08:45** walk\n"
     }
   ],
   "without_journal": [

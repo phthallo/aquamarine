@@ -144,6 +144,17 @@ describe("text from the phone's capture box", () => {
     expect(body("yesterday")).toContain("bought stamps");
   });
 
+  it("goes after last week's entries in the note of a repeating meeting", async () => {
+    const event = { id: "e1", title: "Design review", starts_at: "2026-11-03T10:00:00Z", ends_at: "2026-11-03T10:30:00Z", all_day: false, record_refs: ["aquamarine/note-m1"] };
+    const { server, phone, body } = await open([{ id: UUID, at: "2026-11-03T10:10:00Z", text: "went with the blue logo" }], { events: [event] });
+    server.state.pages.find((p: any) => p.id === "m1").body = "## Journal\n\n**10:20** two logos left\n";
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+    expect(body("m1")).toBe("## Journal\n\n**10:20** two logos left\n\n**10:10** went with the blue logo\n");
+  });
+
   it("stays on the phone while its note's change is not kept, and is written once when it is", async () => {
     const { phone, prompts, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }]);
     const kept = vi.spyOn(store, "writesKept").mockResolvedValue(false);

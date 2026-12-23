@@ -37,7 +37,17 @@
     { "name": "an empty entry does not take its stamp", "body": "## Journal\n\n**08:45** \n", "text": "walk", "at": [8, 45, 3], "author": null },
     { "name": "a stamp outside the section does not count", "body": "**08:45** elsewhere\n\n## Journal\n", "text": "walk", "at": [8, 45, 3], "author": null },
     { "name": "an author is named and cleaned", "body": "## Journal\n\n**08:45 · Sam** coffee\n", "text": "walk", "at": [8, 45, 3], "author": " *Kim*\n" },
-    { "name": "a lower-case heading is the section", "body": "## journal\n\n**07:00** up\n# Next\n", "text": "walk", "at": [8, 45, 3], "author": null }
+    { "name": "a lower-case heading is the section", "body": "## journal\n\n**07:00** up\n# Next\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "an entry with a heading or a stamp in it stays one entry", "body": "## Journal\n\n**08:00** coffee\n", "text": "**07:00** first\n## Plan\r\n# Notes\n### Kept\n#tag\n\n**14:00** Bob joins\n**14:00 · Bob** joins\n**bold** words\n```\n# x\n**15:00** y\n```", "at": [8, 45, 3], "author": "Kim" }
+  ],
+  "journal_by_stamp": [
+    { "name": "an entry goes before a later one", "body": "## Journal\n\n**08:00** coffee\n\n**14:00** lunch\n\n## Tasks\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "under a line without a stamp", "body": "## Journal\n### Day\n**14:00** lunch\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "after one of the same minute", "body": "## Journal\n\n**08:45** tea\n\n**08:46** rain\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "at the end when none is later", "body": "## Journal\n\n**08:00** coffee\n\n## Tasks\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "a later stamp outside the section does not count", "body": "## Plan\n**14:00** lunch\n\n## Journal\n\n## Later\n**15:00** tea\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "a note without the section gets it", "body": "**14:00** lunch\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "after a whole entry with a heading and a later stamp in it", "body": "## Journal\n\n**08:00** coffee\n ## Plan\n **14:00** Bob joins\n", "text": "walk", "at": [8, 45, 3], "author": null }
   ],
   "without_journal": [
     { "name": "the newest copy goes with its blank line", "body": "## Journal\n\n**08:00** walk\n\n**08:00** walk\n", "entry": "**08:00** walk" },
