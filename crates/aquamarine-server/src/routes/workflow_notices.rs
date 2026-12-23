@@ -5,8 +5,8 @@
 //! sees at most one unread per workflow; while a newer one is held back,
 //! the one they see stays. A `workflow_auto` notification is marked read
 //! once the workflow has left Auto, which undoing one of the changes it is
-//! about also causes (`workflow_levels::step_down`). Of each kind the
-//! newest one is also reworded once read, and stays read.
+//! about also causes (`workflow_levels::step_down`). The newest review and
+//! every `workflow_auto` one are also reworded once read, and stay read.
 //!
 //! [`settle`] recounts from the database, so it may run at any time and any
 //! number of times. Triggers queue it (`queue_workflow_notices`) for every
@@ -161,6 +161,7 @@ struct Workflow {
 struct Sent {
     id: Uuid,
     kind: String,
+    title: String,
     created_at: NaiveDateTime,
     unread: bool,
     /// Held back from the member and not released yet.
@@ -168,9 +169,9 @@ struct Sent {
 }
 
 /// Makes the notifications of `workflow` say what is true now: marks read
-/// those that are dealt with, and rewords the ones left and the newest the
-/// member can see, read or not. When the only changes left are ones the
-/// count leaves out, the words stay as they are.
+/// those that are dealt with, and rewords the reviews left, the newest one
+/// the member can see and all those about Auto, read or not. When the only
+/// changes left are ones the count leaves out, a review keeps its words.
 pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('workflow-notices:' || $1, 0))")
         .bind(workflow.to_string())
@@ -187,7 +188,7 @@ pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<()
     let Some(owner) = found else { return Ok(()) };
     let account = owner.account_id;
     let sent: Vec<Sent> = sqlx::query_as(
-        "SELECT n.id, n.kind, n.created_at, \
+        "SELECT n.id, n.kind, n.title, n.created_at, \
          NOT EXISTS (SELECT 1 FROM notification_reads r \
            WHERE r.notification_id = n.id AND r.user_id = n.user_id) AS unread, \
          EXISTS (SELECT 1 FROM notification_holds h WHERE h.notification_id = n.id \
@@ -239,11 +240,13 @@ pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<()
             notifications::reword(conn, account, id, &now.title, Some(&now.body)).await?;
         }
     }
-    if let Some(newest) = autos.first()
-        && let Some((title, body)) =
-            auto_offer::first_auto_text(conn, workflow, &owner.name, newest.id).await?
-    {
-        notifications::reword(conn, account, newest.id, &title, Some(&body)).await?;
+    // Each is about a run of its own. One whose run was deleted stays, because
+    // `auto_offer::first_auto_run` would tell of a first run again without it.
+    for n in &autos {
+        let (title, body) = auto_offer::first_auto_text(conn, workflow, &owner.name, n.id)
+            .await?
+            .unwrap_or_else(|| (n.title.clone(), String::new()));
+        notifications::reword(conn, account, n.id, &title, Some(&body)).await?;
     }
     Ok(())
 }

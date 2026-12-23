@@ -442,6 +442,7 @@ export abstract class StoreSync extends StoreSession {
     if (record == null || change.action === "deleted") {
       map.delete(id);
       if (type === "Task") this.dropSubtask(id);
+      else if (type === "Notification") this.deletedNotifications.add(id);
     } else if (type === "Task" && record.parent_id != null) {
       // Subtasks are not listed on their own; Today is refetched instead.
       map.delete(id);

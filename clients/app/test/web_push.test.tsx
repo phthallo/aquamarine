@@ -220,6 +220,19 @@ describe("web push in the browser", () => {
     await vi.waitFor(() => expect(read.close).toHaveBeenCalled());
     expect(unread.close).not.toHaveBeenCalled();
   });
+
+  it("closes a shown notification once a sync deletes its record, and leaves one it doesn't know", async () => {
+    const browser = fakeBrowser({ permission: "granted" });
+    const { store } = await open();
+    const [deleted, elsewhere] = ["n1", "n2"].map((tag) => ({ tag, close: vi.fn() }));
+    browser.state.shown.push(deleted, elsewhere);
+    remind(store, "n1");
+    await askForAlerts(store);
+    store.apply({ id: 1, type: "Notification", record_id: "n1", action: "deleted", record: null });
+    store.changed();
+    await vi.waitFor(() => expect(deleted.close).toHaveBeenCalled());
+    expect(elsewhere.close).not.toHaveBeenCalled();
+  });
 });
 
 describe("the row in Settings", () => {

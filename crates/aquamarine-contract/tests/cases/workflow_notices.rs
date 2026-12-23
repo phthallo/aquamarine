@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     ),
     case("workflow-notices/opened-review-follows-too", opened),
     case("workflow-notices/auto-ends-with-an-undo", auto),
+    case("workflow-notices/each-auto-follows-its-run", autos),
     case("workflow-notices/stored-ones-are-corrected", stored),
 ];
 
@@ -230,33 +231,45 @@ fn opened(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// A workflow on Auto that saves one task each run.
+fn logging(ws: &Workspace) -> Result<String, String> {
+    ws.create(
+        "/workflows",
+        json!({ "name": "Log", "instructions": null, "level": "auto",
+            "tool": "tasks_create", "tool_arguments": { "title": "Stretch" } }),
+    )
+}
+
+/// Runs `workflow` once, and answers its run and the change it saved.
+fn saves(ws: &Workspace, workflow: &str) -> Result<(Uuid, Uuid), String> {
+    ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+        .status(201)?;
+    wait_for_jobs(
+        ws.env,
+        "kind = 'Ai::RunJob' AND args->>'run_id' IN \
+         (SELECT id::text FROM ai_runs WHERE workflow_id = $1::uuid)",
+        workflow,
+    )?;
+    counted(ws.env, workflow)?;
+    let ids: Vec<Uuid> = ws.env.scalar(
+        sqlx::query_scalar(
+            "SELECT ARRAY[r.id, a.id] FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+             WHERE r.workflow_id = $1::uuid AND a.status = 'applied' \
+             ORDER BY r.created_at DESC LIMIT 1",
+        )
+        .bind(workflow.to_string()),
+    )?;
+    Ok((ids[0], ids[1]))
+}
+
 /// Undoing a change saved without asking takes the workflow off Auto, so
 /// "Back to Ask" has nothing left to do. A margin suggestion of the same run
 /// that the member accepts wasn't saved without asking.
 fn auto(env: &Env) -> Outcome {
     let ws = with_model(env)?;
-    let log = ws.create(
-        "/workflows",
-        json!({ "name": "Log", "instructions": null, "level": "auto",
-            "tool": "tasks_create", "tool_arguments": { "title": "Stretch" } }),
-    )?;
-    ws.post(&format!("/workflows/{log}/run"), json!({}))?
-        .status(201)?;
-    wait_for_jobs(
-        env,
-        "kind = 'Ai::RunJob' AND args->>'run_id' IN \
-         (SELECT id::text FROM ai_runs WHERE workflow_id = $1::uuid)",
-        &log,
-    )?;
-    counted(env, &log)?;
+    let log = logging(&ws)?;
+    let (_, saved) = saves(&ws, &log)?;
     let told = json!(listed(&ws, AUTO)?);
-    let saved: Uuid = env.scalar(
-        sqlx::query_scalar(
-            "SELECT a.id FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-             WHERE r.workflow_id = $1::uuid AND a.status = 'applied'",
-        )
-        .bind(log.clone()),
-    )?;
     let margin: Uuid = env.scalar(
         sqlx::query_scalar(
             "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, \
@@ -280,6 +293,43 @@ fn auto(env: &Env) -> Outcome {
         return Err(format!("after the undo it tells {undone}"));
     }
     expect_interruptions(&ws, 0)
+}
+
+/// Each time a workflow goes to Auto its first run is told of. The older
+/// notification follows its own run too: an undo after the newer one was
+/// sent, and the run's deletion, which leaves nothing to undo.
+fn autos(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    let log = logging(&ws)?;
+    let (first_run, first) = saves(&ws, &log)?;
+    let undo = |action: Uuid| -> Outcome {
+        ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+            .ok()?;
+        counted(env, &log)
+    };
+    let bodies = || -> Result<Value, String> {
+        Ok(listed(&ws, AUTO)?.iter().map(|n| n[1].clone()).collect())
+    };
+    ws.patch(&format!("/workflows/{log}"), json!({ "level": "ask" }))?
+        .ok()?;
+    ws.patch(&format!("/workflows/{log}"), json!({ "level": "auto" }))?
+        .ok()?;
+    let (_, second) = saves(&ws, &log)?;
+    let has_undo = "It has Undo in Activity.";
+    undo(first)?;
+    let older = bodies()?;
+    if older != json!([has_undo, "It was undone."]) {
+        return Err(format!("after the older run's undo they tell {older}"));
+    }
+    undo(second)?;
+    ws.delete(&format!("/ai/runs/{first_run}"))?.status(204)?;
+    counted(env, &log)?;
+    let deleted = json!(listed(&ws, AUTO)?);
+    let title = "Log saved a change without asking";
+    if deleted != json!([[title, "It was undone.", true], [title, null, true]]) {
+        return Err(format!("with the older run deleted they tell {deleted}"));
+    }
+    Ok(())
 }
 
 /// The job the migration queues, which names no workflow, corrects what an

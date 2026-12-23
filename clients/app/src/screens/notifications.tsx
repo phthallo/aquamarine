@@ -215,13 +215,6 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
   }
   const cls = (item: Item, unread: boolean, extra = "") =>
     `notif${extra}${unread ? " unread" : ""}${isRoutineNotification(item.n) || eventStarted(item.n) ? " routine" : ""}`;
-  // A reminder names its event's start in the workspace's time format, or as
-  // the server wrote it when it has no `starts_at`.
-  const bodyOf = (n: Notification) => {
-    const at = n.kind === "event_reminder" ? store().clock(n.data?.starts_at) : "";
-    const body = at ? `Starts at ${at}` : n.body;
-    return eventStarted(n) ? body?.replace(/^Starts at /, "Was due to start at ") : body;
-  };
   // A review's title already gives the total over all its runs.
   const times = (item: Item) => (item.all.length > 1 && !isRoutineNotification(item.n) && item.n.kind !== "workflow_review" ? item.all.length : 0);
   // The title and its time on one line, the body under them. `title` is
@@ -235,7 +228,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
         <span class="meta"><span class="when">{fmtRelative(item.n.created_at)}</span></span>
       </span>
       <Show when={times(item)}>{(n) => <span class="meta count">{n()} times</span>}</Show>
-      <Show when={body ?? bodyOf(item.n)}>{(line) => <span class="text">{line()}</span>}</Show>
+      <Show when={body ?? store().noticeBody(item.n)}>{(line) => <span class="text">{line()}</span>}</Show>
     </>
   );
   // A right-click on a notification offers what its row does: open it,

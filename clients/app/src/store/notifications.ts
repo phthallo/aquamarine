@@ -1,6 +1,8 @@
 import type { NoticeAction, Notification } from "../types";
 import { CRASH_SCOPE } from "../crash_queue";
-import { CRASH_NOTICE_ID, CRASH_NOTICE_KEY } from "./shared";
+import { clockNow, fmtDay, parseTime } from "../format";
+import { dayOf } from "../zone";
+import { CRASH_NOTICE_ID, CRASH_NOTICE_KEY, startPassed } from "./shared";
 import { StoreFocus } from "./focus";
 
 export abstract class StoreNotifications extends StoreFocus {
@@ -18,8 +20,27 @@ export abstract class StoreNotifications extends StoreFocus {
       seen = { at: new Date().toISOString(), read: false };
       try { localStorage.setItem(key, JSON.stringify(seen)); } catch { /* storage unavailable */ }
     }
+    const read_at = seen.read ? seen.at : null;
+    // The list redraws a row with actions when its object changes, which
+    // would take the focus off its buttons.
+    const last = this._crashNotice;
+    if (last && last.created_at === seen.at && last.read_at === read_at) return last;
     const actions: NoticeAction[] = [{ label: "Turn on", run: () => this.setDiagnosticsConsent("granted") }, { label: "Settings", go: "settings/about/diagnostics" }];
-    return { id: CRASH_NOTICE_ID, kind: "crash_reports_off", title: "Crash reports are off", body: CRASH_SCOPE, path: null, read_at: seen.read ? seen.at : null, created_at: seen.at, actions };
+    return this._crashNotice = { id: CRASH_NOTICE_ID, kind: "crash_reports_off", title: "Crash reports are off", body: CRASH_SCOPE, path: null, read_at, created_at: seen.at, actions };
+  }
+
+  // What a notification says under its title. A reminder names its start in
+  // the workspace's zone and time format, with the day when that isn't today.
+  // One without `starts_at` says what the server wrote.
+  noticeBody(n: Notification) {
+    const starts = parseTime(n.data?.starts_at);
+    let body = n.body;
+    if (starts) {
+      const day = fmtDay(dayOf(starts, this.timezone), dayOf(new Date(clockNow()), this.timezone));
+      const on = day === "today" ? "" : /^\w+$/.test(day) ? ` ${day}` : ` on ${day}`;
+      body = `Starts at ${this.clock(n.data?.starts_at)}${on}`;
+    }
+    return startPassed(n) ? body?.replace(/^Starts at /, "Was due to start at ") : body;
   }
 
   // Adds an unread notification of this device's own; one with the same id

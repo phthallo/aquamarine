@@ -15,6 +15,10 @@ pub const CASES: &[Case] = &[
         event_reminders,
     ),
     case(
+        "notifications/event-reminder-follows-its-event",
+        event_reminder_follows,
+    ),
+    case(
         "notifications/interruption-budget-quiets-the-rest",
         interruption_budget,
     ),
@@ -475,6 +479,56 @@ fn digest(env: &Env) -> Outcome {
         return Err(format!("bundled: {bundled:?}"));
     }
     Ok(())
+}
+
+/// A reminder goes once its event is moved or deleted, and the event is
+/// reminded of again at its new time, or at its old one when moved back. An
+/// event left alone keeps its reminder.
+fn event_reminder_follows(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let start = now();
+    let at = |minutes: i64| start + TimeDelta::minutes(minutes);
+    let says = |minutes: i64| format!("Starts at {}", clock(at(minutes)));
+    let daily = Some("daily");
+    let walked = at(4) - TimeDelta::days(1);
+    event(env, ws.account_id, "Walk", walked, false, daily)?;
+    let dentist = event(env, ws.account_id, "Dentist", at(5), false, None)?;
+    let path = format!("/calendar_events/{dentist}");
+    let steps = [
+        ("sent", None, Some(5)),
+        ("moved", Some(40), None),
+        ("moved back", Some(5), Some(5)),
+        ("moved within the lead", Some(8), Some(8)),
+    ];
+    let expect = |step: &str, dentist: Option<i64>| -> Outcome {
+        run_job(env, REMINDERS, json!({}))?;
+        let mut got = listed(&ws, "event_reminder")?;
+        got.sort_by_key(|n| n[0].to_string());
+        let mut want: Vec<Value> = dentist
+            .map(|minutes| json!(["Dentist", says(minutes), false]))
+            .into_iter()
+            .collect();
+        want.push(json!(["Walk", says(4), false]));
+        if got != want {
+            return Err(format!("{step}: {got:?}, not {want:?}"));
+        }
+        Ok(())
+    };
+    for (step, moved, left) in steps {
+        if let Some(minutes) = moved {
+            let starts = at(minutes);
+            let ends = starts + TimeDelta::minutes(30);
+            ws.patch(
+                &path,
+                json!({ "starts_at": starts.and_utc().to_rfc3339(),
+                    "ends_at": ends.and_utc().to_rfc3339() }),
+            )?
+            .ok()?;
+        }
+        expect(step, left)?;
+    }
+    ws.delete(&path)?.ok()?;
+    expect("deleted", None)
 }
 
 /// Each occurrence of a repeating event is reminded once, however often

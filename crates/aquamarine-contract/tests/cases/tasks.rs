@@ -475,6 +475,13 @@ fn reminder_assignee(env: &Env) -> Outcome {
     if titles(&ben)? != vec![json!("Fix the gate")] {
         return Err(format!("Ben's notifications: {:?}", titles(&ben)?));
     }
+    // The client words the reminder as past once this has passed.
+    let list = ben.get("/notifications")?;
+    let starts = list.at("/0/data/starts_at").as_str().unwrap_or_default();
+    let read = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
+    if read(starts).is_none() || read(starts) != read(&soon) {
+        return Err(format!("the reminder's start is {starts:?}, not {soon}"));
+    }
     Ok(())
 }
 
