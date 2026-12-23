@@ -11,6 +11,7 @@
 
 import { problemOf } from "./field_problem.js";
 import { axisEnds } from "./chart_scale.js";
+import { cutLabel, tabForKey, watchTabs } from "../ui/tab_row.js";
 import { suggestionRows } from "./frame_suggest.js";
 
 var SVG = "http://www.w3.org/2000/svg";
@@ -202,6 +203,40 @@ function enhanceMenus(root) {
       menu.querySelector("summary")?.focus();
     });
     menu.addEventListener("focusout", (e) => { if (!menu.contains(e.relatedTarget)) close(); });
+  });
+}
+
+// Tabs -------------------------------------------------------------------------
+
+// Keeps each ui.tabs row fitted, with the tabs that don't fit in its More
+// menu, and names the panel after the chosen tab. `moved` runs when other tabs
+// went into the menu. Returns what stops the rows.
+function enhanceTabs(root, moved) {
+  return [...root.querySelectorAll(".tab-row")].map((row) => {
+    var tabs = [...row.querySelectorAll('[role="tab"]')];
+    var chosen = tabs.find((t) => t.getAttribute("aria-selected") === "true");
+    var panel = chosen && [...root.querySelectorAll("[id]")].find((el) => el.id === chosen.getAttribute("aria-controls"));
+    if (panel) {
+      chosen.id = `${panel.id}-tab`;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", chosen.id);
+    }
+    var inMenu = "";
+    return watchTabs(row, (hidden) => {
+      for (var tab of tabs) tab.title = cutLabel(tab);
+      var now = hidden.map((t) => tabs.indexOf(t)).join();
+      if (now === inMenu) return;
+      inMenu = now;
+      row.querySelector(".ext-more-items").replaceChildren(...hidden.map((t) => {
+        var item = root.ownerDocument.createElement("button");
+        item.type = "button";
+        item.disabled = t.disabled;
+        item.dataset.go = t.dataset.go;
+        item.append(...[...t.children].map((c) => c.cloneNode(true)));
+        return item;
+      }));
+      moved();
+    });
   });
 }
 
@@ -711,7 +746,7 @@ function recordMenuItems(about) {
   var seen = new Set();
   about.querySelectorAll(".ext-overflow > button, .ext-more-items > button, .ext-context-items > button").forEach((b) => {
     var label = (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
-    if (!label || seen.has(label) || b.disabled || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command || b.dataset.export)) return;
+    if (!label || seen.has(label) || b.disabled || b.closest(".tab-more") || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command || b.dataset.export)) return;
     seen.add(label);
     found.push({ el: b, label, icon: b.querySelector(".ext-icon")?.dataset.icon || "", danger: b.classList.contains("ext-danger") || b.classList.contains("btn-danger") });
   });
@@ -973,6 +1008,10 @@ export function runFrame(root, port, keys, own) {
     // The body, not the root: the root is never shorter than the frame, so
     // a view that got shorter would keep its old height.
     var px = Math.ceil(doc.body.scrollHeight);
+    // An open menu can hang below the body, which doesn't count it: the
+    // view is a size container.
+    var layer = root.querySelector("details.ext-more[open] > .ext-more-items, .ext-combo-list:not([hidden])");
+    if (layer) px = Math.max(px, Math.ceil(layer.getBoundingClientRect().bottom) + 8);
     if (px !== lastHeight) { lastHeight = px; port.post({ t: "height", px }); }
     suggested?.measure(shownPath);
   };
@@ -1047,6 +1086,14 @@ export function runFrame(root, port, keys, own) {
     }
     // Nothing inside a closed details can take focus.
     (el?.closest("details:not([open])")?.querySelector("summary") || el)?.focus({ preventScroll: true });
+  };
+  // What stops the watchers of the page's ui.tabs rows.
+  var tabRows = [];
+  // The page a tab leads to has the same row: focus goes to its chosen tab.
+  var focusTab = (was) => {
+    var name = (row) => row.querySelector('[role="tablist"]').getAttribute("aria-label");
+    var row = [...root.querySelectorAll(".tab-row")].find((r) => name(r) === name(was));
+    row?.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
   };
   // Outside the redrawn HTML, so a screen reader hears it change.
   var status = doc.createElement("div");
@@ -1207,8 +1254,10 @@ export function runFrame(root, port, keys, own) {
   var render = (html, samePage) => {
     observer?.disconnect();
     var was = fieldInUse();
-    var control = samePage && !was && !submitted ? controlInUse() : null;
+    var tabbed = root.contains(doc.activeElement) ? doc.activeElement.closest(".tab-row") : null;
+    var control = samePage && !was && !submitted && !tabbed ? controlInUse() : null;
     suggested.hold();
+    for (var stop of tabRows) stop();
     root.innerHTML = html;
     restore(was);
     if (was?.edited) markChanged(doc.activeElement?.form);
@@ -1228,7 +1277,10 @@ export function runFrame(root, port, keys, own) {
     drawCharts(root);
     enhanceMenus(root);
     enhancePickers(root, suggest);
+    var drawn = false;
+    tabRows = enhanceTabs(root, () => { if (drawn) suggested.draw(shownPath, true); });
     if (control) restoreControl(control);
+    if (tabbed) focusTab(tabbed);
     var results = root.querySelector("[data-results]")?.dataset.results || "";
     if (status.textContent !== results) status.textContent = results;
     enhancePhotoInputs(root);
@@ -1247,6 +1299,7 @@ export function runFrame(root, port, keys, own) {
     if (again && !again.querySelector(":scope > .ext-error")) formError(again, failed.text, false);
     observer = watchCharts(root);
     suggested.draw(shownPath, true);
+    drawn = true;
     // The app clicks these when the key is pressed while it has the keyboard.
     port.post({ t: "keys", keys: [...root.querySelectorAll("[data-key]")].map((el) => el.dataset.key) });
     report();
@@ -1341,9 +1394,20 @@ export function runFrame(root, port, keys, own) {
   root.addEventListener("focusin", (e) => point(record(e.target)));
   doc.documentElement.addEventListener("pointerleave", () => { if (!root.contains(doc.activeElement) || !record(doc.activeElement)) point(null); });
 
+  var leaveFor = (el, replace) => {
+    port.post({ t: "go", path: el.dataset.go || "", replace, confirm: changedForm() ? { title: "Discard changes?", label: "Discard", danger: true } : null });
+  };
+  root.addEventListener("keydown", (e) => {
+    var list = e.target.closest('.tab-row > [role="tablist"]');
+    var tab = list && tabForKey(e, list);
+    if (!tab) return;
+    e.preventDefault();
+    tab.focus();
+    leaveFor(tab, true);
+  });
   root.addEventListener("click", (e) => {
     var target = e.target;
-    var ask = target.closest("[data-ask]");
+    var ask =target.closest("[data-ask]");
     if (ask) {
       e.preventDefault();
       ask.closest("details")?.removeAttribute("open");
@@ -1358,8 +1422,7 @@ export function runFrame(root, port, keys, own) {
     var go = target.closest("[data-go]");
     if (go) {
       e.preventDefault();
-      var leaving = changedForm();
-      port.post({ t: "go", path: go.dataset.go || "", confirm: leaving ? { title: "Discard changes?", label: "Discard", danger: true } : null });
+      leaveFor(go, false);
       return;
     }
     var ref = target.closest("[data-ref]");

@@ -280,7 +280,7 @@ record again with the same id.
 | `actions(record)` | | More buttons for the record page's header, after Edit, as for [ui.recordHeader](#uirecordheader) |
 | `register` | `true` | `false` adds no tab: `ui.crud` returns `{ render, action }` for one of the extension's own views to call |
 | `base` | `""` | The part of the route the crud's paths go under, such as `"palettes"`, when another view shows it |
-| `switcher` | `true` | `false` leaves out the "Show as" tabs over the list; `showAs(path)` from the returned object draws the same choice as a small `ext-toggle` for the holding view's own row, so the page has one strip of tabs |
+| `switcher` | `true` | `false` leaves out the "Show as" control over the list; `showAs(path)` from the returned object draws it for the holding view's own row |
 | `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#extension-records), coloured chips on its page |
 
 An extension with several collections can keep them in one tab: each
@@ -951,18 +951,36 @@ tabs.
 
 ```js
 const tabs = [
-  { label: "About", go: record.id },
-  { label: "Gifts", go: `${record.id}/gifts`, count: 3 }
+  { label: "About", go: record.id, icon: "user" },
+  { label: "Gifts", go: `${record.id}/gifts`, icon: "gift", count: 3 }
 ];
-aquamarine.ui.tabs(tabs, path, { label: `About ${name}` })
+aquamarine.ui.html`
+  ${aquamarine.ui.tabs(tabs, path, { label: `About ${name}`, panel: "person-page" })}
+  <div id="person-page">${section}</div>`
 ```
 
-A row of tabs that split one record's page into sections. Each `go` is a
-path of the view, as for `data-go`. The tab whose `go` equals `current`
-(the second argument, usually the `path` that `render` received) is marked
-as the one shown. `count` shows a number next to the label and is left out
-when it is 0. `label` is the name a screen reader announces for the row;
-it defaults to "Sections".
+A row of tabs that split a page into sections. Each `go` is a path of the
+view, as for `data-go`. The tab whose `go` equals `current` (the second
+argument, usually the `path` that `render` received) is marked as the one
+shown.
+
+- `label` on the row is the name a screen reader announces for it. It
+  defaults to "Sections".
+- `panel` is the id of the element that holds the shown section. The app
+  gives that element `role="tabpanel"` and the chosen tab's name.
+- `count` shows a number next to the label. 0 shows nothing.
+- `disabled` greys the tab out.
+- `icon` is a name from the [icon list](#icons). It shows only in the Tiles
+  look.
+
+The row looks like the app's own tabs. Under Settings > Appearance > Tabs
+the person chooses the look: in Text, tabs that don't fit go into a More
+menu; in Tiles, every tab shows in a grid with its icon. Left, Right, Home
+and End move between the tabs, and in Tiles Up and Down as well. Choosing a
+tab by click adds a step to the history; these keys replace the current one.
+
+Don't use tabs for a choice of view, such as table or board: that is an
+`ext-toggle`.
 
 ## ui.image
 

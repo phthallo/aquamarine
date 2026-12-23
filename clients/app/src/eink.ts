@@ -105,8 +105,7 @@ const SELECTED = [
   ".choices label:has(input:checked)", ".checks.letters label:has(input:checked)", ".publish-pills button[aria-pressed=\"true\"]",
   ".steps .step.current", ".timeline .item.now", ".vfilter.active",
   "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
-  ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]",
-  ".ext-tabs > button[aria-current=\"page\"]"
+  ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]"
 ].map((s) => `${E} ${s}`).join(",\n");
 const FLOATING = `${E} :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-content], .tray, .pick ul, .ai-card, .format-menu)`;
 const BUTTONS = `${E} :is(.btn, .btn-primary, .btn-danger, .btn-quiet, .icon-btn, [data-variant])`;

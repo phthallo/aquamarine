@@ -219,9 +219,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       frame = h.makeFrame("view", () => h.styleOf(props.extensionId));
       frame.el.setAttribute("title", entry()?.name || "Extension");
       link = connectFrame(frame, {
-        go: (path, ask) => {
+        go: (path, ask, replace) => {
           const yes = ask ? confirm(ask.title, { action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
-          yes.then((ok) => { if (ok) goTo(path); });
+          yes.then((ok) => { if (ok) goTo(path, { replace }); });
         },
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExtensionUrl(url),

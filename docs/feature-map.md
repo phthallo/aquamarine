@@ -234,6 +234,10 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ## Across screens
 
+### Page tabs
+- **Reach:** the launcher's Search and Write, and `aquamarine.ui.tabs` in an extension; Settings > Appearance > Tabs picks Text or Tiles (`data-tab-look` on the page). One component: `clients/app/src/ui/tabs.tsx`, with `ui/tab_row.js` and `styles/app/tabs.css` shared with extension frames. Kit: `extensions/components.md#uitabs`.
+- **Proof:** `tabs.test.tsx`, `extension_frame.test.ts` "ui.tabs in a frame"
+
 ### Keyboard drag
 - **Reach:** M on any focused draggable item (rows, tabs, widgets, sidebar items, calendar events); listed under `?` Keyboard shortcuts. Behaviour: `behaviour/foundations/drag-and-drop.md#with-the-keyboard`.
 - **Route:** any screen with drop targets, such as `go tasks` or `go calendar`

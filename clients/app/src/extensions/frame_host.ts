@@ -9,6 +9,7 @@
 import frameSource from "./frame.js?raw";
 import fieldProblemSource from "./field_problem.js?raw";
 import chartScaleSource from "./chart_scale.js?raw";
+import tabRowSource from "../ui/tab_row.js?raw";
 import suggestSource from "./frame_suggest.js?raw";
 import suggestCss from "./frame_suggest.css?raw";
 import { runFrame } from "./frame.js";
@@ -41,8 +42,9 @@ const WRAP: Record<FrameKind, string> = { view: "ext-view-body", widget: "widget
 // The frame's document is the content's only box: a view grows to its
 // content and the app sizes the frame to match; a widget fills its pane.
 // flow-root keeps the first and last child's margins inside the body, where
-// frame.js measures the height, instead of collapsing out past it.
-const GROWS = "html, body { height: auto; min-height: 0; overflow: hidden; margin: 0; background: transparent; } body { display: flow-root; }";
+// frame.js measures the height, instead of collapsing out past it. An open menu
+// can hang below the body, so only html keeps base.css's clip !important.
+const GROWS = "html, body { height: auto; min-height: 0; margin: 0; background: transparent; } body { display: flow-root; overflow: visible !important; }";
 const FRAME_CSS: Record<FrameKind, string> = {
   view: GROWS,
   widget: "html, body { height: 100%; overflow: hidden; margin: 0; background: transparent; } body > .widget-body { height: 100%; box-sizing: border-box; overflow: auto; }",
@@ -63,6 +65,7 @@ function tileOf(el: HTMLElement) {
 const SCRIPT = [
   fieldProblemSource.replace(/^export /gm, ""),
   chartScaleSource.replace(/^export /gm, ""),
+  tabRowSource.replace(/^export /gm, ""),
   suggestSource.replace(/^export /gm, ""),
   frameSource.replace(/^import .*$/gm, "").replace(/^export /gm, ""),
   "(function () {",
@@ -226,8 +229,10 @@ export function inlineFrame(kind: FrameKind): Frame {
 export interface FrameConfirm { title: string; body: string | null; label: string | null; danger: boolean }
 
 export interface FrameHandlers {
-  // `confirm` is set when leaving would drop a changed form.
-  go?(path: string, confirm: FrameConfirm | null): void;
+  // `confirm` is set when leaving would drop a changed form. `replace`: an
+  // arrow key chose a tab, so it takes the place of the current step in the
+  // history.
+  go?(path: string, confirm: FrameConfirm | null, replace: boolean): void;
   note(id: string): void;
   url(url: string): void;
   command(name: string): void;
@@ -391,7 +396,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   frame.onMessage((m: any) => {
     if (!m || typeof m !== "object") return;
     switch (m.t) {
-      case "go": { const path = str(m.path); if (path != null && activated()) handlers.go?.(path, confirmOf(m.confirm)); break; }
+      case "go": { const path = str(m.path); if (path != null && activated()) handlers.go?.(path, confirmOf(m.confirm), m.replace === true); break; }
       case "note": { const id = str(m.id, 200); if (id && activated()) handlers.note(id); break; }
       case "url": { const url = str(m.url); if (url && /^(https?:\/\/|mailto:|tel:)/.test(url) && activated()) handlers.url(url); break; }
       case "command": { const name = str(m.name, 200); if (name && activated()) handlers.command(name); break; }

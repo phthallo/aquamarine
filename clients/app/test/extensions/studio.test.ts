@@ -194,8 +194,8 @@ describe("studio extension", () => {
     const s = await studio();
     const el = document.createElement("div");
     el.innerHTML = await s.view("library/as-table");
-    expect(el.querySelectorAll(".ext-tabs")).toHaveLength(1);
-    expect([...el.querySelectorAll(".studio-nav .ext-tabs button")].map((b) => b.textContent)).toEqual(["Library", "Moodboards", "Palettes", "Commissions", "Posts", "Characters"]);
+    expect(el.querySelectorAll("[role=tablist]")).toHaveLength(1);
+    expect([...el.querySelectorAll(".studio-nav [role=tab]")].map((b) => b.textContent)).toEqual(["Library", "Moodboards", "Palettes", "Commissions", "Posts", "Characters"]);
     expect([...el.querySelectorAll(".studio-nav .ext-toggle button")].map((b) => [b.textContent, b.getAttribute("data-go"), b.getAttribute("aria-pressed")])).toEqual([
       ["Gallery", "library", "false"], ["Table", "library/as-table", "true"]
     ]);
