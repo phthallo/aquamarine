@@ -8,6 +8,8 @@ import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { RecordRow } from "../ui/record-row";
 import { SuggestCard, SuggestChip } from "../ui/suggest-card";
+import { MarkDot } from "../ui/mark-dot";
+import { markHue } from "../editor/marks";
 import { HOME_CSS, type Mount } from "./frame";
 
 // The home page's copies of app screens that need no store: notes drawn by
@@ -29,13 +31,12 @@ const NOTES = new Set(["Priya", "Alex", "Payments runbook", "Thermodynamics", "L
 
 // A note in the reading view (screens/pages.tsx Reader): its status line,
 // title, body and its Links section with the notes that link to it
-// (screens/note_links.tsx). `marks` wraps words of the body
-// in the editor's suggestion underline.
-function Note(props: { title: string; edited: string; body: string; backlinks?: string[]; marks?: string[]; children?: JSX.Element }) {
+// (screens/note_links.tsx). `tinted`: words of the body whose suggestion is
+// open, tinted as in the editor.
+function Note(props: { title: string; edited: string; body: string; backlinks?: string[]; tinted?: string; children?: JSX.Element }) {
   const html = () => {
-    let out = render(props.body, { exists: (t) => NOTES.has(t), dates: true });
-    for (const m of props.marks ?? []) out = out.replace(m, `<span class="suggest">${m}</span>`);
-    return out;
+    const out = render(props.body, { exists: (t) => NOTES.has(t), dates: true });
+    return props.tinted ? out.replace(props.tinted, `<span class="suggest-copy-words">${props.tinted}</span>`) : out;
   };
   return (
     <div class="doc">
@@ -307,8 +308,9 @@ const VIEWS: Record<string, () => JSX.Element> = {
   "artists-refs": () => <Screen class="is-compact"><Note title="Lighthouse references" edited="1d" body={REFS} backlinks={["Harbour picture book", "Spread 3"]} /></Screen>,
   "artists-suggest": () => (
     <Screen class="is-compact">
-      <Note title="Spread 3" edited="now" body={SPREAD} marks={["Roughs to Mira by Friday"]}>
+      <Note title="Spread 3" edited="now" body={SPREAD} tinted="Roughs to Mira by Friday">
         <div class="suggest-copy">
+          <div class="suggest-copy-dot"><MarkDot x={0} y={0} hue={markHue("agent")} kind="proposal" label="Suggestion" open /></div>
           <SuggestCard label="New task" icon={Square} head={<b class="sg-text">Send the roughs to Mira</b>}
             primary={{ label: "Add task", run: () => {} }} dismiss={{ label: "Dismiss", run: () => {} }}>
             <SuggestChip icon={CalendarDays}>Fri 18 Dec</SuggestChip>

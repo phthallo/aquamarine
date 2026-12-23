@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import { contextText, findSuggestions, noteDay, noteStructure, planText, sourceBlocks, SuggestionTracker, Vocabulary, HOLD, MAX_VISIBLE, type Known } from "../src/suggestions";
+import { contextText, findSuggestions, noteDay, noteStructure, sourceBlocks, SuggestionTracker, taskAt, TASK_AT, Vocabulary, HOLD, type Known } from "../src/suggestions";
 import { sentenceTitle } from "../src/suggest_card";
 import { richBlocks, richSuggestions } from "../src/editor/suggest_rich";
 import type { SuggestHooks } from "../src/editor/suggest";
@@ -36,6 +36,70 @@ describe("finding suggestions", () => {
     const tracker = new SuggestionTracker(() => new Vocabulary(known), { today: () => TUESDAY });
     const shown = (text: string) => tracker.update({ blocks: [{ from: 0, text }], caret: null, changed: false }).visible.map((s) => [s.text, s.refs.map((r) => r.kind === "record" ? r.recordId : r.kind)]);
     expect(shown("greg will cook wings from ideas, then %wings with @will and @wings")).toEqual([["greg", ["p1"]], ["%wings", ["c1"]], ["@will", ["p2"]]]);
+  });
+
+  // What shows for a line written on `today`, by kind.
+  const shownOn = (text: string, known: Known, today: string) => new SuggestionTracker(() => new Vocabulary(known), { today: () => today })
+    .update({ blocks: sourceBlocks(text), caret: null, changed: false }).visible.map((s) => [s.text, s.kind]);
+  const none: Known = { notes: [], records: [], tags: [] };
+
+  it.each([
+    "Nothing built for Android since 21 December", "nothing built for android sinse 21 dec", "no android build snce dec 21", "nothing since friday", "open since 9am",
+    "updated 23 December, 19:30", "Last updated: 23 December", "udpated 23 dec 19:30", "last backup 21 december", "Deployed at 19:30",
+    "on 21 December we moved the server", "We moved the server on 21 December", "the server was moved 21 dec", "21 December: moved the server", "21 dec server restarted",
+    "as of 21 December three widgets are left", "invoice sent 21 dec", "the party on friday was great", "since friday the build is slow", "the landlord called on friday", "friday we met the landlord",
+    "the call failed friday", "Last Updated: 23 December", "we were late, friday", "the boiler was cold on friday", "friday: the boiler was fixed",
+    "dinner with sam the other night 7pm", "saw teh othr day the shop opens 9am", "gym last nite 7pm", "gym lst night 7pm", "gym lastnight 7pm", "gym yesteday 7pm", "gym yday 7pm",
+    "we didn't go on friday", "I was at the dentist friday", "Friday was cancelled", "we met greg, sam and priya on friday", "we had lunch and drinks friday", "the call failed - friday", "friday - moved the server",
+    "the boiler was cold and we met the landlord friday", "it was cold so we went home friday", "friday the boiler, heating and lights were fixed",
+    "still annoyed about the dinner last friday", "It was awful, and I'm still annoyed about the dinner last Friday", "dentist lst friday"
+  ])("offers no task or event for a day that has been: %s", (line) => {
+    // Written after the day and before it, so the words decide.
+    expect([shownOn(line, none, "2026-12-23"), shownOn(line, none, "2026-12-14")]).toEqual([[], []]);
+  });
+
+  it.each([
+    "dentist 21 December at 9", "dentist on 21 dec 9am", "dentst 21 decmber at 9", "rent due 21 December", "pay rent 21 dec", "flight booked for 21 December", "21 december 2027 team lunch",
+    "moved dentist to friday", "meeting moved to friday 3pm", "parcel expected friday", "shop closed friday", "friday dinner with greg", "landlord comes on friday", "holiday from 24 december",
+    "report needed by friday", "get the essay finished friday", "5k run friday", "booked dentist fri 3pm", "on friday we launch", "call the bank about the failed payment friday", "email greg the updated deck friday",
+    "Lunch with Ahmed on Friday", "lunch with ahmed on friday", "Ahmed friday lunch", "ahmed friday lunch", "call Jared friday", "call jared friday", "friday call with Jared", "meet zared friday", "Lunch, Waheed and Zared friday",
+    "Friday: get the boiler fixed", "friday get the boiler fixed", "have the boiler fixed friday", "friday: have the boiler fixed",
+    "Email Priya what was agreed, friday", "email priya what was decided friday", "friday: email priya what was decided", "it was cold, call the plumber friday",
+    "late night gym friday", "gym every other night from friday", "watch \"Yesterday\" friday", "email greg about the other night friday", "print the photos from last night friday",
+    "The dentist was full and can see me friday at 3pm", "The heating wasn't working and the plumber is coming friday", "The boiler was broken - plumber coming friday", "Was sick today, doctor friday at 9am", "We were late, so dinner is now friday",
+    "missed the call because the plumber is coming friday", "met sam and need to call the bank friday", "dentist friday because I was ill last week", "was ill, dentist and doctor friday",
+    "team lunch on the last friday of the month"
+  ])("still offers a plan: %s", (line) => {
+    expect([shownOn(line, none, "2026-12-23"), shownOn(line, none, "2026-12-14")].map((s) => s.map(([, kind]) => kind))).toEqual([["date"], ["date"]]);
+  });
+
+  it("offers a day that has just passed for next year only when the line reads as a plan", () => {
+    expect(["2026-12-14", "2026-12-23"].map((today) => shownOn("Invoice from 21 December", none, today))).toEqual([[["21 December", "date"]], []]);
+  });
+
+  it.each([
+    ["six more Home screen widgets", []], ["Home is where I work", []], ["the Home button", []], ["go Home early", []], ["see Home", ["Home"]], ["the Home note", ["Home"]], ["in \"Home\"", ["Home"]],
+    ["Roadmap is late", []], ["see Roadmap for more", ["Roadmap"]], ["- Roadmap", ["Roadmap"]],
+    ["Will call the bank", []], ["Mark the date", []], ["ask Will about it", ["Will"]], ["Mark called about rent", ["Mark"]], ["Will and I met", ["Will"]], ["greg is late", ["greg"]]
+  ])("offers a name that is also a word only with a sign that the record is meant: %s", (line, names) => {
+    const known: Known = {
+      notes: ["Home", "Roadmap"].map((title) => ({ id: title, title, aliases: [] })),
+      records: ["Mark", "Will", "Greg"].map((name) => ({ extensionId: "people", recordId: name, name, prefix: "@", collection: "People", person: true })),
+      tags: []
+    };
+    expect(shownOn(line, known, "2026-12-23").map(([text]) => text)).toEqual(names);
+  });
+
+  it.each([
+    ["Dentist 12th May at 9", ["12th May at 9"]], ["dentist on 12 may 9am", ["12 may 9am"]], ["May 12 2027 dentist", ["May 12 2027"]],
+    ["Lunch with May on friday", ["May", "on friday"]], ["Friday Club at the pub", ["Friday Club"]],["call @may friday", ["@may", "friday"]]
+  ])("reads a day before a name in it, and a longer name before a day: %s", (line, want) => {
+    const known: Known = {
+      notes: [{ id: "n1", title: "Friday Club", aliases: [] }],
+      records: [{ extensionId: "people", recordId: "p1", name: "May", prefix: "@", collection: "People", person: true }],
+      tags: []
+    };
+    expect(shownOn(line, known, "2026-11-03").map(([text]) => text)).toEqual(want);
   });
 
   it("leaves out code, links, wikilinks still being typed, addresses and written tags", () => {
@@ -129,12 +193,14 @@ describe("when an underline shows", () => {
     expect(texts(tracker.update({ blocks: [{ from: 0, text: "Grace Hoppe" }], caret: 11, changed: true }))).toEqual([]);
   });
 
-  it(`shows at most ${MAX_VISIBLE}, nearest the caret, one per record`, () => {
+  it("the same ones wherever the caret is, in the order of the text", () => {
     const lines = ["Ada Lovelace", "Grace Hopper", "Countess", "groceries", "Friday 3pm", "Monday 9am", "Ada Lovelace again", "Sunday 1pm", ""];
     let at = 0;
     const blocks = lines.map((text) => { const b = { from: at, text }; at += text.length + 1; return b; });
-    const result = tracked().update({ blocks, caret: at - 1, changed: false });
-    expect(texts(result)).toEqual(["groceries", "Friday 3pm", "Monday 9am", "Ada Lovelace", "Sunday 1pm"]);
+    for (const caret of [null, at - 1]) {
+      expect(texts(tracked().update({ blocks, caret, changed: false })))
+        .toEqual(["Ada Lovelace", "Grace Hopper", "Countess", "groceries", "Friday 3pm", "Monday 9am", "Ada Lovelace", "Sunday 1pm"]);
+    }
   });
 
   it("hides a lower-case single word that names a note, and \"today\" alone", () => {
@@ -327,38 +393,29 @@ describe("messy notes", () => {
   }
 });
 
-describe("the plan label", () => {
-  const plan = (text: string, task = false) => {
-    const r = tracked().update({ blocks: [{ from: 0, text, task }], caret: text.length, changed: false });
-    return r.plan && planText(r.plan);
+describe("a day on a line", () => {
+  // What the day on the last line would make: "task" or "event", or null
+  // when it isn't offered.
+  const makes = (lines: string[], list = false) => {
+    let at = 0;
+    const blocks = lines.map((text, i) => { const b = { from: at, text, ...(list && i > 0 ? { level: 0 } : {}) }; at += text.length + 1; return b; });
+    const block = blocks.at(-1)!;
+    const day = tracked().update({ blocks, caret: at - 1, changed: false }).visible.find((s) => s.kind === "date" && s.from >= block.from);
+    if (!day) return null;
+    return taskAt(blocks, noteStructure(blocks).at(-1), block, day.from, day.to, false) >= TASK_AT ? "task" : "event";
   };
 
-  it("names what would be done on the caret's line, and what is not known as a field to add", () => {
-    expect(plan("Grace Hopper on Friday 3pm. ")).toBe("link Grace Hopper · event · Fri 6 · 15:00");
-    expect(plan("Dinner tomorrow. ")).toBe("event · tomorrow · add time");
-    expect(plan("Lunch at 9:30. ")).toBe("event · add day · 09:30");
-    expect(plan("- [ ] buy milk", true)).toBe("task · add due date");
-    expect(plan("- [ ] buy milk Friday. ", true)).toBe("task · due Fri 6");
-    expect(plan("nothing here")).toBeNull();
-  });
-
-  it("calls a day a task's due date when the sentence reads as a to-do, and an event otherwise", () => {
-    const last = (lines: string[], list = false) => {
-      let at = 0;
-      const blocks = lines.map((text, i) => { const b = { from: at, text, ...(list && i > 0 ? { level: 0 } : {}) }; at += text.length + 1; return b; });
-      const r = tracked().update({ blocks, caret: at - 1, changed: false });
-      return r.plan && planText(r.plan);
-    };
-    expect(plan("call the landlord on friday. ")).toBe("task · due Fri 6");
-    expect(plan("I need to renew the lease on friday. ")).toBe("task · due Fri 6");
-    expect(plan("The landlord comes on friday. ")).toBe("event · Fri 6 · add time");
-    expect(plan("Dentist on friday. ")).toBe("event · Fri 6 · add time");
+  it("is a task's due date when the sentence reads as a to-do, and an event otherwise", () => {
+    expect(makes(["call the landlord on friday. "])).toBe("task");
+    expect(makes(["I need to renew the lease on friday. "])).toBe("task");
+    expect(makes(["The landlord comes on friday. "])).toBe("event");
+    expect(makes(["Dentist on friday. "])).toBe("event");
     // A plan on a day without words of an errand is a task, less sure.
-    expect(last(["before the move i need to:", "landlord on friday. "], true)).toBe("task · due Fri 6");
+    expect(makes(["before the move i need to:", "landlord on friday. "], true)).toBe("task");
     // Something done or asked about is not a plan.
-    expect(plan("Called the landlord on friday. ")).toBeNull();
-    expect(plan("Can we call the landlord on friday? ")).toBeNull();
-    expect(last(["before the move i need to:", "pay the landlord on friday. "], true)).toBe("task · due Fri 6");
+    expect(makes(["Called the landlord on friday. "])).toBeNull();
+    expect(makes(["Can we call the landlord on friday? "])).toBeNull();
+    expect(makes(["before the move i need to:", "pay the landlord on friday. "], true)).toBe("task");
   });
 });
 

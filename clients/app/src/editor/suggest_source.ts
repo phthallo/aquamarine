@@ -2,16 +2,9 @@ import { Prec, StateEffect, StateField, type Range, type Transaction } from "@co
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { dateSpans, sourceBlocks } from "../suggestions";
 import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type Ghost, type PlacedCount, type PlacedTotal, type PlacedValue, type ValueFrame } from "./line_values";
-import { EMPTY, escapePills, extraClass, picked, pillsElement, plainEscape, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type Pills, type SuggestHooks, type ValueState } from "./suggest";
+import { EMPTY, extraClass, picked, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
 
 // The source editor's (CodeMirror) suggestions.
-
-class PillsWidget extends WidgetType {
-  constructor(readonly pills: Pills, readonly hooks: SuggestHooks) { super(); }
-  eq(other: PillsWidget) { return pillsId(other.pills) === pillsId(this.pills); }
-  toDOM() { return pillsElement(this.pills, this.hooks); }
-  ignoreEvent() { return true; }
-}
 
 class ValueWidget extends WidgetType {
   constructor(readonly value: PlacedValue) { super(); }
@@ -73,9 +66,8 @@ export function sourceSuggestions(hooks: SuggestHooks) {
     if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.set(days, true); }
     const result = resultFor(hooks, { blocks, caret: hooks.focused() ? head : null, changed, ...change });
     hooks.onResult(result);
-    const ranges: Range<Decoration>[] = [...days, ...result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key, spellcheck: "false" } }).range(s.from, s.to))];
+    const ranges: Range<Decoration>[] = [...days, ...result.visible.map((s) => Decoration.mark({ attributes: { "data-suggest": s.key, spellcheck: "false" } }).range(s.from, s.to))];
     for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key, spellcheck: "false" } }).range(x.from, x.to));
-    for (const pills of pillsOf(result)) ranges.push(Decoration.widget({ widget: new PillsWidget(pills, hooks), side: 1 }).range(pills.at));
     return Decoration.set(ranges, true);
   };
   // Typed edits since the last frame, and when the first of them came
@@ -140,7 +132,6 @@ export function sourceSuggestions(hooks: SuggestHooks) {
   const keys = Prec.highest(EditorView.domEventHandlers({
     keydown: (event, view) => {
       if (view.composing || event.isComposing) return false;
-      if (plainEscape(event) && escapePills(view.contentDOM)) { event.preventDefault(); return true; }
       const action = ghostKey(event);
       // Tab inserts at the ghost's place, which only a new frame has for the typed text.
       if (action === "insert" && typed) frameNow();

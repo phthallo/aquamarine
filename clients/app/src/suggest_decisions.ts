@@ -6,7 +6,6 @@ import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { ApiError } from "./api";
 import { isLocal, type Store } from "./store";
 import type { PolicyKind } from "./suggest_policy";
-import { hiding, isNewPerson } from "./suggest_subject";
 import type { SuggestionDecision, SuggestionVerdict } from "./types";
 
 // The server keeps this many per person and note, and line values apart
@@ -165,6 +164,9 @@ export function noteDecisions(store: Store, pageId: string): Accessor<Suggestion
   return () => entry(store, pageId).list();
 }
 
+// A person with no entry in People, whose dismissal holds in every note.
+const isNewPerson = (d: SuggestionDecision) => d.kind === "person" && d.decision === "dismissed" && !!d.data?.about?.names?.length && !d.data.about.record;
+
 // The people not in People that were dismissed in any note, newest first:
 // such a dismissal holds in every note.
 const everywhere = new Map<string, Entry>();
@@ -195,14 +197,12 @@ export function recordDecision(store: Store, pageId: string, kind: PolicyKind | 
   if (isNewPerson(row)) peopleEntry(store).set((now) => [{ ...row, page_id: pageId }, ...now]);
 }
 
-// Takes a dismissal back, with every other one that would still hide the
-// same suggestion in the note; it shows again.
-export function forgetDecision(store: Store, pageId: string, row: SuggestionDecision) {
+// Takes these dismissals back, in the note and in the list of people.
+export function removeDecisions(store: Store, pageId: string, rows: SuggestionDecision[]) {
   const here = entry(store, pageId);
   const people = peopleEntry(store);
   const page = store.serverId(pageId);
-  const gone = new Map([[row.id, row.page_id ?? page]]);
-  for (const d of hiding(here.list(), people.list(), row)) gone.set(d.id, d.page_id ?? page);
+  const gone = new Map(rows.map((d) => [d.id, d.page_id ?? page]));
   here.set((now) => now.filter((d) => !gone.has(d.id)));
   people.set((now) => now.filter((d) => !gone.has(d.id)));
   for (const [id, from] of gone) {

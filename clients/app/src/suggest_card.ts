@@ -13,6 +13,7 @@ const CLAUSE_BREAK = /(?:[;]\s*|,\s+(?=(?:so|but|then|because|and then|which|aft
 // the landlord" is "Ring the landlord".
 const LEADING_FILLER = /^(?:(?:so|and|then|but|also|ok|okay|well|because|i|we|gotta|got\s+to|(?:need|have|has)\s+(?:to|2)|must|pls|plz|please|don'?t\s+forget(?:\s+to)?|remember\s+to|todo:?)\b[\s,:]*)+/i;
 const DANGLING = /\s+(?:for|on|at|by|due|from|until|till|in|to|before|b4)$/i;
+const DANGLING_ONLY = /(?:^|\s)(?:for|on|at|by|due|from|until|till|in|to|before|b4)\s*$/i;
 const MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
 
 // [start, end) of the sentence of `text` holding [from, to).
@@ -27,10 +28,51 @@ export function sentenceBounds(text: string, from: number, to: number): [number,
   return [start, end];
 }
 
+// The place of a day or time phrase in its text, or of a link to a task or
+// event (`made`), which takes no more words.
+export interface Span { from: number; to: number; made?: boolean }
+
+const COMMA = /\s*[,;]\s*(?:(?:and|then|plus|also)\s+)?|\s+[-–—]\s+/i;
+const AND = /\s+(?:and|then|plus|also|&)\s+/i;
+const AND_FIRST = /^\s*(?:[,;]\s*)?(?:(?:and|then|plus|also|&)\s+)?/i;
+const AND_LAST = /[\s,;]*(?:\s(?:and|then|plus|also|&))?\s*$/i;
+const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text.replace(MARKERS, "").replace(DANGLING_ONLY, ""));
+
+// The other days in the sentence of the phrase at [from, to), in order.
+function daysBeside(text: string, from: number, to: number, days: Span[]) {
+  const [start, end] = sentenceBounds(text, from, to);
+  return days.filter((d) => d.from >= start && d.to <= end && (d.to <= from || d.from >= to)).sort((a, b) => a.from - b.from);
+}
+
+// [start, end) of the words that go with the phrase at [from, to): its
+// sentence, or its part of it when the sentence names other `days`. The
+// words between two days part at a comma, else at an "and". Without either
+// they go with the next day, unless each day stands before its words.
+function clauseBounds(text: string, from: number, to: number, days: Span[]): [number, number] {
+  const [start, end] = sentenceBounds(text, from, to);
+  const here = daysBeside(text, from, to, days);
+  const open = [...here.filter((d) => !d.made), { from, to }].sort((a, b) => a.from - b.from);
+  const dayFirst = !hasWords(text.slice(start, open[0].from)) && hasWords(text.slice(open.at(-1)!.to, end));
+  const part = (a: Span, b: Span): [number, number] => {
+    const words = text.slice(a.to, b.from);
+    const first = a.to + words.match(AND_FIRST)![0].length;
+    const last = a.to + words.search(AND_LAST);
+    if (a.made) return [a.to, Math.min(first, b.from)];
+    if (b.made) return [last, b.from];
+    const m = words.match(COMMA) ?? (dayFirst ? null : words.match(AND));
+    if (m) return [a.to + m.index!, a.to + m.index! + m[0].length];
+    return dayFirst ? [last, b.from] : [a.to, a.to];
+  };
+  const self = { from, to };
+  const before = here.filter((d) => d.to <= from).at(-1);
+  const after = here.find((d) => d.from >= to);
+  return [before ? part(before, self)[1] : start, after ? part(self, after)[0] : end];
+}
+
 // [start, end) of the words a title from the phrase at [from, to) is made
 // of, phrase included: what a link to that record replaces.
-export function titleBounds(text: string, from: number, to: number): [number, number] {
-  let [start, end] = sentenceBounds(text, from, to);
+export function titleBounds(text: string, from: number, to: number, days: Span[] = []): [number, number] {
+  let [start, end] = clauseBounds(text, from, to, days);
   const sentence = start;
   for (const m of text.slice(sentence, from).matchAll(CLAUSE_BREAK)) start = sentence + m.index! + m[0].length;
   const head = text.slice(start, from);
@@ -44,9 +86,22 @@ export function titleBounds(text: string, from: number, to: number): [number, nu
 // The sentence around the phrase at [from, to) without the phrase, the
 // word that tied it in ("for", "on", "at"), list markers and leading
 // fillers, cut to about 60 characters at a word. "" when nothing worth a
-// title is left, so the card shows a blank rather than a guess.
-export function sentenceTitle(text: string, from: number, to: number) {
-  const [start, end] = sentenceBounds(text, from, to);
+// title is left, so the card shows a blank rather than a guess. With other
+// `days` in the sentence, only the words that go with this one; a day with
+// none of its own takes those of the nearest ("dentist Tue and Fri").
+export function sentenceTitle(text: string, from: number, to: number, days: Span[] = []) {
+  const own = clauseTitle(text, from, to, days);
+  if (own) return own;
+  const others = daysBeside(text, from, to, days).filter((d) => !d.made);
+  for (const d of others.sort((a, b) => Math.abs(a.from - from) - Math.abs(b.from - from))) {
+    const title = clauseTitle(text, d.from, d.to, days);
+    if (title) return title;
+  }
+  return "";
+}
+
+function clauseTitle(text: string, from: number, to: number, days: Span[]) {
+  const [start, end] = clauseBounds(text, from, to, days);
   let before = text.slice(start, from);
   let cut = 0;
   for (const m of before.matchAll(CLAUSE_BREAK)) cut = m.index! + m[0].length;

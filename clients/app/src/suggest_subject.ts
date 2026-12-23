@@ -1,7 +1,9 @@
 // What a dismissed suggestion was about, and whether another one is about
 // the same thing, so a dismissal outlives edits to its sentence.
 import { typoDistance } from "./fuzzy";
+import type { Store } from "./store";
 import { sentenceBounds } from "./suggest_card";
+import { dismissedPeople, noteDecisions, removeDecisions } from "./suggest_decisions";
 import { ERRAND } from "./suggestions";
 import type { SuggestionDecision, SuggestionSubject } from "./types";
 
@@ -149,14 +151,18 @@ export function isDismissed(note: SuggestionDecision[], people: SuggestionDecisi
   return p.kind === "person" && !p.about.record && people.some((d) => sharedName(d.data?.about?.names, p.about.names, false));
 }
 
-// A person with no entry in People, whose dismissal holds in every note.
-export const isNewPerson = (d: SuggestionDecision) => d.kind === "person" && d.decision === "dismissed" && !!d.data?.about?.names?.length && !d.data.about.record;
-
 // The dismissals that also hide what `row` dismissed.
-export function hiding(note: SuggestionDecision[], people: SuggestionDecision[], row: SuggestionDecision): SuggestionDecision[] {
+function hiding(note: SuggestionDecision[], people: SuggestionDecision[], row: SuggestionDecision): SuggestionDecision[] {
   if (!row.data) return [];
   const p: Proposed = { key: row.data.key, kind: row.kind, text: row.data.text, about: row.data.about ?? { names: [row.data.text] } };
   return [...note.filter((d) => isDismissed([d], [], p, () => [])), ...people.filter((d) => isDismissed([], [d], p, () => []))];
+}
+
+// Takes a dismissal back, with every other one that would still hide the
+// same suggestion in the note; it shows again. Here and not in
+// suggest_decisions.ts, which loads at startup and needs no matching.
+export function forgetDecision(store: Store, pageId: string, row: SuggestionDecision) {
+  removeDecisions(store, pageId, [row, ...hiding(noteDecisions(store, pageId)(), dismissedPeople(store)(), row)]);
 }
 
 // The subject of a task or event with these fields, read from [from, to)

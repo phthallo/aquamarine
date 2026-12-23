@@ -25,15 +25,14 @@ type DateRef = Extract<SuggestionRef, { kind: "date" }>;
 
 // What the device offers for a whole note written line by line, with tasks
 // on Auto and events on Suggest, the way note_suggestions.tsx layers it: a
-// day underline on a line and a task for a line that reads as a to-do, both
+// day in a line and a task for a line that reads as a to-do, both
 // weighed by the note's context.
 export function devicePlan(known: Known, today: string, title: string, body: string): DevicePlan {
   const blocks = sourceBlocks(body);
   const places = noteStructure(blocks);
   // A daily note's own day; a time alone is on it, or today.
   const anchor = /^\d{4}-\d{2}-\d{2}$/.test(title) ? title : null;
-  const result = new SuggestionTracker(() => new Vocabulary(known), { today: () => today, anchor: () => anchor }).update({ blocks, caret: null, changed: false });
-  const visible = result.all ?? result.visible;
+  const { visible } = new SuggestionTracker(() => new Vocabulary(known), { today: () => today, anchor: () => anchor }).update({ blocks, caret: null, changed: false });
   const context = noteContext({ title, body, people: known.records.filter((r) => r.person).map((r) => r.name), today });
   const todos = todoLines(blocks);
   const offers: Offer[] = [];

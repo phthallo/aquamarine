@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import type { AttachmentSource } from "./page_editor_common";
 import { watchItem } from "../web_watches";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, CircleDot, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, Trash2 } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -66,7 +66,8 @@ function withSums(body: string) {
 import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { dismissedPeople, forgetDecision, noteDecisions } from "../suggest_decisions";
+import { dismissedPeople, noteDecisions } from "../suggest_decisions";
+import { forgetDecision } from "../suggest_subject";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
@@ -729,7 +730,7 @@ function PageEditor(props: PageViewProps) {
       { label: "Markdown source", glyph: FileCode, aliases: ["source mode", "raw"], run: () => switchTo("source") }
     ].filter((_, i) => MODES[i] !== mode());
     modes.push({ label: writing() ? "Leave writing mode" : "Writing mode", glyph: writing() ? Minimize2 : Focus, keys: "Mod+Shift+Enter", aliases: ["focus mode", "zen", "distraction free"], run: toggleWriting });
-    if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: Underline, keys: "Alt+Enter", aliases: ["suggestion", "underline"], run: () => openSuggestion?.() });
+    if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: CircleDot, keys: "Alt+Enter", aliases: ["suggestion", "dot"], run: () => openSuggestion?.() });
     const p = serverId() ? page() : undefined;
     if (!p) return modes;
     const live = !p.archived_at && p.publication?.live;
@@ -1245,7 +1246,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
         </Show>
         <Show when={suggesting()}>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger><Underline size={14} /><span class="flex-1">Suggestions</span><span class="pl-4 text-xs text-muted-foreground">{modeLabel()}</span></DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger><CircleDot size={14} /><span class="flex-1">Suggestions</span><span class="pl-4 text-xs text-muted-foreground">{modeLabel()}</span></DropdownMenuSubTrigger>
             <DropdownMenuSubContent class="min-w-48 max-w-72">
               <DropdownMenuRadioGroup value={mode()} onChange={(v: string) => saveNoteSuggestMode(props.store, props.pageId, v === "always" || v === "off" ? v : "auto")}>
                 <DropdownMenuRadioItem value="auto">

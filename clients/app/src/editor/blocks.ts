@@ -373,21 +373,10 @@ export function blockHandles() {
         dom.hidden = false;
       };
 
-      // A suggestion's margin label under a shown handle hides until the
-      // handle goes.
-      const uncover = () => {
-        const shown = [handle, outerHandle].filter((h) => !h.hidden).map((h) => h.getBoundingClientRect());
-        for (const label of host.querySelectorAll<HTMLElement>(".suggest-plan")) {
-          const at = label.getBoundingClientRect();
-          const under = shown.some((h) => h.left < at.right && at.left < h.right && h.top < at.bottom && at.top < h.bottom);
-          label.toggleAttribute("data-under-handle", under);
-        }
-      };
       const show = (next: Hover | null) => {
         hover = next;
         handle.hidden = outerHandle.hidden = true;
         placeHandles(next);
-        uncover();
       };
       const placeHandles = (next: Hover | null) => {
         if (!next) return;

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { isDismissed, planSubject, type Proposed } from "../src/suggest_subject";
-import { dismissedPeople, forgetDecision, noteDecisions, recordDecision } from "../src/suggest_decisions";
+import { forgetDecision, isDismissed, planSubject, type Proposed } from "../src/suggest_subject";
+import { dismissedPeople, noteDecisions, recordDecision } from "../src/suggest_decisions";
 import { isLocal, Store } from "../src/store";
 import type { SuggestionDecision, SuggestionSubject } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
