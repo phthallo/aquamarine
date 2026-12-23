@@ -107,6 +107,13 @@ const SELECTED = [
   "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
   ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]"
 ].map((s) => `${E} ${s}`).join(",\n");
+// The row the keyboard or pointer is on. In .tz-list and the public pages'
+// .dropdown-list, aria-selected marks the chosen value instead.
+const HIGHLIGHTED = [
+  ":is([role^=\"menuitem\"], [role=\"option\"]):is([data-highlighted], [data-expanded], :focus-visible)",
+  "[role=\"option\"][aria-selected=\"true\"]:not(.tz-list > li, .dropdown-list > li)",
+  ".tz-list li.active", ".dropdown-list li[data-active]", ".sg-item[data-active]"
+].map((s) => `${E} ${s}`).join(",\n");
 const FLOATING = `${E} :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-content], .tray, .pick ul, .ai-card, .format-menu)`;
 const BUTTONS = `${E} :is(.btn, .btn-primary, .btn-danger, .btn-quiet, .icon-btn, [data-variant])`;
 
@@ -168,7 +175,7 @@ ${E} a:not(.btn, .btn-primary, .btn-quiet, [role], [aria-current], .tree-row, .b
 ${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 2px; }
 
 ${FLOATING} { border: 1px solid #000; box-shadow: none; }
-${E} :is([role^="menuitem"], [role="option"]):is([data-highlighted], :focus-visible) { background: none; box-shadow: inset 0 0 0 1px #000; }
+${HIGHLIGHTED} { background: none; box-shadow: inset 0 0 0 1px #000; }
 /* Outline buttons and modules are outlined in black. The header and footer
    have no rule: the modules' own lines are 2 px away. */
 ${E} :is(.btn, .ui-key):not(.btn-primary, .btn-danger, .btn-quiet, .ext-more-button, .ui-key-accent, .ui-key-danger) { border-color: #000; }
