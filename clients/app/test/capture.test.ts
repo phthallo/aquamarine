@@ -214,6 +214,23 @@ describe("capture chat messages the AI reads as requests", () => {
     store.stop();
   });
 
+  it("puts two back at once while today's note loads again", async () => {
+    const { store, body, server } = await chat([{ type: "not_journal" }]);
+    await store.captureChat.send("help me plan the trip");
+    await store.captureChat.send("what's left to pack");
+    await store.flush();
+    // Changed on another device, so its text isn't on this one.
+    server.state.pages.find((p: any) => p.id === "p1").updated_at = "2026-11-03T12:00:00Z";
+    await store.refresh();
+    expect(store.pages.get("p1")?.body).toBeUndefined();
+
+    await Promise.all(store.captureChat.messages.map((m) => store.captureChat.keep(m.id)));
+    await store.flush();
+    expect(body()).toContain("help me plan the trip");
+    expect(body()).toContain("what's left to pack");
+    store.stop();
+  });
+
   it("keeps a message the AI didn't flag", async () => {
     const { store, body } = await chat([{ type: "text", text: "Sounds like a good day." }]);
     await store.captureChat.send("went for a long walk by the river");
