@@ -9,7 +9,7 @@ import type { AiBlock, AiRun, Page, Task } from "../types";
 import { waitsForServer, type AskedWorkflow, type CaptureMessage } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
-import { fmtDate, fmtDay, noteTitle } from "../format";
+import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt, silentUndo } from "../notify";
@@ -25,7 +25,6 @@ import { linkWords } from "../journal_links";
 import { hideCovered, keepEnd, keepHeight } from "../lib/keep_end";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { composerReadings, eventAttrs, readTasks, taskAttrs, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
-import { clock } from "../onboarding_plan";
 import type { Landed } from "./landed";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
@@ -625,7 +624,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   };
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!earlier() }}>
-      <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
+      <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
       <p class="tray-said">{linkWords(props.text.replace(LIST_MARKER, ""))}</p>
       <span class="tray-meta">
         <Show when={made()}>
@@ -685,8 +684,8 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
             const entry = e.currentTarget.closest(".tray-entry");
             if (f().open()) requestAnimationFrame(() => entry?.scrollIntoView?.({ block: "nearest" }));
           }}>
-            <Show when={f().open()} fallback={<><span class="sr-only">Reply to {clock(props.anchor, store().timeFormat)}: </span>{f().summary().text}</>}>
-              Hide<span class="sr-only"> reply to {clock(props.anchor, store().timeFormat)}</span>
+            <Show when={f().open()} fallback={<><span class="sr-only">Reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}: </span>{f().summary().text}</>}>
+              Hide<span class="sr-only"> reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}</span>
             </Show>
             <ChevronDown size={14} aria-hidden="true" />
           </button>

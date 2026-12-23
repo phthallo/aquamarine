@@ -49,7 +49,6 @@ import { desktopKeys, inTauri, OPEN_NOTIFICATION, openExternal, reloadApp } from
 import { takeNotificationPath } from "../web_boot";
 import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
-import { TagMenu } from "./tag_menu";
 import { menuAt, menuTarget, offeredMenu, type MenuAt } from "../menu_target";
 import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
@@ -75,11 +74,12 @@ let pushRoute = (route: string) => { location.hash = `#/${route}`; };
 const prefetchSettings = () => preloadRoutes(["settings"]);
 
 // Loaded apart from the startup scripts (script/bundle-size.mjs): the AI
-// surfaces only with the AI on, the notifications panel and the workspace
-// dialogs once opened.
+// surfaces only with the AI on, the notifications panel, the menus of a tag
+// and a record and the workspace dialogs once opened.
 const AiBar = lazy(() => import("./ai_bar").then((m) => ({ default: m.AiBar })));
 const AnchoredAi = lazy(() => import("./ai_anchored").then((m) => ({ default: m.AnchoredAi })));
 const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
+const TagMenu = lazy(() => import("./tag_menu").then((m) => ({ default: m.TagMenu })));
 const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
 const NewWorkspaceDialog = lazy(() => import("./gate").then((m) => ({ default: m.NewWorkspaceDialog })));
 const prefetchNotifications = () => void Notifications.preload();

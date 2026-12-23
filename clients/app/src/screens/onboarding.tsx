@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
 import { Switch as Toggle, SwitchControl, SwitchDescription, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { PersonPicture, type PictureProject } from "~/ui/person_picture";
+import { fmtTimeOfDay } from "../format";
 import { attempt, errorText } from "../notify";
 import { confirmLeave } from "./confirm";
 import { Gate, GateFoot, SetupSteps } from "./gate";
@@ -21,7 +22,7 @@ import { CalendarFeeds } from "./settings/calendar_feeds";
 import { ProviderConnect } from "./settings/connections";
 import { Import } from "./settings/import";
 import {
-  ANSWER_MAX, HOURS, QUESTIONS, USES, answerNames, answerProjects, clock, hoursPreset, mergeFacts, normalise, suggestedProjects, uniqueFacts,
+  ANSWER_MAX, HOURS, QUESTIONS, USES, answerNames, answerProjects, hoursPreset, mergeFacts, normalise, suggestedProjects, uniqueFacts,
   type DraftTask, type Fact, type FollowUp, type Hours, type MemberAnswers, type Question, type SetupStep, type SetupUpdate, type Use
 } from "../onboarding_plan";
 import { CRASH_HINT, CRASH_QUESTION } from "../crash_queue";
@@ -723,7 +724,7 @@ export function Onboarding(props: { store: Store }) {
                       <input type="radio" name="onb-hours" checked={hours() === h.id} onChange={() => pickHours(h.id)} />
                       <Show when={hours() === h.id}><Check size={14} aria-hidden="true" /></Show>
                       {h.label}
-                      <span class="onb-time">{clock(h.work_start, timeFormat())}–{clock(h.work_end, timeFormat())}</span>
+                      <span class="onb-time">{fmtTimeOfDay(h.work_start, timeFormat())}–{fmtTimeOfDay(h.work_end, timeFormat())}</span>
                     </label>
                   )}</For>
                 </div>

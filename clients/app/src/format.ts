@@ -10,6 +10,13 @@ export function fmtTime(at: string | null | undefined, timeFormat?: string, tz?:
   return `${two(hour)}:${two(minute)}`;
 }
 
+// A stored "09:00" in the workspace's time format.
+export function fmtTimeOfDay(time: unknown, timeFormat: unknown): string {
+  const [h, m] = String(time || "").split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return "";
+  return timeFormat === "12h" ? `${h % 12 || 12}:${two(m)} ${h < 12 ? "am" : "pm"}` : `${two(h)}:${two(m)}`;
+}
+
 export function fmtMinutes(minutes: number | null | undefined) {
   if (!minutes) return "";
   if (minutes < 60) return `${minutes} min`;
