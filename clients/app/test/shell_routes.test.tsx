@@ -7,7 +7,7 @@ import { Shell } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
 import { preload } from "./preload";
 
-beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/tag", "screens/settings"));
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/tag", "screens/settings", "extensions/view"));
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
