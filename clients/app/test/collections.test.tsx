@@ -7,7 +7,8 @@ import { ExtensionHost } from "../src/extensions/host";
 import { inlineFrame } from "../src/extensions/frame_host";
 import { startNoExtensions } from "../src/extensions/hosts";
 import { inlineSandbox } from "../src/extensions/sandbox";
-import { Shell } from "../src/screens/shell";
+import { screenFor } from "../src/screens/routes";
+import { Shell, type Nav } from "../src/screens/shell";
 import { encryptRecords } from "./account_key_fixture";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { preload } from "./preload";
@@ -176,6 +177,47 @@ describe("the Collections screen", () => {
     await open(() => void host.disable("plants"));
     expect([location.hash, tabs()]).toEqual(["#/collections", ["All (chosen)", "Films"]]);
     expect(page().querySelector("[role=tabpanel]")!.getAttribute("aria-labelledby")).toBe(tab("All").id);
+
+    // Its own address, as after a reload, still has a way to the others.
+    location.hash = "#/ext/plants/garden";
+    await vi.waitFor(() => expect(document.querySelector(".main .page")!.textContent).toContain("This tab's extension is off."));
+    expect(tabs()).toEqual(["All", "Films"]);
+  });
+
+  it("opens a collection in a new tab with Ctrl+click, middle-click or the right-click menu", async () => {
+    const { tab, leave, open } = await collections([]);
+    const appTabs = () => document.querySelectorAll(".tabs .tab").length;
+    const ways: ((el: HTMLElement) => unknown)[] = [
+      (el) => fireEvent.click(el, { ctrlKey: true }),
+      (el) => fireEvent(el, new MouseEvent("auxclick", { button: 1, bubbles: true })),
+      async (el) => {
+        fireEvent.contextMenu(el);
+        const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Open in new tab") ?? Promise.reject(new Error("no menu")));
+        item.focus();
+        fireEvent.keyDown(item, { key: "Enter" });
+      }
+    ];
+    for (const [i, way] of ways.entries()) {
+      await leave(() => void way(tab("Films")));
+      expect([location.hash, appTabs()]).toEqual(["#/ext/films/library", i + 2]);
+      await open(() => { location.hash = "#/collections"; });
+    }
+  });
+
+  it("opens a collection in the main view from the tabs of a split pane", async () => {
+    const { store } = await collections([]);
+    const went: string[] = [];
+    const pane = screenFor(store, { go: (route: string) => went.push(route) } as unknown as Nav, "collections");
+    document.body.append(pane.el);
+    const tab = (name: string) => [...pane.el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent!.trim() === name)!;
+    await vi.waitFor(() => expect(tab("Films")).toBeTruthy());
+    fireEvent.keyDown(tab("All"), { key: "ArrowRight" });
+    expect(went).toEqual([]);
+    tab("Films").click();
+    expect(went).toEqual(["ext/films/library"]);
+    expect(tab("All").getAttribute("aria-selected")).toBe("true");
+    pane.dispose?.();
+    pane.el.remove();
   });
 
   it("stands in the sidebar for every listed view, until its menu gives one a link of its own", async () => {

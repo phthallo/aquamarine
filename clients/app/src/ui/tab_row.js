@@ -3,15 +3,17 @@
 // front of frame.js, so it must not import anything.
 
 // The tab a key moves to from the focused one, or null. In the Tiles look Up
-// and Down go to the tile above and below.
+// and Down go to the tile above and below; in a vertical list, to the tab
+// before and after.
 export function tabForKey(e, list) {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
   var tabs = [...list.querySelectorAll('[role="tab"]')].filter((tab) => !tab.disabled && !tab.hidden);
   var now = tabs.indexOf(e.target.closest('[role="tab"]'));
   if (now < 0) return null;
   var last = tabs.length - 1;
-  if (e.key === "ArrowRight") return tabs[now === last ? 0 : now + 1];
-  if (e.key === "ArrowLeft") return tabs[now ? now - 1 : last];
+  var vertical = list.getAttribute("aria-orientation") === "vertical";
+  if (e.key === "ArrowRight" || (vertical && e.key === "ArrowDown")) return tabs[now === last ? 0 : now + 1];
+  if (e.key === "ArrowLeft" || (vertical && e.key === "ArrowUp")) return tabs[now ? now - 1 : last];
   if (e.key === "Home") return tabs[0];
   if (e.key === "End") return tabs[last];
   if (getComputedStyle(list).display !== "grid") return null;

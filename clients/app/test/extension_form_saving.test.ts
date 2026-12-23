@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
+import { html, tabs } from "../src/extensions/ui.js";
+import { sanitizeView } from "../src/extensions/view";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -44,6 +46,31 @@ describe("extension form submit", () => {
     await settle();
     expect([button().textContent, acts]).toEqual(["Name A to Z", [["sort", { value: "az" }]]]);
     frame.destroy();
+  });
+
+  it("asks before a tab leaves a changed form, with the focus still on the chosen tab, and never for the chosen tab itself", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const went: [string, string | null][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: () => {}, go: (path, ask) => went.push([path, ask?.title ?? null]) });
+    frame.post({ t: "render", path: "ana", html: sanitizeView(String(html`${tabs([{ label: "Timeline", go: "ana" }, { label: "Gifts", go: "ana/gifts" }], "ana", { label: "Ana", panel: "ana-page" })}<section id="ana-page"><form data-action="log" data-guard><textarea name="summary"></textarea></form></section>`)) });
+    await settle();
+    const tab = (name: string) => [...frame.el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!;
+    const text = frame.el.querySelector("textarea")!;
+    text.value = "The trip";
+    text.dispatchEvent(new InputEvent("input", { bubbles: true }));
+
+    tab("Timeline").click();
+    await settle();
+    expect(went).toEqual([]);
+    tab("Timeline").focus();
+    tab("Timeline").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    await settle();
+    expect(went).toEqual([["ana/gifts", "Discard changes?"]]);
+    expect(document.activeElement).toBe(tab("Timeline"));
+    expect(text.value).toBe("The trip");
+    frame.destroy();
+    frame.el.remove();
   });
 
   it("leaves an untouched form without asking after the view sends it back with errors, and asks once it differs", async () => {

@@ -34,8 +34,16 @@
 .ext-figures > p { margin: 0; font-variant-numeric: tabular-nums; }
 .ext-figures > p + p { margin-top: 2px; font-size: var(--text-sm); }
 .ext-figure { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); }
-.ext-search { display: flex; gap: 6px; margin-bottom: 8px; }
+/* The tabs over a ui.crud list, with its "Show as" choice at the row's end. */
+.ext-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.ext-tabs > .tab-row { flex: 1 1 0; min-width: min(100%, 320px); margin: 0; }
+.ext-tabs > .ext-toggle { flex: none; margin-left: auto; }
+.ext-search { position: relative; display: flex; gap: 6px; margin-bottom: 8px; }
 .ext-search input { flex: 1; }
+/* The same field as in Collections' All tab. */
+.ext-search > .ext-icon { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--ink-3); pointer-events: none; }
+.ext-search > .ext-icon svg { width: 16px; height: 16px; }
+.ext-search > .ext-icon + input { padding-left: 34px; }
 /* The browser draws this cross in its own blue. */
 .ext-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; flex: none; width: 24px; height: 24px; margin: -4px -4px -4px 4px; background: var(--ink-2); --cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E"); -webkit-mask: var(--cross) center / 14px no-repeat; mask: var(--cross) center / 14px no-repeat; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-search input::-webkit-search-cancel-button:hover { background: var(--ink); } }

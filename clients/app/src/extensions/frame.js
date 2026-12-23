@@ -1098,11 +1098,21 @@ export function runFrame(root, port, keys, own) {
   };
   // What stops the watchers of the page's ui.tabs rows.
   var tabRows = [];
+  // The tab or the part of a More menu that has focus.
+  var tabInUse = () => {
+    var el = doc.activeElement;
+    var row = root.contains(el) ? el.closest(".tab-row") : null;
+    return row && { row, inMore: !!el.closest(".tab-more"), open: !!el.closest(".tab-more[open]"), go: el.dataset.go };
+  };
   // The page a tab leads to has the same row: focus goes to its chosen tab.
-  var focusTab = (was) => {
+  // A redraw of the page itself leaves focus in the More menu, still open.
+  var focusTab = (was, samePage) => {
     var name = (row) => row.querySelector('[role="tablist"]').getAttribute("aria-label");
-    var row = [...root.querySelectorAll(".tab-row")].find((r) => name(r) === name(was));
-    row?.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    var row = [...root.querySelectorAll(".tab-row")].find((r) => name(r) === name(was.row));
+    var more = samePage && was.inMore && row?.querySelector(".tab-more:not([hidden])");
+    if (more) more.open = was.open;
+    var item = more && was.open && [...more.querySelectorAll("button")].find((b) => b.dataset.go === was.go);
+    (item || (more ? more.querySelector("summary") : row?.querySelector('[aria-selected="true"]')))?.focus({ preventScroll: true });
   };
   // Outside the redrawn HTML, so a screen reader hears it change.
   var status = doc.createElement("div");
@@ -1263,7 +1273,7 @@ export function runFrame(root, port, keys, own) {
   var render = (html, samePage) => {
     observer?.disconnect();
     var was = fieldInUse();
-    var tabbed = root.contains(doc.activeElement) ? doc.activeElement.closest(".tab-row") : null;
+    var tabbed = tabInUse();
     var control = samePage && !was && !submitted && !tabbed ? controlInUse() : null;
     suggested.hold();
     for (var stop of tabRows) stop();
@@ -1289,7 +1299,7 @@ export function runFrame(root, port, keys, own) {
     var drawn = false;
     tabRows = enhanceTabs(root, () => { if (drawn) suggested.draw(shownPath, true); });
     if (control) restoreControl(control);
-    if (tabbed) focusTab(tabbed);
+    if (tabbed) focusTab(tabbed, samePage);
     var results = root.querySelector("[data-results]")?.dataset.results || "";
     if (status.textContent !== results) status.textContent = results;
     enhancePhotoInputs(root);
@@ -1404,14 +1414,19 @@ export function runFrame(root, port, keys, own) {
   doc.documentElement.addEventListener("pointerleave", () => { if (!root.contains(doc.activeElement) || !record(doc.activeElement)) point(null); });
 
   var leaveFor = (el, replace) => {
-    port.post({ t: "go", path: el.dataset.go || "", replace, confirm: changedForm() ? { title: "Discard changes?", label: "Discard", danger: true } : null });
+    var asks = !!changedForm();
+    if (el.matches('[role="tab"]')) {
+      if (el.getAttribute("aria-selected") === "true") return;
+      // Until the question is answered, focus stays on the chosen tab.
+      (asks ? el.parentElement.querySelector('[aria-selected="true"]') : el)?.focus({ preventScroll: true });
+    }
+    port.post({ t: "go", path: el.dataset.go || "", replace, confirm: asks ? { title: "Discard changes?", label: "Discard", danger: true } : null });
   };
   root.addEventListener("keydown", (e) => {
     var list = e.target.closest('.tab-row > [role="tablist"]');
     var tab = list && tabForKey(e, list);
     if (!tab) return;
     e.preventDefault();
-    tab.focus();
     leaveFor(tab, true);
   });
   root.addEventListener("click", (e) => {

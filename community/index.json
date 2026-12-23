@@ -24,7 +24,7 @@
     "author": "Aquamarine",
     "version": "2.21.1",
     "url": "people/",
-    "sha256": "5903addf4caf2061a347a9bee093509b49da5af6d1daa72f427278bb21225c9d"
+    "sha256": "259c73e88c2483df61400c8940f1ab3e5f79d5147e21708a6619bba3e020fd7f"
   },
   {
     "id": "personal",
@@ -87,7 +87,7 @@
     "author": "Aquamarine",
     "version": "1.1.3",
     "url": "studio/",
-    "sha256": "c3daa429e2f6ba8f2d3acd966019cd98167f1f80171a243159c350ab26edaa8a"
+    "sha256": "136fccb5ab68660271ed7f458ee23baa939827180edb7cc1b000d08f9e9bc656"
   },
   {
     "id": "trackers",

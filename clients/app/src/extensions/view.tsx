@@ -188,6 +188,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   let posted = props.path;
   const [drawn, setDrawn] = createSignal(props.path);
   const tabbed = () => ((error() ? props.path : drawn()) ? null : listed());
+  // Off since before this screen opened. Its views aren't known then, so a view
+  // not named after the extension reads as the first part of the path.
+  const listedOff = () => props.main && !entry() && !arriving()
+    && Object.values(host()?.installed.get(props.extensionId)?.manifest.collections ?? {}).some((c) => c.listing && [props.viewId, props.path.split("/")[0]].includes(c.listing.view));
   // Turned off or uninstalled, here or on another device, while on screen.
   const opened = props.store.generation;
   let wasListed = false;
@@ -531,6 +535,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         <CollectionActions store={props.store} nav={props.nav} view={view()} onNew={goTo} />
       </CollectionTabs>
     )}</Show>
+    <Show when={listedOff()}><CollectionTabs store={props.store} nav={props.nav} current={viewRoute(props.extensionId, props.viewId)} main /></Show>
     <div ref={body} class="ext-view-body" {...(tabbed() ? collectionPanel(viewRoute(props.extensionId, props.viewId)) : {})} aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}

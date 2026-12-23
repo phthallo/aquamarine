@@ -1,6 +1,8 @@
 import { createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js"
 import type { LucideProps } from "lucide-solid"
 
+import type { MenuEntry } from "~/actions/action"
+import { ownMenu } from "~/menu_target"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu"
 import { cutLabel, tabForKey, watchTabs } from "~/ui/tab_row"
 import { tip } from "~/ui/tip"
@@ -32,6 +34,10 @@ export function Tabs<T extends string>(props: {
   onChange: (value: T, how: { replace: boolean }) => void
   // The panel's id, `<id>-panel` unless each tab has its own.
   panel?: (id: T) => string
+  // Ctrl+click, ⌘+click and middle-click, where a tab leads to a route.
+  onNewTab?: (id: T) => void
+  // A tab's right-click menu.
+  menu?: (id: T) => MenuEntry[]
   // "text" keeps the Text look whatever the preference.
   look?: "text"
   class?: string
@@ -63,17 +69,29 @@ export function Tabs<T extends string>(props: {
     </>
   )
   const nameOf = (t: TabItem) => (t.dot ? [t.label, t.count, t.dot].filter(Boolean).join(", ") : undefined)
+  const hiddenDots = () => hidden().map(item).filter((t) => t?.dot).map((t) => nameOf(t!))
+  // The tab that Tab reaches.
+  const stop = () => (item(props.value) ?? props.items.find((t) => !t.disabled))?.id
   // Keyed by id, so that a tab keeps its element and the focus when its
   // label, count or dot changes.
   const Tab = (own: { id: T }) => {
     let last!: TabItem<T>
     const t = () => (last = (item(own.id) as TabItem<T> | undefined) ?? last)
     const chosen = () => props.value === own.id
+    const click = (e: MouseEvent) => ((e.ctrlKey || e.metaKey) && props.onNewTab ? props.onNewTab(own.id) : choose(own.id))
+    const attach = (el: HTMLButtonElement) => {
+      tip(el, () => [cutLabel(el), t().dot].filter(Boolean).join(", "), "top")
+      if (props.menu) ownMenu(el, () => props.menu!(own.id))
+    }
+    // Only the chosen tab's panel is sure to be on the page.
     return (
-      <button ref={(el) => tip(el, () => [cutLabel(el), t().dot].filter(Boolean).join(", "), "top")}
+      <button ref={attach}
         type="button" role="tab" id={`${props.id}-${own.id}`} data-tab={own.id} aria-label={nameOf(t())}
-        aria-selected={chosen()} aria-controls={props.panel?.(own.id) ?? `${props.id}-panel`}
-        tabindex={chosen() ? 0 : -1} disabled={t().disabled} onClick={() => choose(own.id)}>
+        aria-selected={chosen()} aria-controls={chosen() ? props.panel?.(own.id) ?? `${props.id}-panel` : undefined}
+        tabindex={stop() === own.id ? 0 : -1} disabled={t().disabled} onClick={click}
+        // Without this the browser starts to scroll with the middle button.
+        onMouseDown={(e) => { if (e.button === 1 && props.onNewTab) e.preventDefault() }}
+        onAuxClick={(e) => { if (e.button === 1) props.onNewTab?.(own.id) }}>
         <Icon item={t()} size={16} />
         <span class="tab-label">{t().label}</span>
         <Marks item={t()} />
@@ -89,9 +107,9 @@ export function Tabs<T extends string>(props: {
       {/* tab_row.js shows it when a tab doesn't fit. */}
       <div class="tab-more" hidden>
         <DropdownMenu>
-          <DropdownMenuTrigger>
+          <DropdownMenuTrigger aria-label={hiddenDots().length ? `More, ${hiddenDots().join(", ")}` : undefined}>
             More
-            <Show when={hidden().some((id) => item(id)?.dot)}><span class="presence-dot" aria-hidden="true" /></Show>
+            <Show when={hiddenDots().length}><span class="presence-dot" aria-hidden="true" /></Show>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <For each={hidden()}>{(id) => (

@@ -586,7 +586,7 @@ function quickLog(record, everyone) {
   const next = p.next_time
     ? `<div class="people-next">${field}</div>`
     : `<details class="people-next people-next-add"><summary class="ext-link">Add a note for next time</summary>${field}</details>`;
-  return `<form class="people-quicklog" data-action="log">` +
+  return `<form class="people-quicklog" data-action="log" data-guard>` +
       `<textarea name="summary" rows="1" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
       `<div class="people-quicklog-row">` +
         `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
