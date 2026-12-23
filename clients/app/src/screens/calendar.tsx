@@ -298,6 +298,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   // A memo, so other store changes (such as going offline) don't refetch.
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
+  // The days and times of the tasks, as one value: a drop, its undo, or a
+  // sync of many tasks asks for the days once.
+  const taskTimes = createMemo(() => [...store().tasks.values()].flatMap((t) => (t.scheduled_at ? Date.parse(t.scheduled_at) : t.due_on ?? [])).join());
   // Each sync asks again. An answer shows unless a later one for the same
   // days already has, so syncs landing one after another do not hold the
   // days back.
@@ -306,7 +309,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   let asked = "";
   let disposed = false;
   const rangeKey = () => `${range().from}:${range().to}:${zone()}`;
-  createEffect(on([range, version, syncedAt, zone], async () => {
+  createEffect(on([range, version, syncedAt, taskTimes, zone], async () => {
     const mine = ++generation;
     const { from, to } = range();
     const key = rangeKey();
@@ -828,7 +831,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           return;
         }
         if (p.type !== "task" || !p.task_id) return;
-        attempt(async () => { await moveTask(props.store, p.task_id!, { kind: "slot", at }); reload(); });
+        attempt(() => moveTask(props.store, p.task_id!, { kind: "slot", at }));
       },
       // The keyboard lands on the hours, each at its start.
       spots: () => {

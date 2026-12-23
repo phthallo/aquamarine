@@ -99,7 +99,7 @@ The click after a drag is ignored so the dragged link does not also open.
 
 **Other devices and members.** Order, hidden links and width sync across the member's devices. Other members of the workspace keep their own.
 
-**History and undo.** None.
+**History and undo.** None, except for a task dropped on a link ([drag tasks](../tasks/drag-tasks.md)).
 
 **Containers.** The workspace button opens the workspace menu (a sheet in a narrow window), which lists the workspaces and ends with "New workspace…", "Workspace settings", and for those allowed "Rename workspace…" and "Delete workspace…".
 

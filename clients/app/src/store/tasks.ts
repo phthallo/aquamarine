@@ -2,6 +2,7 @@ import type { JournalSource, Task } from "../types";
 import type { AutoplanPlacement } from "../types";
 import { isLocal, localId, captureLines, headingContext } from "./shared";
 import { StoreCalendar } from "./calendar";
+import { isClosed } from "../task_status";
 
 export abstract class StoreTasks extends StoreCalendar {
   // One task per line the server will make, so an unsent capture of a list
@@ -34,9 +35,20 @@ export abstract class StoreTasks extends StoreCalendar {
   }
 
   async updateTask(id: string, attrs: Partial<Task>) {
-    const task = this.patchTask(id, attrs);
+    // The server plans or unplans an open task to match its time.
+    const planned = attrs.scheduled_at !== undefined && !attrs.status && !this.closed(id);
+    const task = this.patchTask(id, planned ? { ...attrs, status: attrs.scheduled_at ? "planned" : "inbox" } : attrs);
     this.enqueue({ kind: "task.update", id, attrs });
     return task;
+  }
+
+  protected knownTask(id: string) {
+    return this.tasks.get(id) ?? [...this.subtasks.values()].flat().find((t) => t.id === id);
+  }
+
+  protected closed(id: string) {
+    const known = this.knownTask(id);
+    return !!known && isClosed(known);
   }
 
   async completeTask(id: string) {
@@ -57,8 +69,7 @@ export abstract class StoreTasks extends StoreCalendar {
 
   async reopenTask(id: string) {
     // As the server decides: a task with a time is planned again.
-    const known = this.tasks.get(id) ?? [...this.subtasks.values()].flat().find((t) => t.id === id);
-    const task = this.patchTask(id, { status: known?.scheduled_at ? "planned" : "inbox", completed_at: null });
+    const task = this.patchTask(id, { status: this.knownTask(id)?.scheduled_at ? "planned" : "inbox", completed_at: null });
     this.enqueue({ kind: "task.reopen", id });
     this.syncTaskLines(id, false);
     return task;
@@ -89,7 +100,7 @@ export abstract class StoreTasks extends StoreCalendar {
   }
 
   async unscheduleTask(id: string) {
-    const task = this.patchTask(id, { scheduled_at: null, status: "inbox" });
+    const task = this.patchTask(id, { scheduled_at: null, ...(!this.closed(id) && { status: "inbox" }) });
     this.enqueue({ kind: "task.unschedule", id });
     return task;
   }

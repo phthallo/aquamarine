@@ -107,7 +107,7 @@ If the server refuses a write, the project returns to the server's version and a
 
 **Other devices and members.** They see the change within 30 seconds.
 
-**History and undo.** No undo. Archive can be undone with "Restore". Delete cannot.
+**History and undo.** No undo, except for a task dropped on a project chip ([drag tasks](drag-tasks.md)). Archive can be undone with "Restore". Delete cannot.
 
 **Containers.** A project is a container of tasks only. It is not a folder of pages; its page is an ordinary note that the project links to.
 

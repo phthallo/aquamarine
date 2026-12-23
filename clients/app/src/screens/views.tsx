@@ -6,7 +6,8 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
-import { attempt, finishTask, undoNote } from "../notify";
+import { attempt, finishTask } from "../notify";
+import { moveWithUndo } from "../task_drop";
 import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet, resetMyDay } from "./autoplan";
@@ -117,14 +118,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     }
   }
 
-  // A drag between columns goes on the undo list: undo puts back the fields
-  // the move changed, completing or reopening the task as its column says.
-  async function move(task: Task, patch: Patch) {
-    await applyMove(props.store, task, patch);
-    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Patch;
-    const live = () => props.store.tasks.get(task.id) ?? task;
-    undoNote(`Moved ${task.title}`, () => applyMove(props.store, live(), before), () => applyMove(props.store, live(), patch));
-  }
+  // A drag between columns completes or reopens the task as its column says,
+  // and so does undoing it.
+  const move = (task: Task, patch: Patch) =>
+    moveWithUndo(task, patch, (fields) => applyMove(props.store, props.store.tasks.get(props.store.serverId(task.id)) ?? task, fields));
 
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
