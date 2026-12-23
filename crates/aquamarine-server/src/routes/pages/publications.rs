@@ -28,7 +28,7 @@ use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Maker;
 use crate::params::{self, Params, boolean};
 use crate::public_form::{self, VISITOR_KINDS};
-use crate::routes::attachments;
+use crate::routes::{attachments, web_read};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, preferences, time, token};
 
@@ -571,6 +571,9 @@ impl Publication {
         if page.title.ends_with("(conflict copy)") {
             errors.push("A conflict copy cannot be published.".into());
         }
+        if saved_from(&page.body).is_some() {
+            errors.push(SAVED_COPY.into());
+        }
         if errors.is_empty() {
             Ok(())
         } else {
@@ -598,15 +601,24 @@ impl Publication {
                 .collect(),
         );
         let mut linked = Vec::new();
-        for id in targets.iter().filter_map(|(_, id)| *id) {
-            if !linked.contains(&id) {
-                linked.push(id);
+        for (_, target) in &targets {
+            if let Some(Linked::Note(id)) = target
+                && !linked.contains(id)
+            {
+                linked.push(*id);
             }
         }
         self.row.link_targets = Value::Object(
             targets
                 .into_iter()
-                .map(|(key, id)| (key, json!(id.map(|id| id.to_string()))))
+                .map(|(key, target)| {
+                    let target = match target {
+                        Some(Linked::Note(id)) => json!(id.to_string()),
+                        Some(Linked::Original(url)) => json!({ "url": url }),
+                        None => Value::Null,
+                    };
+                    (key, target)
+                })
                 .collect(),
         );
         self.row.linked_page_ids = linked;
@@ -751,19 +763,22 @@ impl Publication {
         }
     }
 
+    /// What the link title `key` went to when the snapshot was taken: a
+    /// note's id, or `{"url"}` for a saved page's original.
+    fn linked(&self, key: &str) -> Option<&Value> {
+        self.row
+            .link_targets
+            .get(key)
+            .filter(|target| !target.is_null())
+    }
+
     /// The files the snapshot embeds outside kept code, by name without
     /// folder, leaving out links that resolved to a note.
     fn embedded_files(&self) -> Vec<String> {
         publish::checked_links(&self.source())
             .into_iter()
             .filter(|link| link.embed && publish::names_file(&link.title))
-            .filter(|link| {
-                !self
-                    .row
-                    .link_targets
-                    .get(link.key())
-                    .is_some_and(Value::is_string)
-            })
+            .filter(|link| self.linked(&link.key()).is_none())
             .map(|link| publish::file_name(&link.title).to_lowercase())
             .collect()
     }
@@ -875,15 +890,12 @@ impl Publication {
             .map(|(name, _)| name)
             .collect();
         let files = format!("{}/files/", self.path());
-        let resolve = |link: &aquamarine_core::markdown::WikiLink| match row
-            .link_targets
-            .get(link.key())
-        {
-            Some(Value::String(id)) => publish::Target::Note {
-                href: Uuid::parse_str(id)
-                    .ok()
-                    .and_then(|id| hrefs.get(&id).cloned()),
-            },
+        let href = |target: &Value| match target {
+            Value::String(id) => hrefs.get(&Uuid::parse_str(id).ok()?).cloned(),
+            original => original["url"].as_str().map(str::to_string),
+        };
+        let resolve = |link: &aquamarine_core::markdown::WikiLink| match self.linked(&link.key()) {
+            Some(target) => publish::Target::Note { href: href(target) },
             _ if link.embed && images.contains(&publish::file_name(&link.title).to_lowercase()) => {
                 publish::Target::Image {
                     src: files.clone()
@@ -896,10 +908,7 @@ impl Publication {
             canvas::viewed(
                 &row.body,
                 |text| publish::view_dated(text, resolve, Some(date_format)),
-                |key| {
-                    let id = row.link_targets.get(key)?.as_str()?;
-                    hrefs.get(&Uuid::parse_str(id).ok()?).cloned()
-                },
+                |key| self.linked(key).and_then(href),
                 |file| {
                     images
                         .contains(&file.to_lowercase())
@@ -916,10 +925,7 @@ impl Publication {
             for link in publish::checked_links(&row.body).iter().rev() {
                 let name = publish::file_name(&link.title);
                 let image = link.embed
-                    && !row
-                        .link_targets
-                        .get(link.key())
-                        .is_some_and(Value::is_string)
+                    && self.linked(&link.key()).is_none()
                     && images.contains(&name.to_lowercase());
                 if image {
                     gallery.push(json!({
@@ -1257,9 +1263,81 @@ async fn set_page(
     })
 }
 
+/// Why a saved page's note is refused: its text belongs to the site it was
+/// read from.
+const SAVED_COPY: &str = "This note is a copy of a web page, so it can't be published.";
+
+/// The address a saved page's note was read from, by its frontmatter, or
+/// `None` for any other note.
+fn saved_from(body: &str) -> Option<String> {
+    if !web_read::marked_untrusted(body) {
+        return None;
+    }
+    let Some(Yaml::Map(pairs)) = text::properties(body) else {
+        return None;
+    };
+    let (_, source) = pairs.iter().find(|(key, _)| key.to_ruby_s() == "source")?;
+    web_address(&source.to_ruby_s())
+}
+
+/// `text` as the address of a Markdown link, when it is an http or https
+/// one without a user name or password.
+fn web_address(text: &str) -> Option<String> {
+    let url = url::Url::parse(text).ok()?;
+    let web = matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none();
+    web.then(|| web_read::link_address(url.as_str()))
+}
+
+/// Where a link in a snapshot goes.
+enum Linked {
+    Note(Uuid),
+    /// The web page a saved note is a copy of. The copy is never published,
+    /// so links and embeds of it go to the original.
+    Original(String),
+}
+
+/// Each link title in `body` and where it goes: the notes of
+/// [`resolve_notes`], with the original in place of a saved page.
+async fn resolve_links(
+    conn: &mut PgConnection,
+    account: Uuid,
+    body: &str,
+    draft: &Draft,
+    cards: &[(String, Uuid)],
+) -> Result<Vec<(String, Option<Linked>)>, ApiError> {
+    let resolved = resolve_notes(conn, account, body, draft, cards).await?;
+    let ids: Vec<Uuid> = resolved.iter().filter_map(|(_, id)| *id).collect();
+    let originals: HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT id, body FROM pages WHERE account_id = $1 AND id = ANY($2) \
+         AND body LIKE '---%' AND position('untrusted' in body) > 0",
+    )
+    .bind(account)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .filter_map(|(id, body)| Some((id, saved_from(&body)?)))
+    .collect();
+    Ok(resolved
+        .into_iter()
+        .map(|(key, id)| {
+            // A sealed workspace's app sends the address of a saved page in
+            // place of its id, as only the app can read it.
+            let sent = draft.sent_targets.as_ref().and_then(|sent| sent.get(&key));
+            let original = sent
+                .and_then(|url| web_address(url))
+                .or_else(|| originals.get(&id?).cloned());
+            let target = original.map(Linked::Original).or(id.map(Linked::Note));
+            (key, target)
+        })
+        .collect())
+}
+
 /// [`resolve_written`], with a canvas's note cards going to the note or
 /// canvas each card carries the id of, when it is in this workspace.
-async fn resolve_links(
+async fn resolve_notes(
     conn: &mut PgConnection,
     account: Uuid,
     body: &str,
@@ -1354,7 +1432,7 @@ async fn resolve_written(
 /// publishing stores.
 struct Snapshot {
     body: String,
-    targets: Vec<(String, Option<Uuid>)>,
+    targets: Vec<(String, Option<Linked>)>,
     /// The images it embeds, by lower-case name.
     files: HashMap<String, Uuid>,
 }
@@ -1386,11 +1464,17 @@ async fn check_items(
         (body.clone(), body, Vec::new())
     };
     let resolved = resolve_links(conn, account, &source, draft, &cards).await?;
-    let targets: HashMap<&str, Option<Uuid>> = resolved
+    let targets: HashMap<&str, &Linked> = resolved
         .iter()
-        .map(|(key, id)| (key.as_str(), *id))
+        .filter_map(|(key, target)| Some((key.as_str(), target.as_ref()?)))
         .collect();
-    let ids: Vec<Uuid> = targets.values().filter_map(|id| *id).collect();
+    let ids: Vec<Uuid> = targets
+        .values()
+        .filter_map(|target| match target {
+            Linked::Note(id) => Some(*id),
+            Linked::Original(_) => None,
+        })
+        .collect();
     let archived: HashMap<Uuid, bool> = sqlx::query_as::<_, (Uuid, Option<NaiveDateTime>)>(
         "SELECT id, archived_at FROM pages WHERE account_id = $1 AND id = ANY($2)",
     )
@@ -1455,12 +1539,13 @@ async fn check_items(
             continue;
         }
         seen.push(key);
-        let target = targets
-            .get(link.title.to_lowercase().as_str())
-            .copied()
-            .flatten()
-            .filter(|id| archived.contains_key(id));
+        let linked = targets.get(link.title.to_lowercase().as_str());
+        let target = match linked {
+            Some(Linked::Note(id)) if archived.contains_key(id) => Some(*id),
+            _ => None,
+        };
         let reason = match target {
+            _ if matches!(linked, Some(Linked::Original(_))) => Some("original"),
             Some(id) if id == page.id => None,
             None if link.embed
                 && images.contains_key(&publish::file_name(&link.title).to_lowercase()) =>
@@ -1483,12 +1568,17 @@ async fn check_items(
             },
         };
         if let Some(reason) = reason {
-            items.push(json!({
+            let mut item = json!({
                 "kind": if link.embed { "embed" } else { "link" },
                 "title": link.title,
                 "reason": reason,
-                "blocking": reason != "password",
-            }));
+                "blocking": !matches!(reason, "password" | "original"),
+            });
+            if let Some(Linked::Original(url)) = linked {
+                let host = url::Url::parse(url).ok();
+                item["host"] = json!(host.as_ref().and_then(|url| url.host_str()));
+            }
+            items.push(item);
         }
     }
     if shows_properties
@@ -1654,6 +1744,9 @@ async fn check(
 ) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let draft = set_page(&mut conn, &Publisher::of(&ctx), &id, &params, true).await?;
+    if saved_from(&draft.page.body).is_some() {
+        return Err(params::invalid(&[SAVED_COPY.to_string()]));
+    }
     let existing = of_page(&mut conn, draft.page.id).await?;
     let (items, _) = check_items(&mut conn, ctx.account.id, &draft, existing.as_ref()).await?;
     Ok(json_response(StatusCode::OK, json!({ "items": items })))
@@ -1690,6 +1783,7 @@ pub(crate) async fn publish(
     if !page.readable() && page.body == draft.stored_body {
         return Err(locked("this page is end-to-end encrypted"));
     }
+    Publication::check_publishable(page)?;
     let existing = of_page(conn, page.id).await?;
     let (items, snapshot) = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
     if items.iter().any(|item| item["blocking"] == json!(true)) && !confirmed(params, "confirm") {
@@ -1700,7 +1794,6 @@ pub(crate) async fn publish(
     }
     let mut publication = existing
         .unwrap_or_else(|| Publication::new(by.account_id, page.id, by.user_id, by.user_name));
-    Publication::check_publishable(page)?;
     publication.assign_custom_css(params);
     publication.take_snapshot(page, snapshot, by.preferences);
     publication.assign_kind(conn, params, true).await?;

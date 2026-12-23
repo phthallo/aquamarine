@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("published/password-tries-are-limited", tries_limited),
     case("published/body-is-escaped", escaped),
     case("published/wikilink", wikilink),
+    case("published/saved-page", saved_page),
     case("published/markdown-links", markdown_links),
     case("published/addresses", addresses),
     case("published/deleted-page", deleted_page),
@@ -726,6 +727,111 @@ fn wikilink(env: &Env) -> Outcome {
         &resp,
         &format!(
             r#"<p>See <a href="/p/{target}">the beans</a> and <span class="link-off">Peas</span>.</p>"#
+        ),
+    )
+}
+
+/// A note that is a copy of a web page can't be published, and links,
+/// embeds and canvas cards of it go to the page it was read from. An app
+/// that publishes an encrypted note sends that address itself.
+fn saved_page(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let copy = "---\nsource: \"https://example.org/tide_(sea)\"\nclipped: 2026-12-24\n\
+                untrusted: true\n---\n\nCopied words";
+    let saved = ws.create("/pages", json!({ "title": "Tide tables", "body": copy }))?;
+    let path = format!("/pages/{saved}/publication");
+    let refusal = "This note is a copy of a web page, so it can't be published.";
+    ws.get(&format!("{path}/check"))?.refused(422, refusal)?;
+    ws.put(&path, json!({ "confirm": true }))?
+        .refused(422, refusal)?;
+    ws.get(&path)?.refused(404, "not found")?;
+
+    let original = "https://example.org/tide_%28sea%29";
+    let body = "See [[Tide tables|the tides]].\n\n![[Tide tables]]";
+    let item = |kind: &str| json!({ "kind": kind, "title": "Tide tables", "reason": "original", "blocking": false, "host": "example.org" });
+    let garden = ws.create("/pages", json!({ "title": "Garden", "body": body }))?;
+    ws.get(&format!("/pages/{garden}/publication/check"))?
+        .same("/items", json!([item("link"), item("embed")]))?;
+    // Neither link goes grey, so publishing needs no `confirm`.
+    let published = ws.made("PUT", &format!("/pages/{garden}/publication"), json!({}))?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+    let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    has(
+        &resp,
+        &format!(r#"<p>See <a href="{original}">the tides</a>.</p>"#),
+    )?;
+    has(
+        &resp,
+        &format!(r#"<p><a href="{original}">Tide tables</a></p>"#),
+    )?;
+    lacks(&resp, "Copied words")?;
+
+    let cards = json!({ "nodes": [
+        { "id": "s", "type": "file", "file": "Tide tables.md", "x_aquamarine_page": saved, "x": 0, "y": 0, "width": 200, "height": 80 }
+    ] });
+    let board = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": cards.to_string() }),
+    )?;
+    let published = ws.made("PUT", &format!("/pages/{board}/publication"), json!({}))?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+    has(
+        &Visitor::new(env).get(&format!("/p/{slug}"))?,
+        &format!(r#"<p class="pc-title"><a href="{original}">Tide tables</a></p>"#),
+    )?;
+
+    let insert_sealed = |kind: &str| {
+        env.insert(
+            sqlx::query(
+                "INSERT INTO pages (account_id, title, body, kind, ciphertext, key_version, \
+                 created_at, updated_at) \
+                 VALUES ($1, '', '', $2, 'c2VhbGVk', 1, now(), now()) RETURNING id",
+            )
+            .bind(ws.account_id)
+            .bind(kind.to_string()),
+        )
+    };
+    let sealed = insert_sealed("page")?;
+    let board = insert_sealed("canvas")?;
+    let cards = json!({ "nodes": [
+        { "id": "s", "type": "file", "file": "Tides.md", "x_aquamarine_page": sealed.to_string(),"x": 0, "y": 0, "width": 200, "height": 80 }
+    ] });
+    let published = ws.made(
+        "PUT",
+        &format!("/pages/{board}/publication"),
+        json!({
+            "title": "Board",
+            "body": cards.to_string(),
+            "link_targets": { "tides": "https://example.org/tide_(sea)" },
+        }),
+    )?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+    has(
+        &Visitor::new(env).get(&format!("/p/{slug}"))?,
+        &format!(r#"<p class="pc-title"><a href="{original}">Tides</a></p>"#),
+    )?;
+
+    let path = format!("/pages/{sealed}/publication");
+    ws.put(
+        &path,
+        json!({ "title": "Tides", "body": copy, "confirm": true }),
+    )?
+    .refused(422, refusal)?;
+    let published = ws.made(
+        "PUT",
+        &path,
+        json!({
+            "title": "Diary",
+            "body": "[[Tides]] and [[Script]]",
+            "link_targets": { "tides": "https://example.org/tide_(sea)", "script": "javascript:alert(1)" },
+            "confirm": true,
+        }),
+    )?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+    has(
+        &Visitor::new(env).get(&format!("/p/{slug}"))?,
+        &format!(
+            r#"<p><a href="{original}">Tides</a> and <span class="link-off">Script</span></p>"#
         ),
     )
 }

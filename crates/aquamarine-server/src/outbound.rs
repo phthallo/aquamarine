@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(checked("http://127.0.0.1:3989/mcp", true), Ok(None));
     }
 
-    // IP literals only: they resolve without DNS.
+    // IP literals and localhost only: they resolve without DNS.
     #[test]
     fn a_url_a_model_chose_is_checked_whatever_the_setting() {
         let host = || Err(Unusable::Host);
@@ -535,6 +535,7 @@ mod tests {
             ("http://93.184.216.34/page", false, url("must use https")),
             ("http://93.184.216.34/page", true, url("must use https")),
             ("https://127.0.0.1/", false, host()),
+            ("https://localhost/", false, host()),
             ("http://127.0.0.1:3983/feed", false, url("must use https")),
             ("http://127.0.0.1:3983/feed", true, local("127.0.0.1")),
             ("https://[::1]/", true, local("::1")),

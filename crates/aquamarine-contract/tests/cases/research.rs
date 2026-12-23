@@ -231,7 +231,7 @@ fn questions(env: &Env) -> Outcome {
 fn digest(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.create("/projects", json!({ "name": "Garden" }))?;
-    let folder = ws.create("/pages", json!({ "title": "Clippings", "kind": "folder" }))?;
+    let folder = ws.create("/pages", json!({ "title": "Saved", "kind": "folder" }))?;
     ws.create(
         "/pages",
         json!({ "title": "Tomato care", "parent_id": folder, "body": "Water the garden beds." }),

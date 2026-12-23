@@ -51,7 +51,7 @@
 .publish-check ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
 .publish-check li { display: flex; justify-content: space-between; gap: 8px; }
 .publish-check li .title { min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-xs); }
-.publish-check li .reason { flex-shrink: 0; color: var(--ink-2); }
+.publish-check li .reason { flex-shrink: 0; max-width: 60%; overflow-wrap: anywhere; color: var(--ink-2); }
 .publish-check li[data-blocking="false"] .reason { color: var(--ink-3); }
 /* Pinned to the bottom of the scrolling popover so it stays in reach below the settings. */
 .publish-actions { position: sticky; bottom: -14px; display: flex; justify-content: flex-end; gap: 6px; margin: 0 -16px -14px; padding: 10px 16px 14px; background: var(--popover); border-top: 1px solid var(--line); }

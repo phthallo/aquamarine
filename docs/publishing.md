@@ -47,7 +47,7 @@ pages and conflict copies cannot be published.
 | `domain_id` | null means the default host |
 | `author_user_id`, `author_name` | name copied at first publish, user id nullified if the user is destroyed |
 | `title`, `body` | the snapshot, Markdown, frontmatter kept, comments stripped at publish |
-| `link_targets` | jsonb `{ "Title or alias": page_id }` resolved at publish, so renames don't break links |
+| `link_targets` | jsonb `{ "Title or alias": page_id }` resolved at publish, so renames don't break links; a copy of a web page has `{ "url": address }` in place of the id |
 | `look` | jsonb theme snapshot: `ThemeSnapshot` shape from `theme.ts`; `css` is empty unless `use_custom_css` is on |
 | `use_custom_css` | false by default; whether the page carries the publishing member's custom CSS |
 | `display` | jsonb toggles, see Toggles |

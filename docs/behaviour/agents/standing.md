@@ -9,7 +9,7 @@ Five standing agents in `community/agents/standing/` do routine work for the mem
 | Inbox sorter | tasks | Daily at 07:00, and when the member goes away | Moves inbox tasks to a project and sets a due day it reads from the task |
 | Daily brief | notes | When the member comes back | None: its reply shows in Activity while "While you were away" is on |
 | Meeting prep | people | 15 minutes before an event starts; 5 minutes after it ends | A "Prep" section in the event's note; a "Recap" section and proposed follow-up tasks |
-| Clip summariser | research | A note is made | A "Summary" section at the top of a note in Clippings |
+| Clip summariser | research | A note is made | A "Summary" section at the top of a note in Saved |
 | Deadline watcher | tasks | Daily at 08:00 | A scheduled time for each task due in the next 3 days that has none |
 
 All five need AI. With AI off they don't run, and the Daily brief line doesn't show.

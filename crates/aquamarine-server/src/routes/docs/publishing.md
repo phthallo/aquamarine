@@ -6,7 +6,7 @@ Share a page as a read-only copy at a public URL. Visitors need no account.
 
 Open a page and use the globe button in its header. Publishing takes a snapshot of the page as it is now. Later edits stay private until you republish. The button shows a dot while there are unpublished changes.
 
-Only pages can be published. Folders, sections, archived pages and conflict copies cannot.
+Only pages can be published. Folders, sections, archived pages, conflict copies and saved copies of web pages cannot.
 
 A canvas publishes the same way. The public page draws its cards, arrows, shapes and ink, fitted to the screen. On a phone it opens at full size from the top-left, so card text stays readable, and Fit shows the whole canvas. Drag or scroll to pan, and pinch or Ctrl+scroll to zoom. A note card shows the note's name and links to it only while that note is published; a note's body is never shown. An image card shows its image, as an embed on a published note would; any other file card shows only its file name. Without its script the canvas still shows, fitted and fixed.
 
@@ -25,6 +25,7 @@ Republishing replaces the snapshot and keeps the URL, the toggles, the password 
 
 - A link to another page works only if that page is published too. Otherwise it shows as plain text, and an alias hides the target's title.
 - Links are checked each time the page is viewed. A link starts working when its target is published and turns grey when the target is taken down, without a republish.
+- A link to a saved web page goes to the original page.
 - Embedded pages show a link if published, otherwise "Embedded page not shared". Local image embeds show "Image not available". Images from `https` URLs are kept.
 - Tags are plain text. Obsidian `%%comments%%` and HTML comments are removed when publishing.
 - Backlink counts include only published pages.
