@@ -129,7 +129,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 - **Accept on a change set.** Goes straight to the server as the AI bar's buttons do, with progress and failures on the card. Accepted changes become records; the card leaves with its last waiting change.
 - **Dismiss.** Every dismiss leaves a quiet line "Dismissed “<title>”" with "Undo" in the item's place, until the member leaves the tab. For change sets the line sits at the end of the agent's group. After a dismiss, Undo gets focus. Undo puts the item back. See "History and undo" for when the dismiss is sent.
-- **A suggested answer.** Sends the answer as the next message of the conversation (for a question from a workflow or agent run, as a new run in its conversation) and the question leaves. An error shows as a status note and the question stays.
+- **A suggested answer.** Sends the answer as the next message of the conversation (for a question from a workflow or agent run, as a new run in its conversation) and the question leaves. An error shows as a status note and the question stays, also when the run that reads the answer fails.
 - **"Not now" and "Stop asking".** "Not now" hides that question for today and counts the refusal for that extension; "Stop asking" marks the extension stopped, so it asks no more.
 - **"Add" on a row.** Makes the task or files the entry; a failed write shows its error and the row stays. The dismiss removes the row and leaves a Dismissed line.
 
@@ -191,7 +191,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 
 **Extensions.** An extension offers one question to Today. It, and the People extension's proposals, show here. An extension may stop offering after "Stop asking".
 
-**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while no later run of its conversation exists; and proposals of remote servers (messages to other people included), of tools that apply at once and of runs with no run id are left out. The Android widget takes its count from this route, so a waiting message is not in it.
+**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while its conversation has no later run, other than failed ones; and proposals of remote servers (messages to other people included), of tools that apply at once and of runs with no run id are left out. The Android widget takes its count from this route, so a waiting message is not in it.
 
 **Notifications and webhooks.** No notification is made for a waiting card.
 

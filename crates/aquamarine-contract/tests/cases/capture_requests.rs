@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::ai::{enabled, finished, free_port, listen_raw};
-use super::{Case, case, run_job};
+use super::{Case, case, keys, run_job};
 
 pub const CASES: &[Case] = &[
     case(
@@ -34,6 +34,18 @@ pub const CASES: &[Case] = &[
     case(
         "capture_requests/a-failed-read-shows-in-working-now",
         failed_read,
+    ),
+    case(
+        "capture_requests/an-entry-of-an-encrypted-workspace",
+        sealed_entry,
+    ),
+    case(
+        "capture_requests/an-answer-after-a-change-of-provider",
+        sealed_answer,
+    ),
+    case(
+        "capture_requests/an-encrypted-workspace-without-consent",
+        sealed_without_consent,
     ),
 ];
 
@@ -691,6 +703,197 @@ fn newest_entry_waits(env: &Env) -> Outcome {
         }
         ws.get("/needs")?.same("/count", json!(20))
     })
+}
+
+/// The host of the member's provider, as the app compares it.
+fn host(ws: &Workspace) -> Result<String, String> {
+    let url: String = ws.env.scalar(
+        sqlx::query_scalar("SELECT base_url FROM ai_providers WHERE user_id = $1").bind(ws.user_id),
+    )?;
+    Ok(url
+        .trim_start_matches("http://")
+        .trim_end_matches("/v1")
+        .to_string())
+}
+
+fn agreed(mut entry: Value, host: &str) -> Value {
+    entry["host"] = json!(host);
+    entry["terms"] = json!(3);
+    entry
+}
+
+/// Where notes are encrypted, the server has the AI read an entry whose
+/// provider the member agreed to, writes no line and keeps no text. The app is
+/// told of the run, of the workflow and that the entry is only a request. The
+/// text goes to no other address than the one agreed to.
+fn sealed_entry(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let plan = device_workflow(&ws, "Plan")?;
+    keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    let turns = vec![
+        vec![
+            ("start_workflow", json!({ "id": plan })),
+            ("not_journal", json!({})),
+        ],
+        vec![],
+    ];
+    with_model(&ws, turns, || {
+        let entry = agreed(to_read("run plan"), &host(&ws)?);
+        let first = ws.post("/journal", entry.clone())?;
+        first.status(201)?;
+        first.same("/written", json!(false))?;
+        first.same("/reading", json!(true))?;
+        let again = ws.post("/journal", entry.clone())?;
+        again.status(200)?;
+        again.same("/written", json!(false))?;
+        again.same("/reading", json!(true))?;
+
+        let run = taken(&ws, &entry)?.at("/ai_run_id").clone();
+        let run = run.as_str().ok_or("the entry has no AI run")?;
+        finished(&ws, run)?.same("/status", json!("done"))?;
+        let answer = taken(&ws, &entry)?;
+        answer.same("/written", json!(false))?;
+        answer.same("/anchor", Value::Null)?;
+        answer.same("/left_note", json!(true))?;
+        answer.same("/workflow", json!("queued"))?;
+        let kept: bool = env.scalar(
+            sqlx::query_scalar(
+                "SELECT prompt <> '' OR transcript <> '[]' OR context::text LIKE '%run plan%' \
+                 OR EXISTS (SELECT 1 FROM pages WHERE account_id = $2) FROM ai_runs WHERE id = $1",
+            )
+            .bind(uuid(run)?)
+            .bind(ws.account_id),
+        )?;
+        if kept {
+            return Err("the server kept the entry's text".into());
+        }
+
+        // Its run again, after the provider got another address. No model
+        // listens there, so an attempt to send would fail with another error.
+        moved(&ws, &format!("127.0.0.1:{}", free_port()?))?;
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET status = 'running', prompt = 'run plan' WHERE id = $1")
+                .bind(uuid(run)?),
+        )?;
+        run_job(env, "Ai::RunJob", json!({ "run_id": run }))?;
+        let stopped = finished(&ws, run)?;
+        stopped.same("/status", json!("failed"))?;
+        stopped.same("/error", json!(NOT_ALLOWED))
+    })
+}
+
+const NOT_ALLOWED: &str = "The AI provider changed since you allowed it.";
+
+/// Points the member's provider at another `host`.
+fn moved(ws: &Workspace, host: &str) -> Outcome {
+    ws.env.exec(
+        sqlx::query("UPDATE ai_providers SET base_url = $2 WHERE user_id = $1")
+            .bind(ws.user_id)
+            .bind(format!("http://{host}/v1")),
+    )?;
+    Ok(())
+}
+
+/// An answer to the AI's question about an encrypted workspace's entry goes to
+/// the host that the member agreed to when they answered, or without one to the
+/// host that the entry was sent to. The question stays in Needs you until an
+/// answer is read.
+fn sealed_answer(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    let question = json!({ "question": "Which lease?", "options": ["Home", "Office"] });
+    let turns = vec![vec![("ask_user", question)], vec![]];
+    with_model(&ws, turns, || {
+        let first = host(&ws)?;
+        let entry = agreed(to_read("find the lease"), &first);
+        ws.post("/journal", entry.clone())?.status(201)?;
+        let run = taken(&ws, &entry)?.at("/ai_run_id").clone();
+        finished(&ws, run.as_str().ok_or("the entry has no AI run")?)?
+            .same("/question/text", json!("Which lease?"))?;
+        let asks = |count: i64| ws.get("/needs")?.same("/count", json!(count));
+        let answer = |context: Value| {
+            ws.post(
+                "/ai/runs",
+                json!({ "prompt": "Home", "conversation_id": run, "context": context }),
+            )
+        };
+        let read_as = |host: &str, status: &str| -> Outcome {
+            let sent = answer(json!({ "agreed_host": host }))?;
+            sent.status(202)?;
+            finished(&ws, sent.at("/id").as_str().unwrap_or_default())?
+                .same("/status", json!(status))
+        };
+        asks(1)?;
+
+        let silent = format!("127.0.0.1:{}", free_port()?);
+        moved(&ws, &silent)?;
+        let refused = answer(json!({}))?;
+        refused.status(409)?;
+        refused.same("/error", json!(NOT_ALLOWED))?;
+        answer(json!({ "agreed_host": first }))?.status(409)?;
+        asks(1)?;
+        read_as(&silent, "failed")?;
+        asks(1)?;
+
+        let next = first.replace("127.0.0.1", "localhost");
+        moved(&ws, &next)?;
+        read_as(&next, "done")?;
+        asks(0)
+    })
+}
+
+/// Without an agreement to the provider that is in use, an entry of an
+/// encrypted workspace is refused with nothing saved, and `/journal/check`
+/// says so before any text is sent. No refusal is a 401 or 403, for which the
+/// phone deletes its token, unless it names no provider at all.
+fn sealed_without_consent(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    provider(&ws, free_port()?)?;
+    let host = host(&ws)?;
+    let reads = |host: &str, terms: i64, want: bool| -> Outcome {
+        let asked = json!({ "host": host, "terms": terms });
+        ws.post("/journal/check", asked)?
+            .same("/reads", json!(want))?;
+        if want {
+            return Ok(());
+        }
+        let mut entry = agreed(to_read("walk"), host);
+        entry["terms"] = json!(terms);
+        ws.post("/journal", entry)?.status(409)
+    };
+    reads(&host, 3, true)?;
+    reads("api.example.com", 3, false)?;
+    reads(&host, 2, false)?;
+    let long = agreed(to_read(&"long ".repeat(1_700)), &host);
+    ws.post("/journal", long)?.status(422)?;
+    ws.post("/journal", to_read("walk"))?
+        .same("/locked", json!(true))?;
+    ws.post("/journal/check", json!({ "host": host }))?
+        .status(400)?;
+
+    let set = |table: &str, change: &str, by: &str| {
+        env.exec(
+            sqlx::query(&format!("UPDATE {table} SET {change} WHERE {by} = $1")).bind(ws.user_id),
+        )
+    };
+    set("ai_providers", "local = true", "user_id")?;
+    reads(&host, 3, false)?;
+    set("ai_providers", "local = false", "user_id")?;
+    set("users", "ai_enabled = false", "id")?;
+    reads(&host, 3, false)?;
+
+    let saved: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM journal_entries WHERE account_id = $1) \
+             + (SELECT count(*) FROM ai_runs WHERE account_id = $1)",
+        )
+        .bind(ws.account_id),
+    )?;
+    if saved != 0 {
+        return Err("a refused entry left something behind".into());
+    }
+    Ok(())
 }
 
 /// An entry whose AI run failed is one of the runs that Working now lists as

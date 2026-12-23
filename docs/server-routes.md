@@ -303,6 +303,7 @@ variant of the change feed is in unit 20.
 - [x] POST /api/v1/captures
 - [x] POST /api/v1/parse
 - [x] POST /api/v1/journal (`journal/*`, `capture_requests/an-entry-*`)
+- [x] POST /api/v1/journal/check (`capture_requests/an-entry-of-an-encrypted-workspace`)
 - [x] PUT /api/v1/journal/:id/taken (`journal/taken-by-the-app`)
 - [x] DELETE /api/v1/journal/:id/workflow (`capture_requests/an-entry-the-ai-reads`)
 
@@ -363,6 +364,28 @@ none of the request can have left the phone, the entry loses its mark. After a
 429 the entries of other workspaces are still sent. After 401 or 403 it
 deletes its capture token and keeps the entry, and after any other refusal the
 app writes the entry when it is opened.
+
+Where notes are end-to-end encrypted, `read: true` with `host` and `terms` has
+the AI read the entry without a line in the note. `host` is the provider's host
+that the member agreed to and `terms` the version of the wording. The answer
+then has `written: false` and `reading: true`, and `PUT /journal/:id/taken`
+answers `written: false` with the `ai_run_id`, so the app writes the line. The
+server answers 409 and starts no run when either differs from the member's
+provider now, when AI is off, or when the model is on the member's own device.
+A text over 8,000 characters is refused with 422, and one over the limit of AI
+runs with 429. The run fails, without sending the text, if the provider's host
+changed before it started. A change after the start has no effect on that run,
+which goes on with the agreed host. Nothing of a refused entry is kept.
+
+In an encrypted workspace the app sends the host that the member agreed to as
+`context.agreed_host` of `POST /ai/runs`. A reply without it is held to the
+host of the conversation's first message. When the member's provider has another
+host, the answer is 409 and no run starts.
+
+`POST /journal/check` takes `host` and `terms` without a text and answers
+`reads`: whether such an entry would be read. It takes a full or a capture
+token. The phone's capture box asks it before it sends the text, in each round
+of sending, and again when the member agreed to another host.
 
 Known differences from Rails:
 

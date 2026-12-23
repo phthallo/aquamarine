@@ -100,7 +100,8 @@ fn create(env: &Env) -> Outcome {
     let entry = walk(&format!("{day}T09:05:00Z"));
     let resp = ws.post("/journal", entry.clone())?;
     resp.status(201)?;
-    if resp.body != json!({ "id": entry["id"], "repeat": false, "written": true }) {
+    if resp.body != json!({ "id": entry["id"], "repeat": false, "written": true, "reading": false })
+    {
         return Err(format!("the answer is {}", resp.body));
     }
     holds(
@@ -446,6 +447,16 @@ fn scopes(env: &Env) -> Outcome {
     read["read"] = json!(true);
     send_as(&ws, &notes, &read)?
         .refused(403, "Only a full token can have the AI read an entry.")?;
+    let asked = json!({ "host": "api.anthropic.com", "terms": 3 });
+    let (asked, account) = (Body::Json(&asked), ws.account());
+    env.call(
+        "POST",
+        "/journal/check",
+        Some(&notes),
+        Some(&account),
+        asked,
+    )?
+    .status(403)?;
     send_as(&ws, &notes, &entry)?.status(201)
 }
 

@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::ai::runs::{self, WrittenEntry};
+use super::ai::runs::{self, Consent, WrittenEntry};
 use super::related::note_refs;
-use super::{calendar, client_ids, pages};
+use super::{calendar, client_ids, pages, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -32,7 +32,9 @@ impl Controller for JournalController {
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/journal", post(create))
+    Router::new()
+        .route("/journal", post(create))
+        .route("/journal/check", post(check))
 }
 
 const MAX_TEXT: usize = 20_000;
@@ -57,6 +59,78 @@ struct Entry {
     read: bool,
     /// The text was shared from another app.
     shared: bool,
+    /// What the member agreed to in a workspace whose notes are encrypted.
+    consent: Option<Consent>,
+}
+
+impl Entry {
+    /// `line`: the note that has the entry's line, and the line's stamp.
+    fn to_read<'a>(&'a self, line: Option<(Uuid, &'a str)>) -> WrittenEntry<'a> {
+        WrittenEntry {
+            text: &self.text,
+            at: self.written_at,
+            line,
+            shared: self.shared,
+        }
+    }
+
+    async fn save(
+        &self,
+        conn: &mut PgConnection,
+        ctx: &Ctx<JournalController>,
+        line: Option<(Uuid, &str)>,
+        run: Option<Uuid>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO journal_entries \
+             (account_id, user_id, id, page_id, anchor, written_at, created_at, ai_run_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .bind(self.id)
+        .bind(line.map(|(page, _)| page))
+        .bind(line.map(|(_, anchor)| anchor))
+        .bind(self.written_at)
+        .bind(time::now())
+        .bind(run)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+}
+
+fn consent(params: &Params) -> Option<Consent> {
+    Some(Consent {
+        host: params.get("host")?.as_str()?.to_string(),
+        terms: params.get("terms")?.as_i64()?,
+    })
+}
+
+/// Reading spends the member's model key and saves what the AI makes of the
+/// entry, so the token must be a full one or the capture box's.
+fn may_read(ctx: &Ctx<JournalController>) -> Result<(), ApiError> {
+    if ctx.session.full() || ctx.session.capture() {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(
+        "Only a full token can have the AI read an entry.",
+    ))
+}
+
+/// `POST /journal/check`: whether the member's AI would read an entry sent
+/// with this `host` and `terms`. The phone asks before it sends the text of an
+/// encrypted workspace's entry.
+async fn check(
+    ctx: Ctx<JournalController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    may_read(&ctx)?;
+    let consent = consent(&params).ok_or_else(params::bad_request)?;
+    let mut conn = state.pool.acquire().await?;
+    let provider = runs::agreed(&mut conn, &ctx.user, &consent).await?;
+    Ok(Json(json!({ "reads": provider.is_some() })))
 }
 
 /// The lock that orders everything written to a member's `journal_entries`.
@@ -114,28 +188,27 @@ fn entry(params: &Params, now: NaiveDateTime, zone: Tz) -> Result<Entry, ApiErro
         written_at,
         read: flag("read"),
         shared: flag("shared"),
+        consent: consent(params),
     })
 }
 
 /// `id`, which the device picks, makes a repeat add nothing and answer 200.
-/// With `read`, which spends the member's model key and saves what the AI
-/// makes of the entry, the token must be a full one or the capture box's.
+/// `reading` says that the AI got the text and that the app writes the line, as
+/// notes are encrypted.
 async fn create(
     ctx: Ctx<JournalController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let entry = entry(&params, time::now(), ctx.zone)?;
-    if entry.read && !ctx.session.full() && !ctx.session.capture() {
-        return Err(ApiError::forbidden(
-            "Only a full token can have the AI read an entry.",
-        ));
+    if entry.read {
+        may_read(&ctx)?;
     }
-    let earlier = match add(&ctx, &state, &entry).await {
+    let (repeat, came_of) = match add(&ctx, &state, &entry).await {
         Err(error) if error.deadlock() => pages::once_more(add(&ctx, &state, &entry).await),
         done => done,
     }?;
-    let status = if earlier.is_some() {
+    let status = if repeat {
         StatusCode::OK
     } else {
         StatusCode::CREATED
@@ -144,34 +217,39 @@ async fn create(
         status,
         Json(json!({
             "id": entry.id.to_string(),
-            "repeat": earlier.is_some(),
-            "written": earlier != Some(Earlier::Taken),
+            "repeat": repeat,
+            "written": came_of == CameOf::Written,
+            "reading": came_of == CameOf::Reading,
         })),
     ))
 }
 
-/// What came of an entry that this server knew already.
 #[derive(PartialEq)]
-enum Earlier {
+enum CameOf {
     Written,
     /// The app took it and writes the line.
     Taken,
+    /// The AI reads it, or has. The app writes the line.
+    Reading,
 }
 
-/// Writes the entry, or answers what came of it earlier. The note, the
-/// entry's row and its AI run commit together.
+/// Writes the entry or only has the AI read it, and answers whether it was
+/// known already and what came of it. The note, the entry's row and its AI run
+/// commit together.
 async fn add(
     ctx: &Ctx<JournalController>,
     state: &AppState,
     entry: &Entry,
-) -> Result<Option<Earlier>, ApiError> {
+) -> Result<(bool, CameOf), ApiError> {
     let (account, user) = (ctx.account.id, ctx.user.id);
     let mut tx = state.pool.begin().await?;
     // One at a time for each member, so two can't both be the last allowed.
     client_ids::xact_lock(&mut tx, &lock_name(account, user)).await?;
-    let (written, recent): (Option<bool>, i64) = sqlx::query_as(
+    // An entry that only the app had has no `written_at`, and doesn't count.
+    let (written, reading, recent): (Option<bool>, Option<bool>, i64) = sqlx::query_as(
         "SELECT bool_or(anchor IS NOT NULL) FILTER (WHERE id = $3), \
-         count(*) FILTER (WHERE created_at > $4 AND anchor IS NOT NULL) \
+         bool_or(ai_run_id IS NOT NULL) FILTER (WHERE id = $3), \
+         count(*) FILTER (WHERE created_at > $4 AND written_at IS NOT NULL) \
          FROM journal_entries WHERE account_id = $1 AND user_id = $2",
     )
     .bind(account)
@@ -180,16 +258,29 @@ async fn add(
     .bind(time::now() - RATE_WINDOW)
     .fetch_one(&mut *tx)
     .await?;
-    match written {
-        Some(true) => return Ok(Some(Earlier::Written)),
-        Some(false) => return Ok(Some(Earlier::Taken)),
-        None => {}
+    match (written, reading) {
+        (Some(true), _) => return Ok((true, CameOf::Written)),
+        (_, Some(true)) => return Ok((true, CameOf::Reading)),
+        (Some(false), _) => return Ok((true, CameOf::Taken)),
+        (None, _) => {}
     }
     if recent >= RATE {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many entries. Try again in an hour.",
         ));
+    }
+    if entry.read
+        && let Some(consent) = &entry.consent
+        && sealed::current_version(&mut tx, account, "pages")
+            .await?
+            .is_some()
+    {
+        let to_read = entry.to_read(None);
+        let run = runs::of_sealed_entry(&mut tx, state, ctx, to_read, consent).await?;
+        entry.save(&mut tx, ctx, None, Some(run)).await?;
+        tx.commit().await?;
+        return Ok((false, CameOf::Reading));
     }
     pages::refuse_sealed(&mut tx, account).await?;
     let at = time::wall(entry.written_at, ctx.zone);
@@ -216,37 +307,17 @@ async fn add(
         }
     })
     .await?;
+    let line = Some((page, anchor.as_str()));
     let run = if entry.read {
-        let written = WrittenEntry {
-            text: &entry.text,
-            at: entry.written_at,
-            page,
-            anchor: &anchor,
-            shared: entry.shared,
-        };
-        runs::of_entry(&mut tx, state, ctx, written).await?
+        runs::of_entry(&mut tx, state, ctx, entry.to_read(line)).await?
     } else {
         None
     };
-    sqlx::query(
-        "INSERT INTO journal_entries \
-         (account_id, user_id, id, page_id, anchor, written_at, created_at, ai_run_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-    )
-    .bind(account)
-    .bind(user)
-    .bind(entry.id)
-    .bind(page)
-    .bind(&anchor)
-    .bind(entry.written_at)
-    .bind(time::now())
-    .bind(run)
-    .execute(&mut *tx)
-    .await?;
+    entry.save(&mut tx, ctx, line, run).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok(None)
+    Ok((false, CameOf::Written))
 }
 
 pub(crate) fn clock(at: NaiveDateTime) -> journal::Clock {
