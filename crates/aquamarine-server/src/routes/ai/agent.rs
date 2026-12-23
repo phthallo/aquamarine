@@ -3979,7 +3979,7 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
 - The app writes each message into the Journal section of today's daily note, word for word. Never write it yourself.
   When it mentions people, events or notes from a tool or <destinations>, call journal_note once with links: the words exactly
   as they typed them, typos and short names included, and the record's id. Don't link an event you just made from it.
-  Use its text only for a fact the message does not say, never to list links.
+- Add nothing of your own to today's note: no summary, no fact you looked up.
 - A message that only asks you for something (\"help me plan my week\", \"what's on tomorrow?\") isn't about their day:
   call not_journal so it leaves the note. Anything they did, felt, thought or planned stays, even beside a request.
 - A message that asks for one of the workflows in <workflows> to run (\"run my weekly review\", \"do the stand-up agenda\"):

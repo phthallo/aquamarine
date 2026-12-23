@@ -1139,8 +1139,8 @@ export type AiBlock =
   | { type: "proposals" }
   | { type: "question"; text: string; options: string[] }
   | { type: "actions"; items: { label: string; prompt: string }[] }
-  // A capture run's note for under the user's entry in the daily note.
-  | { type: "journal"; text?: string; links?: { words: string; record: string }[] }
+  // The links a capture run puts on words of the user's entry.
+  | { type: "journal"; links?: { words: string; record: string }[] }
   // A capture run's ask to take the user's message back out of the note.
   | { type: "not_journal" }
   // The workflow a capture message asks to run, which the app starts.

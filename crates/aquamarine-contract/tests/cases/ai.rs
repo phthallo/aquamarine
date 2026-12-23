@@ -5162,7 +5162,7 @@ fn capture_filing(env: &Env) -> Outcome {
 /// A capture run's `journal_note` calls become one `journal` block whose
 /// links pair words of the message with a record of the workspace and hold
 /// no title. Words that are not in the message, another workspace's record
-/// and a text that only lists links are refused to the model.
+/// and any text are refused to the model.
 fn capture_journal_links(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -5195,7 +5195,7 @@ fn capture_journal_links(env: &Env) -> Outcome {
                     { "words": "Aquamarine", "id": note },
                     { "words": "bit", "id": foreign },
                 ] })),
-                call("call_list", json!({ "text": "Linked: [[Aquamarine (Arrayah residency)]]" })),
+                call("call_text", json!({ "text": "Worked on Aquamarine after standup." })),
                 call("call_more", json!({ "links": [{ "words": "standup", "id": event }, { "words": "Sam", "id": note }],
                     "text": "The residency ends on Friday." })),
             ] } }] }),
@@ -5223,7 +5223,7 @@ fn capture_journal_links(env: &Env) -> Outcome {
         done.same("/status", json!("done"))?;
         done.same(
             "/blocks",
-            json!([{ "type": "journal", "text": "The residency ends on Friday.", "links": [
+            json!([{ "type": "journal", "links": [
                 { "words": "aquamarnie", "record": format!("aquamarine/note-{note}") },
                 { "words": "sam", "record": format!("people/{person}") },
                 { "words": "standup", "record": format!("aquamarine/event-{event}") },
@@ -5249,7 +5249,9 @@ fn capture_journal_links(env: &Env) -> Outcome {
                 "\"Aquamarine\" is not in the message".to_string(),
             ),
             ("call_links", format!("{foreign} is not an id")),
-            ("call_list", "Nothing was added.".to_string()),
+            ("call_text", "Nothing was linked.".to_string()),
+            ("call_text", "The text was not added".to_string()),
+            ("call_more", "The text was not added".to_string()),
         ] {
             if !told(id).contains(&wanted) {
                 return Err(format!("{id} was told {:?}, not {wanted:?}", told(id)));

@@ -2,9 +2,6 @@
 //! looked up (`show_records`) and follow-up buttons (`suggest_actions`).
 //! A run stores the ones the model asked for; [`answer`] puts them in order
 //! around the reply and the run's proposed changes.
-use std::sync::LazyLock;
-
-use regex::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -23,7 +20,6 @@ pub(super) const SUGGEST_FILING: &str = "suggest_filing";
 pub(super) const START_WORKFLOW: &str = "start_workflow";
 const WORKFLOW: &str = "workflow";
 const WORKFLOW_NAME_LIMIT: usize = 100;
-const JOURNAL_LIMIT: usize = 600;
 const JOURNAL_LINKS_LIMIT: usize = 10;
 const JOURNAL_WORDS_LIMIT: usize = 120;
 const FILING_TITLE_LIMIT: usize = 60;
@@ -338,12 +334,12 @@ pub(super) fn ask_before_start(answer: &mut Value) {
     }
 }
 
-/// Offered only in capture runs. The app writes the note into the daily
+/// Offered only in capture runs. The app writes the links into the daily
 /// note itself, which works for encrypted notes too.
 pub(super) fn journal_definition() -> Value {
     json!({
         "name": JOURNAL_NOTE,
-        "description": "Link words of the user's journal entry for this message in today's daily note, or add a short note under it. The app already writes their message there word for word, so never repeat it. links: the people, events and notes the entry mentions; the entry's own words become the link. text: only a fact you looked up that the entry does not say, shown under it as added by AI. Never list links in text.",
+        "description": "Link words of the user's journal entry for this message in today's daily note to the people, events and notes it mentions. The app already writes their message there word for word, and the entry's own words become the links. It adds no text to the note.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -359,8 +355,8 @@ pub(super) fn journal_definition() -> Value {
                         "required": ["words", "id"],
                     },
                 },
-                "text": { "type": "string", "maxLength": JOURNAL_LIMIT, "description": "Markdown, one to three short lines" },
             },
+            "required": ["links"],
         },
     })
 }
@@ -391,30 +387,24 @@ pub(super) async fn journal(
             )),
         }
     }
-    let sent = input.get("text").map(params::to_s).unwrap_or_default();
-    let text: String = without_link_lists(&sent)
-        .chars()
-        .take(JOURNAL_LIMIT)
-        .collect();
-    if text.is_empty() && !sent.trim().is_empty() {
-        told.push("The text only listed links, so it was not added. Use links for them.".into());
+    if !squished(input.get("text"), 1).is_empty() {
+        told.push(
+            "The text was not added: journal_note only links words of the message. Leave it out."
+                .into(),
+        );
     }
-    if links.is_empty() && text.is_empty() {
-        told.insert(0, "Nothing was added.".into());
+    if links.is_empty() {
+        told.insert(0, "Nothing was linked.".into());
         return Ok((None, told.join(" ")));
     }
     told.insert(
         0,
-        "Added to the user's journal entry. Don't add it again.".into(),
+        "Linked in the user's journal entry. Don't link it again.".into(),
     );
-    let mut block = json!({ "type": "journal" });
-    if !text.is_empty() {
-        block["text"] = json!(text);
-    }
-    if !links.is_empty() {
-        block["links"] = json!(links);
-    }
-    Ok((Some(block), told.join(" ")))
+    Ok((
+        Some(json!({ "type": "journal", "links": links })),
+        told.join(" "),
+    ))
 }
 
 /// The workspace's note, event or extension record with the id `sent`, which
@@ -468,25 +458,6 @@ fn stands_in(text: &str, words: &str) -> bool {
                 .flatten()
                 .any(char::is_alphanumeric)
         })
-}
-
-/// Lines that hold links and no other words, such as "Linked: [[Sam]]", are
-/// left out.
-fn without_link_lists(text: &str) -> String {
-    static LINK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\[\[[^\]\n]*\]\]|\[[^\]\n]*\]\([^)\n]*\)").unwrap());
-    static LISTING: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?i)\A(?:link(?:s|ed)?|relat(?:ed|es)|see|also|to|with|and|mention(?:s|ed)?|people|person|notes?|events?|[^\p{L}\p{N}])*\z",
-        )
-        .unwrap()
-    });
-    text.lines()
-        .filter(|line| !(LINK.is_match(line) && LISTING.is_match(&LINK.replace_all(line, " "))))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_string()
 }
 
 /// Offered only in capture runs whose filing is not off. The app files the
@@ -747,16 +718,13 @@ pub(super) fn link(url: &str, text: &str) -> Option<Value> {
 /// Keeps the newest `suggest_actions`, `start_workflow` and
 /// `suggest_browser_task`, at most `LISTS_LIMIT` lists, the newest filing of
 /// each journal entry, one card for each link, and one journal block with the
-/// newest text and the first link of the same words.
+/// first link of the same words.
 pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
     if block["type"] == json!("journal") {
         let earlier = stored
             .iter()
             .position(|b| b["type"] == block["type"])
             .map_or(Value::Null, |at| stored.remove(at));
-        if block["text"].is_null() && !earlier["text"].is_null() {
-            block["text"] = earlier["text"].clone();
-        }
         let mut seen = Vec::new();
         let links: Vec<Value> = [&earlier["links"], &block["links"]]
             .into_iter()
@@ -771,9 +739,7 @@ pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
             .take(JOURNAL_LINKS_LIMIT)
             .cloned()
             .collect();
-        if !links.is_empty() {
-            block["links"] = json!(links);
-        }
+        block["links"] = json!(links);
     } else if block["type"] == json!("link") {
         stored.retain(|b| b["type"] != block["type"] || b["url"] != block["url"]);
     } else if block["type"] == json!("filing") {
@@ -848,26 +814,6 @@ mod tests {
         );
         assert!(told.starts_with("Shown as 3 buttons"));
         assert_eq!(actions(&json!({ "actions": "nope" })).0, None);
-    }
-
-    #[test]
-    fn journal_text_that_only_lists_links_is_dropped() {
-        for (text, kept) in [
-            ("Linked: [[Aquamarine (Arrayah residency)]]", ""),
-            ("[[Sam]], [[Lee|lee]] and [[Trip]]", ""),
-            ("- Related notes: [Trip](Plans/Trip.md)", ""),
-            (
-                "Linked: [[Sam]]\nThe park closes at 6 pm.",
-                "The park closes at 6 pm.",
-            ),
-            (
-                "Dinner with [[Shurui]] at the noodle place",
-                "Dinner with [[Shurui]] at the noodle place",
-            ),
-            ("See also the notes", "See also the notes"),
-        ] {
-            assert_eq!(without_link_lists(text), kept, "{text}");
-        }
     }
 
     #[test]

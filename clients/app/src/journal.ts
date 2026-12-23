@@ -95,11 +95,6 @@ export function linesOutsideJournal(body: string): number {
   return count;
 }
 
-// What the AI added under an entry, marked as the AI's.
-export function aiNote(text: string): string {
-  return ["> [!ai] Added by AI", ...text.trim().split("\n").map((line) => `> ${line}`.trimEnd())].join("\n");
-}
-
 // The body with the entry at the end of its Journal section, which is added
 // at the end of the note when it has none. `byStamp`: before the first entry
 // with a later stamp, for one written before it is put in.

@@ -8,7 +8,6 @@ import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types
 import type { Nav } from "./shell";
 import { timePassed } from "../event_times";
 import { useStore } from "../solid";
-import { plainText } from "../markdown";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
@@ -569,8 +568,9 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // its proposed changes as one card, then the next steps it offers, which
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
-// shows its text, if it has any. `whole` shows the reply and the journal
-// addition uncut, for an answer the person opened.
+// shows its text, if it has any, but a journal block never does: in an older
+// run its text is not the reply. `whole` shows the reply uncut, for an answer
+// the person opened.
 export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
@@ -588,7 +588,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
     }
     // Proposed changes are not an answer to label as not from the notes.
     if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
-    return list;
+    return list.filter((b) => b.type !== "journal");
   };
   return (
     <Index each={blocks()}>{(block) => (
@@ -605,10 +605,6 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
         )}</Match>
-        <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => {
-          const shown = () => text().split("\n").map(plainText).filter(Boolean).join(" ");
-          return <p class="ai-journal" classList={{ whole: !!props.whole }} title={shown()}>Added to today's note: {shown()}</p>;
-        }}</Match>
         <Match when={block().type === "link" && (block() as Extract<AiBlock, { type: "link" }>)}>{(link) => (
           <a class="ai-link-card" href={link().url} target="_blank" rel="noopener noreferrer" title={link().url}>
             <span class="title">{link().title}</span>

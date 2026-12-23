@@ -575,7 +575,7 @@ describe("today timeline", () => {
       { id: "x3", tool: "notify_me", summary: "Notify you: “Shurui moves in March”", arguments: { title: "Shurui moves in March" }, auto_apply: true, undoable: false }
     ], { blocks: [
       { type: "text", text: "Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack." },
-      { type: "journal", text: "Dinner with [[Shurui]] at the noodle place", links: [{ words: "noodle place", record: "aquamarine/note-noodles" }] }
+      { type: "journal", text: "The noodle place closes at nine.", links: [{ words: "noodle place", record: "aquamarine/note-noodles" }] }
     ] });
     server.state.pages.push({ id: "noodles", kind: "page", title: "Noodle House", body: "", updated_at: "2026-11-01T10:00:00Z" });
     // The server saved all of them before the run ended.
@@ -605,11 +605,12 @@ describe("today timeline", () => {
     fold().click();
     const reply = () => screen.el.querySelector(".tray-reply")!;
     await vi.waitFor(() => expect(reply().querySelectorAll(".ai-item")).toHaveLength(3));
-    // Opened, the reply shows whole, the note's addition without link marks, and each change by what it is.
-    expect([reply().querySelector(".ai-reply")!.textContent, reply().querySelector(".ai-journal")!.textContent]).toEqual([
-      "Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack.",
-      "Added to today's note: Dinner with Shurui at the noodle place"
-    ]);
+    // Opened, the reply shows whole, and each change by what it is.
+    expect(reply().querySelector(".ai-reply")!.textContent).toBe("Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack.");
+    // The journal block's text shows neither here nor in the note.
+    expect(reply().textContent).not.toContain("closes at nine");
+    await store.flush();
+    expect(server.state.pages.some((p: any) => p.body?.includes("closes at nine"))).toBe(false);
     const rows = [...reply().querySelectorAll(".ai-item")].map((r) => [r.querySelector(".name")!.textContent, r.querySelector(".state")!.textContent]);
     expect(rows[0]).toEqual(["Help Shurui pack", "Added"]);
     expect(rows[1][0]).toMatch(/^Interaction on 18 Dec/);
