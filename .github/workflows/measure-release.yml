@@ -1,9 +1,8 @@
 name: Measure release builds
 
-# Temporary, for a branch that is never merged. Each job compares today's
-# settings with one other on the same machine: it builds the server and the
-# runner once with each, then times rebuilds of the workspace's own crates in
-# turns. Those crates are what Image compiles when its cache hits.
+# Temporary, for a branch that is never merged. Compares the speed of the
+# server built with today's settings and with LTO off, both on one machine
+# (script/measure-load.py). The build times were measured in run 51241324881.
 on:
   push:
     branches: [ ci/measure-release-build ]
@@ -12,53 +11,55 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
+  load:
+    name: Server speed with LTO off
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: mold, setting: "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" }
-          - { name: 64 codegen units, setting: "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64" }
-          - { name: LTO off, setting: "CARGO_PROFILE_RELEASE_LTO=off" }
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_USER: aquamarine
+          POSTGRES_PASSWORD: aquamarine
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
     env:
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust and mold
+      - name: Install Rust and ab
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y pkg-config mold
+          sudo apt-get install --no-install-recommends -y pkg-config apache2-utils postgresql-client
           rustup toolchain install
 
-      - name: Time the rebuilds
-        env:
-          NAME: ${{ matrix.name }}
-          SETTING: ${{ matrix.setting }}
+      # The server serves a client build. The load only calls the API.
+      - name: Stage a stand-in client build
+        run: |
+          mkdir -p clients/app/dist/assets
+          echo 'export {};' >clients/app/dist/assets/index-00000000.js
+          echo '// stand-in service worker' >clients/app/dist/sw.js
+          printf '%s\n' '<!doctype html>' '<html lang="en">' '  <head>' \
+            '    <script type="module" crossorigin src="./assets/index-00000000.js"></script>' \
+            '  </head>' '  <body><div id="app"></div></body>' '</html>' >clients/app/dist/index.html
+
+      - name: Build both servers
         run: |
           build() {
-            env CARGO_TARGET_DIR="$PWD/target/$1" "$2" cargo build --release --locked --timings \
+            env CARGO_TARGET_DIR="$PWD/target/$1" "$2" cargo build --release --locked \
               -p aquamarine-server -p aquamarine-runner --bin aquamarine-server --bin aquamarine-runner
           }
           build today UNUSED=1
-          build other "$SETTING"
-          for run in 1 2 3 4; do
+          build other CARGO_PROFILE_RELEASE_LTO=off
+          for name in aquamarine-server aquamarine-runner; do
             for which in today other; do
-              find crates -path '*/src/*' -name '*.rs' -exec touch {} +
-              start=$(date +%s)
-              if [ "$which" = today ]; then build today UNUSED=1; else build other "$SETTING"; fi
-              echo "RESULT $NAME, run $run, $which: $(($(date +%s) - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "RESULT size of $name, $which: $(stat -c %s "target/$which/release/$name") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
             done
           done
-          ls -l target/today/release/aquamarine-server target/other/release/aquamarine-server
+          echo >>"$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the timings
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: timings-${{ strategy.job-index }}
-          path: target/*/cargo-timings
-          retention-days: 3
+      - name: Compare them under load
+        run: python3 script/measure-load.py target/today/release/aquamarine-server target/other/release/aquamarine-server
