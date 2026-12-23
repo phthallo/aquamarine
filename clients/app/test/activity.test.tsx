@@ -112,7 +112,7 @@ describe("Activity", () => {
       receipt("a:r3", "Question queue", [["notes_insert_after", "Add to “Spring hackathon”: “Which hall?”"]])
     ]);
     await vi.waitFor(() => expect(rows().map(words)).toEqual([
-      "Reviewer Held back 2 change sets · showed 1 change set",
+      "Reviewer Held back 2 change sets, showed 1 change set",
       "Distiller Edited a line in Spring hackathon",
       "Question queue Added a line to Spring hackathon"
     ]));
