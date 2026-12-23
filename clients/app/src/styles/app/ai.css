@@ -29,6 +29,7 @@
 /* AI bar: docked under the screen, which stays usable above it. */
 /* A module on the case (shell.css draws its ground and corners). */
 .ai-bar { display: flex; flex-direction: column; min-width: 0; max-height: 45vh; font-size: var(--text-sm); }
+.ai-bar:focus { outline: none; }
 .ai-bar > .ai-bar-ask { flex: none; box-sizing: border-box; padding: 8px 12px 2px; }
 .ai-bar-ask textarea { font-size: var(--text-base); }
 .ai-bar .ai-context { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 2px 12px 6px; font-size: var(--text-xs); color: var(--ink-3); }

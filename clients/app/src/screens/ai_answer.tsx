@@ -9,6 +9,7 @@ import type { Thread } from "../ai_session";
 import { useStore } from "../solid";
 import { Answer, AnswerAnnouncer, QueuedList, RunError } from "./ai_bar";
 import { screenContext } from "../screen_context";
+import { keepFocus } from "../keep_focus";
 import { keysFor } from "../collection_keys";
 import { aiHost, captureAiAgreed, labelSealed, notesSealed } from "../suggest_setting";
 import { CaptureConsent } from "./capture_consent";
@@ -106,7 +107,7 @@ export function AnswerCard(props: { store: Store; nav: Navigate; route: () => st
   };
   const close = () => { props.onClose(); props.focusBox(); };
   return (
-    <section ref={keepEnd} class="ai-answer ai-convo" data-ai-ui aria-label="AI answer"
+    <section class="ai-answer ai-convo" data-ai-ui aria-label="AI answer" tabIndex={-1} ref={(el) => { keepEnd(el); keepFocus(el, () => props.focusBox()); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="ai-answer-head">
         <p>{about() ? `Ask AI · ${about()}` : "Ask AI"}</p>

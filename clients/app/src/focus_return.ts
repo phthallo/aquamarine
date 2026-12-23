@@ -1,3 +1,4 @@
+import { dropped, focusFieldOf, keepsFocus } from "./keep_focus";
 import { nextTask } from "./next_task";
 
 // Lists and the timeline draw their rows again when a record changes, and
@@ -77,6 +78,12 @@ function returnTo(spot: Spot) {
   if (main && reachable(main)) focusHeading(main);
   return !lost();
 }
+// An answer draws its text again with each piece that arrives, records it lists
+// included: focus goes to the same record's new row in `box`.
+function refocusRow(spot: Spot, box: Element) {
+  const row = spot.key ? rowFor(spot.key, box) : null;
+  return !!row && row !== spot.el && !spot.around.includes(row) && focusIn(row, spot.control);
+}
 // Nothing behind an open modal menu or dialog, which hides the rest of the page.
 const reachable = (el: Element) => !el.closest("[aria-hidden=true], [inert]");
 
@@ -128,7 +135,10 @@ export function watchFocus() {
     if (!away) last = spotOf(el);
   };
   const press = (e: PointerEvent) => {
-    if (!(e.target instanceof Element && e.target.closest(OVERLAY))) last = null;
+    if (!(e.target instanceof Element)) return void (last = null);
+    // No focusin follows a press on the control that already has focus.
+    const again = last && !last.heading && last.el === document.activeElement && last.el.contains(e.target);
+    if (!again && !e.target.closest(OVERLAY)) last = null;
   };
   // Tabbing out to the browser's own controls also leaves the page focused.
   const left = () => { last = null; };
@@ -138,12 +148,22 @@ export function watchFocus() {
   // again before the browser draws or takes input.
   let tried = false;
   const changed = () => {
-    if (!last || !lost() || tried) return;
-    const el = last.el;
-    if (!last.heading && !away && el.isConnected && !el.matches(":disabled") && (el.checkVisibility?.() ?? true)) { last = null; return; }
+    if (!last || tried) return;
+    const spot = last;
+    const el = spot.el;
+    const usable = el.isConnected && !el.matches(":disabled");
+    const box = usable ? undefined : spot.around.find(keepsFocus);
+    if (!(box ? dropped() : lost())) return;
+    if (!spot.heading && !away && usable && (el.checkVisibility?.() ?? true)) { last = null; return; }
+    if (box && !reachable(box)) return;
     tried = true;
-    nextTask(() => { tried = false; });
-    returnTo(last);
+    nextTask(() => {
+      tried = false;
+      // A field that goes when it is left is taken out before focus is on
+      // what was pressed or tabbed to, so the box waits for that.
+      if (box && last === spot && dropped() && !refocusRow(spot, box)) focusFieldOf(box);
+    });
+    if (!box) returnTo(spot);
   };
   // A modal menu or dialog hides the rest of the page until it has closed,
   // so the spot can only take focus once aria-hidden or inert goes.

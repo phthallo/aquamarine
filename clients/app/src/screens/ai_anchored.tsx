@@ -11,6 +11,7 @@ import { motionOff } from "../eink";
 import { hasContent, mergeContext, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
+import { keepFocus } from "../keep_focus";
 import { describe } from "./ai_bar";
 import { Sealed, ThreadBody } from "./ai_answer";
 import { REF_KEYS } from "../ai_refs";
@@ -432,8 +433,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     setStrayId(stray?.id ?? "");
     setViews(Object.fromEntries([...away.map((t) => [t.id, "hidden"]), ...measured.map((m) => [m.t.id, folded.has(m) ? "folded" : undefined])]) as Record<string, View>);
     // A card that just folded or opened has its new size only now.
-    if (!again && views() !== before) return layout(true);
-    keepFocus();
+    if (!again && views() !== before) layout(true);
   }
 
   // Beside the targets, as worked out when they were first drawn. After that
@@ -457,22 +457,6 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const at = place(m.rects, m.w, h, area);
     settled.set(m.t.id, { ...at, key, count, el: m.lines[0]!.el, left: m.rects[0]!.left, top: m.rects[0]!.top });
     return at;
-  }
-
-  // Focus was on a card's button that its own click removed or disabled, such
-  // as Accept. It goes to the card's field, so what is typed next goes there
-  // and not to the page's shortcuts.
-  let inCard: { id: string; el: Element } | null = null;
-  function keepFocus() {
-    if (!inCard) return;
-    const at = document.activeElement;
-    if (at && at !== document.body) {
-      if (!at.closest(".ai-card")) inCard = null;
-      return;
-    }
-    const { id, el } = inCard;
-    inCard = null;
-    if (!el.isConnected || el.matches(":disabled")) cards.get(id)?.querySelector("textarea")?.focus({ preventScroll: true });
   }
 
   // Escape with nothing focused closes the open card, as it does from inside
@@ -673,7 +657,6 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         away={() => strayId() === t.id}
         unfold={() => unfold(t)}
         fold={() => fold(t)}
-        focused={(el) => (inCard = { id: t.id, el })}
         drag={(x, y) => { moved.delete(spotKey(t.id)); moved.set(spotKey(t.id), { x, y }); }}
         unpin={() => moved.delete(spotKey(t.id))}
         branch={(e) => startBranch(e, t.id)}
@@ -698,7 +681,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   );
 }
 
-function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; away: () => boolean; unfold: () => void; fold: () => void; focused: (el: Element) => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
+function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; away: () => boolean; unfold: () => void; fold: () => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
   const store = useStore(props.store);
   const t = props.thread;
   let input!: HTMLTextAreaElement;
@@ -731,8 +714,8 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   // or one in an empty field, closes the card.
   const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
   return (
-    <section class="ai-card ai-convo" data-ai-ui data-folded={folded() || undefined} hidden={props.view() === "hidden"} aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
-      onFocusIn={(e) => { props.focused(e.target as Element); if (!folded()) props.store.ai.focus(t.id); }}
+    <section class="ai-card ai-convo" data-ai-ui data-folded={folded() || undefined} hidden={props.view() === "hidden"} aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); keepFocus(el, () => input.focus({ preventScroll: true })); }}
+      onFocusIn={() => { if (!folded()) props.store.ai.focus(t.id); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
       <Show when={stacked().length && !historyOpen()}>
         <div class="ai-card-stack">
