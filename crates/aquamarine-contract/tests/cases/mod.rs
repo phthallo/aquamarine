@@ -10,6 +10,7 @@ mod auth;
 mod authenticator;
 mod browser;
 mod calendar;
+mod capture_requests;
 mod context;
 mod device;
 mod device_records;
@@ -97,6 +98,7 @@ pub fn all() -> Vec<Case> {
         site::CASES,
         published::CASES,
         ai::CASES,
+        capture_requests::CASES,
         browser::CASES,
         keys::CASES,
         live::CASES,

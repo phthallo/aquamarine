@@ -166,8 +166,9 @@ async fn index(
            LEFT JOIN workflows w ON w.id = r.workflow_id \
            WHERE {waiting} GROUP BY a.ai_run_id \
            UNION ALL \
-           SELECT 'question', r.id, r.created_at, 1, NULL, w.name, r.question, r.conversation_id, \
-             NULL \
+           SELECT 'question', r.id, r.created_at, 1, NULL, w.name, \
+             r.question || jsonb_build_object('capture', \
+               COALESCE(r.context -> 'capture' = 'true'::jsonb, false)), r.conversation_id, NULL \
            FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} \
            UNION ALL \
            SELECT 'paused', w.id, COALESCE(last.created_at, w.updated_at), 1, NULL, w.name, \
@@ -234,6 +235,8 @@ async fn index(
                 .unwrap_or_default();
             item["question"] =
                 json!({ "text": asked.get("text"), "options": asked.get("options") });
+            // One the capture box's run asked, which that box answers.
+            item["capture"] = json!(asked.get("capture"));
             item["conversation_id"] = json!(
                 row.try_get::<Option<Uuid>, _>("conversation_id")?
                     .map(|c| c.to_string())

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
@@ -28,6 +28,9 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     expect(runs()).toHaveLength(0);
     expect(store.captureChat.messages[0]).toMatchObject({ plain: true, run: null });
     expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });
+    store.captureChat.declineAi();
+    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Choose Allow in Today");
+    expect(runs()).toHaveLength(0);
 
     store.captureChat.allowAi();
     await store.captureChat.send("then a walk");
@@ -35,7 +38,7 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     store.stop();
   });
 
-  it("asks again for a host agreed to before folder and note titles were sent", async () => {
+  it("asks again for a host agreed to before workflow names were sent", async () => {
     localStorage.clear();
     const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
     const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
@@ -46,7 +49,7 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     const keys = keysFor(store);
     keys.ready = async () => {};
     keys.encrypted = () => true;
-    localStorage.setItem("aquamarine.capture-ai.a1",JSON.stringify({ hosts: ["api.anthropic.com"] }));
+    localStorage.setItem("aquamarine.capture-ai.a1",JSON.stringify({ terms: 2, hosts: ["api.anthropic.com"] }));
 
     await store.captureChat.send("lunch with Sam");
     expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });
@@ -219,6 +222,119 @@ describe("capture chat messages the AI reads as requests", () => {
     expect(store.captureChat.messages[0]).toMatchObject({ leftOut: false, written: expect.any(String) });
     expect(body()).toContain("went for a long walk by the river");
     store.stop();
+  });
+});
+
+describe("capture chat messages that ask for a workflow", () => {
+  const REVIEW = { id: "w1", name: "Weekly review", runs_on: "server" };
+  const asks = { type: "workflow", id: "w1", name: "Weekly review" };
+  const said = (body: unknown, status: number) => new Response(JSON.stringify(body), { status });
+
+  // `answers`: what each start is answered in turn; the last one repeats.
+  // `clock`: the time the capture run is read at.
+  async function asking(blocks: unknown[], answers: ((id: string) => Response)[], clock?: Date) {
+    const server = fakeServer({ today: "2026-11-03", workflows: [REVIEW], pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
+    const ai = fakeAi(server, [], { blocks });
+    const starts: { path: string; id: string }[] = [];
+    const written: string[] = [];
+    const list = { busy: false };
+    const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input)).pathname.replace(/^\/api\/v1/, "");
+      if (path === "/workflows" && list.busy) return said({ error: "Too many requests." }, 429);
+      if (/^\/workflows\/\w+\/run$/.test(path)) {
+        const { id } = JSON.parse(String(init.body));
+        starts.push({ path, id });
+        return answers[Math.min(starts.length, answers.length) - 1](id);
+      }
+      if (path === "/ai/runs" && init.method === "POST") {
+        written.push(JSON.parse(String(init.body)).context.written_at);
+        if (clock) vi.setSystemTime(clock);
+      }
+      return ai.fetch(input, init);
+    };
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    server.me.user.ai_enabled = true;
+    // As opening the app, also again on the same device.
+    const open = async () => {
+      const store = new Store(storage, { fetch });
+      await store.refresh();
+      onTestFinished(() => store.stop());
+      return { store, message: () => store.captureChat.messages[0] };
+    };
+    return { ...(await open()), open, starts, written, list };
+  }
+  const made = (id: string) => said({ run_id: id }, 201);
+  const lost = () => { throw new TypeError("Failed to fetch"); };
+  const repeated = (id: string) => said({ run_id: id, workflow_id: "w1", repeated: true }, 200);
+
+  it("starts it once, with the message's own id, also when the first answer is lost", async () => {
+    const { store, starts, message, list } = await asking([{ type: "not_journal" }, asks], [lost, repeated]);
+    await store.captureChat.send("run my weekly review");
+    expect(message().workflow).toMatchObject({ state: "ask", error: expect.any(String) });
+
+    list.busy = true;
+    await store.captureChat.runWorkflow(message().id);
+    expect(message().workflow).toMatchObject({ state: "ask", error: "Too many requests." });
+    list.busy = false;
+    await store.captureChat.runWorkflow(message().id);
+    expect(message().workflow).toMatchObject({ name: "Weekly review", state: "started" });
+    await store.captureChat.runWorkflow(message().id);
+    const sent = { path: "/workflows/w1/run", id: message().id.replace("c-", "") };
+    expect(starts).toEqual([sent, sent]);
+  });
+
+  it("offers Run after a restart, under the same run id, until it has started", async () => {
+    const { store, starts, open } = await asking([{ type: "not_journal" }, asks], [lost, repeated]);
+    await store.captureChat.send("run my weekly review");
+    store.stop();
+
+    const again = await open();
+    await vi.waitFor(() => expect(again.message()?.workflow).toMatchObject({ name: "Weekly review", state: "ask" }));
+    expect(starts).toHaveLength(1);
+    await again.store.captureChat.runWorkflow(again.message().id);
+    expect(again.message().workflow!.state).toBe("started");
+    expect(starts[1]).toEqual(starts[0]);
+    const kept = () => again.store.readKept(again.store.keptKey("capture_to_start")!);
+    await vi.waitFor(async () => expect(await kept()).toBeNull());
+  });
+
+  it("says why an answer given outside Today started nothing, with Run", async () => {
+    const { store, message } = await asking([asks], [() => said({ error: "This workflow is already running." }, 422), made]);
+    await store.captureChat.answer("Weekly review", "c9");
+    const note = () => document.getElementById("note")!;
+    expect(note().textContent).toContain("Not started: Weekly review. This workflow is already running.");
+
+    [...note().querySelectorAll("button")].find((b) => b.textContent === "Run")!.click();
+    await vi.waitFor(() => expect(message().workflow!.state).toBe("started"));
+  });
+
+  it("shows why a start failed, and Run asks for a new run", async () => {
+    const { store, starts, message } = await asking([asks], [(id) => said({ error: "The model is gone.", run_id: id }, 422), made]);
+    await store.captureChat.send("shipped it, now run my weekly review");
+    expect(message()).toMatchObject({ leftOut: false, workflow: { state: "ask", error: "The model is gone." } });
+
+    await store.captureChat.runWorkflow(message().id);
+    expect(message().workflow).toEqual({ id: "w1", name: "Weekly review", runId: starts[1].id, state: "started" });
+    expect(starts[1].id).not.toBe(starts[0].id);
+  });
+
+  it.each([
+    ["the run read text from outside", { ...asks, confirm: true }, undefined],
+    ["the message was written on an earlier day", asks, new Date(2026, 10, 4, 0, 1)]
+  ])("waits for Run when %s", async (_, block, clock) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(new Date(2026, 10, 3, 23, 59));
+    const { store, starts, written, message } = await asking([block], [made], clock);
+    await store.captureChat.send("run my weekly review");
+    expect(written).toEqual([new Date(2026, 10, 3, 23, 59).toISOString()]);
+    expect(message().workflow).toMatchObject({ state: "ask" });
+    expect(message().workflow).not.toHaveProperty("error");
+    expect(starts).toEqual([]);
+
+    await store.captureChat.runWorkflow(message().id);
+    expect(starts).toHaveLength(1);
+    expect(message().workflow!.state).toBe("started");
   });
 });
 

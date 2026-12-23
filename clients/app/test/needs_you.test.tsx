@@ -77,6 +77,19 @@ describe("Needs you", () => {
     expect(cards().map((c) => c.querySelector(".uc-decide .accept, .needs-question")!.textContent)).toEqual(["Add all", "Add", "Which project?"]);
   });
 
+  it("sends an answer to the capture box's question as that box, in the question's conversation", async () => {
+    let run: { conversation_id?: string; context?: { capture?: boolean } } | undefined;
+    const { cards } = await open([], { needs: [{ ...question, id: "r10", capture: true, question: { text: "Which review?", options: ["Home", "Work"] } }] }, (fetch) => async (url, init) => {
+      if (String(url).endsWith("/ai/runs") && init?.method === "POST") run = JSON.parse(String(init.body));
+      return fetch(url, init);
+    });
+    const asked = () => cards().find((c) => c.textContent!.includes("Which review?"));
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
+    buttonIn(asked()!, "Home").click();
+    await vi.waitFor(() => expect(asked()).toBeUndefined());
+    expect(run).toMatchObject({ prompt: "Home", conversation_id: "c9", context: { capture: true } });
+  });
+
   it("moves between cards with J and K from the tab just clicked, and accepts the card in focus with A", async () => {
     const { server, store, tab, cards } = await open();
     await vi.waitFor(() => expect(cards()).toHaveLength(3));

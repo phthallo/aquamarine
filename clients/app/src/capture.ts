@@ -29,6 +29,7 @@ export interface SweepFound extends SweepItem { added: string | null }
 export interface FileFound { key: string; block: FilingBlock; entry: FiledEntry; filed: Filed | null; day: string | null }
 
 type JournalBlock = Extract<AiBlock, { type: "journal" }>;
+type WorkflowBlock = Extract<AiBlock, { type: "workflow" }>;
 
 // The note an entry sent at `at` goes to in place of the daily note: the
 // one note linked from the one timed event of today on at that moment,
@@ -91,11 +92,19 @@ export interface CaptureMessage {
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
   unkept?: boolean | undefined;
+  // The workflow it asked to run.
+  workflow?: AskedWorkflow;
 }
 
 // Text from the phone's capture box (android_capture.ts). `again`: the page
 // got it before and may have written it, but never said so.
 export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean }
+
+// `id` and `name` are the workflow's; `runId` names its run, so a start sent
+// twice makes one run. "ask" waits for the person to press Run, with `error`
+// when a start was refused.
+export interface AskedWorkflow { id: string; name: string; runId: string; state: "ask" | "starting" | "started"; error?: string }
+const askedIn = (run: AiRun) => run.blocks?.find((b): b is WorkflowBlock => b.type === "workflow");
 
 // Where the messages not written to the daily note are kept (Store.keptKey),
 // and the id they are sealed under while notes are encrypted.
@@ -137,6 +146,11 @@ interface Running extends ToRun { run: string; quick: string[]; filed?: true }
 // What an earlier `settle` of the same run did.
 interface SettledBefore { noted?: boolean; filed?: boolean }
 interface ToRunList { waiting: ToRun[]; running: Running[]; asked: string[] }
+// The AI runs of messages that may ask for a workflow, kept until the run has
+// ended without one or the workflow has started, so a restart loses no
+// request. Ids only, so in plain text. Offered again on `day` only.
+const TO_START = "capture_to_start";
+interface ToStart { id: string; run: string; runId: string; day: string }
 
 const idsOn = (list: ToRunList) => new Set([...list.asked, ...[...list.waiting, ...list.running].map((w) => w.id)]);
 
@@ -254,6 +268,7 @@ export class CaptureChat {
     this.consent = null;
     this.declined = false;
     this.restoring = null;
+    this.restoredToStart = null;
     this.notKept = false;
     this.keepIds.clear();
     this.removed.clear();
@@ -545,6 +560,7 @@ export class CaptureChat {
     if (this.store.stale(generation)) return;
     for (const m of [...this.live.values()]) if (waitsForServer(m) && !m.retrying) void this.retry(m.id);
     this.runWaiting();
+    void this.restoreToStart();
     await this.queue;
   }
 
@@ -1086,7 +1102,7 @@ export class CaptureChat {
     const place = message.phone && page && from?.anchor ? { pageId: page, anchor: from.anchor } : null;
     let run: AiRun;
     try {
-      run = await store.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...places, ...journal }, this.conversation);
+      run = await store.aiRun(text, { capture: true, screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...places, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
       this.conversationRuns++;
     } catch (e) {
@@ -1115,13 +1131,90 @@ export class CaptureChat {
       const item: Running = { ...toRunItem(message, place), run: run.id, quick: quickIds };
       await this.changeToRun((list) => { list.running.push(item); });
     }
+    if (!store.stale(generation)) await this.changeToStart(message.id, () => ({ id: message.id, run: run.id, runId: message.id.replace(/^c-/, ""), day: this.today }));
     await this.follow(message, run, generation);
+  }
+
+  private get today() { return dayOf(new Date(), this.store.timezone); }
+
+  // Changes what is listed for a message; nothing answered takes it off.
+  private async changeToStart(id: string, change: (item?: ToStart) => ToStart | undefined) {
+    const key = this.store.keptKey(TO_START);
+    if (key == null) return;
+    try {
+      await underLock(key, async () => {
+        const kept = await this.readToStart(key);
+        const item = change(kept.find((k) => k.id === id));
+        const list = kept.filter((k) => k.id !== id);
+        if (!item && list.length === kept.length) return;
+        if (item) list.push(item);
+        await this.store.writeKept(key, list.length ? JSON.stringify(list) : null);
+      });
+    } catch (e) {
+      console.warn("The list of workflows asked for could not be kept", e);
+    }
+  }
+
+  private async readToStart(key: string): Promise<ToStart[]> {
+    const text = await this.store.readKept(key);
+    return text ? JSON.parse(text) as ToStart[] : [];
+  }
+
+  // Once after the app opens: offers Run for each workflow asked for that has
+  // not started. After a failed request the next sync tries again.
+  private async restoreToStart() {
+    const store = this.store;
+    const generation = store.generation;
+    const key = store.keptKey(TO_START);
+    if (key == null || this.restoredToStart === generation) return;
+    this.restoredToStart = generation;
+    try {
+      for (const { id, run: runId, day } of await this.readToStart(key)) {
+        if (this.live.has(id)) continue;
+        const run = day === this.today ? await this.endedRun(runId, generation) : null;
+        const asked = run?.status === "done" && askedIn(run);
+        const listed = store.keptKey(TO_RUN);
+        // One from the phone is followed by `resume`.
+        const resumes = listed != null && (await this.readToRun(listed)).running.some((r) => r.id === id);
+        // Another window may have started it meanwhile.
+        const item = (await this.readToStart(key)).find((k) => k.id === id);
+        if (store.stale(generation)) return;
+        if (!item || resumes || this.live.has(id)) continue;
+        if (asked) this.offer(this.fromPhone(id, "", new Date()), asked, item);
+        else await this.changeToStart(id, () => undefined);
+      }
+    } catch {
+      if (!store.stale(generation)) this.restoredToStart = null;
+    }
+  }
+  private restoredToStart: number | null = null;
+
+  // The run once it has ended, or null when it is gone.
+  private async endedRun(id: string, generation: number): Promise<AiRun | null> {
+    for (;;) {
+      let run: AiRun;
+      try {
+        run = await this.store.api.aiRunStatus(id);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+      if (run.status !== "running" || this.store.stale(generation)) return run;
+      await new Promise((r) => setTimeout(r, RUN_POLL_MS));
+    }
+  }
+
+  // Shows a workflow with Run for a message that has no entry to show it at.
+  private offer(message: CaptureMessage, asked: WorkflowBlock, { runId }: ToStart) {
+    message.chip = true;
+    message.workflow = { id: asked.id, name: asked.name, runId, state: "ask" };
+    this.show(message);
   }
 
   // Waits for the end of a run, or the run with this id, and saves what it
   // found. Throws for an entry from the phone whose run can't be asked about
   // now: it stays listed.
-  private async follow(message: CaptureMessage, started: AiRun | string, generation: number, before: SettledBefore = {}) {
+  private async follow(message: CaptureMessage, started: AiRun | string, generation: number, before?: SettledBefore) {
     const store = this.store;
     try {
       let run = typeof started === "string" ? await store.api.aiRunStatus(started) : started;
@@ -1143,7 +1236,9 @@ export class CaptureChat {
       return;
     }
     await this.settle(message, generation, before);
-    if (!store.stale(generation)) await this.endRun(message);
+    if (store.stale(generation)) return;
+    if (!message.workflow) await this.changeToStart(message.id, () => undefined);
+    await this.endRun(message);
   }
 
   // Takes the phone's entry off the list once what its run changed is kept.
@@ -1331,7 +1426,8 @@ export class CaptureChat {
   // A finished run then links the entry's words and adds its note under it.
   // A message that made a task keeps its words in the journal; a request, or
   // a lone checkbox line, leaves it unless the AI added a note.
-  private async settle(message: CaptureMessage, generation: number, { noted, filed }: SettledBefore = {}) {
+  private async settle(message: CaptureMessage, generation: number, before?: SettledBefore) {
+    const { noted, filed } = before ?? {};
     const store = this.store;
     const run = message.run;
     if (!run || run.status === "running") return;
@@ -1381,6 +1477,91 @@ export class CaptureChat {
     if (store.stale(generation)) return;
     if (!filed) await this.startFiling(message);
     if (!store.stale(generation)) await this.file(filings, filed);
+    const asked = askedIn(run);
+    if (!asked || store.stale(generation)) return;
+    if (before) {
+      // No longer listed: it started before the app closed.
+      const key = store.keptKey(TO_START);
+      const item = key == null ? undefined : (await this.readToStart(key)).find((k) => k.id === message.id);
+      if (!item || store.stale(generation)) return;
+      if (!this.live.has(message.id)) return this.offer(message, asked, item);
+      message.workflow = { id: asked.id, name: asked.name, runId: item.runId, state: "ask" };
+      return this.update(message);
+    }
+    // The uuid in the message's id: another window, or a second try after
+    // the server's answer was lost, then starts nothing more.
+    message.workflow = { id: asked.id, name: asked.name, runId: message.id.replace(/^c-/, ""), state: "ask" };
+    // The person starts it when text from outside may have asked for it, or
+    // when the message is from an earlier day.
+    if (asked.confirm || dayOf(message.sent, store.timezone) !== this.today) return this.update(message);
+    await this.runWorkflow(message.id);
+  }
+
+  // Starts the workflow a message asked for, as "Run now" does.
+  async runWorkflow(id: string) {
+    const store = this.store;
+    const message = this.live.get(id);
+    const asked = message?.workflow;
+    if (!message || !asked || asked.state !== "ask") return;
+    const generation = store.generation;
+    const put = (patch: Partial<AskedWorkflow>) => {
+      message.workflow = { id: asked.id, name: asked.name, runId: asked.runId, state: "ask", ...patch };
+      this.update(message);
+    };
+    put({ state: "starting" });
+    try {
+      const { startRunOnce } = await import("./device_workflows");
+      const workflows = await store.api.workflows();
+      const workflow = workflows.find((w) => w.id === asked.id);
+      if (store.stale(generation)) return;
+      if (!workflow) throw new Error("That workflow was deleted.");
+      const { run_id, workflow_id } = await startRunOnce(store, workflow, asked.runId);
+      if (store.stale(generation)) return;
+      // A window that read the message first may have started another one.
+      const started = workflows.find((w) => w.id === workflow_id) ?? workflow;
+      put({ id: started.id, name: started.name, state: "started" });
+      void this.changeToStart(message.id, () => undefined);
+      void import("./background_notices").then((m) => m.noticeWhenDone(store, started, run_id));
+    } catch (e) {
+      if (store.stale(generation)) return;
+      // A start that failed used up the run id, and its answer names the run.
+      // After any other error the workflow may be running under that id.
+      const runId = e instanceof ApiError && e.data?.run_id ? crypto.randomUUID() : asked.runId;
+      put({ error: errorText(e), runId });
+      if (runId !== asked.runId) await this.changeToStart(message.id, (item) => item && { ...item, runId });
+    }
+  }
+
+  // An answer picked outside the chat to a question it asked earlier, in
+  // that question's conversation. The next message starts a new one.
+  async answer(text: string, conversation: string) {
+    // Today asks for permission again, also after "Not now".
+    this.declined = false;
+    const resume = () => {
+      this.conversation = conversation;
+      this.conversationDay = isoDate(new Date());
+      this.conversationRuns = RUNS_PER_CONVERSATION - 1;
+    };
+    this.queue = this.queue.then(resume, resume);
+    const sent = this.send(text, { chip: true });
+    const id = this.messages.at(-1)?.id;
+    await sent;
+    const message = id ? this.live.get(id) : undefined;
+    if (!message?.run) {
+      throw new Error(message?.error ?? (this.consent ? "This is encrypted, so the AI didn't read your answer. Choose Allow in Today, then answer again." : "The AI couldn't read your answer. Try again."));
+    }
+    this.offerRun(message);
+  }
+
+  // Says outside Today that a workflow waits for Run, and why.
+  private offerRun(message: CaptureMessage) {
+    const asked = message.workflow;
+    if (asked?.state !== "ask") return;
+    notice({
+      kind: asked.error ? "failed" : "warning",
+      text: `Not started: ${asked.name}.${asked.error ? ` ${asked.error}` : ""}`,
+      action: { label: "Run", run: () => void this.runWorkflow(message.id).then(() => this.offerRun(message)) }
+    });
   }
 
   // The run's filing blocks with the entries they are about: this message's

@@ -187,8 +187,8 @@ export function openQuestions(store: Store): AiRun[] {
 }
 
 // A question a workflow or agent run asked, which no thread on this device
-// holds; from `GET /needs`.
-export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; question: { text: string; options: string[] }; conversation_id: string }
+// holds; from `GET /needs`. `capture`: the capture box's run asked it.
+export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[] }; conversation_id: string }
 
 // A workflow the server paused after 3 failed runs in a row, with its last
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.

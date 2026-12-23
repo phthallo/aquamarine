@@ -275,6 +275,13 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
           <For each={remote()}>{(q) => (
             <Asked title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options}
               answer={async (text) => {
+                // Only the capture box acts on what its run answers, such as
+                // a workflow to start.
+                if (q.capture) {
+                  await props.store.captureChat.answer(text, q.conversation_id);
+                  dropRemoteQuestion(q.id);
+                  return true;
+                }
                 const run = await props.store.api.aiRun(text, {} as AiContext, q.conversation_id);
                 dropRemoteQuestion(q.id);
                 props.store.ai.track(run);

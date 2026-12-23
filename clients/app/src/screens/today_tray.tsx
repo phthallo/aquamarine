@@ -6,7 +6,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page, Task } from "../types";
-import { waitsForServer, type CaptureMessage } from "../capture";
+import { waitsForServer, type AskedWorkflow, type CaptureMessage } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
 import { fmtDate, fmtDay, noteTitle } from "../format";
@@ -114,11 +114,13 @@ export function DayTray(props: {
     ...unwritten().map((m) => ({ anchor: `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, day: m.day || props.date, text: m.text, message: m as CaptureMessage | undefined }))
   ].sort((a, b) => a.day.localeCompare(b.day) || a.anchor.localeCompare(b.anchor)));
   const last = () => live()[live().length - 1];
+  // Workflows asked for by a button press, which has no entry.
+  const requested = () => live().filter((m) => m.chip && m.workflow);
   // A message's run answers it; one with nothing to show takes no room.
   const replyOf = (m: CaptureMessage | undefined) => {
     const run = m?.run;
     if (!run) return null;
-    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && !(b.type === "text" && !b.text.trim()) && !(b.type === "journal" && !b.text);
+    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && b.type !== "workflow" && !(b.type === "text" && !b.text.trim()) && !(b.type === "journal" && !b.text);
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };
@@ -261,7 +263,7 @@ export function DayTray(props: {
     log.scrollTop = Math.min(log.scrollHeight, top);
   };
   // A memo, so other changes to the store leave the scroll where it is.
-  const newest = createMemo(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length].join(" "));
+  const newest = createMemo(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length, last()?.workflow?.state].join(" "));
   createEffect(on(newest, () => queueMicrotask(toNewest)));
   let tray!: HTMLElement;
   const watchHeight = hideCovered(() => tray);
@@ -410,6 +412,7 @@ export function DayTray(props: {
         )}</Index>
         {/* A reply to a button press has no entry of its own. */}
         <Show when={last()?.chip && reply()}>{(run) => replyFor(run, () => true)}</Show>
+        <Index each={requested()}>{(m) => <Show when={m().workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m().id} asked={asked()} />}</Show>}</Index>
       </div>
       <Show when={linesOutsideJournal(page()?.body || "")}>{(n) => (
         <Button variant="link" size="sm" class="tray-more h-auto p-0" onClick={() => void openNote()}>{n()} more {n() === 1 ? "line" : "lines"} in the note</Button>
@@ -529,6 +532,24 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
   );
 }
 
+// The workflow a message asked to run: started, or waiting for Run, with the
+// reason when it was refused.
+function WorkflowLine(props: { store: Store; nav: Pick<Nav, "go">; id: string; asked: AskedWorkflow }) {
+  const said = () => ({ ask: "Not started", starting: "Starting", started: "Started" })[props.asked.state];
+  return (
+    <p class="tray-asked">
+      <span class="tray-asked-name" title={props.asked.name}>{said()}: {props.asked.name}</span>
+      <Show when={props.asked.state === "started"}>
+        <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.nav.go(`workflows?workflow=${props.asked.id}`)}>Open workflow</Button>
+      </Show>
+      <Show when={props.asked.state === "ask"}>
+        <Button variant="link" size="sm" class="h-auto p-0" aria-label={`Run ${props.asked.name}`} onClick={() => void props.store.captureChat.runWorkflow(props.id)}>Run</Button>
+      </Show>
+      <Show when={props.asked.error}>{(error) => <span class="error">{error()}</span>}</Show>
+    </p>
+  );
+}
+
 // The note keeps the words as typed; the tray leaves out a leading bullet
 // or task box, and shows a link as its words.
 const LIST_MARKER = /^[-*+]\s+(?:\[[ xX]\]\s+)?/;
@@ -545,7 +566,7 @@ interface Fold {
 // One journal entry, its words in full. A message sent this session also
 // shows what became of it, with Undo, and a line under the words that
 // opens its reply.
-function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: string; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; fold?: Fold; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
   let check!: HTMLButtonElement;
@@ -574,7 +595,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: s
     return text ? (store(), props.store.attachments.uploads.filter((u) => u.error && text.includes(embedMarkdown(u.name)))) : [];
   };
   return (
-    <div class="tray-entry" classList={{ failed: !!m()?.failed, earlier: !!earlier() }}>
+    <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
       <p class="tray-said">{linkWords(props.text.replace(LIST_MARKER, ""))}</p>
       <span class="tray-meta">
@@ -599,7 +620,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: s
         </>}</For>
         <Show when={m()?.leftOut}>
           <span>Not in today's note</span>
-          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
+          <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
         <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>
         <Show when={m()?.linked}>{(linked) => (
@@ -626,6 +647,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page" | "task">; anchor: s
           </Show>
         </Show>
       </span>
+      <Show when={m()?.workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m()!.id} asked={asked()} />}</Show>
       <Show when={props.fold}>{(f) => (
         <p class="tray-ai">
           <button type="button" class="tray-ai-toggle" classList={{ error: !!f().summary().error }} aria-expanded={f().open()} onClick={(e) => {

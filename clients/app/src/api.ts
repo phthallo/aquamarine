@@ -6,7 +6,7 @@ import type { PageVersion, PageVersionText } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner, WebWatch } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -790,12 +790,14 @@ export class Api {
   // The tools a workflow may run by itself, with no AI.
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run
-  // could not start; that failed run is saved.
-  runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
+  // could not start; that failed run is saved. `runId` names the run, so a
+  // start sent again with it answers the run the first one made.
+  runWorkflow(id: string, runId?: string) { return this.post<{ run_id: string } | RepeatedRun>(`/workflows/${id}/run`, { id: runId }); }
   // A device workflow's run whose loop this device drives; with the
-  // workflow claimed, it is its due start. No note text is sent.
-  startDeviceLoop(id: string, attrs: { memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
-    return this.post<DeviceLoopOffer>(`/workflows/${id}/run`, { loop: "device", ...attrs });
+  // workflow claimed and no `id`, it is its due start. No note text is sent.
+  // `driver`, this window's key, gets a start sent again the same offer.
+  startDeviceLoop(id: string, attrs: { id?: string | undefined; driver?: string | undefined; memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
+    return this.post<DeviceLoopOffer | RepeatedRun>(`/workflows/${id}/run`, { loop: "device", ...attrs });
   }
   // The member's own provider settings with the key, for a run this device drives.
   aiProviderKey(id: string) { return this.get<ProviderKey>(`/ai/providers/${id}/key`); }

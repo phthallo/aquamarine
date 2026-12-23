@@ -313,7 +313,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* The smallest tiles have a smaller header; 200px holds the entry, the chips
    and the box. */
 [data-tile-short] .today-timeline > .today-tray { max-height: max(100cqh - var(--today-head, 128px), 200px); justify-content: flex-end; }
-[data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed) { display: none; }
+[data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed, .waiting) { display: none; }
 .tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
 [data-tile-short] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
@@ -336,6 +336,13 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-tip { color: var(--ink-2); font-size: var(--text-sm); }
 @media (pointer: coarse) { .tray-check { width: 44px; height: 44px; margin: -12px -12px -12px 0; } }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
+/* The workflow an entry asked for has a line of its own, after the note's
+   status, and the reason it was refused goes under it. */
+.tray-asked { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; margin: 0; color: var(--ink-3); font-size: var(--text-sm); }
+.tray-asked-name { min-width: 0; max-width: calc(100% - 8em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tray-asked > .error { flex-basis: 100%; color: var(--danger); overflow-wrap: anywhere; }
+@media (pointer: coarse) { .tray-asked-name { line-height: 44px; } }
+@container tray-entry (max-width: 520px) { .tray-asked { font-size: var(--text-xs); } }
 .tray-filed { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .tray-filed-where { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* What the AI did with an entry: one small line under the words, which
@@ -355,6 +362,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
      sits as close to the words and the reply as other lines do. */
   @container tray-entry (max-width: 520px) {
     .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
+    .tray-entry:has(> .tray-asked) > .tray-meta { margin-bottom: 0; }
   }
 }
 /* How the box's words will be read, in a strip above the box. The chips are
