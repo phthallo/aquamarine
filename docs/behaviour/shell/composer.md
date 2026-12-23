@@ -67,6 +67,7 @@ The sheet does not take focus, so the user can type the next line at once. It st
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Today, the docked tray, a phone | The sheet along the right edge on a window at least 1100 px wide, else along the bottom, above the box. | No effect. |
+| Narrow window, docked | The tray is a raised sheet above the bottom bar, and the box in it has the page's colour while it has the focus ([quick capture](quick-capture.md)). | Widening the window docks it as on the desktop; the text stays. |
 | Another day's tray | Journal writes to that day's note; a task with no day is due that day. | No effect. |
 | Desktop launcher, Write tab | A task or event shows the launcher's own "Saved · Open" line in place of the sheet, then the launcher hides; "Open" opens the task, or the calendar for an event. | No effect. |
 | AI off | No "Ask AI" chip; a question is journal. | Turning the AI on adds the chip at the next keystroke. |
@@ -79,7 +80,8 @@ The sheet does not take focus, so the user can type the next line at once. It st
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the docked tray ([quick capture](quick-capture.md)). With the sheet open, closes the sheet first. | Same. |
+| Escape | Closes the docked tray ([quick capture](quick-capture.md)). With the sheet of a saved task or event open, closes that sheet first. | Same. |
+| Android's Back, or the app's own Back and Forward | The same as Escape, wherever the cursor is; the page stays. | Same. |
 | Click outside | No effect. | No effect; the sheet stays. |
 | Navigate away | The docked tray stays, with its text. The docked tray and Today's own box show the same text, picked chip and picked length, so text typed in one is in the other. It is kept in memory while neither is on screen, and is there when either opens again. | The sheet stays with the docked tray. On Today, the page's own box takes over the sheet, or the AI's open answer, from the docked tray. Leaving Today closes them. |
 | Answer an extension's question | The box empties for the answer. Text typed before comes back afterwards, with its picked chip and length. An answer that was not sent joins that text as a new line. | Same. |

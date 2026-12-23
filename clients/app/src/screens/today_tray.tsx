@@ -19,10 +19,10 @@ import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ReadingChips } from "../ui/reading-chips";
-import { useMedia } from "../ui/responsive";
+import { NARROW, useMedia } from "../ui/responsive";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { linkWords } from "../journal_links";
-import { hideCovered, keepEnd, keepHeight } from "../lib/keep_end";
+import { hideCovered, keepEnd, keepHeight, wholeLines } from "../lib/keep_end";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { composerReadings, eventAttrs, readTasks, taskAttrs, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
 import type { Landed } from "./landed";
@@ -53,6 +53,10 @@ const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` a
 
 export interface TrayAnswer { question: string; label: string; placeholder: string; send: (text: string) => Promise<boolean>; cancel: () => void }
 
+// Whether today's tray is open as a phone's sheet. Another day's tray on the
+// page is hidden while it is, so only one write box shows.
+const [sheetOpen, setSheetOpen] = createSignal(false);
+
 // The day's note: its journal entries, newest at the bottom, and the write
 // box. Today's box goes to the capture chat; on another day a message is
 // added to that day's note as written. Docked, it is today's tray opened
@@ -60,6 +64,8 @@ export interface TrayAnswer { question: string; label: string; placeholder: stri
 export function DayTray(props: {
   store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai" | "aiThread"> & Partial<Pick<Nav, "open">>; date: string; offset: number;
   route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
+  // Docked as a phone's sheet, which system Back and "Open" close.
+  sheet?: boolean;
   // After the box's words are handed to the note, with what settles once
   // they are written and any AI reply to them has ended (the launcher
   // closes then).
@@ -405,10 +411,24 @@ export function DayTray(props: {
   }
   // The box's own way to send files with what is typed in it.
   let attach: ((files: File[]) => void) | undefined;
-  const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id));
+  const openNote = () => attempt(async () => {
+    props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id);
+    if (props.sheet) props.onClose?.();
+  });
+  const narrow = useMedia(NARROW);
+  // The desktop launcher's window is narrow as well, but is no phone.
+  const phone = () => (props.docked ? !!props.sheet : narrow());
+  createEffect(() => {
+    if (!props.sheet) return;
+    setSheetOpen(true);
+    onCleanup(() => setSheetOpen(false));
+  });
 
   return (
-    <section class="today-tray" ref={(el) => { tray = el; watchHeight(el); }} classList={{ docked: props.docked }} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
+    <section class="today-tray" ref={(el) => { tray = el; watchHeight(el); }} classList={{ docked: props.docked }} hidden={!props.docked && !isToday() && sheetOpen()} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined} data-open-layer={props.sheet ? "" : undefined}
+      // A press that takes the focus from the box brings the bottom bar back
+      // while the keyboard is up, and the button moves away before the click.
+      onMouseDown={(e) => { if (phone() && (e.target as Element).closest("button, a")) e.preventDefault(); }}
       onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
       <h2 class="tray-head">
         {heading()}
@@ -417,7 +437,7 @@ export function DayTray(props: {
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
-      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); }} aria-live="polite">
+      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); if (props.docked) wholeLines(el); }} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
@@ -442,7 +462,7 @@ export function DayTray(props: {
         <Show when={last()?.chip && reply()}>{(run) => replyFor(run, () => true)}</Show>
         <Index each={requested()}>{(m) => <Show when={m().workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m().id} asked={asked()} />}</Show>}</Index>
       </div>
-      <Show when={linesOutsideJournal(page()?.body || "")}>{(n) => (
+      <Show when={!phone() && linesOutsideJournal(page()?.body || "")}>{(n) => (
         <Button variant="link" size="sm" class="tray-more h-auto p-0" onClick={() => void openNote()}>{n()} more {n() === 1 ? "line" : "lines"} in the note</Button>
       )}</Show>
       {props.children}

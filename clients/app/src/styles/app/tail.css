@@ -2,6 +2,36 @@
 .app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + var(--kb-inset)); background: var(--bg); }
 .today-tray.docked .tray-log { flex-grow: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
 .tray-head-actions { display: flex; align-items: center; gap: 8px; }
+/* On a phone it is a raised sheet that takes room from the page instead of
+   covering it, so it is not ui/sheet. The surface is a layer under the tray's
+   content: the page's colour shows behind its corners and its shadow falls
+   on the page. */
+:root[data-phone="on"] .app > .today-tray.docked { --pane-bg: var(--surface-2); position: relative; isolation: isolate; z-index: var(--z-raised); gap: 4px; padding-block: 6px 12px; }
+:root[data-phone="on"] .app > .today-tray.docked::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--radius-xl) var(--radius-xl) 0 0; background: var(--surface-2); box-shadow: var(--shadow); }
+/* Without the bottom bar under it, the sheet clears the keyboard and the inset itself. */
+:root[data-phone="on"][data-keyboard] .app > .today-tray.docked { padding-bottom: calc(8px + max(var(--kb-inset), var(--safe-bottom))); }
+:root[data-phone="on"][data-keyboard] .app > .today-tray.docked:has(~ .ai-bar) { padding-bottom: calc(8px + var(--kb-inset)); }
+:root[data-phone="on"][data-eink="on"] .app > .today-tray.docked::before { border: solid var(--ink); border-width: 1px 1px 0; box-shadow: none; }
+/* Halfway from the sheet to the page's colour, and all of it with the focus. */
+:root[data-phone="on"]:not([data-eink="on"]) .today-tray.docked .composer-box { background: color-mix(in srgb, var(--bg), var(--surface-2)); }
+:root[data-phone="on"]:not([data-eink="on"]) .today-tray.docked .composer-box:focus-within { background: var(--bg); }
+:root[data-phone="on"] .today-tray.docked .tray-preview { background: var(--bg); }
+/* Typed words come before the entries. */
+:root[data-phone="on"] .today-tray.docked:has(textarea:not(:placeholder-shown)) > .tray-log { min-height: 0; }
+/* A phone held sideways has room for the head, the chips and the box; over
+   its keyboard, for what is left under the top bar. */
+@media (max-height: 400px) {
+  :root[data-phone="on"] .app > .today-tray.docked { max-height: min(max(45vh, 180px) + var(--kb-inset), 100vh - 52px - var(--safe-top)); }
+  :root[data-phone="on"] .today-tray.docked .tray-preview { display: none; }
+  :root[data-phone="on"] .today-tray.docked .composer-chips { padding-block: 0 4px; }
+}
+/* With large text the actions take a second row. */
+:root[data-phone="on"] .tray-head { flex-wrap: wrap; align-items: center; column-gap: 12px; }
+:root[data-phone="on"] .tray-head-actions { margin-left: auto; }
+:root[data-phone="on"] .tray-log:empty { margin-block: 0; padding-block: 0; }
+/* Above the sheet's shadow. */
+:root[data-phone="on"] .app > .bottom-nav { position: relative; z-index: var(--z-raised); }
+.bottom-nav > .capture[aria-expanded="true"] > span { background: var(--case-ink); color: var(--case); }
 /* A page a capture run read: title over site, one quiet card. */
 .ai-link-card { display: grid; gap: 2px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
 .ai-link-card:hover { background: var(--surface); text-decoration: none; }

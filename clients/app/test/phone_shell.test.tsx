@@ -199,7 +199,102 @@ describe("the phone shell", () => {
     const docked = root.querySelector<HTMLElement>(".app > .today-tray.docked");
     expect(docked).not.toBeNull();
     expect(document.activeElement).toBe(docked!.querySelector("textarea"));
-    expect(root.querySelector<HTMLElement>(".bottom-nav")!.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>(".bottom-nav")!.hidden).toBe(false);
+    expect(capture().getAttribute("aria-expanded")).toBe("true");
+    dispose();
+  });
+
+  it("closes the docked tray before the system Back leaves the screen, and from the capture button", async () => {
+    screen(390, 844, "coarse");
+    const { root, dispose } = await mount();
+    const { back } = await import("../src/android");
+    location.hash = "#/tasks";
+    await vi.waitFor(() => expect(root.querySelector(".content .today-tray")).toBeNull());
+    const capture = root.querySelector<HTMLElement>(".bottom-nav button[aria-label='Capture']")!;
+    const docked = () => root.querySelector<HTMLElement>(".app > .today-tray.docked");
+
+    for (const focusInside of [true, false]) {
+      capture.focus();
+      capture.click();
+      if (!focusInside) (document.activeElement as HTMLElement).blur();
+      expect(back("today", false)).toBe(true);
+      expect(docked(), `focus inside: ${focusInside}`).toBeNull();
+      expect(location.hash).toBe("#/tasks");
+      await vi.waitFor(() => expect(document.activeElement).toBe(capture));
+    }
+
+    capture.click();
+    root.querySelector<HTMLElement>(".mobile-bar button[aria-label='More']")!.click();
+    const more = () => document.querySelector("[role=dialog].more-sheet:not([data-closed])");
+    await vi.waitFor(() => expect(more()).not.toBeNull());
+    expect(back("today", false)).toBe(true);
+    expect(more()).toBeNull();
+    expect(docked(), "Back closes only the sheet on top").not.toBeNull();
+    capture.click();
+    expect(docked()).toBeNull();
+    dispose();
+  });
+
+  it("does one thing per system Back while the docked tray is open: ends an AI question, ends editing the sidebar, then closes", async () => {
+    screen(390, 844, "coarse");
+    const { server, store, root, dispose } = await mount();
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    const { back } = await import("../src/android");
+    location.hash = "#/tasks";
+    await vi.waitFor(() => expect(root.querySelector(".content .today-tray")).toBeNull());
+    root.querySelector<HTMLElement>(".bottom-nav button[aria-label='Capture']")!.click();
+    const docked = () => root.querySelector<HTMLElement>(".app > .today-tray.docked");
+    const ask = docked()!.querySelector<HTMLElement>("button[aria-label='Ask AI']")!;
+    ask.click();
+    expect(ask.getAttribute("aria-pressed")).toBe("true");
+    (document.activeElement as HTMLElement).blur();
+    expect(back("today", false)).toBe(true);
+    expect(docked(), "the question ends first").not.toBeNull();
+    expect(ask.getAttribute("aria-pressed")).toBe("false");
+
+    root.querySelector<HTMLElement>(".mobile-bar [aria-label='Open sidebar']")!.click();
+    const edit = root.querySelector<HTMLElement>(".side-edit")!;
+    edit.click();
+    expect(edit.textContent).toBe("Done");
+    expect(back("today", false)).toBe(true);
+    expect(edit.textContent).toBe("Edit");
+    expect(docked(), "Back only ends the editing").not.toBeNull();
+    expect(back("today", false)).toBe(true);
+    expect(root.querySelector(".app.drawer-open")).toBeNull();
+    expect(docked(), "Back only closes the sidebar").not.toBeNull();
+    expect(back("today", false)).toBe(true);
+    expect(docked()).toBeNull();
+    dispose();
+  });
+
+  it("shows one write box when capture opens over another day's note, and gives that day's box back with its words", async () => {
+    screen(390, 844, "coarse");
+    const { root, dispose } = await mount();
+    const step = await vi.waitFor(() => root.querySelector<HTMLElement>(".day-nav button[aria-label='Previous day']") ?? Promise.reject(new Error("no day steps")));
+    step.click();
+    const yesterday = await vi.waitFor(() => root.querySelector<HTMLTextAreaElement>(".content .today-tray:not([data-today]) textarea") ?? Promise.reject(new Error("no box")));
+    yesterday.value = "forgot the milk";
+    yesterday.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const capture = root.querySelector<HTMLElement>(".bottom-nav button[aria-label='Capture']")!;
+    const shown = () => [...root.querySelectorAll<HTMLElement>(".today-tray")].filter((el) => !el.hidden).map((el) => el.getAttribute("aria-label"));
+    capture.click();
+    expect(shown()).toEqual(["Today's note"]);
+    capture.click();
+    expect(shown()).toEqual(["Yesterday's note"]);
+    expect(root.querySelector<HTMLTextAreaElement>(".content .today-tray textarea")!.value).toBe("forgot the milk");
+    dispose();
+  });
+
+  it("closes the docked tray when its Open shows the note", async () => {
+    screen(390, 844, "coarse");
+    const { root, dispose } = await mount();
+    location.hash = "#/tasks";
+    await vi.waitFor(() => expect(root.querySelector(".bottom-nav [aria-current]")?.textContent).toContain("Lists"));
+    root.querySelector<HTMLElement>(".bottom-nav button[aria-label='Capture']")!.click();
+    [...root.querySelectorAll<HTMLElement>(".docked .tray-head button")].find((b) => b.textContent === "Open")!.click();
+    await vi.waitFor(() => expect(location.hash).toMatch(/^#\/page\//));
+    expect(root.querySelector(".app > .today-tray.docked")).toBeNull();
     dispose();
   });
 
