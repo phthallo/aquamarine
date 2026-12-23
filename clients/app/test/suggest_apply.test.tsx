@@ -27,22 +27,23 @@ afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
 
 // The AI's suggestions: the words, and the title of the note it names or of
 // the task or event it proposes, with its other `fields`. With `same`, it says
-// that open task is the same one.
-type AiLinks = [words: string, title: string, kind?: "link" | "task" | "event", same?: string | null, fields?: Record<string, string>][];
+// that open task is the same one. `owner` is how likely the plan is the
+// writer's own.
+type AiLinks = [words: string, title: string, kind?: "link" | "task" | "event", same?: string | null, fields?: Record<string, string>, owner?: number][];
 
-async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | null = null, tiers: Record<string, string> = {}) {
+async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18") {
   const server = fakeServer({ pages: [
     { id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" },
     { id: "p2", title: "Home gym", body: "", updated_at: "2026-11-01T10:00:00Z" },
     { id: "p3", title: "Hobbies", body: "", updated_at: "2026-11-01T10:00:00Z" }
-  ], tasks: task ? [{ id: "t1", title: task, due_on: "2026-12-18", status: "inbox", position: 1, tags: [] }] : [], preferences: { suggest_tiers: tiers } });
+  ], tasks: task ? [{ id: "t1", title: task, due_on: due, status: "inbox", position: 1, tags: [] }] : [], preferences: { suggest_tiers: tiers } });
   if (ai) server.me.user.ai_enabled = true;
   let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
-    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link", same, fields]) => {
+    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link", same, fields, owner]) => {
       const at = p.text.indexOf(words);
-      return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name, ...fields }, blanks: [], confidence: 0.8, label: name, ...(same ? { same_as: { id: same, p: 0.9 } } : {}) };
+      return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name, ...fields }, blanks: [], confidence: 0.8, label: name, ...(owner != null ? { owner } : {}), ...(same ? { same_as: { id: same, p: 0.9 } } : {}) };
     })).filter((s) => s.span[0] >= 0);
     answered++;
     return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -57,7 +58,7 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   await vi.waitFor(() => expect(screen.el.querySelector(host)).not.toBeNull(), { timeout: 10000 });
   const marks = (kind = "[data-suggest]") => [...screen.el.querySelectorAll(kind)].map((s) => s.textContent);
   const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].map((b) => b.textContent);
-  return { screen, marks, buttons, answered: () => answered, events: () => server.state.events, body: () => store.pages.get("p1")!.body };
+  return { screen, marks, buttons, answered: () => answered, events: () => server.state.events, tasks: () => server.state.tasks as { title: string }[], body: () => store.pages.get("p1")!.body };
 }
 
 describe("accepting a link suggestion in the rich editor", () => {
@@ -372,6 +373,33 @@ describe("an AI task or event whose words name a day or time", () => {
     day.dispatchEvent(new Event("change", { bubbles: true }));
     await press("Add event");
     await vi.waitFor(() => expect(t.events()).toEqual([expect.objectContaining({ starts_at: new Date(`${SAT}T18:00`).toISOString() })]));
+    t.screen.dispose!();
+  });
+});
+
+describe("a line that both the device and the AI read as a task", () => {
+  it.each<[line: string, ai: AiLinks[number], body: string, made: string[], offered: string[], open?: string]>([
+    ["Alice:\nsend slides friday", ["send slides friday", "Send slides", "task", null, {}, 0.2], "Alice:\nsend slides friday", [], ["Add task: send slides, due Fri 18 Dec"]],
+    ["pay tuition friday", ["pay tuition friday", "Pay uni tuition", "task"], "pay tuition friday", [], ["Add task: pay tuition, due Fri 18 Dec"], "Pay uni tuition"],
+    ["sorry im late, must call bob friday", ["must call bob friday", "Call Bob", "task"], "sorry im late, must call bob friday", [], ["Add task: call bob, due Fri 18 Dec"]],
+    ["pay rent friday", ["pay rent", "Pay rent", "task", null, { due_on: "2026-12-18" }], "<pay rent> friday", ["pay rent"], []],
+    ["pay fees friday", ["pay fees", "Pay fees", "task"], "<pay fees> friday", ["pay fees"], []],
+    ["remember to pay tax friday", ["remember to pay tax friday", "Pay tax", "task"], "remember to <pay tax> friday", ["pay tax"], []],
+    ["pay water friday", ["pay water friday", "Pay water", "task", null, { due_on: "2026-12-17" }], "pay water friday", [], ["Add task: pay water, due Thu 17 Dec"]],
+    ["call bob, then pay gas friday", ["call bob, then pay gas friday", "Call Bob, then pay gas", "task"], "call bob, then pay gas friday", [], ["Add task: call bob, then pay gas, due Fri 18 Dec"]],
+    ["buy milk, mum is coming friday", ["buy milk", "Buy milk", "task"], "<buy milk>, mum is coming friday", ["buy milk"], ["Add task: mum is coming, due Fri 18 Dec"]]
+  ])("is made or offered once when the caret leaves it after the answer: %s", async (line, ai, body, made, offered, open) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const t = await edit("Trip", "", "Source", [ai], open, { task: "auto" }, null);
+    source(t.screen.el).dispatch({ changes: { from: 0, insert: `${line}\n` }, selection: { anchor: line.length } });
+    await vi.waitFor(() => expect(t.answered()).toBeGreaterThan(0), { timeout: 8000 });
+    await new Promise((r) => setTimeout(r, 200));
+    source(t.screen.el).dispatch({ selection: { anchor: line.length + 1 } });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(t.tasks().map((x) => x.title).filter((title) => title !== open)).toEqual(made);
+    expect(source(t.screen.el).state.doc.toString().replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/task-[^)]*\)/g, "<$1>")).toBe(`${body}\n`);
+    expect(names(t.screen.el)).toEqual(offered);
     t.screen.dispose!();
   });
 });

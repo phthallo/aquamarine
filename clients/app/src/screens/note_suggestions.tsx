@@ -10,7 +10,7 @@ import { signalPer } from "../signal_per";
 import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
-import { cellPipes, clauseBounds, dayIsFor, isRepeat, likelyTime, linkBeside, linkBounds, localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, timesOf, titleBounds, type Span } from "../suggest_card";
+import { cellPipes, clauseBounds, dayIsFor, isRepeat, likelyTime, linkBeside, linkBounds, localSameAs, MAX_CANDIDATES, onlyLeadIn, pickCandidates, sentenceBounds, sentenceTitle, timesOf, titleBounds, type Span } from "../suggest_card";
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, savedAiSuggestions, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { keepAskLater, openAskLater } from "../ask_later";
 import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
@@ -1453,7 +1453,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const grouped = new Map<string, string>();
     const also: Extra[] = [];
     batches.clear();
-    const aiRecords: AiShown[] = [];
+    // The words, days and times of the AI's tasks and events, by key.
+    const aiRecords = new Map<string, Span[]>();
     const answered = s.ai().on ? ai.items(frame.blocks) : [];
     const pass = ++passes;
     const deciding = untrack(card);
@@ -1468,7 +1469,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if ((sug.kind === "task" || sug.kind === "event") && accepted.some((a) => a.quote !== item.text && item.block.text.includes(a.quote) && (a.quote.includes(item.text) || item.text.includes(a.quote)) && repeated(a))) continue;
       // An answer from before the line had a list under it.
       if ((sug.kind === "task" || sug.kind === "event") && (places[frame.blocks.indexOf(item.block)]?.leadIn || onlyRepeats(s, item))) continue;
-      if (sug.kind === "task" || sug.kind === "event") aiRecords.push(item);
+      if (sug.kind === "task" || sug.kind === "event") aiRecords.set(item.key, [item, ...near]);
       // A group holds within one answer; the same existing record holds
       // across answers, as does a name already offered.
       const name = sug.kind === "person" || sug.kind === "link" || sug.kind === "note" ? (sug.fields.name || sug.fields.title || "").trim().toLowerCase() : "";
@@ -1521,7 +1522,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (kind === "task" && !viaLink && s.openTask(sug.fields.title ?? "")) continue;
       const d = viaLink ? linked : own;
       if (d === "hide") continue;
-      taken.push(...under, ...visible.filter((v) => v.kind === "date" && near.some((p) => p.from < v.to && v.from < p.to)));
+      // Auto would make this one but for the day or time it left out, and the
+      // device read the same task with it.
+      if (short && d === "auto" && !viaLink && localAutos.some((a) => sameTask(a, item))) { aiRecords.delete(item.key); continue; }
+      taken.push(...under, ...[...visible, ...localAutos.map((a) => a.v)].filter((v) => v.kind === "date" && near.some((p) => p.from < v.to && v.from < p.to)));
       // A record is made without asking only from an answer to the words as
       // they are now.
       // A device to-do leaves lines from when the note opened alone, as a day does.
@@ -1543,8 +1547,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (lead != null) batches.set(lead, [...(batches.get(lead) ?? []), item]);
     }
     // The AI's answer about the same words decides instead.
+    const aiSpans = [...aiRecords.values()].flat();
     for (const a of localAutos) {
-      if (aiRecords.some((x) => x.from < a.v.to && a.v.from < x.to)) { visible.push(a.v); continue; }
+      if (aiSpans.some((x) => [a.v, a.words].some((w) => x.from < w.to && w.from < x.to))) { visible.push(a.v); continue; }
       applied.add(a.id);
       const block = frame.blocks.indexOf(a.block);
       queueMicrotask(() => void applyLocal(a, block, pass));
@@ -2186,6 +2191,16 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const [start, end] = localWords(block, v.from, v.to);
     const fields: Fields = { title, due_on: when.date, ...(when.time ? { scheduled_at: `${when.date}T${when.time}` } : {}) };
     return { id, hold: holdKey("task", v), v, block, title, fields, words: { from: start, to: end, text: block.text.slice(start - block.from, end - block.from) }, who: whoNear(v).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)), list: checklistOf(blocks, blocks.indexOf(block)) };
+  }
+
+  // Whether the AI's `item`, with its day and time filled in, is the task
+  // `a`. A lead-in ("remember to") may be part of either one's words.
+  function sameTask(a: LocalAuto, item: AiShown) {
+    if (item.suggestion.kind !== "task" || item.block !== a.block) return false;
+    const f = taskFields(item);
+    if (f.due_on !== a.fields.due_on || f.scheduled_at !== a.fields.scheduled_at) return false;
+    const text = (from: number, to: number) => (from < to ? item.block.text.slice(from - item.block.from, to - item.block.from) : "");
+    return onlyLeadIn(text(item.from, a.words.from)) && onlyLeadIn(text(a.words.from, item.from)) && !/[\p{L}\p{N}]/u.test(text(a.words.to, item.to));
   }
 
   function applyLocal(a: LocalAuto, block: number, pass: number) {
