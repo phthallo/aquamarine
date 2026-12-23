@@ -64,15 +64,15 @@ class SpeechTest {
     override var quiet = 0L
     var access = true
     var asked = 0
-    val services = mutableSetOf<String>()
+    val answers = mutableSetOf<String>()
 
     override fun allowed() = access
     override fun askAccess() {
       asked++
     }
-    override fun agreed(service: String) = service in services
-    override fun agree(service: String) {
-      services += service
+    override fun agreed(answer: String) = answer in answers
+    override fun agree(answer: String) {
+      answers += answer
     }
     override fun after(time: Long, task: () -> Unit) {
       delayed += clock + time to task
@@ -85,8 +85,10 @@ class SpeechTest {
   private lateinit var box: CaptureBox
 
   @Before
-  fun signIn() {
-    store.answer(JSONObject(mapOf("do" to "target", "server" to "https://a.example", "account" to "acc-1", "user" to "user-1")))
+  fun signIn() = signIn("user-1")
+
+  private fun signIn(user: String, account: String = "acc-1") {
+    store.answer(JSONObject(mapOf("do" to "target", "server" to "https://a.example", "account" to account, "user" to user)))
     box = box(store)
   }
 
@@ -130,6 +132,27 @@ class SpeechTest {
     assertEquals(1, online.started)
     speech.leave()
     speech.begin()
+    assertEquals(2, online.started)
+  }
+
+  @Test
+  fun asksEachPersonInEachWorkspaceBeforeAServiceGetsTheirVoice() {
+    speech(online).apply {
+      begin()
+      agree()
+      leave()
+    }
+    for ((user, account) in listOf("user-2" to "acc-1", "user-1" to "acc-2")) {
+      signIn(user, account)
+      speech(online).apply {
+        begin()
+        assertEquals(State.CONSENT, state)
+      }
+    }
+    assertEquals(1, online.started)
+
+    signIn("user-1")
+    speech(online).begin()
     assertEquals(2, online.started)
   }
 

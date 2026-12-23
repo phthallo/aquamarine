@@ -123,6 +123,11 @@ describe("where the audio goes", () => {
     again.speech.toggle();
     expect(again.speech.line()).toContain("Google");
 
+    // An answer given before it is known who is signed in counts for nobody.
+    again.box.account = "";
+    again.speech.agree();
+    expect(again.speech.line()).toContain("Google");
+
     browser(SAFARI);
     const safari = await open();
     safari.speech.toggle();

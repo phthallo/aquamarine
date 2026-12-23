@@ -130,14 +130,14 @@ class CaptureActivity : AppCompatActivity() {
   }
 
   private inner class Host : SpeechHost {
-    private val services by lazy { getSharedPreferences("speech", MODE_PRIVATE) }
+    private val answers by lazy { getSharedPreferences("speech", MODE_PRIVATE) }
     override val language: String get() = Locale.getDefault().toLanguageTag()
     override val quiet get() = if (getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true) TALK_TIME else 0
 
     override fun allowed() = ContextCompat.checkSelfPermission(this@CaptureActivity, RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     override fun askAccess() = access.launch(RECORD_AUDIO)
-    override fun agreed(service: String) = services.getBoolean(service, false)
-    override fun agree(service: String) = services.edit { putBoolean(service, true) }
+    override fun agreed(answer: String) = answers.getBoolean(answer, false)
+    override fun agree(answer: String) = answers.edit { putBoolean(answer, true) }
     override fun after(time: Long, task: () -> Unit) {
       timer.postDelayed(task, time)
     }

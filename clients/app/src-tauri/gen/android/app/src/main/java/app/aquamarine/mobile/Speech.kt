@@ -67,9 +67,10 @@ interface SpeechHost {
   fun allowed(): Boolean
   // Shows Android's question. Speech.answered gets the reply.
   fun askAccess()
-  // Whether the person accepted that this service gets the audio.
-  fun agreed(service: String): Boolean
-  fun agree(service: String)
+  // Whether a service may get the audio. `answer` names the person, the
+  // workspace and the service.
+  fun agreed(answer: String): Boolean
+  fun agree(answer: String)
   fun after(time: Long, task: () -> Unit)
 }
 
@@ -109,6 +110,8 @@ class Speech(
   val serviceId get() = recognisers[using].id
 
   private var using = 0
+  // The box takes no text without a target that has a key (takesText).
+  private val consent get() = "${box.target?.key}.${recognisers[using].id}"
   // Answers to an earlier session are ignored.
   private var session = 0
   private var words = ""
@@ -130,7 +133,7 @@ class Speech(
     if (active || state == State.ASKING || !box.takesText) return
     if (!available) return enter(State.NO_SERVICE)
     val recogniser = recognisers[using]
-    if (!recogniser.local && !host.agreed(recogniser.id)) return enter(State.CONSENT)
+    if (!recogniser.local && !host.agreed(consent)) return enter(State.CONSENT)
     if (!host.allowed()) {
       enter(State.ASKING)
       return host.askAccess()
@@ -160,7 +163,7 @@ class Speech(
 
   fun agree() {
     if (state != State.CONSENT) return
-    host.agree(recognisers[using].id)
+    host.agree(consent)
     begin()
   }
 

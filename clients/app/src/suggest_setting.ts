@@ -30,16 +30,25 @@ export function saveSuggestions(store: Store, on: boolean) {
   setSaves((n) => n + 1);
 }
 
-// "Point out mistakes", kept on this device per workspace; on unless
-// turned off. It only applies while "Check with AI" is on.
+// "Point out mistakes", kept on this device for each person and workspace; on
+// unless turned off. It only applies while "Check with AI" is on.
 const CHECKS_KEY = "aquamarine.mistake-checks";
 
 export function mistakeChecksOn(store: Store) {
-  try { return localStorage.getItem(`${CHECKS_KEY}.${store.accountId ?? ""}`) !== "off"; } catch { return true; }
+  const person = personKey(store);
+  try {
+    const own = person && localStorage.getItem(`${CHECKS_KEY}.${person}`);
+    // Builds before this kept one value for the workspace.
+    return (own || localStorage.getItem(`${CHECKS_KEY}.${store.accountId ?? ""}`)) !== "off";
+  } catch {
+    return true;
+  }
 }
 
 export function saveMistakeChecks(store: Store, on: boolean) {
-  try { localStorage.setItem(`${CHECKS_KEY}.${store.accountId ?? ""}`, on ? "on" : "off"); } catch { /* storage unavailable */ }
+  const person = personKey(store);
+  if (!person) return;
+  try { localStorage.setItem(`${CHECKS_KEY}.${person}`, on ? "on" : "off"); } catch { /* storage unavailable */ }
   setSaves((n) => n + 1);
 }
 
@@ -59,18 +68,43 @@ export async function suggestionsOn(store: Store) {
   return saved ? saved === "on" : !(await notesSealed(store));
 }
 
-function readJson<T>(name: string, store: Store, fallback: T): T {
+function readKey<T>(key: string, fallback: T): T {
   try {
-    const value = JSON.parse(localStorage.getItem(`${name}.${store.accountId ?? ""}`) ?? "null");
+    const value = JSON.parse(localStorage.getItem(key) ?? "null");
     return value && typeof value === "object" ? value as T : fallback;
   } catch {
     return fallback;
   }
 }
 
-function writeJson(name: string, store: Store, value: unknown) {
-  try { localStorage.setItem(`${name}.${store.accountId ?? ""}`, JSON.stringify(value)); } catch { /* storage unavailable */ }
+function writeKey(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ }
 }
+
+const readJson = <T,>(name: string, store: Store, fallback: T) => readKey(`${name}.${store.accountId ?? ""}`, fallback);
+const writeJson = (name: string, store: Store, value: unknown) => writeKey(`${name}.${store.accountId ?? ""}`, value);
+
+// Whose agreement to sending text or audio counts: this person's, in this
+// workspace. Another member who signs in on this device is asked too. Null
+// until it is known who is signed in.
+export function personKey(store: Store) {
+  const user = store.personId();
+  return user && store.accountId ? `${user}.${store.accountId}` : null;
+}
+
+type Consent = { value?: unknown; hosts?: unknown; terms?: unknown };
+
+function readConsent(name: string, store: Store): Consent {
+  const person = personKey(store);
+  return person ? readKey<Consent>(`${name}.${person}`, {}) : {};
+}
+
+function writeConsent(name: string, store: Store, consent: Consent) {
+  const person = personKey(store);
+  if (person) writeKey(`${name}.${person}`, consent);
+}
+
+const hostList = ({ hosts }: Consent) => (Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : []);
 
 // "Check with AI": changed paragraphs are sent to the person's model. Unset,
 // it is on unless the notes are encrypted; there it needs its own opt-in,
@@ -112,18 +146,20 @@ export function endpointsSentence(list: AiEndpoint[], lead = "Paragraphs are sen
 }
 
 export function savedAiSuggestions(store: Store): "on" | "off" | null {
-  const value = readJson<{ value?: string }>(AI_KEY, store, {}).value;
-  return value === "on" || value === "off" ? value : null;
+  const { value } = readConsent(AI_KEY, store);
+  if (value === "on" || value === "off") return value;
+  // Builds before this kept one value for the workspace. Only its "off"
+  // still counts.
+  return readJson<Consent>(AI_KEY, store, {}).value === "off" ? "off" : null;
 }
 
 // The hosts named when the encrypted-workspace opt-in was given.
 export function savedAiHosts(store: Store): string[] {
-  const hosts = readJson<{ hosts?: unknown }>(AI_KEY, store, {}).hosts;
-  return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : [];
+  return hostList(readConsent(AI_KEY, store));
 }
 
 export function saveAiSuggestions(store: Store, on: boolean, hosts: string[] = []) {
-  writeJson(AI_KEY, store, { value: on ? "on" : "off", hosts });
+  writeConsent(AI_KEY, store, { value: on ? "on" : "off", hosts });
   setSaves((n) => n + 1);
 }
 
@@ -139,19 +175,16 @@ export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
 }
 
 // The capture chat's own opt-in for an encrypted workspace: the provider
-// hosts the person agreed to send journal text to. Another member who signs
-// in on this device is asked too. Null until it is known who is signed in.
-const captureKey = (store: Store) => { const user = store.personId(); return user && `aquamarine.capture-ai.${user}`; };
+// hosts the person agreed to send journal text to.
+const CAPTURE_KEY = "aquamarine.capture-ai";
 // The wording the hosts were agreed under. Version 2 added folder and note
 // titles, version 3 workflow names; a host agreed under an older one is
 // asked again. The server accepts only the current one (runs.rs `ENTRY_TERMS`).
 export const CAPTURE_TERMS = 3;
 
 function captureHosts(store: Store): string[] {
-  const key = captureKey(store);
-  const saved = key ? readJson<{ hosts?: unknown; terms?: unknown }>(key, store, {}) : {};
-  if (saved.terms !== CAPTURE_TERMS || !Array.isArray(saved.hosts)) return [];
-  return saved.hosts.filter((h): h is string => typeof h === "string");
+  const saved = readConsent(CAPTURE_KEY, store);
+  return saved.terms === CAPTURE_TERMS ? hostList(saved) : [];
 }
 
 export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
@@ -159,8 +192,19 @@ export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
 }
 
 export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
-  const key = captureKey(store);
-  if (key) writeJson(key, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
+  writeConsent(CAPTURE_KEY, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
+}
+
+// The opt-in for the question about the people in an answer, apart from
+// capture's, which covers more.
+const PEOPLE_KEY = "aquamarine.people-ai";
+
+export function peopleAiAgreed(store: Store, endpoint: AiEndpoint) {
+  return hostList(readConsent(PEOPLE_KEY, store)).includes(endpoint.host);
+}
+
+export function savePeopleAiHost(store: Store, endpoint: AiEndpoint) {
+  writeConsent(PEOPLE_KEY, store, { hosts: [...new Set([...hostList(readConsent(PEOPLE_KEY, store)), endpoint.host])] });
 }
 
 // The AI host, whether or not notes are encrypted.

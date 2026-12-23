@@ -8,7 +8,7 @@ import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { TextField, TextFieldInput } from "../ui/text-field";
 import { NARROW, useMedia } from "../ui/responsive";
-import { aiHost, notesSealed, type AiEndpoint } from "../suggest_setting";
+import { aiHost, notesSealed, peopleAiAgreed, savePeopleAiHost, type AiEndpoint } from "../suggest_setting";
 import { referenceHref } from "../references";
 import { viewRoute } from "../ext_routes";
 import {
@@ -20,21 +20,6 @@ import "../styles/people_proposals.css";
 // Rows shown on a phone before "N more".
 const SHOWN = 4;
 const AI_WAIT = 8_000;
-
-// Encrypted notes: the AI hosts the person allowed to read these answers,
-// apart from capture's opt-in, which covers more.
-const consentKey = (store: Store) => `aquamarine.people-ai.${store.accountId ?? ""}`;
-function agreedHosts(store: Store): string[] {
-  try {
-    const hosts = JSON.parse(localStorage.getItem(consentKey(store)) ?? "null")?.hosts;
-    return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : [];
-  } catch {
-    return [];
-  }
-}
-function agree(store: Store, endpoint: AiEndpoint) {
-  try { localStorage.setItem(consentKey(store), JSON.stringify({ hosts: [...new Set([...agreedHosts(store), endpoint.host])] })); } catch { /* storage unavailable */ }
-}
 
 function within<T>(work: Promise<T>, ms: number) {
   return Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
@@ -107,7 +92,7 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
       let ask = !sealed || allowed === true;
       if (sealed && !ask) {
         const { endpoint } = await aiHost(props.store);
-        if (endpoint && !agreedHosts(props.store).includes(endpoint.host)) return setState({ at: "consent", endpoint });
+        if (endpoint && !peopleAiAgreed(props.store, endpoint)) return setState({ at: "consent", endpoint });
         ask = !!endpoint;
       }
       if (ask) found = await within(props.store.api.aiPeople(p.text, sealed), AI_WAIT).catch(() => null);
@@ -152,7 +137,7 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
           <>
             <p class="pp-consent">Your notes are encrypted. To find the people in this answer, it is sent without encryption to {endpoint().name} ({endpoint().host}).</p>
             <div class="tray-question-actions">
-              <Button variant="outline" size="sm" onClick={() => { agree(props.store, endpoint()); void find(true); }}>Allow</Button>
+              <Button variant="outline" size="sm" onClick={() => { savePeopleAiHost(props.store, endpoint()); void find(true); }}>Allow</Button>
               <Button variant="ghost" size="sm" onClick={() => void find(false)}>Without AI</Button>
             </div>
           </>
