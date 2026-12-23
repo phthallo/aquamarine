@@ -795,8 +795,10 @@ export abstract class StoreOutbox extends StoreSync {
   }
 
   // A local record got its server id: the maps and the waiting entries
-  // move over to it.
+  // move over to it. One made with its final id keeps it, since serverId
+  // would follow an id that leads to itself forever.
   protected adopt(local: string, id: string) {
+    if (local === id) return;
     this.adopted.set(local, id);
     for (const map of [this.tasks, this.pages, this.projects, this.routines, this.focusSessions] as Map<string, any>[]) {
       const record = map.get(local);
