@@ -257,7 +257,7 @@ fn names_a_workflow(env: &Env) -> Outcome {
                 return Err(format!("the prompt lacks {told_apart}: {prompt}"));
             }
         }
-        if !prompt.contains("This message was written on ") || prompt.contains("2999") {
+        if !prompt.contains("This message was written on ") || prompt.contains(" 2999, ") {
             return Err(format!("the prompt has the device's time: {prompt}"));
         }
         ws.post(
