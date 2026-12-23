@@ -1,4 +1,5 @@
 import { Index, Show, batch, createEffect, createMemo, createRenderEffect, createRoot, createSignal, on, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
+import type { Store } from "../store";
 import type { Task, Project } from "../types";
 import { addDays } from "../calendar";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from "../format";
@@ -838,6 +839,14 @@ export function planMove(task: Task, patch: Patch): MoveStep[] {
   if (patch.board_column === 3 && !isDone(task)) return [["complete"]];
   if (isDone(task) && patch.board_column != null && patch.board_column < 3) return [["reopen"], ["update", patch]];
   return [["update", patch]];
+}
+
+export async function applyMove(store: Store, task: Task, patch: Patch) {
+  for (const step of planMove(task, patch)) {
+    if (step[0] === "complete") await store.completeTask(task.id);
+    else if (step[0] === "reopen") await store.reopenTask(task.id);
+    else await store.updateTask(task.id, step[1]);
+  }
 }
 
 // Dates and text ----------------------------------------------------------

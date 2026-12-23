@@ -8,7 +8,7 @@ import { isClosed } from "../../task_status";
 import { hostFor } from "../../extensions/hosts";
 import { openEvent, openRecord } from "../../screens/open_reference";
 import { filterTasks, ownedTasks } from "../task_filters";
-import { planMove, taskDay, type Patch } from "../task_views";
+import { applyMove, taskDay, type Patch } from "../task_views";
 import { isoDate, noteTitle } from "../../format";
 import { fieldsOf } from "./model.js";
 import { OWN_FIELDS } from "./fields";
@@ -100,13 +100,6 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
       }
     }));
   });
-  const apply = async (task: Task, patch: Patch) => {
-    for (const step of planMove(task, patch)) {
-      if (step[0] === "complete") await store.completeTask(task.id);
-      else if (step[0] === "reopen") await store.reopenTask(task.id);
-      else await store.updateTask(task.id, step[1]);
-    }
-  };
   const live = (id: string) => store.tasks.get(id) as Task | undefined;
   return {
     name: "Tasks",
@@ -136,8 +129,8 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
         : { project_id: key || null };
       const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Patch;
       void attempt(async () => {
-        await apply(task, patch);
-        undoNote(`Moved ${task.title}`, () => apply(live(task.id) ?? task, field.id === "column" && isClosed(task) ? { board_column: 3 } : before), () => apply(live(task.id) ?? task, patch));
+        await applyMove(store, task, patch);
+        undoNote(`Moved ${task.title}`, () => applyMove(store, live(task.id) ?? task, field.id === "column" && isClosed(task) ? { board_column: 3 } : before), () => applyMove(store, live(task.id) ?? task, patch));
       });
     }
   };
