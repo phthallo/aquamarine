@@ -15,7 +15,7 @@ Meetings is a community extension (`community/meetings`). It has no tab. It adds
 
 ## The simple case
 
-The person adds the "Meeting notes" blueprint, or runs the command "Make tasks from meeting notes". The command sets up the workflow and opens it in Settings, Workflows. In the folder "Meetings" they start a note from the "Meeting" template and write under "Actions":
+The person adds the "Meeting notes" blueprint, or runs the command "Make tasks from meeting notes". The command sets up the workflow and opens it on the "Workflows and agents" screen. In the folder "Meetings" they start a note from the "Meeting" template and write under "Actions":
 
 - `- [ ] Kim: book the room, by 2027-03-12`
 - `- [ ] Ana: send the slides`
@@ -75,7 +75,7 @@ The workflow follows instructions, so it needs "Use AI" on, and with AI off it i
 
 ### The command
 
-"Make tasks from meeting notes" sets up the workflow, as adding the blueprint does, and opens it in Settings, Workflows. It does nothing else.
+"Make tasks from meeting notes" sets up the workflow, as adding the blueprint does, and opens it on the "Workflows and agents" screen. It does nothing else.
 
 ## Interactions with other systems
 

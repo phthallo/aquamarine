@@ -98,7 +98,7 @@ One pass runs at a time, with at most one waiting. A pass makes the event of a p
 
 #### The caption workflow
 
-Studio declares the workflow "Get posts ready" ([workflows](../workflows.md)): every day at 08:00, with `runs_on: "auto"`, so on the server while "Posts" is plain and on the member's devices while it is encrypted end to end. Its purpose is "draft captions for the posts planned for the next two days". The run lists the posts due today and in the next two days, and for each one that is not posted and has an empty caption writes a short caption in the member's voice from its title, where it goes and any linked notes, and saves it with `studio_posts_update`. It leaves a caption the person wrote and posts nothing anywhere. The "Posting plan" blueprint adds it. The command "Draft captions for the next posts" sets it up and runs it at once. Whether changes wait for approval follows the member's "Ask first" choice in Settings, Workflows.
+Studio declares the workflow "Get posts ready" ([workflows](../workflows.md)): every day at 08:00, with `runs_on: "auto"`, so on the server while "Posts" is plain and on the member's devices while it is encrypted end to end. Its purpose is "draft captions for the posts planned for the next two days". The run lists the posts due today and in the next two days, and for each one that is not posted and has an empty caption writes a short caption in the member's voice from its title, where it goes and any linked notes, and saves it with `studio_posts_update`. It leaves a caption the person wrote and posts nothing anywhere. The "Posting plan" blueprint adds it. The command "Draft captions for the next posts" sets it up and runs it at once. Whether changes wait for approval follows the member's "Ask first" choice on the "Workflows and agents" screen.
 
 When "Posts" is encrypted end to end, the server decrypts nothing: a device or a runner runs the workflow and sends it the posts as records inside `<device_context>`, and the run saves each caption with `studio_posts_update`, which waits for a device to encrypt it. The workflow's pane shows "Runs on your devices while Posts are encrypted".
 
@@ -188,7 +188,7 @@ The person is left on the tab, the record page or the form.
 
 **Extensions.** Owned here. A commission's client is a People record, picked from People and shown as a link. A commission's references can be library images, notes or records of other extensions. The manifest declares reference entries for library images, palettes, commissions, posts and characters, which open in Studio; moodboards are reached from their notes instead.
 
-**AI and MCP.** See MCP tools above. The workflow "Get posts ready" is an AI run: its runs and changes show in Settings, Workflows.
+**AI and MCP.** See MCP tools above. The workflow "Get posts ready" is an AI run: its runs and changes show on the "Workflows and agents" screen.
 
 **Notifications and webhooks.** None. A post is not posted anywhere by Studio; its calendar event is the only reminder.
 
