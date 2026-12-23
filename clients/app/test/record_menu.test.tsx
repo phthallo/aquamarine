@@ -431,7 +431,11 @@ describe("keyboard focus in the shell", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(check(root, "a")));
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Reopen ‘Water the plants’");
 
-    const undo = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!;
+    const undo = await vi.waitFor(() => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo");
+      expect(button).toBeTruthy();
+      return button!;
+    });
     undo.focus();
     undo.click();
     await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("inbox"));
