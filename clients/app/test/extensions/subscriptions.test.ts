@@ -175,6 +175,59 @@ describe("subscriptions extension", () => {
     expect((s.server.state.tasks as Task[]).find((t) => t.id === task)).toMatchObject({ title: "Call the gym", due_on: "2026-03-28" });
   });
 
+  it("keeps the day a person moved the reminder to until the reminder setting or the renewal changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-05-01");
+    const s = await subscriptions();
+    const id = s.add({ name: "Hulu", amount: 8, currency: "USD", cycle: "monthly", next_renewal: "2026-05-20" });
+    await s.list();
+    const task = s.data(id).reminder_task_id;
+    const due = () => (s.server.state.tasks as Task[]).find((t) => t.id === task)?.due_on;
+    const move = async (day: string) => {
+      await s.server.fetch(`https://s/api/v1/tasks/${task}`, { method: "PATCH", body: JSON.stringify({ due_on: day }) });
+      await s.store.refresh();
+      await s.list();
+    };
+    expect(due()).toBe("2026-05-17");
+    await move("2026-05-10");
+    expect(due()).toBe("2026-05-10");
+
+    s.data(id).remind_days = 5;
+    await s.list();
+    expect(due()).toBe("2026-05-15");
+
+    await move("2026-05-12");
+    today("2026-05-21");
+    await s.list();
+    expect(due()).toBe("2026-06-15");
+  });
+
+  it("leaves an unanswered reminder on its day instead of moving it to today each day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-05-18");
+    const s = await subscriptions();
+    // Added after its reminder day, so the task starts today.
+    s.add({ name: "Hulu", amount: 8, currency: "USD", cycle: "monthly", next_renewal: "2026-05-20" });
+    await s.list();
+    expect(s.openTasks()).toEqual([expect.objectContaining({ due_on: "2026-05-18" })]);
+    today("2026-05-19");
+    await s.list();
+    expect(s.openTasks()).toEqual([expect.objectContaining({ due_on: "2026-05-18" })]);
+  });
+
+  it("keeps a moved reminder on a subscription saved before the app stored its planned day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-05-01");
+    const s = await subscriptions();
+    const id = s.add({ name: "Hulu", amount: 8, currency: "USD", cycle: "monthly", next_renewal: "2026-05-20" });
+    await s.list();
+    delete s.data(id).reminder_due;
+    await s.server.fetch(`https://s/api/v1/tasks/${s.data(id).reminder_task_id}`, { method: "PATCH", body: JSON.stringify({ due_on: "2026-05-10" }) });
+    await s.store.refresh();
+    await s.list();
+    expect(s.openTasks()).toEqual([expect.objectContaining({ due_on: "2026-05-10" })]);
+  });
+
   it("asks once per renewal: a done reminder stays done until the next one", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-05-01");
@@ -191,6 +244,26 @@ describe("subscriptions extension", () => {
     await s.list();
     expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Spotify?", due_on: "2026-06-12" })]);
     expect(s.data(id).reminder_task_id).not.toBe(first);
+  });
+
+  it("moves a reminder reopened after the reminder setting changed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-05-01");
+    const s = await subscriptions();
+    const id = s.add({ name: "Hulu", amount: 8, currency: "USD", cycle: "monthly", next_renewal: "2026-05-20" });
+    await s.list();
+    const task = s.data(id).reminder_task_id;
+    const mark = async (action: "complete" | "reopen") => {
+      await s.server.fetch(`https://s/api/v1/tasks/${task}/${action}`, { method: "POST" });
+      await s.store.refresh();
+      await s.list();
+    };
+    await mark("complete");
+    s.data(id).remind_days = 7;
+    await s.list();
+    expect(s.openTasks()).toEqual([]);
+    await mark("reopen");
+    expect(s.openTasks()).toEqual([expect.objectContaining({ id: task, due_on: "2026-05-13" })]);
   });
 
   it("starts the first subscription in the currency of the workspace's time zone, not the device's locale", async () => {
