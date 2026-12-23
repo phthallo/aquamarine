@@ -131,6 +131,38 @@ describe("Workflows and agents", () => {
     await vi.waitFor(() => expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("Sorter"));
   });
 
+  it("shows that a retry began and a question was answered, reads nothing while hidden and stops when no run waits", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    onTestFinished(() => visibility.mockRestore());
+    const run = (id: string, more: object) => ({ id, conversation_id: id, prompt: "", reply: null, status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T01:00:00Z", ...more });
+    const { server, row, sent } = await open("tab=runs", {
+      workflows: [workflow({ id: "w1", name: "Asker" }), workflow({ id: "w2", name: "Overloaded" })],
+      workflowRuns: { w1: [run("r1", { asks: true })], w2: [run("r2", { status: "failed", retrying: true, error: "529 overloaded" })] }
+    });
+    const result = (name: string) => row(name)?.querySelector(".workflows-result")!.textContent;
+    const reads = () => sent("GET", "/workflows/runs").length;
+    await vi.waitFor(() => expect([result("Asker"), result("Overloaded")]).toEqual(["Needs an answer", "Retries in 5 min: 529 overloaded"]));
+
+    server.state.workflowRuns.w2 = [run("r2", { status: "failed", error: "529 overloaded" })];
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(result("Overloaded")).toBe("Failed: 529 overloaded"));
+
+    visibility.mockReturnValue("hidden");
+    server.state.workflowRuns.w1 = [run("r1", {})];
+    expect(reads()).toBe(3);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(reads()).toBe(3);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(result("Asker")).toBe("No changes"));
+
+    const after = reads();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(reads()).toBe(after);
+  });
+
   it("opens a workflow at the changes that wait, and goes back to them without refilling an open form", async () => {
     const at = (hour: number) => `2026-12-07T0${hour}:00:00Z`;
     const run = (id: string, hour: number, actions: unknown[]) => ({ id, conversation_id: id, prompt: "", reply: null, status: "done", error: null, question: null, actions, created_at: at(hour) });

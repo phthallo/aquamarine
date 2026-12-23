@@ -287,7 +287,7 @@ The tab lists the runs of every workflow, newest first, 30 at a time with "Older
 
 A press on a failed run's error opens the workflow at that run. A press on the workflow's name opens it at the top of its form.
 
-A search box finds runs by their workflow's name, and filters narrow the list by workflow, by result ("To review", "Running", "Done", "Failed", "Stopped"; "Failed" also finds a run with a change that failed) and by date (the last 24 hours, 7 days or 30 days). The list is read again every 3 seconds while a run in it is in progress. With nothing to show it reads "No runs yet" or "No runs match".
+A search box finds runs by their workflow's name, and filters narrow the list by workflow, by result ("To review", "Running", "Done", "Failed", "Stopped"; "Failed" also finds a run with a change that failed) and by date (the last 24 hours, 7 days or 30 days). While one of the newest 30 runs is in progress, the list is read again every 3 seconds. While one of them waits for its retry or for an answer, that is every 30 seconds. It is not read while the window is hidden, and is read at once when the window shows again. With nothing to show it reads "No runs yet" or "No runs match".
 
 ### The Ready-made tab
 
