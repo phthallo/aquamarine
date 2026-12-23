@@ -1,0 +1,134 @@
+// The write box's microphone: its button, the line that says what it is doing,
+// and the quieter ink on words that may still change.
+import { createEffect, createMemo, on, onCleanup, onMount, Show } from "solid-js"
+import { Mic, MicOff, Pause } from "lucide-solid"
+
+import { Button } from "~/ui/button"
+import { einkOn } from "../eink"
+import { createSpeech, type Speech } from "../speech"
+import "../styles/voice.css"
+
+interface Box {
+  input: HTMLTextAreaElement
+  text: string
+  write: (text: string) => void
+  // Called once new words are in the box and its caret is in place.
+  changed: () => void
+  // Which text the box holds. Another one ends the session.
+  holds: unknown
+}
+
+function createVoice(box: Box): Speech {
+  const speech = createSpeech({
+    text: () => box.text,
+    // Setting a field's value moves its caret to the end.
+    write: (text, to) => {
+      const el = box.input
+      const [start, end] = [el.selectionStart, el.selectionEnd]
+      const added = text.length - box.text.length
+      const move = (at: number) => (at < to ? at : at + added)
+      box.write(text)
+      if (document.activeElement === el) el.setSelectionRange(move(start), move(end))
+      if (move(end) === text.length) el.scrollTop = el.scrollHeight
+      box.changed()
+    }
+  })
+  createEffect(on(() => box.holds, () => { speech.leave(); speech.dismiss() }, { defer: true }))
+  const active = createMemo(speech.active)
+  createEffect(() => {
+    if (!active()) return
+    const outside = (e: Event) => { if (!box.input.form?.contains(e.target as Node)) speech.leave() }
+    const hidden = () => { if (document.hidden) speech.leave() }
+    document.addEventListener("focusin", outside)
+    document.addEventListener("click", outside, true)
+    document.addEventListener("visibilitychange", hidden)
+    onCleanup(() => {
+      document.removeEventListener("focusin", outside)
+      document.removeEventListener("click", outside, true)
+      document.removeEventListener("visibilitychange", hidden)
+    })
+  })
+  onCleanup(speech.leave)
+  return speech
+}
+
+// Placed just before Send. The line is drawn above the box's text by its
+// styles; here it follows Speak, so its buttons are the next Tab stops.
+export function Voice(props: Box & { ref: (speech: Speech) => void }) {
+  let button: HTMLButtonElement | undefined
+  const speech = createVoice(props)
+  props.ref(speech)
+  const listening = () => ["starting", "listening"].includes(speech.state())
+  // Enter in the text sends, so a mouse or keyboard goes back there. On a
+  // touch screen that would open the keyboard.
+  const press = (act: () => void) => {
+    act()
+    if (matchMedia("(pointer: coarse)").matches) button?.focus()
+    else props.input.focus()
+  }
+  const choice = (label: string, act: () => void, quiet = false) => (
+    <Button type="button" size="sm" variant={quiet ? "ghost" : "secondary"} class={quiet ? undefined : "voice-do"} onClick={() => press(act)}>{label}</Button>
+  )
+  const icon = () => {
+    const state = speech.state()
+    if (state === "refused" || state === "no-service") return <MicOff size={16} aria-hidden="true" />
+    if (state === "paused" || state === "stopping") return <Pause size={14} fill="currentColor" aria-hidden="true" />
+    return <Mic size={16} aria-hidden="true" />
+  }
+  return (
+    <>
+      <Show when={speech.available()}>
+        <button ref={button} type="button" class="composer-send voice-speak" data-on={listening() ? "" : undefined}
+          aria-label={listening() ? "Pause" : "Speak"} title={listening() ? "Pause" : "Speak"} onClick={() => press(speech.toggle)}>
+          <Show when={listening()} fallback={<Mic size={18} aria-hidden="true" />}><Pause size={16} fill="currentColor" aria-hidden="true" /></Show>
+        </button>
+      </Show>
+      {/* Always present, because a screen reader reads only changes to an element it knows. */}
+      <span class="sr-only" role="status">{speech.line()}</span>
+      <Show when={speech.line()}>
+        <div class="voice-line">
+          <span class="voice-icon">{icon()}</span>
+          <span class="voice-state" aria-hidden="true">{speech.line()}</span>
+          <Show when={speech.state() === "consent"}>
+            <span class="voice-choices">{choice("Not now", speech.dismiss, true)}{choice("Use voice", speech.agree)}</span>
+          </Show>
+          <Show when={speech.state() === "missing"}>
+            <span class="voice-choices">{choice("Not now", speech.dismiss, true)}{choice("Download", () => void speech.download())}</span>
+          </Show>
+          <Show when={speech.state() === "refused"}>{choice("Try again", speech.toggle)}</Show>
+        </div>
+      </Show>
+      <Show when={!einkOn() && speech.unsure()}>{(at) => <Unsure input={props.input} text={props.text} from={at().from} to={at().to} />}</Show>
+    </>
+  )
+}
+
+// A textarea can't colour part of its text, so while some words are unsure
+// this copy is drawn exactly over it and the field's own text is transparent.
+function Unsure(props: { input: HTMLTextAreaElement; text: string; from: number; to: number }) {
+  let copy!: HTMLDivElement
+  const place = () => {
+    const { offsetLeft, offsetTop, clientWidth, clientHeight, scrollTop } = props.input
+    const { padding, fontSize, lineHeight } = getComputedStyle(props.input)
+    Object.assign(copy.style, { left: `${offsetLeft}px`, top: `${offsetTop}px`, width: `${clientWidth}px`, height: `${clientHeight}px`, padding, fontSize, lineHeight })
+    copy.scrollTop = scrollTop
+  }
+  onMount(() => {
+    const input = props.input
+    const size = new ResizeObserver(place)
+    size.observe(input)
+    input.addEventListener("scroll", place)
+    input.classList.add("voice-copied")
+    onCleanup(() => {
+      size.disconnect()
+      input.removeEventListener("scroll", place)
+      input.classList.remove("voice-copied")
+    })
+  })
+  createEffect(on(() => props.text, place))
+  return (
+    <div ref={copy} class="voice-copy" aria-hidden="true">
+      {props.text.slice(0, props.from)}<span>{props.text.slice(props.from, props.to)}</span>{props.text.slice(props.to)}
+    </div>
+  )
+}

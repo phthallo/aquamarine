@@ -1,9 +1,11 @@
 import { children, createEffect, createSignal, Show, type JSX, type Signal } from "solid-js"
-import { ArrowUp, Mic } from "lucide-solid"
+import { ArrowUp } from "lucide-solid"
 
 import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
 import { entryPoint } from "../entry_point"
+import type { Speech } from "../speech"
+import { voiceOn } from "../voice_on"
 
 // Text from outside the app's own boxes, such as Android's share sheet, for
 // the composer the shell opens. It is put in the box, not sent.
@@ -21,8 +23,7 @@ export function addText(box: HTMLTextAreaElement, text: string) {
 
 // A write box that grows with its text: Enter sends, Shift+Enter makes a
 // new line. One box holds everything: the tools at its start, the text, and
-// a round Send at its end, filled only while there is text to send. While
-// the box is empty and `onRecord` is set, Talk takes Send's place.
+// a round Send at its end, filled only while there is text to send.
 export function Composer(props: {
   placeholder: string
   label?: string
@@ -31,7 +32,9 @@ export function Composer(props: {
   // A send that resolves false puts the text back, before anything typed
   // meanwhile.
   onSend: (text: string) => void | Promise<boolean>
-  onRecord?: (() => void) | undefined
+  // Offers a microphone before Send where the browser can turn speech into
+  // text.
+  voice?: boolean
   onEscape?: (() => void) | undefined
   // Sending now queues behind work already running.
   busy?: boolean | undefined
@@ -66,13 +69,28 @@ export function Composer(props: {
   createEffect(() => { text(); fitText(input) })
   const empty = () => !text().trim()
   const tools = children(() => props.tools)
+  let speech: Speech | undefined
+  // Not `lazy`, which would hide the whole screen while the file loads.
+  const [voice, setVoice] = createSignal<typeof import("./voice")>()
+  if (props.voice && voiceOn()) import("./voice").then(setVoice).catch(() => {})
+  let finishing = false
   // The box empties at once, so a message typed while the last one is still
   // going out is sent too (the AI queues it).
   async function send() {
     // The words go back where they came from, even after the box has closed
     // or turned to another text.
-    const [value, put] = [text(), signal()[1]]
+    const [words, put] = signal()
+    if (finishing) return
+    if (speech?.active()) {
+      finishing = true
+      await speech.finish()
+      finishing = false
+      // The box turned to another text, and a send would go there.
+      if (signal()[1] !== put) return
+    }
+    const value = words()
     if (!value.trim()) return
+    speech?.dismiss()
     props.onChange?.("", 0)
     put("")
     input.focus()
@@ -83,6 +101,8 @@ export function Composer(props: {
   }
   function sendFiles(files: File[]) {
     if (!files.length || !props.onFiles) return
+    speech?.leave()
+    speech?.dismiss()
     const value = text().trim()
     props.onChange?.("", 0)
     setText("")
@@ -110,7 +130,9 @@ export function Composer(props: {
           placeholder={props.placeholder}
           aria-label={props.label ?? props.placeholder}
           aria-busy={props.busy ? "true" : undefined}
-          onInput={(e) => { setText(e.currentTarget.value); changed() }}
+          onInput={(e) => { speech?.typed(text(), e.currentTarget.value); setText(e.currentTarget.value); changed() }}
+          // New words would replace the text an input method is still writing.
+          onCompositionStart={() => speech?.leave()}
           onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
           onClick={changed}
           onPaste={(e) => {
@@ -135,11 +157,8 @@ export function Composer(props: {
           }}
         />
         {props.end}
-        <Show when={props.onRecord && empty() ? props.onRecord : undefined} fallback={
-          <button type="submit" class="composer-send" aria-label="Send" title="Send (Enter)" disabled={empty()}><ArrowUp size={18} aria-hidden="true" /></button>
-        }>{(record) => (
-          <button type="button" class="composer-send composer-talk" aria-label="Talk" title="Talk" onClick={() => record()()}><Mic size={18} aria-hidden="true" /></button>
-        )}</Show>
+        <Show when={voice()} keyed>{({ Voice }) => <Voice ref={(s) => { speech = s }} input={input} text={text()} write={setText} changed={changed} holds={signal()} />}</Show>
+        <button type="submit" class="composer-send" aria-label="Send" title="Send (Enter)" disabled={empty()}><ArrowUp size={18} aria-hidden="true" /></button>
       </div>
       {props.reading}
     </form>

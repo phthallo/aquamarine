@@ -1,0 +1,17 @@
+/* ui/voice.tsx */
+.composer-box:has(> .voice-speak, > .voice-line) { position: relative; flex-wrap: wrap; }
+/* Shares its size and touch target with Send (styles/app/today.css). */
+.composer-send.voice-speak { background-color: transparent; color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) { .composer-send.voice-speak:hover { background-color: var(--state-hover); color: var(--ink); } }
+.composer-send.voice-speak[data-on] { background-color: var(--ink); color: var(--bg); }
+.voice-line { order: -1; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-height: 32px; padding: 0 6px 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
+.voice-icon { flex: none; display: flex; margin-right: 4px; }
+.voice-state { flex: 1 1 auto; min-width: 0; }
+.voice-choices { display: flex; gap: 4px; margin-left: auto; }
+.voice-line .voice-do { border-color: transparent; }
+.composer textarea.voice-copied { color: transparent; caret-color: var(--ink); }
+.voice-copy { position: absolute; overflow: hidden; pointer-events: none; color: var(--ink); white-space: pre-wrap; overflow-wrap: break-word; }
+.voice-copy > span { color: var(--ink-2); }
+@media (pointer: coarse) { .voice-line { padding-top: 4px; } .voice-line button { height: 44px; } }
+:root[data-eink="on"] .voice-line button { height: 48px; }
+:root[data-eink="on"] .voice-line .voice-do { border-color: var(--ink); }

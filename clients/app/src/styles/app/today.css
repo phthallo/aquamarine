@@ -403,8 +403,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .composer-send:not(:disabled):hover { background-color: color-mix(in srgb, var(--ink) 6%, var(--key)); } }
 .composer-send:active:not(:disabled) { background-color: var(--key-pressed); }
 .composer-send:disabled { background-color: transparent; color: var(--ink-3); cursor: default; }
-.composer-talk { background-color: transparent; color: var(--ink-2); }
-@media (hover: hover) and (pointer: fine) { .composer-talk:hover { background-color: var(--state-hover); color: var(--ink); } }
 /* Touch: 44px targets with the same drawn sizes; the box gives up its inset
    to keep its height. */
 @media (pointer: coarse) {

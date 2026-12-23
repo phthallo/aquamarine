@@ -62,6 +62,20 @@ The chips and the line above them follow every keystroke. The strip that holds t
 
 The sheet does not take focus, so the user can type the next line at once. It stops above the box, and above the strip while that shows, when the box is under it, and is only as tall as its content, never over the top bar. It has no dimmed area and the page stays usable; a click elsewhere does not close it. Its close button (×) and Escape (in the box or the sheet) close it. A new task or event replaces it, and a question sent to the AI closes it, so the answer card takes its place. Ctrl/Cmd+J and the app's other shortcuts work while it is open. "Undo" removes what was made and closes the sheet, with the status note "Undone: Added task <title>" and "Redo". The change is also on the undo list, so Ctrl/Cmd+Z outside a text field undoes it. No status note shows when the record is made: the sheet is its receipt.
 
+## Speaking
+
+In the web app, a microphone button ("Speak") is before Send in Today's box and the docked tray. It shows only when the browser can turn speech into text on the device, or is Chrome or Safari, whose services the app can name. The desktop and Android apps, the demo and the AI's own boxes have none.
+
+A press starts listening, and the button becomes "Pause". A line at the top of the box says what is happening ("Starting", "Listening", "Paused", "Nothing heard"). The words go at the end of the text, and the ones that may still change are in a lighter ink, except on e-ink. Nothing is sent until Enter or Send. Send while listening stops the microphone and waits up to a second for the last words.
+
+- **On the device.** The browser is told to keep the audio there. If it needs the language first, the line reads "English is not downloaded", with "Not now" and "Download". The next press after the download starts listening.
+- **Chrome's or Safari's service.** The first press starts nothing. The line reads "Google gets the audio and may send it online" (or "Apple"), with "Not now" and "Use voice". The answer is kept in this browser for each service. Offline, the line reads "Voice needs a connection".
+- **Typing while listening.** Text typed before or after the spoken words stays, and listening goes on. An edit inside them pauses it, and so does an input method that composes characters.
+- **Leaving.** A click or focus outside the box, a hidden tab, a switch to another text (another day, or the AI's question) and a sent file stop the microphone. The words stay in the box.
+- **Failures.** "Microphone access is off" has "Try again". "No speech service" means that the browser's service refused. If the service has never returned words, the button stays hidden until the browser is updated. "Voice stopped" is the line for any other error.
+
+What leaves the device is in the [privacy model](../../privacy-model.md).
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
