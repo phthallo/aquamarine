@@ -1,4 +1,4 @@
-# cargo audit: run by the audit job in .github/workflows/ci.yml. Keep in step
+# cargo audit: run by the Dependencies job in .github/workflows/ci.yml. Keep in step
 # with the [advisories] ignore list in deny.toml.
 
 [advisories]
