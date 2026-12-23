@@ -1893,7 +1893,7 @@ fn filter(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
 }
 
 /// Words that ask to move tasks to another time or place.
-const MOVE_VERBS: &[&str] = &[
+pub(crate) const MOVE_VERBS: &[&str] = &[
     "move",
     "push",
     "shift",
