@@ -9,7 +9,7 @@ import { watchKeyboardInset } from "../src/ui/keyboard-inset";
 import { preload } from "./preload";
 import { saveEink } from "../src/eink";
 
-beforeAll(() => preload("screens/today", "screens/views", "screens/pages"));
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "extensions/view"));
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -106,6 +106,7 @@ describe("the phone shell", () => {
     });
     expect(rows).toEqual(["Collections", "Plants", "Goals", "Focus", "Activity", "Workflows and agents", "Routines", "Unscheduled", "Settings"]);
     expect([...document.querySelectorAll(".more-list [aria-current]")].map((r) => r.textContent?.trim())).toEqual(["Collections"]);
+    await vi.waitFor(() => expect(root.querySelector(".ext-view")).not.toBeNull());
     dispose();
   });
 

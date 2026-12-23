@@ -96,7 +96,7 @@ afterEach(() => {
 });
 
 describe("app", () => {
-  beforeAll(() => preload("screens/gate", "screens/onboarding", "screens/views"));
+  beforeAll(() => preload("screens/gate", "screens/onboarding", "screens/views", "extensions/view"));
 
   it("walks from the server address through an email code to the workspace", async () => {
     const server = fakeServer();
@@ -1220,6 +1220,7 @@ describe("app", () => {
     await wait();
     watch.disconnect();
     expect(missing).toEqual([]);
+    await vi.waitFor(() => expect(container.querySelector(".ext-view")).not.toBeNull());
     again.stop();
   });
 
