@@ -20,11 +20,10 @@ export abstract class StorePreferences extends StoreProjects {
     this.enqueue({ kind: "prefs", prefs: { ...prefs } });
   }
 
-  // Sets or, with null, removes one extension's synced approval. Only that
-  // id goes to the server, so another device's change to a different
+  // Sets or, with null, removes extensions' synced approvals. Only the ids
+  // in `change` go to the server, so another device's change to a different
   // extension is not overwritten.
-  setExtensionApproval(id: string, approval: object | null) {
-    const change = { [id]: approval };
+  setExtensionApprovals(change: Record<string, object | null>) {
     if (this.me) {
       const preferences = this.me.account.preferences;
       this.me = { ...this.me, account: { ...this.me.account, preferences: { ...preferences, extensions: withApprovals(preferences?.extensions, change) } } };
