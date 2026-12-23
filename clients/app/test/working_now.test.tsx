@@ -239,15 +239,18 @@ describe("Working now widget", () => {
         finished("f3", "Bin night", { sent: 2 })
       ]
     });
-    const shown = (row: Element) => [".uc-work-result", ".uc-work-detail"].map((part) => row.querySelector(part)?.textContent);
-    const [failed, tidy, notified] = [...el.querySelectorAll(".uc-work-ended")];
-    expect(shown(failed)).toEqual(["Failed", "2 to review. No model."]);
-    expect(shown(notified)).toEqual(["Notified you", undefined]);
-    expect([...tidy.querySelector(".uc-work-name")!.children].map((c) => c.textContent)).toEqual(["Weekly tidy", "Scout"]);
-    page.finished = [finished("f4", "Bin night", { sent: 1 })];
+    const shown = () => [...el.querySelectorAll(".uc-work-ended")].map((row) => [".uc-work-result", ".uc-work-detail"].map((part) => row.querySelector(part)?.textContent));
+    expect(shown()[0]).toEqual(["Failed", "No model. 2 to review"]);
+    expect(shown()[2]).toEqual(["Notified you", undefined]);
+    expect([...el.querySelectorAll(".uc-work-name")[1].children].map((c) => c.textContent)).toEqual(["Weekly tidy", "Scout"]);
+    page.finished = [
+      finished("f4", "Bin night", { sent: 1 }),
+      finished("f5", "Sort inbox", { status: "failed", proposed: 1, waiting: 1, summary: "Is the server down?" }),
+      finished("f6", "Pack bags", { status: "failed", proposed: 1, waiting: 1, summary: "Overloaded" })
+    ];
     send("working", {});
     await vi.advanceTimersByTimeAsync(1000);
-    expect(shown(el.querySelector(".uc-work-ended")!)).toEqual(["Notified you", undefined]);
+    expect(shown()).toEqual([["Notified you", undefined], ["Failed", "Is the server down? 1 to review"], ["Failed", "Overloaded. 1 to review"]]);
   });
 
   it("says that a run waits for an answer or that a change failed, and opens Needs you for the answer", async () => {
@@ -255,16 +258,16 @@ describe("Working now widget", () => {
     const { el, nav } = await openWidget({ working: true }, {
       items: [],
       finished: [
-        finished("f1", "Lecture recap", { ...recap, asks: true, proposed: 2, change: change("Create task Read") }),
+        finished("f1", "Lecture recap", { ...recap, asks: true, proposed: 2, failed: 1, change: change("Create task Read") }),
         finished("f2", "Lecture recap", { ...recap, failed: 1, made: 2, change: change("Create task Write") }),
         finished("f3", "Plan the week", { failed: 1, proposed: 1, change: change("Create event Mon") })
       ]
     });
     const rows = [...el.querySelectorAll<HTMLButtonElement>(".uc-work-ended")];
     expect(rows.map((r) => [".uc-work-result", ".uc-work-detail"].map((part) => r.querySelector(part)?.textContent))).toEqual([
-      ["Needs an answer", "2 to review. Create task Read, and 1 more"],
+      ["Needs an answer", "2 to review, 1 failed. Create task Read, and 1 more"],
       ["2 changes, 1 failed", "Create task Write"],
-      ["1 to review", "Create event Mon"]
+      ["1 to review, 1 failed", "Create event Mon"]
     ]);
     setTodayTab("timeline");
     fireEvent.click(rows[0]);

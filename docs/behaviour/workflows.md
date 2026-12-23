@@ -278,7 +278,7 @@ The counts come from the server and hold no text of any record, so they show in 
 
 ### The Runs tab
 
-The tab lists the runs of every workflow, newest first, 30 at a time with "Older runs". Each row has the workflow's name, what happened (the [result](today/working-now.md) in the words of "Recently finished", with the error after "Failed" or "Retries in 5 min", and the first line of the reply as quiet text after "No changes"), when it started, and at most one button:
+The tab lists the runs of every workflow, newest first, 30 at a time with "Older runs". Each row has the workflow's name, what happened (the [result](today/working-now.md) in the words of "Recently finished", with the error after "Failed" or "Retries in 5 min", such as "Failed: No model key. 2 to review", and the first line of the reply as quiet text after "No changes"), when it started, and at most one button:
 
 - "Stop" while it runs.
 - "Review" when changes wait. It opens the workflow at that run, with focus on it.

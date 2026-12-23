@@ -27,16 +27,20 @@ export interface RunResult {
 
 export const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 
+// An error that more text follows: "No model key. 2 to review".
+export const asSentence = (error: string) => (/[.!?…]$/.test(error) ? error : `${error}.`);
+
 // The first of these that applies.
 export function runResult(run: RunFacts): RunResult {
   const review = run.proposed ? `${run.proposed} to review` : undefined;
   const failed = run.failed ? `${run.failed} failed` : undefined;
+  const open = [review, failed].filter(Boolean).join(", ");
   const sent = run.sent ? sentText(run.sent) : undefined;
   if (run.status === "running") return { text: "Running" };
   if (run.status === "failed" && run.retrying) return { text: "Retries in 5 min", tone: "review" };
   if (run.status === "failed") return { text: "Failed", tone: "failed", also: review };
-  if (run.asks) return { text: "Needs an answer", tone: "review", also: review ?? failed };
-  if (review) return { text: review, tone: "review" };
+  if (run.asks) return { text: "Needs an answer", tone: "review", also: open || undefined };
+  if (review) return { text: open, tone: "review" };
   if (failed) return { text: run.made ? `${changes(run.made)}, ${failed}` : failed, tone: "failed", also: run.status === "stopped" ? "Stopped" : run.saving ? "Waiting for a device" : undefined };
   if (run.status === "stopped") return { text: "Stopped", also: run.made ? undefined : sent };
   if (run.saving) return { text: "Waiting for a device" };
