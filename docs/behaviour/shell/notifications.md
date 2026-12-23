@@ -4,7 +4,7 @@
 
 Three things are called notifications, and this document covers them.
 
-- **The notifications list.** Records the server makes, such as reminders, sync errors and workflow notices ([which events alert](#which-events-alert)). A bell button in the sidebar header opens a popover that lists them. On a phone the bell is in the top bar and opens the list as a full-screen sheet ([narrow window](narrow-window.md)). A row that opens something ends in a chevron. The bell shows a dot while a row of the list needs the member, and its name, tooltip and popover give the number of those rows. A row needs the member while it is unread, except extension updates and reminders of events that have started. The list holds at most 50 notifications.
+- **The notifications list.** Records the server makes, such as reminders, sync errors and workflow notices ([which events alert](#which-events-alert)). A bell button at the right end of the [header row](sidebar.md#the-header-row) opens a popover that lists them. On a phone the bell is in the top bar and opens the list as a full-screen sheet ([narrow window](narrow-window.md)). A row that opens something ends in a chevron. The bell shows a dot while a row of the list needs the member, and its name, tooltip and popover give the number of those rows. A row needs the member while it is unread, except extension updates and reminders of events that have started. The list holds at most 50 notifications.
   - *Crash reports.* Until the member answers the crash report question, this device adds one item of its own to the list, "Crash reports are off", with what a report holds under it and the buttons "Turn on" and "Settings". It starts unread and counts on the bell like the others. "Turn on" sends the consent, which takes the item away. "Settings" marks it read and opens Settings > About > Diagnostics. Answering in onboarding, in Settings or on another device also takes it away. It is not shown while onboarding or a joining member's steps are open, or while the workspace is still loading. Read state is kept on this device per person.
   - *Extensions turned on from other devices.* Also an item of this device's own, with "Turn off everywhere" ([manage extensions](../extensions/manage-extensions.md)).
   - *Not by you.* Under the notifications the popover has a section of receipts for changes that other writers made: members, the AI, workflows, clients and extensions ([activity](activity.md)). It is not a notification and the bell does not count it.
@@ -31,7 +31,7 @@ stateDiagram-v2
 
 ### Starting
 
-The popover opens from the bell button in the sidebar header or from the palette entry "Notifications". The bell is in the sidebar; in a narrow window it is reachable through the drawer, and the palette entry opens the same popover. Not confirmed whether the popover shows correctly when opened from the palette while the drawer is closed.
+The popover opens under the bell button in the header row, from the bell or from the palette entry "Notifications". In a narrow window the bell is in the top bar, and both open the full-screen sheet.
 
 The popover is 360 px wide and at most 60% of the window high; longer lists scroll.
 

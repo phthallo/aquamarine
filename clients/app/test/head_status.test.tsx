@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import type { CalendarEvent, FocusSession } from "../src/types";
+import { NextEvent } from "../src/screens/head_status";
+import { Shell } from "../src/screens/shell";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { preload } from "./preload";
+import { screen } from "./screen_media";
+
+beforeAll(() => preload("screens/today", "screens/pages", "screens/calendar", "screens/focus", "ui/history-buttons"));
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
+
+async function signedIn(options: object) {
+  const server = fakeServer(options);
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  return { server, store };
+}
+
+describe("the next event in the header", () => {
+  // 18:00 on 3 November in Tokyo, where that day ends at 15:00 UTC.
+  const now = Date.parse("2026-11-03T09:00:00Z");
+  const event = (title: string, starts_at: string, ends_at = starts_at, more: Partial<CalendarEvent> = {}) => ({ id: title, title, starts_at, ends_at, ...more }) as CalendarEvent;
+  const standup = event("Standup", "2026-11-03T09:25:00Z");
+  const cases: [string, "12h" | "24h", CalendarEvent[], string | null][] = [
+    ["counts down the last hour", "24h", [event("Review", "2026-11-03T13:00:00Z"), standup], "Standup in 25 min"],
+    ["gives a later time in the member's zone", "24h", [event("Review", "2026-11-03T13:00:00Z")], "Review at 22:00"],
+    ["and in the member's time format", "12h", [event("Review", "2026-11-03T13:00:00Z")], "Review at 10:00 pm"],
+    ["counts events that start together", "24h", [standup, event("Sponsor call", "2026-11-03T09:25:00Z")], "Standup and 1 more in 25 min"],
+    ["keeps one that runs past midnight", "24h", [event("Night train", "2026-11-03T14:30:00Z", "2026-11-03T21:00:00Z")], "Night train at 23:30"],
+    ["leaves out one that began before midnight yesterday", "24h", [event("Night train", "2026-11-02T14:30:00Z", "2026-11-03T21:00:00Z")], null],
+    ["leaves out tomorrow in the member's zone", "24h", [event("Early call", "2026-11-03T16:00:00Z")], null],
+    ["leaves out an all-day event", "24h", [event("Holiday", "2026-11-03T10:00:00Z", undefined, { all_day: true })], null],
+    ["shows nothing once the last one has begun", "24h", [event("Lunch", "2026-11-03T08:59:00Z", "2026-11-03T10:00:00Z")], null]
+  ];
+  it.each(cases)("%s", async (_, time_format, events, want) => {
+    const { store } = await signedIn({ preferences: { timezone: "Asia/Tokyo", time_format } });
+    store.today = { ...store.today!, events };
+    const { container } = render(() => <NextEvent store={store} nav={{ go: vi.fn(), open: vi.fn() }} at={now} />);
+    // The machine's language decides between "pm" and "PM".
+    expect(container.textContent!.replace(/\s/g, " ").replace("PM", "pm") || null).toBe(want);
+  });
+});
+
+describe("the header's right side", () => {
+  async function mount(session: Partial<FocusSession>, event: Partial<CalendarEvent> = {}) {
+    screen(1440, 900, "fine");
+    const now = new Date();
+    // Noon, so the event is still today when the test runs.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12) });
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const events = [{ id: "e1", title: "Standup", starts_at: new Date(Date.now() + 25 * 60_000).toISOString(), ends_at: new Date(Date.now() + 55 * 60_000).toISOString(), ...event }];
+    const pages = [{ id: "p1", title: "Trip", body: "", links: [], tags: [], updated_at: "2026-11-01T00:00:00Z" }];
+    const focusSessions = [{ id: "f1", task_id: null, task_title: null, started_at: new Date(Date.now() - 5 * 60_000).toISOString(), ended_at: null, planned_minutes: 25, outcome: null, ...session }];
+    const { store, server } = await signedIn({ today, events, focusSessions, pages });
+    location.hash = "#/today";
+    const { container } = render(() => <Shell store={store} />);
+    const row = await vi.waitFor(() => container.querySelector<HTMLElement>(".app-head .head-status") ?? Promise.reject(new Error("no header")));
+    await vi.waitFor(() => expect(row.querySelector(".head-focus")).not.toBeNull());
+    return { store, server, container, row };
+  }
+  afterEach(() => { vi.useRealTimers(); });
+  const stops = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>("a, button")].map((el) => el.getAttribute("aria-label") || el.textContent);
+
+  it("holds the event, the running focus with its time left, Widgets and the bell in Tab order, and Pause pauses the task", async () => {
+    const { server, store, container, row } = await mount({ task_id: "t1", task_title: "Buy milk" });
+    expect(stops(row)).toEqual(["Standup in 25 min", "Focus: Buy milk 20:00", "Pause focus", "Widgets", "Notifications"]);
+    expect(container.querySelectorAll('a[href="#/focus"]')).toHaveLength(1);
+    const pause = row.querySelector<HTMLElement>('[aria-label="Pause focus"]')!;
+    pause.focus();
+    fireEvent.click(pause);
+    await vi.waitFor(() => expect(row.querySelector(".head-focus")).toBeNull());
+    expect(server.state.requests.find((r) => r.path === "/focus_sessions/f1/finish")!.body).toMatchObject({ outcome: "stopped", then: "pause" });
+    expect(store.runningFocus).toBeNull();
+    expect(document.activeElement!.getAttribute("aria-label")).toBe("Widgets");
+  });
+
+  it("offers Stop for a session without a task, and says how far past its end it is", async () => {
+    const { row } = await mount({ planned_minutes: 3 });
+    expect(stops(row).slice(1, 3)).toEqual(["Focus 2:00 over", "Stop focus"]);
+  });
+
+  it("can't be reached while a pane covers it, and Escape and the search key leave full screen", async () => {
+    const { container, row } = await mount({});
+    const head = row.closest<HTMLElement>(".app-head")!;
+    const full = () => container.querySelector<HTMLElement>('.main-leaf [aria-label="Full screen"]')!;
+    for (const key of [{ key: "Escape" }, { key: "k", code: "KeyK", altKey: true }]) {
+      fireEvent.click(full());
+      expect(head.inert).toBe(true);
+      fireEvent.keyDown(full(), key);
+      expect(head.inert).toBe(false);
+    }
+    expect(document.activeElement).toBe(head.querySelector("input"));
+  });
+
+  it("opens the event in Calendar", async () => {
+    const { row } = await mount({});
+    fireEvent.click(row.querySelector(".head-event")!);
+    await vi.waitFor(() => expect(location.hash).toBe("#/calendar"));
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('[role="dialog"] input')?.value).toBe("Standup"));
+  });
+
+  it("opens the record of an event made from one with a single mouse click", async () => {
+    const { row } = await mount({}, { extension_id: "aquamarine", record_id: "note-p1" });
+    // The app opens one screen for each mouse click; a click with no detail is a key press.
+    fireEvent.click(row.querySelector(".head-event")!, { detail: 1 });
+    await vi.waitFor(() => expect(location.hash).toBe("#/page/p1"));
+  });
+});

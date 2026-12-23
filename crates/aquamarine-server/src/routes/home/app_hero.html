@@ -1,6 +1,7 @@
 <div class="home-app home-win" data-app>
   <!-- The desktop header row of clients/app/src/screens/shell.tsx: the logo
-       and path, the search field over the content. Then its sidebar: a
+       and path, the search field over the content, the next event, Widgets
+       and the bell. Then its sidebar: a
        column of screen icons and the Notes panel beside it, and the status
        bar under both. data-label is the app control's accessible name;
        script/home-sync-check.mjs compares them. -->
@@ -8,6 +9,7 @@
     <span class="home-head-logo"><!--logo--></span>
     <span class="home-head-path"><span class="home-ws" data-label="Switch workspace"><span>Sam’s workspace</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></span>
     <span class="home-head-field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><kbd>Alt+K</kbd></span>
+    <span class="home-head-end"><span class="home-head-next"><svg viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/><rect x="3" y="4" width="18" height="18" rx="2"/></svg><b>Call with Priya</b> at 12:00</span><span data-label="Widgets"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span><span data-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span></span>
   </p>
   <div class="home-app-side" data-sync="sidebar">
     <div class="home-col">
@@ -19,9 +21,6 @@
         <span class="home-col-sep" aria-hidden="true"></span>
         <button type="button" role="tab" id="home-t-people" aria-controls="home-v-people" aria-selected="false" tabindex="-1" title="People" data-ext><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg><span class="home-label">People</span></button>
         <span class="home-col-btn is-nav" aria-hidden="true" data-label="Add extensions"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span>
-      </div>
-      <div class="home-col-end" aria-hidden="true">
-        <span class="home-col-btn" data-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
       </div>
     </div>
     <div class="home-panel">
@@ -37,7 +36,7 @@
   </div>
 
   <div class="home-main">
-    <p class="home-tabs" aria-hidden="true" data-sync="tabs"><span class="home-sidebar-toggle" data-label="Collapse sidebar"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M16 15l-3-3 3-3"/></svg></span><span class="home-tab"><b data-tab-name>Today</b><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></span><span data-label="New tab"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span><span class="home-icons"><span data-label="Full screen"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></span><span data-label="Widgets"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span></span></p>
+    <p class="home-tabs" aria-hidden="true" data-sync="tabs"><span class="home-sidebar-toggle" data-label="Collapse sidebar"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M16 15l-3-3 3-3"/></svg></span><span class="home-tab"><b data-tab-name>Today</b><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></span><span data-label="New tab"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span><span class="home-icons"><span data-label="Full screen"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></span></span></p>
 
     <!-- The app's own Today screen, drawn by the client's site script (src/home_preview.tsx). -->
     <div class="home-view" role="tabpanel" id="home-v-today" aria-labelledby="home-t-today" data-app-preview></div>

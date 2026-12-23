@@ -4,26 +4,39 @@ import { inTauri, inTauriMobile } from "./platform";
 import { isClosed } from "./task_status";
 
 const MINUTE = 60_000;
-// Further off than this the tooltip says the time, not how long until it.
+// Further off than this the time is shown, not how long until it.
 const SOON = 60;
+
+// The minutes until `at`, or null when it is far enough off to give the time.
+export function minutesUntil(at: number, now: number): number | null {
+  const minutes = Math.ceil((at - now) / MINUTE);
+  return minutes <= SOON ? minutes : null;
+}
+
+interface Timed { title: string; at: number; iso: string }
+
+function soonest<T extends Timed>(items: T[], now: number, endOfDay: number): T[] {
+  const later = items.filter((i) => i.title && i.at > now && i.at < endOfDay);
+  const first = Math.min(...later.map((i) => i.at));
+  return later.filter((i) => i.at === first);
+}
+const timed = (title: string | null | undefined, iso: string | null | undefined): Timed => ({ title: title?.trim() || "", at: Date.parse(iso || ""), iso: iso || "" });
+// An event whose text this device can't open is left out.
+const timedEvents = (events: CalendarEvent[]) => events.filter((e) => !e.all_day && !e.locked).map((event) => ({ ...timed(event.title, event.starts_at), event }));
+
+// The events that start next, later today: several when they start together.
+export const nextEvents = (now: number, events: CalendarEvent[], endOfDay: number) => soonest(timedEvents(events), now, endOfDay);
 
 // The tray's status line (its tooltip, and the first line of its menu):
 // the next event or task with a time that starts
 // later today, such as "Standup in 25m" or "Review at 15:00". Empty when
-// nothing is left. An event whose text this device can't open is left out.
+// nothing is left.
 export function trayStatus(now: number, events: CalendarEvent[], tasks: Iterable<Task>, clock: (iso: string) => string, endOfDay: number): string {
-  let next: { title: string; at: number; iso: string } | null = null;
-  const consider = (title: string | null | undefined, iso: string | null | undefined) => {
-    const at = Date.parse(iso || "");
-    if (!title?.trim() || !(at > now) || at >= endOfDay || (next && next.at <= at)) return;
-    next = { title: title.trim(), at, iso: iso! };
-  };
-  for (const e of events) if (!e.all_day && !e.locked) consider(e.title, e.starts_at);
-  for (const t of tasks) if (!isClosed(t) && !t.parent_id) consider(t.title, t.scheduled_at);
+  const open = [...tasks].filter((t) => !isClosed(t) && !t.parent_id).map((t) => timed(t.title, t.scheduled_at));
+  const [next] = soonest<Timed>([...timedEvents(events), ...open], now, endOfDay);
   if (!next) return "";
-  const { title, at, iso } = next as { title: string; at: number; iso: string };
-  const minutes = Math.ceil((at - now) / MINUTE);
-  return minutes <= SOON ? `${title} in ${minutes}m` : `${title} at ${clock(iso)}`;
+  const minutes = minutesUntil(next.at, now);
+  return minutes === null ? `${next.title} at ${clock(next.iso)}` : `${next.title} in ${minutes}m`;
 }
 
 // Keeps the desktop tray's status line on the next timed item, refreshed every

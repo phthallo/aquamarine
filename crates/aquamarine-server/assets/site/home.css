@@ -199,14 +199,19 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-head-field svg { width: 14px; height: 14px; }
 .home-head-field > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .home-head-field kbd { padding: 0 4px; border: 1px solid var(--case-line); border-radius: var(--radius-sm); background: none; font: var(--text-xs) / 16px var(--app-font); }
+/* The next event, Widgets and the bell, as in head_status.css. */
+.home-head-end { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; margin-left: 16px; }
+.home-head-end [data-label] { display: grid; flex: none; place-items: center; width: 32px; height: 32px; }
+.home-head-end svg { width: 16px; height: 16px; }
+.home-head-next { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 6px; white-space: nowrap; }
+.home-head-next svg { width: 15px; height: 15px; color: var(--case-ink); }
+.home-head-next b { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; color: var(--case-ink); }
 /* The status footer (app/shell.css .status): sync at the left, Settings at the right. */
 .home-status { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: var(--foot); padding: 0 8px; font-size: var(--text-xs); color: var(--case-ink-3); }
 .home-status > span { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px; border-radius: var(--radius-sm); }
 .home-status svg { width: 12px; height: 12px; }
 /* The icon column on the case (app/chrome.css .side-rail). */
 .home-col { position: relative; display: flex; flex: none; flex-direction: column; width: var(--icon-col); color: var(--case-ink-3); }
-.home-col-end { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
-.home-col-end:last-child { margin-top: auto; }
 .home-col-btn { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--case-ink-3); }
 .home-col-btn svg, .home-side-nav svg { width: 16px; height: 16px; }
 .home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 6px; }
@@ -389,7 +394,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
   .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 600px; }
   .home-win .home-app-side { padding: 6px 8px; }
   .home-col { width: auto; }
-  .home-head, .home-col-end, .home-col-sep, .home-col-btn.is-nav, .home-panel, .home-tabs { display: none; }
+  .home-head, .home-col-sep, .home-col-btn.is-nav, .home-panel, .home-tabs { display: none; }
   .home-main { margin: 0 var(--gutter); }
   .home-side-nav { flex-direction: row; padding: 0; overflow-x: auto; scrollbar-width: none; }
   .home-win .home-side-nav button { display: flex; align-items: center; gap: 8px; width: auto; height: 36px; flex: none; padding: 0 12px; border-radius: var(--radius); font-size: var(--text-base); }

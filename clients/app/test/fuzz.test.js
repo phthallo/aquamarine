@@ -46,10 +46,11 @@ it("keeps the drawn tree consistent through random drags, drops, resizes and rem
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const ws = workspace(store, nav, { onTabChange() {} });
-  document.body.append(ws.el);
+  document.body.append(ws.el, ws.widgetPicker);
   ws.setRoute("today");
   const q = (s) => [...ws.el.querySelectorAll(s)];
-  const tray = () => { if (ws.el.querySelector(".tray").hidden) ws.el.querySelector('[aria-label="Widgets"]').click(); return q(".tray .widget-tile"); };
+  const picker = ws.widgetPicker;
+  const tray = () => { if (picker.querySelector(".tray").hidden) picker.querySelector("button").click(); return [...picker.querySelectorAll(".widget-tile")]; };
   const targets = () => q(".leaf-body, .wtabs, .tab-list").map((el) => { el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }); return el; });
   const dropOn = (from, to) => {
     const x = rand(100);
@@ -71,7 +72,7 @@ it("keeps the drawn tree consistent through random drags, drops, resizes and rem
     else if (op === 6) step = "tab to " + dropOn(pick(q(".tab")), pick(targets()));
     else if (op === 7) { step = "open tab"; ws.openTab(pick(["page/p1", "tasks/list", "inbox"])); ws.setRoute(ws.activeTab.route); }
     else { step = "close tab"; pick(q('.tab-list button[aria-label^="Close "]')).click(); ws.setRoute(ws.activeTab.route); }
-    if (!ws.el.querySelector(".tray").hidden) ws.el.querySelector('[aria-label="Widgets"]').click();
+    if (!picker.querySelector(".tray").hidden) picker.querySelector("button").click();
     await new Promise((r) => setTimeout(r, 0));
     log.push(step);
     check(ws, log.slice(-8).join(" > "));

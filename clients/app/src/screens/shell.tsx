@@ -36,6 +36,7 @@ import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, taskDetail, type Command, type Icon, type PaletteItem } from "./palette";
 import { HeadSearch, type HeadSearchHandle } from "./head_search";
+import { NextEvent, RunningFocus } from "./head_status";
 import { PathCrumbs, onReveal } from "./path_crumbs";
 import type { TreeHandle } from "./page_tree";
 import "../styles/app_head.css";
@@ -259,8 +260,9 @@ export function Shell(props: { store: Store }) {
   }));
   const openSearch = () => {
     setSearchUsed(true);
-    if (narrow()) setPhoneSearch(true);
-    else headSearch?.focus();
+    if (narrow()) return setPhoneSearch(true);
+    ws.leaveFull();
+    headSearch?.focus();
   };
   // The field's words, when it has focus: Ctrl+J asks them.
   const searchWords = () => {
@@ -1050,8 +1052,6 @@ export function Shell(props: { store: Store }) {
   // Both bells: the glyph's own dot says something is new; the number is in
   // the tooltip, the name and the panel. The tooltip stands in for the title.
   const bellTitle = () => (store().attentionCount ? "" : undefined);
-  // In the sidebar's icon column the tooltip always names it, as on the icons above.
-  const bellTip = (placement: "right" | "bottom") => (el: HTMLElement) => tip(el, () => (placement === "right" || store().attentionCount ? bellLabel() : ""), placement);
   const bellGlyph = (size: number) => (
     <Show when={store().attentionCount} fallback={<Bell size={size} aria-hidden="true" />}><BellDot size={size} class="bell-dot" aria-hidden="true" /></Show>
   );
@@ -1278,7 +1278,7 @@ export function Shell(props: { store: Store }) {
             {ws.switcher}
             <Show when={line.shown()}><OfflineLine word={offlineWord()} waiting={queued()} /></Show>
           </div>
-          <IconButton size="touch" class="bell" label={bellLabel()} title={bellTitle()} ref={bellTip("bottom")} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
+          <IconButton size="touch" class="bell" label={bellLabel()} title={bellTitle()} ref={(el) => tip(el, () => (store().attentionCount ? bellLabel() : ""), "bottom")} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
             {bellGlyph(18)}
           </IconButton>
           <IconButton size="touch" class="search-open" label="Search and commands" onClick={openSearch}><Search size={18} /></IconButton>
@@ -1290,11 +1290,28 @@ export function Shell(props: { store: Store }) {
         </Show>
       </header>
       <Show when={!narrow()}>
-        <header class="app-head">
+        {/* A pane shown full screen covers it. */}
+        <header class="app-head" inert={ws.full()}>
           <span class="app-head-logo" aria-hidden="true"><Logo size={18} /></span>
           <PathCrumbs store={s} route={route} listed={listedView()?.label} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
           <HeadSearch store={s} nav={nav} commands={commands} ask={askWords} register={(h) => (headSearch = h)}
             onFocus={() => setSearchUsed(true)} onClose={(picked) => { fromPalette = !!picked; }} />
+          <div class="head-status">
+            <div class="head-status-row">
+              <NextEvent store={s} nav={nav} />
+              <RunningFocus store={s} current={!!current("focus")} minutesOnly={eink()} />
+              {ws.widgetPicker}
+              <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-end">
+                <PopoverTrigger as={IconButton} label={bellLabel()} title="" ref={(el: HTMLElement) => tip(el, bellLabel, "bottom")} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
+                  {bellGlyph(16)}
+                </PopoverTrigger>
+                {/* Focus starts on the panel, not on Mark all read, which would outrank the heading. */}
+                <PopoverContent class="notif-pop w-[360px]" trapFocus onOpenAutoFocus={(e: Event) => { e.preventDefault(); document.querySelector<HTMLElement>(".notif-pop")?.focus({ preventScroll: true }); }}>
+                  <Notifications store={s} nav={popNav} />
+                </PopoverContent>
+              </Popover>
+            </div>
+          </div>
         </header>
       </Show>
       {/* The narrow banner below says it there; each row's notice is not a live region. */}
@@ -1334,18 +1351,7 @@ export function Shell(props: { store: Store }) {
             {/* Desktop: the screens as a column of icons, Notes in the panel beside it. */}
             <div class="side-rail">
               <div class="rail-nav">{sideNav()}</div>
-              <div class="rail-end">
-                <Show when={!toggleInStrip()}>{historyControls()}{sidebarToggle()}</Show>
-                <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
-                  <PopoverTrigger as={IconButton} label={bellLabel()} title="" ref={bellTip("right")} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
-                    {bellGlyph(16)}
-                  </PopoverTrigger>
-                  {/* Focus starts on the panel, not on Mark all read, which would outrank the heading. */}
-                  <PopoverContent class="notif-pop w-[360px]" trapFocus onOpenAutoFocus={(e: Event) => { e.preventDefault(); document.querySelector<HTMLElement>(".notif-pop")?.focus({ preventScroll: true }); }}>
-                    <Notifications store={s} nav={popNav} />
-                  </PopoverContent>
-                </Popover>
-              </div>
+              <Show when={!toggleInStrip()}><div class="rail-end">{historyControls()}{sidebarToggle()}</div></Show>
             </div>
             <Show when={!panelClosed()}>
               <div class="side-panel">{notesPanel()}</div>
@@ -1379,9 +1385,6 @@ export function Shell(props: { store: Store }) {
           <span class="spacer" />
           <Show when={aiActivity()}>{(text) => (
             <button type="button" class="ai-working" title={`Show the conversation (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
-          )}</Show>
-          <Show when={store().runningFocus}>{(f) => (
-            <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} aria-hidden="true" />{f().task_title || "Focus"}</a>
           )}</Show>
           <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} aria-hidden="true" /></a>
         </footer>
