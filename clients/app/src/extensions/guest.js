@@ -5,7 +5,7 @@
 // it as is.
 //
 // Messages to the host: { t: "call", id, method, args }, { t: "register",
-// what: "widget" | "command" | "view" | "tray" | "reading" | "style", def },
+// what: "widget" | "command" | "view" | "tray" | "reading" | "style" | "toast", def },
 // { t: "result", id, value | error }, { t: "ready" }, { t: "error", message }.
 // Messages from the host: { t: "result", id, value | error }, { t: "render",
 // id, kind, ctx }, { t: "view", id, view, ctx }, { t: "action", id, view,
@@ -103,7 +103,8 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       const id = text(def.id, "view id");
       views.set(id, def);
       port.post({ t: "register", what: "view", def: { id, name: text(def.name, "view name"), icon: typeof def.icon === "string" ? def.icon : "", wide: def.wide === true, ink: def.ink === true } });
-    }
+    },
+    toast(toast) { port.post({ t: "register", what: "toast", def: toast }); }
   };
   namespaces.commands = {
     register(def) {

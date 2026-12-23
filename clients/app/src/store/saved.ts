@@ -131,6 +131,23 @@ export abstract class StoreSaved extends StoreViews {
 
   // Persistence ------------------------------------------------------------
 
+  // One object per page while it is unchanged, so its sealed form is reused.
+  private withoutBody = new WeakMap<Page, Page>();
+  private pagesToKeep(): Page[] {
+    const pages = [...this.pages.values()];
+    if (!this.textsKept.size) return pages;
+    const waiting = new Set(this.outbox.flatMap((e) => ("id" in e ? [e.id] : [])));
+    return pages.map((page) => {
+      if (page.body == null || page.locked || this.textsKept.get(page.id) !== page.updated_at || waiting.has(page.id)) return page;
+      let short = this.withoutBody.get(page);
+      if (!short) {
+        const { body: _, ...rest } = page;
+        this.withoutBody.set(page, (short = rest as Page));
+      }
+      return short;
+    });
+  }
+
   // Writes the workspace's records and outbox to storage. Page and event
   // text is sealed with the workspace's key while it encrypts them, which
   // makes the write asynchronous; the promise settles once it is stored.
@@ -146,7 +163,7 @@ export abstract class StoreSaved extends StoreViews {
       members: this.members,
       today: this.today,
       ...this.withHeld(),
-      pages: [...this.pages.values()],
+      pages: this.pagesToKeep(),
       focusSessions: [...this.focusSessions.values()],
       notifications: [...this.notifications.values()],
       calendars: [...this.calendars],

@@ -1,7 +1,9 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
-import { Image, X } from "lucide-solid";
+import { Bookmark, Image, X } from "lucide-solid";
 import { kindOf } from "../capture_kinds";
+import { savesFiles } from "../extensions/hosts";
 import { fileSize, namesImage } from "../markdown";
+import { attempt } from "../notify";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -91,6 +93,9 @@ function Line(props: Props & { name: string }) {
             <Show when={!upload()?.refused}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => { const u = upload(); if (u) props.store.attachments.retry(u.id); }}>Try again</Button></Show>
             <Button variant="link" size="sm" class="h-auto p-0" onClick={remove}>Discard</Button>
           </span>
+        </Match>
+        <Match when={stored() && savesFiles(props.store)}>
+          <IconButton label={`Add ${props.name} to Saved`} onClick={() => void attempt(async () => (await import("../saved_files")).saveFile(props.store, props.name))}><Bookmark size={16} aria-hidden="true" /></IconButton>
         </Match>
         <Match when={upload()}><IconButton label={`Remove ${props.name}`} onClick={remove}><X size={16} aria-hidden="true" /></IconButton></Match>
       </Switch>

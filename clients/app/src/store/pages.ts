@@ -7,7 +7,7 @@ import { NO_PAGE_KEY } from "../sealing";
 import { derivedFields } from "../markdown";
 import type { PublishedText } from "../api";
 import { isNote } from "../page_kind";
-import { SAVED_FOLDER } from "../saved_folder";
+import { SAVED_FOLDER, inSaved } from "../saved_folder";
 import type { Store } from "../store";
 import { SWITCHED, isLocal, localId, renderTemplate } from "./shared";
 import { StoreTasks } from "./tasks";
@@ -34,6 +34,17 @@ export abstract class StorePages extends StoreTasks {
         this.fail(e);
         this.changed();
         return saved;
+      }
+      const store = this as unknown as Store;
+      if (saved && inSaved(store, saved)) {
+        const body = await import("../saved_offline").then((m) => m.keptText(store, saved)).catch(() => null);
+        if (body != null) {
+          const page = { ...(this.pages.get(id) ?? saved), body, locked: false };
+          this.pages.set(id, page);
+          this.fail(e);
+          this.changed();
+          return page;
+        }
       }
       throw e;
     }

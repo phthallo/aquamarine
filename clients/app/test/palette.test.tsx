@@ -161,14 +161,15 @@ describe("command palette", () => {
     expect(document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent).toContain(records[0]);
   });
 
-  it("shows the line that matched under a note or task whose name doesn't have the words", async () => {
-    const { store } = await boot();
+  it("shows the line that matched under a note, task or saved page whose name doesn't have the words", async () => {
+    const { store } = await boot({ pages: [{ id: "folder", title: "Saved", parent_id: null, position: 1, tags: [], body: "" }] });
     vi.spyOn(store, "search").mockResolvedValue({
       query: "FLATS",
       pages: [
         { id: "p1", title: "2026-11-01", snippet: "We agreed on moving flats in January" },
         { id: "p2", title: "Flats to see", snippet: "Two flats near the park" },
-        { id: "p3", title: "2026-11-02", snippet: "🏡🏡🏡🏡🏡🏡🏡🏡flats" }
+        { id: "p3", title: "2026-11-02", snippet: "🏡🏡🏡🏡🏡🏡🏡🏡flats" },
+        { id: "p4", title: "How to rent", parent_id: "folder", snippet: "The law on renting flats in winter" }
       ],
       tasks: [{ id: "t1", title: "Call the agent", status: "inbox", snippet: "Ask about both flats" }],
       projects: [], routines: [], events: [], records: []
@@ -180,6 +181,7 @@ describe("command palette", () => {
       ["page:p1", "…on moving flats in January", "flats"],
       ["page:p2", undefined, undefined],
       ["page:p3", "…🏡🏡🏡🏡🏡🏡flats", "flats"],
+      ["page:p4", "…on renting flats in winter", "flats"],
       ["task:t1", "…about both flats", "flats"]
     ]), { timeout: SLOW });
   });
@@ -212,6 +214,21 @@ describe("command palette", () => {
       ["Standup notes", "Note · Course"],
       ["Standup prep", "Done"],
       ["Standup rota", "Note"]
+    ]), { timeout: SLOW });
+  });
+
+  it("tells a saved page from a note with the same name while the server can't be reached", async () => {
+    const page = (id: string, title: string, rest = {}) => ({ id, title, kind: "page", updated_at: "2026-11-01T10:00:00Z", tags: [], ...rest });
+    const { server } = await boot({ pages: [
+      page("f1", "Band", { kind: "folder" }), page("f2", "Saved", { kind: "folder" }),
+      page("p1", "How tides work", { parent_id: "f1" }), page("p2", "How tides work", { parent_id: "f2" })
+    ] });
+    server.state.down = true;
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    fireEvent.input(await openField(), { target: { value: "tides" } });
+    await waitFor(() => expect(groups().find((g) => g.title === "Results")?.rows.sort()).toEqual([
+      ["How tides work", "Note · Band"],
+      ["How tides work", "Saved"]
     ]), { timeout: SLOW });
   });
 

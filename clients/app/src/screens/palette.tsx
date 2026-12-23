@@ -1,6 +1,6 @@
 import { createMemo, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { CalendarDays, Circle, CircleCheck, CircleX, FileText, Folder, MessageSquare, Repeat, Search, Shapes } from "lucide-solid";
+import { BookOpen, CalendarDays, Circle, CircleCheck, CircleX, FileText, Folder, MessageSquare, Repeat, Search, Shapes } from "lucide-solid";
 import type { Action, Icon } from "../actions/action";
 import type { Store } from "../store";
 import { dayLabel, noteTitle, parseTime, titleDay } from "../format";
@@ -13,6 +13,8 @@ import { recentOpened } from "../recent";
 import { isClosed, isWontDo } from "../task_status";
 import { useStore } from "../solid";
 import { holds, shortLead, Snippet, snippetOf } from "../ui/snippet";
+import { inSaved } from "../saved_folder";
+import { oneForSaved } from "../saved_search";
 
 export type { Icon };
 
@@ -38,7 +40,7 @@ export interface PaletteItem extends Command {
 }
 
 // The kinds that name a record; every other kind is an action.
-const RECORD_KINDS = new Set(["Note", "Task", "Done", "Event", "Project", "Routine", "Record"]);
+const RECORD_KINDS = new Set(["Note", "Task", "Done", "Event", "Project", "Routine", "Saved", "Record"]);
 const isRecord = (item: PaletteItem) => RECORD_KINDS.has(item.kind);
 
 // A day as a task row writes it, or the time when it is today.
@@ -181,7 +183,7 @@ export function paletteSearch(props: SearchProps) {
     if (q.length < 2 || local().filter(isRecord).length >= LOCAL_ENOUGH) return;
     timer = setTimeout(async () => {
       try {
-        const r = await s.search(q);
+        const r = await oneForSaved(s, await s.search(q));
         if (mine !== generation) return;
         // The words searched for, without any filters typed with them.
         const words = r.query;
@@ -195,7 +197,10 @@ export function paletteSearch(props: SearchProps) {
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id), of: { "data-routine": routine.id } })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }), of: { "data-ref": `project:${p.id}` } })),
           ...r.events.map((e) => ({ label: e.title, kind: "Event", detail: () => eventDetail(s, e), glyph: CalendarDays, run: () => openEvent(s, props.nav, e), of: { "data-ref": `event:${e.id}` } })),
-          ...r.records.map((rec) => ({ label: rec.title, kind: "Record", glyph: Shapes, run: () => openFoundRecord(s, props.nav, rec) }))
+          ...r.records.map((rec) => ({
+            label: rec.title, kind: rec.note ? "Saved" : "Record", glyph: rec.note ? BookOpen : Shapes, run: () => openFoundRecord(s, props.nav, rec),
+            line: rec.note && line(rec.title, rec.note), of: rec.note && { "data-ref": `page:${rec.note.id}` }
+          }))
         ]);
       } catch {
         // Local matches stand on their own when the server is unreachable.
@@ -217,9 +222,11 @@ export function paletteSearch(props: SearchProps) {
     const parent = s.pages.get(s.pages.get(itemKey(note).slice("page:".length))?.parent_id ?? "");
     return parent ? noteTitle(parent) : "";
   };
-  // Notes with the same name show their folders.
+  // Notes with the same name show their folders. A saved page's kind is
+  // already its folder's name.
   const withFolders = (list: PaletteItem[]) => list.map((i) =>
-    i.kind === "Note" && list.some((o) => o !== i && o.kind === "Note" && o.label === i.label) ? { ...i, detail: () => folderOf(i) } : i);
+    i.kind === "Note" && list.some((o) => o !== i && (o.kind === "Note" || o.kind === "Saved") && o.label === i.label) ? { ...i, detail: () => folderOf(i) } : i);
+  const isSavedNote = ({ of }: PaletteItem) => !!of && "data-ref" in of && inSaved(s, s.pages.get(of["data-ref"].slice("page:".length)));
   const sections = createMemo((): Section[] => {
     const q = query().trim();
     const groups: [string, PaletteItem[]][] = [];
@@ -229,7 +236,8 @@ export function paletteSearch(props: SearchProps) {
     } else {
       const seen = new Set<string>();
       const records: PaletteItem[] = [];
-      for (const i of [...local(), ...remote(), ...loose()]) {
+      for (const found of [...local(), ...remote(), ...loose()]) {
+        const i = found.kind === "Note" && isSavedNote(found) ? { ...found, kind: "Saved", glyph: BookOpen } : found;
         if (!isRecord(i) || seen.has(itemKey(i))) continue;
         seen.add(itemKey(i));
         records.push(i);

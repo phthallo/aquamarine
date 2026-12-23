@@ -2,6 +2,7 @@
 // Links sent from a capture box and the community Saved extension that keeps
 // them, run by the real host against the fake server.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
@@ -14,13 +15,19 @@ import { fakeServer, memoryStorage } from "../fake_server.js";
 import { encryptPages, grant } from "../account_key_fixture";
 import { memoryIdb } from "../memory_idb";
 import * as cc from "../../src/collection_crypto";
-import { keysFor } from "../../src/collection_keys";
+import { keysFor, type StoredRecord } from "../../src/collection_keys";
 import { ExtensionHost } from "../../src/extensions/host";
 import { registerHost, startNoExtensions } from "../../src/extensions/hosts";
 import { inlineSandbox } from "../../src/extensions/sandbox";
-import { addressLine } from "../../src/saved_address";
+import { addressLine, keyOf } from "../../src/saved_address";
 import { answerForLinks, itemOf, markRead, readWaiting, savedBefore } from "../../src/saved";
 import SavedTools from "../../src/screens/saved_tools";
+import { saveFile } from "../../src/saved_files";
+import { joinSame } from "../../src/saved_join";
+import { forgetTexts, keepTexts } from "../../src/saved_offline";
+import { oneForSaved } from "../../src/saved_search";
+import { answerLinks } from "../../src/saved_consent";
+import { undoLast } from "../../src/notify";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
@@ -39,19 +46,23 @@ const TIDES = "https://tides.example/moon";
 const PROVIDER = { id: "a1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
 
 const stores: Store[] = [];
-beforeEach(() => { localStorage.clear(); });
+// One for the file: the app opens its database of texts once. A test that needs
+// IndexedDB puts it in place.
+const idb = memoryIdb();
+beforeEach(() => { localStorage.clear(); idb.empty(); });
 afterEach(() => { cleanup(); for (const store of stores.splice(0)) store.stop(); vi.unstubAllGlobals(); });
 
 type Read = Record<string, unknown> | string;
 // `pages`: what the server answers for each address, or its reason not to.
 // `opens`: a read waits for it.
-async function workspace({ pages = {}, installed = [], encrypted = false, ai = false, daily = true, opens }: { pages?: Record<string, Read>; installed?: string[]; encrypted?: false | "notes" | "with Saved"; ai?: boolean; daily?: boolean; opens?: Promise<void> } = {}) {
+async function workspace({ pages = {}, installed = [], encrypted = false, ai = false, daily = true, opens, user = "u1" }: { pages?: Record<string, Read>; installed?: string[]; encrypted?: false | "notes" | "with Saved"; ai?: boolean; daily?: boolean; opens?: Promise<void>; user?: string } = {}) {
   const server = fakeServer({
     today: DAY, savedPages: pages, aiEnabled: ai, ai: { providers: ai ? [PROVIDER] : [] },
     pages: daily ? [{ id: "p1", title: DAY, body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] : []
   });
+  server.me.user.id = user;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
-    if (opens && String(url).endsWith("/web/read")) await opens;
+    if (opens&& String(url).endsWith("/web/read")) await opens;
     return server.fetch(url, init);
   };
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
@@ -232,7 +243,7 @@ describe("a link sent from a capture box", () => {
 
   it.each([false, "with Saved"] as const)("files a link sent in the launcher from the main window, once its entry is there (encrypted: %s)", async (encrypted) => {
     // Both windows have this device's key.
-    vi.stubGlobal("indexedDB", memoryIdb().indexedDB);
+    vi.stubGlobal("indexedDB", idb.indexedDB);
     // The first entry of the day, whose note is made after the link was sent.
     const w = await workspace({ pages: { [TIDES]: page() }, encrypted, daily: false });
     // The launcher's own store over the same storage.
@@ -430,7 +441,7 @@ describe("an item of Saved and its note", () => {
   });
 });
 
-describe("New saved page", () => {
+describe("New saved item", () => {
   it("reads the page, and finds one saved from a capture box by the same rule", async () => {
     const w = await workspace({ pages: { [TIDES]: page() }, installed: ["saved"] });
     const made = await w.act("save", { "f.url": "tides.example/moon", tags: "sea" }, "new");
@@ -446,6 +457,219 @@ describe("New saved page", () => {
   });
 });
 
+describe("a file in Saved", () => {
+  const CHART = "tide chart.pdf";
+  // Node's File and Blob: jsdom's have no arrayBuffer().
+  beforeEach(() => { vi.stubGlobal("File", NodeFile); vi.stubGlobal("Blob", NodeBlob); });
+  const pdf = (name = CHART) => new File([`%PDF-1.7 ${name}`], name, { type: "application/pdf" });
+
+  it("is one item with a note that shows it, and Undo leaves the file", async () => {
+    const w = await workspace();
+    await w.store.attachments.importFiles([{ name: CHART, file: pdf() }]);
+    await saveFile(w.store, CHART);
+    await w.settled();
+    const saved = await w.item();
+    expect(saved).toMatchObject({ title: CHART, kind: "file", status: "unread", attachment: w.store.attachments.find(CHART)!.id });
+    expect(await w.note()).toMatchObject({ title: CHART, body: expect.stringContaining(`![[${CHART}]]`) });
+
+    await w.act("archive", { value: saved.id });
+    await saveFile(w.store, CHART);
+    expect(await w.item()).toMatchObject({ id: saved.id, note: saved.note });
+    expect((await w.item()).archived).toBeFalsy();
+    await undoLast();
+    expect((await w.item()).archived).toBe(true);
+    await undoLast();
+    expect(await w.items()).toEqual([]);
+    expect(w.store.attachments.find(CHART)).toBeTruthy();
+  });
+
+  it("comes from the app's picker, which opens only after a press, and closing it saves nothing", async () => {
+    const w = await workspace({ installed: ["saved"] });
+    let chosen: File[] = [];
+    const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (this: HTMLInputElement) {
+      Object.defineProperty(this, "files", { value: chosen });
+      this.dispatchEvent(new Event(chosen.length ? "change" : "cancel"));
+    });
+    try {
+      await expect(w.host.call("saved", "files.choose", [])).rejects.toThrow("only works right after a click");
+      expect(click).not.toHaveBeenCalled();
+      await w.act("files", {});
+      await vi.waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+      chosen = [pdf()];
+      await w.act("files", {});
+      await w.settled();
+      expect(await w.item()).toMatchObject({ title: CHART, kind: "file", note: expect.any(String) });
+
+      // One of three new files is refused, and the chart is there already.
+      const { id } = await w.item();
+      await w.act("status", { value: id });
+      const { fetch } = w.server;
+      let posts = 0;
+      w.server.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) =>
+        (init.method === "POST" && String(url).endsWith("/records/items") && ++posts === 2 ? new Response(JSON.stringify({ error: "Not now." }), { status: 422 }) : fetch(url, init));
+      chosen = [pdf(), ...["Harbour.pdf", "Islands.pdf", "Reef.pdf"].map(pdf)];
+      await w.act("files", {});
+      const note = () => document.getElementById("note")!;
+      await vi.waitFor(() => expect(note().textContent).toContain("Saved: Added 3 files. Couldn't add Islands.pdf (Not now)"));
+      expect(note().className).not.toContain("error");
+      await w.settled();
+      expect((await w.items()).map((i) => [i.title, i.status]).sort()).toEqual([[CHART, "unread"], ["Harbour.pdf", "unread"], ["Reef.pdf", "unread"]].sort());
+      fireEvent.click(within(note()).getByRole("button", { name: "Undo" }));
+      await vi.waitFor(async () => expect((await w.items()).map((i) => [i.title, i.status])).toEqual([[CHART, "read"]]));
+    } finally {
+      click.mockRestore();
+    }
+  });
+});
+
+describe("one page saved twice", () => {
+  // A second item, as another device made it before it had synced the first,
+  // with a link to it in each of two notes.
+  async function twice() {
+    const w = await workspace({ pages: { [TIDES]: page() } });
+    await w.send(TIDES);
+    await w.settled();
+    const first = (await w.item()).id as string;
+    const other = crypto.randomUUID();
+    await w.host.createRecord("saved", "items", { url: `${TIDES}/`, keys: ["tides.example/moon"], title: "Moon", status: "read", saved_at: "2026-11-02T10:00:00Z" }, other, ["sea"]);
+    const link = `See [Moon](aquamarine:saved/${other})`;
+    const [edited, left] = [w.store.createPage("Boat trip", link), w.store.createPage("Packing", link)];
+    await w.store.flush();
+    const join = async () => joinSame(w.store, w.host, await w.host.collectionRecords("saved", "items"));
+    const body = (id: string) => w.store.pages.get(w.store.serverId(id))!.body;
+    return { ...w, first, other, link, edited: edited.id, left: left.id, join, body };
+  }
+
+  it("becomes the older item with the tags of both and the picture of the other, links go to it, and the notice says where the other note is", async () => {
+    const w = await twice();
+    const picture = await w.host.call("saved", "files.put", ["data:image/jpeg;base64,/9j/bW9vbg=="]);
+    const written = w.store.createPage("Moon", "My own words");
+    await w.store.flush();
+    await w.host.updateRecord("saved", "items", w.other, { picture, note: w.store.serverId(written.id) });
+    expect(await w.join()).toBe(true);
+    expect(w.store.pages.get(w.store.serverId(written.id))!.archived_at).toBeTruthy();
+    expect(document.getElementById("note")!.textContent).toContain("Joined 2 copies of How tides work. The other note is in the archive.");
+    const rows = await w.host.collectionRecords("saved", "items");
+    expect(rows).toMatchObject([{ id: w.first, tags: ["sea"], data: { title: "How tides work", status: "unread", note: expect.any(String), picture } }]);
+    expect([w.body(w.edited), w.body(w.left)]).toEqual(Array(2).fill(`See [Moon](aquamarine:saved/${w.first})`));
+  });
+
+  it("is two items again after one Undo, which leaves a note that was edited meanwhile, and stays two", async () => {
+    const w = await twice();
+    await w.join();
+    const edit = `${w.body(w.edited)} before we go`;
+    await w.store.updatePage(w.edited, { body: edit });
+    await undoLast();
+    expect((await w.items()).map((i) => i.id).sort()).toEqual([w.first, w.other].sort());
+    expect([w.body(w.edited), w.body(w.left)]).toEqual([edit, w.link]);
+    await w.join();
+    expect(await w.items()).toHaveLength(2);
+  });
+
+  // `at`: where the server ends up for the address, and `canonical`: the
+  // address the page gives for itself.
+  const ONE = "https://tides.example/2026/spring-tides";
+  const TWO = "https://tides.example/2026/neap-tides";
+  const HOME = "https://tides.example/";
+  const GONE = "https://tides.example/sorry";
+  it.each<[string, string, Read, string, Read, number]>([
+    ["name the front page as their address", ONE, page({ canonical: HOME }), TWO, page({ canonical: HOME }), 2],
+    ["were sent on to one page", ONE, page({ url: GONE }), TWO, page({ url: GONE }), 2],
+    ["are an article that names the front page, and the front page", ONE, page({ canonical: HOME }), HOME, page(), 2],
+    ["are an article that was sent on, and the page it was sent to", ONE, page({ url: GONE, canonical: GONE }), GONE, page(), 2],
+    ["are one article under two addresses", `${ONE}?ref=mail`, page({ canonical: ONE }), `${ONE}/`, page(), 1],
+    ["are one article and its page for phones", `${ONE}/amp`, page({ canonical: ONE }), ONE, page(), 1]
+  ])("two that %s", async (_, first, one, second, two, left) => {
+    const w = await workspace({ pages: { [first]: one, [second]: two } });
+    await w.send(first);
+    await w.settled();
+    await w.act("status", { value: (await w.item()).id });
+    await w.send(second);
+    await vi.waitFor(async () => {
+      const all = await w.items();
+      expect([all.some((i) => i.status === "unread"), all.every((i) => i.note && !i.wanted)]).toEqual([true, true]);
+    });
+    // A join waits while the entries' note has a change that isn't sent.
+    await vi.waitFor(async () => {
+      await w.store.flush();
+      expect(await joinSame(w.store, w.host, await w.host.collectionRecords("saved", "items"))).toBe(true);
+    });
+    expect(await w.items()).toHaveLength(left);
+    expect((await w.items()).filter((i) => i.status === "unread")).toHaveLength(1);
+    const notes = (await w.items()).map((i) => w.store.pages.get(w.store.serverId(i.note)));
+    expect(notes.map((n) => n?.archived_at ?? null)).toEqual(Array(left).fill(null));
+    expect(new Set(notes).size).toBe(left);
+  });
+
+  it("stays two when an item from before names the page that the other is", async () => {
+    const w = await workspace({ pages: { [GONE]: page() }, installed: ["saved"] });
+    await w.host.createRecord("saved", "items", { url: ONE, keys: [ONE, GONE].map(keyOf), title: "Spring tides", status: "read", saved_at: "2026-11-02T10:00:00Z" }, crypto.randomUUID());
+    expect(await savedBefore(w.store, GONE)).toBeNull();
+    expect((await w.act("save", { "f.url": GONE }, "new")).toast?.text).toBe("Saved");
+    await w.settled();
+    await joinSame(w.store, w.host, await w.host.collectionRecords("saved", "items"));
+    expect((await w.items()).map((i) => [i.url, i.status]).sort()).toEqual([[ONE, "read"], [GONE, "unread"]].sort());
+  });
+
+  it("waits while a note that links it has a change that isn't sent", async () => {
+    const w = await twice();
+    w.server.state.down = true;
+    await w.store.updatePage(w.edited, { body: `${w.link} soon` });
+    await w.store.flush().catch(() => {});
+    w.server.state.down = false;
+    expect(await w.join()).toBe(false);
+    expect(await w.items()).toHaveLength(2);
+  });
+});
+
+describe("with no network", () => {
+  it.each([false, "with Saved"] as const)("the text of an unread page opens and is found, until sign-out (encrypted: %s)", async (encrypted) => {
+    vi.stubGlobal("indexedDB", idb.indexedDB);
+    const w = await workspace({ pages: { [TIDES]: page() }, encrypted });
+    answerLinks(w.store, "allowed");
+    await w.send(TIDES);
+    await w.settled();
+    await w.store.flush();
+    await w.store.refresh();
+    const noteId = (await w.note())!.id;
+    expect(await keepTexts(w.store, await w.host.collectionRecords("saved", "items"))).toBe(true);
+    expect(idb.stored("aquamarine_saved").includes("moon pulls")).toBe(!encrypted);
+    await w.store.snapshot();
+    w.store.stop();
+
+    w.server.state.down = true;
+    const later = Store.load(w.store.storage, { fetch: w.server.fetch });
+    stores.push(later);
+    // The snapshot is small: the text is only in IndexedDB.
+    expect(later.pages.get(noteId)?.body).toBeUndefined();
+    expect((await later.loadPage(noteId)).body).toContain("The moon pulls the sea.");
+    const found = await oneForSaved(later, later.localSearch("moon pulls"));
+    expect([found.pages, found.records.map((r) => [r.extension_id, r.note?.id])]).toEqual([[], [["saved", noteId]]]);
+
+    await forgetTexts(null);
+    expect(idb.stored("aquamarine_saved")).not.toContain(noteId);
+  });
+
+  it("the text of a page that was read makes room for an unread one", async () => {
+    vi.stubGlobal("indexedDB", idb.indexedDB);
+    const text = "x".repeat(30_000_000);
+    const server = fakeServer({ today: DAY, pages: [
+      { id: "f1", title: "Saved", kind: "folder", parent_id: null, updated_at: "2026-11-01T10:00:00Z" },
+      ...["old", "new"].map((id) => ({ id, title: id, kind: "page", parent_id: "f1", body: text, updated_at: "2026-11-01T10:00:00Z" }))
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    stores.push(store);
+    await store.refresh();
+    const row = (id: string, status: string) => ({ id, created_at: "2026-11-01T10:00:00Z", updated_at: "2026-11-01T10:00:00Z", data: { title: id, note: id, status } }) as unknown as StoredRecord;
+    const kept = () => [...store.textsKept.keys()];
+    await keepTexts(store, [row("old", "unread")]);
+    await keepTexts(store, [row("old", "read")]);
+    expect(kept()).toEqual(["old"]);
+    await keepTexts(store, [row("old", "read"), row("new", "unread")]);
+    expect(kept()).toEqual(["new"]);
+  });
+});
+
 describe("where notes are encrypted", () => {
   it("files nothing in a browser while Saved is not encrypted, and says how to change that", async () => {
     const w = await workspace({ pages: { [TIDES]: page() }, encrypted: "notes" });
@@ -456,7 +680,7 @@ describe("where notes are encrypted", () => {
     expect(w.chat.messages.at(-1)!.text).toBe(addressLine(TIDES));
   });
 
-  it("sends no address while Saved is not encrypted, from a paste or from New saved page", async () => {
+  it("sends no address while Saved is not encrypted, from a paste or from New saved item", async () => {
     const w = await workspace({ encrypted: "notes", installed: ["saved"] });
     const asked = vi.spyOn(w.server, "fetch");
     expect(await savedBefore(w.store, TIDES)).toBeNull();
@@ -513,6 +737,63 @@ describe("where notes are encrypted", () => {
     expect(w.read()).toEqual([TIDES, HARBOUR]);
     expect(JSON.stringify([w.server.state.records, w.server.state.pages])).not.toContain("moon pulls");
     expect([screen.queryByText(LINKS), w.store.aiEnabled]).toEqual([null, false]);
+
+    // The words are in the notes only, which the extension can't read.
+    const found = async (query: string) => (await w.host.call("saved", "records.list", ["items", { query }]) as StoredRecord[]).map((r) => r.id).sort();
+    expect([await found("moon pulls"), await found("sun pulls")]).toEqual([(await w.items()).map((i) => i.id).sort(), []]);
+  });
+
+  it("asks a second member who signs in on the device, whose answer leaves the first one's", async () => {
+    const signIn = async (user: string) => {
+      cleanup();
+      const w = await workspace({ pages: { [TIDES]: page() }, encrypted: "with Saved", user });
+      render(() => <><DayTray store={w.store} nav={nav} date={DAY} offset={0} /><LinksRow store={w.store} /></>);
+      return w;
+    };
+    const setting = () => screen.queryByRole<HTMLInputElement>("switch", { name: "Server opens links you save" })?.checked;
+    const ada = await signIn("ada");
+    await ada.send(TIDES);
+    await screen.findByText(LINKS);
+    press("Allow");
+    await ada.settled();
+    expect([ada.read(), setting()]).toEqual([[TIDES], true]);
+
+    const ben = await signIn("ben");
+    expect(setting()).toBeUndefined();
+    await ben.send(TIDES);
+    await screen.findByText(LINKS);
+    await waiting(ben);
+    press("Not now");
+    await vi.waitFor(() => expect(setting()).toBe(false));
+    expect(ben.read()).toEqual([]);
+
+    await signIn("ada");
+    expect(setting()).toBe(true);
+  });
+
+  it.each([
+    ["the wording without the picture", "u1.a1", 1],
+    ["the question when it was kept for the whole workspace", "a1", 2]
+  ])("asks again after a yes to %s", async (_, kept, terms) => {
+    localStorage.setItem(`aquamarine.saved-links.${kept}`, JSON.stringify({ terms, answer: "allowed" }));
+    const w = await workspace({ pages: { [TIDES]: page() }, encrypted: "with Saved" });
+    render(() => <DayTray store={w.store} nav={nav} date={DAY} offset={0} />);
+    await w.send(TIDES);
+    await screen.findByText(LINKS);
+    expect(w.read()).toEqual([]);
+  });
+
+  it("keeps the page's picture sealed with the item, and deletes it on Undo", async () => {
+    const picture = "data:image/jpeg;base64,/9j/bW9vbg==";
+    const w = await workspace({ pages: { [TIDES]: page({ picture }) }, encrypted: "with Saved" });
+    answerLinks(w.store, "allowed");
+    const id = await w.send(TIDES);
+    await w.settled();
+    expect(await w.host.image("saved", (await w.item()).picture)).toBe(picture);
+    expect(w.server.state.files).toHaveLength(1);
+    expect(JSON.stringify(w.server.state.files)).not.toContain("/9j/bW9vbg==");
+    await w.chat.unsave(id);
+    expect(w.server.state.files).toEqual([]);
   });
 
   it("asks from the page in Saved after Not now, and Settings takes the answer back", async () => {

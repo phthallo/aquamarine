@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aquamarine_contract::{Body, Env, Outcome};
+use base64::Engine;
 use serde_json::{Value, json};
 
 use super::{Case, case};
@@ -10,6 +11,7 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("web/read", read),
     case("web/read-refused", read_refused),
+    case("web/read-picture", read_picture),
     case("web/clip", clip),
 ];
 
@@ -24,10 +26,15 @@ const ARTICLE: &str = r#"<html><head><title>Plain title</title>
 <h2>Times</h2><ul><li>Noon</li><li>Midnight</li></ul></article>
 <footer>Footer</footer></body></html>"#;
 
+/// A PNG of 8 x 4 pixels.
+const PICTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mMwSJiAFTFQTwIA/L4kAUbRSkIAAAAASUVORK5CYII=";
+
 /// Serves the pages the cases read from 127.0.0.1, which the server may
 /// reach while it runs as a test. `/away` redirects to a private address, and
 /// `/round` to `/article` by an address that Linux answers from this machine
-/// but that is not a loopback one, so only the address check refuses it.
+/// but that is not a loopback one, so only the address check refuses it. The
+/// `/pictured-` pages name `/tide.png` by that address, at once or after a
+/// redirect.
 fn pages(stop: Arc<AtomicBool>) -> Result<(u16, std::thread::JoinHandle<()>), String> {
     let port = super::ai::free_port()?;
     let listener = super::ai::listen_raw(
@@ -36,25 +43,44 @@ fn pages(stop: Arc<AtomicBool>) -> Result<(u16, std::thread::JoinHandle<()>), St
         stop,
         move |request, _| {
             let path = request.head.split(' ').nth(1).unwrap_or_default();
+            let pictured = |address: &str| {
+                format!(r#"<meta property="og:image" content="{address}"><p>Tides</p>"#)
+                    .into_bytes()
+            };
             let (status, kind, body) = match path {
-                "/article" => ("200 OK", "text/html; charset=utf-8", ARTICLE),
+                "/article" => ("200 OK", "text/html; charset=utf-8", ARTICLE.into()),
+                "/pictured-at-once" => (
+                    "200 OK",
+                    "text/html",
+                    pictured(&format!("http://0.0.0.0:{port}/tide.png")),
+                ),
+                "/pictured-round" => ("200 OK", "text/html", pictured("/round.png")),
+                "/tide.png" => (
+                    "200 OK",
+                    "image/png",
+                    base64::engine::general_purpose::STANDARD
+                        .decode(PICTURE)
+                        .unwrap(),
+                ),
                 "/data" => (
                     "200 OK",
                     "application/json",
-                    r#"{"tide":[1,2],"name":"x\u200by"}"#,
+                    r#"{"tide":[1,2],"name":"x\u200by"}"#.into(),
                 ),
-                "/away" | "/round" => ("302 Found", "text/plain", ""),
-                _ => ("404 Not Found", "text/plain", "missing"),
+                "/away" | "/round" | "/round.png" => ("302 Found", "text/plain", Vec::new()),
+                _ => ("404 Not Found", "text/plain", "missing".into()),
             };
             let location = match path {
                 "/away" => "Location: https://10.0.0.1/inside\r\n".to_string(),
                 "/round" => format!("Location: http://0.0.0.0:{port}/article\r\n"),
+                "/round.png" => format!("Location: http://0.0.0.0:{port}/tide.png\r\n"),
                 _ => String::new(),
             };
-            format!(
-                "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
-            )
+            );
+            [head.into_bytes(), body].concat()
         },
     )?;
     Ok((port, listener))
@@ -166,6 +192,37 @@ fn read_refused(env: &Env) -> Outcome {
         ask(&format!("http://0:{port}/article"))?.refused(422, "The URL must use https.")?;
         ask("ftp://example.com/")?.refused(422, "The URL must be an http or https URL.")?;
         ask(" ")?.refused(422, "Paste the address of a page.")
+    })
+}
+
+/// `picture` with `save` answers the picture the page names as a small JPEG.
+/// One at an address the server may not reach, also after a redirect, is
+/// left out and the page is still read. Unasked, no picture is answered.
+fn read_picture(env: &Env) -> Outcome {
+    with_pages(env, |env, port| {
+        let ws = env.workspace()?;
+        let ask = |path: &str, picture: bool| {
+            let url = format!("http://127.0.0.1:{port}{path}");
+            ws.post(
+                "/web/read",
+                json!({ "url": url, "as": "save", "picture": picture }),
+            )
+        };
+        let read = ask("/article", true)?;
+        read.status(200)?;
+        let picture = read.at("/picture").as_str().unwrap_or_default();
+        let jpeg = picture
+            .strip_prefix("data:image/jpeg;base64,")
+            .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
+        if !jpeg.is_some_and(|bytes| bytes.starts_with(&[0xFF, 0xD8, 0xFF])) {
+            return Err(format!("the page's picture: {picture:?}"));
+        }
+        for path in ["/pictured-at-once", "/pictured-round"] {
+            let read = ask(path, true)?;
+            read.same("/markdown", json!("Tides"))?;
+            read.same("/picture", Value::Null)?;
+        }
+        ask("/article", false)?.same("/picture", Value::Null)
     })
 }
 

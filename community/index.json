@@ -128,10 +128,10 @@
   {
     "id": "saved",
     "name": "Saved",
-    "description": "A Saved tab for the links you send from a capture box: the text of each page as a note, what you have and haven't read, tags, and an archive.",
+    "description": "A Saved tab for the links you send from a capture box, and for photos, videos and files: the text of each page as a note, what you have and haven't read, tags, and an archive.",
     "author": "Aquamarine",
     "version": "0.1.0",
     "url": "saved/",
-    "sha256": "fd290b197c6dae0301719471a343140efe8c9b7d69d89257993cdf1a560fb226"
+    "sha256": "122085779063948966700c116c8fdffaa77e8ccbe91bfeed94ad2fb615137184"
   }
 ]

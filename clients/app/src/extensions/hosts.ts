@@ -21,6 +21,9 @@ export function hostFor(store: object): ExtensionHost | null {
   return HOSTS.get(store) || null;
 }
 
+// Whether a file can be saved here (saved_files.ts).
+export const savesFiles = (store: object) => !startsNoExtensions(store) && !hostFor(store)?.turnedOff("saved");
+
 // Runs `then` with the store's host now, or once it is made: the app makes
 // it after the first screen is drawn.
 export function whenHost(store: object, then: (host: ExtensionHost) => void) {

@@ -132,6 +132,9 @@ export abstract class StoreState extends EventTarget {
   syncedAt: Date | null = null;
   // Notes deleted on this device since the app started.
   readonly deletedPages = new Set<string>();
+  // The notes whose text saved_offline.ts keeps, with the `updated_at` it was
+  // kept at. The snapshot leaves that text out.
+  textsKept = new Map<string, string>();
   // Notifications that the server deleted since the app started.
   readonly deletedNotifications = new Set<string>();
   // Counts extension record changes from the feed, so an open extension tab

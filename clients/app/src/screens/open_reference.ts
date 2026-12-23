@@ -32,6 +32,7 @@ export function openRecord(store: Store, nav: Pick<Nav, "go">, extensionId: stri
 
 // A record Search found, in the view its manifest reference names.
 export function openFoundRecord(store: Store, nav: Pick<Nav, "go">, rec: SearchRecord) {
+  if (rec.note) return nav.go(`page/${rec.note.id}`);
   if (rec.view) return nav.go(viewRoute(rec.extension_id, rec.view, rec.id));
   openRecord(store, nav, rec.extension_id, rec.id);
 }

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { keyOf, mayRead } from "../src/saved_address";
+import { keyOf, mayRead, samePlace } from "../src/saved_address";
 
 // The Saved extension has its own copy of the rule, since it can't load the
 // app's files.
@@ -27,6 +27,31 @@ describe.each([["the app", keyOf], ["the Saved extension", extensionKeyOf]])("on
     ["https://tides.example/#/moon", "https://tides.example/?utm_source=mail#/moon", true]
   ])("%s and %s: %s", (one, other, same) => {
     expect(key(one) === key(other)).toBe(same);
+  });
+});
+
+// The second address is one that the page names or was redirected to.
+describe("another address of one page", () => {
+  it.each([
+    ["https://tides.example/2026/spring-tides", "https://tides.example/", false],
+    ["https://tides.example/2026/spring-tides", "https://tides.example/sorry?from=/2026/spring-tides", false],
+    ["https://tides.example/2026/spring-tides", "https://tides.example/2026", false],
+    ["https://tides.example/spring/index.html", "https://tides.example/index.html", false],
+    ["https://tides.example/view?id=41", "https://tides.example/view", false],
+    ["https://tides.example/view?id=41", "https://tides.example/view?id=42", false],
+    ["https://tides.example/", "https://tides.example/welcome", false],
+    ["https://tides.example/", "https://www.tides.example/", true],
+    ["https://tides.example/2026/spring-tides.html", "https://www.tides.example/spring-tides", true],
+    ["https://tides.example/2026/spring-tides?ref=mail", "https://tides.example/2026/spring-tides", true],
+    ["https://tides.example/view?id=41", "https://tides.example/41/spring-tides", true],
+    ["https://tides.example/watch?v=dQw4&list=a", "https://tides.example/watch?v=dQw4", true],
+    ["https://tides.example/spring-tides", "https://tides.example/spring-tides?page=2", false],
+    ["https://tides.example/spring-tides?page=2", "https://tides.example/spring-tides", false],
+    ["https://tides.example/spring-tides?page=2", "https://tides.example/spring-tides?page=3", false],
+    ["https://tides.example/spring-tides", "https://tides.example/spring-tides?ref=mail", true],
+    ["https://tides.example/read?id=1234", "https://tides.example/1234/title", true]
+  ])("%s as %s: %s", (own, other, same) => {
+    expect(samePlace(keyOf(own), keyOf(other))).toBe(same);
   });
 });
 
