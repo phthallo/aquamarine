@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -5485,6 +5485,9 @@ describe("note references", () => {
   }, 15000);
 
   it("adds a task on Auto with the people its paragraph names", async () => {
+    // The Friday written is the AI's day, 20 November.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 16, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
     const { host, server, store } = await community("people", (path, body) => {
       if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
       if (path !== "/ai/suggestions") return [];
@@ -5498,7 +5501,8 @@ describe("note references", () => {
     await store.refresh();
     saveAutonomy(store, "task", "auto");
     const { screen, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
-    typeAtEnd("meet with alice on friday\n");
+    // Not the line of the test above, whose answer is kept for the session.
+    typeAtEnd("meet with alice this friday\n");
 
     const task = await vi.waitFor(() => {
       const t = server.state.tasks.find((x: { title: string }) => x.title === "meet Alice");

@@ -1,5 +1,5 @@
 import { fieldsWithoutLinks } from "./markdown";
-import { ERRAND } from "./suggestions";
+import { ERRAND } from "./plan_words";
 import { datePhrases } from "./date_phrases";
 
 // Whether the tasks and events a note's lines describe are the writer's own.

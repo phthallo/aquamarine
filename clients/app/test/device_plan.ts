@@ -57,7 +57,7 @@ export function devicePlan(known: Known, today: string, title: string, body: str
     }
     for (const day of days) {
       const ref = day.refs[0] as DateRef;
-      const t = taskAt(blocks, places[i], b, day.from, day.to, !!ref.time);
+      const t = taskAt(blocks, places[i], b, day.from, day.to, !!ref.time, days.map((d) => ({ from: d.from - b.from, to: d.to - b.from })));
       const kind = t >= TASK_AT ? "task" : "event";
       const p = kind === "task" ? Math.min(t, day.confidence + 0.15) : day.confidence;
       const decision = decide({ kind, p, autonomy: kind === "task" ? "auto" : "suggest", moment: "settle", context: ref.date && ref.date < today ? 0 : ctx });

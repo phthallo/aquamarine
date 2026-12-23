@@ -5,7 +5,8 @@ import { wasmLoaded } from "./wasm";
 import { isoDate } from "./format";
 import { typoDistance, typoName } from "./fuzzy";
 import { dateWordSpans } from "./note_links";
-import { sentenceBounds, TABLE_ROW } from "./suggest_card";
+import { ERRAND, INTENT, isDeadline, NOT_INTENT, OCCASION, opensPlan, PLAN_WORD } from "./plan_words";
+import { clauseBounds, sentenceBounds, TABLE_ROW, type Span } from "./suggest_card";
 
 // Suggestions while writing: names of notes, people and tags, and day and
 // time phrases, found in the text of a note as it is typed. Everything here
@@ -296,7 +297,7 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
     }
   }
   // "3pm sydney in london" is worked out in the note, not a plan to make.
-  const phrases = convertsTime(plainLine(text), today) ? [] : datePhrases(masked, today, order);
+  const phrases = convertsTime(plainLine(text), today) ? [] : daysNamed(masked, today, order);
   for (const p of phrases) {
     // A match that will not show leaves the day free, and "12 May" is a day
     // whoever May is. A longer name ("Friday club") and "@may" keep theirs.
@@ -306,10 +307,7 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
     found = found.filter((f) => p.from >= f.to || p.to <= f.from);
     const [start, end] = sentenceBounds(text, p.from, p.to);
     // "called the landlord fri", "should i call fri?": not a plan to make.
-    const lower = (part: string) => withoutNames(plainLine(part), vocab).toLowerCase().replace(/['’]/g, "");
-    const [first, last] = ownClause(text, start, end, p.from, p.to);
-    const plan = !asked(lower(text.slice(start, end + 1))) && !been(lower(text.slice(first, last))) && !aboutPast(lower(text.slice(first, p.from)), lower(text.slice(p.to, last)))
-      && !(justPassed(p, text.slice(p.from, p.to), today) && !planned(text.slice(start, end)));
+    const plan = !asked(lowered(text.slice(start, end + 1), vocab)) && !dayGone(text, p, vocab, today);
     const sure = plan ? dateConfidence(p) : Math.min(dateConfidence(p), SHOW_AT - 0.1);
     found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time, ...(p.end ? { end: p.end } : {}), ...(p.weekday_differs ? { weekdayDiffers: true } : {}) }], confidence: sure });
   }
@@ -454,26 +452,44 @@ export function dayInContext(phrase: Pick<DatePhrase, "date" | "day">, context: 
   return addDays(context.date, (new Date(y, m - 1, d).getDay() + 6) % 7);
 }
 
+// The days and times in `text`, with "tuesday next week" as the one day it
+// names.
+export function daysNamed(text: string, today: string, order: DateOrder): DatePhrase[] {
+  const out: DatePhrase[] = [];
+  for (const p of datePhrases(text, today, order)) {
+    const last = out.at(-1);
+    const pair = last && /^\s*$/.test(text.slice(last.to, p.from)) ? [last, p] : [];
+    const weekday = pair.find((x) => x.day === "weekday");
+    const week = pair.find((x) => x.day === "week");
+    if (weekday && week) out[out.length - 1] = { from: last!.from, to: p.to, day: "relative", date: dayInContext(weekday, { date: week.date!, week: true, text: "" }), time: weekday.time ?? week.time, end: weekday.end ?? week.end ?? null };
+    else out.push(p);
+  }
+  return out;
+}
+
 // At or above this, a day or time is taken as a task's due date rather
 // than an event.
 export const TASK_AT = 0.5;
-
-// Appointments and occasions, which are events on their day even without a
-// time.
-const OCCASION = /\b(?:appts?|appointments?|dentist|doctors?|dr|gp|vet|physio|therapy|therapist|haircut|class|classes|lecture|seminar|lesson|tutorial|flight|exam|exams|midterm|quiz|party|bday|birthday|wedding|funeral|housewarming|reservation|dinner|concert|gig|conf|conference|offsite|retreat|interview|gym|yoga|rehearsal|standup|stand-up|webinar|visit|visiting|trip|holiday|vacation)\b/i;
 
 // How likely the day at [from, to) in `block`, at `place`, is a task's due
 // day rather than an event's, by the sentence it is in. A to-do is a task,
 // more so in a list or under a lead-in. A question, something done, or a
 // sentence about something ("the landlord comes on friday") is an event,
 // as is one with a clock time or an occasion. Other plans on a day ("meet
-// greg friday", "landlord on friday") are less sure tasks.
-export function taskAt(blocks: Block[], place: Place | undefined, block: Block, from: number, to: number, time: boolean) {
+// greg friday", "landlord on friday") are less sure tasks. A plan named
+// after a to-do ("need to pay rent friday and gym 6pm") is read on its own,
+// parted from it by `days`, the others in the block.
+export function taskAt(blocks: Block[], place: Place | undefined, block: Block, from: number, to: number, time: boolean, days: Span[] = []) {
   const listed = block.level != null || !!place?.chain.some((j) => blocks[j].heading == null && blocks[j].level == null);
-  const [start, end] = sentenceBounds(block.text, from - block.from, to - block.from);
-  const whole = !block.text.slice(0, start).trim() && !block.text.slice(end).trim();
-  const sentence = block.text.slice(start, end);
-  if ((whole && block.task) || isTodo(sentence)) return listed ? 0.85 : 0.75;
+  const [a, b] = [from - block.from, to - block.from];
+  const bounds = sentenceBounds(block.text, a, b);
+  const whole = !block.text.slice(0, bounds[0]).trim() && !block.text.slice(bounds[1]).trim();
+  const clause = clauseBounds(block.text, a, b, days);
+  const before = block.text.slice(bounds[0], clause[0]);
+  // "need to cancel gym friday and yoga saturday" cancels both.
+  const own = !!before.trim() && !PLAN_WORD.test(before) && !isDeadline(block.text.slice(clause[0], a), block.text.slice(a, b)) && opensPlan(block.text.slice(clause[0], a), block.text.slice(b, clause[1]));
+  const sentence = block.text.slice(...(own ? clause : bounds));
+  if ((whole && block.task && (!own || block.box)) || isTodo(sentence)) return listed ? 0.85 : 0.75;
   const plain = plainLine(sentence).toLowerCase().replace(/['’]/g, "");
   if (unsure(plain) || /^(?:who|what|when|where|why|how|did|do|does|is|are|can|could|will|would|shall)\b/.test(plain) || /^(?:the|a|an|our|his|her|their|my)\s+\p{L}+\s+\p{L}+s\b/u.test(plain)) return 0.1;
   return time || OCCASION.test(sentence) ? 0.3 : 0.6;
@@ -492,10 +508,6 @@ export function isTodo(text: string) {
   return line.split(/\s+-\s+|:\s+|;\s*/).some((clause) => ERRAND.has(clause.match(/^[a-z/]+/)?.[0] ?? "")) && !datePhrases(text).some((p) => p.time);
 }
 
-const INTENT = /\b(?:needs?\s+(?:to|2)|gotta|have\s+(?:to|2)|has\s+to|must|should|dont\s+forget|do\s+not\s+forget|remember\s+to|pls|plz|please|todo|tbd|asap|due)\b/;
-// "you must be joking", "should have called", "i have to say".
-const NOT_INTENT = /\b(?:must|should|have\s+to|has\s+to)\s+(?:be|have|say|admit|agree)\b/;
-export const ERRAND = new Set(["call", "ring", "phone", "email", "text", "msg", "message", "ping", "contact", "pay", "buy", "pick", "book", "order", "send", "post", "mail", "finish", "submit", "renew", "cancel", "fix", "return", "schedule", "reschedule", "write", "reply", "check", "review", "clean", "sign", "file", "print", "ask", "tell", "remind", "follow", "f/u", "fu", "prep", "prepare", "update", "upload", "bring", "collect", "drop", "apply", "register", "ship", "deploy", "chase", "confirm", "invite", "organise", "organize", "research", "read"]);
 const PAST = new Set(["met", "went", "had", "did", "sent", "paid", "spoke", "told", "saw", "took", "gave", "made", "bought", "rang", "wrote", "left", "came", "ate", "drank", "was", "were", "already", "finally"]);
 // Past forms that state a plan: "booked dentist fri".
 const PLANNED = new Set(["booked", "scheduled", "rescheduled", "arranged", "planned", "confirmed", "moved", "invited", "reserved", "agreed"]);
@@ -634,6 +646,17 @@ function justPassed(p: DatePhrase, words: string, today: string) {
   const [y, m, d] = p.date.split("-").map(Number);
   const before = isoDate(new Date(y - 1, m - 1, d));
   return before < today && before >= addDays(today, -60);
+}
+
+const lowered = (part: string, vocab: Vocabulary) => withoutNames(plainLine(part), vocab).toLowerCase().replace(/['’]/g, "");
+
+// Whether the words around the day or time `p` say that it has been: "pay
+// sam back for dinner last friday".
+export function dayGone(text: string, p: DatePhrase, vocab: Vocabulary, today: string) {
+  const [start, end] = sentenceBounds(text, p.from, p.to);
+  const [first, last] = ownClause(text, start, end, p.from, p.to);
+  return been(lowered(text.slice(first, last), vocab)) || aboutPast(lowered(text.slice(first, p.from), vocab), lowered(text.slice(p.to, last), vocab))
+    || (justPassed(p, text.slice(p.from, p.to), today) && !planned(text.slice(start, end)));
 }
 
 const planned = (sentence: string) => isTodo(sentence) || OCCASION.test(sentence) || /\b(?:next\s+year|will|going\s+to|gonna)\b/i.test(sentence)

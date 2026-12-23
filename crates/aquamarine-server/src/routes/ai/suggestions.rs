@@ -887,7 +887,10 @@ appointment or occasion (dentist, doctor, appt, class, flight, exam, party, dinn
 reservation). Meeting, seeing or catching up with someone on a day with no clock time \
 is a task due that day. Calling, paying, sending, booking or finishing something is a \
 task, due on a day if one is given. A to-do with no day is still a task, with due_on \
-blank.
+blank. \"need to\", \"must\" and the like are about their own clause only: \"need to pay \
+rent friday, and dinner with Theo saturday 7pm\" is a task and an event. A verb that \
+takes both is about both: \"need to cancel gym friday and yoga saturday\" is two tasks, \
+cancel gym and cancel yoga. A task whose words name a clock time has it in scheduled_at.
 - A line starting with TODO, todo or [ ] is a task. \"greg -> send slides\", \
 \"greg → send slides\" and \"greg to send deck by fri\" are tasks for that person, titled \
 as what they do (\"Greg sends slides\"), and the name is also a person.

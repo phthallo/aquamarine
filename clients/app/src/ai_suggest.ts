@@ -119,6 +119,8 @@ export interface AiShown {
   // Kept on the device for a paragraph the note opened with; what was done
   // with it then is not known, so it is never applied without asking.
   reopened?: boolean;
+  // The time written for a task or event whose day nothing names.
+  at?: { time: string; end: string | null };
 }
 
 // A match the editor already shows, in editor offsets, sent so the server
