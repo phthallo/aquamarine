@@ -18,6 +18,12 @@ export function fmtMinutes(minutes: number | null | undefined) {
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
 
+// How long before a task's time its reminder comes, whole days as days.
+export function fmtBefore(minutes: number) {
+  if (minutes === 0) return "At the time";
+  return `${minutes % 1440 === 0 ? `${minutes / 1440} ${minutes === 1440 ? "day" : "days"}` : fmtMinutes(minutes)} before`;
+}
+
 // Clock style, as the web routine timer shows it: 4:05 or 1:02:10.
 export function fmtClock(seconds: number) {
   const s = Math.abs(seconds);

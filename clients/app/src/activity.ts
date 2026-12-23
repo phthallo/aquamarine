@@ -4,6 +4,7 @@
 import type { Api } from "./api";
 import type { AiAction } from "./types";
 import { isSentNotification, itemLabel, kindSummary } from "./ai_session";
+import { FIELD_LABELS } from "./field_labels";
 
 export type WriterKind = "you" | "member" | "ai" | "workflow" | "agent" | "mcp" | "client" | "extension" | "sync" | "server";
 
@@ -135,13 +136,40 @@ export function writerHue(kind: WriterKind) {
   }
 }
 
+// Labels that need more words inside a sentence.
+const IN_WORDS: Record<string, string> = {
+  due_on: "due date", scheduled_at: "scheduled time", actual_minutes: "time taken", encrypted_text: "text"
+};
+// A receipt has no values, so it can't say which of the two happened.
+const SWITCHED: Record<string, string> = {
+  archived_at: "archived or restored", paused_at: "paused or resumed", favorite: "starred or unstarred",
+  all_day: "all day turned on or off", template: "started or stopped using as template", draft: "kept or returned to draft"
+};
+
+// The fields an item changed, in the app's words: "changed title, due date
+// +1, paused or resumed", with at most `most` named after "changed". "" for none.
+export function changedFields(item: ReceiptItem, most = Infinity): string {
+  const word = (f: string) => {
+    if (f === "parent_id" && item.record_type === "Page") return "folder";
+    if (f === "page_id" && item.record_type === "Project") return "note";
+    return IN_WORDS[f] ?? FIELD_LABELS[f]?.toLowerCase() ?? f.replace(/_/g, " ");
+  };
+  // Completing a task sets its status and ends a pause.
+  const fields = item.action === "completed" ? item.fields.filter((f) => f !== "status" && f !== "paused_at") : item.fields;
+  // Encrypting a note changes both its body and its encrypted text.
+  const set = [...new Set(fields.filter((f) => !SWITCHED[f]).map(word))];
+  const more = set.length > most ? ` +${set.length - most}` : "";
+  const changed = set.length ? [`changed ${set.slice(0, most).join(", ")}${more}`] : [];
+  return [...changed, ...fields.flatMap((f) => SWITCHED[f] ?? [])].join(", ");
+}
+
 // The line under the verb: where the change came from and what it touched.
 export function sourceLine(r: Receipt): string {
   const parts: string[] = [];
   // The writer's name is beside the row; its kind says what that name is.
   if (!["you", "member", "ai", "server"].includes(r.writer.kind)) parts.push(writerLabel(r.writer.kind));
-  const fields = r.items.length === 1 ? r.items[0].fields : [];
-  if (fields.length) parts.push(`changed ${fields.slice(0, 3).join(", ").replace(/_/g, " ")}${fields.length > 3 ? ` +${fields.length - 3}` : ""}`);
+  const fields = r.items.length === 1 ? changedFields(r.items[0], 3) : "";
+  if (fields) parts.push(fields);
   if (r.saves && r.saves > 1) parts.push(`${r.saves} saves`);
   const statuses = new Set(r.actions.map((a) => a.status));
   // A sent notification stays sent when the rest of its run is undone.

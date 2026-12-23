@@ -54,6 +54,43 @@ describe("a receipt's record with no title to show", () => {
   });
 });
 
+describe("the fields a receipt changed", () => {
+  it.each([
+    ["Task", ["title", "due_on", "scheduled_at", "project_id"], "changed title, due date, scheduled time +1"],
+    ["Task", ["parent_id", "page_id", "blocked_by"], "changed parent task, linked note, blocked by"],
+    ["Page", ["parent_id"], "changed folder"],
+    ["Project", ["color", "page_id"], "changed colour, note"],
+    ["Page", ["encrypted_text"], "changed text"],
+    // Encrypting a note.
+    ["Page", ["title", "body", "encrypted_text"], "changed title, text"],
+    ["Page", ["archived_at"], "archived or restored"],
+    ["Page", ["template", "draft"], "started or stopped using as template, kept or returned to draft"],
+    ["CalendarEvent", ["starts_at", "all_day"], "changed start, all day turned on or off"],
+    ["Task", ["paused_at", "assignee_id"], "changed assignee, paused or resumed"],
+    // A field this version doesn't know.
+    ["ExtensionRecord", ["renews_on"], "changed renews on"]
+  ])("of a %s, %j, read %s", (record_type, fields, want) => {
+    expect(sourceLine({ ...added, items: [{ ...added.items[0], record_type, action: "updated", fields }] })).toBe(want);
+  });
+
+  it("leave out what completing a task sets", () => {
+    const done = (fields: string[]) => sourceLine({ ...added, items: [{ ...added.items[0], action: "completed", fields }] });
+    expect(done(["status", "paused_at"])).toBe("");
+    expect(done(["status", "actual_minutes"])).toBe("changed time taken");
+  });
+
+  const done: Receipt["items"][0] = { ...added.items[0], action: "completed", fields: ["status"] };
+  const edited: Receipt["items"][0] = { ...done, record_id: "t2", title: "Pay rent", action: "updated", fields: ["title", "due_on", "priority", "tags"] };
+  it.each([
+    ["no action that the title gives", [done], [["Call the bank"]]],
+    ["the action of each of several records", [done, edited], [["Call the bank", "completed"], ["Pay rent", "changed title, due date, priority, tags"]]]
+  ])("show in the sheet with %s", async (_, items, want) => {
+    await open([{ ...added, count: items.length, items }], ["receipt", added.id]);
+    const lines = () => [...document.querySelectorAll(".activity-items li")].map((li) => [...li.querySelectorAll("span")].map((s) => s.textContent));
+    await vi.waitFor(() => expect(lines()).toEqual(want));
+  });
+});
+
 describe("a notification from a workflow", () => {
   const sent = { ...aiRun.actions[0], id: "x2", tool: "notify_me", summary: "Notify you: “Badges are printed”" };
   const run = (...actions: Receipt["actions"]): Receipt => ({ ...aiRun, writer: { kind: "workflow", name: "Printer", extension_id: null }, actions });
@@ -82,7 +119,7 @@ describe("Activity", () => {
       ["Printer Sent notification Badges are printed", []],
       ["Sort Updated note Note 2", []]
     ]);
-    expect(rows()[3].querySelector(".snippet")!.textContent).toBe("Workflow, changed body");
+    expect(rows()[3].querySelector(".snippet")!.textContent).toBe("Workflow, changed text");
     [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Show more")!.click();
     await vi.waitFor(() => expect(rows()).toHaveLength(52));
     expect(asked()).toEqual(["?limit=50", "?after=c%3A48&limit=50"]);

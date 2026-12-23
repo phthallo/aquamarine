@@ -9,7 +9,8 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, summaryText, targetOf, type BulkVerb } from "../ai_session";
-import { fmtDay, fmtMinutes, isoDate, noteTitle, parseTime } from "../format";
+import { FIELD_LABELS } from "../field_labels";
+import { fmtBefore, fmtDay, fmtMinutes, isoDate, noteTitle, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
 import { TIME_PASSED, timePassed } from "../event_times";
 import { todayOf } from "../needs";
@@ -241,28 +242,27 @@ function fieldChange(store: Store, task: Task, key: string, next: unknown): { la
     if (value == null || value === "" || (Array.isArray(value) && !value.length)) return "none";
     switch (key) {
       case "due_on": return fmtDay(String(value), today);
-      case "scheduled_at": { const at = parseTime(String(value)); return at ? `${fmtDay(isoDate(at), today)} ${store.clock(String(value))}` : String(value); }
+      case "scheduled_at": case "snoozed_until": { const at = parseTime(String(value)); return at ? `${fmtDay(isoDate(at), today)} ${store.clock(String(value))}` : String(value); }
       case "duration_minutes": return fmtMinutes(Number(value)) || "none";
       case "priority": return PRIORITIES[Number(value)]?.[1] || String(value);
       case "project_id": return store.projects.get(String(value))?.name || "a project";
       case "page_id": { const page = store.pages.get(String(value)); return page?.title ? noteTitle(page) : "a note"; }
       case "parent_id": return store.tasks.get(String(value))?.title || "a task";
+      case "reminder_minutes": return fmtBefore(Number(value));
+      case "assignee": return String(value).toLowerCase() === "me" ? store.memberName(store.me?.user.id) || "you" : store.memberName(String(value)) || String(value);
+      case "blocked_by": return (value as string[]).map((id) => store.tasks.get(id)?.title || "a task").join(", ");
       case "tags": return (value as string[]).map((t) => `#${t}`).join(" ");
       case "notes": return "edited";
       case "record_refs": return `${(value as unknown[]).length} links`;
       default: return String(value);
     }
   };
-  const label = LABELS[key] || key;
+  const label = FIELD_LABELS[key] || key;
   if (key === "notes") return { label, from: "", to: "edited" };
-  const from = show(task[key as keyof Task]), to = show(next);
+  const now = key === "assignee" ? task.assignee_id && (store.memberName(task.assignee_id) || "a former member") : task[key as keyof Task];
+  const from = show(now), to = show(next);
   return from === to ? null : { label, from, to };
 }
-
-const LABELS: Record<string, string> = {
-  title: "Title", priority: "Priority", due_on: "Due", scheduled_at: "Scheduled", duration_minutes: "Duration",
-  project_id: "Project", page_id: "Note", parent_id: "Parent", tags: "Tags", notes: "Notes", record_refs: "Links"
-};
 
 function changeLines(store: Store, task: Task, action: AiAction): JSX.Element {
   if (action.tool === "tasks_complete") return <span class="ai-field">Mark done</span>;
