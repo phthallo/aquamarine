@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use aquamarine_core::people::EVERYDAY;
 use aquamarine_core::typo::{self, WEEKDAYS, distance as typo_distance};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -791,13 +792,31 @@ async fn estimate_values(
     })))
 }
 
-const CLASSIFY_SYSTEM: &str = "You sort paragraphs from a person's own notes. For each \
+// A macro, so `concat!` can put the same words in every prompt.
+macro_rules! person_meaning {
+    () => {
+        "a named person the writer knows or deals with, such as anyone they meet, call or \
+message, or a name under \"Attendees:\"; a name you do not recognise counts even with no \
+context, as in \"Priya got the promotion\" or a bare list of names; a musician, author, \
+politician or other public figure whom the writer only mentions does not count, whether you \
+recognise the name or the text shows it, as in \"listening to Mereba's new album\"; a \
+character in a story or game never counts, even one the writer made up, as in \"Kael drew \
+his sword\""
+    };
+}
+/// What counts as a person, for the decision model's question too.
+pub(super) const PERSON: &str = person_meaning!();
+
+const CLASSIFY_SYSTEM: &str = concat!(
+    "You sort paragraphs from a person's own notes. For each \
 paragraph id, give every choice the probability, from 0 to 1, that the paragraph asks \
 for or clearly mentions a new record of that kind:
 - task: something the writer has to do
 - event: something that happens at a time or on a day
 - note: a topic worth a note of its own
-- person: a named person
+- person: ",
+    person_meaning!(),
+    "
 - link: a web address
 A paragraph may start with \"(under: ...)\": the headings and lines it sits under. \
 Score the paragraph itself, read in that context, so \"pay rent\" under \"next week i \
@@ -808,9 +827,11 @@ with typos, shorthand, missing capitals and punctuation and any word order \
 already done (\"called mum\"), a question or a maybe is no task or event. Only the \
 writer's own plans are tasks or events: a character's plan in a story, a step in an \
 example, recipe or how-to, or the sender's own plans in a pasted email are not.
-Most paragraphs mention none, so most probabilities are low.";
+Most paragraphs mention none, so most probabilities are low."
+);
 
-const EXTRACT_SYSTEM: &str = "You read paragraphs from a person's own notes and propose \
+const EXTRACT_SYSTEM: &str = concat!(
+    "You read paragraphs from a person's own notes and propose \
 new records: task, event, note, person or link.
 
 Rules:
@@ -870,6 +891,9 @@ blank.
 - A line starting with TODO, todo or [ ] is a task. \"greg -> send slides\", \
 \"greg → send slides\" and \"greg to send deck by fri\" are tasks for that person, titled \
 as what they do (\"Greg sends slides\"), and the name is also a person.
+- A person is ",
+    person_meaning!(),
+    ". A public figure who is an existing record is a person.
 - Under a line like \"Attendees:\" or \"Present:\", each name is a person. Under a \
 heading or line like \"Action items:\", \"AIs:\" or \"Next steps:\", each line is a task.
 - Something already done or past (\"met with greg yesterday\", \"called mum\"), a \
@@ -897,7 +921,8 @@ that record. A link can be about an existing note.
 is one of them, written in any case (\"greg\" for Greg), is a person with that same_as. \
 An existing record of kind \"record\" is an entry in the collection it names, such as a \
 recipe; words that name one are a link with that same_as and its title.
-- Propose nothing for a paragraph that asks for nothing.";
+- Propose nothing for a paragraph that asks for nothing."
+);
 
 fn classify_schema(choices: &[&str]) -> Value {
     json!({
@@ -1056,6 +1081,7 @@ fn suggest(
         flagged = flag(&scores);
         trace.labelled_by = "default after the decision model flagged nothing";
     }
+    flag_people(&mut flagged, paragraphs, candidates);
     trace.flagged = flagged.len();
     let (read, checked) = std::thread::scope(|s| {
         let checking = want_checks
@@ -1326,6 +1352,56 @@ fn flag(scores: &[Vec<Score>]) -> Vec<(usize, Vec<&'static str>)> {
             (!kinds.is_empty()).then_some((i, kinds))
         })
         .collect()
+}
+
+/// Titles that a name starts with, which alone name no one.
+const TITLES: &[&str] = &["dr", "mr", "mrs", "ms", "mx", "prof", "the"];
+
+/// Whether `text` has a person's whole name in any case, or their first name
+/// with a capital. An everyday word that starts a sentence is no name.
+fn names_person(text: &str, title: &str) -> bool {
+    let name: Vec<String> = words_of(title).map(str::to_lowercase).collect();
+    let Some(first) = name.first() else {
+        return false;
+    };
+    let words: Vec<String> = words_of(text).map(str::to_lowercase).collect();
+    if name.len() > 1 && words.windows(name.len()).any(|w| w == name) {
+        return true;
+    }
+    if TITLES.contains(&first.as_str()) {
+        return false;
+    }
+    let everyday = EVERYDAY.contains(&first.as_str());
+    text.split(['.', '!', '?', ':', '\n']).any(|sentence| {
+        words_of(sentence).enumerate().any(|(i, word)| {
+            word.starts_with(char::is_uppercase)
+                && word.to_lowercase() == *first
+                && !(everyday && i == 0)
+        })
+    })
+}
+
+/// Flags a paragraph for `person` when it names a person sent as a
+/// candidate. The labels are made without the candidates, so they leave out
+/// a public figure whom the user has in People.
+fn flag_people(
+    flagged: &mut Vec<(usize, Vec<&'static str>)>,
+    paragraphs: &[Paragraph],
+    candidates: &[Candidate],
+) {
+    for (i, paragraph) in paragraphs.iter().enumerate() {
+        let named = candidates
+            .iter()
+            .any(|c| c.kind == "person" && names_person(&paragraph.text, &c.title));
+        if !named || done(&paragraph.text) {
+            continue;
+        }
+        match flagged.binary_search_by_key(&i, |(at, _)| *at) {
+            Ok(at) if flagged[at].1.contains(&"person") => {}
+            Ok(at) => flagged[at].1.push("person"),
+            Err(at) => flagged.insert(at, (i, vec!["person"])),
+        }
+    }
 }
 
 /// How one request went, by count only: no text, so the app can show it.
@@ -2216,6 +2292,50 @@ mod tests {
         let mut low = raw.clone();
         low["confidence"] = json!(0.3);
         assert_eq!(validate(&low, text, today(), Tz::UTC), None);
+    }
+
+    #[test]
+    fn a_person_sent_as_a_candidate_is_read_for_even_when_the_labels_leave_them_out() {
+        let candidates = references::candidates(
+            Some(&json!([
+                { "id": "people/a", "kind": "person", "title": "Ada Palmer", "collection": "People" },
+                { "id": "people/w", "kind": "person", "title": "Will Smith", "collection": "People" },
+                { "id": "people/d", "kind": "person", "title": "Dr Patel", "collection": "People" },
+                { "id": "recipes/r", "kind": "record", "title": "Stew", "collection": "Recipes" },
+            ])),
+            &CANDIDATE_KINDS,
+        )
+        .unwrap();
+        for (text, labelled, want) in [
+            ("reading ada palmer again", vec![], vec!["person"]),
+            ("lunch with Ada", vec!["task"], vec!["task", "person"]),
+            ("lunch with Ada", vec!["person"], vec!["person"]),
+            ("lunch with Will", vec![], vec!["person"]),
+            ("I will pay rent", vec![], vec![]),
+            ("- Will you call?", vec![], vec![]),
+            ("will smith again", vec![], vec!["person"]),
+            ("see the dr", vec![], vec![]),
+            ("See dr patel", vec![], vec!["person"]),
+            ("the adapter broke", vec![], vec![]),
+            ("stew was good", vec![], vec![]),
+            ("- [x] call Ada", vec![], vec![]),
+        ] {
+            let paragraphs = [under("", "Nothing here."), under("", text)];
+            let mut flagged = if labelled.is_empty() {
+                vec![]
+            } else {
+                vec![(1, labelled)]
+            };
+            flag_people(&mut flagged, &paragraphs, &candidates);
+            let kinds: Vec<_> = flagged
+                .into_iter()
+                .flat_map(|(i, k)| {
+                    assert_eq!(i, 1, "{text}");
+                    k
+                })
+                .collect();
+            assert_eq!(kinds, want, "{text}");
+        }
     }
 
     #[test]

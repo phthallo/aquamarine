@@ -113,6 +113,7 @@ The model is told how notes are written:
 - "w/" (with), "re" or "re:" (about), "b4" (before), "asap", "mtg" (meeting), "appt" (appointment), "fu" or "f/u" (follow up). Titles are written out in full words.
 - A line starting with "TODO", "todo" or "[ ]" is a task. The device also treats a date on a "TODO" line as a task's due date.
 - "greg -> send slides", "greg → send slides" and "greg to send deck by fri" are tasks titled as what the person does ("Greg sends slides"), with the person as a separate suggestion.
+- A person is someone the writer knows or deals with. A name the model does not recognise counts even with no context ("Priya got the promotion", or a bare list of names). A musician, author, politician or other public figure whom the writer only mentions is left out, whether the model recognises the name or the words show it ("listening to Mereba's new album"). A character in a story or game is always left out, one the writer made up included. A public figure already in People is still linked.
 - Under "Attendees:" or "Present:", each name is a person. Under "Action items:", "AIs:" or "Next steps:", each line is a task.
 - Something already done ("met with greg yesterday", "called mum") gives no task or event, at most the people in it.
 - A name written in lower case ("greg") that is someone in People is that person. Words naming an entry of another collection ("wings" for the recipe "Hot wings") are a link to it.
