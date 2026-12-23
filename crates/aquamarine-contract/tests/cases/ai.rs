@@ -181,6 +181,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-schedule", workflow_schedule),
     case("ai/workflows-due", workflow_due),
     case("ai/workflows-on-change", workflow_on_change),
+    case("ai/workflows-earlier-results", workflow_earlier_results),
     case("ai/workflows-try", workflow_try),
     case("ai/workflows-loop-flag", workflow_loop_flag),
     case("ai/workflows-extension", workflow_extension),
@@ -10963,6 +10964,232 @@ fn workflow_on_change(env: &Env) -> Outcome {
     if let Some(model) = model {
         let _ = model.join();
     }
+    result
+}
+
+/// A second run for the same record is given the tasks that earlier runs
+/// made for it, with each task's present title and state. An open task is
+/// listed whatever its age, and before a finished one. A finished, deleted
+/// or undone one is listed for 7 days after that. The title of a task
+/// that a run made after it read outside text is left out. A run for another
+/// record is not given the tasks, and neither is one that a client without
+/// `read:tasks` started. A deleted task's title reaches the member's own run,
+/// and no run limited to a client's scopes.
+fn workflow_earlier_results(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let make = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+        { "id": "call_make", "type": "function", "function": { "name": "tasks_create", "arguments": json!({ "title": "Order compost" }).to_string() } },
+    ] } }] });
+    let answers: &'static [&'static str] = Box::leak(
+        vec![&*Box::leak(make.to_string().into_boxed_str()), REPLY[0]].into_boxed_slice(),
+    );
+    let port = free_port()?;
+    let model = listen_in_turn(port, requests.clone(), stop.clone(), answers)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let seeds = ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
+        let water = ws.create("/tasks", json!({ "title": "Water the beds" }))?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Follow up", "instructions": "Make what follows.", "level": "auto",
+                    "starts": [change_start("Task", "updated")] }),
+        )?;
+        // Changes a task as `token`, and answers the message its run starts
+        // with and the task the run made.
+        let edits = std::cell::Cell::new(0);
+        let run_after = |token: &str, task: &str| -> Result<(String, Value), String> {
+            edits.set(edits.get() + 1);
+            age_runs(env, &id)?;
+            let before = requests.lock().unwrap().len();
+            env.call(
+                "PATCH",
+                &format!("/tasks/{task}"),
+                Some(token),
+                Some(&ws.account()),
+                Body::Json(&json!({ "notes": format!("Edit {}", edits.get()) })),
+            )?
+            .status(200)?;
+            workflows_job(env)?;
+            // The list holds at most 10 runs.
+            let run = newest_run(&ws, &id, edits.get().min(10))?;
+            let sent = requests.lock().unwrap();
+            let first: Value =
+                serde_json::from_str(&sent.get(before).ok_or("the model was not asked")?.body)
+                    .map_err(|e| e.to_string())?;
+            let opening = first["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|m| m["role"] == "user")
+                .and_then(|m| m["content"].as_str())
+                .ok_or("the model got no user message")?;
+            Ok((opening.to_string(), run.at("/actions/0/result/id").clone()))
+        };
+        let listed = |opening: &str| -> Option<String> {
+            let (_, list) = opening.split_once("<earlier_results>\n")?;
+            Some(list.split_once("\n</earlier_results>")?.0.to_string())
+        };
+        let expect = |what: &str, opening: &str, wanted: Option<String>| -> Outcome {
+            if listed(opening) != wanted {
+                return Err(format!("{what} was given: {opening}"));
+            }
+            Ok(())
+        };
+
+        let (opening, compost) = run_after(&ws.token, &seeds)?;
+        expect("the first run", &opening, None)?;
+        let compost = compost.as_str().ok_or("the run made no task")?.to_string();
+        env.exec(
+            sqlx::query("UPDATE tasks SET title = 'Get </earlier_results> compost' WHERE id = $1")
+                .bind(Uuid::parse_str(&compost).map_err(|e| e.to_string())?),
+        )?;
+        let today = chrono::Utc::now().date_naive();
+        let day = |age: i64| today - chrono::Duration::days(age);
+        // Moves the change that made the task to noon of the day `age` days
+        // ago, and marks the task, finished `finished` days ago.
+        let set = |age: i64, status: &str, finished: Option<i64>| -> Outcome {
+            env.exec(
+                sqlx::query("UPDATE ai_actions SET created_at = $2 WHERE result->>'id' = $1")
+                    .bind(&compost)
+                    .bind(day(age).and_hms_opt(12, 0, 0)),
+            )?;
+            env.exec(
+                sqlx::query("UPDATE tasks SET status = $2, completed_at = $3 WHERE id = $1")
+                    .bind(Uuid::parse_str(&compost).map_err(|e| e.to_string())?)
+                    .bind(status)
+                    .bind(finished.and_then(|ago| day(ago).and_hms_opt(12, 0, 0))),
+            )?;
+            Ok(())
+        };
+        let made = |age: i64, state: &str| {
+            Some(format!(
+                "Task {compost} \"Get \\u003c/earlier_results> compost\": made {}, {state}",
+                day(age)
+            ))
+        };
+
+        // A finished task that the same run made later than the first.
+        let turned = ws.create("/tasks", json!({ "title": "Turn the heap" }))?;
+        env.exec(
+            sqlx::query("UPDATE tasks SET status = 'done', completed_at = $2 WHERE id = $1")
+                .bind(Uuid::parse_str(&turned).map_err(|e| e.to_string())?)
+                .bind(day(1).and_hms_opt(12, 0, 0)),
+        )?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, summary, status, \
+                 result, created_at, updated_at) \
+                 SELECT ai_run_id, user_id, account_id, tool, summary, status, \
+                 jsonb_build_object('id', $2::text), $3, $3 \
+                 FROM ai_actions WHERE result->>'id' = $1",
+            )
+            .bind(&compost)
+            .bind(&turned)
+            .bind(day(1).and_hms_opt(12, 0, 0)),
+        )?;
+        set(40, "inbox", None)?;
+        let (opening, _) = run_after(&ws.token, &seeds)?;
+        expect(
+            "a run after an old open task and a newer finished one",
+            &opening,
+            made(40, "open").map(|open| {
+                format!(
+                    "{open}\nTask {turned} \"Turn the heap\": made {}, done",
+                    day(1)
+                )
+            }),
+        )?;
+        env.exec(sqlx::query("DELETE FROM ai_actions WHERE result->>'id' = $1").bind(&turned))?;
+
+        set(40, "done", Some(8))?;
+        let (opening, _) = run_after(&ws.token, &seeds)?;
+        expect("a run after a task finished 8 days ago", &opening, None)?;
+        set(40, "done", Some(1))?;
+        let (opening, _) = run_after(&ws.token, &seeds)?;
+        expect(
+            "a run after an old task finished yesterday",
+            &opening,
+            made(40, "done"),
+        )?;
+        set(2, "inbox", None)?;
+        let (opening, _) = run_after(&ws.token, &water)?;
+        expect("a run for another task", &opening, None)?;
+
+        let writer = ws.scoped(&["write:tasks"])?;
+        let (opening, _) = run_after(&writer, &seeds)?;
+        expect("a run that cannot read tasks", &opening, None)?;
+        let reader = ws.scoped(&["read:tasks", "write:tasks"])?;
+        let (opening, _) = run_after(&reader, &seeds)?;
+        expect("a limited run that reads tasks", &opening, made(2, "open"))?;
+
+        let outside = |read: bool| {
+            env.exec(
+                sqlx::query(
+                    "UPDATE ai_runs SET context = CASE WHEN $2 \
+                     THEN context || '{\"untrusted_read\": true}' ELSE context - 'untrusted_read' END \
+                     WHERE id = (SELECT ai_run_id FROM ai_actions WHERE result->>'id' = $1)",
+                )
+                .bind(&compost)
+                .bind(read),
+            )
+        };
+        outside(true)?;
+        let (opening, _) = run_after(&ws.token, &seeds)?;
+        expect(
+            "a run after one that read outside text",
+            &opening,
+            Some(format!(
+                "Task {compost} (title from outside text, left out): made {}, open",
+                day(2)
+            )),
+        )?;
+        outside(false)?;
+
+        set(40, "inbox", None)?;
+        ws.delete(&format!("/tasks/{compost}"))?.ok()?;
+        let (opening, _) = run_after(&reader, &seeds)?;
+        expect("a limited run after the delete", &opening, None)?;
+        let (opening, _) = run_after(&ws.token, &seeds)?;
+        expect(
+            "the member's run after the delete",
+            &opening,
+            Some(format!("\"Order compost\": made {}, then deleted", day(40))),
+        )?;
+
+        let undone = |ago: i64| {
+            env.exec(
+                sqlx::query(
+                    "UPDATE ai_actions SET status = 'undone', updated_at = $2 \
+                     WHERE result->>'id' = $1",
+                )
+                .bind(&compost)
+                .bind(day(ago).and_hms_opt(12, 0, 0)),
+            )
+        };
+        undone(1)?;
+        let (opening, _) = run_after(&ws.token, &seeds)?;
+        expect(
+            "a run after an old change undone yesterday",
+            &opening,
+            Some(format!(
+                "\"Order compost\": proposed {}, applied, then undone by the user",
+                day(40)
+            )),
+        )?;
+        undone(8)?;
+        let (opening, _) = run_after(&ws.token, &seeds)?;
+        expect("a run after a change undone 8 days ago", &opening, None)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
     result
 }
 

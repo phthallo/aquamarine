@@ -1916,8 +1916,29 @@ task's completion reads `completed` when the workflow has that start, and
 task or event changed here, by anyone, is pushed to the provider and pulled
 back, sometimes more than once (case `ai/workflows-sync-echo`). A change really made at the
 provider inside those 10 minutes is left out with it.
+
 Each cursor reads past the other cursor's changes without handling them,
 and moves to the newest row read for its run.
+
+A run on the server that has `<changed_records>` and the `tasks_list` tool
+is also given an `<earlier_results>` block (`earlier_results` in
+`routes/ai/agent.rs`): up to 20 tasks that the same workflow made or
+proposed in earlier runs that included one of these records. Open tasks and
+waiting proposals come first, then the runs that share the most records, and
+then the newest changes. Each task
+has one line, such as `Task <id> "<title>": made 2026-12-17, open` or
+`"<title>": made 2026-12-17, then deleted`. Open tasks and waiting
+proposals are listed whatever their age. A task that is done, marked as
+won't do or deleted, and a change that was dismissed or undone, is listed
+for 7 days after that happened, however long ago it was made. The days of a
+won't-do task count from its last change. The title of a live task
+is replaced with a note that it was left out when the earlier run read
+untrusted text. A task that was proposed, deleted or undone has its title
+only in the saved change, so its line is left out when the run is limited to
+a client's scopes, when the change was read on a device, and when the
+earlier run read encrypted records or untrusted text. A run without
+`tasks_list`, such as one that a client without `read:tasks` started, and a
+try get no block (case `ai/workflows-earlier-results`).
 
 Runs that changes and outside asks start have two daily budgets
 (`Budget`, `next_batch`, `limit_of`): limited runs, those a limited
