@@ -64,6 +64,10 @@ const SERVER: &[(&str, &str)] = &[
     ("Checksums", "SHA256SUMS"),
 ];
 
+/// What the installed apps read to find an update. It isn't on the page, and
+/// a release built without the signing key has none.
+const UPDATES: &str = "latest.json";
+
 /// What the download and changelog pages show of a published release.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Release {
@@ -116,14 +120,21 @@ async fn show(mut b: Browser) -> Response {
 }
 
 /// `GET /download/<file>`: a redirect to the newest release's copy of one of
-/// the fixed file names. Other names are 404s, so this never sends a visitor
-/// anywhere but this repository's release files.
+/// the fixed file names, or for [`UPDATES`] to the newest copy there is.
+/// Other names are 404s, so this never sends a visitor anywhere but this
+/// repository's release files.
 async fn file(Path(file): Path<String>) -> Response {
     let Some(file) = known_files().find(|&known| known == file) else {
         return super::not_found().await.into_response();
     };
-    match latest().await {
-        Some(release) if release.sizes.contains_key(file) => (
+    let releases = releases().await.unwrap_or_default();
+    let search = if file == UPDATES { releases.len() } else { 1 };
+    match releases
+        .iter()
+        .take(search)
+        .find(|release| release.sizes.contains_key(file))
+    {
+        Some(release) => (
             StatusCode::FOUND,
             [
                 (header::LOCATION, link(&release.tag, file)),
@@ -131,7 +142,7 @@ async fn file(Path(file): Path<String>) -> Response {
             ],
         )
             .into_response(),
-        _ => super::not_found().await.into_response(),
+        None => super::not_found().await.into_response(),
     }
 }
 
@@ -278,6 +289,7 @@ fn known_files() -> impl Iterator<Item = &'static str> {
         .iter()
         .filter_map(|(_, file)| *file)
         .chain(SERVER.iter().map(|(_, file)| *file))
+        .chain([UPDATES])
 }
 
 /// `tag` has passed [`plain_tag`] and `file` is a fixed name.
@@ -540,7 +552,9 @@ mod tests {
               "published_at": "2026-12-10T04:05:06Z",
               "body": "### Fixes\n\n- **sync:** Keep the outbox order (abc1234)",
               "assets": [{ "name": "Aquamarine_x86_64.AppImage", "size": 92_400_000 }] },
-            { "tag_name": "v0.1.1", "body": "### Features\n\n- First feature" }
+            { "tag_name": "v0.1.1", "body": "### Features\n\n- First feature",
+              "assets": [{ "name": "latest.json", "size": 2_000 },
+                         { "name": "Aquamarine_arm64.apk", "size": 31_500_000 }] }
         ])
         .to_string();
         let github = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -587,7 +601,12 @@ mod tests {
             redirect.headers()[header::LOCATION],
             format!("{REPO}/releases/download/v0.1.2/Aquamarine_x86_64.AppImage")
         );
-        // A fixed name the release lacks, and names outside the list.
+        // The newest release has no latest.json, so the apps get the one before.
+        assert_eq!(
+            get("/download/latest.json").await.headers()[header::LOCATION],
+            format!("{REPO}/releases/download/v0.1.1/latest.json")
+        );
+        // A fixed name only an older release has, and names outside the list.
         for path in [
             "/download/Aquamarine_arm64.apk",
             "/download/Cargo.toml",

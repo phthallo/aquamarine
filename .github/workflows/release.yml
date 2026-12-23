@@ -7,6 +7,8 @@ name: Release
 # standalone server serves, and publishes them as a GitHub release.
 # Each file is uploaded under a versioned name and a fixed one, so the
 # server's /download/<fixed name> redirects to the newest release's copy.
+# latest.json links the versioned names, because its signatures and hash fit
+# only this release's files.
 on:
   push:
     tags: [ 'v*' ]
@@ -104,7 +106,20 @@ jobs:
           AQUAMARINE_GIT_SHA: ${{ github.sha }}
           # The first screen offers it; the web build is left without it.
           VITE_DEFAULT_SERVER: https://is.underwhelm.ing
-        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm tauri build --ci --bundles deb,rpm,appimage
+          # Empty when the secret isn't set.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # Tauri fails a build that asks for signatures without both keys.
+          sign=()
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::warning::the TAURI_SIGNING_PRIVATE_KEY secret is not set, so this release can't update installed apps"
+          elif ! jq -e '.plugins.updater.pubkey // "" | length > 0' src-tauri/tauri.conf.json >/dev/null; then
+            echo "::warning::tauri.conf.json has no plugins.updater.pubkey, so this release can't update installed apps"
+          else
+            sign=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+          fi
+          AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm tauri build --ci --bundles deb,rpm,appimage "${sign[@]}"
 
       # The Linux productName has a space in it, so the bundles are renamed.
       - name: Collect the bundles
@@ -121,6 +136,7 @@ jobs:
               exit 1
             fi
             cp "${matches[0]}" "out/$3"
+            if [ -f "${matches[0]}.sig" ]; then cp "${matches[0]}.sig" "out/$3.sig"; fi
           }
           pick appimage AppImage "Aquamarine_${version}_x86_64.AppImage"
           pick deb deb "aquamarine_${version}_amd64.deb"
@@ -365,7 +381,7 @@ jobs:
         run: tar -czf "dist/aquamarine-community-${TAG#v}.tar.gz" community
 
       # Fixed names are what /download and the docs link to.
-      - name: Add the fixed names and SHA256SUMS
+      - name: Add the fixed names
         working-directory: dist
         env:
           TAG: ${{ github.ref_name }}
@@ -381,8 +397,6 @@ jobs:
           cp -p "aquamarine-web-${version}.tar.gz" aquamarine-web.tar.gz
           cp -p "aquamarine-community-${version}.tar.gz" aquamarine-community.tar.gz
           cp -p "Aquamarine_${version}_arm64.apk" Aquamarine_arm64.apk
-          sha256sum -- * >SHA256SUMS
-          cat SHA256SUMS
 
       - name: Install git-cliff
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
@@ -402,7 +416,19 @@ jobs:
           fi
           cat notes.md
 
+      - name: Write latest.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node script/update-manifest.mjs "$TAG" dist notes.md clients/app/src-tauri/tauri.conf.json
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum -- * >SHA256SUMS
+          cat SHA256SUMS
+
       # A re-run replaces the files and notes of the release it made before.
+      # Signatures it didn't make again would not match the new files.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -412,6 +438,11 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file notes.md
+            for name in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+              case "$name" in
+                latest.json | *.sig) [ -f "dist/$name" ] || gh release delete-asset "$TAG" "$name" --yes ;;
+              esac
+            done
             gh release upload "$TAG" --clobber dist/*
           else
             prerelease=()
