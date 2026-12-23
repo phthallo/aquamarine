@@ -173,6 +173,17 @@ fn merge_tasks(env: &Env) -> Outcome {
     ws.get(&format!("/tasks/{newer}"))?.status(404)?;
     ws.get(&format!("/tasks/{child}"))?
         .same("/parent_id", json!(older))?;
+    // A merge accepted before `tasks` had this column stored a row without it.
+    let stripped = env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET undo = undo #- '{steps,-1,row,reminded_for}' \
+             WHERE id = $1::uuid AND undo #> '{steps,-1,row,reminded_for}' IS NOT NULL",
+        )
+        .bind(&id),
+    )?;
+    if stripped != 1 {
+        return Err("the stored task has no reminded_for".into());
+    }
     undo(&ws, &id)?;
     let back = ws.get(&format!("/tasks/{newer}"))?;
     back.ok()?;

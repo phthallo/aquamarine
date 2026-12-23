@@ -16,6 +16,8 @@ pub const CASES: &[Case] = &[
     case("tasks/reminder", reminder),
     case("tasks/assignee", assignee),
     case("tasks/reminder-goes-to-the-assignee", reminder_assignee),
+    case("tasks/reminder-once-for-each-time", reminder_once),
+    case("tasks/reminder-unsent-is-sent-later", reminder_unsent),
     case("tasks/index-by-assignee", index_assignee),
     case("tasks/unschedule", unschedule),
     case("tasks/reorder", reorder),
@@ -472,6 +474,83 @@ fn reminder_assignee(env: &Env) -> Outcome {
     }
     if titles(&ben)? != vec![json!("Fix the gate")] {
         return Err(format!("Ben's notifications: {:?}", titles(&ben)?));
+    }
+    Ok(())
+}
+
+/// A task moved away and back is not reminded of the same time again,
+/// whatever it was reminded of in between; a time it never had is, unless
+/// that is more than 12 hours ago.
+fn reminder_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let at = |minutes: i64| {
+        let time = chrono::Utc::now() + chrono::Duration::minutes(minutes);
+        json!(time.format("%Y-%m-%dT%H:%M:00Z").to_string())
+    };
+    let (first, second, third) = (at(10), at(20), at(25));
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "scheduled_at": first, "reminder_minutes": 30 }),
+    )?;
+    let moves = [
+        ("first time", first.clone(), 1),
+        ("tomorrow", at(24 * 60), 1),
+        ("first time again", first.clone(), 1),
+        ("second time", second, 2),
+        ("first time once more", first, 2),
+        ("yesterday", at(-24 * 60), 2),
+        ("third time", third, 3),
+    ];
+    for (name, scheduled_at, sent) in moves {
+        ws.patch(
+            &format!("/tasks/{id}"),
+            json!({ "scheduled_at": scheduled_at }),
+        )?
+        .ok()?;
+        super::run_job(env, "RemindersDueJob", json!({}))?;
+        let got = ws.get("/notifications")?.pluck("", "title").len();
+        if got != sent {
+            return Err(format!("{name}: {got} reminders, not {sent}"));
+        }
+    }
+    Ok(())
+}
+
+/// A time that passed while the task was with a member who has left was
+/// sent to nobody, so the next assignee is reminded of it.
+fn reminder_unsent(env: &Env) -> Outcome {
+    let (kim, ben) = shared(env)?;
+    let at = |minutes: i64| {
+        let time = chrono::Utc::now() + chrono::Duration::minutes(minutes);
+        json!(time.format("%Y-%m-%dT%H:%M:00Z").to_string())
+    };
+    let soon = at(10);
+    let id = kim.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "scheduled_at": soon, "reminder_minutes": 30,
+            "assignee_id": ben.user_id.to_string() }),
+    )?;
+    env.exec(
+        sqlx::query("DELETE FROM memberships WHERE account_id = $1 AND user_id = $2")
+            .bind(kim.account_id)
+            .bind(ben.user_id),
+    )?;
+    let moves = [
+        ("Ben left", json!({}), 0),
+        (
+            "to Kim, tomorrow",
+            json!({ "assignee_id": kim.user_id.to_string(), "scheduled_at": at(24 * 60) }),
+            0,
+        ),
+        ("back", json!({ "scheduled_at": soon }), 1),
+    ];
+    for (name, change, sent) in moves {
+        kim.patch(&format!("/tasks/{id}"), change)?.ok()?;
+        super::run_job(env, "RemindersDueJob", json!({}))?;
+        let got = kim.get("/notifications")?.pluck("", "title").len();
+        if got != sent {
+            return Err(format!("{name}: {got} reminders, not {sent}"));
+        }
     }
     Ok(())
 }

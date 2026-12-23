@@ -570,9 +570,11 @@ async fn recreate_task(
     if row["account_id"].as_str() != Some(account.to_string().as_str()) {
         return Err(Failure::Refused("This change cannot be undone.".into()));
     }
-    // The parent or project it had may be gone since.
+    // The parent or project it had may be gone since. A row stored before
+    // `tasks` had `reminded_for` lacks it, and the column takes no NULL.
     sqlx::query(
-        "INSERT INTO tasks SELECT * FROM jsonb_populate_record(NULL::tasks, $1) \
+        "INSERT INTO tasks SELECT * FROM \
+           jsonb_populate_record(NULL::tasks, '{\"reminded_for\": []}'::jsonb || $1) \
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(row)
