@@ -256,7 +256,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Appearance
 - **Route:** `go settings/appearance`
-- **Contains:** font, density, panels, widget placement, theme presets; subpages Colours and shape, Saved themes, Custom CSS.
+- **Contains:** font, density, panels, tabs, widget placement, theme presets; subpages Colours and shape, Saved themes, Custom CSS.
 - **Proof:** `settings.test.tsx`, `theme.test.ts`; `node script/drive.mjs go settings/appearance screenshot /tmp/x.png`
 
 ### Workday
