@@ -87,9 +87,9 @@ export function lazyScreen(load: () => Promise<Screen>): Screen {
   };
 }
 
-type Build = (store: Store, nav: Nav) => Screen;
+type Build = (store: Store, nav: Nav, main: boolean) => Screen;
 const SCREENS: Record<string, Build> = {
-  collections: (store, nav) => lazyScreen(async () => (await LOAD.collections()).collectionsScreen(store, nav)),
+  collections: (store, nav, main) => lazyScreen(async () => (await LOAD.collections()).collectionsScreen(store, nav, main)),
   today: (store, nav) => lazyScreen(async () => (await LOAD.today()).todayScreen(store, nav)),
   calendar: (store, nav) => lazyScreen(async () => (await LOAD.calendar()).calendarScreen(store, nav)),
   pages: (store, nav) => lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav)),
@@ -111,8 +111,9 @@ export const pageScreen = (...args: Parameters<typeof import("./pages").pageScre
 
 // The screen for a plain route: one the shell shows in the main view, or a
 // pane embeds as a widget. Routes that need the tab's own state (a filtered
-// task list, a new page) are built by the shell.
-export function screenFor(store: Store, nav: Nav, path: string): Screen {
+// task list, a new page) are built by the shell. Only in the main view
+// (`main`) do Collections and its collections have their tabs.
+export function screenFor(store: Store, nav: Nav, path: string, main = false): Screen {
   const merged = currentRoute(path);
   if (merged.filter) return viewsScreen(store, nav, merged.route.split("/")[1], { scope: "local", filter: merged.filter });
   path = merged.route;
@@ -130,6 +131,6 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "tag" && id) return lazyScreen(async () => (await LOAD.tag()).tagScreen(store, nav, decodeURIComponent(id)));
   if (head === "view") return lazyScreen(async () => (id ? (await LOAD.savedView()).savedViewScreen(store, nav, id) : (await LOAD.savedView()).savedViewsScreen(store, nav)));
   if (head === "search" && id) return lazyScreen(async () => (await LOAD.search()).searchScreen(store, nav, decodeURIComponent(id)));
-  if (head === "ext") return lazyScreen(async () => (await LOAD.extensionView()).extensionViewScreen(store, nav, path));
-  return (SCREENS[head] || SCREENS.today)(store, nav);
+  if (head === "ext") return lazyScreen(async () => (await LOAD.extensionView()).extensionViewScreen(store, nav, path, main));
+  return (SCREENS[head] || SCREENS.today)(store, nav, main);
 }

@@ -668,7 +668,7 @@ export function Shell(props: { store: Store }) {
       pendingTitle = pendingParent = null;
       return pageScreen(s, nav, null, title || undefined, parent || undefined);
     }
-    return screenFor(s, nav, path);
+    return screenFor(s, nav, path, true);
   }
 
   function routeFromHash() {
@@ -701,11 +701,11 @@ export function Shell(props: { store: Store }) {
       arrive(hadFocus, arriving);
       return;
     }
-    // Only a tab replacing another tab stays up while the next one starts.
+    // Only an extension's tab or Collections stays up while a tab starts.
     // Other screens go first, so one that saves as it closes (a note) has
     // saved before the next one reads.
     let old = screen;
-    if (!next.startsWith("ext/") || !route().startsWith("ext/")) { old?.dispose?.(); old = null; }
+    if (!next.startsWith("ext/") || !(route().startsWith("ext/") || route() === COLLECTIONS.route)) { old?.dispose?.(); old = null; }
     setRoute(next);
     ws.setRoute(next);
     screen = build(next, ws.activeTab);
@@ -1023,8 +1023,8 @@ export function Shell(props: { store: Store }) {
   ];
   // The same objects come back while nothing changed, so the list keeps its rows.
   const navItems = createMemo<NavItem[]>((prev) => {
-    // A listed view is reached from its tile, whose name and icon its link
-    // takes once the person shows it.
+    // A listed view is reached from its tab on Collections, whose name and
+    // icon its link takes once the person shows it.
     const views = (store(), hostFor(s)?.views() ?? keptViews(s)).map((v): NavItem => ({
       route: viewRoute(v.extensionId, v.id), label: v.listing?.name ?? v.name, icon: viewIcon(v.listing?.icon ?? v.icon), extensionId: v.extensionId,
       ...(v.listing && { optional: true, under: COLLECTIONS.route })

@@ -284,7 +284,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - extensions/extension-records.md: records an extension stores, their scopes, the generic record editor.
 - extensions/reference-picker.md: picking an extension record to reference from a note.
 - extensions/community-extensions.md: word count, people and recipes.
-- extensions/collections.md: the Collections screen: tiles, recent records, one search with filters.
+- extensions/collections.md: the Collections screen: a tab for each collection, recent records, one search with filters.
 
 ### Workspace folder
 

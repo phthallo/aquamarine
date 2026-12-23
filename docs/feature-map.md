@@ -206,18 +206,18 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `task_screens.test.tsx`, `shell_routes.test.tsx`; `node script/drive.mjs go tag/home screenshot /tmp/x.png`
 
 ### Extension view
-- **Reach:** a tile on Collections (People, Recipes, Subscriptions and others with a listing), whose menu has "Show in sidebar"; a sidebar item for a view without one (Studio, Goals and others).
+- **Reach:** a tab on Collections (People, Recipes, Subscriptions and others with a listing), whose "⋯" menu has "Show in sidebar"; a sidebar item for a view without one (Studio, Goals and others).
 - **Route:** `go ext/<extension>` for the main view, `go ext/<extension>/<view>` for another (a path after either is optional)
 - **Proof:** `extensions.test.tsx`, `ext_routes.test.ts`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`, `extensions/studio.test.ts`, `extensions/word_count.test.ts`; `node script/drive.mjs go ext/people screenshot /tmp/x.png`
 
 ### Study pack: Study, Flashcards, References
-- **Reach:** sidebar items "Study" and "Flashcards" and the "References" tile on Collections once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
+- **Reach:** sidebar items "Study" and "Flashcards" and the "References" tab on Collections once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
 - **Route:** `go ext/study`, `go ext/flashcards/review`, `go ext/citations/new`
 - **Behaviour:** [study](behaviour/extensions/study.md), [flashcards](behaviour/extensions/flashcards.md), [references](behaviour/extensions/citations.md); options drawn in `docs/design/study-pack/`.
 - **Proof:** `extensions/study.test.ts`, `extensions/flashcards.test.ts`, `extensions/citations.test.ts`; contract case `extensions/study-pack`.
 
 ### Trackers, Organisations and places, Goals, Meetings
-- **Reach:** sidebar items "Trackers", "Goals" and "Time" and the "Orgs and places" tile on Collections once installed from Settings, Extensions; `&`/`entity:` in a note; the "Trackers", "Goals" and "Time this week" widgets; the Today check-in for a tracker set to ask; the command "Meetings: Make tasks from meeting notes" and the "Meeting notes" blueprint.
+- **Reach:** sidebar items "Trackers", "Goals" and "Time" and the "Orgs and places" tab on Collections once installed from Settings, Extensions; `&`/`entity:` in a note; the "Trackers", "Goals" and "Time this week" widgets; the Today check-in for a tracker set to ask; the command "Meetings: Make tasks from meeting notes" and the "Meeting notes" blueprint.
 - **Route:** `go ext/trackers`, `go ext/entities`, `go ext/goals`, `go ext/goals/time`; Meetings has none, it is a workflow.
 - **Behaviour:** [trackers](behaviour/extensions/trackers.md), [organisations and places](behaviour/extensions/entities.md), [goals and time](behaviour/extensions/goals.md), [meetings](behaviour/extensions/meetings.md); the report behind Time: [time report](behaviour/focus/time-report.md); options drawn in `docs/design/trackers-goals/`.
 - **Proof:** `extensions/trackers.test.ts`, `extensions/entities.test.ts`, `extensions/goals.test.ts`; contract cases `extensions/trackers-entities-goals`, `reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`, `meetings/tasks-from-action-items`, `meetings/tasks-sealed-refused`; the unit tests in `aquamarine-core` `meetings`.

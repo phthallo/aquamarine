@@ -4,8 +4,7 @@ import type { MenuEntry } from "./actions/action";
 
 export type MenuTarget =
   // Something that gave its own actions (`ownMenu`, `offerMenu`).
-  // `beside` opens the menu next to the element rather than at the pointer.
-  | { kind: "own"; entries: () => MenuEntry[]; beside?: boolean | undefined; el: HTMLElement }
+  | { kind: "own"; entries: () => MenuEntry[]; el: HTMLElement }
   // A tab of the main view's strip, by its place in the strip.
   | { kind: "tab"; index: number; el: HTMLElement }
   // A widget's tab in a pane (`paneTabMenu`): the route the widget shows, if
@@ -43,24 +42,22 @@ function fromRef(el: HTMLElement): MenuTarget | null {
   return { kind: kind as "task" | "page" | "event" | "project", id, el };
 }
 
-// `beside`: the size of the element the menu opens next to, from (x, y).
-export interface MenuAt { target: MenuTarget; x: number; y: number; beside?: { width: number; height: number }; within: Element | null }
+export interface MenuAt { target: MenuTarget; x: number; y: number; within: Element | null }
 
 // The point a menu opens at: the pointer, or below the element when the
 // menu key opened it and the event has no position.
 export function menuAt(e: MouseEvent, target: MenuTarget): MenuAt {
   const within = target.el.closest("[role=dialog]");
   const rect = target.el.getBoundingClientRect();
-  if (target.kind === "own" && target.beside) return { target, x: rect.left, y: rect.top, beside: { width: rect.width, height: rect.height }, within };
   if (e.clientX || e.clientY) return { target, x: e.clientX, y: e.clientY, within };
   return { target, x: rect.left, y: rect.bottom, within };
 }
 
 // Rows and objects whose actions live in their component rather than in
 // the record menu: the same list their ⋯ button or buttons offer.
-const own = new WeakMap<Element, { entries: () => MenuEntry[]; beside?: boolean | undefined }>();
-export function ownMenu(el: Element, entries: () => MenuEntry[], options?: { beside: boolean }) {
-  own.set(el, { entries, beside: options?.beside });
+const own = new WeakMap<Element, { entries: () => MenuEntry[] }>();
+export function ownMenu(el: Element, entries: () => MenuEntry[]) {
+  own.set(el, { entries });
 }
 
 const paneTabs = new WeakMap<Element, () => { route: string | null; close: () => void }>();

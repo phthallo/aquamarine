@@ -24,7 +24,11 @@ import { signalPer } from "../signal_per";
 import { setPlaced } from "./placed";
 import { slotsOf, suggestedRows, type FrameSlot, type Row } from "./suggest";
 import { tagRoute, viewRoute } from "../screens/routes";
+import { CollectionActions, collectionPanel, CollectionTabs, listedViews, underTabs } from "../screens/collection_tabs";
+import { COLLECTIONS } from "../screens/nav";
 import { parseExtRoute } from "../ext_routes";
+import { replaceHash } from "../history_nav";
+import { keptViews } from "./kept_views";
 import { keysFor, tagName } from "../collection_keys";
 import type { AiAction } from "../types";
 import { handwritingOn } from "../ink/setting";
@@ -81,7 +85,7 @@ export function viewNotice(t: ViewToast, run: (() => Promise<unknown>) | null, c
 // Builds the screen for an extension's view (ext_routes.ts). Which view a
 // route's second part names is read again when the extension's views become
 // known, such as once it starts on a new device.
-export function extensionViewScreen(store: Store, nav: Nav, route: string): Screen {
+export function extensionViewScreen(store: Store, nav: Nav, route: string, main = false): Screen {
   const [shown, setShown] = createSignal(route);
   let painted!: () => void;
   const ready = new Promise<void>((resolve) => { painted = resolve; });
@@ -93,7 +97,7 @@ export function extensionViewScreen(store: Store, nav: Nav, route: string): Scre
       equals: (a, b) => a.extensionId === b.extensionId && a.viewId === b.viewId && a.path === b.path
     });
     createEffect(() => { at = read(); });
-    return <ExtensionView store={store} nav={nav} extensionId={read().extensionId} viewId={read().viewId} path={read().path} onPainted={painted} />;
+    return <ExtensionView store={store} nav={nav} extensionId={read().extensionId} viewId={read().viewId} path={read().path} main={main} onPainted={painted} />;
   }, "page ext-view");
   // Another path of the same view renders into the same frame, so the old
   // content stays until the new one replaces it.
@@ -113,7 +117,7 @@ function typing(target: EventTarget | null) {
 
 // `onPainted` runs once the view has something to show: the frame's first
 // drawn render or an error.
-function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; viewId: string; path: string; onPainted?: () => void }) {
+function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; viewId: string; path: string; main: boolean; onPainted?: () => void }) {
   const store = useStore(props.store);
   const [html, setHtml] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -172,6 +176,26 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const reachable = createMemo(() => !store().offline);
   createEffect(on(reachable, (up) => { if (up && error()) load(); }, { defer: true }));
   createEffect(() => { if (error()) props.onPainted?.(); });
+
+  // In the main view, the list of a view that a `listing` names has the tabs
+  // of Collections above it. They go away once the frame has drawn a record
+  // or a form, and come back once it has drawn the list, so nothing moves
+  // before the page changes.
+  const listed = createMemo(() => {
+    const at = props.main && entry();
+    return at ? listedViews(props.store).find((v) => v.extensionId === at.extensionId && v.id === at.id) ?? null : null;
+  }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  let posted = props.path;
+  const [drawn, setDrawn] = createSignal(props.path);
+  const tabbed = () => ((error() ? props.path : drawn()) ? null : listed());
+  // Turned off or uninstalled, here or on another device, while on screen.
+  const opened = props.store.generation;
+  let wasListed = false;
+  createEffect(() => {
+    store();
+    if (listed()) wasListed = true;
+    else if (wasListed && !props.store.stale(opened) && !keptViews(props.store).some((v) => v.extensionId === props.extensionId)) replaceHash(COLLECTIONS.route);
+  });
 
   // The view's paths this tab went through, newest last. Going to the path
   // before is a step back in history, so Back after Save or a back link does
@@ -267,7 +291,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
         },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
-        drawn: () => props.onPainted?.(),
+        drawn: () => { setDrawn(posted); props.onPainted?.(); },
         unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); },
         placed: rowsPlaced,
         decide: (ids, verb) => void decideRows(ids, verb),
@@ -278,10 +302,11 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (slot && frame.el.parentElement !== slot) slot.append(frame.el);
     return frame;
   }
-  createEffect(on(html, (markup) => {
+  createEffect(on([html, listed], ([markup, view]) => {
     const h = host();
     if (markup === null || !h) return;
-    ensureFrame(h).post({ t: "render", html: markup, path: props.path });
+    posted = props.path;
+    ensureFrame(h).post({ t: "render", html: view && !posted ? underTabs(markup) : markup, path: posted });
     setSlots({ path: props.path, list: slotsOf(markup) });
   }));
 
@@ -479,6 +504,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const message = link.shortcut(e);
     if (!message) return;
     e.preventDefault();
+    // It moves the cursor to a field, which needs the keyboard in the frame.
+    if (e.key === "/") frame.el.focus();
     frame.post(message);
   }
   onMount(() => window.addEventListener("keydown", key));
@@ -498,7 +525,13 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   }
 
   return (
-    <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
+    <>
+    <Show when={tabbed()}>{(view) => (
+      <CollectionTabs store={props.store} nav={props.nav} current={viewRoute(view().extensionId, view().id)} main>
+        <CollectionActions store={props.store} nav={props.nav} view={view()} />
+      </CollectionTabs>
+    )}</Show>
+    <div ref={body} class="ext-view-body" {...(tabbed() ? collectionPanel(viewRoute(props.extensionId, props.viewId)) : {})} aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={
@@ -522,5 +555,6 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />
       </Show>
     </div>
+    </>
   );
 }

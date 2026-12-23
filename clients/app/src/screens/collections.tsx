@@ -1,21 +1,15 @@
-// Collections: every record collection the extensions here list, as tiles,
-// with one search and one set of filters over all of them. What a collection
-// is called, what its rows show and what it filters by all come from the
-// `listing` in its extension's manifest.
+// Collections' All tab: one search and one set of filters over every record
+// collection the extensions here list. What a collection is called, what its
+// rows show and what it filters by all come from the `listing` in its
+// extension's manifest.
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { ChevronDown, Ellipsis, Eye, EyeOff, LoaderCircle, PanelTop, Plus, Search, X } from "lucide-solid";
+import { ChevronDown, LoaderCircle, Plus, Search, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { collectionKey, defaultPick, fieldOf, merged, narrowing, type Collection, type Found } from "../collections";
 import { ARRIVING_MS, hostFor, startsNoExtensions } from "../extensions/hosts";
-import { keptViews } from "../extensions/kept_views";
-import type { ViewEntry } from "../extensions/host";
 import { keysFor } from "../collection_keys";
-import type { MenuEntry } from "../actions/action";
-import { extensionSettings } from "../actions/extension";
-import { ActionMenuItems } from "../actions/menu";
-import { ownMenu } from "../menu_target";
 import { viewRoute } from "../ext_routes";
 import { screenKey } from "../keys";
 import { dayLabel } from "../format";
@@ -29,11 +23,9 @@ import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { MoreButton } from "~/ui/more-list";
 import { RecordRow } from "~/ui/record-row";
+import { collectionPanel, CollectionTabs, listedViews } from "./collection_tabs";
 import { LOADING_DELAY, LoadState } from "./load_state";
-import { viewIcon } from "./nav";
-import { isShown, setShown as showLink } from "./sidebar";
-
-import "../styles/collections.css";
+import { COLLECTIONS, viewIcon } from "./nav";
 
 const TYPING_MS = 200;
 const PAGE = 50;
@@ -106,7 +98,7 @@ function Pick(props: { label: string; words?: string | undefined; value: string;
   );
 }
 
-function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputElement) => void }) {
+function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el: HTMLInputElement) => void }) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   const visit = visitOf(props.store);
@@ -116,18 +108,21 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
   const set = (patch: Partial<Asked>) => setAsked((a) => ({ ...a, ...patch }));
   let field!: HTMLInputElement;
   let filters!: HTMLDivElement;
-  let header!: HTMLElement;
-  const scroller = () => header.closest(".main");
+  let panel!: HTMLDivElement;
+  const scroller = () => panel.closest(".main");
   // Where Back returns to, until the member asks for something else.
   let top = visit.top;
   createEffect(() => { visit.asked = asked(); visit.count = shown()?.rows.length ?? visit.count; });
-  onCleanup(() => { visit.top = scroller()?.scrollTop ?? 0; });
+  // Kept as it changes: a tab that takes this screen's place has scrolled the
+  // page up before this one closes.
+  const scrolled = (e: Event) => { if (e.target === scroller()) visit.top = scroller()!.scrollTop; };
+  document.addEventListener("scroll", scrolled, true);
+  onCleanup(() => document.removeEventListener("scroll", scrolled, true));
 
-  // The tabs kept from the last run draw the tiles before the extensions start.
-  const tiles = createMemo(() => (host()?.views() ?? keptViews(store())).filter((v): v is ViewEntry & { listing: NonNullable<ViewEntry["listing"]> } => !!v.listing));
+  const views = createMemo(() => (store(), listedViews(props.store)));
   // The same object until a listing changes, so a sync reads nothing again.
   const live = createMemo(() => {
-    const at = tiles().map((t) => `${t.extensionId}/${t.id}`);
+    const at = views().map((v) => `${v.extensionId}/${v.id}`);
     const place = (c: Collection) => at.indexOf(`${c.extensionId}/${c.listing.view}`);
     return (host()?.collections() ?? []).filter((c): c is Collection => !!c.listing).sort((a, b) => place(a) - place(b));
   }, [], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
@@ -143,7 +138,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
     const h = host();
     if (waited() || startsNoExtensions(props.store)) return false;
     if (!h?.loaded) return true;
-    const known = new Set([...tiles().map((t) => t.extensionId), ...Object.keys(store().preferences.extensions ?? {})]);
+    const known = new Set([...views().map((v) => v.extensionId), ...Object.keys(store().preferences.extensions ?? {})]);
     return [...known].some((id) => h.arriving(id));
   });
 
@@ -211,12 +206,12 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
   const single = () => {
     const c = chosen();
     if (c?.listing.new) return c;
-    if (starting() && tiles().length > 1) return undefined;
+    if (starting() && views().length > 1) return undefined;
     return making().length === 1 ? making()[0] : undefined;
   };
 
-  // The tiles, the heading and the rows all follow the question that the rows
-  // answer, so they change together.
+  // The heading and the rows both follow the question that the rows answer,
+  // so they change together.
   const answered = () => shown()?.asked ?? inForce();
   const idle = () => !answered().query.trim() && !filtered(answered());
   const waitingFor = createMemo(() => busy() && !!shown() && shown()!.asked !== inForce());
@@ -272,34 +267,32 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
 
   return (
     <>
-      <header ref={header}>
-        <h1 class="repeats-bar">Collections</h1>
-        <div class="actions">
-          <Show when={single()} fallback={
-            <Show when={!starting() && making().length} fallback={
-              // On a phone, as wide as the button that takes its place.
-              <Show when={starting() && tiles().length}>
-                <Show when={tiles().length > 1} fallback={<AdaptiveButton label="New" icon={Plus} variant="default" disabled />}>
-                  <Button size="sm" disabled><Plus size={14} aria-hidden="true" />New</Button>
-                </Show>
+      <CollectionTabs store={props.store} nav={props.nav} current={COLLECTIONS.route} main={props.main}>
+        <Show when={single()} fallback={
+          <Show when={!starting() && making().length} fallback={
+            // On a phone, as wide as the button that takes its place.
+            <Show when={starting() && views().length}>
+              <Show when={views().length > 1} fallback={<AdaptiveButton label="New" icon={Plus} variant="default" disabled />}>
+                <Button size="sm" disabled><Plus size={14} aria-hidden="true" />New</Button>
               </Show>
-            }>
-              <DropdownMenu>
-                <DropdownMenuTrigger as={Button} size="sm"><Plus size={14} aria-hidden="true" />New</DropdownMenuTrigger>
-                <DropdownMenuContent sheet="New">
-                  <For each={making()}>{(c) => {
-                    const Icon = viewIcon(c.listing.icon);
-                    return <DropdownMenuItem onSelect={() => make(c)}><Icon size={14} aria-hidden="true" /><span class="collections-singular">{c.listing.singular}</span></DropdownMenuItem>;
-                  }}</For>
-                </DropdownMenuContent>
-              </DropdownMenu>
             </Show>
           }>
-            {(c) => <AdaptiveButton label={`New ${c().listing.singular}`} icon={Plus} variant="default" onClick={() => make(c())} />}
+            <DropdownMenu>
+              <DropdownMenuTrigger as={Button} size="sm"><Plus size={14} aria-hidden="true" />New</DropdownMenuTrigger>
+              <DropdownMenuContent sheet="New">
+                <For each={making()}>{(c) => {
+                  const Icon = viewIcon(c.listing.icon);
+                  return <DropdownMenuItem onSelect={() => make(c)}><Icon size={14} aria-hidden="true" /><span class="collections-singular">{c.listing.singular}</span></DropdownMenuItem>;
+                }}</For>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </Show>
-        </div>
-      </header>
-      <Show when={tiles().length || starting()} fallback={
+        }>
+          {(c) => <AdaptiveButton label={`New ${c().listing.singular}`} icon={Plus} variant="default" onClick={() => make(c())} />}
+        </Show>
+      </CollectionTabs>
+      <div ref={panel} {...(props.main && views().length ? collectionPanel(COLLECTIONS.route) : {})}>
+      <Show when={views().length || starting()} fallback={
         <EmptyState size="line" title="No collections yet" action={<Show when={store().manager && !startsNoExtensions(props.store)}><a class="link" href="#/settings/extensions">Add extensions</a></Show>} />
       }>
         <div class="collections-find">
@@ -326,32 +319,6 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
             </Show>
           </div>
         </div>
-        <Show when={idle()}>
-          <nav class="collections-tiles" aria-label="Collections">
-            <For each={tiles()}>{(t) => {
-              const Icon = viewIcon(t.listing.icon);
-              const route = viewRoute(t.extensionId, t.id, "");
-              const entries = (): MenuEntry[] => [
-                { label: "Open in new tab", glyph: PanelTop, run: () => props.nav.openTab(route) },
-                isShown(props.store, route)
-                  ? { label: "Hide from sidebar", glyph: EyeOff, run: () => showLink(props.store, route, false) }
-                  : { label: "Show in sidebar", glyph: Eye, run: () => showLink(props.store, route, true) },
-                extensionSettings(t.extensionId, props.nav.go)
-              ];
-              return (
-                <div class="collections-item">
-                  <a class="collections-tile" href={`#/${route}`} title={t.listing.name} ref={(el) => ownMenu(el, entries, { beside: true })}>
-                    <Icon size={18} aria-hidden="true" /><span>{t.listing.name}</span>
-                  </a>
-                  <DropdownMenu placement="bottom-end">
-                    <DropdownMenuTrigger as={IconButton} label={`${t.listing.name} actions`}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
-                    <DropdownMenuContent sheet={t.listing.name}><ActionMenuItems entries={entries} /></DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              );
-            }}</For>
-          </nav>
-        </Show>
         <section class="collections-rows" aria-label={idle() ? undefined : "Results"} aria-labelledby={idle() ? "collections-recent" : undefined} aria-busy={busy()}>
           <Show when={idle()}><h2 id="collections-recent">Recent</h2></Show>
           <Show when={shown()} fallback={<LoadState retry={again} />}>{(at) => (
@@ -364,17 +331,18 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
           )}</Show>
         </section>
       </Show>
+      </div>
     </>
   );
 }
 
-export function collectionsScreen(store: Store, nav: Nav): Screen {
+export function collectionsScreen(store: Store, nav: Nav, main: boolean): Screen {
   let field: HTMLInputElement | undefined;
   const screen = mountScreen(() => {
     const live = useStore(store);
     // A workspace switch starts the screen again.
     const workspace = createMemo(() => `${live().generation}`);
-    return <Show when={workspace()} keyed>{(_) => <Collections store={store} nav={nav} field={(el) => { field = el; }} />}</Show>;
+    return <Show when={workspace()} keyed>{(_) => <Collections store={store} nav={nav} main={main} field={(el) => { field = el; }} />}</Show>;
   }, "page collections-screen");
   return {
     ...screen,
