@@ -10,6 +10,7 @@ import { inTauri } from "../platform";
 import { AiSession } from "../ai_session";
 import { CaptureChat } from "../capture";
 import type { PhoneCaptures } from "../android_capture";
+import type { TrayDraft } from "../tray_draft";
 import { Attachments } from "../attachments";
 import { type OutboxDb } from "../outbox_db";
 import { prefOf, preferencesOf } from "../preferences";
@@ -61,6 +62,8 @@ export abstract class StoreState extends EventTarget {
   }
   ai = new AiSession(this.store);
   captureChat = new CaptureChat(this.store);
+  // What is typed in Today's write box and not sent, by person and workspace.
+  trayDrafts = new Map<string, TrayDraft>();
   // Set in the Android app, whose capture box keeps text for each workspace.
   phone: PhoneCaptures | null = null;
   attachments = new Attachments({

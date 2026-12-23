@@ -226,6 +226,7 @@ export abstract class StoreSession extends StoreSaved {
     // A workspace that is gone: the holds end without sending anything.
     if (!keep) this.commitHolds();
     this.clearRecords();
+    if (reason === "signout") this.trayDrafts.clear();
     await within(Promise.all([saved, online ? sent : null]), HOLD_WAIT);
     if (keep && reason !== "switch" && key != null) await this.holdWrites(baseOf(key), key, unsent - (this._unkept.get(key)?.length ?? 0));
     return unsent;

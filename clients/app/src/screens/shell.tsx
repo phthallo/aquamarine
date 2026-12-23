@@ -56,6 +56,7 @@ import { taskSheet } from "./tasks";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
 import { COLLECTIONS, NAV, viewIcon } from "./nav";
+import { todayDraft } from "../tray_draft";
 import { draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
@@ -257,13 +258,13 @@ export function Shell(props: { store: Store }) {
   // stepped to another day, or in a pane a narrow screen hides, does not.
   // Focus is taken in the same tap, so a phone's keyboard comes up with it.
   const [chatOpen, setChatOpen] = createSignal(false);
-  const todayBox = () => [...ws.main.querySelectorAll<HTMLTextAreaElement>(".today-tray[data-today] textarea")]
-    .find((el) => !el.closest(".workspace.narrow .leaf:not(.pane-on)"));
+  const draft = todayDraft(s);
+  const todayBox = (pane: Element = ws.el) => [...pane.querySelectorAll<HTMLTextAreaElement>(".today-tray[data-today] textarea")]
+    .find((el) => !el.closest(".workspace.narrow .leaf:not(.pane-on)") && el.checkVisibility?.() !== false);
   function openTray() {
-    const box = todayBox();
-    box?.focus();
-    // A tray that a small tile hides cannot take focus.
-    if (!box || document.activeElement !== box) setChatOpen(true);
+    const box = todayBox(ws.main) ?? todayBox();
+    if (box) box.focus();
+    else setChatOpen(true);
   }
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
@@ -307,10 +308,10 @@ export function Shell(props: { store: Store }) {
   };
   // A question about no record in particular leaves a closed conversation
   // about one, which stays in the full view and History. On a wide window
-  // the pill takes it, unless Today's write box shows: the open pill would
-  // cover the timeline above that box.
+  // the pill takes it, unless the main pane shows Today's write box: the open
+  // pill would cover the timeline above that box.
   const openAi = () => {
-    if (anchored()) return todayBox() ? askIn() : toAnchored("focus");
+    if (anchored()) return todayBox(ws.main) ? askIn() : toAnchored("focus");
     if (s.ai.thread.label && !askMode()) s.ai.branch();
     askIn();
   };
@@ -564,6 +565,21 @@ export function Shell(props: { store: Store }) {
   };
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</> });
 
+  // The docked tray closes once Today's own box is on screen. That box has the
+  // same draft, and takes the focus if the docked one had it.
+  createEffect(() => {
+    if (!chatOpen()) return;
+    const observer = new MutationObserver(() => {
+      const box = todayBox();
+      if (!box) return;
+      const focused = !!document.activeElement?.matches(".app > .today-tray.docked textarea");
+      setChatOpen(false);
+      if (focused) box.focus();
+    });
+    observer.observe(ws.el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    onCleanup(() => observer.disconnect());
+  });
+
   // Shared text (ui/composer.tsx `compose`) lands in the tray's box, unsent.
   // Text that waited registers here before the screen is drawn, and a docked
   // tray draws its box after the signal, so each step waits a frame.
@@ -595,7 +611,7 @@ export function Shell(props: { store: Store }) {
         return;
       }
     }
-    if (anchored() && !todayBox()) return toAnchored({ prepared: question });
+    if (anchored() && !todayBox(ws.main)) return toAnchored({ prepared: question });
     openAi();
     if (question) fillTray(question);
   })));
@@ -1322,7 +1338,7 @@ export function Shell(props: { store: Store }) {
       <main class="content" id="main">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
       <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
-        <DayTray store={s} nav={nav} date={date} offset={0} route={route} docked onClose={() => setChatOpen(false)} />
+        <DayTray store={s} nav={nav} date={date} offset={0} draft={draft()} route={route} docked onClose={() => setChatOpen(false)} />
       )}</Show>
       {/* A conversation opened in full from its answer. */}
       <Show when={aiOpen() && store().aiEnabled}>

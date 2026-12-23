@@ -129,6 +129,7 @@ export class PreviewStore extends EventTarget {
   pref(key: string) { return prefOf(this.preferences, key); }
   get timeFormat() { return this.pref("time_format"); }
   read(_key: string) { return null; }
+  keptKey(_name: string) { return null; }
   draftError(_id: string) { return null; }
   eventNotSent(_id: string) { return null; }
   daily: Page | null = null;

@@ -1,4 +1,4 @@
-import { children, createEffect, createSignal, Show, type JSX } from "solid-js"
+import { children, createEffect, createSignal, Show, type JSX, type Signal } from "solid-js"
 import { ArrowUp, Mic } from "lucide-solid"
 
 import { fitText } from "~/lib/fit_text"
@@ -26,8 +26,10 @@ export function addText(box: HTMLTextAreaElement, text: string) {
 export function Composer(props: {
   placeholder: string
   label?: string
-  // A send that resolves false puts the text back, unless something new
-  // was typed meanwhile.
+  // Holds the text for the caller, so it outlasts the box.
+  text?: Signal<string> | undefined
+  // A send that resolves false puts the text back, before anything typed
+  // meanwhile.
   onSend: (text: string) => void | Promise<boolean>
   onRecord?: (() => void) | undefined
   onEscape?: (() => void) | undefined
@@ -49,12 +51,16 @@ export function Composer(props: {
   // the words typed so far, which leave the box.
   onFiles?: ((files: File[], text: string) => void) | undefined
   attach?: (send: (files: File[]) => void) => void
-  // The text and caret position after each edit or caret move.
+  // The text and caret position after each edit or caret move. Called with
+  // "" just before a send empties the box.
   onChange?: (text: string, caret: number) => void
   ref?: ((el: HTMLTextAreaElement) => void) | undefined
   class?: string | undefined
 }) {
-  const [text, setText] = createSignal("")
+  const own = createSignal("")
+  const signal = () => props.text ?? own
+  const text = () => signal()[0]()
+  const setText = (value: string) => signal()[1](value)
   let input!: HTMLTextAreaElement
   const changed = () => props.onChange?.(input.value, input.selectionStart ?? input.value.length)
   createEffect(() => { text(); fitText(input) })
@@ -63,21 +69,23 @@ export function Composer(props: {
   // The box empties at once, so a message typed while the last one is still
   // going out is sent too (the AI queues it).
   async function send() {
-    const value = text()
+    // The words go back where they came from, even after the box has closed
+    // or turned to another text.
+    const [value, put] = [text(), signal()[1]]
     if (!value.trim()) return
-    setText("")
     props.onChange?.("", 0)
+    put("")
     input.focus()
-    if ((await props.onSend(value)) === false && !text()) {
-      setText(value)
-      props.onChange?.(value, value.length)
+    if ((await props.onSend(value)) === false) {
+      const back = put((typed) => (typed.trim() ? `${value}\n${typed}` : value))
+      props.onChange?.(back, back.length)
     }
   }
   function sendFiles(files: File[]) {
     if (!files.length || !props.onFiles) return
     const value = text().trim()
-    setText("")
     props.onChange?.("", 0)
+    setText("")
     props.onFiles(files, value)
     input.focus()
   }

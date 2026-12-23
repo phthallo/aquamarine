@@ -76,9 +76,9 @@ The first message starts the work. It is added to today's daily note on this dev
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the tray when pressed inside it. | Closes it. A message already sent goes on being handled. Text typed and not sent is lost. |
+| Escape | Closes the tray when pressed inside it. | Closes it. A message already sent goes on being handled. Text typed and not sent is there when the tray opens again ([composer](composer.md)). |
 | Click outside | No effect: the page above stays usable. | Same. |
-| Navigate away | The tray stays docked under the new page. | Same. |
+| Navigate away | The tray stays docked under the new page. When the new page shows today's tray itself (the Today timeline), the docked one closes. While Today shows in any tile, the key goes to its write box and no tray docks. | Same. The page's own write box has the unsent text, and takes the cursor when the docked one had it. |
 | Switch workspace | The tray's entries sent this session are cleared. A message being written to the note (a send or "Try again") is waited for, up to 3 seconds; one still not written then writes nothing and is kept on this device for the workspace it was sent in, as a failed write. Nothing lands in the next workspace. Signing out waits the same way, and closing warns while a write is under way. | Messages not yet handled are dropped; entries already in the note stay. |
 | Window hidden or closed | Gone. | The entry already written is saved with the note ([page editor](../notes/page-editor.md) save rules). Not confirmed: what happens to an AI run in progress. |
 | Server unreachable | The entry is written on this device and synced later; the AI is skipped. | Same. |
