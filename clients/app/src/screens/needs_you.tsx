@@ -5,9 +5,9 @@
 // found and entries waiting to be filed; then what only needs knowing:
 // agents held back, paused or stopped at the AI limit. A D E J K act on the
 // card in focus, and the arrow keys move between agent groups.
-import { createContext, createMemo, createResource, createSignal, createUniqueId, For, lazy, onCleanup, onMount, Show, Suspense, useContext, type JSX } from "solid-js";
+import { createContext, createMemo, createResource, createSignal, createUniqueId, For, lazy, onCleanup, onMount, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
 import { ChevronRight, X } from "lucide-solid";
-import { useStore } from "../solid";
+import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, AiContext } from "../types";
@@ -33,6 +33,8 @@ import { ChangeSet } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { InstructionsDiff } from "~/ui/instructions-diff";
+import { timePassed } from "../event_times";
+import { TimePassed } from "~/ui/proposal-row";
 import { MoreMenu } from "./settings/row";
 
 import "../styles/needs_you.css";
@@ -332,9 +334,19 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
   const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets);
   const agent = () => props.group.agent;
   const about = createUniqueId();
-  const card = (set: AiAction[]) => (set.every(isTalk)
-    ? <TalkRows store={props.store} actions={set} agent={agent()} />
-    : <ProposalCard store={props.store} nav={props.nav} actions={set} agent={agent()} />);
+  // By the run and not by the array, which every sync makes anew, so that a
+  // card keeps its ticks and its open "Why?".
+  const keyOf = (set: AiAction[]) => {
+    const own = set.find((a) => !a.review?.held) ?? set[0];
+    return own.run_id ?? own.id;
+  };
+  const card = (key: string) => {
+    const find = () => props.group.sets.find((set) => !set[0]?.reply && keyOf(set) === key);
+    const set = createMemo((last: AiAction[]) => find() ?? last, untrack(find)!);
+    return untrack(set).every(isTalk)
+      ? <TalkRows store={props.store} actions={set()} agent={agent()} />
+      : <ProposalCard store={props.store} nav={props.nav} actions={set()} agent={agent()} />;
+  };
   const lines = () => needs.lines().filter((l) => !l.inline && (l.agent?.id ?? null) === (agent()?.id ?? null));
   const count = () => props.group.sets.length + props.group.stuck.length + props.group.followUps.length;
   const summary = () => {
@@ -346,7 +358,7 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
     <For each={props.group.stuck}>{(item) => <Stuck store={props.store} nav={props.nav} item={item} />}</For>
     <For each={props.group.followUps}>{(item) => <FollowUp store={props.store} nav={props.nav} item={item} />}</For>
     <For each={shown().flatMap((set) => (set[0]?.reply ? [set[0].id] : []))}>{(id) => <Reply store={props.store} nav={props.nav} id={id} agent={agent()} />}</For>
-    <For each={shown().filter((set) => !set[0]?.reply)}>{(set) => card(set)}</For>
+    <For each={shown().filter((set) => !set[0]?.reply).map(keyOf)}>{card}</For>
     <Show when={more()}>
       <Button variant="link" size="sm" tone="quiet" class="needs-more" onClick={() => setAll(true)}>Show {more()} more</Button>
     </Show>
@@ -508,6 +520,7 @@ function reviewLine(actions: AiAction[]): string | null {
 // heading names the agent, so the card has no source line.
 function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agent: AgentRef | null }) {
   const store = useStore(props.store);
+  const now = useNow();
   const needs = useNeeds();
   const [ref, primary] = usePrimary();
   const [why, setWhy] = createSignal(false);
@@ -525,7 +538,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const from = () => first().booking ?? first().workflow_name ?? first().client ?? "AI";
   // An offer of Auto says why in its title.
   const explains = () => !first().booking && first().tool !== "workflows_set_level";
-  // Loaded only on "Why?": the cards are drawn again on every store change.
+  // Loaded only on "Why?".
   const [run, { refetch }] = createResource(() => (explains() && why() ? first().run_id : null), (id) => props.store.api.aiRunStatus(id).catch(() => undefined));
   const failed = () => why() && !run.loading && !run();
   const wrote = () => !run.loading && !run()?.reply && !first().workflow_name && !!run()?.prompt;
@@ -546,7 +559,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   };
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results";
+  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -558,14 +571,15 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   return (
     <section class="needs-card needs-set" data-need tabindex="-1" ref={ref}>
       <Show when={!props.agent}><p class="needs-from">{from()}</p></Show>
-      <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" primary={primary()} list={rows()} trailing={whyLink()}
+      <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
         verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}
-            <span class="needs-change-text">{props.actions.length > 1 ? changeLine(a) : null}
+            <span class="needs-change-text">{props.actions.length > 1 ? changeLine(props.store, a) : null}
+              <TimePassed store={props.store} action={a} />
               <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
               <Show when={a.tool === "workflows_tune"}>
                 <InstructionsDiff before={String(a.arguments.before ?? "")} after={String(a.arguments.instructions ?? "")} />

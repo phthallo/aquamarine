@@ -1,4 +1,4 @@
-import { createSignal, Show, splitProps, type JSX } from "solid-js"
+import { createMemo, createSignal, Show, splitProps, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { Check, ChevronRight, Undo2, X } from "lucide-solid"
 import type { MenuEntry } from "~/actions/action"
@@ -7,7 +7,9 @@ import { ownMenu } from "~/menu_target"
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
 import { acceptVerb, type Verb } from "~/ai_session"
+import { TIME_PASSED, timePassed } from "~/event_times"
 import { openNeeds } from "~/needs"
+import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
 
@@ -30,6 +32,17 @@ export function heldReason(action: AiAction) {
   return action.status === "proposed" ? action.wait_reason ?? null : null
 }
 
+export function usePassed(store: Store, action: () => AiAction) {
+  const live = useStore(store)
+  const now = useNow()
+  return createMemo(() => timePassed(live(), action(), now()))
+}
+
+export function TimePassed(props: { store: Store; action: AiAction; id?: string }) {
+  const passed = usePassed(props.store, () => props.action)
+  return <Show when={passed()}><span id={props.id} class="wait-reason passed">{TIME_PASSED}</span></Show>
+}
+
 type DecideProps = {
   store: Store
   action: AiAction
@@ -42,6 +55,7 @@ type DecideProps = {
 // the row they sit in, which opens its record.
 export function Decide(props: DecideProps) {
   const [busy, setBusy] = createSignal(false)
+  const passed = usePassed(props.store, () => props.action)
   const run = async (e: MouseEvent, verb: Verb) => {
     e.stopPropagation()
     if (busy()) return
@@ -52,7 +66,7 @@ export function Decide(props: DecideProps) {
     setBusy(false)
   }
   return (
-    <span class="ai-decide" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+    <span class="ai-decide" data-passed={passed() ? "" : undefined} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
       <Show when={props.action.status === "proposed"} fallback={
         <Show when={props.action.status === "applied" && props.action.undoable}>
           <Button variant="ghost" size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "undo")}>Undo</Button>
@@ -60,11 +74,11 @@ export function Decide(props: DecideProps) {
       }>
         <Show when={props.icons} fallback={
           <>
-            <Button variant="outline" size="sm" class="accept" disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
-            <Button variant="ghost" size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>Dismiss</Button>
+            <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
+            <Button variant={passed() ? "outline" : "ghost"} size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>Dismiss</Button>
           </>
         }>
-          <IconButton class="accept" label={acceptLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={14} /> : <Check size={14} />}</IconButton>
+          <IconButton class="accept" label={passed() ? `${acceptLabel(props.action)}. ${TIME_PASSED}` : acceptLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={14} /> : <Check size={14} />}</IconButton>
           <IconButton label="Dismiss" disabled={busy()} onClick={(e) => run(e, "reject")}><X size={14} /></IconButton>
         </Show>
       </Show>
@@ -95,7 +109,8 @@ export function ProposalRow(props: ProposalRowProps) {
       {local.name}
       {local.state}
       <Decide store={local.store} action={local.action} icons={local.icons} before={local.before} />
-      <Show when={heldReason(local.action)}><span class="wait-reason">{heldReason(local.action)}</span></Show>
+      <TimePassed store={local.store} action={local.action} />
+      <Show when={heldReason(local.action)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
       {local.children}
     </Dynamic>
   )

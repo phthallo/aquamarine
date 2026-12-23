@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, onTestFinished } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { ChangeSet } from "../src/ui/change-set";
 import { countLabel, kindSummary, rowLabel, summaryText } from "../src/ai_session";
@@ -19,6 +20,49 @@ describe("ChangeSet", () => {
   it("names its buttons for one change or for all", () => {
     expect(buttons([task("a1", "Call the bank")])).toEqual(["Add", "Dismiss"]);
     expect(buttons([task("a1", "Call the bank"), task("a2", "Pay rent")])).toEqual(["Add all", "Dismiss all"]);
+  });
+
+  // A card whose changes can be decided and can grow while it is open.
+  function open(start: AiAction[], passed: string[] = []) {
+    const [actions, setActions] = createSignal(start);
+    const decided: string[][] = [];
+    const el = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => (
+      <ChangeSet label="Changes" actions={actions()} passed={(a) => passed.includes(a.id)} item={(a, tick) => <li>{tick}{a.summary}</li>} decide={(chosen) => {
+        const ids = chosen.map((a) => a.id);
+        decided.push(ids);
+        setActions(actions().map((a) => (ids.includes(a.id) ? { ...a, status: "applied" } : a)));
+      }} />
+    ), el);
+    onTestFinished(() => { dispose(); el.remove(); });
+    return {
+      decided, setActions,
+      ticks: () => [...el.querySelectorAll<HTMLInputElement>(".uc-tick")],
+      accept: () => el.querySelector<HTMLButtonElement>(".uc-decide .accept")!
+    };
+  }
+
+  // The change left had no tick and a disabled "Accept 0".
+  it.each([
+    ["a change the person unticked", []],
+    ["an event whose time had passed", ["a2"]]
+  ])("accepts part of a set and then the rest: %s", (_, passed) => {
+    const card = open([task("a1", "Call the bank"), task("a2", "Pay rent")], passed);
+    if (!passed.length) card.ticks()[1].click();
+    expect(card.accept().textContent).toBe("Accept 1");
+    card.accept().click();
+    expect([card.accept().textContent, card.accept().disabled]).toEqual(["Add", false]);
+    card.accept().click();
+    expect(card.decided).toEqual([["a1"], ["a2"]]);
+  });
+
+  it("starts a change that joins an open card unticked when its time has passed, and keeps the person's ticks", () => {
+    const first = [task("a1", "Call the bank"), task("a2", "Pay rent"), task("a3", "Dentist")];
+    const card = open(first, ["a3", "a4"]);
+    card.ticks()[1].click();
+    card.ticks()[2].click();
+    card.setActions([...first, task("a4", "Stand-up"), task("a5", "Post the letter")]);
+    expect(card.ticks().map((t) => t.checked)).toEqual([true, false, true, false, true]);
   });
 
   // One new person read "1 people".

@@ -6,6 +6,7 @@ import type { Store } from "./store";
 import type { AiAction, AiRun, BrowserTask, FollowUp, StuckTask } from "./types";
 import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
+import { eventTimes } from "./event_times";
 import { dayOf } from "./zone";
 import { askLater } from "./ask_later";
 import { kindSummary, summaryText } from "./ai_session";
@@ -109,7 +110,7 @@ export function hideUntilSent(ids: string[], hidden: boolean) {
 // A set's title in Needs you: the change itself for one; "<note>: N
 // changes" when every change is to one note; else the changes by kind.
 export function setTitle(store: Store, actions: AiAction[]): string {
-  if (actions.length === 1) return changeLine(actions[0]);
+  if (actions.length === 1) return changeLine(store, actions[0]);
   const notes = new Set(actions.map(noteOf));
   const [only] = notes;
   const page = notes.size === 1 && only ? store.pages.get(only) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === only) : undefined;
@@ -123,7 +124,8 @@ export function setTitle(store: Store, actions: AiAction[]): string {
 // the server's (such as a sealed change's), stays as it is.
 const UPDATES = new Set(["tasks_update", "events_update", "projects_update"]);
 const DAYS: Record<string, string> = { due_on: "due", scheduled_on: "scheduled" };
-export function changeLine(action: AiAction): string {
+const TIMES: Record<string, string> = { starts_at: "starts", ends_at: "ends" };
+export function changeLine(store: Store, action: AiAction): string {
   const text = summaryText(action);
   const args = action.arguments ?? {};
   // The server lists the fields in key order (a serde_json map).
@@ -131,21 +133,34 @@ export function changeLine(action: AiAction): string {
   if (!UPDATES.has(action.tool) || !keys.length) return text;
   const named = keys.map((k) => (k === "title" ? `title to “${args.title}”` : k.replace(/_/g, " "))).join(", ");
   if (!text.endsWith(`: ${named}`)) return text;
-  return text.slice(0, text.length - named.length) + keys.map((k) => fieldValue(k, args[k])).join(", ");
+  // An event's start reads before its end.
+  const place = (k: string) => (k === "starts_at" ? "ends_at" : k === "ends_at" ? "ends_at_" : k);
+  const shown = keys.sort((a, b) => (place(a) < place(b) ? -1 : 1));
+  return text.slice(0, text.length - named.length) + shown.map((k) => fieldValue(store, action, k)).join(", ");
 }
 
-function fieldValue(key: string, value: unknown): string {
-  const name = key.replace(/_/g, " ");
+function fieldValue(store: Store, action: AiAction, key: string): string {
+  const value = action.arguments[key];
   if (key === "title") return `title to “${value}”`;
   const day = DAYS[key];
   if (day && value === null) return `no ${day} date`;
-  const ymd = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
-  if (day && ymd) {
-    const date = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
-    return `${day} ${date.getFullYear() === new Date().getFullYear() ? fmtDate(date) : fmtFullDate(date)}`;
+  if (day && typeof value === "string" && YMD.test(value)) return `${day} ${dayText(value)}`;
+  if (TIMES[key] && typeof value === "string") {
+    const { start, end, allDay, zone } = eventTimes(store, action);
+    const at = key === "starts_at" ? start : end;
+    // An all-day event ends at the midnight after its last day.
+    const on = at && dayOf(allDay && at === end ? new Date(at.getTime() - 1) : at, allDay ? zone : store.timezone);
+    if (on) return `${TIMES[key]} ${dayText(on)}${allDay ? "" : ` ${store.clock(at.toISOString())}`}`;
   }
   // Other values are codes, ids or text that read badly on one line.
-  return name;
+  return key.replace(/_/g, " ");
+}
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+function dayText(ymd: string): string {
+  const [year, month, day] = ymd.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return year === new Date().getFullYear() ? fmtDate(date) : fmtFullDate(date);
 }
 
 // The note a change writes to or hangs off, by the id it names.

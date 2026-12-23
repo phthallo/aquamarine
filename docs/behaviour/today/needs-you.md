@@ -51,8 +51,9 @@ The page has three parts, top to bottom.
 **A change-set card**, top to bottom: the title, the rows, one row of actions, then the Reviewer's line ([proposed actions](../ai/proposed-actions.md)).
 
 - **Title.** For one change, the change itself. When every change is to one note, "<note title>: N changes". Otherwise the changes by kind joined with a comma ("Add 2 tasks, change 1 note").
-- **Rows.** One for each change, with a tick on each when two or more wait. The ticks are neutral (ink), not accent coloured. An update's row shows its new dates and title, which the server's summary only names: "Change task “Venue walkthrough”: due Mon 21 Dec" instead of "…: due on", with the date in the member's date format, and "no due date" when cleared. Other fields keep their names only ("priority"). A change whose arguments the server no longer holds keeps the server's words.
+- **Rows.** One for each change, with a tick on each when two or more wait. The ticks are neutral (ink), not accent coloured. An update's row shows its new dates and title, which the server's summary only names: "Change task “Venue walkthrough”: due Mon 21 Dec" instead of "…: due on", with the date in the member's date format, and "no due date" when cleared. A moved event's row shows its new times: "starts Tue 22 Dec 10:00". Other fields keep their names only ("priority"). A change whose arguments the server no longer holds keeps the server's words.
 - **Actions.** The accept button (the shared verb: "Add all", "Accept 2" after unticking, or a one-change set's own verb such as "Add"), "Dismiss" (no "all"), and "Why?" at the far end of the row.
+- **A time that has passed.** When a proposed event, such as a booking request, ends while it waits, its card stays and says "This time has passed.", on the set itself when its rows are in a sheet (see [proposed actions](../ai/proposed-actions.md)). Once this is true of every change in the set, "Dismiss" is the main button and the accept button is quiet; both keep their places.
 - **Reviewer's line.** Small and grey, after the actions. "Includes <agent>'s change." with "Restore" when the [Reviewer](../ai/reviewer.md) merged another agent's set into this one; "Reviewer: <reason>" when it only noted something. "Restore" separates the two sets.
 - **"Undo all"** shows beside the actions when two or more changes are applied.
 - **People pages' talks** show as one row each (summary, "Add", ✕) instead of a card.
@@ -101,7 +102,7 @@ Edit changes the text and nothing else: "Done" saves it and "Restore draft" brin
 - **Inside an open group.** The Stuck detector's stuck tasks and Waiting-on's follow-ups come first. Then come the change sets, three of them, and a quiet link "Show N more" that shows the rest. Only a group hides sets this way; ungrouped sets never do. Then come the group's Dismissed lines.
 - **Status beside the name.** Small and grey, with quiet links. "Stopped at the AI limit" has "Limits", which opens Settings, AI. "Paused after 3 failed runs" has "Resume" and "Runs". "N held back" has "Show" and "Hide", which open the Reviewer's held sets inside the group; each shows its title, "Held back: <reason>" and "Restore". Held sets are left out of the count and the notification. A paused or stopped workflow has a quiet "Why?" too, which opens its last run's error on a line of its own and closes it again.
 
-**One filled button.** The page has one filled (primary) button: the accept of the card in focus, or of the first card when none has focus. Every other accept is outlined. The filled button moves as focus moves (`J`, `K`, Tab, a click).
+**One filled button.** The page has one filled (primary) button: the accept of the card in focus, or of the first card when none has focus. On a card whose time has passed it is "Dismiss" instead. Every other accept is outlined. The filled button moves as focus moves (`J`, `K`, Tab, a click).
 
 The small suggestions ("Tasks from your journal", "Entries to file", "Suggestions to answer") show 3 rows, then a quiet link "Show N more" that shows the rest. With two or more rows waiting, the heading has "Add all" and "Dismiss all", which act on every waiting row, one after the other. A row once added or filed stays in its place as a quiet line, "Added “<title>”" or "Filed “<title>” in <place>", with "Undo", which deletes the task or takes the entry back out of the place it was filed.
 
@@ -226,6 +227,9 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "puts an agent's AI limit and pause beside its name, and an agent with nothing to decide in the status section"
   - "loads a run only on Why?, which tells what the member wrote when there is no reply, and loads it again after a failure"
   - "names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open"
+  - "says when a request's time went by while it waited, and fills Dismiss without moving it"
+  - "counts a proposed event's time as passed only once it is over and was still to come when proposed"
+  - "reads a proposed event's times as the server does"
   - "shows a quiet line for each watched page that can't be read, whose Stop watching stops it"
   - "groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out"
   - "starts the first agent with something to decide open and the rest folded to one line, and keeps each as this device left it"
