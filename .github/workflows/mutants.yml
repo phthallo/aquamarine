@@ -57,9 +57,11 @@ jobs:
             echo "No Rust files changed." >>"$GITHUB_STEP_SUMMARY"
           fi
 
+      # Only the changed crate's tests run, so without its features most of
+      # aquamarine-core's tests are not compiled and its mutants all survive.
       - name: Mutate the changed code
         if: steps.diff.outputs.rust == 'true'
-        run: cargo mutants --workspace --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
+        run: cargo mutants --workspace --all-features --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
 
       - name: List surviving mutants
         if: ${{ always() && steps.diff.outputs.rust == 'true' }}
