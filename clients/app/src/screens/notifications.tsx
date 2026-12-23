@@ -467,7 +467,7 @@ function UpdatesRow(props: { store: Store; nav: Go; updates: ExtensionUpdate[] }
         unread={unread().length > 0} expanded={only() ? undefined : expanded()} onOpen={press} />
       <Show when={expanded() && !only()}>
         <WorkList items={props.updates} class="uc-notice-list">{(u) => (
-          <li><NoticeRow source="extension" name={u().name} result={`updated to ${u().version}`} when={fmtRelative(u().at)} onOpen={() => follow(props.nav, u().path)} /></li>
+          <li><NoticeRow source="extension" sourceLabel="" name={u().name} result={`updated to ${u().version}`} when={fmtRelative(u().at)} onOpen={() => follow(props.nav, u().path)} /></li>
         )}</WorkList>
       </Show>
     </>

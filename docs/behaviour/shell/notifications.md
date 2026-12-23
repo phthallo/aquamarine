@@ -75,6 +75,7 @@ A row whose link the app has no screen for is plain text, not a button, with its
 - Other writers have no runs. Their saves of one day are one line for each writer, in the workspace's time zone, and a record saved several times counts once. A click opens the receipt, or Activity when the line stands for several.
 - A client's call that can be undone, or was, has a line of its own. Two or more calls of one client, day and kind that follow each other share a line, such as "Claude added 10 tasks", with the tasks' names under it. The line opens to the calls, each with its own Undo.
 - Every extension's latest update is on one line, "<n> extensions updated", with their names under it. It opens to the list and marks the updates read. A single updated extension is a line of its own that opens Settings > Extensions.
+- The rows under an opened line, calls or extensions, have no icon, and their names line up with the name on that line.
 - Notifications that a workflow or the AI sent, and offers of Auto, are left out. Activity shows them.
 - "Undo" is on a line where it can work ([activity](activity.md)). With a mouse it shows on hover or keyboard focus, in place of the time. On touch it is in the opened change. On e-ink it is always shown. After it the line says "Undone", and the focus stays on the line. A refused Undo shows the server's message and leaves the line as it was.
 

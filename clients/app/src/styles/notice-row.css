@@ -14,7 +14,9 @@
 }
 :root[data-eink="on"] :is(.notif-head, .notif-head .link, .notif-foot .link) { min-height: 48px; }
 .uc-notice-list { list-style: none; margin: 0; padding: 0; }
-.uc-notice-list .uc-notice-list { padding-left: 28px; }
+/* The rows under an opened line share its source, so they leave the icon's
+   column empty and their names line up with the line's own. */
+.uc-notice-list .uc-notice-list .uc-notice-icon { display: none; }
 
 .uc-notice {
   position: relative;
