@@ -2,6 +2,7 @@
 //! (`Api::V1::ChangesController`, `TodaysController`, `SearchesController`,
 //! `ReportsController`, with `Day`, `Week` and `WeeklyReport`).
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use aquamarine_core::dates::{self, DateOrder};
 use axum::extract::State;
@@ -9,6 +10,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{Days, NaiveDate, NaiveDateTime, TimeDelta};
+use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -472,8 +474,18 @@ const SEARCH_LIMIT: i64 = 20;
 const SNIPPET_BEFORE: usize = 20;
 const SNIPPET_AFTER: usize = 80;
 
+/// Quote and list marks, then a heading's or a checkbox. A # with no space
+/// after it is a tag.
+static MARKS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*[>*-]*(?:(?:#+|\s*\[[ xX]\])(?:\s|$))?").unwrap());
+/// The hidden part of a link: a note's name before "|".
+static ALIASED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[[^\[\]|]*\|").unwrap());
+static LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"!?\[([^\[\]]*)\]\((?:[^()]|\([^()]*\))*\)").unwrap());
+
 /// Markdown as one line of its words: without frontmatter, heading and quote
-/// marks, emphasis, code ticks or wiki-link brackets.
+/// marks, checkboxes, emphasis, code ticks, wiki-link brackets or the
+/// addresses of links.
 fn plain(text: &str) -> String {
     let body = text
         .strip_prefix("---\n")
@@ -481,10 +493,12 @@ fn plain(text: &str) -> String {
         .unwrap_or(text);
     let words: Vec<&str> = body
         .lines()
-        .map(|line| line.trim_start().trim_start_matches(['#', '>', '-', '*']))
+        .map(|line| &line[MARKS.find(line).map_or(0, |marks| marks.end())..])
         .flat_map(str::split_whitespace)
         .collect();
-    let mut line = words.join(" ");
+    let line = words.join(" ");
+    let line = ALIASED.replace_all(&line, "");
+    let mut line = LINK.replace_all(&line, "$1").into_owned();
     for mark in ["**", "__", "`", "[[", "]]"] {
         line = line.replace(mark, "");
     }
@@ -1107,6 +1121,15 @@ mod tests {
             )
             .as_deref(),
             Some("Plan Ring the venue about Hall")
+        );
+        // The same body and line as search.test.tsx's "tags, links and checkboxes".
+        assert_eq!(
+            snippet(
+                "- [ ] See [two](https://a.example/b_(c)) for [[Homes|home]]\n#flats soon",
+                "#flats"
+            )
+            .as_deref(),
+            Some("See two for home #flats soon")
         );
     }
 }

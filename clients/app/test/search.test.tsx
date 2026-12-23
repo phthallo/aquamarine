@@ -85,11 +85,15 @@ describe("search", () => {
     screen.dispose!();
   });
 
-  it("starts a note's line a few whole words before the match, which a phone shows the front of", async () => {
-    const page = { id: "p1", title: "Memory", updated_at: "2026-11-01T10:00:00Z", body: "My memory: working on Finishing my thesis draft and moving flats in January" };
+  it.each([
+    ["Markdown", "flats", "My memory: working on Finishing my thesis **draft** and moving [[flats]] in January", "…draft and moving flats in January"],
+    ["letters that grow in lower case", "flats", "İİİİİİ İİİİİİ we agreed on a draft and moving flats in January", "…a draft and moving flats in January"],
+    ["tags, links and checkboxes", "#flats", "- [ ] See [two](https://a.example/b_(c)) for [[Homes|home]]\n#flats soon", "See two for home #flats soon"]
+  ])("starts a note's line a few whole words before the match, which a phone shows the front of: %s", async (_, query, body, line) => {
+    const page = { id: "p1", title: "Memory", updated_at: "2026-11-01T10:00:00Z", body };
     const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
-    type("flats");
-    await vi.waitFor(() => expect(screen.el.querySelector(".snippet")?.textContent).toBe("…draft and moving flats in January"));
+    type(query);
+    await vi.waitFor(() => expect(screen.el.querySelector(".snippet")?.textContent).toBe(line));
     screen.dispose!();
   });
 

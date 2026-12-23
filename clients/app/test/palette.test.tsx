@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
 import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Store } from "../src/store";
+import type { SearchResults } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { finishTask } from "../src/notify";
@@ -160,6 +161,29 @@ describe("command palette", () => {
     expect(document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent).toContain(records[0]);
   });
 
+  it("shows the line that matched under a note or task whose name doesn't have the words", async () => {
+    const { store } = await boot();
+    vi.spyOn(store, "search").mockResolvedValue({
+      query: "FLATS",
+      pages: [
+        { id: "p1", title: "2026-11-01", snippet: "We agreed on moving flats in January" },
+        { id: "p2", title: "Flats to see", snippet: "Two flats near the park" },
+        { id: "p3", title: "2026-11-02", snippet: "🏡🏡🏡🏡🏡🏡🏡🏡flats" }
+      ],
+      tasks: [{ id: "t1", title: "Call the agent", status: "inbox", snippet: "Ask about both flats" }],
+      projects: [], routines: [], events: [], records: []
+    } as unknown as SearchResults);
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    fireEvent.input(await openField(), { target: { value: "FLATS" } });
+    const rows = () => [...palette()!.querySelectorAll("[data-ref]")].map((row) => [row.getAttribute("data-ref"), row.querySelector(".snippet")?.textContent, row.querySelector(".snippet b")?.textContent]);
+    await waitFor(() => expect(rows().sort()).toEqual([
+      ["page:p1", "…on moving flats in January", "flats"],
+      ["page:p2", undefined, undefined],
+      ["page:p3", "…🏡🏡🏡🏡🏡🏡flats", "flats"],
+      ["task:t1", "…about both flats", "flats"]
+    ]), { timeout: SLOW });
+  });
+
   it("keeps the highlighted action when the server's results arrive above it", async () => {
     await boot({ tasks: [{ id: "t1", title: "Switch to dark mode", status: "done", position: 1, tags: [] }] });
     fireEvent.keyDown(document, { key: "k", altKey: true });
@@ -171,6 +195,22 @@ describe("command palette", () => {
     expect(before).toContain("Dark theme");
     await waitFor(() => expect(groups().map((g) => g.title)).toEqual(["Results", "Actions"]), { timeout: SLOW });
     expect(active()).toBe(before);
+  });
+
+  it("moves the highlight to the first result when only scattered letters matched before the server answered", async () => {
+    const { store } = await boot();
+    vi.spyOn(store, "search").mockResolvedValue({
+      query: "flats", pages: [{ id: "p1", title: "2026-11-01", snippet: "We agreed on moving flats in January" }],
+      tasks: [], projects: [], routines: [], events: [], records: []
+    } as unknown as SearchResults);
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await openField();
+    const active = () => document.getElementById(input.getAttribute("aria-activedescendant")!);
+    fireEvent.input(input, { target: { value: "flats" } });
+    await wait();
+    expect(active()?.textContent).toContain("Workflows and agents");
+    await waitFor(() => expect(groups().map((g) => g.title)).toEqual(["Results", "Actions"]), { timeout: SLOW });
+    expect(active()?.getAttribute("data-ref")).toBe("page:p1");
   });
 
   it("puts focus in the header's field on Ctrl+J while the AI is off, and Escape closes the results", async () => {

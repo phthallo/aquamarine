@@ -399,7 +399,7 @@ export class DemoBackend extends EventTarget {
           const hit = (text?: string | null) => !!query && (text || "").toLowerCase().includes(query);
           return json({
             query,
-            pages: s.pages.filter((p) => !p.archived_at && (hit(p.title) || (p.kind !== "canvas" && hit(p.body)))).map(({ body: _b, ...p }) => p),
+            pages: s.pages.filter((p) => !p.archived_at && (hit(p.title) || (p.kind !== "canvas" && hit(p.body)))),
             tasks: s.tasks.filter((t) => hit(t.title) || hit(t.notes)),
             projects: s.projects.filter((p) => hit(p.name)),
             routines: [],
