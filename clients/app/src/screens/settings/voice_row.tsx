@@ -5,7 +5,9 @@ import { SwitchRow } from "./row";
 
 // Takes back the answer to the write box's question about the browser's
 // service. Without one there is no row. Once shown, the row stays while the
-// page is open, so that it doesn't disappear under the pointer.
+// page is open, so that it doesn't disappear under the pointer. A browser that
+// listens on the device has the row too, because the box uses the service when
+// the device refuses the language.
 export function VoiceRow(props: { store: Store }) {
   const service = voiceService();
   const account = () => props.store.accountId ?? "";
@@ -13,7 +15,7 @@ export function VoiceRow(props: { store: Store }) {
   const shown = createMemo<boolean>((was) => was || agreed(), false);
   return (
     <Show when={shown() && service}>{(s) => (
-      <SwitchRow label={`Voice typing through ${s().name}`} checked={agreed()} onChange={(next) => saveAnswer(s(), account(), next)} />
+      <SwitchRow label={`Use ${s().name} for voice`} checked={agreed()} onChange={(next) => saveAnswer(s(), account(), next)} />
     )}</Show>
   );
 }

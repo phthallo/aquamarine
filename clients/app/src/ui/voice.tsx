@@ -20,6 +20,10 @@ interface Box {
   holds: unknown
 }
 
+// How long after listening starts the page may take to get the focus back from
+// the browser's question about the microphone.
+const FOCUS_BACK = 500
+
 function createVoice(box: Box): Speech {
   const el = box.input
   // Setting a field's value moves its caret to the end, and Safari may focus a
@@ -51,18 +55,26 @@ function createVoice(box: Box): Speech {
     }
   })
   createEffect(on(() => box.holds, () => { kept = undefined; speech.leave(); speech.dismiss() }, { defer: true }))
+  const left = () => {
+    speech.leave()
+    if (["paused", "silent"].includes(speech.state())) speech.dismiss()
+  }
+  createEffect(() => {
+    if (speech.state() !== "listening") return
+    const timer = setTimeout(() => {
+      if (!document.hasFocus() || document.activeElement instanceof HTMLIFrameElement) left()
+    }, FOCUS_BACK)
+    onCleanup(() => clearTimeout(timer))
+  })
   const shown = createMemo(() => speech.state() !== "idle")
   createEffect(() => {
     if (!shown()) return
-    const outside = (e: Event) => {
-      if (el.form?.contains(e.target as Node)) return
-      speech.leave()
-      if (["paused", "silent"].includes(speech.state())) speech.dismiss()
-    }
-    const hidden = () => { if (document.hidden) speech.leave() }
+    const outside = (e: Event) => { if (!el.form?.contains(e.target as Node)) left() }
+    const hidden = () => { if (document.hidden) left() }
     // The only event for a click in an extension's frame or another window.
-    // The browser's question about the microphone can cause it too.
-    const blurred = () => { if (speech.state() !== "starting") speech.leave() }
+    // The browser's question about the microphone can cause it too, so while
+    // starting it is left to the check below.
+    const blurred = () => { if (speech.state() !== "starting") left() }
     document.addEventListener("focusin", outside)
     document.addEventListener("click", outside, true)
     document.addEventListener("visibilitychange", hidden)

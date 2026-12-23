@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { createSignal, mergeProps } from "solid-js";
 import { render } from "solid-js/web";
 import { Composer } from "../src/ui/composer";
@@ -177,24 +177,50 @@ describe("the microphone", () => {
     expect(session.aborted).toBe(false);
     session.onstart();
     say("call");
+    session.onend();
     const line = () => c.root.querySelector("[role=status]")!.textContent;
-    window.dispatchEvent(new Event("blur"));
     expect(line()).toBe("Paused");
     document.body.click();
     expect(line()).toBe("");
     c.dispose();
   });
 
-  it.each<[string, (c: Awaited<ReturnType<typeof speaking>>) => void]>([
-    ["a click outside the box", () => document.body.click()],
-    ["a click in an extension's frame or another window", () => window.dispatchEvent(new Event("blur"))],
-    ["an input method composing", (c) => c.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))],
-    ["the box going away", (c) => c.dispose()]
-  ])("stops listening on %s", async (_, act) => {
+  it.each<[string, boolean, boolean, boolean]>([
+    ["stops if the person is in another window", false, false, true],
+    ["stops if the person is in an extension's frame", true, true, true],
+    ["goes on if the focus comes back after the browser's question", false, false, false]
+  ])("when listening starts, %s", async (_, pageFocus, inFrame, stops) => {
+    const c = await speaking();
+    session.onend();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    button(c, "Speak")!.click();
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(pageFocus);
+    if (inFrame) vi.spyOn(document, "activeElement", "get").mockReturnValue(document.createElement("iframe"));
+    window.dispatchEvent(new Event("blur"));
+    session.onstart();
+    say("call");
+    vi.advanceTimersByTime(200);
+    expect(session.aborted).toBe(false);
+    if (!stops) focus.mockReturnValue(true);
+    vi.advanceTimersByTime(1000);
+    expect(session.aborted).toBe(stops);
+    expect(c.root.querySelector("[role=status]")!.textContent).toBe(stops ? "" : "Listening");
+    expect(c.box.value).toBe("call");
+    c.dispose();
+  });
+
+  it.each<[string, boolean, (c: Awaited<ReturnType<typeof speaking>>) => void]>([
+    ["a click outside the box", true, () => document.body.click()],
+    ["a click in an extension's frame or another window", true, () => window.dispatchEvent(new Event("blur"))],
+    ["an input method composing", false, (c) => c.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))],
+    ["the box going away", false, (c) => c.dispose()]
+  ])("stops listening on %s", async (_, leaves, act) => {
     const c = await speaking();
     say("call");
     act(c);
     expect(session.aborted).toBe(true);
+    if (leaves) expect(c.root.querySelector("[role=status]")!.textContent).toBe("");
     c.dispose();
   });
 });
