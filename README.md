@@ -63,7 +63,8 @@ cargo test -p aquamarine-server --lib
 (cd clients/app && pnpm test && pnpm check)
 ```
 
-The contract suite is set up in `docs/server-routes.md`.
+`pnpm test:changed` in `clients/app` runs only the client tests that your
+branch affects. The contract suite is set up in `docs/server-routes.md`.
 
 ## Clients
 
