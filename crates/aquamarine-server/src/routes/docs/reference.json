@@ -110,7 +110,7 @@
           ],
           "path": "/session/github/web",
           "scope": "none",
-          "description": "Starts GitHub sign-in in the system browser. Answers a `code` and the `url` to open. No sign-in needed."
+          "description": "Starts GitHub sign-in in the system browser. Answers a `code` and the `url` to open. With `return_to_app` true, the browser ends at `aquamarine://signed-in`, which carries no result, so that the Android app can close it. No sign-in needed."
         },
         {
           "verbs": [
@@ -126,7 +126,7 @@
           ],
           "path": "/session/google/web",
           "scope": "none",
-          "description": "Starts Google sign-in in the system browser. Answers a `code` and the `url` to open. No sign-in needed."
+          "description": "Starts Google sign-in in the system browser. Takes `return_to_app` and answers as `POST /session/github/web` does. No sign-in needed."
         },
         {
           "verbs": [

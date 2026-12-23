@@ -750,8 +750,7 @@ async fn github_start(
         }
         let code = params.text("code");
         if find_pending(&state, &code).await?.is_none() {
-            b.flash("alert", PENDING_EXPIRED);
-            return Ok(redirect("/session/new"));
+            return pending_expired(&mut b, &state.pool, &code, None).await;
         }
         let Some(credentials) = github::credentials() else {
             b.flash("alert", github::NOT_SET_UP);
@@ -830,8 +829,7 @@ async fn google_start(
         }
         let code = params.text("code");
         if find_pending(&state, &code).await?.is_none() {
-            b.flash("alert", PENDING_EXPIRED);
-            return Ok(redirect("/session/new"));
+            return pending_expired(&mut b, &state.pool, &code, None).await;
         }
         let Some(credentials) = google::credentials() else {
             b.flash("alert", google::NOT_SET_UP);
@@ -995,14 +993,9 @@ async fn callback_failed(
     message: &str,
 ) -> Answer {
     if let Some((pending, _)) = pending {
-        sqlx::query("UPDATE pending_sign_ins SET error = $2, updated_at = $3 WHERE id = $1")
-            .bind(pending)
-            .bind(message)
-            .bind(time::now())
-            .execute(&state.pool)
-            .await?;
+        let to_app = fail_pending(&mut *state.pool.acquire().await?, pending, message).await?;
         let page = handoff(b, Some(message));
-        return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(page)).into_response());
+        return Ok(finished(to_app, StatusCode::UNPROCESSABLE_ENTITY, page));
     }
     let back = if b
         .signed_in
@@ -1195,42 +1188,94 @@ async fn confirm(
             _ => None,
         };
         let (Some(pending), Some(identity)) = (found, identity) else {
-            b.flash("alert", PENDING_EXPIRED);
-            return Ok(redirect("/session/new"));
+            return pending_expired(&mut b, &mut *tx, "", pending).await;
         };
         if params.text("approve") == "1" {
-            complete_pending(&mut tx, pending, identity).await?;
+            let to_app = complete_pending(&mut tx, pending, identity).await?;
             tx.commit().await?;
-            return Ok(html(handoff(&mut b, None)));
+            return Ok(finished(to_app, StatusCode::OK, handoff(&mut b, None)));
         }
         let cancelled = "The sign-in was cancelled in the browser.";
-        sqlx::query("UPDATE pending_sign_ins SET error = $2, updated_at = $3 WHERE id = $1")
-            .bind(pending)
-            .bind(cancelled)
-            .bind(time::now())
-            .execute(&mut *tx)
-            .await?;
+        let to_app = fail_pending(&mut tx, pending, cancelled).await?;
         tx.commit().await?;
-        Ok(html(handoff(&mut b, Some(cancelled))))
+        let page = handoff(&mut b, Some(cancelled));
+        Ok(finished(to_app, StatusCode::OK, page))
     }
     .await;
     b.finish(r)
 }
 
 /// `PendingSignIn#complete!`: the identity the polling client gets a
-/// device session for.
+/// device session for. Answers whether the browser returns to the app.
 async fn complete_pending(
     conn: &mut PgConnection,
     pending: Uuid,
     identity: Uuid,
-) -> Result<(), ApiError> {
-    sqlx::query("UPDATE pending_sign_ins SET identity_id = $2, updated_at = $3 WHERE id = $1")
-        .bind(pending)
-        .bind(identity)
-        .bind(time::now())
-        .execute(&mut *conn)
-        .await?;
-    Ok(())
+) -> Result<bool, ApiError> {
+    let to_app = sqlx::query_scalar(
+        "UPDATE pending_sign_ins SET identity_id = $2, updated_at = $3 WHERE id = $1 \
+         RETURNING return_to_app",
+    )
+    .bind(pending)
+    .bind(identity)
+    .bind(time::now())
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(to_app.unwrap_or(false))
+}
+
+/// Keeps what went wrong for the polling client. Answers whether the browser
+/// returns to the app.
+async fn fail_pending(
+    conn: &mut PgConnection,
+    pending: Uuid,
+    message: &str,
+) -> Result<bool, ApiError> {
+    let to_app = sqlx::query_scalar(
+        "UPDATE pending_sign_ins SET error = $2, updated_at = $3 WHERE id = $1 \
+         RETURNING return_to_app",
+    )
+    .bind(pending)
+    .bind(message)
+    .bind(time::now())
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(to_app.unwrap_or(false))
+}
+
+/// Where the browser goes when a sign-in that the Android app started has
+/// ended, so that Android closes it: SignInTab.kt `SIGNED_IN`. Any app can
+/// register this address, so it never carries a token, a code or a result.
+const APP_ADDRESS: &str = "aquamarine://signed-in";
+
+/// The answer for a sign-in, by its code or its id, that has expired: the
+/// app that started it says so itself, else the sign-in page does.
+async fn pending_expired(
+    b: &mut Browser,
+    db: impl sqlx::PgExecutor<'_>,
+    code: &str,
+    id: Option<Uuid>,
+) -> Result<Response, ApiError> {
+    let to_app: Option<bool> =
+        sqlx::query_scalar("SELECT return_to_app FROM pending_sign_ins WHERE code = $1 OR id = $2")
+            .bind(code)
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    if to_app == Some(true) {
+        return Ok(redirect(APP_ADDRESS));
+    }
+    b.flash("alert", PENDING_EXPIRED);
+    Ok(redirect("/session/new"))
+}
+
+/// The browser's last answer: the way back to the app, or `page`.
+fn finished(to_app: bool, status: StatusCode, page: String) -> Response {
+    if to_app {
+        redirect(APP_ADDRESS)
+    } else {
+        (status, html(page)).into_response()
+    }
 }
 
 /// sessions/githubs/handoff.html.erb.
@@ -1748,6 +1793,32 @@ mod tests {
             assert!(!body.contains("A new address gets a new account."));
             assert!(!body.contains("New accounts need"));
             assert!(!body.contains("email_hint"));
+        }
+    }
+
+    #[test]
+    fn only_a_sign_in_the_android_app_started_ends_at_its_address_with_nothing_added() {
+        let refused = StatusCode::UNPROCESSABLE_ENTITY;
+        for (to_app, status, answered, address) in [
+            (
+                true,
+                StatusCode::OK,
+                StatusCode::FOUND,
+                Some("aquamarine://signed-in"),
+            ),
+            (
+                true,
+                refused,
+                StatusCode::FOUND,
+                Some("aquamarine://signed-in"),
+            ),
+            (false, StatusCode::OK, StatusCode::OK, None),
+            (false, refused, refused, None),
+        ] {
+            let response = finished(to_app, status, "page".into());
+            assert_eq!(response.status(), answered);
+            let location = response.headers().get("location");
+            assert_eq!(location.map(|l| l.to_str().unwrap()), address);
         }
     }
 }

@@ -284,8 +284,9 @@ export class Api {
   async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {
     return (await this.post<SignInResult | null>("/session/github/token", { device_code: deviceCode, device_name: deviceName })) || { status: "pending" };
   }
-  // GitHub or Google in the system browser: the server page to open and the code to poll with.
-  webSignInStart(provider: WebSignInProvider, deviceName: string) { return this.post<WebSignInStart>(`/session/${provider}/web`, { device_name: deviceName }); }
+  // GitHub or Google in a browser: the server page to open and the code to poll
+  // with. With `returnToApp` the last page closes Android's browser tab.
+  webSignInStart(provider: WebSignInProvider, deviceName: string, returnToApp: boolean) { return this.post<WebSignInStart>(`/session/${provider}/web`, { device_name: deviceName, ...(returnToApp && { return_to_app: true }) }); }
   // `{status: pending}` until the browser finished, then the session.
   async webSignInToken(provider: WebSignInProvider, code: string): Promise<SignInResult> {
     return (await this.post<SignInResult | null>(`/session/${provider}/web/token`, { code })) || { status: "pending" };

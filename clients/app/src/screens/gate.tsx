@@ -28,6 +28,7 @@ interface DeviceCode {
   user_code: string;
   verification_uri: string;
   interval?: number;
+  expires_in?: number;
 }
 
 // Focuses the element once it is in the document.
@@ -256,12 +257,18 @@ export const originOf = (server: string | null) => {
 // A sign-in under way: Google or GitHub in the system browser, polled with
 // the code the server gave, or GitHub's device flow with a code the person
 // types in.
-type BrowserPending = { kind: "web"; start: WebSignInStart } | { kind: "device"; device: DeviceCode };
+type BrowserPending = { kind: "web"; start: WebSignInStart; expires: number } | { kind: "device"; device: DeviceCode; expires: number };
 
 const PROVIDER_NAME: Record<WebSignInProvider, string> = { google: "Google", github: "GitHub" };
 
 // The server's poll limit is 30 a minute.
 const WEB_POLL = 3000;
+
+// How long the server keeps a browser sign-in: sessions.rs `PENDING_LIFETIME`.
+const WEB_LIFETIME = 10 * 60_000;
+
+// The request failed, not the sign-in.
+const passing = (e: unknown) => e instanceof ApiError && (e.unreachable || e.status === 408 || e.status === 429);
 
 // Sign-in with whatever the server offers: Google or GitHub in the system
 // browser (GitHub's device flow as its fallback), or a one-time email code.
@@ -281,6 +288,14 @@ export function SignIn(props: { store: Store }) {
   const [busy, setBusy] = createSignal(false);
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let interval = 5000;
+  let polling = false;
+  // The browser closed while a poll was out, whose answer may be older.
+  let pollAgain = false;
+  // Android's browser tab covers the app, and Android may then refuse the
+  // app's requests. The poll waits for the tab to close.
+  let tabOpen = false;
+  // False once that tab closed and the sign-in was not finished in it.
+  const [waiting, setWaiting] = createSignal(true);
 
   function set(next: SignInStep) {
     setError("");
@@ -305,7 +320,14 @@ export function SignIn(props: { store: Store }) {
   // goes straight to the browser. With none, the probe step shows the error
   // with "Try again" and "Change server".
   function begin() {
-    if (hasStart()) set("start");
+    const kept = props.store.browserSignIn;
+    if (kept) {
+      setProvider(kept.provider);
+      setMode("web");
+      set("browser");
+      setPending({ kind: "web", start: kept.start, expires: kept.expires });
+      schedulePoll(0);
+    } else if (hasStart()) set("start");
     else if (store().googleSignIn) startBrowser("google", "web");
     else if (store().githubSignIn) startBrowser("github", "web");
     else if (store().emailSignIn) set("email");
@@ -316,8 +338,7 @@ export function SignIn(props: { store: Store }) {
   }
 
   function startBrowser(next: WebSignInProvider, kind: BrowserPending["kind"] = mode()) {
-    clearTimeout(pollTimer);
-    setPending(null);
+    drop();
     setProvider(next);
     setMode(kind);
     set("browser");
@@ -326,21 +347,48 @@ export function SignIn(props: { store: Store }) {
 
   async function startWeb(next: WebSignInProvider) {
     try {
-      const start = await props.store.webSignInStart(next);
+      const start = await props.store.webSignInStart(next, !!window.aquamarineSignIn);
       // Back or another start while the request was out.
       if (step() !== "browser" || provider() !== next || mode() !== "web") return;
-      setPending({ kind: "web", start });
-      attempt(() => openExternal(start.url));
+      const expires = Date.now() + WEB_LIFETIME;
+      setPending({ kind: "web", start, expires });
+      props.store.keepBrowserSignIn({ provider: next, start, expires });
+      openStart(start.url);
       schedulePoll(WEB_POLL);
     } catch (e) {
       setError(errorText(e));
     }
   }
 
+  // Android shows the page in a tab over the app and says when it closed.
+  function openStart(url: string) {
+    const tab = window.aquamarineSignIn;
+    if (!tab) return attempt(() => openExternal(url));
+    tab.onmessage = () => {
+      tabOpen = false;
+      if (pending()?.kind !== "web") return;
+      if (polling) pollAgain = true;
+      else schedulePoll(0);
+    };
+    clearTimeout(pollTimer);
+    tabOpen = true;
+    setWaiting(true);
+    tab.postMessage(url);
+  }
+
+  // Ends the sign-in under way, here and in what this device keeps of it.
+  function drop() {
+    clearTimeout(pollTimer);
+    tabOpen = false;
+    setWaiting(true);
+    setPending(null);
+    props.store.keepBrowserSignIn(null);
+  }
+
   async function startDevice() {
     try {
       const device = (await props.store.githubDeviceCode()) as DeviceCode;
-      setPending({ kind: "device", device });
+      setPending({ kind: "device", device, expires: Date.now() + (Number(device.expires_in) || 900) * 1000 });
       interval = (Number(device.interval) || 5) * 1000 + 1000;
       attempt(() => openExternal(device.verification_uri));
       schedulePoll(interval);
@@ -351,12 +399,16 @@ export function SignIn(props: { store: Store }) {
 
   function schedulePoll(ms: number) {
     clearTimeout(pollTimer);
-    pollTimer = setTimeout(poll, ms);
+    if (!tabOpen) pollTimer = setTimeout(poll, ms);
   }
+
+  const again = (kind: BrowserPending["kind"]) => schedulePoll(kind === "device" ? interval : pollAgain ? 0 : WEB_POLL);
 
   async function poll() {
     const polled = pending();
     if (!polled) return;
+    polling = true;
+    pollAgain = false;
     try {
       const result = polled.kind === "web"
         ? await props.store.webSignInPoll(provider(), polled.start.code)
@@ -364,16 +416,23 @@ export function SignIn(props: { store: Store }) {
       // Back or a fresh start while the request was out: this poll is over.
       if (result === "done" || pending() !== polled) return;
       if (result === "slow_down") interval += 5000;
-      schedulePoll(polled.kind === "web" ? WEB_POLL : interval);
+      // The page may still be finished in the browser itself, so the poll
+      // goes on after the tab has closed.
+      if (window.aquamarineSignIn && !tabOpen && !pollAgain) setWaiting(false);
+      again(polled.kind);
     } catch (e) {
-      setError(errorText(e));
-      setPending(null);
+      if (pending() !== polled) return;
+      const expired = Date.now() >= polled.expires;
+      if (passing(e) && !expired) return again(polled.kind);
+      drop();
+      setError(passing(e) ? "That sign-in has expired. Try again." : errorText(e));
+    } finally {
+      polling = false;
     }
   }
 
   function back() {
-    clearTimeout(pollTimer);
-    setPending(null);
+    drop();
     set("start");
   }
 
@@ -456,9 +515,9 @@ export function SignIn(props: { store: Store }) {
 
   const webPending = () => { const p = pending(); return p?.kind === "web" ? p.start : null; };
   const devicePending = () => { const p = pending(); return p?.kind === "device" ? p.device : null; };
-  const changeServer = () => <Button variant="link" class="h-auto p-0" onClick={() => props.store.clearServer()}>Change server</Button>;
+  const changeServer = () => <Button variant="link" tone="quiet" class="h-auto p-0" onClick={() => props.store.clearServer()}>Change server</Button>;
   const backButton = () => <Button variant="ghost" size="sm" onClick={back}>Back</Button>;
-  const spinner = (text: string) => <div class="muted"><span class="spinner" />{text}</div>;
+  const spinner = (text: JSX.Element) => <div class="muted" role="status"><span class="spinner" />{text}</div>;
   const err = () => <Show when={error()}><div class="error" role="alert">{error()}</div></Show>;
 
   return (
@@ -536,10 +595,9 @@ export function SignIn(props: { store: Store }) {
               <Match when={webPending()}>
                 {(start) => (
                   <>
-                    <p>Finish signing in with {PROVIDER_NAME[provider()]} in your browser.</p>
-                    {spinner("Waiting for the browser")}
+                    <Show when={waiting()}>{spinner("Finish in your browser")}</Show>
                     <div class="row">
-                      <Button variant="outline" onClick={() => attempt(() => openExternal(start().url))}>Open the browser again</Button>
+                      <Button variant="outline" onClick={() => openStart(start().url)}>Open again</Button>
                       {/* The server has no device-code route for Google. */}
                       <Show when={provider() === "github"}>
                         <Button variant="ghost" size="sm" onClick={() => startBrowser("github", "device")}>Use a code instead</Button>
@@ -554,7 +612,7 @@ export function SignIn(props: { store: Store }) {
                   <>
                     <p>Enter this code on GitHub</p>
                     <div class="code">{device().user_code}</div>
-                    {spinner("Waiting for GitHub")}
+                    <p class="muted" role="status">Waiting for GitHub</p>
                     <div class="row">
                       <Button variant="outline" onClick={() => attempt(() => openExternal(device().verification_uri))}>Open GitHub</Button>
                       {hasStart() ? backButton() : changeServer()}

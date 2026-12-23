@@ -850,13 +850,14 @@ async fn web_start(
     let now = time::now();
     sqlx::query(
         "INSERT INTO pending_sign_ins (code, device_name, ip_address, expires_at, created_at, \
-         updated_at) VALUES ($1, $2, $3, $4, $5, $5)",
+         updated_at, return_to_app) VALUES ($1, $2, $3, $4, $5, $5, $6)",
     )
     .bind(&code)
     .bind(device_name(&params)?)
     .bind(visitor.ip.map(|ip| ip.to_string()))
     .bind(now + PENDING_LIFETIME)
     .bind(now)
+    .bind(params.get("return_to_app").and_then(params::boolean) == Some(true))
     .execute(&state.pool)
     .await?;
     let url = format!(

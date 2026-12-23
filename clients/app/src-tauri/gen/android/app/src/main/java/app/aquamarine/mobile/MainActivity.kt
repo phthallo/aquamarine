@@ -67,6 +67,7 @@ class MainActivity : TauriActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (SignInTab.ended(intent)) return signInTab.closed()
     take(intent)
     web?.get()?.let { view -> view.post { view.evaluateJavascript("window.dispatchEvent(new Event('$SHARED_EVENT'))", null) } }
   }
@@ -108,9 +109,15 @@ class MainActivity : TauriActivity() {
       WebViewCompat.addWebMessageListener(webView, "aquamarineCapture", setOf("http://tauri.localhost")) { _, message, _, isMainFrame, reply ->
         if (isMainFrame) Captures.take(applicationContext, message.data.orEmpty(), reply)
       }
+      if (SignInTab.offered(this)) {
+        WebViewCompat.addWebMessageListener(webView, "aquamarineSignIn", setOf("http://tauri.localhost")) { _, message, _, isMainFrame, reply ->
+          if (isMainFrame) signInTab.open(message.data.orEmpty(), reply)
+        }
+      }
     }
   }
 
+  private val signInTab = SignInTab(this)
   private var web: WeakReference<WebView>? = null
   // The last stylus event as Android delivered it, before the WebView, for the Pen check view.
   @Volatile private var lastPen: JSONObject? = null
