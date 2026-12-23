@@ -50,8 +50,8 @@ describe("ui.crud views", () => {
     const page = await setUp();
 
     const table = await page("");
-    expect(texts(table, ".ext-tabs > button")).toEqual(["Table", "Board", "Gallery"]);
-    expect(table.querySelector(".ext-tabs > button[aria-current=page]")!.textContent).toBe("Table");
+    expect(texts(table, "[aria-label='Show as'] > button")).toEqual(["Table", "Board", "Gallery"]);
+    expect(texts(table, "[aria-label='Show as'] > [aria-pressed=true]")).toEqual(["Table"]);
     expect(texts(table, ".ext-table thead th")).toEqual(["Name", "Stage", "Water"]);
     expect(texts(table, ".ext-table tbody tr:first-child td")).toEqual(["Fern", "Grown", "3"]);
 

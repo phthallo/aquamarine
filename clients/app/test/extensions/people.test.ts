@@ -156,13 +156,13 @@ describe("A person's overview", () => {
     const { store, host, ids: [ana] } = await running([{ name: "Ana", notes: "Likes jazz" }]);
     const overview = await page(host, ana);
     expect(overview.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value).toBe("Likes jazz");
-    expect([...overview.querySelectorAll(".ext-tabs button")].map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Timeline", "Gifts", "Money"]);
+    expect([...overview.querySelectorAll("[role=tab]")].map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Timeline", "Gifts", "Money"]);
 
     await host.viewAction("people", "people", "notes", { notes: "Likes jazz and rain" }, ana);
     await store.refresh();
     const old = await page(host, `${ana}/notes`);
     expect(old.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value).toBe("Likes jazz and rain");
-    expect(old.querySelector('.ext-tabs [aria-current="page"], .ext-tabs [aria-selected="true"]')?.textContent).toBe("Overview");
+    expect(old.querySelector('[role=tab][aria-selected="true"]')?.textContent).toBe("Overview");
   });
 
   it("logs a catch-up or a life event from one box, and keeps what to ask next time", async () => {
@@ -467,7 +467,7 @@ describe("The AI's changes to a person's log", () => {
     const { store, screen, rows, above } = await open("gifts", (ana) => [log("Dinner", "2026-12-18", "meal", [ana])]);
     await vi.waitFor(() => expect(placedViews(store).map((v) => [[...v.rows], [...v.tabs]])).toEqual([[[], ["Dinner"]]]));
     expect([rows(), above()]).toEqual([[], []]);
-    const dot = [...screen.el.querySelectorAll(".ext-tabs [data-go] > [data-suggested]")];
+    const dot = [...screen.el.querySelectorAll("[role=tab] > [data-suggested]")];
     expect(dot.map((d) => [d.parentElement!.textContent, d.shadowRoot!.textContent])).toEqual([["Timeline", ", 1 suggestion"]]);
     placedViews(store)[0].show("Dinner");
     await vi.waitFor(() => expect(rows().map((r) => r === (r.getRootNode() as ShadowRoot).activeElement)).toEqual([true]));

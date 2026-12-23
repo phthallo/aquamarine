@@ -226,15 +226,19 @@ export function suggestionRows(root, port, own, show) {
     }
   }
 
-  // A dot on the tab that shows the entries, with its count for a screen reader.
+  // A dot on the tab that shows the entries, with its count for a screen
+  // reader. A tab that doesn't fit has it on the More menu and its item there.
   function drawTab(slot) {
-    var tab = [...root.querySelectorAll("[data-go]")].find((t) => t.dataset.go === slot.at);
+    var [tab, item] = [...root.querySelectorAll("[data-go]")].filter((t) => t.dataset.go === slot.at);
     if (!tab) return;
-    var { host, wrap } = box("span", "suggested-dot", "inline");
-    wrap.append(el("span", "sr-only", `, ${slot.label}`));
-    if (own) tab.style.setProperty("position", "relative", "important");
-    tab.append(host);
-    for (var item of slot.items) tabs.push({ id: item.id, el: tab });
+    var more = tab.hidden && tab.closest(".tab-row")?.querySelector(".tab-more > summary");
+    for (var on of more ? [more, item] : [tab]) {
+      var { host, wrap } = box("span", "suggested-dot", "inline");
+      wrap.append(el("span", "sr-only", `, ${slot.label}`));
+      if (own) on.style.setProperty("position", "relative", "important");
+      on.append(host);
+    }
+    for (var { id } of slot.items) tabs.push({ id, el: more || tab });
   }
 
   function clear() {

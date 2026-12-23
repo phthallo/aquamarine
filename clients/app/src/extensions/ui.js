@@ -391,10 +391,13 @@ export function imageInput(name, { label = "Choose a photo", original = false } 
 }
 
 // A row of tabs, each going to a path of the view; `current` is the path
-// of the tab shown.
-export function tabs(items, current, { label = "Sections" } = {}) {
+// of the tab shown. The app's own Tabs (ui/tabs.tsx) has the same markup. The
+// frame fills the More menu with the tabs that don't fit.
+export function tabs(items, current, { label = "Sections", panel = "" } = {}) {
   if (!Array.isArray(items)) throw new Error("ui.tabs needs a list of { label, go }");
-  return html`<nav class="ext-tabs" aria-label="${label}">${items.map((t) => html`<button type="button" data-go="${t.go ?? ""}"${raw(attr("aria-current", (t.go ?? "") === (current ?? "") ? "page" : null))}>${t.label}${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`)}</nav>`;
+  const chosen = items.findIndex((t) => (t.go ?? "") === (current ?? ""));
+  const tab = (t, i) => html`<button type="button" role="tab" data-go="${t.go ?? ""}" aria-selected="${String(i === chosen)}" tabindex="${i === Math.max(chosen, 0) ? 0 : -1}"${raw(attr("aria-controls", panel || null) +attr("disabled", !!t.disabled))}>${t.icon ? html`<span class="ext-icon tab-icon" data-icon="${t.icon}"></span>` : ""}<span class="tab-label">${t.label}</span>${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`;
+  return html`<div class="tab-row"><div role="tablist" aria-label="${label}">${items.map(tab)}</div><details class="ext-more tab-more" hidden><summary>More</summary><div class="ext-more-items"></div></details></div>`;
 }
 
 export function confirmButton({ label, action, value, message, body, confirm, danger = false, small = false }) {
@@ -885,6 +888,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     const pictureField = def.image != null ? fieldNamed(def.image) : fields.find((f) => f.type === "image") || null;
     const get = (record, key) => valuesOf(record)[key];
     const pathOf = (kind) => at(kind === kinds[0] ? "" : `as-${kind}`);
+    const kindToggle = (current) => (kinds.length < 2 ? "" : html`<div class="ext-toggle" role="group" aria-label="Show as">${kinds.map((k) => html`<button type="button" data-go="${pathOf(k)}" aria-pressed="${k === current ? "true" : "false"}">${CRUD_VIEWS[k]}</button>`)}</div>`);
 
     const facts = (record) => {
       const values = valuesOf(record);
@@ -944,7 +948,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         { label: `New ${one}`, go: at("new"), key: "n", primary: true }
       ])}</div></header>`;
       if (!records.length) return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`)}`;
-      const switcher = kinds.length > 1 && def.switcher !== false ? tabs(kinds.map((k) => ({ label: CRUD_VIEWS[k], go: pathOf(k) })), pathOf(kind), { label: "Show as" }) : "";
+      const switcher = def.switcher !== false ? kindToggle(kind) : "";
       if (!total) {
         return html`${head}${switcher}${toolbar}${emptyState("Nothing matches", { label: "Clear", action: control.clearAction })}`;
       }
@@ -1054,13 +1058,9 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     // `register: false` leaves the tab to the extension, which shows the
     // crud inside one of its own views through `render` and `action`.
     if (def.register !== false) registerView(view);
-    // With `switcher: false` the list shows no "Show as" tabs; the view that
-    // holds the crud puts this small segmented control in its own row.
-    const showAs = (path) => {
-      if (kinds.length < 2) return "";
-      const current = typeof path === "string" && path.startsWith("as-") && kinds.includes(path.slice(3)) ? path.slice(3) : kinds[0];
-      return html`<div class="ext-toggle" role="group" aria-label="Show as">${kinds.map((k) => html`<button type="button" data-go="${pathOf(k)}" aria-pressed="${k === current ? "true" : "false"}">${CRUD_VIEWS[k]}</button>`)}</div>`;
-    };
+    // With `switcher: false` the list shows no "Show as" control; the view that
+    // holds the crud puts it in its own row.
+    const showAs = (path) => kindToggle(typeof path === "string" && path.startsWith("as-") && kinds.includes(path.slice(3)) ? path.slice(3) : kinds[0]);
     return { render: view.render, action: view.action, showAs };
   }
 
