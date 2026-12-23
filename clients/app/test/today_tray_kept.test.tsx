@@ -542,6 +542,9 @@ describe("today's tray photos and files", () => {
     const { store, server, box, body } = await tray();
     choose("Add file", png("lease.png"));
     await waiting();
+    fireEvent.input(box, { target: { value: "essay friday, quiz monday" } });
+    await screen.findByRole("radio", { name: "2 tasks", checked: true });
+    expect(screen.getByRole("radio", { name: "1 task" })).toBeTruthy();
     fireEvent.input(box, { target: { value: "call the landlord tomorrow 5pm" } });
     await screen.findByRole("radio", { name: /^Task/, checked: true });
     expect(screen.queryByRole("radio", { name: /^Event/ })).toBeNull();

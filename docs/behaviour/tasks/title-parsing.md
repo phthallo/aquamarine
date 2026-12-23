@@ -104,7 +104,7 @@ The same parser also says what else a typed line could be for, as a list of read
 
 | Reading | Read from | Example | Gives |
 |---|---|---|---|
-| Task | Every line; always one of the readings | "call mum tomorow 5pm" | The fields above, one task for each line capture would make |
+| Task | Every line; always one of the readings | "call mum tomorow 5pm" | The fields above, one task for each line capture would make, or for each deadline in a single line |
 | Event | A day, a time or a repeat, ranked higher with words such as lunch, meeting, dentist or class, and higher again with a time range | "lunch with sam friday 12:30" | Title, date, time, length, repeat rule, place, tags, project |
 | Routine | The word "routine" (also misspelt), or three or more steps with lengths | "bedtime rutine on weekdays at 9pm - brush teeth 2 min then read for 20 minutes" | Name, days, time, steps with their minutes |
 | Workflow | A repeat or a time with work for the AI after it; "every 2 hours"; "when a task is completed", "whenever I add a note" and other changes | "evry friday at 4pm send me a recap" | The start in the workflow form's fields, and the rest as instructions |
@@ -120,9 +120,19 @@ The same parser also says what else a typed line could be for, as a list of read
 - After "last night", a clock time from 5 to 11 without am or pm is in the evening, 12 is midnight and 1 to 4 is after midnight, so "last night 2:30" is today at 02:30. "Yesterday evening at 4" is 16:00. A time with "am" is today's: "last night 5am" is today at 05:00.
 - "The other night" gives no date, and a clock time beside it stays in the title. The composer's Event chip then shows today, the day the event is saved on.
 - A coming day, "today", "tonight" or "this evening" in the same line wins over a past one. A past day is not the event's day when it is in quotes (`watch "Yesterday"`) or only describes something ("the photos from last night", "timesheet for yesterday", "yesterday's email").
+- A single line gives several tasks when each of its parts, between commas, semicolons, "and" or "&", names something and a day of its own from today on: "essay due next friday, stats quiz 12 jan". A "then" at the start of a part is dropped: "call mum friday, then book flights monday". "Mon", "wed", "sat" and "sun" count as days at the end of a part when another part has a clearer day: "essay fri, quiz wed". "SAT" in capitals is the exam, not a day. The line is never cut inside a date ("essay jan 12, 2027"), quotes, (…), […] or [[…]]. The reading then scores 80 and lists the words of each part in `parts`. When every part reads as an event and none names an exam, it scores 60, and so does the event. A line over 14 words with a part over 8 words reads as prose and scores 55, so it goes to the journal: "mum is flying in on friday for a week, and dad is driving up on monday with the dog".
+- A part after a comma or semicolon that belongs to the one before it stays with it, so that a repeat keeps its end: "yoga every tuesday, until 12 feb, essay friday" is two tasks. Such a part starts with a word such as "except", "until", "if", "while", "she" or "her", names only more days ("gym every mon, wed and fri"), or says only when to start, end, skip, return or remind: "yoga every tuesday, ends 12 feb", "flight to perth 12 jan, back 19 jan", "call the dentist friday, remind me thursday".
+- These lines stay one task:
+  - a part has no day, or only a day: "milk and eggs friday", "gym monday and wednesday", "gym 5pm, dinner 7pm";
+  - every part after the first belongs to it: "essay due friday, not monday", "call mum friday, she flies out monday", "email sam friday and ana monday";
+  - the line is a question, a filter, a move, or tells what was done;
+  - the line is a bullet or a task box, is added with `aq add`, or is pasted into a note.
+
+  Without the "and", "email sam friday, ana monday" does give two tasks, the second named "ana". The preview shows them, and "Undo all" takes them back.
+- A suggested length tapped while the line was one task ("Use 2 h") is not given to the tasks of a line that became several.
 - A weekday that is not the written date's ("Fri 19 Nov" when 19 Nov is a Thursday) gives a second task reading on the weekday's date, one point lower.
 - A numeric date such as "4/12" with no date format chosen gives two more task readings, one for each order, the nearer date first.
-- A line over 14 words, or one ending in "?", scores lower as a task, so that prose and questions can go to the journal or to the AI.
+- A line over 14 words that is one task, or a line ending in "?", scores lower as a task, so that prose and questions can go to the journal or to the AI.
 - An "@name" that names a member is taken out before the line is read, as for a task.
 
 ## Modifiers

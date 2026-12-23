@@ -6,6 +6,17 @@
   ],
   "cases": [
     {
+      "text": "essay on tides due next friday, stats quiz 12 jan, library books back by monday",
+      "readings": [
+        {"score": 80, "kind": "task", "tasks": [
+          {"title": "essay on tides", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null},
+          {"title": "stats quiz", "due_on": "2027-01-12", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null},
+          {"title": "library books back", "due_on": "2026-11-09", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}
+        ], "parts": ["essay on tides due next friday", "stats quiz 12 jan", "library books back by monday"]},
+        {"score": 35, "kind": "event", "title": "essay on tides, stats quiz 12 jan, library books back by monday", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
       "text": "dinner with sam last nite 7pm",
       "readings": [
         {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},

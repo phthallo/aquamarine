@@ -28,7 +28,7 @@ import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEn
 import { linkWords } from "../journal_links";
 import { hideCovered, keepEnd, keepHeight, wholeLines } from "../lib/keep_end";
 import { wasmLoaded, wasmReady } from "../wasm";
-import { composerReadings, eventAttrs, readTasks, taskAttrs, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
+import { composerReadings, eventAttrs, readTasks, taskAttrs, tasksFor, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
 import type { Landed } from "./landed";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
@@ -270,7 +270,7 @@ export function DayTray(props: {
     const extensions = named().map((r) => ({ id: readingId(r), label: r.name, preview: previews.latest?.get(readingId(r)) ?? null }));
     const r = composerReadings(props.store, draft(), { ai: aiOn() && !hasPieces(), day: isToday() ? null : props.date, extensions, workflows: typedWith() ?? ours() ?? [], workflowsLate: !typedWith(), asking: asking() });
     if (!hasPieces()) return r;
-    const list = r.list.filter((x) => x.id === "journal" || (x.id === "task" && filesInTasks()));
+    const list = r.list.filter((x) => x.id === "journal" || (tasksFor(r, x.id) && filesInTasks()));
     return { ...r, list, fallback: list.some((x) => x.id === r.fallback) ? r.fallback : "journal" };
   });
   const reading = (): ReadingId => {
@@ -285,8 +285,8 @@ export function DayTray(props: {
   const setUseLength = (minutes: number | null) => box().length[1](minutes);
   const lengthless = createMemo(() => {
     const r = read();
-    const one = reading() === "task" && r?.task?.tasks.length === 1 ? r.task.tasks[0] : null;
-    return one && !one.duration_minutes ? one.title : null;
+    const tasks = r ? tasksFor(r, reading())?.task?.tasks ?? [] : [];
+    return tasks.length === 1 && !tasks[0].duration_minutes ? tasks[0].title : null;
   });
   // The box empties before its words are handed over, so the reading they
   // had is kept as it empties. A question's answer leaves the draft alone.
@@ -405,7 +405,8 @@ export function DayTray(props: {
     sending = null;
     const id = kept?.id ?? "journal";
     const r = kept?.read;
-    if (id === "task" && r?.task) return makeTasks(r, kept?.length ?? null, files);
+    const tasks = r && tasksFor(r, id);
+    if (tasks?.task) return makeTasks(tasks, kept?.length ?? null, files);
     if (id === "event" && r?.event) return makeEvent(r);
     if (id === "ask") return ask(text);
     // The form opens filled in a tab of its own, as from "Automate…";
@@ -437,13 +438,14 @@ export function DayTray(props: {
     if (!host || !reading) return false;
     return attempt(() => host.runReading(reading, text));
   }
-  async function makeTasks(r: Readings, length: number | null, files: File[]) {
+  async function makeTasks(r: Parameters<typeof readTasks>[1], length: number | null, files: File[]) {
     const to = box();
     const same = sameWorkspace();
     const ids: string[] = [];
     const ok = await attempt(async () => {
-      for (const f of readTasks(props.store, r, isToday() ? null : props.date)) {
-        ids.push((await props.store.createTask({ ...taskAttrs(f), ...(length && !f.duration_minutes && { duration_minutes: length }) })).id);
+      const tasks = readTasks(props.store, r, isToday() ? null : props.date);
+      for (const f of tasks) {
+        ids.push((await props.store.createTask({ ...taskAttrs(f), ...(length && tasks.length === 1 && !f.duration_minutes && { duration_minutes: length }) })).id);
         same();
       }
     });
@@ -562,7 +564,7 @@ export function DayTray(props: {
                 )}</Show>
               </div>
               <Show when={shown()?.preview}>{(p) => (
-                <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show></p>
+                <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show><For each={p().lines}>{(line) => <span>{line}</span>}</For></p>
               )}</Show>
             </div>
           )}</Show>}

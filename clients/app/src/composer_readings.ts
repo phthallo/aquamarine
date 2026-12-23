@@ -2,7 +2,7 @@ import type { Store } from "./store";
 import type { CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./types";
 import { fmtDay } from "./format";
 import { cut } from "./point_context";
-import { describeParsed, readContext, readingsOf, takeMember, TASK_LINE, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
+import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, TASK_LINE, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
 import { instant, toInput } from "./zone";
 import { firstDay, parseRule, shiftDay, withRule } from "./recurrence";
 
@@ -11,8 +11,9 @@ import { firstDay, parseRule, shiftDay, withRule } from "./recurrence";
 // own. The chips show them in this order whatever their scores.
 // `ext:<extension>:<keyword>` is an extension's reading. Workflow opens a
 // new workflow's form filled from the core's reading (plan W2), and
-// `run:<id>` starts the workflow the line names.
-export type ReadingId = "task" | "event" | "journal" | "ask" | "workflow" | `ext:${string}` | `run:${string}`;
+// `run:<id>` starts the workflow the line names. `whole` makes one task of a
+// line that Task makes several of.
+export type ReadingId = "task" | "whole" | "event" | "journal" | "ask" | "workflow" | `ext:${string}` | `run:${string}`;
 
 export interface ComposerReading {
   id: ReadingId;
@@ -20,27 +21,39 @@ export interface ComposerReading {
   label: string;
   // The whole name, when the chip cuts it short.
   title?: string | undefined;
-  // The line above the chips naming what will be made, and its fields.
-  preview: { head: string; parts: string[] } | null;
+  // The line above the chips naming what will be made, and its fields; for
+  // several tasks, a line for each instead.
+  preview: { head: string; parts: string[]; lines?: string[] } | null;
 }
 
 export type TaskReading = Extract<Reading, { kind: "task" }>;
 export type EventReading = Extract<Reading, { kind: "event" }>;
 export type WorkflowReading = Extract<Reading, { kind: "workflow" }>;
 
-export interface Readings {
+// `assignees`: the member an "@name" gives each of `task`'s tasks to, by user
+// id. Lines of several task boxes name none.
+interface Tasks {
+  task: TaskReading | null;
+  assignees: (string | null)[];
+}
+
+export interface Readings extends Tasks {
   list: ComposerReading[];
   // Picked when the person has not picked one.
   fallback: ReadingId;
-  task: TaskReading | null;
+  // The line as one task, when `task` makes several of it.
+  whole: Tasks | null;
   event: EventReading | null;
   workflow: WorkflowReading | null;
   // The workflows the line names.
   run: Workflow[];
   // The line says more than the workflow to start, so the note keeps it too.
   runMore: boolean;
-  // The member an "@name" on a single task line names, by user id.
-  assignee: string | null;
+}
+
+// The tasks that picking `id` makes, or null when it makes none.
+export function tasksFor(r: Readings, id: ReadingId): Tasks | null {
+  return id === "task" ? r : id === "whole" ? r.whole : null;
 }
 
 // A core reading at or above this is what the line most likely is. Below
@@ -48,7 +61,7 @@ export interface Readings {
 const SURE = 70;
 
 // Workflows to start and extension readings go between Event and Journal.
-const ORDER = ["task", "event", "run", "ext", "journal", "ask", "workflow"];
+const ORDER = ["task", "whole", "event", "run", "ext", "journal", "ask", "workflow"];
 const rank = (id: ReadingId) => ORDER.indexOf(id.split(":")[0]);
 
 export interface ReadOptions {
@@ -70,27 +83,56 @@ export interface ReadOptions {
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const taskIn = (core: Reading[]) => (core.find((r) => r.kind === "task") as TaskReading | undefined) ?? null;
+
+// One line's readings with its "@name"s taken out, and who they give each
+// task to. In a line of several tasks, a name belongs to the part it stands
+// in; two in one part keep the line whole, where only the first counts.
+function readLine(store: Store, line: string, box: boolean, day: string | null): { core: Reading[]; assignees: (string | null)[]; whole?: Tasks } {
+  const cx = readContext(store);
+  const first = takeMember(line, store.members);
+  const one = () => ({ core: readingsWhole(first?.title ?? line, cx, day), assignees: [first?.member.user_id ?? null] });
+  if (!box) {
+    const names: { user: string; at: number }[] = [];
+    let rest = line;
+    for (let next = first; next; next = takeMember(rest, store.members)) {
+      names.push({ user: next.member.user_id, at: next.at });
+      rest = next.title;
+    }
+    const core = readingsOf(rest, cx, day);
+    const parts = taskIn(core)?.parts;
+    if (parts) {
+      let end = 0;
+      const ends = parts.map((part) => (end = rest.indexOf(part, end) + part.length));
+      const owners = names.map(({ at }) => { const i = ends.findIndex((e) => at <= e); return i < 0 ? parts.length - 1 : i; });
+      if (new Set(owners).size === owners.length) {
+        const whole = one();
+        return { core, assignees: parts.map((_, i) => names[owners.indexOf(i)]?.user ?? null), whole: { task: taskIn(whole.core), assignees: whole.assignees } };
+      }
+    }
+  }
+  return one();
+}
 
 // The readings of `text` for the chips, and the one picked when the person
 // picks none: a single line the core is sure is a task or an event becomes
-// one; a line that only asks to start one of the member's workflows starts
-// it; a question, or a line the core reads as a search, a bulk move, a
-// routine or a workflow, goes to the AI; the rest, and any text of several
+// one, or several tasks when each part names its own day; a line that only
+// asks to start one of the member's workflows starts it; a question, or a
+// line the core reads as a search, a bulk move, a routine or a workflow,
+// goes to the AI; the rest, and any text of several
 // lines that are not all task boxes, is journal. So is a line that names no
 // day on the page of a day already gone. Task boxes ("- [ ] ") are
 // read without the box, and a member's "@name" on one line assigns the task
 // to them, as /parse does.
 export function composerReadings(store: Store, text: string, opts: ReadOptions): Readings {
   const trimmed = text.trim();
-  if (!trimmed) return { list: [], fallback: "journal", task: null, event: null, workflow: null, run: [], runMore: false, assignee: null };
+  if (!trimmed) return { list: [], fallback: "journal", task: null, whole: null, event: null, workflow: null, run: [], runMore: false, assignees: [] };
   const lines = trimmed.split("\n").filter((l) => l.trim());
   const boxes = lines.every((l) => TASK_LINE.test(l));
   const body = boxes ? lines.map((l) => l.match(TASK_LINE)![1].trim()).join("\n") : trimmed;
-  const named = lines.length === 1 ? takeMember(body, store.members) : null;
-  const core = readingsOf(named?.title ?? body, readContext(store), opts.day);
-  const task = (core.find((r) => r.kind === "task") as TaskReading | undefined) ?? null;
+  const { core, assignees, whole = null } = lines.length === 1 ? readLine(store, body, boxes, opts.day) : { core: readingsOf(body, readContext(store), opts.day), assignees: [] };
+  const task = taskIn(core);
   const event = (core.find((r) => r.kind === "event") as EventReading | undefined) ?? null;
-  const assignee = named?.member.user_id ?? null;
   const other = Math.max(0, ...core.filter((r) => r.kind !== "task" && r.kind !== "event").map((r) => r.score));
   // A workflow runs the AI, so it is offered only with the AI on. A repeated
   // chore the core reads weakly as one ("clean the bathroom every saturday")
@@ -115,7 +157,8 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
 
   const list: ComposerReading[] = [];
   const today = store.today?.date || undefined;
-  if (task?.tasks.length) list.push({ id: "task", label: taskLabel(store, task, today), preview: taskPreview(store, task, opts.day, assignee) });
+  if (task?.tasks.length) list.push({ id: "task", label: taskLabel(store, task, today), preview: taskPreview(store, readTasks(store, { task, assignees }, opts.day)) });
+  if (whole?.task) list.push({ id: "whole", label: "1 task", preview: taskPreview(store, readTasks(store, whole, opts.day)) });
   if (event && lines.length === 1) list.push({ id: "event", label: eventLabel(store, event, today), preview: eventPreview(store, event) });
   const short = (w: Workflow) => cut(w.name, 36);
   for (const w of run) {
@@ -134,7 +177,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   if (sure && !(opts.asking && opts.ai)) fallback = sure.id;
   list.sort((a, b) => rank(a.id) - rank(b.id));
   if (!list.some((r) => r.id === fallback)) fallback = "journal";
-  return { list, fallback, task, event, workflow, run, runMore: asked.more, assignee };
+  return { list, fallback, task, whole, event, workflow, run, runMore: asked.more, assignees };
 }
 
 const DAY_NAMES: Record<string, string> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
@@ -158,8 +201,8 @@ function startText(store: Store, s: WorkflowReading["start"] | WorkflowStart) {
 export const workflowDraftQuery = (w: WorkflowReading) => `workflows?draft=${encodeURIComponent(JSON.stringify({ start: w.start, instructions: capital(w.instructions) }))}`;
 
 // The fields of each task the task reading makes.
-export function readTasks(store: Store, r: Readings, day: string | null): Parsed[] {
-  return (r.task?.tasks ?? []).map((t) => ({ ...asParsed(store, t, day), assignee_id: r.assignee }));
+export function readTasks(store: Store, r: Tasks, day: string | null): Parsed[] {
+  return (r.task?.tasks ?? []).map((t, i) => ({ ...asParsed(store, t, day), assignee_id: r.assignees[i] ?? null }));
 }
 
 function taskLabel(store: Store, reading: TaskReading, today?: string) {
@@ -221,10 +264,10 @@ function wallInstant(store: Store, wall: string) {
   return instant(day, hour, minute, store.timezone).toISOString();
 }
 
-function taskPreview(store: Store, reading: TaskReading, day: string | null, assignee: string | null) {
-  if (reading.tasks.length > 1) return { head: `Adds ${reading.tasks.length} tasks`, parts: reading.tasks.map((t) => t.title) };
-  const parsed = { ...asParsed(store, reading.tasks[0], day), assignee_id: assignee };
-  const [, title, ...parts] = describeParsed(store, parsed);
+function taskPreview(store: Store, tasks: Parsed[]) {
+  const read = tasks.map((t) => describeParsed(store, t).slice(1));
+  if (read.length > 1) return { head: `Adds ${read.length} tasks`, parts: [], lines: read.map((fields) => fields.join(" · ")) };
+  const [title, ...parts] = read[0];
   return { head: `Adds a task: ${title}`, parts };
 }
 

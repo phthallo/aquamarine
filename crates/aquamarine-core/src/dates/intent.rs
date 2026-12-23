@@ -9,7 +9,11 @@
 //! reading is always among them. Days and times are wall-clock on the
 //! member's calendar: the caller passes today in the member's zone and
 //! turns times into instants itself.
+use std::ops::Range;
+use std::sync::LazyLock;
+
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::past;
@@ -49,9 +53,12 @@ pub struct Reading {
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Intent {
-    /// One task for each line a capture of the text would make.
+    /// One task for each line a capture of the text would make, or for each
+    /// of the `parts` of a single line that gives several tasks a day each.
     Task {
         tasks: Vec<Task>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        parts: Vec<String>,
     },
     Event(Event),
     Routine(Routine),
@@ -174,6 +181,9 @@ pub struct BulkMove {
 /// picked over the journal.
 const PROSE: u8 = 60;
 
+/// The most words a part of a long line has before the line reads as prose.
+const LONG_PART: usize = 8;
+
 /// The readings of `text`, highest score first. Blank text has none.
 pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     let text = strip(text);
@@ -181,6 +191,9 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         return Vec::new();
     }
     let lines = candidates(text);
+    // A line written as a list item or a task box is always one task.
+    let item = lines.len() == 1 && lines[0].text != text;
+    let text = line_text(text, &lines);
     let words = words(text);
     let mut out = Vec::new();
 
@@ -201,10 +214,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         .flatten();
 
     let mut task_score: i32 = 60;
-    let tasks: Vec<Task> = lines
-        .iter()
-        .map(|line| task_of(&parse_candidate(line, s.today, s.order, &core(s)), s))
-        .collect();
+    let mut tasks = line_tasks(&lines, s);
     if lines.len() > 1 {
         task_score = 70;
     } else if let Some(task) = tasks.first() {
@@ -246,7 +256,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     if event.as_ref().is_some_and(|e| e.score >= 75) {
         task_score -= 10;
     }
-    let task_score = score(task_score);
+    let mut task_score = score(task_score);
     // "Completed tasks" is a search.
     let told = lines.len() == 1 && filter.is_none() && {
         let task = &tasks[0];
@@ -257,14 +267,45 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         past::told(text, s.today, day, time)
             && (gone || !past::then_plans(text, s.today, &phrases(text, s.today, s.order)))
     };
-    if lines.len() == 1 {
+    let parts = if lines.len() == 1 && !item && !told && strongest < 80 {
+        deadlines(text, s)
+    } else {
+        Vec::new()
+    };
+    let mut names = Vec::new();
+    if !parts.is_empty() {
+        // Several events can't be made at once, so none of them is picked.
+        // An exam is a deadline as much as an event.
+        let events = parts.iter().all(|(part, _)| {
+            let words = self::words(part);
+            !words.iter().any(|w| near(&w.lower, "exam"))
+                && self::event(part, &words, s).is_some_and(|e| e.score >= 65)
+        });
+        // A list of deadlines is long too, but each of its parts is short.
+        let prose = words.len() > 14
+            && parts
+                .iter()
+                .any(|(part, _)| self::words(part).len() > LONG_PART);
+        task_score = match (events, prose) {
+            (true, _) => PROSE,
+            (_, true) => 55,
+            _ => 80,
+        };
+        if let Some(e) = event.as_mut() {
+            e.score = e.score.min(PROSE);
+        }
+        (names, tasks) = parts.into_iter().unzip();
+    } else if lines.len() == 1 {
         out.extend(alternatives(text, &tasks[0], task_score, s));
     }
     out.insert(
         0,
         Reading {
             score: task_score,
-            intent: Intent::Task { tasks },
+            intent: Intent::Task {
+                tasks,
+                parts: names,
+            },
         },
     );
     out.extend(
@@ -283,6 +324,177 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
             .then(a.intent.rank().cmp(&b.intent.rank()))
     });
     out
+}
+
+/// The line without its list marker or task box when `text` is one line.
+fn line_text<'a>(text: &'a str, lines: &'a [Candidate]) -> &'a str {
+    match lines {
+        [line] => &line.text,
+        _ => text,
+    }
+}
+
+fn line_tasks(lines: &[Candidate], s: &Settings) -> Vec<Task> {
+    lines
+        .iter()
+        .map(|line| task_of(&parse_candidate(line, s.today, s.order, &core(s)), s))
+        .collect()
+}
+
+/// One task for each line of `text`, however many days a line names: for
+/// `aq add`, which shows nothing before it saves.
+pub fn tasks(text: &str, s: &Settings) -> Vec<Task> {
+    line_tasks(&candidates(strip(text)), s)
+}
+
+/// The ranges of `text` between the matches of `at`, except inside quotes,
+/// brackets, dates and numbers ("jan 12, 2027", "1,000").
+fn cut_at(text: &str, at: &Regex, s: &Settings) -> Vec<Range<usize>> {
+    static BRACKETS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\([^()]*\)|\[[^\[\]]*\]").expect("a valid pattern"));
+    let mut kept = past::quoted(text);
+    kept.extend(BRACKETS.find_iter(text).map(|m| m.range()));
+    let dates = adjacent(text, s.today, s.order);
+    kept.extend(dates.iter().map(|date| date.from..date.to));
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let mut out = Vec::new();
+    let mut from = 0;
+    for m in at.find_iter(text) {
+        let number =
+            digit(text[..m.start()].chars().last()) && digit(text[m.end()..].chars().next());
+        if kept.iter().any(|k| k.contains(&m.start())) || m.as_str() == "," && number {
+            continue;
+        }
+        out.push(from..m.start());
+        from = m.end();
+    }
+    out.push(from..text.len());
+    out
+}
+
+/// First words of a part that only adds to the part before it.
+#[rustfmt::skip]
+const TIES: &[&str] = &[
+    "not", "or", "but", "if", "unless", "because", "since", "so", "which", "who", "when", "before",
+    "after", "until", "till", "except", "excluding", "besides", "apart", "as", "while", "though",
+    "although", "whereas", "i", "im", "you", "he", "hes", "she", "shes", "it", "its", "we", "they",
+    "theyre", "that", "her", "his", "their",
+];
+
+/// Words that name no task by themselves: "starting 12 jan", "ends 12 feb",
+/// "remind me thursday", "back 19 jan", "wed and fri".
+#[rustfmt::skip]
+const BARE: &[&str] = &[
+    "start", "starts", "starting", "begin", "begins", "beginning", "end", "ends", "ending",
+    "finish", "finishes", "finishing", "stop", "stops", "stopping", "skip", "skipping", "from",
+    "to", "up", "through", "thru", "on", "the", "remind", "me", "reminder", "again", "also", "plus",
+    "back", "return", "returning", "and", "&",
+];
+
+/// Whether a part after the first belongs to the one before it.
+fn tied(part: &str, s: &Settings) -> bool {
+    let first = words(part).first().is_some_and(|w| {
+        let word = w.lower.split(['\'', '’']).next().unwrap_or_default();
+        TIES.contains(&word)
+    });
+    let title = task(part, s).title;
+    let title = words(&title);
+    let bare = |w: &Word| BARE.contains(&w.lower.as_str()) || day_name(&w.lower).is_some();
+    first || !title.is_empty() && title.iter().all(bare)
+}
+
+fn has_day_ahead(task: &Task, s: &Settings) -> bool {
+    task.due_on.as_ref().is_some_and(|due| *due >= ymd(s.today))
+}
+
+/// The task of a part that can stand alone: it names its own day, from today
+/// on, and other words that name none.
+fn deadline(part: &str, s: &Settings) -> Option<Task> {
+    if part.ends_with('?') {
+        return None;
+    }
+    let read = task(part, s);
+    // "Wednesday" and "move it to friday" keep their day in the title.
+    let named = !words(&read.title).is_empty() && task(&read.title, s).due_on.is_none();
+    (has_day_ahead(&read, s)
+        && named
+        && !past::told(part, s.today, true, read.scheduled_at.is_some()))
+    .then_some(read)
+}
+
+/// "quiz wed" with its last word as a day, though "wed", "mon", "sat" and
+/// "sun" are also words. "SAT" is the exam.
+fn short_day(part: &str) -> Option<String> {
+    static LAST: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(.*?(\S+))\s+(mon|wed|sat|sun)$").expect("a valid pattern")
+    });
+    let found = LAST.captures(part)?;
+    let before = found[2].to_lowercase();
+    (!matches!(before.as_str(), "the" | "a" | "an" | "in") && &found[3] != "SAT")
+        .then(|| format!("{} on {}", &found[1], &found[3]))
+}
+
+/// The parts of a line that each give a task its own day ("essay friday,
+/// quiz 12 jan") with their tasks, or none when the line is one task.
+fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
+    static LIST: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\s*[,;]\s*(?:(?:and|&)\s+)?(?:then\s+)?").expect("a valid pattern")
+    });
+    static AND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s+(?:and|&)\s+(?:then\s+)?").expect("a valid pattern"));
+    // The full stop of a sentence, not the one of "5 p.m.".
+    let text = match text.strip_suffix('.') {
+        Some(rest) if !rest.ends_with(".m") => rest,
+        _ => text,
+    };
+    let mut out: Vec<(Range<usize>, Task)> = Vec::new();
+    // "Wed" ends a part as a day only beside a part with a clearer one.
+    let mut clear = false;
+    let mut read = |part: &str| {
+        let sure = deadline(part, s);
+        clear |= sure.is_some();
+        sure.or_else(|| deadline(&short_day(part)?, s))
+    };
+    for range in cut_at(text, &LIST, s) {
+        let part = &text[range.clone()];
+        if let Some((last, task)) = out.last_mut()
+            && tied(part, s)
+        {
+            last.end = range.end;
+            *task = self::task(&text[last.clone()], s);
+            if part.ends_with('?') || !has_day_ahead(task, s) {
+                return Vec::new();
+            }
+            continue;
+        }
+        let joined = cut_at(part, &AND, s);
+        let tasks: Option<Vec<Task>> = joined
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let p = &part[p.clone()];
+                if i > 0 && tied(p, s) { None } else { read(p) }
+            })
+            .collect();
+        let long = |t: &Task| words(&t.title).len() > 1;
+        // "Ana" in "email sam friday and ana monday" is no task.
+        let apart = tasks
+            .filter(|t| t.len() > 1 && t.windows(2).all(|two| !long(&two[0]) || long(&two[1])));
+        if let Some(tasks) = apart {
+            let at = |p: Range<usize>| range.start + p.start..range.start + p.end;
+            out.extend(joined.into_iter().map(at).zip(tasks));
+        } else if let Some(task) = read(part) {
+            out.push((range, task));
+        } else {
+            return Vec::new();
+        }
+    }
+    if out.len() < 2 || !clear {
+        return Vec::new();
+    }
+    out.into_iter()
+        .map(|(range, task)| (text[range].to_string(), task))
+        .collect()
 }
 
 /// The first day from `from` on that a repeat with named weekdays meets on,
@@ -305,13 +517,14 @@ pub fn readings_on(text: &str, s: &Settings, day: NaiveDate) -> Vec<Reading> {
     let text = strip(text);
     let mut out = readings(text, s);
     let lines = candidates(text);
+    let text = line_text(text, &lines);
     let (line, repeat) = event_line(text, s.today, s.order, &core(s));
     let event_has_day =
         line.due_on.is_some() || first_meeting(repeat.as_deref(), s.today).is_some();
     let names_day = event_has_day
         || past::says_today(text)
         || out.iter().any(|r| match &r.intent {
-            Intent::Task { tasks } => tasks.iter().any(|t| t.due_on.is_some()),
+            Intent::Task { tasks, .. } => tasks.iter().any(|t| t.due_on.is_some()),
             _ => false,
         });
     // "Tonight" and "this evening" name today, though no rule reads them.
@@ -325,7 +538,8 @@ pub fn readings_on(text: &str, s: &Settings, day: NaiveDate) -> Vec<Reading> {
     };
     for reading in &mut out {
         match &mut reading.intent {
-            Intent::Task { tasks } => {
+            Intent::Task { tasks, .. } => {
+                // The parts of a split line all have a day.
                 for (task, line) in tasks.iter_mut().zip(&lines) {
                     if task.due_on.is_some() {
                         continue;
@@ -440,7 +654,10 @@ fn alternatives(text: &str, task: &Task, score: u8, s: &Settings) -> Vec<Reading
     let mut out = Vec::new();
     let alt = |tasks: Vec<Task>, minus: u8| Reading {
         score: score.saturating_sub(minus),
-        intent: Intent::Task { tasks },
+        intent: Intent::Task {
+            tasks,
+            parts: Vec::new(),
+        },
     };
     if let Some(day) = weekday_reading(text, s) {
         let mut other = task.clone();
@@ -1890,7 +2107,7 @@ mod tests {
         for (line, page, due, at) in tasks {
             let read = readings_on(line, &s, date(page));
             let task = read.iter().find_map(|r| match &r.intent {
-                Intent::Task { tasks } => tasks.first(),
+                Intent::Task { tasks, .. } => tasks.first(),
                 _ => None,
             });
             let task = task.expect("a task reading");
@@ -1960,7 +2177,7 @@ mod tests {
         // page would not pick.
         let list = "gym at 5pm\ncall mum tonight 7pm\nbuy milk";
         let read = readings_on(list, &s, date(4));
-        let Intent::Task { tasks } = &read[0].intent else {
+        let Intent::Task { tasks, .. } = &read[0].intent else {
             panic!("a list reads as tasks");
         };
         let due: Vec<_> = tasks.iter().map(|t| t.due_on.as_deref()).collect();
@@ -2032,6 +2249,232 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Today is Thursday 24 December 2026.
+    #[test]
+    fn a_line_is_several_tasks_only_when_each_part_has_a_day_of_its_own() {
+        let s = Settings {
+            today: NaiveDate::from_ymd_opt(2026, 12, 24).expect("a date"),
+            order: DateOrder::of_format("dmy"),
+            projects: &[],
+        };
+        let split = |text: &str| -> Vec<(String, String)> {
+            let read = readings(text, &s);
+            let task = read.into_iter().find_map(|r| match r.intent {
+                Intent::Task { tasks, .. } => Some(tasks),
+                _ => None,
+            });
+            task.expect("a task reading")
+                .into_iter()
+                .map(|t| (t.title, t.due_on.unwrap_or_default()))
+                .collect()
+        };
+        // The line, then each task's title and due day.
+        let several: &[(&str, &[(&str, &str)])] = &[
+            (
+                "essay on tides due next friday, stats quiz 12 jan, library books back by monday",
+                &[
+                    ("essay on tides", "2026-12-25"),
+                    ("stats quiz", "2027-01-12"),
+                    ("library books back", "2026-12-28"),
+                ],
+            ),
+            (
+                "quiz friday and essay monday",
+                &[("quiz", "2026-12-25"), ("essay", "2026-12-28")],
+            ),
+            (
+                "essay due fri; quiz 12 jan.",
+                &[("essay", "2026-12-25"), ("quiz", "2027-01-12")],
+            ),
+            (
+                "pay rent friday, and call the plumber monday",
+                &[
+                    ("pay rent", "2026-12-25"),
+                    ("call the plumber", "2026-12-28"),
+                ],
+            ),
+            (
+                "gym every monday, swim every friday",
+                &[("gym", "2026-12-28"), ("swim", "2026-12-25")],
+            ),
+            (
+                "bread and milk friday, pay $1,000 bond monday",
+                &[
+                    ("bread and milk", "2026-12-25"),
+                    ("pay $1,000 bond", "2026-12-28"),
+                ],
+            ),
+            // Two events are offered as two tasks, and neither is picked.
+            (
+                "lunch with sam friday, dinner with ana saturday",
+                &[
+                    ("lunch with sam", "2026-12-25"),
+                    ("dinner with ana", "2026-12-26"),
+                ],
+            ),
+            (
+                "physics exam 12 jan, chem exam 14 jan",
+                &[("physics exam", "2027-01-12"), ("chem exam", "2027-01-14")],
+            ),
+            (
+                "essay jan 12, 2027 and quiz feb 3",
+                &[("essay", "2027-01-12"), ("quiz", "2027-02-03")],
+            ),
+            (
+                "essay fri, quiz wed",
+                &[("essay", "2026-12-25"), ("quiz", "2026-12-30")],
+            ),
+            (
+                "swim sat and essay due mon",
+                &[("swim", "2026-12-26"), ("essay", "2026-12-28")],
+            ),
+            (
+                "call mum friday, then book flights monday",
+                &[("call mum", "2026-12-25"), ("book flights", "2026-12-28")],
+            ),
+            (
+                "call mum friday and then book flights monday",
+                &[("call mum", "2026-12-25"), ("book flights", "2026-12-28")],
+            ),
+            (
+                "essay friday, starting the new job 12 jan",
+                &[
+                    ("essay", "2026-12-25"),
+                    ("starting the new job", "2027-01-12"),
+                ],
+            ),
+            // A part that belongs to the one before it stays with it.
+            (
+                "yoga every tuesday, until 12 feb, essay friday",
+                &[("yoga", "2026-12-29"), ("essay", "2026-12-25")],
+            ),
+            (
+                "essay (draft and notes) friday, quiz monday",
+                &[
+                    ("essay (draft and notes)", "2026-12-25"),
+                    ("quiz", "2026-12-28"),
+                ],
+            ),
+            (
+                "gym every mon, wed and fri, essay due 12 jan",
+                &[("gym", "2026-12-25"), ("essay", "2027-01-12")],
+            ),
+            (
+                "essay friday, back up the laptop monday",
+                &[
+                    ("essay", "2026-12-25"),
+                    ("back up the laptop", "2026-12-28"),
+                ],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (text, want) in several {
+            let want: Vec<_> = want
+                .iter()
+                .map(|(title, due)| (title.to_string(), due.to_string()))
+                .collect();
+            let got = split(text);
+            if got != want {
+                wrong.push(format!("{text}: {got:?}"));
+            }
+        }
+        let one = [
+            "gym every monday, except 4 jan",
+            "gym every monday, starting 12 jan",
+            "gym every monday, from 12 jan",
+            "yoga every tuesday, ends 12 feb",
+            "gym every monday, skip 4 jan",
+            "call mum friday, she flies out monday",
+            "call mum friday, she's back monday",
+            "call mum friday, as she flies out monday",
+            "call mum friday, while sam is away until monday",
+            "call the dentist friday, remind me thursday",
+            "call mum friday, then monday",
+            "essay jan 12, 2027",
+            "essay (draft friday, final monday)",
+            "essay (draft friday and final monday)",
+            "read [[Essay friday, quiz monday]]",
+            "essay fri, lie in the sun",
+            "gym fri, wed",
+            "essay mon, quiz wed",
+            "gym monday and wednesday",
+            "gym mon, wed and fri",
+            "gym every mon, wed and fri",
+            "gym every mon, wed & fri",
+            "gym every tue, thu and sat",
+            "flight to perth 12 jan, back 19 jan",
+            "call sam friday, returning monday",
+            "call mum friday, her flight is monday",
+            "call ana friday, his train is monday",
+            "essay due friday, study for SAT",
+            "read [essay friday, quiz monday]",
+            "print [essay friday, quiz](https://example.com) monday",
+            "trip 12 jan and 14 jan",
+            "book flights for 12 jan and 19 jan",
+            "dentist friday, 12 jan",
+            "call mum friday, 5pm",
+            "gym 5pm, dinner 7pm",
+            "milk and eggs friday",
+            "essay on tides, 2000 words, due friday",
+            "due friday, stats essay, due monday, quiz",
+            "meeting friday about the budget and monday's plan",
+            "essay due friday, not monday",
+            "essay due friday, or monday if sam is late",
+            "call mum friday, if she is back by sunday",
+            "email sam friday and ana monday",
+            "saw sam friday and went to the gym saturday",
+            "finished the essay monday, quiz went badly tuesday",
+            "is the essay due friday, and the quiz monday?",
+            "show tasks due friday and tasks due monday",
+            "move errands from friday to monday, and essay to tuesday",
+            "read \"Friday, Monday\" by monday",
+            "read \"essay friday, quiz monday\" by monday",
+            "- [ ] quiz friday and essay monday",
+            "- quiz friday and essay monday",
+        ];
+        for text in one {
+            let got = split(text);
+            if got.len() != 1 {
+                wrong.push(format!("{text}: {got:?}"));
+            }
+        }
+        for (text, picked) in [
+            ("physics exam 12 jan, chem exam 14 jan", true),
+            ("quiz friday, lunch with sam saturday 1-2pm", true),
+            (
+                "essay on tides due next friday, stats quiz 12 jan, library books back by monday",
+                true,
+            ),
+            ("lunch with sam friday, dinner with ana saturday", false),
+            (
+                "mum is flying in on friday for a week, and dad is driving up on monday with the dog",
+                false,
+            ),
+        ] {
+            let best = readings(text, &s)[0].score;
+            if (best > PROSE) != picked {
+                wrong.push(format!("{text}: scores {best}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        for (text, rule) in [
+            (
+                "yoga every tuesday, ends 12 feb",
+                "FREQ=WEEKLY;BYDAY=TU;UNTIL=20270212",
+            ),
+            ("gym every mon, wed and fri", "FREQ=WEEKLY;BYDAY=MO,WE,FR"),
+            ("gym every tue, thu and sat", "FREQ=WEEKLY;BYDAY=TU,TH,SA"),
+        ] {
+            assert_eq!(task(text, &s).recurrence.as_deref(), Some(rule), "{text}");
+        }
+        // On another day's page, each keeps the day it names.
+        let page = NaiveDate::from_ymd_opt(2026, 12, 20).expect("a date");
+        assert_eq!(
+            readings_on("quiz friday and essay monday", &s, page),
+            readings("quiz friday and essay monday", &s)
+        );
     }
 
     /// Whether any reading of `text` is sure enough for the composer to pick
