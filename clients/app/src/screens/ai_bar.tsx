@@ -531,6 +531,8 @@ export function RunError(props: { run: AiRun; retry?: (() => void) | undefined }
   );
 }
 
+const countChanges = (n: number) => `${n} ${n === 1 ? "change" : "changes"}`;
+
 // Reads out the latest answer once it finishes, so a screen reader hears
 // each answer once rather than every streamed word or the whole thread.
 export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
@@ -546,9 +548,16 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
     seen = key;
     first = false;
     if (!ended) return;
-    const changes = run.actions.filter((a) => !isSentNotification(a)).length;
-    const sent = run.actions.length - changes;
-    setText(run.question?.text || run.reply || (changes ? `${changes} ${changes === 1 ? "change" : "changes"} proposed` : sent ? sentText(sent) : "Answered"));
+    const count = (status: AiAction["status"]) => run.actions.filter((a) => a.status === status).length;
+    const sent = run.actions.filter(isSentNotification).length;
+    const proposed = count("proposed"), saved = count("applied") - sent, failed = count("failed");
+    const did = [
+      proposed && `${countChanges(proposed)} proposed`,
+      saved && `${countChanges(saved)} saved`,
+      failed && `${countChanges(failed)} failed`,
+      sent && sentText(sent)
+    ].filter(Boolean).join(", ");
+    setText(run.question?.text || run.reply || did || "Answered");
   });
   return <p class="sr-only" aria-live="polite">{text()}</p>;
 }

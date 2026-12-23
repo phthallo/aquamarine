@@ -523,7 +523,19 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const first = () => props.actions[0];
   const title = () => setTitle(props.store, actions());
   const from = () => first().booking ?? first().workflow_name ?? first().client ?? "AI";
-  const [reply] = createResource(() => (why() ? first().run_id : null), (id) => props.store.api.aiRunStatus(id).then((r) => r.reply).catch(() => null));
+  // An offer of Auto says why in its title.
+  const explains = () => !first().booking && first().tool !== "workflows_set_level";
+  // Loaded only on "Why?": the cards are drawn again on every store change.
+  const [run, { refetch }] = createResource(() => (explains() && why() ? first().run_id : null), (id) => props.store.api.aiRunStatus(id).catch(() => undefined));
+  const failed = () => why() && !run.loading && !run();
+  const wrote = () => !run.loading && !run()?.reply && !first().workflow_name && !!run()?.prompt;
+  const reason = () => {
+    if (run.loading) return "";
+    if (failed()) return "Couldn't load this. Try again.";
+    if (run()?.reply) return run()!.reply;
+    if (first().workflow_name) return `The workflow ${first().workflow_name} proposed these.`;
+    return wrote() ? `You wrote: “${run()!.prompt}”` : "The message for this change isn't kept.";
+  };
   const [busy, setBusy] = createSignal(false);
   const decide = async (list: AiAction[], verb: BulkVerb) => {
     setBusy(true);
@@ -535,10 +547,11 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
   const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results";
-  // An offer of Auto says why in its title.
   const whyLink = () => (
-    <Show when={!first().booking && first().tool !== "workflows_set_level"}>
-      <Button variant="link" size="sm" tone="quiet" aria-expanded={why()} onClick={() => setWhy(!why())}>Why?</Button>
+    <Show when={explains()}>
+      <Show when={first().run_id}>
+        <Button variant="link" size="sm" tone="quiet" aria-expanded={why()} onClick={() => (failed() ? void refetch() : setWhy(!why()))}>Why?</Button>
+      </Show>
       <button type="button" hidden data-key="e" onClick={() => props.nav.ai?.()} />
     </Show>
   );
@@ -548,7 +561,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
       <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" primary={primary()} list={rows()} trailing={whyLink()}
         verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
-          <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
+          <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}
