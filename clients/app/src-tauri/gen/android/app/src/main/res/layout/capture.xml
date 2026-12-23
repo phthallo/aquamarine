@@ -242,7 +242,9 @@
                 android:layout_marginStart="14dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:accessibilityLiveRegion="polite" />
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center_vertical"
+                android:minHeight="48dp" />
 
             <LinearLayout
                 android:layout_width="wrap_content"

@@ -6,7 +6,12 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.AEADBadTagException
 import kotlin.io.encoding.Base64
 import org.json.JSONArray
@@ -20,6 +25,9 @@ class CaptureTarget(json: JSONObject) {
   val several = json.optBoolean("several")
   val encrypted = json.optBoolean("encrypted")
   val eink = json.optBoolean("eink")
+  // The AI provider that reads what is sent from here. Empty when none does,
+  // or when the page has never said.
+  val reader: String = json.optString("reader")
 
   // Signed in with no workspace open.
   val signedIn = json.optBoolean("signed_in")
@@ -72,22 +80,40 @@ data class DraftFile(val name: String, val type: String, val state: FileState, v
 }
 
 // `adopted` names the share with no workspace open that is part of it, if any
-// (CaptureStore.adopt).
-data class Draft(val text: String = "", val files: List<DraftFile> = emptyList(), val adopted: Long? = null) {
+// (CaptureStore.adopt). `shared`: some of the text came from another app, so
+// the server starts no workflow that it asks for.
+data class Draft(val text: String = "", val files: List<DraftFile> = emptyList(), val adopted: Long? = null, val shared: Boolean = false) {
   val isEmpty get() = text.isBlank() && files.isEmpty()
 
   fun with(more: Draft) = copy(
     text = if (text.isBlank()) more.text else if (more.text.isBlank()) text else "$text\n\n${more.text}",
-    files = files + more.files
+    files = files + more.files,
+    shared = shared || more.shared
   )
 }
 
-// Text from the capture box, until the page has it in a note. Each capture is
-// a sealed file of its own, so one that is damaged doesn't block the others:
-//   note_<server>_<account>_<user>_<id>    waits for the page
-//   given_<server>_<account>_<user>_<id>   the page has it but has not said that it is in the note
+// A capture to send, marked as sent already.
+class Unsent(val id: String, val key: String, val session: Session, val body: JSONObject)
+
+// One pass over the captures that can be sent.
+class SendRound {
+  // The ids already sent in it, and the workspaces that take no more now.
+  val tried = mutableSetOf<String>()
+  val full = mutableSetOf<String>()
+  // Something is left that a later round can send.
+  var again = false
+}
+
+// Text from the capture box, until the page has it in a note or has seen what
+// the server made of it. Each capture is a sealed file of its own, so one that
+// is damaged doesn't block the others:
+//   note_<server>_<account>_<user>_<id>    waits for the page, or to be sent
+//   given_<server>_<account>_<user>_<id>   the page has it but has not said that it is in the note; never sent
+//   sent_<server>_<account>_<user>_<id>    the server may have it, so only the server can say who writes it
+//   done_<server>_<account>_<user>_<id>    the server wrote it, and the page has not seen that
 //   draft_, cleared_<server>_<account>_<user>
 //   file_<server>_<account>_<user>_<id>    a photo or file that one of these lists (SealedFile.kt)
+//   token_<server>_<account>_<user>        sends captures, and does nothing else
 // `NOBODY` stands for the three while no workspace is open.
 class CaptureStore(
   private val dir: File,
@@ -111,8 +137,17 @@ class CaptureStore(
   // How many captures for the open workspace are not in its notes yet.
   fun waiting(): Int {
     val key = target()?.key ?: return 0
-    return files().count { it.isNote && it.key == key }
+    return files().count { it.waits && it.key == key }
   }
+
+  // Whether the page has something to take for the open workspace.
+  fun holds(): Boolean {
+    val key = target()?.key ?: return false
+    return files().any { it.isNote && it.key == key }
+  }
+
+  // Whether captures for `key`, or for any workspace, can be sent from here.
+  fun sends(key: String? = null) = files().any { it.kind == "token" && (key == null || it.key == key) }
 
   // Empty for a draft that can never be opened. Throws when it may open later.
   @Synchronized
@@ -170,10 +205,12 @@ class CaptureStore(
 
   // `next` becomes the draft. It is null when `draft` was written without the
   // stored draft, which then stays. The page gets only the files that were copied.
+  // The capture is not sent before `release`, while Undo can take it back.
   @Synchronized
   fun save(key: String, id: String, draft: Draft, next: Draft?) {
     if (key in left) throw IOException()
-    write(File(dir, "note_${key}_$id"), json(Draft(draft.text, draft.files.filter { it.copy != null })).put("written_at", now()))
+    write(File(dir, "note_${key}_$id"), json(Draft(draft.text, draft.files.filter { it.copy != null }, shared = draft.shared)).put("written_at", now()))
+    held += id
     if (next == null) return
     try {
       keepDraft(key, next)
@@ -190,6 +227,7 @@ class CaptureStore(
     val file = File(dir, "note_${key}_$id")
     if (!file.exists()) return false
     keepDraft(key, draft)
+    held -= id
     return file.delete()
   }
 
@@ -229,6 +267,91 @@ class CaptureStore(
 
   private fun copy(key: String, id: String) = File(dir, "file_${key}_$id")
 
+  // Not in a file: once the app has ended, no Undo is left either.
+  private val held: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+  fun release(id: String) {
+    held -= id
+  }
+
+  fun holding() = held.isNotEmpty()
+
+  // The capture that `next` marked as sent last, while its request can still
+  // turn out to have never left and the page has not been given it.
+  private var fresh: String? = null
+
+  // The oldest capture that `round` can still send, of any workspace. It is
+  // marked as sent before the request leaves, so that the page asks the server
+  // before it writes it too.
+  @Synchronized
+  fun next(round: SendRound): Unsent? {
+    val files = files()
+    val tokens = files.filter { it.kind == "token" }.associateBy { it.key }
+    val ready = files.filter { (it.kind == "note" || it.kind == "sent") && it.id !in round.tried && it.key !in round.full && it.id !in held }
+    for (kept in ready.sortedBy { it.file.lastModified() }) {
+      val token = tokens[kept.key] ?: continue
+      val session = readable(round) { session(token) } ?: continue
+      // A damaged one is left to `take`, which says so.
+      val entry = readable(round) { read(kept.file) } ?: continue
+      // The server takes text only here, so the page uploads the files.
+      if (entry.has("files")) continue
+      if (kept.kind == "note" && !move(kept, "sent")) continue
+      fresh = kept.id.takeIf { kept.kind == "note" }
+      val body = JSONObject().put("id", kept.id).put("text", entry.getString("text")).put("written_at", iso(entry.getLong("written_at"))).put("read", true).put("shared", entry.optBoolean("shared"))
+      return Unsent(kept.id!!, kept.key, session, body)
+    }
+    return null
+  }
+
+  // Null for a file that can never be opened, and for one that may open in a
+  // later round.
+  private fun <T> readable(round: SendRound, task: () -> T): T? = try {
+    task()
+  } catch (_: AEADBadTagException) {
+    null
+  } catch (_: JSONException) {
+    null
+  } catch (_: Exception) {
+    round.again = true
+    null
+  }
+
+  // The request never left, so the page can write the capture without asking
+  // the server. Not if an earlier request may have left, or if the page was
+  // given it as sent: it may still write it.
+  @Synchronized
+  fun unsent(sent: Unsent) {
+    if (fresh != sent.id) return
+    files().find { it.kind == "sent" && it.key == sent.key && it.id == sent.id }?.let { move(it, "note") }
+  }
+
+  // The server answered `written`: it wrote the capture, or the page took it.
+  @Synchronized
+  fun answered(sent: Unsent, written: Boolean) {
+    val kept = files().find { it.kind == "sent" && it.key == sent.key && it.id == sent.id } ?: return
+    // `expire` counts from here.
+    kept.file.setLastModified(now())
+    move(kept, if (written) "done" else "given")
+  }
+
+  // The server no longer takes captures with this token.
+  @Synchronized
+  fun refused(sent: Unsent) {
+    val kept = files().find { it.kind == "token" && it.key == sent.key } ?: return
+    if (attempt { session(kept) }?.token == sent.session.token) kept.file.delete()
+  }
+
+  private fun session(kept: Kept) = read(kept.file).let { Session(it.getString("server"), it.getString("token"), kept.account) }
+
+  private fun <T> attempt(task: () -> T): T? = try {
+    task()
+  } catch (_: Exception) {
+    null
+  }
+
+  private fun iso(at: Long) =
+    SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(at))
+
   // One message of src/android_capture.ts `Message`, and the reply to it.
   @Synchronized
   fun answer(message: JSONObject): JSONObject? {
@@ -236,9 +359,21 @@ class CaptureStore(
     when (message.optString("do")) {
       "target" -> {
         dir.mkdirs()
+        val target = CaptureTarget(message)
+        // The page has not read its settings yet, or can't while offline.
+        if (!message.has("reader")) target()?.let { if (it.key == target.key) message.put("reader", it.reader) }
         replace(File(dir, TARGET), message.toString().toByteArray())
-        target()?.key?.let(left::remove)
+        target.key?.let(left::remove)
+        val signedOut = target.key == null && !target.signedIn
+        for (kept in files()) if (kept.kind == "token" && (signedOut || (target.encrypted && kept.key == target.key))) kept.file.delete()
         expire()
+      }
+      "token" -> {
+        val key = CaptureTarget.keyOf(server, message.optString("account"), message.optString("user")) ?: return null
+        val token = message.optString("token")
+        val sealedNotes = target()?.let { it.key == key && it.encrypted } == true
+        if (sealedNotes || key in left || token.isEmpty() || !server.startsWith("https://")) return null
+        write(File(dir, "token_$key"), JSONObject().put("server", server.trimEnd('/')).put("token", token))
       }
       "take" -> CaptureTarget.keyOf(server, message.optString("account"), message.optString("user"))?.let { return take(it) }
       "file" -> CaptureTarget.keyOf(server, message.optString("account"), message.optString("user"))?.let {
@@ -269,15 +404,21 @@ class CaptureStore(
         continue
       }
       if (entry == null) {
-        if (kept.file.delete()) lost++
+        if (kept.file.delete() && kept.waits) lost++
         continue
       }
-      if (!kept.given && !kept.file.renameTo(File(dir, "given_${key}_${kept.id}"))) continue
+      if (kept.kind == "note" && !move(kept, "given")) continue
+      if (kept.id == fresh) fresh = null
       if (entry.has("files")) entry.put("files", JSONArray(listed(entry).map { it.shown() }))
-      entries += entry.put("id", kept.id).put("again", kept.given)
+      // One that was sent keeps its name, which doesn't say whether the page had it before.
+      entries += entry.put("id", kept.id).put("again", kept.kind != "note")
+      if (kept.kind == "sent" || kept.kind == "done") entry.put("sent", true)
     }
     return JSONObject().put("entries", JSONArray(entries.sortedBy { it.optLong("written_at") })).put("lost", lost)
+      .put("token", files().any { it.kind == "token" && it.key == key && attempt { session(it) } != null })
   }
+
+  private fun move(kept: Kept, kind: String) = kept.file.renameTo(File(dir, "${kind}_${kept.key}_${kept.id}"))
 
   // The capture whose files the page is reading, by its file's name, so that
   // the Keystore isn't asked again for each block.
@@ -325,24 +466,33 @@ class CaptureStore(
     }
     for (kept in files().filter { it.server == on && gone(it) }) {
       left += kept.key
-      if (kept.file.delete() && kept.isNote) counts.put(kept.account, counts.optInt(kept.account) + 1)
+      if (kept.file.delete() && kept.waits) counts.put(kept.account, counts.optInt(kept.account) + 1)
     }
     return counts
   }
 
   // What was cleared, or shared with no workspace open, is kept for a day.
-  private fun expire() {
-    for (kept in files()) if ((kept.kind == "cleared" || (kept.kind == "draft" && kept.key == NOBODY)) && old(kept)) kept.file.delete()
+  // What the server wrote is kept for 30, unless the page sees it before.
+  @Synchronized
+  fun expire() {
+    for (kept in files()) {
+      val days = when {
+        kept.kind == "cleared" || (kept.kind == "draft" && kept.key == NOBODY) -> 1
+        kept.kind == "done" -> 30
+        else -> continue
+      }
+      if (old(kept, days)) kept.file.delete()
+    }
     prune()
   }
 
-  private fun old(kept: Kept) = now() - kept.file.lastModified() >= DAY
+  private fun old(kept: Kept, days: Int = 1) = now() - kept.file.lastModified() >= days * DAY
 
   // Deletes the copies that nothing lists: a cleared draft's, or those of a
   // box that ended before it kept them.
   private fun prune() {
     val (copies, records) = files().partition { it.kind == "file" }
-    val unsure = copies.filter(::old).ifEmpty { return }
+    val unsure = copies.filter { old(it) }.ifEmpty { return }
     val used = mutableSetOf<String?>()
     for (kept in records) {
       try {
@@ -365,8 +515,9 @@ class CaptureStore(
     val user = parts[3]
     val id = parts.getOrNull(4)
     val key = "${server}_${account}_$user"
-    val given = kind == "given"
-    val isNote = given || kind == "note"
+    // Not known to be in a note.
+    val waits = kind == "note" || kind == "given" || kind == "sent"
+    val isNote = waits || kind == "done"
   }
 
   // AtomicFile's unfinished writes have a dot in their names.
@@ -385,11 +536,12 @@ class CaptureStore(
 
   private fun json(draft: Draft): JSONObject {
     val json = JSONObject().put("text", draft.text).putOpt("adopted", draft.adopted)
+    if (draft.shared) json.put("shared", true)
     return if (draft.files.isEmpty()) json else json.put("files", JSONArray(draft.files.map { it.json() }))
   }
 
   private fun stored(file: File): Draft? =
-    if (file.exists()) read(file).let { Draft(it.optString("text"), drafted(it), if (it.has("adopted")) it.getLong("adopted") else null) }.takeIf { !it.isEmpty } else null
+    if (file.exists()) read(file).let { Draft(it.optString("text"), drafted(it), if (it.has("adopted")) it.getLong("adopted") else null, it.optBoolean("shared")) }.takeIf { !it.isEmpty } else null
 
   private fun write(file: File, content: JSONObject) {
     dir.mkdirs()

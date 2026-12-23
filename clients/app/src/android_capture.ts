@@ -1,13 +1,15 @@
 // The page's side of the phone's capture box (CaptureActivity.kt), which
 // stores text while the app is closed. The page tells it which workspace the
-// text is for, takes what waits for the open workspace into its notes, and
-// deletes what belongs to a workspace the person can no longer open.
+// text is for, gives it a token to send that text with, takes what waits for
+// the open workspace into its notes, and deletes what belongs to a workspace
+// the person can no longer open.
 import { ApiError } from "./api";
 import { embedMarkdown, uploadError } from "./attachments";
 import type { PhoneEntry } from "./capture";
 import { einkOn, onDisplayChange } from "./eink";
 import { notice } from "./notify";
 import type { Store } from "./store";
+import type { AiSettings } from "./types";
 import { notesSealed } from "./suggest_setting";
 
 export interface PhoneCaptures {
@@ -18,20 +20,27 @@ export interface PhoneCaptures {
   forget(server: string, account: string): void;
   // Text and files are being taken in. The AI starts when they are.
   readonly taking: boolean;
+  // Tells the box which provider reads what it sends, from settings just read.
+  reads(settings: AiSettings): void;
 }
 
 // CaptureStore.kt `answer`. `ask` numbers a message that wants an answer.
 type Message =
-  // Without `account` nobody is signed in, or with `signed_in` no workspace is open.
-  | { do: "target"; eink: boolean; signed_in?: true; server?: string; account?: string; user?: string; name?: string; several?: boolean; encrypted?: boolean }
+  // Without `account` nobody is signed in, or with `signed_in` no workspace is
+  // open. `reader` names the provider that reads what the box sends, and is
+  // empty when the server would give it to none. Without it the box keeps the
+  // one it has for this workspace.
+  | { do: "target"; eink: boolean; signed_in?: true; server?: string; account?: string; user?: string; name?: string; several?: boolean; encrypted?: boolean; reader?: string | undefined }
   | { do: "take"; server: string; account: string; user: string }
   | { do: "file"; server: string; account: string; user: string; id: string; file: string; at: number }
   | { do: "taken"; id: string }
   | { do: "drop"; server: string; user: string; accounts: string[] }
-  | { do: "forget"; server: string; account: string };
+  | { do: "forget"; server: string; account: string }
+  | { do: "token"; server: string; account: string; user: string; token: string };
 interface PhoneFile { id: string; name: string; type: string; size: number }
 type Waiting = PhoneEntry & { files?: PhoneFile[] };
-type Taken = { entries?: Waiting[]; lost?: number };
+// `token`: whether the phone can send entries for this workspace itself.
+type Taken = { entries?: Waiting[]; lost?: number; token?: boolean };
 // One piece of a file, base64. `gone`: the phone can never read it.
 type Piece = { data?: string; last?: boolean; gone?: boolean };
 
@@ -63,9 +72,16 @@ export function watchCapture(store: Store) {
   store.phone = {
     drop: (server, user, accounts) => ask({ do: "drop", server, user, accounts }),
     forget: (server, account) => send({ do: "forget", server, account }),
-    get taking() { return looking; }
+    get taking() { return looking; },
+    reads: (settings) => {
+      const provider = settings.providers.find((p) => p.selected) ?? settings.providers[0];
+      reader = provider && !provider.local ? provider.name : "";
+      void tell();
+    }
   };
 
+  // Undefined until this workspace's settings were read.
+  let reader: string | undefined;
   // The box opens for the workspace that was open here last.
   let target = "";
   const tell = async () => {
@@ -78,7 +94,7 @@ export function watchCapture(store: Store) {
       if (!server || !me?.user || me.account.id !== accountId) return;
       const encrypted = await notesSealed(store).catch(() => true);
       if (store.stale(generation)) return;
-      message = { ...message, server, account: me.account.id, user: me.user.id, name: store.workspaceName, several: store.accounts.length > 1, encrypted };
+      message = { ...message, server, account: me.account.id, user: me.user.id, name: store.workspaceName, several: store.accounts.length > 1, encrypted, reader: store.aiEnabled && !encrypted ? reader : "" };
     }
     const next = JSON.stringify(message);
     if (next === target) return;
@@ -123,6 +139,22 @@ export function watchCapture(store: Store) {
     return { entry: { ...entry, text: [...links, entry.text.trim()].filter(Boolean).join("\n"), links: links.length }, lost };
   };
 
+  // One at a time: a new token ends the one before, so the phone has to get
+  // the last one that the server made.
+  let giving = Promise.resolve();
+  const giveToken = async (who: { server: string; account: string; user: string }, started: number) => {
+    // The server can't write into encrypted notes.
+    if (!who.server.startsWith("https://") || await notesSealed(store).catch(() => true) || store.stale(started)) return;
+    try {
+      const { token } = await store.api.captureToken();
+      if (!store.stale(started)) send({ do: "token", ...who, token });
+    } catch (e) {
+      console.warn("The phone's box has no token to send entries with", e);
+      // Asked for again after the next sync, unless the server refused.
+      if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) wanted = true;
+    }
+  };
+
   const look = async () => {
     const { server, me, accountId } = store;
     // Today's date comes with a sync. Offline, the last one known has to do.
@@ -135,13 +167,20 @@ export function watchCapture(store: Store) {
     const started = store.generation;
     try {
       const owner = { server, account: me.account.id, user: me.user.id };
-      const { entries, lost } = await ask<Taken>({ do: "take", ...owner });
+      const { entries, lost, token } = await ask<Taken>({ do: "take", ...owner });
       if (!entries) {
         wanted = true;
         return;
       }
+      store.api.aiSettings().then((settings) => {
+        if (!store.stale(started)) store.phone?.reads(settings);
+      }, () => { /* the box keeps the last one it was told */ });
+      if (token === false) giving = giving.then(() => giveToken(owner, started));
       if (lost) notice({ kind: "failed", text: lost === 1 ? "A note written in the phone's box couldn't be read and is lost" : `${lost} notes written in the phone's box couldn't be read and are lost` });
       if (!entries.length || store.stale(started)) return;
+      // Offline, files can't go up, and only the server knows whether it has
+      // the entries the phone may have sent.
+      let waits = 0;
       // Answers whether all of them are in the notes.
       const takeIn = async (some: PhoneEntry[]) => {
         let stored = 0;
@@ -152,15 +191,18 @@ export function watchCapture(store: Store) {
         if (store.stale(started)) return false;
         if (stored < some.length) wanted = true;
         if (refused) sayOnce(`Text from the phone's box is not in your notes yet. ${refused}`);
+        else waits += some.length - stored;
         return stored === some.length;
       };
       // Text first: it doesn't wait for the files of others to go up.
       await takeIn(entries.filter((e) => !e.files?.length));
-      for (const waiting of entries.filter((e) => e.files?.length)) {
+      const shared = entries.filter((e) => e.files?.length);
+      for (const [i, waiting] of shared.entries()) {
         if (store.stale(started)) return;
         if (store.offline) {
           wanted = true;
-          return;
+          waits += shared.length - i;
+          break;
         }
         try {
           const { entry, lost } = await withFiles(waiting, owner);
@@ -175,6 +217,10 @@ export function watchCapture(store: Store) {
           if (e instanceof NoAnswer || (e instanceof ApiError && e.unreachable)) wanted = true;
           else sayOnce(`Files from the phone's box are not in your notes yet: ${uploadError(e)}`);
         }
+      }
+      if (waits && store.offline && !store.stale(started) && !said.has("offline")) {
+        said.add("offline");
+        notice({ kind: "warning", text: `${waits === 1 ? "1 entry" : `${waits} entries`} from the phone's box will show in your notes once you're online` });
       }
     } catch (e) {
       console.warn("Text from the phone's box could not be taken in", e);
@@ -192,6 +238,7 @@ export function watchCapture(store: Store) {
       generation = store.generation;
       wanted = true;
       tried = null;
+      reader = undefined;
       said.clear();
     }
     void tell();

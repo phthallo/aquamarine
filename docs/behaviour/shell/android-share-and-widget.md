@@ -6,7 +6,7 @@ The Android app takes text, links, photos and files from other apps' share sheet
 
 ## The simple case
 
-In a browser the user picks Share, then Aquamarine. The capture box opens over the browser with the page's title and address in it, on two lines. The user adds a few words and presses Save. The box says "Saved" with Undo, and closes. The entry is in today's note the next time the app is open.
+In a browser the user picks Share, then Aquamarine. The capture box opens over the browser with the page's title and address in it, on two lines. The user adds a few words and presses Save. The box says "Saved" with Undo, and closes. The phone then sends the entry to the server, which adds it to today's note ([quick capture](quick-capture.md)).
 
 In the photos app the user shares three pictures. They show in the box in one row above the text, each with a button that removes it.
 
@@ -21,7 +21,7 @@ stateDiagram-v2
     Draft --> InBox: box opened again
     InBox --> Saved: Save (commit)
     Saved --> InBox: Undo
-    Saved --> InNote: the app is open and takes the entry
+    Saved --> InNote: the server writes the entry, or the open app takes it
 ```
 
 ### Starting
@@ -65,7 +65,7 @@ The remove button takes a file out, and Undo puts it back until the next change.
 
 ### Finishing
 
-Save keeps the entry on the phone. If files are still being copied, it waits for them, also after the box closes, and a box opened meanwhile says "Saving". When one of them can't be added, the save stops, the text stays in the box, and the box shows which file it is. A second Save leaves that file out. The app takes the entry the next time it is open. It uploads the files as attachments, which needs the server, and writes their links, one to a line, and then the text to the daily note of the day the entry was saved. Undo works until the app has taken the entry. A file that the server refuses as too large is left out, and a notice names it.
+Save keeps the entry on the phone. If files are still being copied, it waits for them, also after the box closes, and a box opened meanwhile says "Saving". When one of them can't be added, the save stops, the text stays in the box, and the box shows which file it is. A second Save leaves that file out. An entry with files waits on the phone until the app is next open. The app then uploads the files as attachments, which needs the server, and writes their links, one to a line, and then the text to the daily note of the day the entry was saved. An entry without files is sent once its Undo has gone, unless it has to wait for the app too ([quick capture](quick-capture.md)). Undo works for as long as the box shows it and the app has not taken the entry. A file that the server refuses as too large is left out, and a notice names it.
 
 ### The widget's days
 
@@ -118,7 +118,7 @@ Each waits for sign-in and the shell, and only the last of its kind to arrive be
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| App closed | The box opens without the app. A saved entry waits until the app is next open. | No effect. |
+| App closed | The box opens without the app. A saved entry is sent to the server, or waits until the app is next open if it has files. | No effect. |
 | App open on another screen | The box opens over the other app. | No effect. |
 | Signed out | The box says "Signed out" with "Sign in". What was shared is kept on the phone for a day, and the box says "Sign in to add it", with Clear and then Undo. It also says "10 files at most" or "1 file not added". Once a workspace is open, the box opens with the share below that workspace's draft, and names the workspace even if the person has only one. The share goes to whoever signs in next. | No effect. |
 | App never opened, or no workspace open | As signed out, with "Open the app once", "Open the app to add it" and "Open". | No effect. |
@@ -132,9 +132,9 @@ Each waits for sign-in and the shell, and only the last of its kind to arrive be
 | Escape | Cannot happen: what was shared is put in the box as it opens. | Back closes the box and keeps the draft. |
 | Click outside | Cannot happen, as above. | Closes the box and keeps the draft. |
 | Navigate away | Cannot happen, as above. | Home or another app closes the box and keeps the draft. The camera and the pickers leave the box open. |
-| Switch workspace | The box writes to the workspace that was last open in the app. | A saved entry waits until its own workspace is open. Every stored day is cleared, days still being read are dropped, and the widget shows the new workspace's day once the app reads it. |
+| Switch workspace | The box writes to the workspace that was last open in the app. | A saved entry goes to its own workspace: the phone sends it there, or it waits until that workspace is open. Every stored day is cleared, days still being read are dropped, and the widget shows the new workspace's day once the app reads it. |
 | Window hidden or closed | Cannot happen, as above. | The draft is kept, and its files go on being copied. If Android ends the app before a copy is done, that file is shown as not added next time. |
-| Server unreachable | No effect. | An entry with files waits on the phone. The app takes one without files and queues it as any capture. The widget keeps the last days it was sent. |
+| Server unreachable | No effect. | An entry waits on the phone. The phone sends one without files once it is online again, or the open app takes it and queues it as any capture. The widget keeps the last days it was sent. |
 | Signed out | The box says "Signed out". | Drafts and saved entries stay on the phone for the same person's next sign-in. Every stored day and each Week widget's chosen day are cleared, days still being read are dropped, and the widgets show "Open the app to load your day". |
 | Key unavailable | No effect. | No effect on the text. The widget shows encrypted events as "Event" anyway. |
 | Changed elsewhere | No effect. | No effect on the box. The widget changes at the app's next read. |
@@ -163,7 +163,7 @@ Each waits for sign-in and the shell, and only the last of its kind to arrive be
 
 **Extensions.** No interaction.
 
-**AI and MCP.** Once the app has taken an entry, the AI reads its text as for any capture. It gets neither the files nor their names, and does not run for an entry that is only files.
+**AI and MCP.** Once the server has written an entry or the app has taken it, the AI reads its text as for any capture. It gets neither the files nor their names, and does not run for an entry that is only files.
 
 **Notifications and webhooks.** A tapped system notification opens its item through the Open action. The app shows pushes itself ([notifications](notifications.md)); the widgets don't change with them.
 

@@ -7,13 +7,8 @@ import android.app.job.JobService
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
-import android.net.ConnectivityManager
 import android.os.Build
 import android.util.Base64
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
-import java.net.URL
-import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,8 +16,7 @@ import org.json.JSONObject
 // What the Needs you widget keeps, and its requests: the one widget that
 // reaches the server itself. The sign-in is stored only while such a widget
 // is placed, sealed by KeyFiles, and is opened for one round of requests at a
-// time. Exceptions here are dropped unlogged, because one from the
-// connection can quote a header.
+// time.
 object NeedsStore {
   private const val PREFS = "needs_widget"
   private const val IV = "iv"
@@ -36,8 +30,6 @@ object NeedsStore {
   private const val FRESH = 60_000L
   // A tap that has not been sent by then is not sent at all.
   private const val TAP_MAX = 2 * 60_000L
-  private const val TIMEOUT = 20_000
-  private const val ANSWER_MAX = 4 * 1024 * 1024
 
   // Changes when the sign-in does. An answer to an earlier one is dropped.
   private var turn = 0
@@ -144,12 +136,12 @@ object NeedsStore {
       child("failed").remove(id)
       child("taps").put(id, tap)
     }
-    if (!online(context) || !ask(context)) change(context) { fail(id) }
+    if (!Server.online(context) || !ask(context)) change(context) { fail(id) }
   }
 
   @Synchronized
   fun refresh(context: Context) {
-    val asked = online(context) && ask(context)
+    val asked = Server.online(context) && ask(context)
     change(context) { put("refreshing", asked).put("unreachable", !asked) }
   }
 
@@ -170,9 +162,6 @@ object NeedsStore {
   }
 
   private fun jobs(context: Context) = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-
-  private fun online(context: Context) =
-    (context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).activeNetwork != null
 
   // Scheduling a job that runs would stop it, so a round under way is
   // followed by another instead.
@@ -224,7 +213,7 @@ object NeedsStore {
 
   private fun round(context: Context) {
     val asked = synchronized(this) { turn }
-    val session = session(context)
+    val session = session(context)?.let { Session(it.getString("server"), it.getString("token"), it.getString("account")) }
     if (session == null || !placed(context)) {
       synchronized(this) { if (turn == asked) erase(context) }
       return
@@ -246,7 +235,7 @@ object NeedsStore {
       val answer = if (tap.optString("kind") == NeedsRow.TASK) complete(session, id) else answer(session, tap)
       if (answer?.status == 401) return refused(context, asked)
       if (!after(context, asked) {
-        if (answer?.done == true) {
+        if (answer?.body != null) {
           child("taps").remove(id)
           put("rows", JSONArray(rows(this).filter { it.id != id }.map { it.json }))
           put("count", maxOf(0, optInt("count") - 1))
@@ -257,9 +246,9 @@ object NeedsStore {
     val answers = mutableListOf<JSONObject>()
     for (path in listOf("/needs?limit=20", "/follow_ups", "/stuck_tasks", "/today", "/working?limit=20")) {
       if (synchronized(this) { turn != asked }) return
-      val answer = call(session, path, null)
+      val answer = Server.call(session, path, null)
       if (answer?.status == 401) return refused(context, asked)
-      answers += answer?.takeIf { it.done }?.body ?: break
+      answers += answer?.body ?: break
     }
     after(context, asked) {
       put("refreshing", false)
@@ -282,64 +271,20 @@ object NeedsStore {
     if (turn == asked) erase(context)
   }
 
-  private class Answer(val status: Int, val body: JSONObject?, val done: Boolean = status == 200 && body != null)
-
   // Without the app's `anyway`: the widget has not asked about open
   // blockers, so the server refuses a task that has any.
-  private fun complete(session: JSONObject, id: String) =
-    if (NeedsRows.isId(id)) call(session, "/tasks/$id/complete", JSONObject()) else null
+  private fun complete(session: Session, id: String) =
+    if (NeedsRows.isId(id)) Server.call(session, "/tasks/$id/complete", JSONObject()) else null
 
   // As src/api.ts `decideAiActions` sends it. The answer is 200 with a
   // status for each change, 409 for one that conflicts or is already decided.
-  private fun answer(session: JSONObject, tap: JSONObject): Answer? {
+  private fun answer(session: Session, tap: JSONObject): Answer? {
     val ids = tap.getJSONArray("actions")
     val body = JSONObject().put("ids", ids).put("decision", if (tap.optBoolean("accept")) "accept" else "skip").put("together", true)
-    val answer = call(session, "/ai/actions/batch", body) ?: return null
+    val answer = Server.call(session, "/ai/actions/batch", body) ?: return null
     val results = answer.body?.optJSONArray("results")
     val all = results != null && results.length() == ids.length() && (0 until results.length()).all { results.optJSONObject(it)?.optInt("status") == 200 }
-    return Answer(answer.status, answer.body, answer.done && all)
-  }
-
-  // Null when the server could not be reached.
-  private fun call(session: JSONObject, path: String, body: JSONObject?): Answer? = try {
-    // The cast refuses any address that is not https.
-    val connection = URL(session.getString("server") + "/api/v1" + path).openConnection() as HttpsURLConnection
-    try {
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = TIMEOUT
-      connection.readTimeout = TIMEOUT
-      connection.useCaches = false
-      connection.setRequestProperty("Accept", "application/json")
-      connection.setRequestProperty("Authorization", "Bearer ${session.getString("token")}")
-      connection.setRequestProperty("X-Aquamarine-Account", session.getString("account"))
-      connection.setRequestProperty("X-Aquamarine-Client", "android")
-      if (body != null) {
-        val bytes = body.toString().toByteArray()
-        connection.requestMethod = "POST"
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json")
-        // A body of fixed length is never sent twice by the connection itself.
-        connection.setFixedLengthStreamingMode(bytes.size)
-        connection.outputStream.use { it.write(bytes) }
-      }
-      val status = connection.responseCode
-      Answer(status, if (status == 200) runCatching { JSONObject(connection.inputStream.use(::read)) }.getOrNull() else null)
-    } finally {
-      connection.disconnect()
-    }
-  } catch (e: Exception) {
-    null
-  }
-
-  private fun read(stream: InputStream): String {
-    val out = ByteArrayOutputStream()
-    val part = ByteArray(16 * 1024)
-    while (true) {
-      val n = stream.read(part)
-      if (n < 0) return out.toString("UTF-8")
-      out.write(part, 0, n)
-      check(out.size() <= ANSWER_MAX)
-    }
+    return Answer(answer.status, answer.body.takeIf { all })
   }
 }
 

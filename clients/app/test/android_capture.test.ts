@@ -6,6 +6,7 @@ import { watchCapture } from "../src/android_capture";
 import { ApiError } from "../src/api";
 import { keysFor } from "../src/collection_keys";
 import { Store } from "../src/store";
+import type { AiProvider } from "../src/types";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 
 const UUID = "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7d01";
@@ -14,7 +15,7 @@ const TODAY = { id: "today", title: "2026-11-03", body: "", updated_at: "2026-11
 const YESTERDAY = { id: "yesterday", title: "2026-11-02", body: "", updated_at: "2026-11-02T10:00:00Z" };
 const MEETING = { id: "m1", kind: "page", title: "Design review", body: "", updated_at: "2026-11-01T10:00:00Z" };
 
-interface Waiting { id: string; at: string; text: string; again?: boolean; sent?: true; account?: string; files?: Shared[] }
+interface Waiting { id: string; at: string; text: string; again?: boolean; sent?: true; shared?: true; account?: string; files?: Shared[] }
 // Without `words` the phone can no longer read the file.
 interface Shared { id: string; name: string; type: string; words?: string }
 const PHOTO: Shared = { id: "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7da1", name: "Lease page 1.jpg", type: "image/jpeg", words: "a photo of the lease" };
@@ -40,11 +41,11 @@ describe("text from the phone's capture box", () => {
   // `phone.waiting` is what the phone still holds, and `phone.sent` what the
   // page told it. CaptureStore.kt `answer` is what it plays. `taken`: what the
   // server did with an entry the phone may have sent; null loses the answer.
-  async function open(waiting: Waiting[], { blocks = [] as unknown[], events = [] as unknown[], timezone = "UTC", taken = (): object | null => null } = {}) {
+  async function open(waiting: Waiting[], { blocks = [] as unknown[], events = [] as unknown[], timezone = "UTC", token = true, taken = (): object | null => null, providers = [] as unknown[], ai: aiOn = true } = {}) {
     const server = fakeServer({ today: "2026-11-03", pages: [TODAY, YESTERDAY, MEETING].map((p) => ({ ...p })), events, preferences: { timezone } });
-    server.me.user.ai_enabled = true;
+    server.me.user.ai_enabled = aiOn;
     server.me.accounts.push({ id: "a2", name: "Club" });
-    const ai = fakeAi(server, [], { blocks });
+    const ai = fakeAi(server, [], { blocks, aiProviders: providers });
     // Each note's text when a run started.
     const atRuns: string[] = [];
     const phone = { waiting: [...waiting], sent: [] as any[], nudge: () => window.aquamarineCapture!.onmessage!({ data: JSON.stringify({ look: true }) }) };
@@ -56,11 +57,11 @@ describe("text from the phone's capture box", () => {
         if (message.do === "taken") phone.waiting = phone.waiting.filter((e) => e.id !== message.id);
         if (message.ask == null) return;
         const entries = phone.waiting.filter((e) => (e.account ?? "a1") === message.account)
-          .map(({ id, at, text, again = false, sent, files }) => ({
-            id, text, again, written_at: Date.parse(at), ...(sent && { sent }),
+          .map(({ id, at, text, again = false, sent, shared, files }) => ({
+            id, text, again, written_at: Date.parse(at), ...(sent && { sent }), ...(shared && { shared }),
             ...(files && { files: files.map(({ words = "", ...file }) => ({ ...file, size: words.length })) })
           }));
-        const answer: Record<string, unknown> = message.do === "take" ? { entries, lost: 0 } : {};
+        const answer: Record<string, unknown> = message.do === "take" ? { entries, lost: 0, token } : {};
         if (message.do === "file") {
           const words = phone.waiting.find((e) => e.id === message.id)?.files?.find((f) => f.id === message.file)?.words;
           const end = (message.at + 1) * 8;
@@ -383,6 +384,38 @@ describe("text from the phone's capture box", () => {
     await vi.waitFor(() => expect(prompts).toEqual(["went for a run", "signed today"]));
   });
 
+  // The fake server has no such workflow, so a start by itself leaves an error.
+  const REQUEST = [{ type: "not_journal" }, { type: "workflow", id: "w1", name: "Weekly review" }];
+  const waitsForRun = { id: "w1", name: "Weekly review", runId: UUID, state: "ask" };
+  const asked = () => store.captureChat.messages.find((m) => m.id === `c-${UUID}`)?.workflow;
+  const request: Waiting = { id: UUID, at: "2026-11-03T09:00:00Z", text: "start the weekly review" };
+
+  it.each([
+    ["starts the workflow it asks for", {}, { ...waitsForRun, error: "That workflow was deleted." }],
+    ["with text from another app waits for Run", { shared: true as const }, waitsForRun],
+    ["with a file and text from another app waits for Run", { shared: true as const, files: [PHOTO] }, waitsForRun]
+  ])("%s", async (_, more, workflow) => {
+    await open([{ ...request, ...more }], { blocks: REQUEST });
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(asked()).toEqual(workflow));
+  });
+
+  it("with text from another app waits for Run when the app closed before its turn", async () => {
+    const { phone, prompts, start } = await open([{ id: OTHER, at: "2026-11-03T08:00:00Z", text: "went for a run" }, { ...request, shared: true }], { blocks: REQUEST });
+    vi.spyOn(store.api, "aiRunStatus").mockReturnValue(new Promise(() => {}));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(prompts).toEqual(["went for a run"]));
+    await store.flush();
+
+    start();
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(asked()).toEqual(waitsForRun));
+  });
+
   it("is not read by the AI when it has files and no words", async () => {
     const { phone, prompts, storage, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "", files: [PHOTO] }]);
     watchCapture(store);
@@ -474,6 +507,15 @@ describe("text from the phone's capture box", () => {
       expect(body("today")).toBe(note);
     });
 
+    it("is said to wait when the app is opened offline", async () => {
+      const { phone } = await open([entry, { id: OTHER, at: "2026-11-03T09:00:00Z", text: "signed today", files: [PHOTO] }]);
+      await store.refresh();
+      store.offline = true;
+      watchCapture(store);
+      await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("2 entries from the phone's box will show in your notes once you're online"));
+      expect(phone.waiting).toHaveLength(2);
+    });
+
     it("is read by the AI once when the server wrote it and no run read it", async () => {
       const { server, phone, prompts, body } = await open([entry], { taken: () => written });
       await store.refresh();
@@ -485,6 +527,15 @@ describe("text from the phone's capture box", () => {
       await vi.waitFor(() => expect(prompts).toEqual(["went for a run"]));
       await store.flush();
       expect(body("today")).toBe(note);
+    });
+
+    it("waits for Run when it has text from another app and the server wrote it without the AI", async () => {
+      const { server, phone } = await open([{ ...request, sent: true, shared: true }], { blocks: REQUEST, taken: () => ({ ...written, anchor: "09:00" }) });
+      server.state.pages.find((p: any) => p.id === "today").body = "## Journal\n\n**09:00** start the weekly review\n";
+      watchCapture(store);
+      await store.refresh();
+      await settled(phone);
+      await vi.waitFor(() => expect(asked()).toEqual(waitsForRun));
     });
 
     // The server took the request out of the note, so only the run has its
@@ -594,11 +645,88 @@ describe("text from the phone's capture box", () => {
     const targets = () => phone.sent.filter((m) => m.do === "target");
     watchCapture(store);
     await store.refresh();
-    await vi.waitFor(() => expect(targets()).toEqual([
-      { do: "target", eink: false, server: "https://s", account: "a1", user: "u1", name: "Personal", several: true, encrypted: false }
-    ]));
+    await vi.waitFor(() => expect(targets().at(-1)).toEqual(
+      { do: "target", eink: false, server: "https://s", account: "a1", user: "u1", name: "Personal", several: true, encrypted: false, reader: "" }
+    ));
     await store.signOut();
     await vi.waitFor(() => expect(targets().at(-1)).toEqual({ do: "target", eink: false }));
+  });
+
+  describe("the provider the box names", () => {
+    const provider = { id: "p1", name: "Home model", kind: "openai", base_url: null, endpoint: "https://m", model: "m", selected: false, key_set: true, key_hint: null };
+    const claude = { ...provider, id: "p2", name: "Anthropic", selected: true };
+    const named = (phone: { sent: any[] }) => phone.sent.filter((m) => m.do === "target").at(-1).reader;
+
+    it("is the one that reads entries, also after it is changed in Settings", async () => {
+      const { phone } = await open([], { providers: [provider, claude] });
+      watchCapture(store);
+      await store.refresh();
+      await vi.waitFor(() => expect(named(phone)).toBe("Anthropic"));
+      store.phone!.reads({ ...await store.api.aiSettings(), providers: [{ ...claude, name: "Claude at work" }] as AiProvider[] });
+      await vi.waitFor(() => expect(named(phone)).toBe("Claude at work"));
+    });
+
+    it.each([
+      ["AI is off", [claude], false],
+      ["there is no provider", [], true],
+      ["the model is on another device", [{ ...claude, local: true }], true]
+    ])("is none when %s", async (_, providers, ai) => {
+      const { phone } = await open([], { providers, ai });
+      watchCapture(store);
+      await store.refresh();
+      await vi.waitFor(() => expect(named(phone)).toBe(""));
+      expect(phone.sent.some((m) => m.reader)).toBe(false);
+    });
+  });
+
+  describe("the token the phone sends with", () => {
+    const tokens = (phone: { sent: any[] }) => phone.sent.filter((m) => m.do === "token");
+
+    it("is made when the phone has none, and again after a sync when the server couldn't be reached", async () => {
+      const { phone } = await open([], { token: false });
+      const made = vi.spyOn(store.api, "captureToken")
+        .mockRejectedValueOnce(new ApiError(0, "Couldn't reach the server"))
+        .mockResolvedValue({ token: "send-only" });
+      watchCapture(store);
+      await store.refresh();
+      await vi.waitFor(() => expect(made).toHaveBeenCalledTimes(1));
+      expect(tokens(phone)).toEqual([]);
+      vi.setSystemTime(new Date("2026-11-03T10:16:00Z"));
+      await store.refresh();
+      await vi.waitFor(() => expect(tokens(phone)).toEqual([{ do: "token", server: "https://s", account: "a1", user: "u1", token: "send-only" }]));
+    });
+
+    it("is asked for once at a time, so the phone ends with the last one made", async () => {
+      const { phone } = await open([], { token: false });
+      const answers: ((made: { token: string }) => void)[] = [];
+      vi.spyOn(store.api, "captureToken").mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+      watchCapture(store);
+      await store.refresh();
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      phone.nudge();
+      await vi.waitFor(() => expect(phone.sent.filter((m) => m.do === "take")).toHaveLength(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(answers).toHaveLength(1);
+      answers[0]({ token: "first" });
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      answers[1]({ token: "last" });
+      await vi.waitFor(() => expect(tokens(phone).map((m) => m.token)).toEqual(["first", "last"]));
+    });
+
+    it.each([
+      ["the phone has one", true, false],
+      ["the notes are encrypted", false, true]
+    ])("is not made when %s", async (_, token, encrypted) => {
+      const { phone } = await open([], { token });
+      const made = vi.spyOn(store.api, "captureToken").mockResolvedValue({ token: "send-only" });
+      if (encrypted) vi.spyOn(keysFor(store), "encrypted").mockReturnValue(true);
+      watchCapture(store);
+      await store.refresh();
+      await vi.waitFor(() => expect(phone.sent.some((m) => m.do === "take")).toBe(true));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(made).not.toHaveBeenCalled();
+      expect(tokens(phone)).toEqual([]);
+    });
   });
 
   it("is written for no workspace while none is open, and for the last one while the app loads", async () => {

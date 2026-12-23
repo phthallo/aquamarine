@@ -77,8 +77,9 @@ class CaptureTest {
 
   // The boxes of a new process.
   private var counted = 0
+  private val sends = mutableListOf<Long>()
   private fun boxes(copies: CaptureWork = Now, tasks: CaptureWork = Now, store: CaptureStore = store()) =
-    CaptureBoxes(store, { clock }, tasks, copies, { time, task -> delayed += clock + time to task }, { counted++ })
+    CaptureBoxes(store, { clock }, tasks, copies, { time, task -> delayed += clock + time to task }, { sends += it }, { counted++ })
 
   private val window = {}
   private fun CaptureBoxes.show() = current().apply { open(window) }
@@ -738,5 +739,306 @@ class CaptureTest {
     assertEquals(listOf(FileState.FAILED, FileState.READY), states(box))
     assertEquals(1, box.notAdded)
     assertEquals(1, store().waiting())
+  }
+
+  // Sending without the app -------------------------------------------------
+
+  private val written = Answer(201, JSONObject("""{"written":true}"""))
+  private val takenByTheApp = Answer(200, JSONObject("""{"written":false}"""))
+
+  private fun allow(who: Map<String, String>, token: String = "tok-1") = ask("token", who, "token" to token)
+
+  // One round, on a phone where no box is open. Answers what was sent.
+  private fun sent(answer: Answer?, store: CaptureStore = store()): List<String> {
+    val texts = mutableListOf<String>()
+    CaptureSend.sendAll(store) {
+      texts += it.body.getString("text")
+      answer
+    }
+    return texts
+  }
+
+  private fun entry(who: Map<String, String> = home) = ask("take", who)!!.getJSONArray("entries").getJSONObject(0)
+
+  @Test
+  fun sendsACaptureOnlyOnceUndoIsOver() {
+    signIn(home)
+    allow(home)
+    val phone = store()
+    val box = boxes(store = phone).show()
+    box.type("Buy milk")
+    box.save()
+    assertEquals(emptyList<String>(), sent(written, phone))
+    assertTrue("a later round has to send it", CaptureSend.sendAll(phone) { written })
+    clock += CaptureBox.SETTLE
+    box.undo()
+    assertEquals("Buy milk", box.text)
+    assertFalse(CaptureSend.sendAll(phone) { written })
+
+    box.save()
+    box.open(window)
+    assertEquals(listOf("Buy milk"), sent(written, phone))
+    box.type("Buy bread")
+    box.save()
+    box.close(window)
+    assertEquals(listOf("Buy bread"), sent(written, phone))
+    assertEquals(listOf(CaptureBox.LATEST, CaptureBox.LATEST, 0L, CaptureBox.LATEST, 0L), sends)
+  }
+
+  @Test
+  fun sendsWhatWasStillBeingSavedWhenUndoEnded() {
+    signIn(home)
+    allow(home)
+    val phone = store()
+    val ends = listOf<(CaptureBox) -> Unit>({ it.share(Shared("https://a.example", emptyList())) }, { it.close(window) })
+    for (end in ends) {
+      val slow = Later()
+      val box = boxes(tasks = slow, store = phone).show()
+      slow.finish()
+      box.type("Buy milk")
+      box.save()
+      end(box)
+      slow.finish()
+      assertEquals(listOf("Buy milk"), sent(written, phone))
+    }
+  }
+
+  @Test
+  fun leavesACaptureWithFilesToThePage() {
+    signIn(home)
+    allow(home)
+    val box = capture("signed today", file("lease.jpg"))
+    assertFalse(box.sends)
+    clock += 1000
+    assertTrue(capture("Buy milk").sends)
+    assertEquals(listOf("Buy milk"), sent(written))
+    assertFalse("nothing is left to send", CaptureSend.sendAll(store()) { written })
+    assertFalse(entry().has("sent"))
+    assertEquals("lease.jpg", String(shared()!!))
+  }
+
+  // The server's limit is in characters (runs.rs `PROMPT_LIMIT`).
+  @Test
+  fun saysThatTheAiReadsTextWithinTheServersLimit() {
+    signIn(home)
+    val emoji = "\uD83C\uDF4B"
+    assertTrue(capture(emoji.repeat(8000)).read)
+    clock += 1000
+    assertFalse(capture(emoji.repeat(8001)).read)
+  }
+
+  @Test
+  fun tellsTheServerWhenAnyOfTheTextWasShared() {
+    val link = Shared("https://a.example", emptyList())
+    val texts = listOf<Pair<Boolean, () -> CaptureBox>>(
+      false to { box().apply { type("Buy milk") } },
+      true to { box().apply { share(link); type("Read $text") } },
+      // From the stored draft, in a box of a new process.
+      true to { box().share(link); box() },
+      // Shared before a workspace was open.
+      true to { signIn(emptyMap()); box().share(link); signIn(home); allow(home); box() },
+      true to { box().apply { share(link); clear(); undoClear() } },
+      false to { box().apply { share(link); type(""); type("Buy milk") } }
+    )
+    signIn(home)
+    allow(home)
+    for ((i, case) in texts.withIndex()) {
+      case.second().save()
+      val said = mutableListOf<Boolean>()
+      CaptureSend.sendAll(store()) {
+        said += it.body.getBoolean("shared")
+        written
+      }
+      assertEquals("case $i", listOf(case.first), said)
+    }
+  }
+
+  @Test
+  fun marksACaptureAsSentBeforeTheRequestLeaves() {
+    signIn(home)
+    allow(home)
+    capture("Call the bank")
+    val again = CaptureSend.sendAll(store()) {
+      assertEquals("https://a.example", it.session.server)
+      assertEquals("tok-1", it.session.token)
+      assertEquals("acc-1", it.session.account)
+      val body = it.body
+      assertEquals("""["Call the bank","2023-11-14T22:13:20.000Z",true]""", JSONArray(listOf(body["text"], body["written_at"], body["read"])).toString())
+      // The page asks while the request is under way.
+      assertTrue(entry().getBoolean("sent"))
+      assertEquals(it.id, entry().getString("id"))
+      null
+    }
+    assertTrue(again)
+    assertEquals(1, store().waiting())
+    assertEquals(listOf("Call the bank"), sent(written))
+  }
+
+  @Test
+  fun keepsWhatTheServerWroteUntilThePageHasSeenIt() {
+    signIn(home)
+    allow(home)
+    capture("Call the bank")
+    sent(written)
+    assertEquals(0, store().waiting())
+    assertTrue(store().holds())
+    assertEquals(emptyList<String>(), sent(written))
+    assertTrue(entry().getBoolean("sent"))
+    ask("taken", emptyMap(), "id" to entry().getString("id"))
+    assertFalse(store().holds())
+
+    capture("Buy milk")
+    sent(written)
+    clock += 30 * 24 * 60 * 60 * 1000L
+    signIn(home)
+    assertFalse(store().holds())
+  }
+
+  @Test
+  fun neverSendsWhatOnlyThePageWrites() {
+    signIn(home)
+    allow(home)
+    capture("handed over unsent")
+    assertFalse(entry().has("sent"))
+    assertEquals(emptyList<String>(), sent(written))
+
+    ask("taken", emptyMap(), "id" to entry().getString("id"))
+    capture("taken by the app")
+    assertEquals(listOf("taken by the app"), sent(takenByTheApp))
+    assertEquals(emptyList<String>(), sent(written))
+    assertEquals(1, store().waiting())
+  }
+
+  @Test
+  fun triesTheOthersWhenOneIsRefusedOrDamaged() {
+    signIn(home)
+    allow(home)
+    capture("damaged")
+    files("note").single().writeText("damaged")
+    for (text in listOf("first", "second")) {
+      clock += 1000
+      capture(text)
+    }
+    val both = listOf("first", "second")
+    for ((status, again) in listOf(500 to true, 408 to true, 422 to false)) {
+      assertEquals(both, sent(Answer(status, null)))
+      assertEquals(again, CaptureSend.sendAll(store()) { Answer(status, null) })
+    }
+    assertEquals(3, store().waiting())
+  }
+
+  @Test
+  fun sendsTheOtherWorkspacesWhenOneHasHadTooMany() {
+    for (who in listOf(home, work)) {
+      signIn(who)
+      allow(who)
+      for (text in listOf("first", "second")) {
+        clock += 1000
+        capture("$text for ${who["account"]}")
+      }
+    }
+    val texts = mutableListOf<String>()
+    val again = CaptureSend.sendAll(store()) {
+      texts += it.body.getString("text")
+      if (it.session.account == "acc-1") Answer(429, null) else written
+    }
+    assertTrue(again)
+    assertEquals(listOf("first for acc-1", "first for acc-2", "second for acc-2"), texts)
+  }
+
+  @Test
+  fun triesAgainLaterWhenTheKeystoreIsNotReady() {
+    signIn(home)
+    allow(home)
+    capture("Call the bank")
+    locked = true
+    assertTrue(CaptureSend.sendAll(store()) { written })
+    locked = false
+    assertEquals(listOf("Call the bank"), sent(written))
+  }
+
+  @Test
+  fun keepsTheProvidersNameUntilThePageKnowsIt() {
+    ask("target", home, "reader" to "Anthropic")
+    signIn(home)
+    assertEquals("Anthropic", store().target()!!.reader)
+    signIn(work)
+    assertEquals("", store().target()!!.reader)
+    ask("target", work, "reader" to "Anthropic")
+    ask("target", work, "reader" to "")
+    assertEquals("", store().target()!!.reader)
+  }
+
+  @Test
+  fun leavesACaptureToThePageOnlyWhenItSurelyNeverLeft() {
+    signIn(home)
+    allow(home)
+    capture("Call the bank")
+    val phone = store()
+    val unsent = { during: () -> Unit ->
+      CaptureSend.sendAll(phone) {
+        during()
+        phone.unsent(it)
+        null
+      }
+    }
+    val given = { phone.answer(JSONObject(home + ("do" to "take")))!!.getJSONArray("entries").getJSONObject(0) }
+
+    assertTrue(unsent {})
+    assertEquals(1, files("note").size)
+    unsent { assertTrue(given().getBoolean("sent")) }
+    assertTrue("the page may write it", given().getBoolean("sent"))
+    unsent {}
+    assertTrue("an earlier request may have left", given().getBoolean("sent"))
+  }
+
+  @Test
+  fun forgetsATokenTheServerRefusesAndKeepsTheCapture() {
+    signIn(home)
+    capture("Call the bank")
+    for (status in listOf(401, 403)) {
+      allow(home)
+      assertEquals(listOf("Call the bank"), sent(Answer(status, null)))
+      assertFalse(ask("take", home)!!.getBoolean("token"))
+      assertEquals(1, store().waiting())
+    }
+
+    allow(home, "old")
+    CaptureSend.sendAll(store()) {
+      allow(home, "new")
+      Answer(401, null)
+    }
+    CaptureSend.sendAll(store()) {
+      assertEquals("new", it.session.token)
+      written
+    }
+    assertEquals(0, store().waiting())
+  }
+
+  @Test
+  fun holdsATokenOnlyForAnOpenUnencryptedWorkspace() {
+    val ends = mapOf<String, () -> Unit>(
+      "signed out" to { signIn(emptyMap()) },
+      "encrypted" to { ask("target", home, "encrypted" to true) },
+      "forgotten" to { ask("forget", home) },
+      "left" to { ask("drop", home, "accounts" to JSONArray(listOf("acc-2"))) }
+    )
+    for ((name, end) in ends) {
+      signIn(home)
+      allow(home)
+      assertTrue(name, ask("take", home)!!.getBoolean("token"))
+      end()
+      assertFalse(name, store().sends())
+    }
+    signIn(work)
+    allow(home)
+    assertTrue("another workspace is open", store().sends())
+    ask("forget", home)
+
+    ask("target", home, "encrypted" to true)
+    allow(home)
+    val plain = home + ("server" to "http://a.example")
+    allow(plain)
+    assertFalse(store().sends())
   }
 }

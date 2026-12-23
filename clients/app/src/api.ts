@@ -757,6 +757,8 @@ export class Api {
   // Says that this app writes the journal entry `id`, unless the server wrote
   // it first; the answer is the same each time.
   takeJournalEntry(id: string) { return this.put<TakenEntry>(`/journal/${id}/taken`, {}); }
+  // A token that only sends journal entries. It replaces the last one made here.
+  captureToken() { return this.post<{ token: string }>("/settings/capture_token"); }
   // A task in the member's own browser: its run, which chooses the sites and
   // then waits for the member to open its tab.
   startBrowserTask(attrs: { prompt: string; sites?: string[]; canvas_id?: string }) { return this.post<AiRun>("/browser/tasks", attrs); }

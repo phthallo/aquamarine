@@ -232,17 +232,32 @@ write-ahead log are not covered (see 5).
 | Webhook secret | Server | Stored encrypted (server-keyed); HMAC-SHA256 signs each delivery (`src/webhooks.rs`, `sign`) | The webhook owner and the server. |
 | Server encryption keys | Deployment | Not in the repo. The server reads `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` and derives an AES-256-GCM key with PBKDF2-HMAC-SHA256 (`src/at_rest.rs`, `Key::from_env`, `Key::derive`). In production an unset or empty variable stops the server from starting; outside production (`AQUAMARINE_ENV` is not `production`) a fixed development key is used (`at_rest::fallback`). `SECRET_KEY_BASE` signs and encrypts cookies and this server's own signed tokens and is required in production the same way (`src/verifier.rs`, `check_secret_key_base`, `signing_key`). | The server. Every server-keyed field in 1.2 depends on the first two. |
 
-In the Android app, text saved in the capture box over the home screen waits on
-the phone until the app is opened, reads it and has the note's change kept.
-Until then the text, an unfinished draft and text that was just cleared are
-files in the app's private storage, encrypted with AES-256-GCM under a key in
-the Android Keystore, not under the collection key, in every workspace
-(`CaptureStore.kt`, `Captures.kt`). The server's address, the workspace's name
-and id and the person's id are stored next to them unencrypted. Until the AI
-has read an entry and its results are saved, the app keeps the entry's id, the
-time it was written, its length, its place in the notes, and the ids of the AI
-run and of the tasks made from the entry. They are kept beside the unsent
-changes, unencrypted and without the entry's words. The app also keeps the ids
+In the Android app, text saved in the capture box over the home screen is kept on
+the phone until the app has it in a note, or has seen that the server wrote it.
+Text that the server wrote is deleted once it is 30 days old, the next time the
+app or the box is opened or the box sends an entry. The text, an unfinished
+draft and text that was just cleared are files in the app's private storage,
+encrypted with AES-256-GCM under a key in the Android Keystore, not under the
+collection key, in every workspace (`CaptureStore.kt`, `Captures.kt`). The
+server's address, the workspace's name and id, the person's id and the name of
+their AI provider are stored next to them unencrypted.
+
+Where notes are not end-to-end encrypted and the server's address is https, the
+app gives the phone's box a capture token (4.1), kept in a file encrypted the
+same way. Once Undo is over, the box sends the text to `POST /journal` with that
+token, without the app being open (`CaptureSend.kt`), and says whether any of it
+was shared from another app. It sends it only to that server and follows no
+redirects. An entry with photos or files is not sent and waits for the app. The
+phone deletes the token on sign-out, when
+the person leaves the workspace, when the app finds that notes are encrypted,
+and when the server refuses it. If notes were encrypted on another device and
+this phone's app has not been opened since, the box still sends the text. The
+server refuses it (403) and stores nothing, and the text waits for the app.
+
+Until the AI has read an entry and its results are saved, the app keeps the
+entry's id, the time it was written, its length, its place in the notes, and the
+ids of the AI run and of the tasks made from the entry. They are kept beside the
+unsent changes, unencrypted and without the entry's words. The app also keeps the ids
 of the last 500 entries the AI was asked about. Signing out deletes that list
 (`clients/app/src/capture.ts`, `TO_RUN`).
 

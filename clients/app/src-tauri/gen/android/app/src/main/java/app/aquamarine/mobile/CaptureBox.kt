@@ -87,6 +87,8 @@ class CaptureBoxes(
   // Each task on a thread of its own, so that a slow app holds up nothing else.
   private val copies: CaptureWork,
   private val later: (Long, () -> Unit) -> Unit,
+  // Sends what is saved, after this many milliseconds.
+  private val send: (Long) -> Unit,
   // Called when a capture was saved or taken back, which may be after the window closed.
   private val counted: () -> Unit
 ) {
@@ -98,7 +100,7 @@ class CaptureBoxes(
     val target = store.target()
     val key = target?.key ?: CaptureStore.NOBODY
     boxes.entries.removeAll { it.key != key && it.value.settled }
-    return boxes.getOrPut(key) { CaptureBox(store, now, work, copies, later, counted, key) { nobodysSettled } }.also { it.target = target }
+    return boxes.getOrPut(key) { CaptureBox(store, now, work, copies, later, send, counted, key) { nobodysSettled } }.also { it.target = target }
   }
 
   // The page has these captures now.
@@ -129,6 +131,7 @@ class CaptureBox(
   private val work: CaptureWork,
   private val copies: CaptureWork,
   private val later: (Long, () -> Unit) -> Unit,
+  private val send: (Long) -> Unit,
   private val counted: () -> Unit,
   // The workspace's files are named by it (CaptureStore.kt).
   private val key: String,
@@ -153,6 +156,8 @@ class CaptureBox(
   // Set when a share made with no workspace open is part of it (Draft.adopted).
   var adopted: Long? = null
     private set
+  // Some of the text came from another app (Draft.shared).
+  private var outside = false
   // Null when nobody is speaking.
   var heard: Heard? = null
     private set
@@ -192,6 +197,12 @@ class CaptureBox(
   private var unread = false
   private var savedAt = 0L
   private var savedDraft = Draft()
+  // The saved capture that may not be sent yet, because Undo can take it back.
+  private var held: String? = null
+  // Whether the saved capture is sent from here. One with files waits for the app.
+  val sends get() = savedDraft.files.none { it.copy != null }
+  // The server gives no longer text to the AI. It counts an emoji as one.
+  val read get() = savedDraft.text.trim().let { it.codePointCount(0, it.length) } <= PROMPT_MAX
   // The draft as last stored.
   private var kept = Draft()
   private var cleared: Draft? = null
@@ -211,15 +222,16 @@ class CaptureBox(
   // A second tap meant for Save must not press Undo, or reach what is behind the box.
   val takesTaps get() = saved == null || now() - savedAt >= SETTLE
 
-  private val shown get() = Draft(text, files.map { it.kept }, adopted)
+  private val shown get() = Draft(text, files.map { it.kept }, adopted, outside)
   // With the shares that still wait, or they would be lost if the process ended.
   private val draft get() = shown.with(arrived)
-  private val arrived get() = incoming.fold(Draft()) { all, next -> all.with(Draft(next.text, next.files.map { it.kept })) }
+  private val arrived get() = incoming.fold(Draft()) { all, next -> all.with(Draft(next.text, next.files.map { it.kept }, shared = next.text.isNotBlank())) }
 
   private fun fill(from: Draft) {
     text = from.text
     files = from.files.map(::BoxFile)
     adopted = from.adopted
+    outside = from.shared
   }
 
   private fun draw() {
@@ -235,7 +247,15 @@ class CaptureBox(
     takeShared()
   }
 
+  // Undo is no longer offered. On the worker, so that one already asked for comes first.
+  private fun release() {
+    val id = held ?: return
+    held = null
+    work.run({ store.release(id) }) { send(0) }
+  }
+
   private fun restart() {
+    release()
     fill(Draft())
     heard = null
     offer = Offer.NONE
@@ -267,6 +287,7 @@ class CaptureBox(
       kept = draft
       cleared = before
       adopted = draft.adopted
+      outside = outside || draft.shared
       // A draft that took in a share can be more than the box takes.
       val stored = draft.text.take(TEXT_MAX)
       if (text.isEmpty() && files.isEmpty()) {
@@ -307,6 +328,7 @@ class CaptureBox(
       }
     }
     text = next
+    if (next.isBlank()) outside = false
   }
 
   // The person did something else, so the messages and offers go.
@@ -382,6 +404,7 @@ class CaptureBox(
     letGo()
     offer = Offer.NONE
     put(Draft(text).with(Draft(next.text)).text.take(TEXT_MAX))
+    if (next.text.isNotBlank()) outside = true
     val fit = next.files.take(maxOf(0, FILES_MAX - files.size))
     tooMany = tooMany || next.tooMany || fit.size < next.files.size
     files += fit
@@ -555,6 +578,7 @@ class CaptureBox(
     if (view !== window) return
     keep()
     letGo()
+    release()
     view = null
   }
 
@@ -605,6 +629,9 @@ class CaptureBox(
         kept = Draft()
         cleared = null
         counted()
+        held = id
+        // Android may end the app while the row shows, before `release`.
+        if (view == null) release() else send(LATEST)
       } else {
         failed = true
         keep()
@@ -614,6 +641,7 @@ class CaptureBox(
       if (stored && beside) return@run restart()
       if (stored) {
         // The stored draft is `next`, so reading it would add the shares twice.
+        release()
         saved = null
         canUndo = false
       }
@@ -631,6 +659,7 @@ class CaptureBox(
       canUndo = false
       if (back) {
         saved = null
+        held = null
         fill(said)
         kept = said
         offer = Offer.CLEAR
@@ -654,9 +683,12 @@ class CaptureBox(
 
   companion object {
     const val SETTLE = 500L
+    const val LATEST = 60_000L
     // How long another app may give nothing before its file counts as failed.
     const val PATIENCE = 30_000L
     const val TEXT_MAX = 20_000
+    // runs.rs `PROMPT_LIMIT`.
+    const val PROMPT_MAX = 8000
     const val FILES_MAX = 10
     // The server's own limit unless it was changed (attachments.rs).
     const val FILE_MAX = 25L * 1024 * 1024
