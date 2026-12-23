@@ -123,12 +123,17 @@ fn whole_session(env: &Env) -> Outcome {
     action(&ws, asked, "proposed", "Create event Mon")?;
     let change =
         |summary: &str| json!({ "tool": "tasks_create", "remote": false, "summary": summary });
+    let [last, idle, thanked] = [last, idle, thanked].map(|id| id.to_string());
+    let [session, asked] = [session, asked].map(|id| id.to_string());
     expect(
-        rows(&ws, &["id", "runs", "made", "proposed", "change"])?,
+        rows(
+            &ws,
+            &["id", "group_id", "runs", "made", "proposed", "change"],
+        )?,
         vec![
-            json!([last.to_string(), 1, 2, 0, change("Create task Read")]),
-            json!([idle.to_string(), 1, 0, 0, null]),
-            json!([thanked.to_string(), 1, 0, 1, change("Create event Mon")]),
+            json!([last, session, 1, 2, 0, change("Create task Read")]),
+            json!([idle, idle, 1, 0, 0, null]),
+            json!([thanked, asked, 1, 0, 1, change("Create event Mon")]),
         ],
     )
 }

@@ -14,8 +14,8 @@ const run = (id: string, title: string, more: object = {}) => ({
   kind: "run", id, writer: { kind: "ai", name: null }, title, at: minutesAgo(2), target: null, ran_on: { kind: "server" }, steps: [], step_count: 0, ...more
 });
 
-async function open(working: object[]) {
-  const server = fakeServer({ working });
+async function open(working: object[], pages: object[] = []) {
+  const server = fakeServer({ working, pages });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const el = document.body.appendChild(document.createElement("div"));
@@ -31,10 +31,10 @@ describe("Working now", () => {
   it("lists the runs with their latest step, the rest behind +N more, and marks the task a run is on", async () => {
     const { rows, el, nav } = await open([
       run("r1", "Plan the hackathon schedule", { target: { kind: "task", id: "t1" }, steps: ["Create note “Agenda”", "Edit “2026-12-18”: − 1 line"], step_count: 5 }),
-      { ...run("r2", "Lecture recap"), kind: "waiting", writer: { kind: "workflow", name: "Lecture recap" }, at: new Date(Date.now() + 60_000).toISOString(), next_at: new Date(Date.now() + 60_000).toISOString(), run_number: 2 },
+      { ...run("r2", "Lecture recap"), kind: "waiting", writer: { kind: "workflow", name: "Lecture recap" }, at: new Date(Date.now() + 60_000).toISOString(), next_at: new Date(Date.now() + 60_000).toISOString(), run_number: 2, target: { kind: "note", id: "p1" } },
       run("r3", "Third"),
       run("r4", "Fourth")
-    ]);
+    ], [{ id: "p1", kind: "page", title: "2026-12-18", body: "", tags: [], links: [], updated_at: minutesAgo(9) }]);
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
     const first = rows()[0];
     const texts = (el: Element) => [...el.children].map((c) => c.textContent);
@@ -46,6 +46,8 @@ describe("Working now", () => {
     expect(workingMeta("t1")).toBe("AI is on it");
     fireEvent.click(first.querySelector(".uc-work-open")!);
     expect(nav.task).toHaveBeenCalledWith("t1");
+    // A daily note is named as its day.
+    expect(rows()[1].querySelector(".uc-work-name")!.textContent).toMatch(/^18 Dec/);
     // A waiting session has no moving bar and says when its next run is.
     expect(rows()[1].querySelector("[role=progressbar]")).toBeNull();
     expect(rows()[1].querySelector(".uc-work-meta")!.textContent).toMatch(/^next run \d\d:\d\d$/);
@@ -175,6 +177,32 @@ describe("Working now widget", () => {
       expect(el.querySelector(".uc-work-result")!.textContent).toContain(`${count} change`);
       expect(document.activeElement).toBe(focused);
     }
+  });
+
+  it("keeps the focus in a conversation's finished row when it runs again and moves to the top", async () => {
+    const chat = (id: string, title: string) => finished(id, title, { group_id: "c1", made: 1 });
+    const other = finished("f2", "Other", { group_id: "f2" });
+    const { el, page, send } = await openWidget({ working: true }, { items: [], finished: [other, chat("f1", "Plan the week")] });
+    const row = el.querySelectorAll<HTMLElement>(".uc-work-ended")[1];
+    row.focus();
+    page.finished = [chat("f3", "And Sunday"), other];
+    send("working", {});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(el.querySelector(".uc-work-ended")!.textContent).toContain("And Sunday");
+    expect(el.querySelector(".uc-work-ended")).toBe(row);
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("gives the focus to a session's new row when a run after a quiet one makes a change", async () => {
+    const session = (id: string, more: object = {}) => finished(id, "People pages", { group_id: "s1", writer: { kind: "workflow", name: "People pages" }, workflow_id: "w1", ...more });
+    const other = finished("f2", "Other", { group_id: "f2" });
+    const { el, page, send } = await openWidget({ working: true }, { items: [], finished: [session("f1"), other] });
+    el.querySelector<HTMLElement>(".uc-work-ended")!.focus();
+    page.finished = [session("f3", { made: 1 }), other];
+    send("working", {});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(document.activeElement!.textContent).toContain("People pages");
+    expect(document.activeElement!.textContent).toContain("1 change");
   });
 
   it("lists the runs that ended with what came of each, and opens the run or its review", async () => {

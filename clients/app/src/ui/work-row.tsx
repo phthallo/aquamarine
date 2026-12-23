@@ -10,8 +10,11 @@ import "../styles/work-row.css"
 // item leave its row, the focus in it and its bar as they are. When the
 // row that holds the focus goes, the focus moves to the row after it, else
 // the one before it, else to `after`: to the row and not to its Stop, which
-// a second press would set off.
-export function WorkList<T extends { id: string }>(props: {
+// a second press would set off. A row that takes the lost one's place, with
+// another id but the same `group`, gets it before any of these. A row that
+// moves up the list leaves the document for a moment, which drops its focus,
+// so the focus is put back.
+export function WorkList<T extends { id: string; group?: string | undefined }>(props: {
   items: T[]
   class: string
   after?: () => HTMLElement | null | undefined
@@ -20,19 +23,28 @@ export function WorkList<T extends { id: string }>(props: {
   let list: HTMLUListElement | undefined
   let lost = false
   let heir: string | undefined
-  const ids = createMemo(() => props.items.map((item) => item.id))
+  let held: HTMLElement | undefined
+  const keys = createMemo(() => props.items.map(({ id, group }) => ({ id, group })))
+  const ids = createMemo(() => keys().map((key) => key.id))
   // A computed runs before the rows change.
-  createComputed<string[]>((before) => {
-    const now = ids()
+  createComputed<{ id: string; group?: string | undefined }[]>((before) => {
+    const now = keys()
     const at = list ? [...list.children].findIndex((row) => row.contains(document.activeElement)) : -1
-    if (at >= 0 && !now.includes(before[at])) {
+    held = at >= 0 ? document.activeElement as HTMLElement : undefined
+    const kept = (id: string) => now.some((key) => key.id === id)
+    const gone = before[at]
+    if (gone && !kept(gone.id)) {
       lost = true
-      heir = [...before.slice(at + 1), ...before.slice(0, at).reverse()].find((id) => now.includes(id))
+      const same = gone.group && now.find((key) => key.group === gone.group)
+      heir = (same || [...before.slice(at + 1), ...before.slice(0, at).reverse()].find((key) => kept(key.id)))?.id
     }
     return now
   }, [])
   createEffect(on(ids, (now) => {
-    if (!lost) return
+    if (!lost) {
+      if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true })
+      return
+    }
     lost = false
     const row = heir ? list?.children[now.indexOf(heir)] as HTMLElement | undefined : props.after?.()
     if (!row) return

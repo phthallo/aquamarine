@@ -36,6 +36,9 @@ export interface WorkItem {
 // failed with the same error and left nothing.
 export interface FinishedItem {
   id: string;
+  // The conversation or the session, the same when it runs again. Missing
+  // from an older server's answer.
+  group_id?: string;
   writer: WorkItem["writer"];
   title: string;
   status: "done" | "failed" | "stopped";
