@@ -1,3 +1,4 @@
+import { ERRAND, INTENT, isDeadline, NOT_INTENT, opensPlan, PLAN_WORD } from "./plan_words";
 import type { AiCandidate } from "./types";
 
 // The title of a task or event made from a day or time phrase, and the
@@ -76,7 +77,24 @@ export function clauseBounds(text: string, from: number, to: number, days: Span[
   const self = { from, to };
   const before = here.filter((d) => d.to <= from).at(-1);
   const after = here.find((d) => d.from >= to);
-  return [before ? part(before, self)[1] : start, after ? part(self, after)[0] : end];
+  return [before ? part(before, self)[1] : start + planAfter(text.slice(start, from), text.slice(from, to)), after ? part(self, after)[0] : end];
+}
+
+const CLOCK = /\d:\d\d|\d\s*[ap](?:\.?m)?\b|(?:\bat|@)\s*\d|\b(?:noon|midday|midnight)\b/i;
+const WITH = /\s(?:with|w|at)\s|\sw\/|@/i;
+
+// Where in `words`, those before `day`, a plan of its own starts after a
+// to-do without one: "lunch w ada" in "must email sam, lunch w ada sat". 0
+// when they are one clause, as in "cancel gym, yoga and dinner on friday" and
+// "buy milk, coffee by friday".
+function planAfter(words: string, day: string) {
+  const comma = [...words.matchAll(/,\s+(?:(?:and|then|plus|also)\s+)?/gi)].at(-1);
+  if (!comma) return 0;
+  const at = comma.index! + comma[0].length;
+  if (isDeadline(words, day) || !(CLOCK.test(day) || WITH.test(words.slice(at)))) return 0;
+  const todo = words.slice(0, comma.index).replace(MARKERS, "").toLowerCase().replace(/['’]/g, "").trim();
+  const asked = (INTENT.test(todo) && !NOT_INTENT.test(todo)) || ERRAND.has(todo.match(/^[a-z/]+/)?.[0] ?? "");
+  return asked && !PLAN_WORD.test(todo) && opensPlan(words.slice(at)) && !/\s(?:and|or|&)\s/i.test(words.slice(at)) ? at : 0;
 }
 
 // [start, end) of the words a title from the phrase at [from, to) is made
@@ -129,7 +147,7 @@ function repeatsBeside(text: string, start: number, end: number, day: Span, days
 // the words before a day that they can't tie in: "log on tomorrow", "check in
 // 25 dec", "hand in next week".
 const TIE = "for|at|by|from|until|till|to|before|b4|after";
-const dayLead = (ties: string) => new RegExp(String.raw`(?:^|\s)(?:due\s+)?(?:(?:${ties})(?:\s+(?:the|this|next))?|(?:(?:${ties})\s+)?(?:(?:the\s+)?(?:start|beginning|middle|end)\s+of(?:\s+(?:the|this|next))?|${EVERY}|around|this|next|the)|due)$`, "i");
+const dayLead = (ties: string) => new RegExp(String.raw`(?:^|\s)(?:due\s+)?(?:(?:${ties})(?:\s+(?:the|this|next|last))?|(?:(?:${ties})\s+)?(?:(?:the\s+)?(?:start|beginning|middle|end)\s+of(?:\s+(?:the|this|next))?|${EVERY}|around|this|next|last|the)|due)$`, "i");
 const DAY_LEAD = dayLead(`${TIE}|on`);
 const NEAR_LEAD = dayLead(`${TIE}|in\\s+the`);
 const MONTH_LEAD = dayLead(`${TIE}|on|in`);
@@ -169,6 +187,69 @@ function dayWords(text: string, start: number, end: number, day: Span): [number,
 export function isRepeat(text: string, from: number, to: number) {
   const before = text.slice(0, from);
   return (!HAS_TIE.test(text.slice(from, to)) && EVERY_DAY.test(before)) || EVERY_LAST.test(before) || EVERY_NEXT.test(text.slice(to));
+}
+
+const BREAK = /\s*[,;]\s*|\s+(?:and|then|plus|also|but|so|&)\s+/i;
+const PLACED = /^\s*(?:with|w|at|@|in|near|after)(?!\p{L})/iu;
+
+// Whether a clause starts a plan or a to-do of its own.
+function startsPlan(clause: string) {
+  const words = clause.replace(MARKERS, "").toLowerCase().replace(/['’]/g, "").trim();
+  return opensPlan(words) || ERRAND.has(words.match(/^[a-z/]+/)?.[0] ?? "") || (INTENT.test(words) && !NOT_INTENT.test(words));
+}
+
+// Whether the day or time phrase `day`, outside the `quote` a task or event
+// was read from, still belongs to it: the "7pm" of "dinner friday with Theo,
+// 7pm". Not when another plan's words, or its link, stand between the two,
+// nor when its own clause says something else: "buy milk, mum is coming friday".
+export function dayIsFor(text: string, quote: Span, day: Span, days: Span[]) {
+  const [start, end] = sentenceBounds(text, day.from, day.to);
+  if (quote.to <= start || quote.from >= end || isRepeat(text, day.from, day.to)) return false;
+  const dayFirst = day.to <= quote.from;
+  const [from, to] = dayFirst ? [day.to, quote.from] : [quote.to, day.from];
+  if (days.some((d) => d.made && d.from < to && d.to > from)) return false;
+  const free = (words: string) => !hasWords(words) || PLACED.test(words);
+  const [a, b] = clauseBounds(text, day.from, day.to, days);
+  if ((b <= quote.from || a >= quote.to) && !free(`${text.slice(a, day.from)} ${text.slice(day.to, b)}`)) return false;
+  const parts = text.slice(from, to).split(BREAK);
+  if (!dayFirst) {
+    if (parts.length === 1) return true;
+    const first = day.from - parts.at(-1)!.length;
+    const last = day.to + text.slice(day.to, end).split(BREAK)[0].length;
+    const others = days.filter((d) => d.from >= first && d.to <= last && (d.to <= day.from || d.from >= day.to));
+    let [words, at] = ["", first];
+    for (const d of [...others, day].sort((x, y) => x.from - y.from)) {
+      const [f, t] = dayWords(text, at, last, d);
+      words += `${text.slice(at, f)} `;
+      at = t;
+    }
+    return free(words + text.slice(at, last)) && !parts.slice(1).some(startsPlan);
+  }
+  return parts.length === 1 || (!hasWords(text.slice(start, day.from)) && parts.slice(0, -1).every(free));
+}
+
+// A time as written, and the same one half a day away when neither the words
+// nor a 24-hour clock tell morning from evening: "at 8". The end of "10-2:30"
+// is after its start.
+export function timesOf(text: string, p: Span & { time: string | null; end?: string | null }): { time: string; end: string | null }[] {
+  if (!p.time) return [];
+  const other = (t: string) => `${String((Number(t.slice(0, 2)) + 12) % 24).padStart(2, "0")}${t.slice(2)}`;
+  const phrase = text.slice(p.from, p.to);
+  const early = p.end && p.end <= p.time && other(p.end) > p.time && !/(?:\d\s*[ap](?:\.?m)?\b|(?<!\d)0\d:\d\d)(?!.*\d)/i.test(phrase);
+  const written = { time: p.time, end: early ? other(p.end!) : p.end ?? null };
+  const words = phrase + (text.slice(p.to).match(/^\s+(?:in\s+the\s+)?morning\b/i)?.[0] ?? "");
+  if (/\d\s*[ap](?:\.?m)?\b|\b(?:noon|midday|midnight|morning)\b|(?<!\d)(?:0\d|1[3-9]|2[0-3]):\d\d|(?:\bat|@)\s*(?:1[3-9]|2[0-3])(?!\d)/i.test(words)) return [written];
+  return [written, { time: other(p.time), end: written.end && other(written.end) }];
+}
+
+const EVENING = /\b(?:dinner|supper|drinks|concert|gig|tonight|evening|night)\b/i;
+
+// The time to fill in for `p`, whose clause is `words`: "dinner at 8" is in
+// the evening, and "2-3:30" in the afternoon.
+export function likelyTime(text: string, p: Span & { time: string | null; end?: string | null }, words: string) {
+  const [written, other] = timesOf(text, p);
+  const small = written.time >= "01:00" && written.time < "07:00";
+  return other && (small || (written.time < "12:00" && EVENING.test(words))) ? other : written;
 }
 
 const EDGE_LAST = /(?:[\s,;:.!?([–—-]|(?<=^|\s)(?:[*_~=]+|["'“‘]))$/;

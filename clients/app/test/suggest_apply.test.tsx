@@ -26,8 +26,9 @@ beforeAll(() => {
 afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
 
 // The AI's suggestions: the words, and the title of the note it names or of
-// the task it proposes. With `same`, it says that open task is the same one.
-type AiLinks = [words: string, title: string, kind?: "link" | "task", same?: string][];
+// the task or event it proposes, with its other `fields`. With `same`, it says
+// that open task is the same one.
+type AiLinks = [words: string, title: string, kind?: "link" | "task" | "event", same?: string | null, fields?: Record<string, string>][];
 
 async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | null = null, tiers: Record<string, string> = {}) {
   const server = fakeServer({ pages: [
@@ -39,9 +40,9 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
-    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link", same]) => {
+    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link", same, fields]) => {
       const at = p.text.indexOf(words);
-      return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name }, blanks: [], confidence: 0.8, label: name, ...(same ? { same_as: { id: same, p: 0.9 } } : {}) };
+      return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name, ...fields }, blanks: [], confidence: 0.8, label: name, ...(same ? { same_as: { id: same, p: 0.9 } } : {}) };
     })).filter((s) => s.span[0] >= 0);
     answered++;
     return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -56,7 +57,7 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   await vi.waitFor(() => expect(screen.el.querySelector(host)).not.toBeNull(), { timeout: 10000 });
   const marks = (kind = "[data-suggest]") => [...screen.el.querySelectorAll(kind)].map((s) => s.textContent);
   const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].map((b) => b.textContent);
-  return { screen, marks, buttons, answered: () => answered, body:() => store.pages.get("p1")!.body };
+  return { screen, marks, buttons, answered: () => answered, events: () => server.state.events, body: () => store.pages.get("p1")!.body };
 }
 
 describe("accepting a link suggestion in the rich editor", () => {
@@ -106,7 +107,22 @@ describe("the name of a dot over a day", () => {
     ["Dentist 21 December at 9", "Add event: Dentist, Mon 21 Dec, 09:00"],
     ["Dentist tomorrow at 9", "Add event: Dentist, tomorrow, 09:00"],
     ["Call the landlord by 4 January", "Add task: Call the landlord, due Mon 4 Jan 2027"],
-    ["Dentist 21 December at 9, then lunch on Friday at 1pm", "2 suggestions: Add event: Dentist, Mon 21 Dec, 09:00; Add event: lunch, Fri 18 Dec, 13:00"]
+    ["Dentist 21 December at 9, then lunch on Friday at 1pm", "2 suggestions: Add event: Dentist, Mon 21 Dec, 09:00; Add event: lunch, Fri 18 Dec, 13:00"],
+    ["lunch with Theo tuesday next week 1pm", "Add event: lunch with Theo, Tue 22 Dec, 13:00"],
+    // "need to" is about its own clause, not a plan named after it.
+    ["I need to book the lighting crew by friday, and dinner with Theo saturday 7pm.", "2 suggestions: Add task: book the lighting crew, due Fri 18 Dec; Add event: dinner with Theo, Sat 19 Dec, 19:00"],
+    ["need to pay rent friday and gym 6pm", "2 suggestions: Add task: pay rent, due Fri 18 Dec; Add event: gym, 18:00"],
+    ["must email sam, lunch w ada sat 1pm", "Add event: lunch w ada, Sat 19 Dec, 13:00"],
+    ["call sam about the lease, dinner w ada sat 7pm", "Add event: dinner w ada, Sat 19 Dec, 19:00"],
+    ["i need to call the bank at 3pm friday", "Add task: call the bank, due Fri 18 Dec, 15:00"],
+    ["need to pay rent friday and call the bank saturday at 3pm", "2 suggestions: Add task: pay rent, due Fri 18 Dec; Add task: call the bank, due Sat 19 Dec, 15:00"],
+    ["need to pick up ada, sam and max at 3pm friday", "Add task: pick up ada, sam and max, due Fri 18 Dec, 15:00"],
+    ["need to cancel gym, yoga and dinner on friday", "Add task: cancel gym, yoga and dinner, due Fri 18 Dec"],
+    // One verb and what it takes, up to a deadline.
+    ["buy milk, coffee by friday", "Add task: buy milk, coffee, due Fri 18 Dec"],
+    ["need to buy milk, coffee by 5pm friday", "Add task: buy milk, coffee, due Fri 18 Dec, 17:00"],
+    ["- [ ] book hotel, flight by friday", "Add task: book hotel, flight, due Fri 18 Dec"],
+    ["buy milk friday, coffee by saturday", "2 suggestions: Add task: buy milk, due Fri 18 Dec; Add task: coffee, due Sat 19 Dec"]
   ])("%s", async (body, name) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
     onTestFinished(() => { vi.useRealTimers(); });
@@ -253,6 +269,109 @@ describe("a line like an open task's title", () => {
     if (body !== line) await vi.waitFor(() => expect(shown()).not.toBe(`${line}\n`), { timeout: 5000 });
     await new Promise((r) => setTimeout(r, 600));
     expect(shown()).toBe(`${body}\n`);
+    t.screen.dispose!();
+  });
+});
+
+describe("an AI task or event whose words name a day or time", () => {
+  const FRI = "2026-12-18";
+  const SAT = "2026-12-19";
+  // `<…>` is a link to what Auto made; `offered` is the dot's name and the day
+  // on its card. The note is a daily one in the rows that name a `title`.
+  it.each<[line: string, ai: AiLinks, body: string, offered: [name: string, when?: string] | null, title?: string]>([
+    ["I need to book the lighting crew by friday, and dinner with Theo saturday 7pm.",
+      [["book the lighting crew by friday", "Book the lighting crew", "task", null, { due_on: FRI }], ["dinner with Theo saturday 7pm", "Dinner with Theo", "task", null, { due_on: SAT }]],
+      "I need to <book the lighting crew> by friday, and dinner with Theo saturday 7pm.", ["Add event: dinner with Theo, Sat 19 Dec, 19:00", "Sat 19 19:00"]],
+    ["need to pay rent friday and gym 6pm", [["pay rent friday", "Pay rent", "task", null, { due_on: FRI }], ["gym", "Gym", "task", null, { due_on: FRI }]],
+      "need to <pay rent> friday and gym 6pm", ["Add event: gym, Fri 18 Dec, 18:00", "Fri 18 18:00"]],
+    ["must email sam, lunch w ada sat 1pm", [["lunch w ada sat 1pm", "Lunch with Ada", "task", null, { due_on: SAT }]],
+      "must email sam, lunch w ada sat 1pm", ["Add event: lunch with Ada, Sat 19 Dec, 13:00", "Sat 19 13:00"]],
+    ["dinner with theo saturday 7pm", [["dinner with theo saturday 7pm", "Dinner with Theo", "event", null, { starts_at: SAT }]],
+      "dinner with theo saturday 7pm", ["Add event: Dinner with Theo, Sat 19 Dec, 19:00", "Sat 19 19:00"]],
+    ["meet sam friday", [["meet sam friday", "Meet Sam", "task"]],
+      "meet sam friday", ["Add task: meet sam, due Fri 18 Dec", "Fri 18"]],
+    // The day or time stands outside the words the AI quotes.
+    ["meet ada friday", [["meet ada", "Meet Ada", "task"]],
+      "meet ada friday", ["Add task: meet ada, due Fri 18 Dec", "Fri 18"]],
+    ["dinner friday with Theo, 7pm", [["dinner friday with Theo", "Dinner with Theo", "event", null, { starts_at: FRI }]],
+      "dinner friday with Theo, 7pm", ["Add event: Dinner with Theo, Fri 18 Dec, 19:00", "Fri 18 19:00"]],
+    ["dentist thursday, gym friday", [["dentist thursday", "Dentist", "event", null, { starts_at: "2026-12-17" }]],
+      "<dentist> thursday, gym friday", ["Add event: gym, Fri 18 Dec, no time"]],
+    // The day of a time alone.
+    ["friday:\ngym 6pm", [["gym", "Gym", "event"]],
+      "friday:\ngym 6pm", ["Add event: Gym, Fri 18 Dec, 18:00", "Fri 18 18:00"]],
+    ["yoga with Ada 6pm", [["yoga with Ada", "Yoga with Ada", "event"]],
+      "yoga with Ada 6pm", ["Add event: Yoga with Ada, Wed 16 Dec, 18:00", "Wed 16 18:00"], "2026-12-16"],
+    ["gym with Ada 6pm", [["gym with Ada", "Gym with Ada", "event"]],
+      "gym with Ada 6pm", ["Add event: Gym with Ada, 18:00, no day", "18:00, add day"]],
+    // No am or pm.
+    ["dinner with Theo sat at 8", [["dinner with Theo sat at 8", "Dinner with Theo", "event", null, { starts_at: `${SAT}T20:00` }]],
+      "<dinner with Theo> sat at 8", null],
+    ["dinner with Ada sat at 8", [["dinner with Ada sat at 8", "Dinner with Ada", "event", null, { starts_at: SAT }]],
+      "dinner with Ada sat at 8", ["Add event: Dinner with Ada, Sat 19 Dec, 20:00", "Sat 19 20:00"]],
+    ["breakfast with Theo sat at 8am", [["breakfast with Theo sat at 8am", "Breakfast with Theo", "event", null, { starts_at: `${SAT}T20:00` }]],
+      "breakfast with Theo sat at 8am", ["Add event: Breakfast with Theo, Sat 19 Dec, 20:00", "Sat 19 20:00"]],
+    ["i need to call the bank at 3pm friday", [["call the bank at 3pm friday", "Call the bank", "task", null, { due_on: FRI, scheduled_at: `${FRI}T15:00` }]],
+      "i need to <call the bank> at 3pm friday", null],
+    ["meeting fri 2-3:30", [["meeting fri 2-3:30", "Meeting", "event", null, { starts_at: FRI }]],
+      "meeting fri 2-3:30", ["Add event: Meeting, Fri 18 Dec, 14:00", "Fri 18 14:00"]],
+    ["workshop fri 10-2:30", [["workshop fri 10-2:30", "Workshop", "event", null, { starts_at: `${FRI}T10:00`, ends_at: `${FRI}T14:30` }]],
+      "<workshop> fri 10-2:30", null],
+    // A day gone by, another clause's day, and one day in two phrases.
+    ["pay sam back for dinner last friday", [["pay sam back for dinner last friday", "Pay Sam back", "task"]],
+      "<pay sam back for dinner> last friday", null],
+    ["passport photos, mum is coming friday", [["passport photos", "Passport photos", "task"]],
+      "<passport photos>, mum is coming friday", ["Add task: mum is coming, due Fri 18 Dec"]],
+    ["passport forms, by friday 3pm", [["passport forms", "Passport forms", "event"]],
+      "passport forms, by friday 3pm", ["Add event: Passport forms, Fri 18 Dec, 15:00", "Fri 18 15:00"]],
+    ["meet ada tuesday next week", [["meet ada tuesday next week", "Meet Ada", "task", null, { due_on: "2026-12-22" }]],
+      "<meet ada> tuesday next week", null]
+  ])("is made on Auto only when it holds them all, and else offered with them: %s, %j", async (line, ai, body, offered, title = "Trip") => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const t = await edit(title, "","Source", ai, null, { task: "auto", event: "auto" });
+    // Auto leaves the caret's own line alone.
+    write(t.screen.el, `${line}\n`);
+    source(t.screen.el).dispatch({ selection: { anchor: line.length + 1 } });
+    await vi.waitFor(() => expect(t.answered()).toBeGreaterThan(0), { timeout: 8000 });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(source(t.screen.el).state.doc.toString().replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/(?:task|event)-[^)]*\)/g, "<$1>")).toBe(`${body}\n`);
+    expect(names(t.screen.el)).toEqual(offered ? [offered[0]] : []);
+    if (offered?.[1]) {
+      dots(t.screen.el)[0].click();
+      expect([...document.querySelectorAll(".suggest-menu .sg-chip")].map((c) => c.textContent!.trim())).toContain(offered[1]);
+    }
+    t.screen.dispose!();
+  });
+
+  it.each([
+    ["dinner sat 7-9pm", "19:00", "21:00"],
+    ["dinner sat 8-9:30", "20:00", "21:30"]
+  ])("is added with the end written that the AI left out: %s", async (line, starts, ends) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const t = await edit("Trip", "", "Source", [[line, "Dinner", "event", null, { starts_at: `${SAT}T${starts}` }]]);
+    write(t.screen.el, `${line}\n`);
+    const dot = await vi.waitFor(() => { expect(t.answered()).toBeGreaterThan(0); return dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")); }, { timeout: 8000 });
+    dot.click();
+    const add = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add event") ?? Promise.reject(new Error("no Add event")));
+    add.click();
+    await vi.waitFor(() => expect(t.events()).toEqual([expect.objectContaining({ starts_at: new Date(`${SAT}T${starts}`).toISOString(), ends_at: new Date(`${SAT}T${ends}`).toISOString() })]));
+    t.screen.dispose!();
+  });
+
+  it("keeps a time without a day when the day is picked on its card", async () => {
+    const t = await edit("Trip", "", "Source", [["swim with Ada", "Swim with Ada", "event"]]);
+    write(t.screen.el, "swim with Ada 6pm\n");
+    const dot = await vi.waitFor(() => { expect(t.answered()).toBeGreaterThan(0); return dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")); }, { timeout: 8000 });
+    dot.click();
+    const press = (label: string) => vi.waitFor(() => ([...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent!.trim() === label) ?? Promise.reject(new Error(`no ${label}`))) as HTMLButtonElement).then((b) => b.click());
+    await press("18:00, add day");
+    const day = document.querySelector<HTMLInputElement>(".suggest-menu input[type=date]")!;
+    day.value = SAT;
+    day.dispatchEvent(new Event("change", { bubbles: true }));
+    await press("Add event");
+    await vi.waitFor(() => expect(t.events()).toEqual([expect.objectContaining({ starts_at: new Date(`${SAT}T18:00`).toISOString() })]));
     t.screen.dispose!();
   });
 });

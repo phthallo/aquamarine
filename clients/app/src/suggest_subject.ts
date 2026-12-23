@@ -2,10 +2,10 @@
 // the same thing, so a dismissal outlives edits to its sentence.
 import { typoDistance } from "./fuzzy";
 import { RELATIONS, shortFor } from "./people_words";
+import { ERRAND } from "./plan_words";
 import type { Store } from "./store";
 import { sentenceBounds } from "./suggest_card";
 import { dismissedPeople, noteDecisions, removeDecisions } from "./suggest_decisions";
-import { ERRAND } from "./suggestions";
 import type { SuggestionDecision, SuggestionSubject } from "./types";
 
 // A suggestion as the note shows it: its dismissal key, its kind, the words

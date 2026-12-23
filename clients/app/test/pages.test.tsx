@@ -1558,7 +1558,7 @@ describe("page", () => {
     const { server, screen } = await writeLeadInList("suggest");
 
     await vi.waitFor(() => expect(screen.el.querySelectorAll(".sg-dots .mark-dot")).toHaveLength(3));
-    dotNamed(screen.el, "Add task: pay rent").click();
+    [...screen.el.querySelectorAll<HTMLButtonElement>(".sg-dots .mark-dot")].find((d) => d.ariaLabel!.startsWith("Add task: pay rent, due "))!.click();
     const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
     const rows = [...card.querySelectorAll("li")];
     expect(rows.map((r) => q(r, "span[title]").textContent)).toEqual(["pay rent", "call the landlord", "book flights"]);

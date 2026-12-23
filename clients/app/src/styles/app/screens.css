@@ -440,7 +440,9 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 :root[data-eink="on"] :is(.sg-card, .ref-picker, .doc .line-total-lines, .image-menu, .paste-offers) { border-color: #000; }
 .sg-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sg-icon { flex: none; width: 16px; height: 16px; color: var(--ink-2); }
-.sg-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sg-head:has(> .sg-text) { align-items: flex-start; }
+.sg-head:has(> .sg-text) > .sg-icon { height: 1lh; }
+.sg-text { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; }
 .sg-title { flex: 1; min-width: 0; height: 28px; margin-left: -4px; padding: 0 4px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; font-size: var(--text-md); font-weight: 600; }
 .sg-title:focus { border-color: var(--sg-line); outline: none; }
 @media (hover: hover) and (pointer: fine) { .sg-title:hover { border-color: var(--sg-line); } }
