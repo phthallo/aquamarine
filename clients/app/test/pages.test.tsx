@@ -966,6 +966,25 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("keeps what was dismissed in a new note before its first save", async () => {
+    vi.mocked(nav.replace).mockClear();
+    const { server, screen, el } = await open([{ id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }], null, "Trip");
+    await showMode(screen, "Source");
+    typeSource(el, "Met Ada Lovelace. ");
+    q<HTMLElement>(el, ".suggest").click();
+    choose("Dismiss");
+    expect(server.state.pages).toHaveLength(1);
+    expect(el.querySelector(".suggest")).toBeNull();
+    await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1), { timeout: 3000 });
+    const note = server.state.pages.find((p: { title: string }) => p.title === "Trip")!;
+    expect(server.state.decisions[0]).toMatchObject({ page_id: note.id, decision: "dismissed", data: { text: "Ada Lovelace" } });
+    typeSource(el, "Then met Ada Lovelace. ");
+    await wait(50);
+    expect(el.querySelector(".suggest")).toBeNull();
+    vi.mocked(nav.replace).mockClear();
+    screen.dispose!();
+  });
+
   it("stores a dismissal on the server, and a note opened elsewhere leaves that suggestion out", async () => {
     const pages = [
       { id: "p8", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
@@ -1309,6 +1328,19 @@ describe("page", () => {
     await store.flush();
     expect(askLater(store)).toEqual([]);
     expect(server.state.decisions).toEqual([expect.objectContaining({ page_id: "ask1", kind: held.kind, decision: "dismissed" })]);
+
+    // Rewording the sentence keeps it dismissed; another day does not.
+    const again = pageScreen(store, nav, "ask1");
+    document.body.append(again.el);
+    await wait(20);
+    await showMode(again, "Source");
+    const marks = () => [...again.el.querySelectorAll(".source-host .suggest")].map((s) => s.textContent);
+    typeSource(again.el, "Please call teh landlord friday\n");
+    await wait(100);
+    expect(marks()).toEqual([]);
+    typeSource(again.el, "Please call teh landlord monday\n");
+    await vi.waitFor(() => expect(marks()).toEqual(["monday"]));
+    again.dispose!();
   }, 15000);
 
   const LEAD_IN_LIST = "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n";

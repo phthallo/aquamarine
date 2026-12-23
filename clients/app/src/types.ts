@@ -968,14 +968,28 @@ export interface AiCheck { paragraph_id: string; span: [number, number]; quote: 
 export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone" | "confirmed" | "typed";
 export interface SuggestionDecision {
   id: string;
+  // Missing on one made on this device this session, before a reload.
+  page_id?: string;
   kind: "link" | "task" | "event" | "note" | "person" | "file" | "check" | "value";
   decision: SuggestionVerdict;
-  // `key` keeps a dismissed suggestion dismissed when its words move. A
-  // line's value keeps its number and unit, and `written` when the line
-  // already says it.
-  data: { key: string; text: string; number?: number; unit?: string; written?: boolean } | null;
+  // `key` keeps a dismissed suggestion dismissed when its words move, and
+  // `about` when they are edited. A line's value keeps its number and unit,
+  // and `written` when the line already says it.
+  data: { key: string; text: string; about?: SuggestionSubject; number?: number; unit?: string; written?: boolean } | null;
   created_at: string;
   locked?: boolean;
+}
+
+// What a dismissed suggestion proposed. A person, link or note: its names,
+// and the one existing record it is. A task or event: its title, day
+// (YYYY-MM-DD), time (HH:MM) and the sentence it was read from.
+export interface SuggestionSubject {
+  names?: string[];
+  record?: string | null;
+  title?: string;
+  day?: string | null;
+  time?: string | null;
+  said?: string;
 }
 
 // A question asked about words in a note and its answer, kept beside the

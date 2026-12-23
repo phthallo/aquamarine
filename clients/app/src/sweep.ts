@@ -7,7 +7,7 @@ import { journalEntries } from "./journal";
 import { linkWords } from "./journal_links";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "./ai_suggest";
 import { aiSuggestionsOn, savedAutonomy } from "./suggest_setting";
-import { dismissedKeys } from "./suggest_decisions";
+import { isDismissed, planSubject } from "./suggest_subject";
 import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
 import { wallClock } from "./zone";
@@ -65,7 +65,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
     .map((e) => ({ ...e, sent: linkWords(withoutFiles(store, e.text)) }))
     .filter((e) => e.sent);
   if (!entries.length) return { items: [], through };
-  const dismissed = dismissedKeys(await store.api.suggestionDecisions(page.id).catch(() => []));
+  const decided = await store.api.suggestionDecisions(page.id).catch(() => []);
   // Titles of an encrypted workspace's tasks stay on the device.
   const candidates = allowed.sealed ? [] : [...store.tasks.values()]
     .filter((t) => !isClosed(t) && !t.parent_id)
@@ -89,7 +89,8 @@ export async function journalSweep(store: Store, day: string, after: string | nu
       if (!entry || !wanted(s) || openTwin(store, s.fields.title!)) continue;
       const quote = entry.sent.slice(s.span[0], s.span[1]);
       const key = `ai|task|${quote.toLowerCase()}`;
-      if (dismissed.has(key) || seen.has(key)) continue;
+      const about = planSubject(s.fields, entry.sent, s.span[0], s.span[1]);
+      if (seen.has(key) || isDismissed(decided, [], { key, kind: "task", text: quote, about }, () => entries.filter((e) => e !== entry).map((e) => e.sent))) continue;
       seen.add(key);
       items.push({ key, pageId: page.id, anchor: entry.anchor, quote, title: s.fields.title!, due_on: s.fields.due_on || null, scheduled_at: s.fields.scheduled_at || null });
     }

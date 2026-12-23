@@ -38,7 +38,7 @@ import { WidgetMenu } from "./widgets";
 import { einkOn, onDisplayChange } from "../eink";
 import { properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { render } from "../markdown_render";
-import { aiNoteKind, suggestSource } from "./note_suggestions";
+import { aiNoteKind, namedIn, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
 import { aiSuggestionsOn, noteSuggestMode, saveNoteSuggestMode, suggestionSaves, suggestionsOn } from "../suggest_setting";
 import { PRESETS, readValuesSpec, writeValuesSpec, type ValuesSpec } from "../line_values/ai_values";
@@ -66,7 +66,7 @@ function withSums(body: string) {
 import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { forgetDecision, noteDecisions } from "../suggest_decisions";
+import { dismissedPeople, forgetDecision, noteDecisions } from "../suggest_decisions";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
@@ -1181,8 +1181,15 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
   const modeLabel = () => mode() === "auto" ? (pausedFor() ? "Paused" : "Automatic") : mode() === "always" ? "Always" : "Off";
   // The newest decisions this device can read.
   const decisions = noteDecisions(props.store, props.pageId);
+  // A person dismissed in another note is hidden here too, so listed when
+  // this note names them.
+  const people = dismissedPeople(props.store);
+  const fromOthers = () => {
+    const here = new Set(decisions().map((d) => d.id));
+    return people().filter((d) => !here.has(d.id) && d.data?.about?.names?.some((n) => namedIn(props.body, n)));
+  };
   // A line's value shows on the line; only one turned down is listed.
-  const history = () => decisions().filter((d) => d.data?.text && (d.kind !== "value" || d.decision === "dismissed")).slice(0, 12);
+  const history = () => [...decisions().filter((d) => d.data?.text && (d.kind !== "value" || d.decision === "dismissed")).slice(0, 12), ...fromOthers()];
   const exportAs = (format: "md" | "html" | "pdf") => void attempt(async () => (await import("../exports")).exportNote(props.store, props.pageId, format));
   return (
     <DropdownMenu
@@ -1259,7 +1266,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
                         when={d.decision === "dismissed"}
                         fallback={<p class="truncate px-2 py-1.5 text-sm"><span class="text-muted-foreground">{VERDICT[d.decision]}</span> {d.data?.text}</p>}
                       >
-                        <DropdownMenuItem onSelect={() => forgetDecision(props.store, props.pageId, d.id)} title="Show this suggestion again">
+                        <DropdownMenuItem onSelect={() => forgetDecision(props.store, props.pageId, d)} title="Show this suggestion again">
                           <span class="truncate"><span class="text-muted-foreground">Dismissed</span> {d.data?.text}</span>
                           <DropdownMenuShortcut>Show again</DropdownMenuShortcut>
                         </DropdownMenuItem>

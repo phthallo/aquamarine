@@ -1,16 +1,20 @@
 // What the person did with each suggestion on a note, kept on the server so
 // a dismissed one stays dismissed on every device. One list per note, read
-// once per session and added to as decisions are made.
-import { createSignal, type Accessor, type Setter } from "solid-js";
+// when first needed and again after a while away, and added to as decisions
+// are made.
+import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { ApiError } from "./api";
 import { isLocal, type Store } from "./store";
 import type { PolicyKind } from "./suggest_policy";
+import { hiding, isNewPerson } from "./suggest_subject";
 import type { SuggestionDecision, SuggestionVerdict } from "./types";
 
 // The server keeps this many per person and note, and line values apart
 // from the rest.
 const LIMIT = 200;
 const VALUE_LIMIT = 2000;
+// Coming back to the window reads the lists again after this long.
+const AWAY_MS = 5 * 60_000;
 
 const capped = (list: SuggestionDecision[]) => {
   let values = 0;
@@ -18,29 +22,163 @@ const capped = (list: SuggestionDecision[]) => {
   return list.filter((d) => (d.kind === "value" ? ++values <= VALUE_LIMIT : ++others <= LIMIT));
 };
 
-interface Entry { list: Accessor<SuggestionDecision[]>; set: Setter<SuggestionDecision[]> }
+// A decision the server does not have yet; without `row`, one to delete.
+interface Unsent { account: string; page: string; id: string; row: SuggestionDecision | null; change: boolean; tried: boolean }
+
+// Refused for good, such as a note deleted meanwhile, or a create whose
+// first answer was lost and whose id is taken by itself.
+const refused = (e: unknown) => e instanceof ApiError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
+
+// Raised to have every list read again when it is next looked at.
+const [round, setRound] = createSignal(0);
+
+class Outgoing {
+  private list: Unsent[] = [];
+  private sending = false;
+  private online: boolean;
+  private syncedAt: Date | null;
+  private readAt = Date.now();
+
+  constructor(private store: Store) {
+    this.online = store.online();
+    this.syncedAt = store.syncedAt;
+    store.subscribe(() => this.look());
+    if (typeof window === "undefined") return;
+    const back = () => { if (!document.hidden && Date.now() - this.readAt > AWAY_MS) this.reread(); };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+  }
+
+  private reread() {
+    this.readAt = Date.now();
+    setRound((n) => n + 1);
+  }
+
+  private look() {
+    const { store } = this;
+    const online = store.online();
+    const synced = store.syncedAt !== this.syncedAt;
+    if (online && !this.online) this.reread();
+    this.online = online;
+    this.syncedAt = store.syncedAt;
+    if (this.list.some((u) => (u.tried ? synced && online : !isLocal(store.serverId(u.page))))) void this.send();
+  }
+
+  has(id: string) { return this.list.some((u) => u.id === id && u.row); }
+  deletes(id: string) { return this.list.some((u) => u.id === id && !u.row); }
+
+  // A later decision on the same row takes the place of one still waiting.
+  add(page: string, id: string, row: SuggestionDecision | null, change = false) {
+    const waiting = this.list.find((u) => u.id === id);
+    this.list = this.list.filter((u) => u !== waiting);
+    const never = waiting?.row && !waiting.change && !waiting.tried;
+    if (never && !row) return;
+    this.list.push({ account: this.store.accountId ?? "", page, id, row, change: change && !never, tried: false });
+    void this.send();
+  }
+
+  private async send() {
+    if (this.sending) return;
+    this.sending = true;
+    const met = new Set<Unsent>();
+    try {
+      for (;;) {
+        const { store } = this;
+        const next = this.list.find((u) => !met.has(u) && u.account === store.accountId && !isLocal(store.serverId(u.page)));
+        if (!next) return;
+        met.add(next);
+        const done = await this.sendOne(next).then(() => true, refused);
+        if (done) this.list = this.list.filter((u) => u !== next);
+      }
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  private async sendOne(u: Unsent) {
+    const { api } = this.store;
+    const page = this.store.serverId(u.page);
+    u.tried = true;
+    if (!u.row) return void (await api.deleteSuggestionDecision(page, u.id));
+    if (u.change) {
+      try {
+        return void (await api.updateSuggestionDecision(page, u.row));
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      }
+    }
+    await api.createSuggestionDecision(page, u.row);
+  }
+}
+
+const outgoing = new WeakMap<Store, Outgoing>();
+function outgoingOf(store: Store): Outgoing {
+  let o = outgoing.get(store);
+  if (!o) outgoing.set(store, (o = new Outgoing(store)));
+  return o;
+}
+
+interface Entry { page: string; list: Accessor<SuggestionDecision[]>; set: Setter<SuggestionDecision[]>; round: number }
+
+function newEntry(page: string): Entry {
+  const [list, set] = createSignal<SuggestionDecision[]>([]);
+  return { page, list, set, round: -1 };
+}
+
+// Reads the server's list into `e`, once per round. What was decided here
+// since the reading began, or has not reached the server, stays as it is.
+function read(store: Store, e: Entry, rows: () => Promise<SuggestionDecision[]>, tidy: (list: SuggestionDecision[]) => SuggestionDecision[]) {
+  const out = outgoingOf(store);
+  if (e.round === round()) return;
+  e.round = untrack(round);
+  const had = new Set(untrack(e.list).filter((d) => !out.has(d.id)));
+  void rows().then((found) => {
+    e.set((now) => {
+      const mine = now.filter((d) => !had.has(d) || out.has(d.id));
+      const ids = new Set(mine.map((d) => d.id));
+      return tidy([...mine, ...found.filter((d) => !ids.has(d.id) && !out.deletes(d.id))]);
+    });
+  }, () => { /* offline: what this device has */ });
+}
+
 const notes = new Map<string, Entry>();
 
 function entry(store: Store, pageId: string): Entry {
-  const key = `${store.accountId ?? ""}/${pageId}`;
+  const account = store.accountId ?? "";
+  const page = store.serverId(pageId);
+  const key = `${account}/${page}`;
   let e = notes.get(key);
-  if (e) return e;
-  const [list, set] = createSignal<SuggestionDecision[]>([]);
-  e = { list, set };
-  notes.set(key, e);
-  if (!isLocal(pageId)) {
-    void store.api.suggestionDecisions(pageId).then((rows) => {
-      // Ones made while the list was on its way are kept.
-      const known = new Set(rows.map((r) => r.id));
-      set((now) => capped([...now.filter((d) => !known.has(d.id)), ...rows]));
-    }, () => { /* offline: this session's decisions only */ });
+  if (!e) {
+    // The list of a note made on this device moves to the id the server gave.
+    const from = [...notes].find(([k, x]) => isLocal(x.page) && k === `${account}/${x.page}` && store.serverId(x.page) === page);
+    if (from) notes.delete(from[0]);
+    e = from?.[1] ?? newEntry(page);
+    e.page = page;
+    notes.set(key, e);
   }
+  if (!isLocal(page)) read(store, e, () => store.api.suggestionDecisions(page), capped);
   return e;
 }
 
 // The note's decisions, newest first.
 export function noteDecisions(store: Store, pageId: string): Accessor<SuggestionDecision[]> {
-  return entry(store, pageId).list;
+  return () => entry(store, pageId).list();
+}
+
+// The people not in People that were dismissed in any note, newest first:
+// such a dismissal holds in every note.
+const everywhere = new Map<string, Entry>();
+
+function peopleEntry(store: Store): Entry {
+  const key = store.accountId ?? "";
+  let e = everywhere.get(key);
+  if (!e) everywhere.set(key, (e = newEntry("")));
+  read(store, e, () => store.api.get<SuggestionDecision[]>("/suggestion_decisions/people"), (list) => list.filter(isNewPerson));
+  return e;
+}
+
+export function dismissedPeople(store: Store): Accessor<SuggestionDecision[]> {
+  return () => peopleEntry(store).list();
 }
 
 type Data = NonNullable<SuggestionDecision["data"]>;
@@ -51,30 +189,26 @@ export function recordDecision(store: Store, pageId: string, kind: PolicyKind | 
   // and again does not add rows.
   const kept = kind === "value" ? e.list().find((d) => d.kind === "value" && d.data?.key === data.key) : undefined;
   const row: SuggestionDecision = { id: kept?.id ?? crypto.randomUUID(), kind, decision, data, created_at: kept?.created_at ?? new Date().toISOString() };
+  // Before the lists change, so that a reading under way leaves the row in.
+  outgoingOf(store).add(pageId, row.id, row, !!kept);
   e.set((now) => capped([row, ...now.filter((d) => d.id !== row.id)]));
-  // A note not yet saved has no server id to file it under.
-  const id = store.serverId(pageId);
-  if (isLocal(id)) return;
-  // A kept row whose first save failed is not on the server yet.
-  const saved = kept
-    ? store.api.updateSuggestionDecision(id, row).catch((e) => {
-      if (e instanceof ApiError && e.status === 404) return store.api.createSuggestionDecision(id, row);
-      throw e;
-    })
-    : store.api.createSuggestionDecision(id, row);
-  void saved.catch(() => { /* kept for this session */ });
+  if (isNewPerson(row)) peopleEntry(store).set((now) => [{ ...row, page_id: pageId }, ...now]);
 }
 
-// Takes a decision back; a dismissed suggestion shows again.
-export function forgetDecision(store: Store, pageId: string, id: string) {
-  entry(store, pageId).set((now) => now.filter((d) => d.id !== id));
+// Takes a dismissal back, with every other one that would still hide the
+// same suggestion in the note; it shows again.
+export function forgetDecision(store: Store, pageId: string, row: SuggestionDecision) {
+  const here = entry(store, pageId);
+  const people = peopleEntry(store);
   const page = store.serverId(pageId);
-  if (!isLocal(page)) void store.api.deleteSuggestionDecision(page, id).catch(() => { /* gone for this session */ });
-}
-
-// The keys of the note's dismissed suggestions.
-export function dismissedKeys(list: SuggestionDecision[]): Set<string> {
-  return new Set(list.filter((d) => d.decision === "dismissed" && d.data).map((d) => d.data!.key));
+  const gone = new Map([[row.id, row.page_id ?? page]]);
+  for (const d of hiding(here.list(), people.list(), row)) gone.set(d.id, d.page_id ?? page);
+  here.set((now) => now.filter((d) => !gone.has(d.id)));
+  people.set((now) => now.filter((d) => !gone.has(d.id)));
+  for (const [id, from] of gone) {
+    notes.get(`${store.accountId ?? ""}/${store.serverId(from)}`)?.set((now) => now.filter((d) => d.id !== id));
+    outgoingOf(store).add(from, id, null);
+  }
 }
 
 // What was decided for each line's value, by its key: the newest row wins.
