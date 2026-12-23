@@ -188,15 +188,18 @@ fn refused_outside(env: &Env) -> Outcome {
     }
     let decides = "a runner decides only the note writes that wait for a device";
     call("GET", "/ai/actions?status=proposed", Value::Null)?.refused(403, decides)?;
-    // Unclaimed, or without its own loop, a run would be the server's.
-    call(
-        "POST",
-        &format!("/workflows/{workflow}/run"),
-        json!({ "loop": "device" }),
-    )?
-    .refused(
-        403,
-        "a runner runs only a device workflow it claimed, with loop: device",
+    // Without its own loop a run would be the server's, and only the member
+    // starts one now.
+    let run = format!("/workflows/{workflow}/run");
+    for body in [json!({}), json!({ "asked": true, "loop": "device" })] {
+        call("POST", &run, body)?.refused(
+            403,
+            "a runner runs only a device workflow it claimed, with loop: device",
+        )?;
+    }
+    call("POST", &run, json!({ "loop": "device" }))?.refused(
+        409,
+        "This device no longer holds the claim to this run. To use Run now, update Aquamarine.",
     )?;
     let mcp = env.call_out(
         "POST",
@@ -217,7 +220,7 @@ fn refused_outside(env: &Env) -> Outcome {
     )?;
     let other = ws.post(
         &format!("/workflows/{workflow}/run"),
-        json!({ "loop": "device" }),
+        json!({ "asked": true, "loop": "device" }),
     )?;
     other.status(201)?;
     let other = other.at("/run_id").as_str().unwrap_or_default().to_string();

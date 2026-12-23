@@ -14,11 +14,11 @@ pub const CASES: &[Case] = &[
 ];
 
 /// Starts a run of `workflow` that this session's device drives, answering
-/// the offer.
-fn drive(ws: &Workspace, workflow: &str) -> Result<Value, String> {
+/// the offer. Unless it is `asked` for now, the session has claimed it.
+fn drive(ws: &Workspace, workflow: &str, asked: bool) -> Result<Value, String> {
     let started = ws.post(
         &format!("/workflows/{workflow}/run"),
-        json!({ "loop": "device" }),
+        json!({ "asked": asked, "loop": "device" }),
     )?;
     started.status(201)?;
     Ok(started.body.clone())
@@ -59,7 +59,7 @@ fn steps_run_on_device(env: &Env) -> Outcome {
     )?;
     ws.post(&format!("/workflows/{workflow}/claim"), json!({}))?
         .same("/steps", steps.clone())?;
-    let offer = drive(&ws, &workflow)?;
+    let offer = drive(&ws, &workflow, false)?;
     if offer["steps"] != steps || offer["provider_id"] != Value::Null {
         return Err(format!("the offer is {offer}"));
     }
@@ -156,7 +156,7 @@ fn single_tool_on_device(env: &Env) -> Outcome {
             "runs_on": "device", "level": "auto",
         }),
     )?;
-    let offer = drive(&ws, &workflow)?;
+    let offer = drive(&ws, &workflow, true)?;
     let step = json!([{ "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Book the venue" } }]);
     if offer["steps"] != step {
         return Err(format!("the offer is {offer}"));

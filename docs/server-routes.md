@@ -1770,7 +1770,23 @@ job or a device gets to it: one that was due while they were false is
 skipped and moves to its next time, with no run and no notification;
 `GET /workflows/due` likewise leaves out a device workflow they hold back
 and moves its due starts on (in a transaction of its own that locks the
-workflow row first), and its `claim` answers 409. A time window includes
+workflow row first), and its `claim` answers 409. They don't hold back a run
+the member asked for that waits to start (`workflow_requests`): like "Run
+now" it also ignores "Pause all" and a paused workflow. `GET /workflows/due`
+lists its device workflow first, `claim` gives the request before a due
+start and answers its `run_id`, and `run` from that session with that `id`
+makes the run and leaves the due starts where they were. The minute job
+starts a server workflow's request once no run of it is going. It takes a
+device workflow's that no device claimed for 2 minutes with a live key copy,
+or, in a workspace with nothing end-to-end encrypted, unless the member's
+model is on their own device. A key copy that does not fit (given for
+another model or expired) is kept and leaves the request to a device. A start
+that fails 3 times in a row saves a failed run. A request starts by itself
+only until the end of the day it was asked on, in the workspace's time zone,
+or for 15 minutes where that is later (`start_by`); then the job replaces it
+with a failed run, "This run could not start in time. Run it again if you
+still want it.", which counts as no failure of the workflow. A workflow has
+one request at most, and a member 20 (cases `workflow_requests/`). A time window includes
 both ends to the minute. A time start's next time skips the times they
 hold back, looking up to eight weeks ahead; an interval steps from its
 scheduled slot, taken to the minute, to the first slot after now. A time
@@ -2045,7 +2061,15 @@ A workflow asked for in the capture box (`start_workflow` in
   failed. With `loop: "device"` and the first start's `driver` (a UUID its
   window made up), it answers 201 with the first offer again until the run has
   made a tool call. The id of a run that is not one of the member's workflow
-  runs is a 409. A start with an `id` never counts as a claimed workflow's due start.
+  runs is a 409.
+- A device's start (`loop: "device"` or `notes`) is the member's own only with
+  `asked: true`. Otherwise it is the run its session claimed: with `id` the
+  request the claim answered as `run_id`, without one the due start, or the
+  request when the session holds only that claim (apps up to 0.1.11 don't send
+  its id). When the session no longer holds the claim, the answer is 409 "This
+  device no longer holds the claim to this run. To use Run now, update
+  Aquamarine.", or the run already made with that `id` (`repeated: true`), so a
+  claim that lapsed never starts a second run.
 
 Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
 `clients`, `client_access` in `routes/workflows.rs`; cases
@@ -2400,7 +2424,7 @@ logged with origin `agent`, so it starts no workflow.
 - [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also on "Auto"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
 - [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
-- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context, driver }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", asked, id, memory_notes, through, more, context, driver }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/workflows/runs (new in Rust: the runs of all the member's workflows; `result=failed` also finds a run that ended well with a change that failed; case `agents/runs-of-every-workflow`)
 - [x] GET /api/v1/workflows/:id/runs (tries are left out; here and in `GET /workflows/runs`, `asks` is true for a run that ended with a question that is in Needs you)
 - [x] POST /api/v1/workflows/:id/try (`{ on: "last_week" }` or `{ on: "record", record: "Task" | "Page" | "CalendarEvent", id }`; answers 201 `{ run_id }`; see "Workflow tries" below; case `ai/workflows-try`)
@@ -2575,7 +2599,7 @@ What a runner reaches:
 
 - `PUT /collection_keys/device`, `GET /identity_key` (with `recovery_grant` null and only its own workspace's `collection_keys`), `GET /collection_keys`. It is listed in `GET /identity_key` `devices` with kind `runner`, for a desktop to approve; `POST /identity_key/grants` with a `wrapped_signing_key` for it answers 422 "A runner gets only the decrypting half of the account key".
 - `PUT /session/capabilities`, where `platform` must be `runner` (422 "a runner's platform is runner").
-- `GET /workflows/due`, `POST /workflows/:id/claim`, and `POST /workflows/:id/run` with `loop: "device"` for a workflow it claimed (else 403 "a runner runs only a device workflow it claimed, with loop: device"). The run's `ran_on` gets `platform: "runner"`.
+- `GET /workflows/due`, `POST /workflows/:id/claim`, and `POST /workflows/:id/run` with `loop: "device"` for a workflow it claimed, for a due start or a request (409 without the claim; 403 "a runner runs only a device workflow it claimed, with loop: device" without `loop` or with `asked`). The run's `ran_on` gets `platform: "runner"`.
 - `GET /ai/providers/:id/key`.
 - `POST /ai/runs/:id/tool_calls` and `POST /ai/runs/:id/finish` for runs it started; another run answers 404.
 - `GET /pages`, `GET /pages/:id` and `GET /extensions/aquamarine/encryption/pages/records`, which lists only sealed pages to it. `GET /pages/daily` is refused, since it can make a note. The records of the other core collections and `GET /extensions/aquamarine/encryption/pages/attached` answer 403 "a runner reads only the sealed notes here".

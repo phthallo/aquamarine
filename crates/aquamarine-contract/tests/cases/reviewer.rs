@@ -49,7 +49,7 @@ pub(super) fn run(
 ) -> Result<String, String> {
     let started = ws.post(
         &format!("/workflows/{workflow}/run"),
-        json!({ "loop": "device" }),
+        json!({ "asked": true, "loop": "device" }),
     )?;
     started.status(201)?;
     let run = started

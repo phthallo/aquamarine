@@ -209,6 +209,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-key-text", workflow_key_text),
     case("ai/workflows-key-after-read", workflow_key_after_read),
     case("ai/workflows-device-first", workflow_device_first),
+    case(
+        "ai/workflow-request-with-key-copy",
+        workflow_request_with_key_copy,
+    ),
     case("ai/workflows-fixed-step", workflow_fixed_step),
     case("ai/workflows-agent-origin", workflow_agent_origin),
     case("ai/workflows-sync-echo", workflow_sync_echo),
@@ -377,7 +381,7 @@ fn tasks_proposed_once(env: &Env) -> Outcome {
     .same("/status", json!("done"))?;
     let second = ws.post(
         &format!("/workflows/{workflow}/run"),
-        json!({ "loop": "device" }),
+        json!({ "asked": true, "loop": "device" }),
     )?;
     second.status(201)?;
     let second = second
@@ -599,7 +603,7 @@ fn workflow_device_loop(env: &Env) -> Outcome {
     // Started by hand, then its device is gone.
     let vanished = ws.post(
         &format!("/workflows/{workflow}/run"),
-        json!({ "loop": "device" }),
+        json!({ "asked": true, "loop": "device" }),
     )?;
     vanished.status(201)?;
     let vanished = vanished
@@ -681,7 +685,7 @@ fn device_loop_after_read(env: &Env) -> Outcome {
     let start = || -> Result<(String, String), String> {
         let started = ws.post(
             &format!("/workflows/{workflow}/run"),
-            json!({ "loop": "device" }),
+            json!({ "asked": true, "loop": "device" }),
         )?;
         started.status(201)?;
         let run = started.at("/run_id").as_str().ok_or("no run_id")?;
@@ -845,7 +849,7 @@ fn device_loop_reads_people(env: &Env) -> Outcome {
         .clone();
     let started = ws.post(
         &format!("/workflows/{id}/run"),
-        json!({ "loop": "device", "context": { "people": [
+        json!({ "asked": true, "loop": "device", "context": { "people": [
             { "id": anna, "updated_at": read },
         ] } }),
     )?;
@@ -7377,7 +7381,7 @@ fn workflow_device_context(env: &Env) -> Outcome {
         ws.post(
             &format!("/workflows/{id}/run"),
             json!({
-                "notes": [], "since": null, "through": null, "more": false,
+                "asked": true, "notes": [], "since": null, "through": null, "more": false,
                 "context": { "notes": [{ "id": page, "title": "Health", "body": "", "cut": false }] },
             }),
         )?
@@ -7385,7 +7389,7 @@ fn workflow_device_context(env: &Env) -> Outcome {
         let started = ws.post(
             &format!("/workflows/{id}/run"),
             json!({
-                "notes": [], "since": null, "through": null, "more": false,
+                "asked": true, "notes": [], "since": null, "through": null, "more": false,
                 "context": {
                     "notes": [{ "id": page, "title": "Health", "body": "Intro\n\n## Health\nCONTEXT-TEXT twice a week.", "cut": false, "updated_at": read }],
                     "people": [{ "id": Uuid::new_v4().to_string(), "name": "PERSON-TEXT", "close": null, "updated_at": read }],
@@ -7492,7 +7496,7 @@ fn workflow_device_context(env: &Env) -> Outcome {
         let run_loop = |note: Value| {
             ws.post(
                 &format!("/workflows/{id}/run"),
-                json!({ "loop": "device", "context": { "notes": [note] } }),
+                json!({ "asked": true, "loop": "device", "context": { "notes": [note] } }),
             )
         };
         run_loop(json!({ "id": page, "title": "Health", "updated_at": read }))?.refused(
@@ -7660,7 +7664,7 @@ fn workflow_device_people_save_after_read(env: &Env) -> Outcome {
         let started = ws.post(
             &format!("/workflows/{id}/run"),
             json!({
-                "notes": [], "since": null, "through": null, "more": false,
+                "asked": true, "notes": [], "since": null, "through": null, "more": false,
                 "context": {
                     "notes": [],
                     "people": [{ "id": anna, "name": "Anna", "close": { "kind": "friend" }, "updated_at": read }],
@@ -7786,7 +7790,7 @@ fn workflow_device_people(env: &Env) -> Outcome {
             let started = ws.post(
                 &format!("/workflows/{id}/run"),
                 json!({
-                    "notes": [], "since": null, "through": null, "more": false,
+                    "asked": true, "notes": [], "since": null, "through": null, "more": false,
                     "context": {
                         "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Life", "body": "NOTE-TEXT", "cut": false, "updated_at": read }],
                         "people": [{ "id": anna, "name": "Anna PERSON-TEXT", "close": { "kind": "friend" }, "updated_at": read }],
@@ -8110,6 +8114,7 @@ fn workflow_device_notes(env: &Env) -> Outcome {
         let started = ws.post(
             &format!("/workflows/{id}/run"),
             json!({
+                "asked": true,
                 "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Diary", "body": "Buy MARK-TASK", "updated_at": "2026-12-01T09:00:00Z" }],
                 "since": null, "through": null, "more": false,
             }),
@@ -8219,7 +8224,7 @@ fn workflow_device_read_encrypted(env: &Env) -> Outcome {
         let run_with = |notes: Value| -> Result<aquamarine_contract::Resp, String> {
             let started = ws.post(
                 &format!("/workflows/{id}/run"),
-                json!({ "notes": notes, "since": null, "through": null, "more": false }),
+                json!({ "asked": true, "notes": notes, "since": null, "through": null, "more": false }),
             )?;
             started.status(201)?;
             let run = started
@@ -15976,6 +15981,61 @@ fn workflow_device_first(env: &Env) -> Outcome {
             2 => Ok(()),
             n => Err(format!("{n} notices of runs on the server, not 2")),
         }
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// With a live key copy the server runs a device workflow that its owner
+/// asked for and no device took, though the notes are encrypted, and tells
+/// them, as it does for a due start. A copy given for another model is not
+/// used, and leaves the request to a device.
+fn workflow_request_with_key_copy(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let model = listen_in_turn(port, requests, stop.clone(), REPLY)?;
+    let result = (|| {
+        let keyed = keyed_workflow(env, port, false)?;
+        let (ws, workflow) = (&keyed.ws, &keyed.workflow);
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "runs_on": "device" }),
+        )?
+        .ok()?;
+        keyed.give(&keyed.given(false))?;
+        super::workflow_requests::ask(env, workflow, 5)?;
+        run_workflows_job(env)?;
+        let run = step_run(ws, workflow, 1)?;
+        if run["status"] != json!("done") || run["keyed"] != json!(true) {
+            return Err(format!(
+                "the server's run is not a finished keyed one: {run}"
+            ));
+        }
+        match notified(ws, &ws.token, "workflow_fallback")?.len() {
+            1 => {}
+            n => return Err(format!("{n} notices of the run on the server, not 1")),
+        }
+
+        ws.patch(
+            &format!("/ai/providers/{}", keyed.provider),
+            json!({ "model": "llama3-other" }),
+        )?
+        .ok()?;
+        let left = super::workflow_requests::ask(env, workflow, 5)?;
+        run_workflows_job(env)?;
+        let runs = workflow_runs(ws, workflow)?.len();
+        if runs != 1 || !super::workflow_requests::waits(env, &left)? {
+            return Err(format!(
+                "a refused copy used the request up: {runs} runs, not 1"
+            ));
+        }
+        ws.post(&format!("/workflows/{workflow}/claim"), json!({}))?
+            .same("/run_id", json!(left))
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = model.join();

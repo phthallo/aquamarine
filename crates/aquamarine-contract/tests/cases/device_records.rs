@@ -82,12 +82,12 @@ fn sealed_collection(env: &Env) -> Outcome {
     with_text["data"] = json!({ "caption": "POST-TEXT" });
     ws.post(
         &run,
-        json!({ "loop": "device", "context": { "records": [with_text] } }),
+        json!({ "asked": true, "loop": "device", "context": { "records": [with_text] } }),
     )?
     .status(422)?;
     ws.post(
         &run,
-        json!({ "notes": [], "since": null, "through": null, "more": false,
+        json!({ "asked": true, "notes": [], "since": null, "through": null, "more": false,
                 "context": { "records": [record(&sent[0], "posts")] } }),
     )?
     .status(422)?;
@@ -95,7 +95,7 @@ fn sealed_collection(env: &Env) -> Outcome {
     let unsent = (Uuid::new_v4().to_string(), sent[1].1.clone());
     let started = ws.post(
         &run,
-        json!({ "loop": "device", "context": { "records": [
+        json!({ "asked": true, "loop": "device", "context": { "records": [
             record(&sent[0], "posts"),
             // Dropped: the workflow's tools do not reach drafts' records.
             record(&unsent, "drafts"),
