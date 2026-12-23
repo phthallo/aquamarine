@@ -34,12 +34,14 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
     { id: "p3", title: "Hobbies", body: "", updated_at: "2026-11-01T10:00:00Z" }
   ] });
   if (ai) server.me.user.ai_enabled = true;
+  let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
     const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name]) => {
       const at = p.text.indexOf(words);
       return { paragraph_id: p.id, span: [at, at + words.length], kind: "link", fields: { title: name }, blanks: [], confidence: 0.8, label: `Link · ${name}` };
     })).filter((s) => s.span[0] >= 0);
+    answered++;
     return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
@@ -52,7 +54,7 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   await vi.waitFor(() => expect(screen.el.querySelector(host)).not.toBeNull(), { timeout: 10000 });
   const marks = (kind = "[data-suggest]") => [...screen.el.querySelectorAll(kind)].map((s) => s.textContent);
   const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].map((b) => b.textContent);
-  return { screen, marks, buttons, body: () => store.pages.get("p1")!.body };
+  return { screen, marks, buttons, answered: () => answered, body:() => store.pages.get("p1")!.body };
 }
 
 describe("accepting a link suggestion in the rich editor", () => {
@@ -78,16 +80,19 @@ describe("accepting a link suggestion in the rich editor", () => {
     t.screen.dispose!();
   });
 
-  it("offers Undo for 30 seconds, then leaves nothing beside the paragraph", async () => {
+  // With an AI that finds nothing in the changed paragraph, and without one.
+  it.each([[[] as AiLinks], [null]])("offers only Undo for 30 seconds, then leaves nothing beside the paragraph (AI %j)", async (ai) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
-    const t = await edit("memory", "Home gym and walks", "Edit");
+    const t = await edit("memory", "Home gym and long walks by the river.", "Edit", ai);
     const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
     dot.click();
     [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Link")!.click();
     await vi.waitFor(() => expect(t.screen.el.querySelector(".suggest-line")).not.toBeNull());
     vi.advanceTimersByTime(25000);
-    expect(t.screen.el.querySelector(".suggest-line")).not.toBeNull();
+    if (ai) await vi.waitFor(() => expect(t.answered()).toBe(1));
+    await new Promise((r) => setTimeout(r, 200));
+    expect([...t.screen.el.querySelectorAll(".suggest-line")].map((l) => l.textContent)).toEqual(["Linked Undo"]);
     vi.advanceTimersByTime(5000);
     await vi.waitFor(() => expect(t.screen.el.querySelector(".suggest-line, .sg-dots .mark-dot")).toBeNull());
     t.screen.dispose!();
