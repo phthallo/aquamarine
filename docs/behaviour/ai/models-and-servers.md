@@ -6,7 +6,7 @@ The "AI" group of Settings has four tabs. "Behaviour" is where the user turns th
 
 ## The simple case
 
-The user opens Settings, Behaviour, and switches "Use AI" on (hint: Ctrl+J opens the AI). On "Models and tools" they open the "Models" subpage, click "Add model", choose "Anthropic", type a name, model and API key, and click "Add model". They open the row's "<name> actions" menu and choose "Test". Ctrl+J now opens the AI.
+The user opens Settings, Behaviour, and switches "Use AI" on (hint, except on a touch screen: Ctrl+J opens the AI). On "Models and tools" they open the "Models" subpage, click "Add model", choose "Anthropic", type a name, model and API key, and click "Add model". They open the row's "<name> actions" menu and choose "Test". Ctrl+J now opens the AI.
 
 ## The interaction, event by event
 

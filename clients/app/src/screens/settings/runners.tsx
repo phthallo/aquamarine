@@ -141,7 +141,7 @@ export function Runners(props: { store: Store }) {
           }>
             <DialogDescription>The runner can read your encrypted notes, so it is as private as the machine it runs on.</DialogDescription>
             <div class="stack tight">
-              <Row label="Token" hint="Shown only once." block>
+              <Row label="Token" hint="Shown once" block>
                 <Secret value={token()!} />
               </Row>
               <Row label="On the runner's machine" hint="Paste the token, then approve under Encryption." block>

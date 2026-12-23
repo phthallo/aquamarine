@@ -372,7 +372,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                   <Button size="lg" onClick={start} disabled={busy() || !(r().steps || []).length}>Start</Button>
                 </div>
                 <div class="steps">
-                  <For each={r().steps || []} fallback={<div class="muted">This routine has no steps yet.</div>}>{(s) => (
+                  <For each={r().steps || []} fallback={<div class="muted">No steps yet</div>}>{(s) => (
                     <div class="step">
                       <span>{s.icon || "·"}</span>
                       <span class="n">{s.name}</span>

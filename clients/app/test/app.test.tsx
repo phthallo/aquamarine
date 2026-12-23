@@ -336,7 +336,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(heading(container)).toBe("What are you working on right now?");
-    expect(container.textContent).toContain("Your answers go to About me in Settings");
+    expect(container.textContent).toContain("Saved to About me in Settings");
     expect(button(container, "Back")).toBeTruthy();
     fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: "Grant report" } });
     fireEvent.click(button(container, "Next"));

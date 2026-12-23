@@ -26,7 +26,7 @@ export function ActivityWidget(props: WidgetProps) {
       <OpenButton head={props.head} label="Open Activity" onOpen={() => props.nav.open("activity")} />
       <Show when={!page.loading || page()}>
         <ul class="uc-receipt-list">
-          <For each={shown()} fallback={<WidgetEmpty text={page.error ? "Activity didn't load" : "Nothing has changed yet"} />}>{(r) => (
+          <For each={shown()} fallback={<WidgetEmpty text={page.error ? "Activity didn't load" : "No changes yet"} />}>{(r) => (
             <ReceiptLine store={props.store} nav={props.nav} receipt={r} onChange={replace} />
           )}</For>
         </ul>

@@ -483,9 +483,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           <Suspense><TodayActivity store={props.store} from={instant(today(), 0, 0, tz()).getTime()} to={now()} clock={(ms) => clock(ms, tf(), tz())} /></Suspense>
         </Show>
         <For each={rest()} fallback={<li class="tl-empty">
-          <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>}>
-            Write a plan in today's note.
-          </EmptyState>
+          <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>} />
         </li>}>{(row) => row.kind === "earlier" ? (
           <>
             <li class="tl-row tl-earlier"><time>{clock(row.at, tf(), tz())}</time><i />
@@ -508,7 +506,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               // The earliest missed task takes the Now row when nothing runs.
               const missed = () => end() <= now();
               const span = () => `${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}`;
-              const label = () => missed() ? `Missed, was ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
+              const label = () => missed() ? `Missed, ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
               const [moving, setMoving] = createSignal(false);
               return (
               <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
@@ -805,9 +803,7 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
           <For each={emptyHours()}>{(at) => <li class="tl-row tl-hour" aria-hidden="true"><time>{clock(at, store().timeFormat, tz())}</time></li>}</For>
         </>) : (
           <li class="tl-empty">
-            <EmptyState title="Nothing planned yet" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button>}>
-              Write a plan in this day's note.
-            </EmptyState>
+            <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button>} />
           </li>
         )}>{(row) => (
           <Show when={row.kind === "gap" && row} fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} />}>{(r) => (

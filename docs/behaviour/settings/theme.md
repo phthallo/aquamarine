@@ -34,7 +34,7 @@ stateDiagram-v2
 
 When the family in use has more than one variant, a row of buttons for its variants shows below the groups, labelled with the variant's name. Clicking one applies it.
 
-A preset sets the theme (light, dark or system), the accent colour, and for styles also the style CSS. Hint: "Styles also change the font or the frame colour. Font, density, panels and custom CSS are kept." TUI and Retro set their own font; Aubergine and Aubergine Dark set the frame colour. Every other colour the app draws (the frame, button faces and their darker lower edges, the selected state, focus rings) is worked out from the preset's colours so that text keeps 4.5:1 and edges and rings keep 3:1 (`keysTokens` in `clients/app/src/theme.ts`, checked by `clients/app/test/keys_contrast.test.ts`).
+A preset sets the theme (light, dark or system), the accent colour, and for styles also the style CSS. The Font, density and panels settings and custom CSS are kept. Hint: "Styles also change the font or frame colour." TUI and Retro set their own font; Aubergine and Aubergine Dark set the frame colour. Every other colour the app draws (the frame, button faces and their darker lower edges, the selected state, focus rings) is worked out from the preset's colours so that text keeps 4.5:1 and edges and rings keep 3:1 (`keysTokens` in `clients/app/src/theme.ts`, checked by `clients/app/test/keys_contrast.test.ts`).
 
 **Panels.** "Separate" (the default) draws each pane and the Notes panel as a rounded panel on the frame, 8 px apart. "Joined" keeps the same frame, header and footer but joins the panes into one rounded panel with 1 px lines between them. Phones run edge to edge either way.
 
