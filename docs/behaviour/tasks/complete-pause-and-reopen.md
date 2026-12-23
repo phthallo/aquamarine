@@ -110,7 +110,7 @@ After any of these the user is on the same screen with the task in the state the
 
 **Other devices and members.** They see the change within 30 seconds. A device with a write waiting for the same task keeps its own version until it is answered.
 
-**History and undo.** Completing with the check button or "Done" offers "Undo" for 8 seconds, except for a repeating task. Pause, resume, reopen and delete have no undo. The AI and MCP clients can complete and reopen tasks and the AI offers undo for its own changes ([proposed actions](../ai/proposed-actions.md)).
+**History and undo.** Completing with the check button or "Done" offers "Undo" for 8 seconds, except for a repeating task. It reopens the task and puts it back in the Kanban column it was in. If the task was closed another way or reopened since, here or on another device, undo changes nothing and says so, and so does redo when the task is no longer as the undo left it ([drag tasks](drag-tasks.md)). "Undo all", for tasks done within 2 seconds of each other, leaves such a task out and undoes the others. Pause, resume, reopen and delete have no undo. The AI and MCP clients can complete and reopen tasks and the AI offers undo for its own changes ([proposed actions](../ai/proposed-actions.md)).
 
 **Containers.** Completing leaves the task in its project. Deleting a task changes the open count on its project chip ([projects](projects.md)).
 
@@ -140,6 +140,6 @@ After any of these the user is on the same screen with the task in the state the
 ## Open questions and verification
 
 - **Product question:** should paused tasks be marked in task lists?
-- Kept tests: contract cases `tasks/wont-do`, `mcp/tasks-blocked-and-snoozed`, `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". `clients/app/test/store.test.js` "shows a reopened task with a time as planned before the server answers". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
+- Kept tests: contract cases `tasks/wont-do`, `mcp/tasks-blocked-and-snoozed`, `tasks/complete-and-reopen`, `tasks/pause-and-resume`, `tasks/unschedule` and `tasks/reorder`. `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". `clients/app/test/store.test.js` "shows a reopened task with a time as planned before the server answers". `clients/app/test/task_drop.test.ts` "keeps a task marked done, then won't do elsewhere when the first is undone", and the same for won't do then done, and done then reopened; "redoes a completion only while the task is as the undo left it"; "leaves out a task marked won't do since when tasks done in quick succession are undone and redone". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

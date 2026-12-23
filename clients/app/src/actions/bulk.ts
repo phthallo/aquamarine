@@ -4,8 +4,7 @@ import type { Page, Task } from "../types";
 import { isClosed } from "../task_status";
 import { isNoteOrCanvas } from "../page_kind";
 import { noteTitle } from "../format";
-import { attempt, deleteNote, undoNote } from "../notify";
-import { runAll, undoable, type Step } from "../task_undo";
+import { attempt, closing, deleteNote, together, undoable, undoNote, type Step } from "../notify";
 import { confirm } from "../screens/confirm";
 import { moveDestinations } from "../screens/page_tree";
 import { addDays } from "../calendar";
@@ -28,13 +27,15 @@ export interface BulkContext {
 
 const plural = (n: number, noun: string) => `${n} ${n === 1 ? noun : `${noun}s`}`;
 
-// One undo for a set of changes, each undone and redone in turn. A record
-// edited since keeps that edit, and the note says so once the others are done.
-function undoSet(text: string, steps: Step[]) {
-  if (steps.length) undoNote(text, () => runAll(steps.map((s) => s.undo)), () => runAll(steps.map((s) => s.redo)));
+// One undo for a set of changes. `text` words it for a number of records,
+// and `n` is how many the action changed.
+function undoSet(text: (n: number) => string, steps: Step[], n = steps.length) {
+  if (!steps.length) return;
+  const { undo, redo } = together(steps, text);
+  undoNote(text(n), undo, redo);
 }
 
-function updateTasks(store: Store, tasks: Task[], patchOf: (t: Task) => Patch | null, text: string) {
+function updateTasks(store: Store, tasks: Task[], patchOf: (t: Task) => Patch | null, text: (n: number) => string) {
   return attempt(async () => {
     const steps: Step[] = [];
     for (const task of tasks) {
@@ -47,24 +48,20 @@ function updateTasks(store: Store, tasks: Task[], patchOf: (t: Task) => Patch | 
 
 // Completing a repeating task makes its next occurrence, which a reopen
 // would leave behind, so Undo reopens only the others (as finishTask does).
-export function completeTasks(store: Store, tasks: Task[]) {
+function closeTasks(store: Store, tasks: Task[], close: Parameters<typeof closing>[2], text: (n: number) => string) {
   const open = tasks.filter((t) => !isClosed(t));
   return attempt(async () => {
-    for (const t of open) await store.completeTask(t.id);
-    const undoable = open.filter((t) => !t.recurrence);
-    undoSet(`Completed ${plural(open.length, "task")}`, undoable.map((t) => ({ undo: () => store.reopenTask(t.id), redo: () => store.completeTask(t.id) })));
+    const steps: Step[] = [];
+    for (const t of open) {
+      const step = await closing(store, t.id, close);
+      if (!t.recurrence) steps.push(step);
+    }
+    undoSet(text, steps, open.length);
   });
 }
 
-// As completeTasks, closing them as won't do.
-export function skipTasks(store: Store, tasks: Task[]) {
-  const open = tasks.filter((t) => !isClosed(t));
-  return attempt(async () => {
-    for (const t of open) await store.wontDoTask(t.id);
-    const undoable = open.filter((t) => !t.recurrence);
-    undoSet(`Marked ${plural(open.length, "task")} as won't do`, undoable.map((t) => ({ undo: () => store.reopenTask(t.id), redo: () => store.wontDoTask(t.id) })));
-  });
-}
+export const completeTasks = (store: Store, tasks: Task[]) => closeTasks(store, tasks, "completeTask", (n) => `Completed ${plural(n, "task")}`);
+export const skipTasks = (store: Store, tasks: Task[]) => closeTasks(store, tasks, "wontDoTask", (n) => `Marked ${plural(n, "task")} as won't do`);
 
 // Deleted tasks are held back for the Undo window, as one delete is.
 export function deleteTasks(store: Store, tasks: Task[]) {
@@ -101,7 +98,7 @@ export async function archivePages(store: Store, pages: Page[]) {
         redo: () => store.archivePage(p.id, options)
       });
     }
-    undoSet(pages.every(isNoteOrCanvas) ? `Archived ${plural(pages.length, "note")}` : `Deleted ${plural(pages.length, "item")}`, steps);
+    undoSet((n) => (pages.every(isNoteOrCanvas) ? `Archived ${plural(n, "note")}` : `Deleted ${plural(n, "item")}`), steps);
   });
 }
 
@@ -112,31 +109,30 @@ export function movePages(store: Store, pages: Page[], parentId: string | null, 
     store.movePage(p.id, parentId);
     if ((store.pages.get(p.id)?.parent_id ?? null) !== from) steps.push({ undo: () => store.movePage(p.id, from), redo: () => store.movePage(p.id, parentId) });
   }
-  undoSet(`Moved ${plural(steps.length, pages.every(isNoteOrCanvas) ? "note" : "item")} to ${label}`, steps);
+  undoSet((n) => `Moved ${plural(n, pages.every(isNoteOrCanvas) ? "note" : "item")} to ${label}`, steps);
 }
 
 // The day presets of "Set date". A scheduled task keeps its clock time.
 function dateActions(c: BulkContext, tasks: Task[], run: (fn: () => unknown) => () => void): Action[] {
   const nextWeek = addDays(endOfWeek(c.today, c.weekStart ?? "monday"), 1);
   const to = (label: string, day: string): Action => ({
-    label, run: run(() => updateTasks(c.store, tasks, (t) => moveToDay(t, day, c.tz), `Moved ${plural(tasks.length, "task")} to ${label.toLowerCase()}`))
+    label, run: run(() => updateTasks(c.store, tasks, (t) => moveToDay(t, day, c.tz), (n) => `Moved ${plural(n, "task")} to ${label.toLowerCase()}`))
   });
   return [
     to("Today", c.today),
     to("Tomorrow", addDays(c.today, 1)),
     to("Next week", nextWeek),
-    { label: "No date", run: run(() => updateTasks(c.store, tasks, (t) => (t.due_on || t.scheduled_at ? { due_on: null, scheduled_at: null } : null), `Took the date off ${plural(tasks.length, "task")}`)) }
+    { label: "No date", run: run(() => updateTasks(c.store, tasks, (t) => (t.due_on || t.scheduled_at ? { due_on: null, scheduled_at: null } : null), (n) => `Took the date off ${plural(n, "task")}`)) }
   ];
 }
 
 function taskActions(c: BulkContext, tasks: Task[], run: (fn: () => unknown) => () => void): MenuEntry[] {
   const { store } = c;
-  const n = tasks.length;
   const projects: ActionGroup = {
     label: "Move to", glyph: FolderInput,
     items: [
-      ...store.projectList.map((p) => ({ label: p.name, run: run(() => updateTasks(store, tasks, (t) => (t.project_id === p.id ? null : { project_id: p.id }), `Moved ${plural(n, "task")} to ${p.name}`)) })),
-      { label: "No project", run: run(() => updateTasks(store, tasks, (t) => (t.project_id ? { project_id: null } : null), `Took ${plural(n, "task")} out of their project`)) }
+      ...store.projectList.map((p) => ({ label: p.name, run: run(() => updateTasks(store, tasks, (t) => (t.project_id === p.id ? null : { project_id: p.id }), (n) => `Moved ${plural(n, "task")} to ${p.name}`)) })),
+      { label: "No project", run: run(() => updateTasks(store, tasks, (t) => (t.project_id ? { project_id: null } : null), (n) => `Took ${plural(n, "task")} out of their project`)) }
     ]
   };
   const names = [...new Set([...store.tasks.values()].flatMap((t) => t.tags ?? []))].filter((name) => !store.heldTags.has(name)).sort();
@@ -144,7 +140,7 @@ function taskActions(c: BulkContext, tasks: Task[], run: (fn: () => unknown) => 
     label: "Tag", glyph: Tag,
     items: names.map((name) => ({
       label: `#${name}`,
-      run: run(() => updateTasks(store, tasks, (t) => (t.tags?.includes(name) ? null : { tags: [...(t.tags ?? []), name] }), `Tagged ${plural(n, "task")} #${name}`))
+      run: run(() => updateTasks(store, tasks, (t) => (t.tags?.includes(name) ? null : { tags: [...(t.tags ?? []), name] }), (n) => `Tagged ${plural(n, "task")} #${name}`))
     }))
   };
   const open = tasks.some((t) => !isClosed(t));

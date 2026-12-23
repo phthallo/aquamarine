@@ -4,7 +4,7 @@ import type { Store } from "./store";
 import type { Task } from "./types";
 import { todayOf } from "./needs";
 import { isClosed } from "./task_status";
-import { saveWithUndo } from "./task_undo";
+import { saveWithUndo } from "./notify";
 import { moveToDay } from "./views/task_views";
 
 export type TaskDestination =

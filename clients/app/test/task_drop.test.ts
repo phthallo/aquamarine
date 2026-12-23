@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { Store } from "../src/store";
 import { moveTask, routeDestination, type TaskDestination } from "../src/task_drop";
-import { clearUndo, redoLast, undoLast } from "../src/notify";
+import { clearUndo, finishTask, redoLast, saveWithUndo, skipTask, undoLast } from "../src/notify";
+import { completeTasks } from "../src/actions/bulk";
+import { applyMove } from "../src/views/task_views";
 import type { Task } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -131,6 +133,131 @@ it("keeps an edit made after an undo when that is redone", async () => {
   await redoLast();
   expect(places()[1].project_id).toBe("p2");
   expect(noteText()).toBe("This was edited after the undo, so redo would lose that edit.");
+});
+
+// A card dragged to a column of the board, as Lists saves it.
+function drag(store: Store, column: number) {
+  const task = store.tasks.get("b")!;
+  return saveWithUndo(store, task, { board_column: column }, (fields) => applyMove(store, store.tasks.get("b")!, fields), `Moved ${task.title}`);
+}
+const card = (store: Store) => { const { status, board_column } = store.tasks.get("b")!; return [status, board_column]; };
+
+it.each<[string, (store: Store) => unknown]>([
+  ["done", (store) => finishTask(store, "b")],
+  ["won't do", (store) => skipTask(store, "b")],
+  ["done in a selection", (store) => completeTasks(store, [store.tasks.get("b")!])]
+])("puts a card marked %s back in its column, then where it was dragged from", async (_how, close) => {
+  const { server, store } = await twoTasks({ board_column: 0 });
+  server.state.down = false;
+  await drag(store, 1);
+  await store.flush();
+  await close(store);
+  await store.flush();
+  expect(card(store)[1]).toBe(3);
+  await undoLast();
+  await store.flush();
+  expect(card(store)).toEqual(["inbox", 1]);
+  await undoLast();
+  await store.flush();
+  expect(card(store)).toEqual(["inbox", 0]);
+});
+
+it("keeps a card done when its drag is undone after it was ticked off", async () => {
+  const { store } = await twoTasks({ board_column: 0, recurrence: "daily" });
+  await drag(store, 1);
+  await finishTask(store, "b");
+  await undoLast();
+  expect(card(store)[0]).toBe("done");
+});
+
+it("keeps a card marked won't do since, when its drag to Done is undone or redone", async () => {
+  const { server, store } = await twoTasks({ board_column: 0 });
+  await drag(store, 3);
+  await undoLast();
+  expect(card(store)).toEqual(["inbox", 0]);
+  await store.wontDoTask("b");
+  await redoLast();
+  expect(card(store)[0]).toBe("wont_do");
+
+  await store.reopenTask("b");
+  await drag(store, 3);
+  server.state.down = false;
+  await store.flush();
+  Object.assign(server.state.tasks.find((t: Task) => t.id === "b"), { status: "wont_do", completed_at: null });
+  await store.refresh();
+  await undoLast();
+  expect(card(store)[0]).toBe("wont_do");
+});
+
+// `fields` set on "b" on another device, once this one's changes are saved.
+async function changedElsewhere({ server, store }: Awaited<ReturnType<typeof twoTasks>>, fields: Partial<Task>) {
+  server.state.down = false;
+  await store.flush();
+  Object.assign(server.state.tasks.find((t: Task) => t.id === "b"), fields);
+  await store.refresh();
+}
+
+it.each<[string, (store: Store) => unknown, Partial<Task>]>([
+  ["done, then won't do", (store) => finishTask(store, "b"), { status: "wont_do", completed_at: null }],
+  ["won't do, then done", (store) => skipTask(store, "b"), { status: "done" }],
+  ["done, then reopened", (store) => finishTask(store, "b"), { status: "inbox", completed_at: null, board_column: 2 }]
+])("keeps a task marked %s elsewhere when the first is undone", async (_how, close, fields) => {
+  const made = await twoTasks({ board_column: 1 });
+  made.server.state.down = false;
+  await close(made.store);
+  await changedElsewhere(made, fields);
+  const before = card(made.store);
+  expect(before[0]).toBe(fields.status);
+  await undoLast();
+  expect(card(made.store)).toEqual(before);
+  expect(noteText()).toBe("This was edited after the change, so undo would lose that edit.");
+});
+
+it("redoes a completion only while the task is as the undo left it", async () => {
+  const made = await twoTasks({ board_column: 1 });
+  await finishTask(made.store, "b");
+  await undoLast();
+  await redoLast();
+  expect(card(made.store)[0]).toBe("done");
+  await undoLast();
+  await changedElsewhere(made, { status: "wont_do", board_column: 3 });
+  await redoLast();
+  expect(card(made.store)[0]).toBe("wont_do");
+  expect(noteText()).toBe("This was edited after the undo, so redo would lose that edit.");
+});
+
+it.each<[string, (store: Store) => unknown]>([
+  ["a selection", (store) => completeTasks(store, ["a", "b"].map((id) => store.tasks.get(id)!))],
+  ["quick succession", async (store) => { await finishTask(store, "a"); await finishTask(store, "b"); }]
+])("leaves out a task marked won't do since when tasks done in %s are undone and redone", async (_how, close) => {
+  const made = await twoTasks({});
+  await close(made.store);
+  await changedElsewhere(made, { status: "wont_do", completed_at: null });
+  const statuses = () => made.places().map((p) => p.status);
+  await undoLast();
+  expect(statuses()).toEqual(["inbox", "wont_do"]);
+  expect(noteText()).toBe("Undone, except 1 task edited since.");
+  await redoLast();
+  expect(statuses()).toEqual(["done", "wont_do"]);
+  expect(noteText()).toMatch(/^Redone: (Completed 1 task|Task done)$/);
+});
+
+it("puts a won't-do card dragged out of Done back as won't do", async () => {
+  const { server, store } = await twoTasks({ status: "wont_do", board_column: 3 });
+  server.state.down = false;
+  await drag(store, 1);
+  await store.flush();
+  expect(card(store)).toEqual(["inbox", 1]);
+  await undoLast();
+  await store.flush();
+  expect(card(store)).toEqual(["wont_do", 3]);
+});
+
+it("reopens a card made offline when its drag to Done is undone", async () => {
+  const { store } = await twoTasks({});
+  await drag(store, 3);
+  await undoLast();
+  expect(card(store)).toEqual(["inbox", 0]);
 });
 
 it("takes a task dropped on Today to the workspace's day before the day has loaded", () => {

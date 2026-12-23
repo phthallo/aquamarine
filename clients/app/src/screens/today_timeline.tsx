@@ -14,8 +14,7 @@ import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "
 import { dayOf, instant } from "../zone";
 import { draggable } from "../dnd";
 import { desktopKeys } from "../platform";
-import { attempt, deleteNote, finishTask, undoNote } from "../notify";
-import { updateWithUndo } from "../task_undo";
+import { attempt, deleteNote, finishTask, undoNote, updateWithUndo } from "../notify";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";

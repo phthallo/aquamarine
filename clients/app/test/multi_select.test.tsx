@@ -10,7 +10,7 @@ import { bulkActions } from "../src/actions/bulk";
 import { isGroup, type Action, type MenuEntry } from "../src/actions/action";
 import { RecordMenu } from "../src/screens/record_menu";
 import { resetMyDay } from "../src/screens/autoplan";
-import { clearUndo, undoLast } from "../src/notify";
+import { clearUndo, redoLast, undoLast } from "../src/notify";
 import type { Task } from "../src/types";
 import type { Nav } from "../src/screens/shell";
 
@@ -166,14 +166,24 @@ describe("bulk actions", () => {
     expect(["a", "c"].map((id) => changed(store.tasks.get(id)!))).toEqual([false, false]);
   });
 
-  it("keeps the date a task was given since, and Undo puts the others back", async () => {
+  it("keeps the date a task was given since, and undoes and redoes the others", async () => {
     const { store } = await storeWith();
     act(contextOf(store, ["a", "c"]), "Set date", "Tomorrow");
     await wait();
     await store.updateTask("a", { due_on: "2026-11-20" });
     await undoLast();
-    expect(["a", "c"].map((id) => store.tasks.get(id)!.due_on)).toEqual(["2026-11-20", "2026-11-03"]);
-    expect(document.getElementById("note")!.firstChild!.textContent).toBe("This was edited after the change, so undo would lose that edit.");
+    const dates = () => ["a", "c"].map((id) => store.tasks.get(id)!.due_on);
+    const note = () => document.getElementById("note")!.firstChild!.textContent;
+    expect(dates()).toEqual(["2026-11-20", "2026-11-03"]);
+    expect(note()).toBe("Undone, except 1 task edited since.");
+    await redoLast();
+    expect(dates()).toEqual(["2026-11-20", "2026-11-04"]);
+    expect(note()).toBe("Redone: Moved 1 task to tomorrow");
+
+    await store.updateTask("c", { due_on: "2026-11-21" });
+    await undoLast();
+    expect(dates()).toEqual(["2026-11-20", "2026-11-21"]);
+    expect(note()).toBe("This was edited after the change, so undo would lose that edit.");
   });
 
   it("deletes every selected task, and one Undo brings all of them back", async () => {
