@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { afterEach, vi } from "vitest";
+import { afterAll, afterEach, vi } from "vitest";
 
 // The date parser loads its WebAssembly with fetch, which Node has no URL
 // for. Every copy of the module, including ones a test gets after
@@ -17,6 +17,10 @@ vi.mock("../src/wasm/aquamarine_wasm.js", async (original) => {
 // so a wait that fails reports its own assertion.
 const waitFor = vi.waitFor;
 vi.waitFor = (callback, options) => waitFor(callback, typeof options === "number" ? options : { timeout: 5000, ...options });
+
+// The shell imports some modules without waiting for them. One that runs after
+// the file has ended finds no `window`, and that error fails the whole run.
+afterAll(() => vi.dynamicImportSettled());
 
 // jsdom has no user activation; tests run as if the person just pressed
 // something, and a test turns it off to check a refusal.
