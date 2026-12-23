@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutGrid, Maximize2, Menu, PanelLeftClose, Plus, RefreshCw, Search, Settings, X } from "lucide-solid";
 import { Store } from "../store";
+import { memoryStorage } from "../store/shared";
 import { isoDate } from "../format";
 import { NAV } from "../screens/nav";
 import { NARROW } from "./responsive";
@@ -23,18 +24,6 @@ import "../styles/app_head.css";
 // on a narrow screen, where the app's narrow layout takes over.
 const WIDE = { width: 1180, height: 720 };
 const PHONE = { width: 390, height: 760 };
-
-function memoryStorage(): Storage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => void map.set(k, String(v)),
-    removeItem: (k) => void map.delete(k),
-    clear: () => map.clear(),
-    key: (i) => [...map.keys()][i] ?? null,
-    get length() { return map.size; }
-  };
-}
 
 function previewStore(day: PreviewDay) {
   const store = new Store(memoryStorage());
