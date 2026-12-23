@@ -1,0 +1,23 @@
+/* The mark beside a line and the tint of what it is about (ui/mark-dot.tsx).
+   The visible dot is 7 px; the button around it is a 24 px target. */
+.mark-dot { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto; }
+.mark-dot::after { content: ""; position: absolute; inset: 8.5px; translate: var(--mark-shift, 0); border-radius: 50%; background: var(--mark-hue); }
+.mark-dot:is([data-kind="suggestion"], [data-kind="proposal"])::after { background: none; box-shadow: inset 0 0 0 1.5px var(--mark-hue); }
+.mark-dot[data-kind="suggestion"]::after { border-radius: 1px; rotate: 45deg; }
+/* Half of a 7px ring would read as a filled dot. */
+.mark-dot[data-kind="outdated"]::after { inset: 7.5px; background: linear-gradient(0deg, var(--mark-hue) 50%, transparent 50%); box-shadow: inset 0 0 0 1px var(--mark-hue); }
+/* Seen marks of suggestions stay until decided, a step quieter. */
+.mark-dot[data-seen]::after { opacity: 0.55; }
+.mark-dot:focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; border-radius: 50%; }
+@media (hover: hover) and (pointer: fine) { .mark-dot:hover::after { inset: 7.5px; opacity: 1; } .mark-dot[data-kind="outdated"]:hover::after { inset: 6.5px; } }
+
+.mark-tint { --mark-tint: 7%; position: absolute; border-radius: var(--radius); background: color-mix(in srgb, var(--mark-hue) var(--mark-tint), transparent); pointer-events: none; }
+.mark-tint[data-strong] { --mark-tint: 18%; border-radius: var(--radius-sm); }
+.mark-tint.flash { animation: mark-flash 1200ms var(--ease-out) forwards; }
+@keyframes mark-flash { from { background: color-mix(in srgb, var(--mark-hue) 22%, transparent); } to { background: color-mix(in srgb, var(--mark-hue) 7%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .mark-tint.flash { animation: none; } }
+[data-motion="off"] .mark-tint.flash { animation: none; }
+
+/* E-ink: borders and weight, not hue. */
+:root[data-eink="on"] .mark-dot { --mark-hue: var(--ink) !important; }
+:root[data-eink="on"] .mark-tint { background: none; outline: 1px solid var(--ink); }

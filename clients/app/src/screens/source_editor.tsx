@@ -40,7 +40,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     caret: () => view?.state.selection.main.head ?? null,
     anchor: (pos) => {
       const c = view!.coordsAtPos(pos);
-      return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : view!.dom.getBoundingClientRect();
+      return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null;
     },
     focus: () => view?.focus(),
     refresh: () => { if (view) refreshSourceSuggestions(view); },
@@ -142,7 +142,10 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       onFiles: props.attachments ? addFiles : undefined,
       onKey: (e) => picker.key(e) || suggestions.key(e),
       onCursor: (v) => picker.update(typed(v)),
-      extensions: [pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) }),
+      extensions: [pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),
+        // Only the lines near the window are drawn; the rest get their dots as they are scrolled to.
+        EditorView.updateListener.of((u) => { if (u.viewportChanged || u.geometryChanged) suggestions.measure(); }),
+        sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) }),
         // "@" over a selection asks an agent about it (G38) and keeps the text.
         EditorView.inputHandler.of((v, from, to, text) => text === MENTION && from !== to
           && picker.askOn({ text: v.state.sliceDoc(from, to), coords: () => v.coordsAtPos(from), context: v.dom }))]

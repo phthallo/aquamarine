@@ -93,7 +93,7 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 
 **Edit etiquette.** A saved link waits while its note is open or was edited in the last 5 minutes, as any agent's write does ([proposed actions](proposed-actions.md#edit-etiquette)).
 
-**Change marks.** Line suggestions are hollow rings on the line they name. The popover and the sheet use the agent's words: "Link" or "Update line", "Ignore", and the notices "Linked", "Updated", "Ignored".
+**Change marks.** Line suggestions are hollow diamonds on the line they name. The popover and the sheet use the agent's words: "Link" or "Update line", "Ignore", and the notices "Linked", "Updated", "Ignored".
 
 **Needs you.** A change marked margin-only (near links and line updates) never shows there. The other proposals follow the workflow's level.
 

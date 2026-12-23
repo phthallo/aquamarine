@@ -63,6 +63,7 @@ const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../community
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 // The buttons the open suggestion panel shows, by label.
+const proposals = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>(".sg-dots .mark-dot")];
 const shownButtons = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].map((b) => b.textContent || b.getAttribute("aria-label"));
 const choose = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === label)!.click();
 
@@ -5038,12 +5039,8 @@ describe("note references", () => {
       { id: `recipes/${bread}`, kind: "record", title: "Banana bread", collection: "Recipes" }
     ]));
     expect(screen.el.querySelector(".suggest-line")?.textContent).toContain("Added automatically");
-    const mark = await vi.waitFor(() => {
-      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((x) => x.textContent === "greg");
-      expect(m).toBeDefined();
-      return m!;
-    });
-    mark.click();
+    await vi.waitFor(() => expect(proposals(screen.el).map((d) => d.ariaLabel)).toEqual(["Link to Greg"]));
+    proposals(screen.el)[0].click();
     expect(shownButtons()).toEqual(["Link to Greg (People)", "Add to People", "Dismiss", "More options"]);
     choose("Link to Greg (People)");
     expect(view.state.doc.toString()).toBe(`Baking [%Banana bread](aquamarine:recipes/${bread}) with [@Greg](aquamarine:people/${greg}).\n`);
@@ -5081,12 +5078,8 @@ describe("note references", () => {
 
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe(`meet with [@Alice](aquamarine:people/${alice}) on friday\n`), { timeout: 5000 });
     expect([...screen.el.querySelectorAll(".suggest-line")].map((l) => l.textContent)).toEqual(["Added automatically · Undo"]);
-    const mark = await vi.waitFor(() => {
-      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((x) => x.textContent!.startsWith("meet with"));
-      expect(m).toBeDefined();
-      return m!;
-    });
-    mark.click();
+    await vi.waitFor(() => expect(proposals(screen.el).map((d) => d.ariaLabel)).toEqual(["Link to Meet Alice"]));
+    proposals(screen.el)[0].click();
     // The task's card opens with linking to the task as its primary action.
     expect(document.querySelector(".suggest-menu")?.textContent).toContain("Same as Meet Alice");
     choose("Link");
@@ -5167,7 +5160,10 @@ describe("note references", () => {
       return m;
     }, { timeout: 5000 });
     expect(marks.some((m) => m!.startsWith("meet with"))).toBe(true);
-    [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((x) => x.textContent === "alice")!.click();
+    // One dot for the line's two proposals, which lists them.
+    expect(proposals(screen.el)).toHaveLength(1);
+    proposals(screen.el)[0].click();
+    choose("Add person: Alice");
     expect(shownButtons()).toEqual(["Add to People", "Dismiss", "More options"]);
     expect(view.state.doc.toString()).toBe("meet with alice on friday\n");
     screen.dispose!();

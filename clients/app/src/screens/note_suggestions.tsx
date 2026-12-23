@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDay, fmtDayMonth, fmtWeekday, isoDate, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
@@ -28,13 +28,14 @@ import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
 import type { AiLines, AiLineValue } from "../editor/line_values";
-import { ROW_GAP, ROWS_AT, suggestionLane } from "../editor/marks";
+import { DOCK_LEFT, MARK_X, markHue, ROWS_AT, suggestionLane } from "../editor/marks";
 import { deviceLocale, editableNumber, typedValue, type Rates } from "../line_values/calc";
 import { forgetRemembered, lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type RememberScope, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
 import { currencyRates, wantRates } from "../line_values/rates";
 import { sumsOn } from "../line_values/setting";
 import { Calculator, CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
+import { MarkDot, MarkTint, type TintBox } from "../ui/mark-dot";
 import type { Component } from "solid-js";
 import { noteLinkParts, proseDates } from "../note_links";
 import { openTwin } from "../task_twin";
@@ -163,9 +164,10 @@ export interface SuggestEdit {
   // editor's undo history so a redo still waiting stays.
   relink: (markdown: string, link: Link) => void;
   text: (from: number, to: number) => string;
-  // The selection head, and where the menu goes for a match at `pos`.
+  // The selection head, and where `pos` is in the window: null in a line the
+  // editor hasn't drawn.
   caret: () => number | null;
-  anchor: (pos: number) => DOMRect;
+  anchor: (pos: number) => DOMRect | null;
   focus: () => void;
   refresh: () => void;
   composing: () => boolean;
@@ -506,11 +508,22 @@ interface Group { head: string; icon?: Component<LucideProps>; notes?: string[] 
 // `dock`: where the card stands in the margin beside its line, when the
 // pane has room for it.
 // `sheet`: shown along the bottom of a phone-sized window.
-interface Open { key: string; below: number; above: number; left: number; dock: { top: number; left: number; width: number } | null; sheet: boolean }
+// `keys`: the proposals of a line with several, which the card lists.
+interface Open { key: string; keys?: string[]; below: number; above: number; left: number; dock: { top: number; left: number; width: number } | null; sheet: boolean }
 
 // A margin row: the suggestion `key` beside its line, `top` from the top
 // of the page column.
-interface Row { key: string; from: number; to: number; label: string; kind: string; question: boolean; quiet: boolean; top: number }
+interface Row { key: string; from: number; to: number; label: string; kind: string; quiet: boolean; top: number }
+
+// The dot beside a line with proposals: their keys, and the middle of the
+// line from the top of the page column.
+interface Dot { keys: string[]; block: Block; from: number; label: string; outdated: boolean; y: number }
+// Dots closer than this are on one line of text.
+const SAME_LINE = 12;
+// The width of a dot's button (mark-dot.css).
+const DOT_BUTTON = 24;
+// The open key of the list of a line's proposals.
+const LINE = "line|";
 // From ROWS_AT the card docks beside its line, filling the margin up to
 // DOCK_WIDTH and keeping DOCK_EDGE clear (suggestionLane places the rows).
 const DOCK_EDGE = 16;
@@ -519,8 +532,9 @@ const ROW_HEIGHT = 28;
 const SHEET_BELOW = 640;
 
 // An AI proposal on screen, or an accepted one whose words changed since.
+// `link`: the record it would link the words to rather than make a new one.
 type Placed =
-  | { type: "ai"; item: AiShown }
+  | { type: "ai"; item: AiShown; link: string | null }
   | { type: "outdated"; item: AiShown; entry: Accepted; patch: Fields };
 
 // A record made or words linked, with its Undo line after the paragraph,
@@ -645,21 +659,14 @@ function localKind(s: Shown, block: Block | undefined, blocks: Block[], places: 
 // replaces, the people it is with and the lead-in it sits under.
 interface LocalAuto { id: string; v: Shown; block: Block; title: string; fields: Fields; words: { from: number; to: number; text: string }; who: string[]; lead: number | null; list: number | null }
 
-// What the server's label calls a blank field ("due ___"), as the device's
-// plan says it.
-const ADD: Record<string, string> = { due: "due date", at: "date", name: "name", url: "link", title: "title" };
-
-// The server's plan label, "task · due ___", as "task · add due date".
-function labelParts(label: string): PlanPart[] {
-  const parts: PlanPart[] = [];
-  label.split(BLANK).forEach((text, i, all) => {
-    if (i === all.length - 1) { if (text) parts.push(text); return; }
-    const word = text.match(/(\p{L}+)\s*$/u);
-    const before = word ? text.slice(0, word.index) : text;
-    if (before) parts.push(before);
-    parts.push({ add: word ? ADD[word[1].toLowerCase()] ?? word[1] : "value" });
-  });
-  return parts;
+// What a proposal would do, for its dot and the list of a line's proposals.
+function proposalLabel(p: Placed, src: SuggestSource) {
+  const { kind, fields } = p.item.suggestion;
+  const name = fields.title || fields.name || p.item.text;
+  if (p.type === "outdated") return `Update ${p.entry.made.type}: ${name}`;
+  if (p.link) return `Link to ${p.link}`;
+  if (kind !== "note" && kind !== "link") return `Add ${kind}: ${fields.name && kind === "person" ? fields.name : name}`;
+  return src.note(name) ? `Link to ${name}` : `Create note: ${name}`;
 }
 
 // Whether `title` is the open note's own title or alias.
@@ -797,7 +804,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (!shown) return;
       setCard(null);
       setBatch(null);
-      setOpen({ key: VALUE + key, ...placeAt(edit.anchor(shown.block.from + shown.block.text.length)) });
+      setOpen({ key: VALUE + key, ...placeAt(anchorOf(shown.block.from + shown.block.text.length)) });
     }
   };
 
@@ -807,6 +814,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   let base: Result = { visible: [], plan: null };
   let blocks: Block[] = [];
   let places: Place[] = [];
+  let lastCaret: { pageId: string | null; at: number } | null = null;
   let todoMap = new Map<number, number>();
   // Read once per frame; null until a frame needs them.
   let frameRecords: AiCandidate[] | null = null;
@@ -867,19 +875,38 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // The AI's new tasks and events shown in this frame, by the lead-in or
   // heading their lines sit under.
   const batches = new Map<number, AiShown[]>();
+  // The dot that opened the card from the keyboard, which Escape returns to.
+  let returnTo: HTMLElement | null = null;
   const closeMenu = () => {
+    returnTo = null;
     setOpen(null);
     setCard(null);
     setBatch(null);
   };
+  // A press outside the card closes it. A dot closes its own.
+  createEffect(on(() => open() != null, (on) => {
+    if (!on) return;
+    const outside = (e: PointerEvent) => {
+      const to = e.target as Element | null;
+      if (!menuEl?.contains(to) && !to?.closest?.(".sg-dots")) closeMenu();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    onCleanup(() => document.removeEventListener("pointerdown", outside, true));
+  }));
 
   // The margin: the page column, where its text ends (from the column's
   // left) and the room from there to the pane's right edge.
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
   const [geom, setGeom] = createSignal({ left: 0, free: 0 }, { equals: (a, b) => a.left === b.left && a.free === b.free });
   const [rows, setRows] = createSignal<Row[]>([]);
+  const [dots, setDots] = createSignal<Dot[]>([]);
+  // The first key of the dot under the pointer or with the focus.
+  const [hot, setHot] = createSignal<string | null>(null);
   const lane = () => suggestionLane(geom().free);
   const mode = () => lane().mode;
+  // The middles of a proposal's dot and of its button past the text. A
+  // narrow pane keeps both clear of its edge, or it would scroll sideways.
+  const dotAt = createMemo(() => ({ dot: Math.min(MARK_X, geom().free - 8), button: Math.min(MARK_X, geom().free - DOT_BUTTON / 2) }));
   const resized = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureSoon()) : null;
   onCleanup(() => resized?.disconnect());
   let frameId = 0;
@@ -893,7 +920,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (host && resized) { resized.observe(host); resized.observe(host.closest(".main") ?? host.parentElement ?? host); }
       setHostEl(host);
     }
-    if (!host || !host.isConnected) { setRows([]); return; }
+    if (!host || !host.isConnected) { setRows([]); setDots([]); return; }
     const box = host.getBoundingClientRect();
     const left = box.width - (parseFloat(getComputedStyle(host).paddingRight) || 0);
     // Up to the pane's vertical scrollbar, which takes room from its content.
@@ -902,13 +929,73 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     setGeom({ left, free: Math.floor(right - box.left - left) });
     let last = -Infinity;
     const gap = mode() === "rows" ? ROW_HEIGHT + 4 : 12;
+    const lines = dotsOf(latest, box.top);
+    setDots(lines);
     setRows(rowItems(latest)
-      .map((r) => ({ ...r, top: edit.anchor(r.from).top - box.top }))
+      .flatMap((r) => {
+        const at = edit.anchor(r.from);
+        if (!at) return [];
+        // A narrow margin has room for one dot on a line: the proposals'. The
+        // others' words still open their card.
+        const crowded = mode() === "dots" && r.kind !== "answer" && at.height > 0 && lines.some((d) => Math.abs(d.y - middle(at, box.top)) < SAME_LINE);
+        return crowded ? [] : [{ ...r, top: at.top - box.top }];
+      })
       .sort((a, b) => a.top - b.top)
       .map((r) => { const top = Math.max(r.top, last + gap); last = top; return { ...r, top }; }));
   }
 
-  // One row per suggestion shown: the device's matches, then the AI's.
+  const middle = (at: DOMRect, top: number) => at.top + at.height / 2 - top;
+
+  // Where a card about `pos` opens: at the page column when its line isn't drawn.
+  const anchorOf = (pos: number) => edit.anchor(pos) ?? (edit.host() ?? document.body).getBoundingClientRect();
+
+  // One dot for each line with proposals, in the order of the text. `top` is
+  // the page column's. Table cells side by side are blocks of one line.
+  function dotsOf(r: Result, top: number): Dot[] {
+    const src = source();
+    if (!src) return [];
+    const out: (Dot & { labels: string[] })[] = [];
+    const found = [...new Set((r.extra ?? []).map((x) => x.key))].flatMap((key) => { const p = placed.get(key); return p ? [{ key, p }] : []; });
+    for (const { key, p } of found.sort((a, b) => a.p.item.from - b.p.item.from)) {
+      const { from, block } = p.item;
+      const at = edit.anchor(from);
+      if (!at) continue;
+      const y = middle(at, top);
+      const label = proposalLabel(p, src);
+      const outdated = p.type === "outdated";
+      const line = out.find((d) => Math.abs(d.y - y) < SAME_LINE && (d.block === block || at.height > 0));
+      if (!line) { out.push({ keys: [key], block, from, y, label, outdated, labels: [label] }); continue; }
+      line.keys.push(key);
+      line.labels.push(label);
+      line.outdated &&= outdated;
+      line.label = `${line.keys.length} suggestions: ${line.labels.join(", ")}`;
+    }
+    return out;
+  }
+
+  // The words of the proposals whose dot is pointed at or whose card is open.
+  const tints = createMemo<TintBox[]>(() => {
+    const host = hostEl();
+    const o = open();
+    const keys = new Set([...(o ? o.keys ?? [o.key] : []), ...(dots().find((d) => d.keys[0] === hot())?.keys ?? [])]);
+    if (!host || !keys.size) return [];
+    const box = host.getBoundingClientRect();
+    const out: TintBox[] = [];
+    for (const el of host.querySelectorAll<HTMLElement>("[data-suggest-extra]")) {
+      if (!keys.has(el.dataset.suggestExtra!) || !placed.has(el.dataset.suggestExtra!)) continue;
+      for (const r of el.getClientRects()) {
+        const next = { left: r.left - box.left, top: r.top - box.top, width: r.width, height: r.height };
+        // A name inside a longer proposal splits it; the pieces are one tint.
+        const last = out.at(-1);
+        if (last && Math.abs(last.top - next.top) < 1 && Math.abs(last.left + last.width - next.left) < 1) last.width += next.width;
+        else out.push(next);
+      }
+    }
+    return out;
+  });
+
+  // One row per suggestion without a dot: the device's matches, mistakes
+  // and kept answers.
   function rowItems(r: Result): Omit<Row, "top">[] {
     const out: Omit<Row, "top">[] = [];
     const seen = new Set<string>();
@@ -918,24 +1005,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const ref = v.refs[0];
       const kind = v.kind === "date" ? "date" : ref.kind === "record" && ref.person ? "person" : ref.kind;
       const label = ref.kind === "note" ? ref.title : ref.kind === "record" ? ref.saved ?? ref.name : ref.kind === "tag" ? `#${ref.name}` : v.text;
-      out.push({ key: v.key, from: v.from, to: v.to, label, kind, question: false, quiet: true });
+      out.push({ key: v.key, from: v.from, to: v.to, label, kind, quiet: true });
     }
-    for (const x of r.extra ?? []) {
-      const c = checksShown.get(x.key);
-      if (c) { out.push({ key: x.key, from: c.from, to: c.to, label: c.check.message, kind: "check", question: false, quiet: false }); continue; }
-      const p = placed.get(x.key);
-      if (!p || seen.has(x.key)) continue;
-      seen.add(x.key);
-      const { item } = p;
-      const sug = item.suggestion;
-      if (p.type === "outdated") { out.push({ key: x.key, from: item.from, to: item.to, label: `Update ${KIND_NAME[p.entry.made.type].toLowerCase()}`, kind: "outdated", question: false, quiet: false }); continue; }
-      out.push({ key: x.key, from: item.from, to: item.to, label: sug.fields.title || sug.fields.name || item.text, kind: sug.kind, question: sug.blanks.length > 0, quiet: false });
-    }
+    for (const c of checksShown.values()) out.push({ key: c.key, from: c.from, to: c.to, label: c.check.message, kind: "check", quiet: false });
     // Kept answers beside their words; one whose words are gone, at the end.
     for (const c of source()?.comments() ?? []) {
       const at = c.data ? edit.find(c.data.quote) : null;
       const from = at ?? edit.end();
-      out.push({ key: ANSWER + c.id, from, to: from, label: c.data?.question ?? "Answer on a locked note", kind: "answer", question: false, quiet: false });
+      out.push({ key: ANSWER + c.id, from, to: from, label: c.data?.question ?? "Answer on a locked note", kind: "answer", quiet: false });
     }
     return out;
   }
@@ -953,8 +1030,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const popover = { below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)), dock: null, sheet };
     const host = hostEl();
     if (sheet || !host || geom().free < ROWS_AT) return popover;
-    const width = Math.min(DOCK_WIDTH, geom().free - ROW_GAP - DOCK_EDGE);
-    return { ...popover, dock: { top: anchor.top - host.getBoundingClientRect().top, left: geom().left + ROW_GAP, width } };
+    const width = Math.min(DOCK_WIDTH, geom().free - DOCK_LEFT - DOCK_EDGE);
+    return { ...popover, dock: { top: anchor.top - host.getBoundingClientRect().top, left: geom().left + DOCK_LEFT, width } };
   }
 
   const anyOn = () => { const s = source(); return !!s && (s.on() || s.ai().on); };
@@ -1056,6 +1133,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const accepted = s.ai().on ? s.accepted.load() : [];
     const present = (quote: string) => frame.blocks.some((b) => b.text.includes(quote));
     let shownAi: AiShown[] = [];
+    const links = new Map<AiShown, string>();
     const taken: Shown[] = [];
     const outdated: Extra[] = [];
     // Suggestions about the same thing are one proposal under the first;
@@ -1105,6 +1183,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (under.length && !named) continue;
       if (kind === "person" && !s.person && !entries.length) continue;
       if (kind === "link" && !sug.fields.title) continue;
+      // The open note can't link to itself, which leaves nothing to propose.
+      if ((kind === "note" || kind === "link") && !entries.length && ownTitle(s, sug.fields.title ?? "")) continue;
       // Words already linked to a task or event are done, until the server
       // answers their new text.
       if ((kind === "task" || kind === "event") && linksRecord(item)) continue;
@@ -1136,6 +1216,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         continue;
       }
       shownAi.push(item);
+      const known = same && viaLink ? same.record.title : entries[0]?.name;
+      if (known) links.set(item, known);
       const lead = (kind === "task" || kind === "event") && !viaLink ? leadOf(frame.blocks.indexOf(item.block)) : null;
       if (lead != null) batches.set(lead, [...(batches.get(lead) ?? []), item]);
     }
@@ -1147,7 +1229,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       queueMicrotask(() => void applyLocal(a, block, pass));
     }
     visible.sort((a, b) => a.from - b.from);
-    // A day or time under an AI task or event is underlined once, as the AI's.
+    // A day or time under an AI task or event is offered once, by the AI's.
     visible = visible.filter((v) => !taken.includes(v) && (v.kind !== "date" || !shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to)));
 
     const pageNow = s.pageId();
@@ -1164,7 +1246,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       ]
     };
 
-    const distance = (x: { from: number; to: number }) => (caret == null ? x.from : x.to < caret ? caret - x.to : x.from > caret ? x.from - caret : 0);
+    // Without the focus, the same ones stay: those nearest the last caret.
+    if (caret != null) lastCaret = { pageId: pageNow, at: caret };
+    const near = lastCaret?.pageId === pageNow ? lastCaret.at : 0;
+    const distance = (x: { from: number; to: number }) => (x.to < near ? near - x.to : x.from > near ? x.from - near : 0);
     const nearest = [...visible.map((v) => ({ at: v, ai: false })), ...shownAi.map((a) => ({ at: a, ai: true }))]
       .sort((a, b) => distance(a.at) - distance(b.at))
       .slice(0, MAX_VISIBLE);
@@ -1172,7 +1257,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     shownAi = shownAi.filter((a) => nearest.some((n) => n.at === a));
     const extra: Extra[] = [...outdated];
     for (const item of shownAi) {
-      placed.set(item.key, { type: "ai", item });
+      placed.set(item.key, { type: "ai", item, link: links.get(item) ?? null });
       extra.push({ from: item.from, to: item.to, key: item.key, style: "ai" });
     }
     extra.push(...also.filter((x) => placed.has(x.key)));
@@ -1185,15 +1270,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       }
     }
 
-    // A day under an AI task or event is named once, by the AI's part.
+    // A day under an AI task or event is named by the proposal's dot.
     const underAi = (key: string) => {
       const v = input.visible.find((x) => x.key === key);
       return v?.kind === "date" && shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to);
     };
     const own = s.on() && input.plan ? input.plan.items.filter((i) => !(i.key && underAi(i.key))).map((i) => (i.key && !visible.some((v) => v.key === i.key) ? { parts: i.parts } : i)) : [];
-    let plan = own.length ? { ...input.plan!, items: own } : null;
-    const labels = caretBlock ? shownAi.filter((a) => a.block === caretBlock).map((a) => ({ parts: labelParts(a.suggestion.label), key: a.key, kind: a.suggestion.kind })) : [];
-    if (labels.length) plan = { at: plan?.at ?? caretBlock!.from + caretBlock!.text.length, items: [...(plan?.items ?? []), ...labels] };
+    const plan = own.length ? { ...input.plan!, items: own } : null;
 
     const lines: Line[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
@@ -1292,7 +1375,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function batchFor(item: AiShown): Batch | null {
     const lead = leadOf(blocks.indexOf(item.block));
     if (lead == null) return null;
-    const rows: BatchRow[] = (batches.get(lead) ?? []).flatMap((it) => {
+    const rows = batchRows(batches.get(lead) ?? []);
+    if (rows.length < 2 || !rows.some((r) => r.item === item)) return null;
+    const day = contextDay(blocks, { chain: [lead], leadIn: true }, source()?.anchor() ?? isoDate(new Date()));
+    return { summary: batchSummary(rows, day?.text ?? null, plainLine(blocks[lead].text).replace(/:\s*$/, "")), rows };
+  }
+
+  // The tasks and events among `items` that are complete enough to add.
+  function batchRows(items: AiShown[]): BatchRow[] {
+    return items.flatMap((it) => {
       const sug = it.suggestion;
       const blank = (field: string) => sug.blanks.includes(field);
       const tf = taskFields(it);
@@ -1305,9 +1396,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       };
       return canAdd(draft) ? [{ ...draft, item: it }] : [];
     });
-    if (rows.length < 2 || !rows.some((r) => r.item === item)) return null;
-    const day = contextDay(blocks, { chain: [lead], leadIn: true }, source()?.anchor() ?? isoDate(new Date()));
-    return { summary: batchSummary(rows, day?.text ?? null, plainLine(blocks[lead].text).replace(/:\s*$/, "")), rows };
   }
 
   // Makes every checked row, one at a time so each is remembered as
@@ -1677,31 +1765,16 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const o = open();
       // The card holds what it needs, so an answer that replaces its
       // underline leaves it open.
-      if (o && !card() && !o.key.startsWith(ANSWER) && !o.key.startsWith(VALUE) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) closeMenu();
+      if (o && !card() && !o.key.startsWith(ANSWER) && !o.key.startsWith(VALUE) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !(o.keys ?? [o.key]).some((k) => placed.has(k))) closeMenu();
       measureSoon();
     },
-    // A day or an AI task or event opens its card at once, or the grouped
-    // card of its lead-in; the rest open their menu.
-    onPick(picked, anchor) {
-      const first = alias.get(picked);
-      const key = first && latest.visible.some((v) => v.key === first) ? first : picked;
-      setIndex(0);
-      setRelated(null);
-      setQuestion("");
-      setCard(null);
-      setBatch(null);
-      setOpen({ key, ...placeAt(anchor) });
-      actions().find((a) => a.batch || a.card)?.run();
-    },
+    onPick(key, anchor) { returnTo = null; pick(key, anchor); },
     onLine: (key) => (key === "status" ? source()?.settings?.() : key.startsWith("trust|") ? trust(key.slice(6) as PolicyKind) : void undo(key)),
-    // The plan item of a task or event opens the grouped card of its
-    // lead-in, else its own card, with the day or time ready to fill when
-    // the item lacks one.
+    // The plan item of a task or event opens its card, with the day or time
+    // ready to fill when the item lacks one.
     onPlan(key, anchor) {
       const item = latest.plan?.items.find((i) => i.key === key);
       hooks.onPick(key, anchor);
-      const group = item?.kind ? actions().find((a) => a.batch) : undefined;
-      if (group) { group.run(); return; }
       const make = item?.kind ? actions().find((a) => a.card === item.kind) : undefined;
       if (!item || !make) return;
       make.run();
@@ -1714,6 +1787,71 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function close(refocus = true) {
     closeMenu();
     if (refocus) edit.focus();
+  }
+
+  // Closes the card back to the dot it was opened from with the keyboard.
+  function leave() {
+    const to = returnTo;
+    closeMenu();
+    if (to?.isConnected) to.focus();
+    else edit.focus();
+  }
+
+  function openMenu(key: string, anchor: DOMRect, keys?: string[]) {
+    setIndex(0);
+    setRelated(null);
+    setQuestion("");
+    setCard(null);
+    setBatch(null);
+    setOpen({ key, ...(keys ? { keys } : {}), ...placeAt(anchor) });
+  }
+
+  // A day or an AI task or event opens its card at once, or the grouped card
+  // of its lead-in; the rest open their menu.
+  function pick(picked: string, anchor: DOMRect) {
+    const first = alias.get(picked);
+    openMenu(first && latest.visible.some((v) => v.key === first) ? first : picked, anchor);
+    actions().find((a) => a.batch || a.card)?.run();
+  }
+
+  // Whether the open card or list is about the dot's line.
+  const isOpen = (d: Dot) => { const o = open(); return !!o && d.keys.some((k) => (o.keys ?? [o.key]).includes(k)); };
+
+  // Opens the proposals of one line: the only one's card, the grouped card
+  // when all are new tasks and events, else a list to pick from. `el` is the
+  // dot when the keyboard pressed it.
+  function pickDot(d: Dot, el: HTMLElement | null = null) {
+    if (isOpen(d)) { if (returnTo) leave(); else closeMenu(); return; }
+    returnTo = el;
+    const anchor = anchorOf(d.from);
+    if (d.keys.length === 1) { pick(d.keys[0], anchor); return; }
+    openMenu(LINE + d.keys[0], anchor, d.keys);
+    const fresh = d.keys.flatMap((k) => { const p = placed.get(k); return p?.type === "ai" && !p.link ? [p.item] : []; });
+    const rows = batchRows(fresh.filter((i) => i.suggestion.kind === "task" || i.suggestion.kind === "event"));
+    if (rows.length < d.keys.length) return;
+    setSkipped(new Set<BatchRow>());
+    setBatch({ summary: batchSummary(rows, null, ""), rows });
+  }
+
+  // The list of a line's proposals; each opens its own card.
+  function lineGroups(keys: string[], src: SuggestSource, run: (fn: () => void) => () => void): Group[] {
+    const here = keys.flatMap((key) => { const p = placed.get(key); return p ? [{ key, p }] : []; });
+    const actions: Action[] = here.map(({ key, p }) => ({ label: proposalLabel(p, src), run: () => {
+      // The editor doesn't take the focus: on a phone its keyboard would open.
+      const from = returnTo;
+      closeMenu();
+      from?.focus();
+      returnTo = from;
+      pick(key, anchorOf(p.item.from));
+    } }));
+    const ai = here.flatMap(({ p }) => (p.type === "ai" ? [p.item] : []));
+    if (ai.length) actions.push({ label: ai.length > 1 ? "Dismiss all" : "Dismiss", slot: "dismiss", run: run(() => { ai.forEach((item) => dismissAi(item, src)); edit.refresh(); }) });
+    return here.length ? [{ head: `${here.length} ${here.length === 1 ? "suggestion" : "suggestions"}`, icon: ListChecks, actions }] : [];
+  }
+
+  function dismissAi(item: AiShown, src: SuggestSource) {
+    dismissed.add(aiQuote(item));
+    src.count(item.suggestion.kind, "dismissed", { key: aiQuote(item), text: item.text });
   }
 
   // Words to look for related records with.
@@ -1927,7 +2065,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         else if (!note && !own && !entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }
-    actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(aiQuote(item)); src.count(sug.kind, "dismissed", { key: aiQuote(item), text: item.text }); edit.refresh(); }) });
+    actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => { dismissAi(item, src); edit.refresh(); }) });
     return [{ head: name, icon: iconFor(sug.kind), actions }];
   }
 
@@ -1938,11 +2076,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const run = (fn: () => void) => () => { close(); fn(); };
     const s = shown();
     const p = s ? null : placed.get(o.key);
-    const groups = s ? localGroups(s, src, run) : p ? aiGroups(p, src, run) : [];
+    const groups = o.keys ? lineGroups(o.keys, src, run) : s ? localGroups(s, src, run) : p ? aiGroups(p, src, run) : [];
     if (!groups.length) return [];
     const words = related();
     if (words == null) {
-      groups[0].actions.push({ label: "Find related", slot: "more", run: () => { setIndex(0); setRelated(term()); } });
+      if (!o.keys) groups[0].actions.push({ label: "Find related", slot: "more", run: () => { setIndex(0); setRelated(term()); } });
     } else {
       const found = src.related(words);
       groups.push({ head: "Related", notes: found.length ? undefined : ["Nothing related on this device"], actions: found.map((r) => ({ label: r.label, run: run(r.open) })) });
@@ -1959,25 +2097,44 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function menuText() {
     const s = shown();
     if (s) return s.text;
-    return placed.get(open()?.key ?? "")?.item.text ?? "";
+    const o = open();
+    const item = placed.get(o?.keys?.[0] ?? o?.key ?? "")?.item;
+    return (o?.keys ? item?.block.text : item?.text) ?? "";
   }
 
-  // Opens the menu of the underline the caret is in, if any: a match on
-  // the device first, then the AI's.
+  // Opens the card of the words the caret is in, if any: a match on the
+  // device first, then the AI's. Elsewhere in the line, the nearest dot's.
   function openAtCaret() {
     const at = edit.caret();
     if (at == null) return false;
     const s = latest.visible.find((v) => at >= v.from && at <= v.to);
     const x = s ? null : (latest.extra ?? []).find((v) => at >= v.from && at <= v.to);
     const hit = s ?? x;
-    if (hit) hooks.onPick(hit.key, edit.anchor(hit.from));
-    return !!hit;
+    if (hit) { hooks.onPick(hit.key, anchorOf(hit.from)); return true; }
+    const away = (d: Dot) => Math.abs(d.from - at);
+    const dot = dotsOf(latest, 0).filter((d) => at >= d.block.from && at <= d.block.from + d.block.text.length).sort((a, b) => away(a) - away(b))[0];
+    if (dot) pickDot(dot);
+    return !!dot;
   }
+
+  // On a dot, whose own Enter and Space open the card: with its card open and
+  // the focus still here, the keys move through it as from the editor.
+  // Another dot's card only closes, on Escape.
+  function dotKey(e: KeyboardEvent, d: Dot) {
+    if (!open() || !["Enter", "Escape", "ArrowDown", "ArrowUp"].includes(e.key)) return;
+    if (!isOpen(d)) { if (e.key === "Escape") { e.preventDefault(); closeMenu(); } return; }
+    if (e.repeat && e.key === "Enter") e.preventDefault();
+    else key(e);
+  }
+
+  // The row that Enter would choose, for a screen reader: the focus stays on
+  // the dot or in the editor while the arrow keys move through the menu.
+  const highlighted = () => (open() && !card() && !batch() && (keyed() || returnTo) ? actions()[index()]?.label ?? "" : "");
 
   function key(e: KeyboardEvent) {
     if (card() || batch()) {
       if (e.key !== "Escape") { closeMenu(); return false; }
-      close();
+      leave();
       e.preventDefault();
       e.stopPropagation();
       return true;
@@ -1989,7 +2146,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       return true;
     }
     const n = actions().length;
-    if (e.key === "Escape") close();
+    if (e.key === "Escape") leave();
     else if (e.key === "ArrowDown" && n) { setKeyed(true); setIndex((index() + 1) % n); }
     else if (e.key === "ArrowUp" && n) { setKeyed(true); setIndex((index() - 1 + n) % n); }
     else if (e.key === "Enter" && n) actions()[index()]?.run();
@@ -2001,7 +2158,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   function askKey(e: KeyboardEvent) {
     e.stopPropagation();
-    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key === "Escape") { e.preventDefault(); leave(); return; }
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault();
     const q = question().trim();
@@ -2016,7 +2173,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     e.stopPropagation();
     const c = card();
     if (!c) return;
-    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key === "Escape") { e.preventDefault(); leave(); return; }
     if (e.key !== "Enter" || e.isComposing || (e.target as HTMLElement).tagName === "BUTTON") return;
     e.preventDefault();
     if (c.same && c.linkFirst) linkSame(c);
@@ -2027,7 +2184,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     e.stopPropagation();
     const b = batch();
     if (!b) return;
-    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key === "Escape") { e.preventDefault(); leave(); return; }
     if (e.key !== "Enter" || e.isComposing || (e.target as HTMLElement).tagName === "BUTTON") return;
     e.preventDefault();
     void addBatch(b);
@@ -2277,14 +2434,18 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     );
   };
 
-  // A line from the end of the words to the docked card, level with them.
+  // A line from the end of the words to the docked card, level with them. A
+  // proposal's words are tinted instead: under them it would look like an
+  // underline.
   const connector = (o: Open) => {
+    if (o.keys || placed.has(o.key)) return null;
     rows();
     const host = hostEl();
     const span = openSpan();
     if (!o.dock || !host || !span) return null;
     const box = host.getBoundingClientRect();
     const end = edit.anchor(span.to);
+    if (!end) return null;
     const left = end.left - box.left + 2;
     return { top: end.bottom - box.top - 2, left, width: Math.max(0, o.dock.left - left) };
   };
@@ -2306,10 +2467,24 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         <Portal mount={host()}>
           <div class="sg-rows" data-mode={mode()} style={{ left: `${geom().left + lane().left}px`, width: `${lane().width}px`, "--sg-room": `${geom().free - lane().left - lane().width}px` }}>
             <For each={rows()}>{(r) => (
-              <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} question={r.question} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
-                onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
+              <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
+                onPick={() => hooks.onPick(r.key, anchorOf(r.from))} />
             )}</For>
           </div>
+          <div class="sg-dots" style={{ "--sg-room": `${geom().free - dotAt().button - DOT_BUTTON / 2}px`, "--sg-text": `${DOT_BUTTON / 2 - dotAt().button}px` }}>
+            <For each={tints()}>{(box) => <MarkTint box={box} hue={markHue("agent")} strong />}</For>
+            {/* By key, so a focused dot stays its line's while the editor draws other lines. */}
+            <For each={dots().map((d) => d.keys[0])}>{(first) => {
+              const d = createMemo<Dot>((was) => dots().find((x) => x.keys[0] === first) ?? was!);
+              return (
+                <MarkDot x={geom().left + dotAt().dot} shift={dotAt().dot - dotAt().button} y={d().y} hue={markHue("agent")} kind={d().outdated ? "outdated" : "proposal"}
+                  label={d().label} title={d().label} open={isOpen(d())}
+                  onPointerEnter={() => setHot(first)} onPointerLeave={() => setHot(null)} onFocus={() => setHot(first)} onBlur={() => setHot(null)}
+                  onMouseDown={(e) => e.preventDefault()} onKeyDown={(e) => dotKey(e, d())} onClick={(e) => pickDot(d(), e.detail === 0 ? e.currentTarget : null)} />
+              );
+            }}</For>
+          </div>
+          <div class="sr-only" role="status">{highlighted()}</div>
           <Show when={open()?.dock && (valueOpen() || checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => (
             <>
               <Show when={connector(o())}>{(line) => <div class="sg-connector" aria-hidden="true" style={{ top: `${line().top}px`, left: `${line().left}px`, width: `${line().width}px` }} />}</Show>
@@ -2334,5 +2509,5 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!open() || open()!.dock || (menuEl && target instanceof Node && menuEl.contains(target))) return;
     close(false);
   };
-  return { hooks, key, view, holdsFocus, close: () => close(false), scrolled, openAtCaret: () => { edit.focus(); openAtCaret(); } };
+  return { hooks, key, view, holdsFocus, close: () => close(false), scrolled, measure: measureSoon, openAtCaret: () => { edit.focus(); openAtCaret(); } };
 }

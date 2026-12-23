@@ -215,14 +215,26 @@ export function rangesOf(el: Element, runs: string[]): Range[] {
 export const MARGIN = 48;
 // From the text's right edge to the middle of a mark, whose button is 24px.
 export const MARK_X = 18;
+// The middle of a mark on a line that has a dot of the AI's proposals too.
+export const MARK_BESIDE = 42;
 
-// Suggestions in the same margin (note_suggestions.tsx): rows with labels
-// from ROWS_AT, only dots below it. A narrow pane leaves less margin than
+// Where a mark at the height `y` goes past the text's right edge: to the
+// right of the nearest dot of the AI's proposals when that is on its line,
+// as far as the button fits in the `free` px of margin.
+export function markPlace(y: number, dots: number[], free: number): { x: number; y: number } {
+  const near = dots.reduce<number | null>((best, at) => (best == null || Math.abs(at - y) < Math.abs(best - y) ? at : best), null);
+  return near != null && Math.abs(near - y) <= 12 ? { x: Math.min(MARK_BESIDE, free - 12), y: near } : { x: MARK_X, y };
+}
+
+// The other suggestions in the same margin (note_suggestions.tsx): rows with
+// labels from ROWS_AT, only dots below it. A narrow pane leaves less margin than
 // the dots need: they move left into the text column's padding rather than
 // past the pane's edge, which would give the pane a horizontal scrollbar. A
 // margin wide enough for change marks puts the dots past the marks' lane.
 export const ROWS_AT = 180;
-export const ROW_GAP = 24;
+// Where a docked card starts past the text: clear of the dots' focus rings.
+export const DOCK_LEFT = MARK_X + 14;
+const ROWS_LEFT = MARK_BESIDE + 6;
 const ROW_WIDTH = 220;
 const DOT_WIDTH = 16;
 const DOT_EDGE = 4;
@@ -230,7 +242,7 @@ const DOT_EDGE = 4;
 // Where the suggestions' lane starts past the text's right edge, and how
 // wide it is, given `free` px from that edge to the pane's.
 export function suggestionLane(free: number): { mode: "rows" | "dots"; left: number; width: number } {
-  if (free >= ROWS_AT) return { mode: "rows", left: ROW_GAP, width: Math.min(ROW_WIDTH, free - ROW_GAP - 16) };
+  if (free >= ROWS_AT) return { mode: "rows", left: ROWS_LEFT, width: Math.min(ROW_WIDTH, free - ROWS_LEFT - 16) };
   return { mode: "dots", left: Math.min(free >= MARGIN ? MARK_X + 12 : 6, free - DOT_WIDTH - DOT_EDGE), width: DOT_WIDTH };
 }
 

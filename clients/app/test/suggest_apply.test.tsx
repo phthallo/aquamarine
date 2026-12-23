@@ -20,8 +20,7 @@ beforeAll(() => {
 });
 afterEach(() => { document.body.innerHTML = ""; });
 
-// The AI's link suggestions for the first paragraph it is asked about: the
-// words, and the note title it names.
+// The AI's link suggestions: the words, and the note title it names.
 type AiLinks = [words: string, title: string][];
 
 async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null) {
@@ -33,11 +32,10 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   if (ai) server.me.user.ai_enabled = true;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
-    const p = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs[0];
-    const suggestions = ai.map(([words, name]) => {
+    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name]) => {
       const at = p.text.indexOf(words);
       return { paragraph_id: p.id, span: [at, at + words.length], kind: "link", fields: { title: name }, blanks: [], confidence: 0.8, label: `Link · ${name}` };
-    }).filter((s) => s.span[0] >= 0);
+    })).filter((s) => s.span[0] >= 0);
     return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
@@ -86,15 +84,128 @@ describe("the open note as a link target", () => {
 
   it("is never offered when the AI names it, while another note still is", async () => {
     const t = await edit("Health", "", "Source", [["my routine", "Health"], ["long swims", "Swimming"]]);
-    const view = EditorView.findFromDOM(t.screen.el.querySelector<HTMLElement>(".source-host .cm-editor")!)!;
-    view.dispatch({ changes: { from: 0, insert: "Notes on my routine and long swims.\n" } });
-    await vi.waitFor(() => expect(t.marks(".source-host .suggest-ai")).toEqual(["my routine", "long swims"]), { timeout: 5000 });
-    const mark = (words: string) => [...t.screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((m) => m.textContent === words)!;
-    mark("long swims").click();
+    write(t.screen.el, "Notes on my routine and long swims.\n");
+    await vi.waitFor(() => expect(dots(t.screen.el).map((d) => d.ariaLabel)).toEqual(["Create note: Swimming"]), { timeout: 5000 });
+    t.screen.dispose!();
+  });
+});
+
+const source = (el: Element) => EditorView.findFromDOM(el.querySelector<HTMLElement>(".source-host .cm-editor")!)!;
+const write = (el: Element, insert: string) => source(el).dispatch({ changes: { from: 0, insert } });
+const dots = (el: Element) => [...el.querySelectorAll<HTMLButtonElement>(".sg-dots .mark-dot")];
+const names = (el: Element) => dots(el).map((d) => d.ariaLabel);
+// Gives each line of the source editor its own height, which jsdom doesn't;
+// lines from `undrawn` on have none, as far below the window.
+function layOut(el: Element, undrawn = Infinity) {
+  const view = source(el);
+  view.coordsAtPos = (pos) => {
+    const line = view.state.doc.lineAt(pos).number;
+    return line >= undrawn ? null : { left: 10, right: 11, top: line * 40, bottom: line * 40 + 16 };
+  };
+}
+// A key press as a browser makes it: Enter clicks the button unless a
+// handler prevented it.
+function press(el: HTMLElement, key: string) {
+  el.focus();
+  if (el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })) && key === "Enter") el.click();
+}
+
+describe("the dot of the AI's proposals", () => {
+  it.each(["Edit", "Source"] as const)("opens the card in %s; a press on the words opens nothing", async (mode) => {
+    const t = await edit("Trip", "", "Source", [["long swims", "Swimming"]]);
+    write(t.screen.el, "Notes on long swims.\n");
+    const shown = () => vi.waitFor(() => { expect(dots(t.screen.el)).toHaveLength(1); return dots(t.screen.el); }, { timeout: 8000 });
+    await shown();
+    // The answer stays with the note's text in the other editor.
+    if (mode === "Edit") {
+      t.screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Edit]")!.click();
+      await vi.waitFor(() => expect(t.marks(".rich-host .suggest-ai")).toEqual(["long swims"]), { timeout: 10000 });
+    }
+    const [dot] = await shown();
+    const words = [...t.screen.el.querySelectorAll<HTMLElement>("[data-suggest-extra]")].find((w) => w.textContent === "long swims")!;
+    words.click();
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    dot.click();
     expect(t.buttons()).toContain("Create note");
-    mark("my routine").click();
-    expect(t.buttons()).not.toContain("Link to Health");
-    expect(t.buttons()).not.toContain("Create note");
+    expect(dot.ariaExpanded).toBe("true");
+    dot.click();
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    t.screen.dispose!();
+  });
+
+  it("stands once for a line with two proposals and opens either", async () => {
+    const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"]]);
+    write(t.screen.el, "Notes on morning stretches and long swims.\n");
+    await vi.waitFor(() => expect(dots(t.screen.el).map((d) => d.ariaLabel)).toEqual(["2 suggestions: Create note: Stretching, Create note: Swimming"]), { timeout: 5000 });
+    // Reading, with the focus out of the editor. `detail` tells a press from
+    // Enter on the dot.
+    source(t.screen.el).contentDOM.blur();
+    dots(t.screen.el)[0].dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    expect(t.buttons()).toEqual(expect.arrayContaining(["Create note: Stretching", "Create note: Swimming", "Dismiss all"]));
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Create note: Swimming")!.click();
+    expect(t.buttons()).toContain("Create note");
+    expect(document.querySelector(".suggest-menu")!.textContent).toContain("Swimming");
+    // On a phone, the focus in the editor would open its keyboard.
+    expect(source(t.screen.el).hasFocus).toBe(false);
+    t.screen.dispose!();
+  });
+
+  it("tells a screen reader the row the arrow keys are on", async () => {
+    const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"]]);
+    write(t.screen.el, "Notes on morning stretches and long swims.\n");
+    await vi.waitFor(() => expect(dots(t.screen.el)).toHaveLength(1), { timeout: 5000 });
+    const said = () => t.screen.el.querySelector(".sg-dots ~ [role=status]")!.textContent;
+    const [dot] = dots(t.screen.el);
+    expect(said()).toBe("");
+    press(dot, "Enter");
+    expect(said()).toBe("Create note: Stretching");
+    press(dot, "ArrowDown");
+    expect(said()).toBe("Create note: Swimming");
+    press(dot, "Escape");
+    expect(said()).toBe("");
+    t.screen.dispose!();
+  });
+
+  it("opens its own card on Enter while another dot's is open", async () => {
+    const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"]]);
+    layOut(t.screen.el);
+    const text = "Notes on morning stretches.\n\nNotes on long swims.\n";
+    write(t.screen.el, text);
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["Create note: Stretching", "Create note: Swimming"]), { timeout: 8000 });
+    const [first, second] = dots(t.screen.el);
+    press(first, "Enter");
+    expect(first.ariaExpanded).toBe("true");
+    press(second, "Enter");
+    expect(source(t.screen.el).state.doc.toString()).toBe(text);
+    expect([first.ariaExpanded, second.ariaExpanded]).toEqual(["false", "true"]);
+    press(first, "Escape");
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    t.screen.dispose!();
+  });
+
+  it("leaves out the lines the editor hasn't drawn", async () => {
+    const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"], ["evening rides", "Riding"]]);
+    layOut(t.screen.el, 3);
+    write(t.screen.el, "Notes on morning stretches.\n\nNotes on long swims.\n\nNotes on evening rides.\n");
+    await vi.waitFor(() => expect(t.marks(".suggest-ai")).toEqual(["morning stretches", "long swims", "evening rides"]), { timeout: 8000 });
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["Create note: Stretching"]));
+    t.screen.dispose!();
+  });
+
+  it("keeps the dots nearest the last caret when the editor loses the focus", async () => {
+    const hobbies = ["Archery", "Baking", "Climbing", "Drawing", "Embroidery", "Fencing", "Gardening"];
+    const t = await edit("Trip", "", "Source", hobbies.map((name) => [`weekly ${name.toLowerCase()}`, name]));
+    layOut(t.screen.el);
+    const view = source(t.screen.el);
+    view.focus();
+    const text = hobbies.map((name) => `Notes on weekly ${name.toLowerCase()}.\n`).join("\n");
+    view.dispatch({ changes: { from: 0, insert: text }, selection: { anchor: text.length } });
+    const last = hobbies.slice(-5).map((name) => `Create note: ${name}`);
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(last), { timeout: 8000 });
+    dots(t.screen.el)[0].focus();
+    // The editor reads its suggestions again just after the blur, and the dots in the next frame.
+    await new Promise((done) => setTimeout(done, 100));
+    expect(names(t.screen.el)).toEqual(last);
     t.screen.dispose!();
   });
 });

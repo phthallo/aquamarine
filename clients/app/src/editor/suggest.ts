@@ -253,14 +253,17 @@ export function escapePills(root: Element) {
   return closed;
 }
 
+// A press on a match of the device or on a mistake opens it. The words of the
+// AI's proposals and outdated records only place the caret: their dot in the
+// margin opens those.
 export function picked(event: Event, hooks: SuggestHooks) {
   const e = event as MouseEvent;
   if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const target = e.target as HTMLElement | null;
   const local = target?.closest?.<HTMLElement>(".suggest[data-suggest]");
   if (local) { hooks.onPick(local.dataset.suggest!, local.getBoundingClientRect()); return; }
-  const extra = target?.closest?.<HTMLElement>("[data-suggest-extra]");
-  if (extra) hooks.onPick(extra.dataset.suggestExtra!, extra.getBoundingClientRect());
+  const check = target?.closest?.<HTMLElement>(".suggest-check[data-suggest-extra]");
+  if (check) hooks.onPick(check.dataset.suggestExtra!, check.getBoundingClientRect());
 }
 
 // The tracker's frame, with the layer's additions.

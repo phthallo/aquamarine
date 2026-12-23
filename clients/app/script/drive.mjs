@@ -828,9 +828,9 @@ async function drive(args, loop = null) {
       const found = await ui().locator("body").evaluate((body) => {
         const box = (el, inset = 0) => { const r = el.getBoundingClientRect(); return { l: r.left + inset, t: r.top + inset, r: r.right - inset, b: r.bottom - inset }; };
         const meet = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
-        // A mark's button is 24px around its 7px dot (marks.css).
-        const marks = [...body.querySelectorAll(".mark-dot")].map((el) => box(el, 8.5));
-        const rows = [...body.querySelectorAll(".sg-row")].filter((el) => el.checkVisibility()).map((el) => ({ el, at: box(el) }));
+        // A mark's button is 24px around its 7px dot (mark-dot.css).
+        const marks = [...body.querySelectorAll(".marks-layer .mark-dot")].map((el) => box(el, 8.5));
+        const rows = [...body.querySelectorAll(".sg-row, .sg-dots .mark-dot")].filter((el) => el.checkVisibility()).map((el) => ({ el, at: box(el, el.matches(".mark-dot") ? 8.5 : 0) }));
         const hit = rows.find((row) => marks.some((m) => meet(row.at, m)));
         return { marks: marks.length, rows: rows.length, hit: hit ? hit.el.getAttribute("aria-label") || hit.el.textContent : null };
       });

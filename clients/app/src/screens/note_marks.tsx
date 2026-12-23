@@ -11,13 +11,15 @@ import { keyLabel } from "./palette";
 import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
 import { DraftCard } from "~/ui/draft-card";
-import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, MARK_X, type Described, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
+import { MarkDot, MarkTint } from "~/ui/mark-dot";
+import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, type Described, markBlocks, markHue, markPlace, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
 
 // Change marks (G9) and the changes button (G10) on a note. At rest each
 // block with changes has one mark in the right margin; nothing shows in the
 // text. Hovering or focusing a block tints it and underlines the words its
-// changes added. A mark opens a popover with Undo and "1 of N". Where the
+// changes added. A mark opens a popover with Undo and "1 of N", and stands
+// to the right of a proposal's dot on the same line. Where the
 // right margin is under MARGIN px (tiles, phones, narrow windows) there are
 // no marks: the changes button opens a sheet listing the changes instead.
 // The anchored AI cards (ai_anchored.tsx) step down past an open popover
@@ -42,12 +44,15 @@ function place(root: HTMLElement, blocks: MarkedBlock[]): { wide: boolean; place
   if (pane.right - column.right < MARGIN) return { wide: false, placed: [], clip: pane };
   const children = [...text.children];
   const placed: Placed[] = [];
+  // Where the AI's proposals (note_suggestions.tsx) have their dots.
+  const proposals = [...root.querySelectorAll(".sg-dots .mark-dot")].map((dot) => { const at = dot.getBoundingClientRect(); return at.top + at.height / 2; });
   blocks.forEach((b, block) => {
     const el = findBlock(children, b.text);
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (!rect.height) return;
-    placed.push({ block, el, rect, x: column.right + MARK_X, y: rect.top + Math.min(rect.height / 2, 12) });
+    const at = markPlace(rect.top + Math.min(rect.height / 2, 12), proposals, pane.right - column.right);
+    placed.push({ block, el, rect, x: column.right + at.x, y: at.y });
   });
   return { wide: true, placed, clip: pane };
 }
@@ -224,7 +229,7 @@ export default function NoteMarks(props: {
     };
     // A press outside the popover and the marks closes it.
     const outside = (e: PointerEvent) => {
-      if (open() != null && !(e.target as Element | null)?.closest?.(".mark-pop, .mark-dot, .changes-btn")) setOpen(null);
+      if (open() != null && !(e.target as Element | null)?.closest?.(".mark-pop, .marks-layer .mark-dot, .changes-btn")) setOpen(null);
     };
     document.addEventListener("keydown", key);
     document.addEventListener("pointerdown", outside, true);
@@ -329,17 +334,16 @@ export default function NoteMarks(props: {
           <div class="marks-layer" style={{ "clip-path": `inset(${Math.max(0, clip().top)}px ${Math.max(0, innerWidth - clip().right)}px ${Math.max(0, innerHeight - clip().bottom)}px ${Math.max(0, clip().left)}px)` }}>
             <For each={layout().placed}>{(p) => {
               const b = () => blocks()[p.block];
+              const hue = () => markHue(b().marks[b().marks.length - 1].writer.kind);
               const tinted = () => hovered() === p.block || flash().has(p.block) || (open() != null && entries()[open()!]?.block === p.block);
               return (
                 <>
                   <Show when={tinted()}>
-                    <div class="mark-tint" classList={{ flash: flash().has(p.block) }} style={{ left: `${p.rect.left - 6}px`, top: `${p.rect.top - 2}px`, width: `${p.rect.width + 12}px`, height: `${p.rect.height + 4}px`, "--mark-hue": markHue(b().marks[b().marks.length - 1].writer.kind) }} />
+                    <MarkTint box={{ left: p.rect.left - 6, top: p.rect.top - 2, width: p.rect.width + 12, height: p.rect.height + 4 }} hue={hue()} flash={flash().has(p.block)} />
                   </Show>
-                  <button type="button" class="mark-dot" id={dotId(p.block)} ref={(el) => dots.set(p.block, el)}
-                    data-kind={b().marks.every((m) => m.kind === "suggestion") ? "suggestion" : "change"}
-                    data-seen={b().marks.every((m) => m.seen) ? "" : undefined}
-                    style={{ left: `${p.x}px`, top: `${p.y}px`, "--mark-hue": markHue(b().marks[b().marks.length - 1].writer.kind) }}
-                    aria-label={label(b())} aria-haspopup="dialog" aria-expanded={open() != null && entries()[open()!]?.block === p.block}
+                  <MarkDot x={p.x} y={p.y} hue={hue()} kind={b().marks.every((m) => m.kind === "suggestion") ? "suggestion" : "change"}
+                    label={label(b())} open={open() != null && entries()[open()!]?.block === p.block}
+                    id={dotId(p.block)} ref={(el) => dots.set(p.block, el)} data-seen={b().marks.every((m) => m.seen) ? "" : undefined}
                     onPointerEnter={() => setHovered(p.block)} onPointerLeave={() => setHovered(null)}
                     onClick={() => openAt(entries().findIndex((e) => e.block === p.block))} />
                 </>
