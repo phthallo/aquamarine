@@ -18,6 +18,7 @@ use sha1::Sha1;
 use sha2::Sha256;
 
 use crate::at_rest;
+use crate::auth::constant_time_eq;
 
 const ROUNDS: u32 = 1000;
 const KEY_LEN: usize = 64;
@@ -157,10 +158,6 @@ impl Verifier {
         }
         Some(envelope.get("data").cloned().unwrap_or(Value::Null))
     }
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]

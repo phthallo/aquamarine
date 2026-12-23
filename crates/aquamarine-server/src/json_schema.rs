@@ -5,6 +5,7 @@
 //! `unevaluatedItems`/`unevaluatedProperties` are not applied.
 use std::cell::Cell;
 
+use aquamarine_core::markdown::percent_decode;
 use regex::Regex;
 use serde_json::{Map, Value};
 
@@ -593,25 +594,7 @@ fn local_ref<'s>(root: &'s Value, reference: &str) -> Option<&'s Value> {
     if pointer.is_empty() {
         return Some(root);
     }
-    let decoded: String = percent_decode(pointer)?;
-    root.pointer(&decoded)
-}
-
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
+    root.pointer(&percent_decode(pointer)?)
 }
 
 /// An object's entries in the order Postgres keeps jsonb keys (shorter
