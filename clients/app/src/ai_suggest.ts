@@ -449,4 +449,6 @@ export class AiSuggester {
     const block = this.sendable(blocks).find((s) => s.hash === hash)?.block;
     return block ? { at: block.from + block.text.length, status, ...(detail ? { detail } : {}) } : null;
   }
+
+  dropStatus() { this.state = null; }
 }

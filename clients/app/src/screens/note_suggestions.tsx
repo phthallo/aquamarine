@@ -1576,12 +1576,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
 
     const notes: LineNote[] = [];
-    const status = s.ai().on ? ai.status(frame.blocks) : null;
-    const statusBlock = status && blockAt(status.at);
-    if (status && statusBlock) {
-      const text = AI_STATUS_TEXT[status.status];
-      notes.push({ from: statusBlock.from, at: status.at, key: "status", text, label: text, icon: "outdated", ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}), ...(status.status === "failed" && s.settings ? { action: "Settings" } : {}) });
-    }
     if (frame.history) followEditorUndo(s, frame);
     // A first save only gives the note its id.
     if (pageNow && autosOf && autosOf !== pageNow && !isLocal(autosOf)) forgetAutos();
@@ -1633,6 +1627,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (!block) continue;
       const offer = offering?.key === a.key ? { key: `trust|${offering.kind}`, label: "Do this without asking" } : null;
       notes.push({ from: block.from, at: block.from + block.text.length, key: a.key, text: a.text, label: `${a.text}: ${a.title}`, icon: a.made?.type ?? "link", action: "Undo", hidden: !!(a.put || a.moved), ...(offer ? { offer } : {}) });
+    }
+    const status = s.ai().on ? ai.status(frame.blocks) : null;
+    const statusBlock = status && blockAt(status.at);
+    if (status?.status === "nothing" && notes.some((n) => n.from === statusBlock?.from && !n.hidden)) {
+      // For good, so it does not appear when the Undo leaves.
+      ai.dropStatus();
+    } else if (status && statusBlock) {
+      const text = AI_STATUS_TEXT[status.status];
+      notes.unshift({ from: statusBlock.from, at: status.at, key: "status", text, label: text, icon: "outdated", ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}), ...(status.status === "failed" && s.settings ? { action: "Settings" } : {}) });
     }
     lineNotes = notes;
     return { ...input, visible, extra };
