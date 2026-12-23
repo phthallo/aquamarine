@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
@@ -39,13 +39,12 @@ async function mount(kind: "rich" | "source", start: string) {
   document.body.append(host);
   const [body, setBody] = createSignal(start);
   const paste = { store, pageId: () => "p1" };
-  const dispose = createRoot((done) => {
+  const dispose = render(() => {
     const suggest = suggestSource(store, nav, { pageId: () => "p1", self: () => ["Trip"], open: () => {} });
-    render(() => (kind === "rich"
+    return kind === "rich"
       ? <RichEditor body={body()} onBody={setBody} exists={() => false} onOpen={() => {}} suggest={suggest} paste={paste} />
-      : <SourceEditor body={body()} onBody={setBody} suggest={suggest} paste={paste} />), host);
-    return done;
-  });
+      : <SourceEditor body={body()} onBody={setBody} suggest={suggest} paste={paste} />;
+  }, host);
   const content = host.querySelector<HTMLElement>(kind === "rich" ? ".ProseMirror" : ".cm-content")!;
   return { server, store, body, content, done: () => { dispose(); store.stop(); } };
 }
