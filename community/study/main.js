@@ -464,7 +464,7 @@ function formFor(collection, path, values, { title, back, cancel }) {
 aquamarine.views.register({
   id: "study",
   name: "Study",
-  icon: "book",
+  icon: "graduation-cap",
   async render({ path }) {
     const [cid, second = "", third = ""] = path.split("/");
     if (!cid) {

@@ -293,7 +293,7 @@ const parts = {
   characters: aquamarine.ui.crud({ id: "characters", name: "Characters", collection: "characters", base: "characters", register: false })
 };
 aquamarine.views.register({
-  id: "studio", name: "Studio", icon: "star",
+  id: "studio", name: "Studio", icon: "palette",
   async render({ path, size }) {
     const [part = "palettes", ...rest] = path.split("/");
     const nav = aquamarine.ui.tabs([{ label: "Palettes", go: "palettes" }, { label: "Characters", go: "characters" }], part);
@@ -774,11 +774,12 @@ accessible name and tooltip.
 ## Icons
 
 Extension HTML cannot contain SVG, so the app draws icons from a fixed
-set: `archive`, `book`, `bot`, `briefcase`, `calendar`, `check`, `check-square`,
-`chef-hat`, `download`, `file`, `film`, `filter`, `folder`, `gift`,
-`heart`, `home`, `map-pin`, `more`, `music`, `pencil`, `plus`, `refresh`,
-`search`, `settings`, `share`, `star`, `tag`, `trash`, `upload`, `user`,
-`users`, `utensils` and `x`. A reference claim's `icon` takes the same
+set: `archive`, `book`, `bot`, `box`, `briefcase`, `calendar`, `check`,
+`check-square`, `chef-hat`, `credit-card`, `download`, `file`, `film`,
+`filter`, `folder`, `gift`, `graduation-cap`, `heart`, `home`, `hourglass`,
+`map-pin`, `more`, `music`, `palette`, `pencil`, `plus`, `quote`, `refresh`,
+`search`, `settings`, `share`, `star`, `tag`, `target`, `trash`, `upload`,
+`user`, `users`, `utensils` and `x`. A reference claim's `icon` takes the same
 names. The builders take these names as `icon`. Your own markup can use
 `<span data-icon="plus"></span>`.
 

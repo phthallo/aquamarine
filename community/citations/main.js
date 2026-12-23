@@ -361,7 +361,7 @@ function formFor(path, values, { title, back }) {
 aquamarine.views.register({
   id: "citations",
   name: "References",
-  icon: "star",
+  icon: "quote",
   async render({ path, size }) {
     const [id, sub = ""] = path.split("/");
     if (!id) return listPage(size);

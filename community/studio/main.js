@@ -493,7 +493,7 @@ async function act(name, data, ctx) {
   if (PART_IDS.has(part)) return parts[part].action(name, data, ctx);
 }
 
-aquamarine.views.register({ id: "studio", name: "Studio", icon: "star", render, action: act });
+aquamarine.views.register({ id: "studio", name: "Studio", icon: "palette", render, action: act });
 
 aquamarine.commands.register({
   id: "captions",

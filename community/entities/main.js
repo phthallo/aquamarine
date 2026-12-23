@@ -202,4 +202,4 @@ async function action(name, form, { path }) {
   return null;
 }
 
-aquamarine.views.register({ id: "entities", name: "Orgs and places", icon: "box", render, action });
+aquamarine.views.register({ id: "entities", name: "Orgs and places", icon: "map-pin", render, action });

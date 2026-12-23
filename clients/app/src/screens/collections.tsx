@@ -3,7 +3,7 @@
 // is called, what its rows show and what it filters by all come from the
 // `listing` in its extension's manifest.
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { ChevronDown, Ellipsis, Eye, EyeOff, LoaderCircle, PanelTop, Plus, Puzzle, Search, X } from "lucide-solid";
+import { ChevronDown, Ellipsis, Eye, EyeOff, LoaderCircle, PanelTop, Plus, Search, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -30,7 +30,7 @@ import { IconButton } from "~/ui/icon-button";
 import { MoreButton } from "~/ui/more-list";
 import { RecordRow } from "~/ui/record-row";
 import { LOADING_DELAY, LoadState } from "./load_state";
-import { VIEW_ICONS } from "./nav";
+import { viewIcon } from "./nav";
 import { isShown, setShown as showLink } from "./sidebar";
 
 import "../styles/collections.css";
@@ -47,7 +47,6 @@ interface Asked { query: string; collection: string | null; fields: Record<strin
 const NONE: Asked = { query: "", collection: null, fields: {}, tag: null, updated: null };
 interface Shown { asked: Asked; rows: Found[]; more: boolean; failed: { key: string; error: string }[] }
 
-const iconOf = (name: string) => VIEW_ICONS[name] || Puzzle;
 const filtered = (a: Asked) => !!(a.collection || a.tag || a.updated);
 const listed = new Intl.ListFormat("en-GB");
 
@@ -265,7 +264,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
     // Its extension can stop while the rows are on screen.
     return (
       <Show when={c()}>{(c) => (
-        <RecordRow href={`#/${viewRoute(c().extensionId, c().listing.view, found.record.id)}`} icon={iconOf(c().listing.icon)} when={when()}
+        <RecordRow href={`#/${viewRoute(c().extensionId, c().listing.view, found.record.id)}`} icon={viewIcon(c().listing.icon)} when={when()}
           title={<><span class="name">{String(data[c().listing.title] ?? "").trim() || "Untitled"}</span><span class="collections-second">{second()}</span></>} />
       )}</Show>
     );
@@ -289,7 +288,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
                 <DropdownMenuTrigger as={Button} size="sm"><Plus size={14} aria-hidden="true" />New</DropdownMenuTrigger>
                 <DropdownMenuContent sheet="New">
                   <For each={making()}>{(c) => {
-                    const Icon = iconOf(c.listing.icon);
+                    const Icon = viewIcon(c.listing.icon);
                     return <DropdownMenuItem onSelect={() => make(c)}><Icon size={14} aria-hidden="true" /><span class="collections-singular">{c.listing.singular}</span></DropdownMenuItem>;
                   }}</For>
                 </DropdownMenuContent>
@@ -330,7 +329,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
         <Show when={idle()}>
           <nav class="collections-tiles" aria-label="Collections">
             <For each={tiles()}>{(t) => {
-              const Icon = iconOf(t.listing.icon);
+              const Icon = viewIcon(t.listing.icon);
               const route = viewRoute(t.extensionId, t.id, "");
               const entries = (): MenuEntry[] => [
                 { label: "Open in new tab", glyph: PanelTop, run: () => props.nav.openTab(route) },

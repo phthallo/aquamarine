@@ -1,4 +1,7 @@
-import { BookOpen, Box, CalendarDays, ChefHat, Heart, Library, ListChecks, Star, Sun, Users } from "lucide-solid";
+import {
+  BookOpen, Box, CalendarDays, ChefHat, CreditCard, GraduationCap, Heart, Hourglass, Library, ListChecks, MapPin, Palette, Puzzle, Quote,
+  Star, Sun, Target, Users
+} from "lucide-solid";
 import type { Icon } from "./palette";
 import type { NavItem } from "./sidebar";
 
@@ -13,5 +16,10 @@ export const NAV: [string, string, Icon][] = [
 // One link for every extension view that a collection's listing names.
 export const COLLECTIONS: NavItem = { route: "collections", label: "Collections", icon: Library, heads: true };
 
-// The icons an extension's view may name for its sidebar link.
-export const VIEW_ICONS: Record<string, Icon> = { "chef-hat": ChefHat, users: Users, book: BookOpen, heart: Heart, star: Star, box: Box };
+// The icons an extension may name for a view and for a collection's listing.
+export const VIEW_ICONS: Record<string, Icon> = {
+  book: BookOpen, box: Box, "chef-hat": ChefHat, "credit-card": CreditCard, "graduation-cap": GraduationCap, heart: Heart,
+  hourglass: Hourglass, "map-pin": MapPin, palette: Palette, quote: Quote, star: Star, target: Target, users: Users
+};
+
+export const viewIcon = (name: string): Icon => (Object.hasOwn(VIEW_ICONS, name) ? VIEW_ICONS[name]! : Puzzle);
