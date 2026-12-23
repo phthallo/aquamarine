@@ -130,7 +130,7 @@ describe("edits in a form whose screen the member left", () => {
     expect(root.querySelector(".workflows-tab:not([hidden]) .workflows-attention")?.textContent).toBe("Unsaved edits");
 
     // The tab whose form was edited last opens.
-    button(root.querySelector(".workflows-tabs")!, "Workflows").click();
+    button(root.querySelector(".workflows-screen [role=tablist]")!, "Workflows").click();
     await openRow("Water plants");
     type(pane()!.querySelector<HTMLInputElement>("#workflow-name")!, "Water ferns");
     await leaveAndReturn("workflows");

@@ -2,7 +2,7 @@
 // with, every run, and the ready-made workflows to add. Loaded on first
 // visit (routes.ts).
 import { createMemo, createSignal, Show } from "solid-js";
-import { Pause, Play, Plus } from "lucide-solid";
+import { Bot, History, Package, Pause, Play, Plus, Workflow } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -13,7 +13,7 @@ import { AGENT_LIMIT, fetchAgentList } from "../agents";
 import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { Segmented } from "~/ui/segmented";
+import { Tabs, type TabItem } from "~/ui/tabs";
 import { LoadState } from "./load_state";
 import { MoreMenu, NEEDS_AI, useLoad } from "./settings/row";
 import { Workflows } from "./settings/workflows";
@@ -24,14 +24,21 @@ import type { PageTab } from "./workflows/shared";
 import "../styles/saved_views.css";
 import "../styles/workflows_screen.css";
 
-const TABS = [["workflows", "Workflows"], ["agents", "Agents"], ["runs", "Runs"], ["ready-made", "Ready-made"]] as const;
+const TABS: readonly TabItem<PageTab>[] = [
+  { id: "workflows", label: "Workflows", icon: Workflow },
+  { id: "agents", label: "Agents", icon: Bot },
+  { id: "runs", label: "Runs", icon: History },
+  { id: "ready-made", label: "Ready-made", icon: Package }
+];
+const panelOf = (tab: PageTab) => `workflows-panel-${tab}`;
+const panel = (tab: PageTab) => ({ id: panelOf(tab), class: "workflows-tab", role: "tabpanel", "aria-labelledby": `workflows-tab-${tab}` }) as const;
 const BUDGET = "interruption_budget";
 const BUDGET_DEFAULT = 3;
 const BUDGET_MAX = 20;
 const PAUSED = "background_paused";
 
 const tabOf = (params: URLSearchParams): PageTab =>
-  TABS.find(([id]) => id === params.get("tab"))?.[0] ?? (params.has("agent") ? "agents" : "workflows");
+  TABS.find(({ id }) => id === params.get("tab"))?.id ?? (params.has("agent") ? "agents" : "workflows");
 
 interface Links { workflow?: string | undefined; agent?: string | undefined; automate?: string | undefined; draft?: string | undefined }
 
@@ -55,7 +62,7 @@ function askBudget(budget: number): Promise<number | null> {
   });
 }
 
-function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageTab) => void; links: Links }) {
+function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageTab, how?: { replace: boolean }) => void; links: Links }) {
   const store = useStore(props.store);
   const settings = useLoad<AiSettings>(() => props.store.api.aiSettings());
   const agents = useLoad(() => fetchAgentList(props.store.api));
@@ -100,9 +107,7 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
           </Show>
         </div>
       </header>
-      <div class="workflows-tabs">
-        <Segmented label="Workflows and agents" options={TABS} value={props.tab} onChange={props.setTab} />
-      </div>
+      <Tabs id="workflows-tab" label="Workflows and agents" items={TABS} value={props.tab} panel={panelOf} onChange={props.setTab} />
       <Show when={paused()}>
         <div class="workflows-paused">
           <span role="status">All paused</span>
@@ -111,7 +116,7 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
         </div>
       </Show>
       {/* Hidden rather than removed, so a form being filled in is kept. */}
-      <div hidden={props.tab !== "workflows"} class="workflows-tab">
+      <div {...panel("workflows")} hidden={props.tab !== "workflows"}>
         <Show when={settings.value()} fallback={<LoadState error={settings.error()} retry={() => void settings.load()} />}>{(s) => (
           <Workflows store={props.store} workflows={workflows} agents={agents.value()?.agents ?? []}
             defaultModel={s().providers.find((p) => p.selected)?.name} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search}
@@ -119,17 +124,17 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
             bindAdd={(add) => { addWorkflow = add; }} bindOpen={(open) => { openWorkflow = open; }} onNewAgent={agentsOff() ? undefined : newAgent} />
         )}</Show>
       </div>
-      <div hidden={props.tab !== "agents"} class="workflows-tab">
+      <div {...panel("agents")} hidden={props.tab !== "agents"}>
         <Show when={settings.value()} fallback={<LoadState error={settings.error()} retry={() => void settings.load()} />}>{(s) => (
           <AgentsTab store={props.store} list={agents} providers={s().providers} focus={props.links.agent} bindAdd={(add) => { addAgent = add; }}
             onWorkflow={showWorkflow} onPage={(id) => props.nav.go(`page/${id}`)} onChanged={reload} />
         )}</Show>
       </div>
       <Show when={props.tab === "runs"}>
-        <div class="workflows-tab"><RunsTab store={props.store} workflows={workflows.value() ?? []} onOpen={showWorkflow} onChanged={() => void workflows.load()} /></div>
+        <div {...panel("runs")}><RunsTab store={props.store} workflows={workflows.value() ?? []} onOpen={showWorkflow} onChanged={() => void workflows.load()} /></div>
       </Show>
       <Show when={props.tab === "ready-made"}>
-        <div class="workflows-tab"><PacksTab store={props.store} list={agents} onChanged={reload} /></div>
+        <div {...panel("ready-made")}><PacksTab store={props.store} list={agents} onChanged={reload} /></div>
       </Show>
     </>
   );
@@ -155,12 +160,15 @@ export function workflowsScreen(store: Store, nav: Nav, query: string): Screen {
     const first = workspace();
     return (
       <Show when={workspace()} keyed>{(generation) => (
-        <Page store={store} nav={nav} tab={tab()} links={generation === first ? links : {}} setTab={(next) => {
+        <Page store={store} nav={nav} tab={tab()} links={generation === first ? links : {}} setTab={(next, how) => {
           if (tab() === next) return;
           setTab(next);
           // In the main view the address follows the tab, so it can be linked
           // to and gone back to; `show` below answers for it.
-          if (screen.el.closest(".main-leaf")) location.hash = next === "workflows" ? "/workflows" : `/workflows?tab=${next}`;
+          if (!screen.el.closest(".main-leaf")) return;
+          const path = next === "workflows" ? "workflows" : `workflows?tab=${next}`;
+          if (how?.replace) nav.replace(path);
+          else location.hash = `/${path}`;
         }} />
       )}</Show>
     );

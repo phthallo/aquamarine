@@ -333,4 +333,24 @@ describe("Workflows and agents", () => {
     expect(tab().contains(name)).toBe(true);
     expect(screen.show!("workflows?workflow=w1")).toBe(false);
   });
+
+  it("puts a pressed tab in the address as a new step and one chosen with an arrow key in place of the current step, keeping the form", async () => {
+    const { el, tab, button, nav } = await open("", { workflows: [workflow()] });
+    const main = document.createElement("div");
+    main.className = "main-leaf";
+    document.body.append(main);
+    main.append(el);
+    onTestFinished(() => { main.remove(); location.hash = ""; });
+    await vi.waitFor(() => expect(button(el, "New workflow")?.disabled).toBe(false));
+    button(el, "New workflow").click();
+    const name = await vi.waitFor(() => el.querySelector<HTMLInputElement>("#workflow-name")!);
+    const tabs = el.querySelector("[role=tablist]")!;
+    button(tabs, "Agents").click();
+    expect(location.hash).toBe("#/workflows?tab=agents");
+    expect(nav.replace).not.toHaveBeenCalled();
+    button(tabs, "Agents").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    expect(nav.replace).toHaveBeenCalledWith("workflows");
+    expect(tab().contains(name)).toBe(true);
+    expect(tab().getAttribute("aria-labelledby")).toBe(document.activeElement!.id);
+  });
 });

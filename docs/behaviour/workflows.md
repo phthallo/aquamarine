@@ -8,7 +8,7 @@ An agent is a name with a model, instructions and a memory note. A workflow can 
 
 Both are on one screen, "Workflows and agents" (route `workflows`), reached from the sidebar's optional links (the robot icon, shown from the sidebar's "More" menu, and listed in the command palette), from the phone's More list, and from "Automate…" in the menu of a task or note. Models stay on the Settings tab "Models and tools" ([models and servers](ai/models-and-servers.md)). The addresses `agents`, `settings/workflows` and `settings/models-and-tools/workflows` open it too, with any `?workflow=`, so saved tabs and old notifications still work. The screen needs a full session: API tokens are refused.
 
-**Layout.** The screen has four tabs. The open one is in the address.
+**Layout.** The screen has four tabs, drawn as the "Tabs" setting says (Text or Tiles). The open one is in the address. Back returns to the tab before a pressed one; the arrow keys, Home and End move between tabs without adding a step to go back to. A form that is being filled in is kept while another tab is open.
 
 | Tab | Address | Holds |
 |---|---|---|
