@@ -3,6 +3,7 @@ import type { CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./typ
 import { fmtDay } from "./format";
 import { cut } from "./point_context";
 import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, TASK_LINE, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
+import { repeatLabel } from "./repeat";
 import { instant, toInput } from "./zone";
 import { firstDay, parseRule, shiftDay, withRule } from "./recurrence";
 
@@ -276,6 +277,7 @@ function eventPreview(store: Store, e: EventReading) {
   const today = store.today?.date || undefined;
   const day = fmtDay(eventDay(store, e), today);
   parts.push(e.time ? `${day} ${eventSpan(store, e)}` : day);
+  if (e.repeat) parts.push(repeatLabel(e.repeat, today ?? ""));
   if (e.location) parts.push(`@ ${e.location}`);
   parts.push(...e.tags.map((t) => `#${t}`));
   return { head: `Adds an event: ${e.title}`, parts };

@@ -15,7 +15,8 @@ use std::sync::LazyLock;
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use regex::Regex;
 
-use crate::dates::possessive;
+use crate::dates::intent::MOVE_VERBS;
+use crate::dates::{DatePhrase, past, possessive};
 use crate::typo;
 
 const MAX_INTERVAL: u32 = 99;
@@ -398,6 +399,8 @@ struct Patterns {
     clock: Regex,
     every_days: Regex,
     plural_days: Regex,
+    /// Days joined into a range, with or without a repeat's words.
+    day_range: Regex,
     on_days: Regex,
     weekdays: Regex,
     every_unit: Regex,
@@ -466,6 +469,9 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         )),
         plural_days: re(format!(
             r"(?i)\b(?:on\s+)?({full}(?:{join}{day})*)\b"
+        )),
+        day_range: re(format!(
+            r"(?i)\b(?:(?:on|from)\s+)?({day}(?:{range}{day})+)\b"
         )),
         on_days: re(format!(r"(?i)\bon\s+({list})\b")),
         weekdays: re(r"(?i)\b(?:(?:every|each)\s+week\s?days?|weekdays)\b".to_string()),
@@ -834,6 +840,154 @@ pub(crate) fn days_spelled(line: &str) -> Cow<'_, str> {
         }
     }
     Cow::Borrowed(line)
+}
+
+/// What a range of days means in a line that names no repeat.
+pub(crate) enum DayRange {
+    /// "Standup mon-fri 9am": the line, with "every" before the days.
+    Repeats(String),
+    /// "Conference mon-fri": where such ranges are, and the first day of the
+    /// first one ("this week": the first day left), or none when the line has
+    /// another date.
+    Once(Vec<Range<usize>>, Option<NaiveDate>),
+}
+
+/// Whether a line that starts with `before`, the words up to its days, asks
+/// to move, cancel, skip or book something ("cancel gym", "no gym"). "Push
+/// ups", "book club", "put bins out" and "shift at cafe" do not.
+fn changes_plan(before: &str) -> bool {
+    static VERB: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^\s*(?:(?:please|pls|plz|to|(?:remind\s+me|remember|do\s+not\s+forget|don['’]?t\s+forget|(?:i\s+)?(?:need|have|want))\s+to|(?:can|could)\s+(?:you|we|i))\s+)*([a-z]+)[\s-]+([a-z]+)",
+        )
+        .expect("a valid pattern")
+    });
+    let Some(caps) = VERB.captures(before) else {
+        return false;
+    };
+    let (verb, next) = (caps[1].to_lowercase(), caps[2].to_lowercase());
+    let name = matches!(
+        (verb.as_str(), next.as_str()),
+        ("put", _)
+            | ("push", "up" | "ups" | "day")
+            | ("shift", "at")
+            | ("book", "club" | "group")
+            | ("roll", "call")
+            | ("kick", "boxing")
+    );
+    let changes = MOVE_VERBS.contains(&verb.as_str())
+        || matches!(verb.as_str(), "cancel" | "skip" | "book" | "rebook" | "no");
+    changes && !name
+}
+
+/// A range is a repeat only when it has a clock time, starts on a Monday or
+/// Tuesday and covers three days or more: "cabin thu-sun 5pm" is one trip. A
+/// repeat nobody asked for is worse than one left out. `phrases` answers the
+/// dates and times in a text.
+pub(crate) fn day_range(
+    line: &str,
+    today: NaiveDate,
+    phrases: impl Fn(&str) -> Vec<DatePhrase>,
+) -> Option<DayRange> {
+    static ONE_OFF: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(?:conf(?:erence)?|convention|expo|camp(?:ing)?|bootcamp|trip|flights?|worked|was|were|tour|cruise|holidays?|vacation|away|(?:days?|time)\s+off|off\s+work|offsite|retreat|festival|fair|hackathon|sprint|workshop|course|training|summit|seminar|visit(?:ing)?|stay(?:ing)?|hotel|airbnb|exams?|open|opens|opening|hours|closed|available|free|cancell?ed)\b|\b(?:next|this|coming)\s+$",
+        )
+        .expect("a valid pattern")
+    });
+    static PERIOD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(this|last|past)\s+(?:(week|wk)|month)\b").expect("a valid pattern")
+    });
+    // "For 2 hours" is a length, and "library hours" are opening hours.
+    static LENGTH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:\d|\b(?:two|three|four|five|six|seven|eight|few|couple(?:\s+of)?))\s*hours\b",
+        )
+        .expect("a valid pattern")
+    });
+    static LAST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:last|past)\s+$").expect("a valid pattern"));
+    static TO: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^\s+to\b").expect("a valid pattern"));
+    static NOT_DUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)\b(?:{UNTIL}|{ENDING}|starting|starts|from|beginning|except(?:\s+for)?|excluding)\s+(?:on\s+)?"
+        ))
+        .expect("a valid pattern")
+    });
+    let p = &*PATTERNS;
+    let found: Vec<_> = p
+        .day_range
+        .captures_iter(line)
+        .filter_map(|c| Some((c.get(0)?, c.get(1)?)))
+        .filter(|(whole, _)| !possessive(line, whole.end()))
+        .collect();
+    let &(whole, days) = found.first()?;
+    let before = &line[..whole.start()];
+    if line.trim_end().ends_with('?') || LAST.is_match(before) {
+        return None;
+    }
+    let first = day_list(p.day.find(days.as_str())?.as_str())[0];
+    let list = day_list(days.as_str());
+    let mut rest = line.to_string();
+    for (_, days) in &found {
+        rest.replace_range(days.range(), &"_".repeat(days.len()));
+    }
+    // Some dates are found with the word before them.
+    let dated = phrases(&rest).iter().any(|date| {
+        date.date.is_some()
+            && !date.typo
+            && !NOT_DUE
+                .find_iter(&rest)
+                .any(|word| word.start() < date.to && word.end() >= date.from)
+    });
+    let period = PERIOD.captures(line);
+    let gone = period
+        .as_ref()
+        .is_some_and(|period| !period[1].eq_ignore_ascii_case("this"));
+    let this_week = !gone && period.as_ref().is_some_and(|p| p.get(2).is_some());
+    let one_off = |text: &str| ONE_OFF.is_match(&LENGTH.replace_all(text, ""));
+    let dashed = |days: &str| days.contains(['-', '–', '—']);
+    // "Move standup mon to fri 9am" is from one day to the other, and "move
+    // standup mon-fri to 9am" from one time to the other.
+    let moved = line.split_whitespace().next().is_some_and(|word| {
+        let word = word.to_lowercase();
+        MOVE_VERBS.contains(&word.as_str()) || matches!(word.as_str(), "change" | "swap")
+    }) && (!dashed(days.as_str()) || TO.is_match(&line[whole.end()..]));
+    let repeats = found.len() == 1
+        && list.len() >= 3
+        && matches!(first, Weekday::Mon | Weekday::Tue)
+        && list[0] == first
+        && (p.clock.is_match(line) || phrases(line).iter().any(|found| found.time.is_some()))
+        && !dated
+        && !moved
+        && !changes_plan(before)
+        && !past::told(line, today, false, false)
+        && period.is_none()
+        && !one_off(before)
+        && !one_off(&line[whole.end()..]);
+    if repeats {
+        let after = &line[whole.end()..];
+        return Some(DayRange::Repeats(format!(
+            "{before}every {}{after}",
+            days.as_str()
+        )));
+    }
+    let ranges: Vec<_> = found
+        .iter()
+        .map(|(_, days)| days.range())
+        .filter(|days| dashed(&line[days.clone()]))
+        .collect();
+    let left = 7 - today.weekday().num_days_from_monday() as usize;
+    let next = |days: &[Weekday], within: usize| {
+        let mut coming = today.iter_days().take(within);
+        coming.find(|day| days.contains(&day.weekday()))
+    };
+    let day = this_week
+        .then(|| next(&list, left))
+        .flatten()
+        .or_else(|| next(&[first], 7));
+    (!ranges.is_empty()).then(|| DayRange::Once(ranges, day.filter(|_| !dated && !gone)))
 }
 
 /// The words of the repeat that ends on a day of `line`: `word` is "until"

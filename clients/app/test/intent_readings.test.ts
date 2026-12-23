@@ -47,8 +47,10 @@ describe("the Event chip", () => {
     ["dinner with sam", "Event · Today", "today", "2026-11-03T00:00:00.000Z"],
     ["dinner with sam the other night 7pm", "Event · Today", "today", "2026-11-03T00:00:00.000Z"],
     ["dinner with sam friday 7pm", "Event · Fri 6 19:00–20:00", "Fri 6 19:00–20:00", "2026-11-06T19:00:00.000Z"],
-    ["gym every friday 5pm", "Event · Fri 6 17:00–18:00", "Fri 6 17:00–18:00", "2026-11-06T17:00:00.000Z"]
-  ])("names the day %j is saved on", async (text, chip, line, starts_at) => {
+    ["gym every friday 5pm", "Event · Fri 6 17:00–18:00", "Fri 6 17:00–18:00 · Weekly on Fri", "2026-11-06T17:00:00.000Z"],
+    ["standup mon-fri 5pm until 20 nov", "Event · Today 17:00–18:00", "today 17:00–18:00 · Every weekday until Fri 20 Nov", "2026-11-03T17:00:00.000Z"],
+    ["conference mon-fri", "Event · Mon 9", "Mon 9", "2026-11-09T00:00:00.000Z"]
+  ])("names the day and repeat %j is saved with", async (text, chip, line, starts_at) => {
     await wasmReady;
     const store = {
       timezone: "UTC", pref: () => undefined, projects: new Map(), members: [], today: { date: "2026-11-03" },
@@ -56,7 +58,7 @@ describe("the Event chip", () => {
     } as unknown as Store;
     const read = composerReadings(store, text, { ai: false, day: null });
     const event = read.list.find((r) => r.id === "event")!;
-    expect([event.label, event.preview!.parts[0], eventAttrs(store, read.event!).starts_at]).toEqual([chip, line, starts_at]);
+    expect([event.label, event.preview!.parts.join(" · "), eventAttrs(store, read.event!).starts_at]).toEqual([chip, line, starts_at]);
   });
 });
 

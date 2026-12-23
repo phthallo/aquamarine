@@ -225,7 +225,7 @@ pub(super) fn own_day(text: &str, today: NaiveDate, found: &[DatePhrase]) -> Opt
 /// day still ahead and a clock time, which make "booked the dentist" a plan.
 /// Left out are past forms that also start a plan ("read", "put", "cut",
 /// "left luggage", "got to call mum", "planned maintenance").
-pub(super) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
+pub(crate) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
     const VERBS: &[&str] = &[
         "argued",
         "asked",
