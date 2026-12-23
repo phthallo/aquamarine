@@ -558,7 +558,10 @@ async fn finish(
             }
             "pause" => {
                 let mut paused = task.clone();
-                paused.f.paused_at = Some(time::now());
+                // The session's own end, also when another device ended it:
+                // the app tells by it that the session was paused, not the
+                // task put off later.
+                paused.f.paused_at = focus.ended_at;
                 tasks::save(&mut tx, &mut changes, &ws, &task, paused, None).await?;
             }
             _ => {}

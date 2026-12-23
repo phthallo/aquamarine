@@ -1,15 +1,16 @@
 import { createMemo, createSignal, onCleanup, Show } from "solid-js";
-import { CalendarDays, CircleStop, Pause } from "lucide-solid";
+import { CalendarDays, CircleStop, Pause, Play, X } from "lucide-solid";
 import type { FocusSession } from "../types";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { addDays } from "../calendar";
 import { draggable } from "../dnd";
 import { fmtClock, fmtMinutes } from "../format";
-import { attempt } from "../notify";
+import { attempt, undoNote } from "../notify";
 import { useNow, useStore } from "../solid";
 import { minutesUntil, nextEvents } from "../tray_status";
 import { instant } from "../zone";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "~/ui/context-menu";
 import { IconButton } from "~/ui/icon-button";
 import { tip } from "~/ui/tip";
 import { openEvent } from "./open_reference";
@@ -74,28 +75,73 @@ function FocusClock(props: { session: FocusSession; minutesOnly?: boolean | unde
   return <span class="when clock">{text()}</span>;
 }
 
-// The running focus session with its time left, and Pause. A session
+// The paused session last removed from this device's header, by its start:
+// its id changes once the server has it.
+const REMOVED_KEY = "aquamarine.header-focus-removed";
+const startOf = (session: FocusSession) => Date.parse(session.started_at);
+function loadRemoved() {
+  try { return Number(localStorage.getItem(REMOVED_KEY)); } catch { return 0; }
+}
+
+// The running focus session with its time left, and Pause. After Pause the
+// task stays in the same place, and the same button resumes it. A session
 // without a task has nothing to pause, so it stops, as on the Focus screen.
 export function RunningFocus(props: { store: Store; current: boolean; minutesOnly?: boolean | undefined }) {
   const store = useStore(props.store);
-  const finish = (session: FocusSession, button: HTMLElement) => {
-    // The button goes with the session: focus moves on to the control after it.
-    const next = document.activeElement === button ? button.closest(".head-status")?.querySelector<HTMLElement>(".widget-picker button") : null;
-    void attempt(() => props.store.finishFocus(session.id, "stopped", session.task_id ? "pause" : undefined));
-    next?.focus();
+  const [removed, setRemoved] = createSignal(loadRemoved());
+  const keepRemoved = (start: number) => {
+    setRemoved(start);
+    try { localStorage.setItem(REMOVED_KEY, String(start)); } catch { /* storage unavailable */ }
+  };
+  const shown = () => {
+    const paused = store().pausedFocus;
+    return store().runningFocus || (paused && startOf(paused) !== removed() ? paused : null);
+  };
+  let item!: HTMLElement;
+  // Focus moves on to the control after the item when the change removes it.
+  const change = async (run: () => unknown, focused = item.contains(document.activeElement)) => {
+    const next = focused ? item.closest(".head-status")?.querySelector<HTMLElement>(".widget-picker button") : null;
+    const last = item;
+    await attempt(run);
+    if (!last.isConnected) next?.focus();
+  };
+  const press = (session: FocusSession, e: MouseEvent) => {
+    // The second click of a double click would undo the first.
+    if (e.detail > 1) return;
+    void change(() => (session.ended_at ? props.store.startFocus(session.task_id) : props.store.finishFocus(session.id, "stopped", session.task_id ? "pause" : undefined)));
+  };
+  const remove = (session: FocusSession) => {
+    if (!session.ended_at) return;
+    const before = removed(), start = startOf(session);
+    // Focus was in the item's menu.
+    void change(() => keepRemoved(start), true);
+    undoNote("Removed from header", () => keepRemoved(before), () => keepRemoved(start));
   };
   return (
-    <Show when={store().runningFocus}>{(session) => (
-      <span class="head-focus">
-        <a href="#/focus" class="head-item" aria-current={props.current ? "page" : undefined} ref={(el) => tip(el, () => (session().task_title ? `Focus: ${session().task_title}` : "Focus"))} {...draggable({ type: "route", route: "focus" }, "Focus")}>
-          <span class="dot" aria-hidden="true" />
-          <Show when={session().task_title}><span class="sr-only">Focus: </span></Show>
-          <span class="name">{session().task_title || "Focus"}</span> <FocusClock session={session()} minutesOnly={props.minutesOnly} />
-        </a>
-        <IconButton label={session().task_id ? "Pause focus" : "Stop focus"} onClick={(e) => finish(session(), e.currentTarget)}>
-          <Show when={session().task_id} fallback={<CircleStop size={16} aria-hidden="true" />}><Pause size={16} aria-hidden="true" /></Show>
-        </IconButton>
-      </span>
-    )}</Show>
+    <Show when={shown()}>{(session) => {
+      const paused = () => !!session().ended_at;
+      // The session keeps the title the task had when it was fetched.
+      const title = () => store().tasks.get(session().task_id ?? "")?.title || session().task_title;
+      let from: HTMLElement | null = null;
+      return (
+        <ContextMenu onOpenChange={(open) => { if (open) from = item.contains(document.activeElement) ? document.activeElement as HTMLElement : item.querySelector("a"); }}>
+          <ContextMenuTrigger as="span" class="head-focus" ref={(el: HTMLElement) => { item = el; }} disabled={!paused()} data-paused={paused() ? "" : undefined}>
+            <a href={paused() ? `#/focus/${session().id}` : "#/focus"} class="head-item" aria-current={props.current ? "page" : undefined} ref={(el) => tip(el, () => (title() ? `Focus: ${title()}` : "Focus"))} {...draggable({ type: "route", route: "focus" }, "Focus")}>
+              <span class="dot" aria-hidden="true" />
+              <Show when={title()}><span class="sr-only">Focus: </span></Show>
+              <span class="name">{title() || "Focus"}</span> <Show when={!paused()} fallback={<span class="when">Paused</span>}><FocusClock session={session()} minutesOnly={props.minutesOnly} /></Show>
+            </a>
+            <IconButton label={paused() ? "Resume focus" : session().task_id ? "Pause focus" : "Stop focus"} onClick={(e) => press(session(), e)}>
+              <Show when={!paused()} fallback={<Play size={16} aria-hidden="true" />}>
+                <Show when={session().task_id} fallback={<CircleStop size={16} aria-hidden="true" />}><Pause size={16} aria-hidden="true" /></Show>
+              </Show>
+            </IconButton>
+          </ContextMenuTrigger>
+          <ContextMenuContent sheet={title() || "Focus"} onCloseAutoFocus={() => from?.focus()}>
+            <ContextMenuItem onSelect={() => remove(session())}><X size={14} />Remove from header</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      );
+    }}</Show>
   );
 }
