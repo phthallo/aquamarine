@@ -403,7 +403,19 @@ fn focus(env: &Env) -> Outcome {
         json!({ "outcome": "finished", "then": "pause", "ended_at": ended }),
     )?;
     env.expect(&finished, "focus_sessions_finish")?;
-    finished.same("/outcome", json!("finished"))
+    finished.same("/outcome", json!("finished"))?;
+    let ended = finished.at("/ended_at").clone();
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/paused_at", ended.clone())?;
+
+    // Paused on a device that didn't know the session had ended.
+    ws.post(&format!("/tasks/{task}/resume"), json!({}))?.ok()?;
+    ws.post(
+        &format!("/focus_sessions/{id}/finish"),
+        json!({ "outcome": "stopped", "then": "pause", "ended_at": chrono::Utc::now().to_rfc3339() }),
+    )?
+    .same("/ended_at", ended.clone())?;
+    ws.get(&format!("/tasks/{task}"))?.same("/paused_at", ended)
 }
 
 fn focus_show_index(env: &Env) -> Outcome {

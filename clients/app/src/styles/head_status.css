@@ -21,6 +21,7 @@
 .head-event { flex: 0 1 auto; }
 .head-focus { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; }
 .head-focus .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--case-accent); }
+.head-focus[data-paused] .dot { background: var(--case-ink-3); }
 .head-status .icon-btn { flex: none; width: 32px; height: 32px; color: var(--case-ink-3); }
 .head-status .icon-btn[aria-expanded="true"] { background: var(--case-fill); color: var(--case-ink); }
 /* As tall as the e-ink header; eink.ts makes other icon buttons 56px. */
@@ -32,15 +33,29 @@
 }
 
 /* Both names shorten in a narrow row, and the event goes once there is no
-   room for a short name. In em, so larger text does this sooner. The focus's
-   time and the buttons always stay; its name, when it goes, stays for screen
-   readers. */
+   room for a short name. In em, so larger text does this sooner. A running
+   focus's time and the buttons always stay; a focus's words, when they go,
+   stay for screen readers. */
 @container head-status (width < 18em) {
   .head-event { display: none; }
   .head-focus .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container head-status (width < 32em) {
-  .head-status-row:has(> .head-focus) > .head-event { display: none; }
+  .head-status-row:has(> .head-focus:not([data-paused])) > .head-event { display: none; }
+  /* A paused task can stay all day, so its name goes and the event stays. */
+  .head-event + .head-focus[data-paused] { flex-shrink: 0; }
+  .head-event + .head-focus[data-paused] .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* Then "Paused" goes too, or the event's time would run over it. On touch the
+   buttons are 44px wide, so there only Resume stays. */
+@container head-status (width < 26em) {
+  .head-event + .head-focus[data-paused] .when { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (pointer: coarse) {
+  @container head-status (width < 24em) {
+    .head-status-row:has(> .head-event + .head-focus[data-paused]) { gap: 0; }
+    .head-event + .head-focus[data-paused] > a { display: none; }
+  }
 }
 /* A long event name gives way before the focus's name does. 22em is the rest
    of the row, with 5em of the event's name. The limit is on the link, so a

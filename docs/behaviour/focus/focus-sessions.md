@@ -177,7 +177,7 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 - A session shorter than 25 minutes is not a flow session in the week report; 25 minutes or more is.
 - Planned time is counted from the start. "over" appears when the time left is below zero, even for one second.
-- Pause is not a state of the session: the session ends as stopped and the task is marked paused. "Resume" starts a new session on it.
+- Pause is not a state of the session: the session ends as stopped and the task is marked paused, both at the same time. "Resume" starts a new session on it. For the rest of the day the header row keeps the paused task with "Resume focus" ([sidebar and header](../shell/sidebar.md)); a narrow window has no header row, so there it is resumed from the Focus screen or the task.
 - A session on a task finished from elsewhere (a task list) keeps running; completing the task does not end it. Not confirmed.
 - The suggestions list shows tasks scheduled today that have not ended, in time order, then open tasks with no schedule, at most four.
 

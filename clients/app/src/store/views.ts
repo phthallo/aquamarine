@@ -4,6 +4,7 @@ import { isNote, isNoteOrCanvas } from "../page_kind";
 import { CONFLICT_COPY, needsAttention, notificationRow, taskBlock, type LinkEdges, byPosition, byRecent, namesOf, byTreeOrder } from "./shared";
 import { StoreState } from "./state";
 import { isClosed } from "../task_status";
+import { dayOf } from "../zone";
 import { AUTO_OFFER, laterDismissed } from "../ai_session";
 
 export abstract class StoreViews extends StoreState {
@@ -22,7 +23,16 @@ export abstract class StoreViews extends StoreState {
     }) || null;
   }
   get runningFocus() { return [...this.focusSessions.values()].find((s) => s.ended_at == null) || null; }
-  get focusHistory() { return [...this.focusSessions.values()].filter((s) => s.ended_at != null).sort((a, b) => b.started_at.localeCompare(a.started_at)); }
+  get focusHistory() { return [...this.focusSessions.values()].filter((s) => s.ended_at != null).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)); }
+  // The last session, if it ended today by pausing its task: then both carry
+  // the same time. A task put off to Someday has its own.
+  get pausedFocus() {
+    if (this.runningFocus) return null;
+    const last = this.focusHistory[0];
+    const task = last?.task_id ? this.tasks.get(last.task_id) : null;
+    if (!task?.paused_at || isClosed(task) || Date.parse(task.paused_at) !== Date.parse(last.ended_at!)) return null;
+    return dayOf(new Date(last.ended_at!), this.timezone) === this.today?.date ? last : null;
+  }
   // Unread first, newest first within each.
   get notificationList() {
     const notice = this.crashNotice();

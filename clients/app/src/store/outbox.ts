@@ -684,6 +684,9 @@ export abstract class StoreOutbox extends StoreSync {
       case "focus.finish": {
         const session = await api.finishFocus(entry.id, entry.outcome, entry.then, entry.ended_at);
         this.accept(this.focusSessions, session);
+        // The server may keep another end, and pauses the task at that time.
+        const task = entry.then === "pause" && session.task_id ? this.tasks.get(session.task_id) : null;
+        if (task && task.paused_at === entry.ended_at) this.patchTask(task.id, { paused_at: session.ended_at });
         break;
       }
       case "notification.read": {
