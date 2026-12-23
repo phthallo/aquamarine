@@ -525,25 +525,31 @@ export class ExtensionHost extends EventTarget {
     const value = me.account.preferences?.extensions;
     const known = !!value && typeof value === "object" && !Array.isArray(value) && id in value;
     if (!approval && !known) return;
-    const at = approval && (this.approvals()?.[id]?.at ?? new Date().toISOString());
-    this.store.setExtensionApproval(id, approval && { ...approval, at });
+    // One saved without a time stays without, so it keeps its place in ordered().
+    const saved = this.approvals()?.[id];
+    const at = saved ? saved.at : new Date().toISOString();
+    this.store.setExtensionApprovals({ [id]: approval && { ...approval, ...(at ? { at } : {}) } });
   }
 
   // Extensions this device enabled before approvals synced have none, which
   // would read as turned off elsewhere. While the member's `extensions`
   // preference has never been written (null, not an empty map), they are
   // approved with their manifest's scopes that the token was granted, and
-  // their source, and stay on. Once it exists, it decides.
+  // their source, and stay on. Once it exists, it decides, so all of them
+  // are written at once. One without a token was turned on by whoever signed
+  // out here last, and gets no approval. When each was turned on is not
+  // known, so they have no `at`, and ordered() sorts them by name.
   private seedApprovals(approved: Record<string, Approval>) {
     if (this.store.me?.account?.preferences?.extensions != null) return;
+    const seeded: Record<string, Approval> = {};
     for (const id of this.list(this.enabledKey)) {
-      const ext = this.installed.get(id);
-      if (approved[id] || !ext) continue;
+      if (!this.installed.has(id) || !this.store.read(this.key("ext_token", id))) continue;
       const granted = this.list(this.key("ext_scopes", id));
-      const approval = { scopes: this.scopesOf(id).filter((s) => granted.includes(s)), source: this.sourceOf(id), ...this.choiceField(id, this.choiceOf(id)) };
-      approved[id] = approval;
-      this.approve(id, approval);
+      seeded[id] = { scopes: this.scopesOf(id).filter((s) => granted.includes(s)), source: this.sourceOf(id), ...this.choiceField(id, this.choiceOf(id)) };
     }
+    if (!Object.keys(seeded).length) return;
+    Object.assign(approved, seeded);
+    this.store.setExtensionApprovals(seeded);
   }
 
   // Where the installed copy came from; an approval holds only for the same source.
@@ -584,6 +590,7 @@ export class ExtensionHost extends EventTarget {
       const registered = this.key("ext_registered", id);
       const version = this.installed.get(id)?.manifest.version;
       if (version && this.store.read(registered) === version) this.store.write(registered, `${version} without tools`);
+      this.errors.delete(id);
       void this.turnOffHere(id);
     }
     for (const [id, approval] of Object.entries(approved)) {

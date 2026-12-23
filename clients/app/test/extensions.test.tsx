@@ -1138,17 +1138,54 @@ describe("install, enable, disable, uninstall", () => {
     expect(sent.account.preferences?.extensions).toEqual(approved);
   });
 
-  it("keeps on, and approves, an extension enabled here before approvals synced", async () => {
-    const server = fakeServer();
-    const b = await secondDevice(server, async (h, store) => {
-      store.write("ext_token:a1:word-count", "tok-old");
-      store.write("ext_scopes:a1:word-count", JSON.stringify(["read:notes"]));
-      store.write("ext_enabled:a1", JSON.stringify(["word-count"]));
-      await h.install((await h.index()).find((e) => e.id === "word-count")!);
+  // The app started again where two extensions were turned on, for a member
+  // whose `extensions` preference is `saved`, or was never written.
+  async function startedAgain({ signOut = false, saved }: { signOut?: boolean; saved?: Record<string, unknown> | undefined } = {}) {
+    const { store: before, host: first, storage } = await workspace();
+    for (const id of ["word-count", "recipes"]) {
+      await first.install((await first.index()).find((e) => e.id === id)!);
+      await first.enable(id);
+    }
+    await before.flush();
+    if (signOut) await before.signOut();
+    for (const [key, value] of Object.entries({ server: "https://s", token: "tok", account: "a1" })) storage.setItem(key, value);
+    const server = fakeServer(saved ? { preferences: { extensions: saved } } : {});
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    for (let i = 0; i < 4; i++) await settle();
+    await store.flush();
+    const newTokens = mints(server, "word-count") + mints(server, "recipes");
+    return { server, host, states: host.states(), approvals: (await store.api.me()).account.preferences?.extensions, newTokens };
+  }
+
+  it("keeps on, and approves, every extension enabled here before approvals synced", async () => {
+    const { server, host, states, approvals, newTokens } = await startedAgain();
+    // None was turned off and on again.
+    expect(newTokens).toBe(0);
+    expect(states).toMatchObject([{ id: "recipes", enabled: true, running: true }, { id: "word-count", enabled: true, running: true }]);
+    expect(approvals).toEqual({
+      recipes: { scopes: [], source: "official" },
+      "word-count": { scopes: ["read:notes"], source: "official" }
     });
-    expect(b.host.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true });
-    await b.store.flush();
-    expect((await b.store.api.me()).account.preferences?.extensions).toEqual({ "word-count": { scopes: ["read:notes"], source: "official", at: expect.any(String) } });
+
+    // Every device lists them by name, whatever order it installed them in,
+    // and one that gets a new token keeps its place.
+    const b = await secondDevice(server, async (h) => {
+      for (const id of ["recipes", "word-count"]) await h.install((await h.index()).find((e) => e.id === id)!);
+    });
+    expect([host.ordered(), b.host.ordered()]).toEqual([["recipes", "word-count"], ["recipes", "word-count"]]);
+    await host.grantScopes("recipes");
+    expect(host.ordered()).toEqual(["recipes", "word-count"]);
+  });
+
+  it("leaves the extensions of someone who signed out off, and unapproved, for the next person to sign in", async () => {
+    for (const saved of [undefined, {}]) {
+      const { states, approvals } = await startedAgain({ signOut: true, saved });
+      expect(states).toMatchObject([{ id: "recipes", enabled: false, error: null }, { id: "word-count", enabled: false, error: null }]);
+      expect(approvals).toEqual(saved);
+    }
   });
 
   it("turns off an extension enabled only here once the synced list exists without it", async () => {
