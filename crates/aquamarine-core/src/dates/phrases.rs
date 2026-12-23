@@ -330,7 +330,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     .trim_start_matches(['\t', ' '])
                     .chars()
                     .next()
-                    .is_none_or(|c| ",.;!?)]-".contains(c));
+                    // A private character is an "until friday" (`Marked`).
+                    .is_none_or(|c| {
+                        ",.;!?)]-".contains(c) || ('\u{E000}'..='\u{F8FF}').contains(&c)
+                    });
                 if !(1..=12).contains(&hour) || !(ends || day_word_ahead(rest)) {
                     return None;
                 }

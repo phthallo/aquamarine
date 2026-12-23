@@ -1,7 +1,8 @@
 import type { Store } from "./store";
 import type { Member, Parsed } from "./types";
 import { fmtDay, fmtMinutes } from "./format";
-import { PRIORITIES, REPEATS } from "./task_choices";
+import { repeatLabel } from "./repeat";
+import { PRIORITIES } from "./task_choices";
 import { intent_line, intent_readings, workflows_named } from "./wasm/aquamarine_wasm.js";
 import { wasmLoaded, wasmReady } from "./wasm";
 import { dateOrder, type DateOrder } from "./date_phrases";
@@ -165,7 +166,7 @@ export function describeParsed(store: Store, parsed: Parsed) {
   if (parsed.scheduled_at) parts.push(`${fmtDay(parsed.due_on || today, today)} ${store.clock(parsed.scheduled_at)}`);
   else if (parsed.due_on) parts.push(fmtDay(parsed.due_on, today));
   if (parsed.duration_minutes) parts.push(fmtMinutes(parsed.duration_minutes));
-  if (parsed.recurrence) parts.push(REPEATS.find(([value]) => value === parsed.recurrence)?.[1] || parsed.recurrence);
+  if (parsed.recurrence) parts.push(repeatLabel(parsed.recurrence, today));
   if (parsed.location) parts.push(`@ ${parsed.location}`);
   parts.push(...parsed.tags.map((t) => `#${t}`));
   const project = parsed.project_id ? store.projects.get(parsed.project_id) : undefined;

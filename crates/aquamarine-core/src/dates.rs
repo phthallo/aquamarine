@@ -10,7 +10,6 @@ use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, NaiveTime};
 use regex::{Captures, Regex};
 
 use crate::recurrence;
-use crate::typo::WEEKDAYS;
 
 pub mod intent;
 mod lead;
@@ -19,8 +18,8 @@ mod phrases;
 pub mod run_line;
 mod search;
 
+use phrases::possessive;
 pub use phrases::{DateOrder, DatePhrase, DayKind, phrases};
-use phrases::{possessive, weekday_from};
 pub use search::{DayPattern, daily_title_matches, day_patterns};
 
 /// Ruby's `\s` and `\d`, which are ASCII-only.
@@ -28,7 +27,6 @@ const S: &str = r"[\t\n\x0B\x0C\r ]";
 const D: &str = "[0-9]";
 
 struct Patterns {
-    every_weekday: Regex,
     repeat: Regex,
     midnight: Regex,
     minutes: Regex,
@@ -44,12 +42,10 @@ struct Patterns {
 /// `CaptureParser`'s patterns, in the order it applies them. Ruby's `^` is
 /// always a line anchor, hence `(?m)`.
 static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
-    let days = WEEKDAYS.join("|");
     let re = |pattern: String| Regex::new(&pattern).expect("a valid pattern");
     Patterns {
-        every_weekday: re(format!(r"(?mi)\bevery{S}+({days})s?\b")),
         repeat: re(format!(
-            r"(?mi)\b(?:every{S}+(day|weekday|week|month)|(daily|weekdays|weekly|monthly))\b"
+            r"(?mi)\b(?:every{S}+(day|week ?day|week|month)|(daily|weekdays|weekly|monthly))\b"
         )),
         midnight: re(format!(r"(?mi)\bat{S}+24:00\b")),
         minutes: re(format!(
@@ -128,7 +124,8 @@ pub struct Parsed {
     pub priority: i64,
     pub tags: Vec<String>,
     pub project: Option<usize>,
-    pub recurrence: Option<&'static str>,
+    /// "daily", "weekdays", "weekly" or "monthly", or an RRULE.
+    pub recurrence: Option<String>,
     pub location: Option<String>,
     pub title: String,
 }
@@ -140,12 +137,151 @@ pub fn parse_line(
     order: Option<DateOrder>,
     projects: &[Project],
 ) -> Parsed {
-    parse_rest(line, today, order, projects, false)
+    let marked = Marked::new(line, today, order, |words| {
+        if let Some((rule, _)) = recurrence::every_days(words) {
+            return Some(rule);
+        }
+        let c = PATTERNS.repeat.captures(words)?;
+        let word = c.get(1).or(c.get(2))?.as_str().to_lowercase();
+        recurrence::Rule::parse(repeat(&word)?)
+    });
+    let mut parsed = parse_rest(&marked.line, &marked, today, order, projects, false);
+    if parsed.title.is_empty() {
+        parsed.title = strip(line).to_string();
+    }
+    parsed
 }
 
-/// `parse_line` of a line whose repeat may be read, and taken out, already.
+/// A line whose words that name a day but are not its date are each one
+/// private character, so that no rule reads them: the end of a repeat, and
+/// "through friday" in "walk through friday market every week".
+struct Marked {
+    line: String,
+    /// The last day of the repeat.
+    until: Option<NaiveDate>,
+    /// The words of each character, in order.
+    words: Vec<String>,
+}
+
+impl Marked {
+    /// `rule_of` answers the rule a repeat's words name, or none when the
+    /// caller cannot use that repeat.
+    fn new(
+        line: &str,
+        today: NaiveDate,
+        order: Option<DateOrder>,
+        rule_of: impl Fn(&str) -> Option<recurrence::Rule>,
+    ) -> Self {
+        static NOT_A_DATE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(&format!(
+                r"(?i)\b(?:({}|{})|except(?:[\t ]+for)?|excluding|but[\t ]+not)[\t ]+(?:on[\t ]+)?",
+                recurrence::UNTIL,
+                recurrence::ENDING
+            ))
+            .expect("a valid pattern")
+        });
+        let mut marked = Self {
+            line: line.to_string(),
+            until: None,
+            words: Vec::new(),
+        };
+        let repeats = recurrence::title_phrase(line, today).is_some();
+        // "Gym every tuesdy" names no repeat and is not due on one Tuesday.
+        let typo = (!repeats)
+            .then(|| misspelt_repeat(line, today, order))
+            .flatten();
+        if !repeats && typo.is_none() {
+            return marked;
+        }
+        let start = recurrence::first_day(line, today).unwrap_or(today);
+        let mut spans: Vec<(Range<usize>, String, String)> = Vec::new();
+        for caps in NOT_A_DATE.captures_iter(line) {
+            let word = caps.get(0).expect("group 0");
+            if recurrence::in_days(line, word.start()) {
+                continue;
+            }
+            // Some rules take the word into the phrase.
+            let Some((found, date)) = phrases::adjacent(&line[word.start()..], today, order)
+                .into_iter()
+                .filter(|found| found.from <= word.len())
+                .find_map(|found| found.date.map(|date| (found, date)))
+            else {
+                continue;
+            };
+            let span = word.start()..word.start() + found.to;
+            let dated = matches!(found.day, Some(DayKind::MonthDay | DayKind::Iso));
+            let ends_repeat = marked.until.is_none()
+                && caps.get(1).is_some()
+                && recurrence::repeat_ending(line, &word.range(), span.end, dated)
+                    .and_then(|repeat| rule_of(&line[repeat]))
+                    .is_some_and(|rule| date >= rule.aligned_day(start));
+            if ends_repeat {
+                marked.until = Some(date);
+                let time = |time: NaiveTime| time.format("%H:%M");
+                let clock = match (found.time, found.end) {
+                    (Some(from), Some(to)) => format!(" {}-{}", time(from), time(to)),
+                    (Some(at), None) => format!(" at {}", time(at)),
+                    _ => String::new(),
+                };
+                spans.push((span, String::new(), clock));
+            } else {
+                spans.push((span.clone(), line[span].to_string(), String::new()));
+            }
+        }
+        spans.extend(typo.map(|span| (span.clone(), line[span].to_string(), String::new())));
+        spans.sort_by_key(|(span, ..)| span.start);
+        let (mut out, mut kept) = (String::with_capacity(line.len()), 0);
+        for (mark, (span, words, clock)) in ('\u{E000}'..='\u{F8FF}').zip(spans) {
+            // Not found inside one before it.
+            let start = span.start.max(kept);
+            out.push_str(&line[kept..start]);
+            if words.is_empty() {
+                out.truncate(out.trim_end_matches([' ', '\t', ',']).len());
+                out.push(' ');
+            }
+            out.push(mark);
+            out.push_str(&clock);
+            kept = span.end.max(kept);
+            marked.words.push(words);
+        }
+        out.push_str(&line[kept..]);
+        marked.line = out;
+        marked
+    }
+
+    /// `text` with the words in their places again, without a repeat's end.
+    fn unmark(&self, text: &str) -> String {
+        let marks = ('\u{E000}'..='\u{F8FF}').zip(&self.words);
+        marks.fold(text.to_string(), |text, (mark, words)| {
+            text.replace(mark, words)
+        })
+    }
+}
+
+/// "every tuesdy": a repeat on a day written with a typo.
+fn misspelt_repeat(line: &str, today: NaiveDate, order: Option<DateOrder>) -> Option<Range<usize>> {
+    static EVERY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:every|each)[\t ]+(?:(?:other|second|2nd)[\t ]+)?$")
+            .expect("a valid pattern")
+    });
+    phrases::adjacent(line, today, order)
+        .into_iter()
+        .filter(|found| found.typo && found.date.is_some())
+        .find_map(|found| {
+            let every = EVERY.find(&line[..found.from])?;
+            // Without a time after it.
+            let day = line[found.from..found.to]
+                .find([' ', '\t', ','])
+                .map_or(found.to, |at| found.from + at);
+            Some(every.start()..day)
+        })
+}
+
+/// `parse_line` of a marked line, whose repeat may be read, and taken out,
+/// already. The title is empty when the line names nothing else.
 fn parse_rest(
     line: &str,
+    marked: &Marked,
     today: NaiveDate,
     order: Option<DateOrder>,
     projects: &[Project],
@@ -165,21 +301,15 @@ fn parse_rest(
     };
     let number = |text: &str| text.parse::<u32>().unwrap_or(0);
 
-    let title = remove(line, &p.every_weekday, |c| {
-        if possessive(line, c.get(0).expect("group 0").end()) {
-            return false;
-        }
-        let Some(day) = weekday_from(today, &c[1].to_lowercase(), true) else {
-            return false;
-        };
-        r.recurrence = Some("weekly");
-        r.due_on = Some(day);
-        true
-    });
+    let (mut days, title) = recurrence::every_days(line).map_or_else(
+        || (None, line.to_string()),
+        |(rule, rest)| (Some(rule), rest),
+    );
+    r.due_on = days.as_ref().map(|rule| rule.aligned_day(today));
     let source = title.clone();
     let title = remove(&title, &p.repeat, |c| {
         // "Weekly review every friday 4pm" has its repeat already.
-        if repeated || r.recurrence.is_some() {
+        if repeated || days.is_some() || r.recurrence.is_some() {
             return false;
         }
         let whole = c.get(0).expect("group 0");
@@ -187,9 +317,18 @@ fn parse_rest(
             return false;
         }
         let word = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
-        r.recurrence = repeat(&word.to_lowercase());
+        r.recurrence = repeat(&word.to_lowercase()).map(str::to_string);
         true
     });
+    // A task's repeat cannot hold a number of times, so "for 10 weeks" stays
+    // in the title.
+    let named = r.recurrence.as_deref().and_then(recurrence::Rule::parse);
+    if let (Some(rule), Some(until)) = (days.clone().or(named), marked.until) {
+        days = Some(recurrence::Rule {
+            until: Some(until),
+            ..rule
+        });
+    }
     // A length a task cannot have ("48 hours") stays in the title.
     let mut length = |minutes: i64| -> bool {
         let valid = (1..=1440).contains(&minutes);
@@ -253,7 +392,8 @@ fn parse_rest(
     // Renovation"). It runs to the end of the line or a comma, so it goes
     // last.
     let title = remove(&title, &p.place, |c| {
-        let place = strip(&c[1]);
+        let place = marked.unmark(&c[1]);
+        let place = strip(&place);
         match projects
             .iter()
             .position(|project| project.name.to_lowercase() == place.to_lowercase())
@@ -267,22 +407,38 @@ fn parse_rest(
     // A time with no day is today's; a day with a time is both. 24:00 is
     // 00:00 of the next day, which the due day follows.
     let mut day = r.due_on.unwrap_or(today);
+    let weekday = day.weekday();
     if midnight && clock.is_none() {
         day = day.succ_opt().unwrap_or(day);
         r.due_on = r.due_on.map(|_| day);
     }
+    if let Some(rule) = days {
+        r.recurrence = Some(
+            // "Weekly" repeats on the due day: "bins every tue tomorrow" needs
+            // the rule.
+            if rule.interval == 1 && rule.days == [weekday] && rule.until.is_none() {
+                "weekly".to_string()
+            } else if midnight && clock.is_none() {
+                rule.shifted(1).to_string()
+            } else {
+                rule.to_string()
+            },
+        );
+    }
     r.scheduled_at = clock
         .or(midnight.then_some(NaiveTime::MIN))
         .map(|time| day.and_time(time));
-    let squeezed = squeeze_spaces(&title);
-    let trimmed = strip(&squeezed);
+    let squeezed = squeeze_spaces(&marked.unmark(&title));
+    let mut trimmed = strip(&squeezed);
+    // "Every monday: bins", without the repeat.
+    if r.recurrence.is_some() {
+        trimmed = trimmed.trim_start_matches([':', ' ']);
+    }
     let asked = without_reminder(trimmed);
     let trimmed = asked.as_deref().unwrap_or(trimmed);
-    r.title = if blank(trimmed) {
-        strip(line).to_string()
-    } else {
-        trimmed.to_string()
-    };
+    if !blank(trimmed) {
+        r.title = trimmed.to_string();
+    }
     r
 }
 
@@ -320,11 +476,15 @@ pub fn event_line(
     order: Option<DateOrder>,
     projects: &[Project],
 ) -> (Parsed, Option<String>) {
-    let mut text = line.to_string();
+    let marked = Marked::new(line, today, order, |words| {
+        Some(recurrence::title_phrase(words, today)?.rule)
+    });
+    let mut text = marked.line.clone();
     let mut repeat = None;
     // Whether `text` holds a date or time written here, not by the person.
     let mut dated = false;
-    if let Some(phrase) = recurrence::title_phrase(line, today) {
+    if let Some(mut phrase) = recurrence::title_phrase(&text, today) {
+        phrase.rule.until = marked.until.or(phrase.rule.until);
         text = phrase.rest;
         // Read below as the event's day.
         if let Some(start) = phrase.start {
@@ -367,7 +527,11 @@ pub fn event_line(
     for (span, read) in spoken {
         text.replace_range(span, &read);
     }
-    let mut parsed = parse_rest(&text, today, order, projects, repeat.is_some());
+    let mut parsed = parse_rest(&text, &marked, today, order, projects, repeat.is_some());
+    let whole = marked.unmark(&text);
+    if parsed.title.is_empty() {
+        parsed.title = strip(&whole).to_string();
+    }
     if let Some((date, part, _)) = own {
         if let (true, Some(at)) = (part != past::Part::Day, parsed.scheduled_at) {
             let at = past::evening_time(date, part, &typed, at.time());
@@ -379,7 +543,7 @@ pub fn event_line(
         parsed.title = title.to_string();
     }
     // Nothing but the day was typed.
-    if parsed.title.is_empty() || dated && parsed.title == strip(&text) {
+    if parsed.title.is_empty() || dated && parsed.title == strip(&whole) {
         parsed.title = strip(line).to_string();
     }
     if length.is_some() {
@@ -561,7 +725,7 @@ fn project_named(word: &str, projects: &[Project]) -> Option<usize> {
 fn repeat(word: &str) -> Option<&'static str> {
     match word {
         "day" | "daily" => Some("daily"),
-        "weekday" | "weekdays" => Some("weekdays"),
+        "weekday" | "week day" | "weekdays" => Some("weekdays"),
         "week" | "weekly" => Some("weekly"),
         "month" | "monthly" => Some("monthly"),
         _ => None,
@@ -1099,12 +1263,315 @@ mod tests {
     fn every_weekday_name_repeats_weekly_from_the_first_such_day() {
         let r = parsed("Gym every monday");
         assert_eq!(r.title, "Gym");
-        assert_eq!(r.recurrence, Some("weekly"));
+        assert_eq!(r.recurrence.as_deref(), Some("weekly"));
         assert_eq!(r.due_on, Some(date(2026, 11, 9)));
         assert_eq!(parsed("Gym every tuesday").due_on, Some(date(2026, 11, 3)));
-        assert_eq!(parsed("Stretch every day").recurrence, Some("daily"));
-        assert_eq!(parsed("Standup every weekday").recurrence, Some("weekdays"));
-        assert_eq!(parsed("Rent monthly").recurrence, Some("monthly"));
+        let repeats = |line| parsed(line).recurrence.unwrap_or_default();
+        assert_eq!(repeats("Stretch every day"), "daily");
+        assert_eq!(repeats("Standup every weekday"), "weekdays");
+        assert_eq!(repeats("Rent monthly"), "monthly");
+    }
+
+    /// The same days an event's title reads, from the first of them on.
+    #[test]
+    fn a_task_title_reads_short_day_names_and_lists_of_days() {
+        let mon_wed = "FREQ=WEEKLY;BYDAY=MO,WE";
+        let cases = [
+            ("bins every tue", "weekly", 3, None),
+            ("bins every tues 7pm", "weekly", 3, Some((19, 0))),
+            ("bins every wednsday", "weekly", 4, None),
+            ("every sun bins", "weekly", 8, None),
+            ("bins each fri", "weekly", 6, None),
+            ("bins every monday and wednesday", mon_wed, 4, None),
+            ("bins every mon, wed 7am", mon_wed, 4, Some((7, 0))),
+            ("every mon & wed: bins", mon_wed, 4, None),
+            (
+                "bins every other thursday",
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH",
+                5,
+                None,
+            ),
+            (
+                "bins every tuesday until dec 12",
+                "FREQ=WEEKLY;BYDAY=TU;UNTIL=20261212",
+                3,
+                None,
+            ),
+            (
+                "bins every mon and wed at 24:00",
+                "FREQ=WEEKLY;BYDAY=TU,TH",
+                5,
+                Some((0, 0)),
+            ),
+        ];
+        for (line, repeat, day, clock) in cases {
+            let r = parsed(line);
+            assert_eq!(r.title, "bins", "{line}");
+            assert_eq!(r.recurrence.as_deref(), Some(repeat), "{line}");
+            assert_eq!(r.due_on, Some(date(2026, 11, day)), "{line}");
+            let at = clock.and_then(|(h, m)| date(2026, 11, day).and_hms_opt(h, m, 0));
+            assert_eq!(r.scheduled_at, at, "{line}");
+        }
+        for line in ["Prep every tue's standup", "Buy a sun hat for every trip"] {
+            assert_eq!(parsed(line).recurrence, None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_repeat_until_a_day_ends_then_and_is_not_due_then() {
+        let cases = [
+            ("bins every day until dec 12", "FREQ=DAILY;UNTIL=20261212"),
+            ("bins daily until friday", "FREQ=DAILY;UNTIL=20261106"),
+            ("every day until 25/12: bins", "FREQ=DAILY;UNTIL=20261225"),
+            (
+                "bins every weekday till dec 12",
+                "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261212",
+            ),
+            (
+                "bins every week, until 12 dec",
+                "FREQ=WEEKLY;UNTIL=20261212",
+            ),
+            (
+                "bins every month ending on 2027-05-01",
+                "FREQ=MONTHLY;UNTIL=20270501",
+            ),
+        ];
+        for (line, repeat) in cases {
+            let r = parsed(line);
+            assert_eq!(r.title, "bins", "{line}");
+            assert_eq!(r.recurrence.as_deref(), Some(repeat), "{line}");
+            assert_eq!((r.due_on, r.scheduled_at), (None, None), "{line}");
+        }
+        let timed = parsed("meds every day until friday 7am");
+        assert_eq!(timed.title, "meds");
+        assert_eq!(
+            timed.recurrence.as_deref(),
+            Some("FREQ=DAILY;UNTIL=20261106")
+        );
+        assert_eq!(timed.scheduled_at, TUESDAY.and_hms_opt(7, 0, 0));
+    }
+
+    /// Each line with the title and repeat of a task, then of an event. Only
+    /// the end of the repeat is read, and no other end is a due date.
+    #[test]
+    fn a_line_reads_only_the_end_of_its_repeat() {
+        let work_week = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR";
+        let ended = |rule: &str, until: &str| Some(format!("{rule};UNTIL={until}"));
+        let rule = |rule: &str| Some(rule.to_string());
+        let cases = [
+            (
+                "standup every weekday until friday",
+                ("standup", ended(work_week, "20261106")),
+                ("standup", ended(work_week, "20261106")),
+            ),
+            (
+                "standup every weekday 9:30-9:45am until tomorrow",
+                ("standup", ended(work_week, "20261104")),
+                ("standup", ended(work_week, "20261104")),
+            ),
+            (
+                "standup every day until today",
+                ("standup", ended("FREQ=DAILY", "20261103")),
+                ("standup", ended("FREQ=DAILY", "20261103")),
+            ),
+            (
+                "standup every day until 25/12",
+                ("standup", ended("FREQ=DAILY", "20261225")),
+                ("standup", ended("FREQ=DAILY", "20261225")),
+            ),
+            (
+                "daily until friday meds",
+                ("meds", ended("FREQ=DAILY", "20261106")),
+                ("meds", ended("FREQ=DAILY", "20261106")),
+            ),
+            (
+                "bins every mon until fri",
+                ("bins until fri", rule("weekly")),
+                ("bins until fri", rule("FREQ=WEEKLY;BYDAY=MO")),
+            ),
+            (
+                "gym every wed until tomorrow",
+                ("gym", ended("FREQ=WEEKLY;BYDAY=WE", "20261104")),
+                ("gym", ended("FREQ=WEEKLY;BYDAY=WE", "20261104")),
+            ),
+            (
+                "gym every thu until tomorrow",
+                ("gym until tomorrow", rule("weekly")),
+                ("gym until tomorrow", rule("FREQ=WEEKLY;BYDAY=TH")),
+            ),
+            // A task cannot read these repeats, so it keeps the words.
+            (
+                "water plants every other day until 12 jun",
+                ("water plants every other day until 12 jun", None),
+                ("water plants", ended("FREQ=DAILY;INTERVAL=2", "20270612")),
+            ),
+            (
+                "stretch everyday until friday",
+                ("stretch everyday until friday", None),
+                ("stretch", ended("FREQ=DAILY", "20261106")),
+            ),
+            (
+                "stretch each day until friday",
+                ("stretch each day until friday", None),
+                ("stretch", ended("FREQ=DAILY", "20261106")),
+            ),
+            (
+                "clean fridge every 3 weeks until 12 jan",
+                ("clean fridge every 3 weeks until 12 jan", None),
+                ("clean fridge", ended("FREQ=WEEKLY;INTERVAL=3", "20270112")),
+            ),
+            (
+                "walk through friday market every week",
+                ("walk through friday market", rule("weekly")),
+                ("walk through friday market", rule("FREQ=WEEKLY")),
+            ),
+            (
+                "sale ends friday check every day",
+                ("sale ends friday check", rule("daily")),
+                ("sale ends friday check", rule("FREQ=DAILY")),
+            ),
+            (
+                "bins every monday except jan 4",
+                ("bins except jan 4", rule("weekly")),
+                ("bins except jan 4", rule("FREQ=WEEKLY;BYDAY=MO")),
+            ),
+            (
+                "gym every tuesdy",
+                ("gym every tuesdy", None),
+                ("gym every tuesdy", None),
+            ),
+        ];
+        for (line, task, event) in cases {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.recurrence.clone()), task, "{line}");
+            let meets = r.recurrence.as_deref().and_then(recurrence::Rule::parse);
+            assert!(
+                r.due_on.is_none() || meets.is_some() && r.due_on < Some(date(2026, 11, 10)),
+                "{line}: due {:?}",
+                r.due_on
+            );
+            let (r, repeat) = event_line(line, TUESDAY, None, &projects());
+            assert_eq!((r.title.as_str(), repeat), event, "{line} as an event");
+            assert_eq!(r.due_on, None, "{line} as an event");
+        }
+    }
+
+    /// Each line with its end and without it: the end only ends the repeat,
+    /// and nothing else that the line names changes.
+    #[test]
+    fn a_repeat_ends_after_its_details_and_at_the_end_of_the_line() {
+        let cases = [
+            (
+                "CS101 every mon and wed 10-11:30am @ Room 204 until dec 12 #uni",
+                "CS101 every mon and wed 10-11:30am @ Room 204 #uni",
+                "20261212",
+            ),
+            (
+                "CS101 every mon and wed 10-11:30am @ Room 204, until dec 12 #uni",
+                "CS101 every mon and wed 10-11:30am @ Room 204 #uni",
+                "20261212",
+            ),
+            (
+                "gym every tue 7pm for 45 min until 12 jan",
+                "gym every tue 7pm for 45 min",
+                "20270112",
+            ),
+            (
+                "gym every tue #fit through friday",
+                "gym every tue #fit",
+                "20261106",
+            ),
+            (
+                "gym every tue #fit until 12 jan !high",
+                "gym every tue #fit !high",
+                "20270112",
+            ),
+            (
+                "gym every tue evening until 12 jan",
+                "gym every tue evening",
+                "20270112",
+            ),
+            (
+                "gym every tue at 7 until 12 jan",
+                "gym every tue at 7",
+                "20270112",
+            ),
+            ("gym until 12 jan every tue", "gym every tue", "20270112"),
+            (
+                "every tue gym with sam until friday",
+                "every tue gym with sam",
+                "20261106",
+            ),
+            (
+                "every tue gym with sam through 12 jan 7pm",
+                "every tue gym with sam 7pm",
+                "20270112",
+            ),
+            ("gym every tue untill 12 jan", "gym every tue", "20270112"),
+            ("gym every tue unitl friday", "gym every tue", "20261106"),
+            ("gym every tue up to 12 jan", "gym every tue", "20270112"),
+            (
+                "gym every tue finishing friday",
+                "gym every tue",
+                "20261106",
+            ),
+            (
+                "meds every week day until 12 jan",
+                "meds every weekday",
+                "20270112",
+            ),
+        ];
+        let ended = |repeat: Option<String>, until: &str| {
+            let rule = recurrence::Rule::parse(&repeat?)?;
+            let until = NaiveDate::parse_from_str(until, "%Y%m%d").ok();
+            Some(recurrence::Rule { until, ..rule })
+        };
+        for (line, plain, until) in cases {
+            let (mut task, mut bare) = (parsed(line), parsed(plain));
+            let repeat = task.recurrence.take();
+            // "weekly" is the weekday of the first Tuesday, today.
+            let mut rule = ended(bare.recurrence.take(), until).expect("a repeat");
+            if rule.days.is_empty() {
+                rule.days = vec![chrono::Weekday::Tue];
+            }
+            assert_eq!(repeat, Some(rule.to_string()), "{line}");
+            assert_eq!(task, bare, "{line}");
+            let event = |line: &str| event_line(line, TUESDAY, None, &projects());
+            let ((task, repeat), (bare, plain)) = (event(line), event(plain));
+            let rule = ended(plain, until).map(|rule| rule.to_string());
+            assert_eq!((task, repeat), (bare, rule), "{line} as an event");
+        }
+    }
+
+    #[test]
+    fn a_range_of_days_repeats_on_each_of_them() {
+        let cases = [
+            ("bins every mon-fri", "MO,TU,WE,TH,FR", 3),
+            ("bins every tue - thu", "TU,WE,TH", 3),
+            ("bins every tue to fri 7am", "TU,WE,TH,FR", 3),
+            ("bins every mon through fri", "MO,TU,WE,TH,FR", 3),
+            ("bins every fri-mon", "MO,FR,SA,SU", 6),
+            ("bins every mon-wed-fri", "MO,WE,FR", 4),
+            ("bins every mon, wed-fri", "MO,WE,TH,FR", 4),
+        ];
+        for (line, days, day) in cases {
+            let r = parsed(line);
+            let rule = format!("FREQ=WEEKLY;BYDAY={days}");
+            assert_eq!(
+                (r.title.as_str(), r.recurrence.as_deref(), r.due_on),
+                ("bins", Some(rule.as_str()), Some(date(2026, 11, day))),
+                "{line}"
+            );
+            let (r, repeat) = event_line(line, TUESDAY, None, &[]);
+            assert_eq!((r.title.as_str(), repeat), ("bins", Some(rule)), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_repeat_with_another_due_day_keeps_its_weekday() {
+        let r = parsed("bins every tue tomorrow");
+        assert_eq!(r.due_on, Some(date(2026, 11, 4)));
+        assert_eq!(r.recurrence.as_deref(), Some("FREQ=WEEKLY;BYDAY=TU"));
     }
 
     #[test]
@@ -1300,7 +1767,7 @@ mod tests {
         let repeats = [
             ("rent monthly", "rent", "monthly"),
             ("rent monthly on the 1st", "rent on the 1st", "monthly"),
-            ("weekly: water the plants", ": water the plants", "weekly"),
+            ("weekly: water the plants", "water the plants", "weekly"),
             ("take pills daily at 8am", "take pills", "daily"),
             ("daily take vitamins 8am", "take vitamins", "daily"),
             ("weekly clean the bathroom", "clean the bathroom", "weekly"),
@@ -1324,7 +1791,7 @@ mod tests {
         for (line, title, repeat) in repeats {
             let r = parsed(line);
             assert_eq!(
-                (r.title.as_str(), r.recurrence),
+                (r.title.as_str(), r.recurrence.as_deref()),
                 (title, Some(repeat)),
                 "{line}"
             );

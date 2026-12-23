@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ruleToTaskRepeat, taskRepeatToRule } from "../src/repeat";
+import { repeatLabel, ruleToTaskRepeat, taskRepeatToRule } from "../src/repeat";
 
 // 2026-12-09 is a Wednesday.
 const WEDNESDAY = "2026-12-09";
@@ -37,5 +37,15 @@ describe("task and event repeats", () => {
     [null, null]
   ])("an event rule %j is a task repeat %j", (rule, repeat) => {
     expect(ruleToTaskRepeat(rule, WEDNESDAY)).toBe(repeat);
+  });
+
+  it.each([
+    ["weekly", "Every week"],
+    ["FREQ=WEEKLY;BYDAY=MO,WE", "Weekly on Mon, Wed"],
+    ["FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261218", "Every weekday until Fri 18 Dec"],
+    ["FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR", "Every 2 weeks on Mon, Tue, Wed, Thu, Fri"],
+    ["FREQ=WEEKLY;INTERVAL=2;BYDAY=TH;UNTIL=20261218", "Every 2 weeks on Thu until Fri 18 Dec"]
+  ])("a task repeating %j is shown as %j", (repeat, words) => {
+    expect(repeatLabel(repeat, WEDNESDAY)).toBe(words);
   });
 });
