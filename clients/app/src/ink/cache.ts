@@ -12,7 +12,7 @@
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { ApiError } from "../api";
 import { keysFor } from "../collection_keys";
-import { request } from "../idb";
+import { database, request } from "../idb";
 import type { Store } from "../store";
 import type { Change } from "../types";
 import { onInkChange } from "./feed";
@@ -49,42 +49,28 @@ type Raw = Record<string, unknown>;
 type Op = { method: "POST"; id: string; body: Raw } | { method: "DELETE"; id: string };
 interface Kept { rows: Raw[]; pending: Op[]; at: number }
 
-const DB = "aquamarine-ink";
-const STORE = "targets";
+const targets = database("aquamarine-ink", "targets");
 // Targets kept on the device; the least recently opened go first.
 const KEPT = 200;
 const PAGE = 200;
 
-let opened: Promise<IDBDatabase> | null = null;
-function database() {
-  if (typeof indexedDB === "undefined") return Promise.reject(new Error("no IndexedDB"));
-  if (!opened) {
-    const open = indexedDB.open(DB, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-    opened = request(open);
-    opened.catch(() => { opened = null; });
-  }
-  return opened;
-}
-
 async function readKept(key: string): Promise<Kept | undefined> {
   try {
-    const db = await database();
-    return await request(db.transaction(STORE).objectStore(STORE).get(key) as IDBRequest<Kept | undefined>);
+    return await targets.transaction("readonly", (store) => request(store.get(key) as IDBRequest<Kept | undefined>));
   } catch { return undefined; }
 }
 
 async function writeKept(key: string, kept: Kept) {
   try {
-    const db = await database();
-    const store = db.transaction(STORE, "readwrite").objectStore(STORE);
-    await request(store.put(kept, key));
-    const all = await request(store.getAll() as IDBRequest<Kept[]>);
-    if (all.length <= KEPT) return;
-    const keys = await request(store.getAllKeys());
-    // Never drop a target with writes still to send.
-    const old = keys.map((k, i) => [k, all[i]] as const).filter(([, k]) => !k.pending.length).sort((a, b) => a[1].at - b[1].at);
-    for (const [k] of old.slice(0, all.length - KEPT)) store.delete(k);
+    await targets.transaction("readwrite", async (store) => {
+      await request(store.put(kept, key));
+      const all = await request(store.getAll() as IDBRequest<Kept[]>);
+      if (all.length <= KEPT) return;
+      const keys = await request(store.getAllKeys());
+      // Never drop a target with writes still to send.
+      const old = keys.map((k, i) => [k, all[i]] as const).filter(([, k]) => !k.pending.length).sort((a, b) => a[1].at - b[1].at);
+      for (const [k] of old.slice(0, all.length - KEPT)) store.delete(k);
+    });
   } catch { /* kept for this session only */ }
 }
 
