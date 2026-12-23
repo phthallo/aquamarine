@@ -6,7 +6,8 @@ import type { Task } from "../types";
 import { addDays } from "../calendar";
 import { finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { fmtMonth, fmtWeekday, isoDate } from "../format";
+import { fmtMonth, fmtWeekday } from "../format";
+import { todayOf } from "../needs";
 import { byDue, DraftNotice } from "./tasks";
 import { FilterBar, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isViewId, taskDay } from "../views/task_views";
@@ -93,7 +94,7 @@ export function TasksWidget(props: WidgetProps) {
 // date on each row.
 function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: TaskOwner | undefined; grouped?: boolean }) {
   const store = useStore(props.store);
-  const today = () => store().today?.date || isoDate(new Date());
+  const today = () => todayOf(store());
   const rows = createMemo(() => {
     const tz = store().pref("timezone");
     const open = (store().tasks.values() as unknown as Task[]);

@@ -7,7 +7,8 @@ import type { Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { useStore } from "../solid";
 import { attempt } from "../notify";
-import { isoDate, noteTitle } from "../format";
+import { noteTitle } from "../format";
+import { todayOf } from "../needs";
 import { Button } from "../ui/button";
 import { PaletteSearch, dayWords, taskDetail, type Icon, type PaletteItem } from "./palette";
 import { DayTray } from "./today_tray";
@@ -184,7 +185,7 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
     });
   });
 
-  const today = () => store().today?.date || isoDate(new Date());
+  const today = () => todayOf(store());
   const ready = () => store().signedIn && store().hasWorkspace;
   const tabs: [LauncherTab, string][] = [["search", "Search"], ["write", "Write"]];
 

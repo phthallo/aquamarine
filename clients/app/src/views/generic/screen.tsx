@@ -20,7 +20,8 @@ import { fitsMonthOfCards } from "../../screens/month_fit";
 import { Field } from "../../screens/shared_fields";
 import { confirm } from "../../screens/confirm";
 import { attempt, notice } from "../../notify";
-import { fmtRelative, isoDate } from "../../format";
+import { fmtRelative } from "../../format";
+import { todayOf } from "../../needs";
 import { hostFor } from "../../extensions/hosts";
 import { FilterBar, filterCount, normalizeFilter, tagNames } from "../task_filters";
 import { FilterButton } from "~/ui/filter-button";
@@ -85,7 +86,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   });
   const shown = (): SavedView => (props.local ? { ...props.view, ...props.local.patch() } as SavedView : props.view);
   const view = () => (draft() ? { ...shown(), filter: draft()! } : shown());
-  const today = () => s().today?.date || isoDate(new Date());
+  const today = () => todayOf(s());
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const day = () => anchor() || today();
   // An events view reads the month or weeks the calendar or timeline shows.

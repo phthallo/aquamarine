@@ -7,6 +7,7 @@ import { Stepper } from "~/ui/stepper";
 import { WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { LoadState } from "./load_state";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate, localDay } from "../format";
+import { todayOf } from "../needs";
 
 // A week's focus time, finished tasks and routine runs. `detailed: false`
 // leaves out the bars and tables, for a small tile.
@@ -33,7 +34,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
   onCleanup(() => { generation++; });
 
   const maxMinutes = () => Math.max(1, ...(data()?.by_day.map((d) => d.focus_minutes) || []));
-  const today = () => store().today?.date || isoDate(new Date());
+  const today = () => todayOf(store());
 
   return (
     <>

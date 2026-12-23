@@ -19,7 +19,7 @@ import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
 import { useBox } from "~/ui/responsive";
-import { todayDate } from "./tasks";
+import { todayOf } from "../needs";
 import type { RefKey } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
@@ -197,7 +197,7 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
       <Show when={task().scheduled_at} fallback={
         <Show when={dating()} fallback={
           <button type="button" class="ai-due" classList={{ empty: !due() }} onClick={() => setDating(true)}>
-            {due() ? `due ${fmtDay(due()!, todayDate(store()))}` : "add date"}
+            {due() ? `due ${fmtDay(due()!, todayOf(store()))}` : "add date"}
           </button>
         }>
           <input
@@ -211,7 +211,7 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
           />
         </Show>
       }>
-        {(at) => <span class="ai-due">{fmtDay(isoDate(parseTime(at())!), todayDate(store()))} {store().clock(at())}</span>}
+        {(at) => <span class="ai-due">{fmtDay(isoDate(parseTime(at())!), todayOf(store()))} {store().clock(at())}</span>}
       </Show>
     </>
   );
@@ -268,7 +268,7 @@ function savedWhen(store: Store, kind: string, id: unknown) {
   const at = (kind === "note" ? store.pages.get(id) : kind === "task" ? store.tasks.get(id) : undefined)?.updated_at;
   const d = parseTime(at);
   if (!d) return "";
-  const today = todayDate(store);
+  const today = todayOf(store);
   return isoDate(d) === today ? store.clock(at) : fmtDay(isoDate(d), today);
 }
 
@@ -470,7 +470,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
                 <button type="button" class="ai-ref" classList={{ done: done() }} {...draggable({ type: "record", kind: item.kind, id: item.id, title: titleOf(item) }, () => titleOf(item))} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
                   <Icon size={14} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
-                  <Show when={whenOf(item, todayDate(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), item.kind, item.id))}>{(when) => <span class="when">{when()}</span>}</Show>
+                  <Show when={whenOf(item, todayOf(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), item.kind, item.id))}>{(when) => <span class="when">{when()}</span>}</Show>
                 </button>
               </li>
             );

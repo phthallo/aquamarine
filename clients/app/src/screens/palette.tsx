@@ -3,9 +3,10 @@ import { Dynamic } from "solid-js/web";
 import { CalendarDays, Circle, CircleCheck, CircleX, FileText, Folder, MessageSquare, Repeat, Search, Shapes } from "lucide-solid";
 import type { Action, Icon } from "../actions/action";
 import type { Store } from "../store";
-import { dayLabel, isoDate, noteTitle, parseTime, titleDay } from "../format";
+import { dayLabel, noteTitle, parseTime, titleDay } from "../format";
 import type { CalendarEvent, Task } from "../types";
 import { dayOf } from "../zone";
+import { todayOf } from "../needs";
 import type { Nav } from "./shell";
 import { openEvent, openFoundRecord } from "./open_reference";
 import { recentOpened } from "../recent";
@@ -34,8 +35,6 @@ export interface PaletteItem extends Command {
 // The kinds that name a record; every other kind is an action.
 const RECORD_KINDS = new Set(["Note", "Task", "Done", "Event", "Project", "Routine", "Record"]);
 const isRecord = (item: PaletteItem) => RECORD_KINDS.has(item.kind);
-
-const todayOf = (store: Store) => store.today?.date || isoDate(new Date());
 
 // A day as a task row writes it, or the time when it is today.
 function dayOrTime(store: Store, at: string, allDay = false) {
