@@ -105,13 +105,17 @@ export function CollectionActions(props: { store: Store; nav: Nav; view: ListedV
 
 // The view's HTML without what the heading above it already shows: its own
 // title, and its button for the form that New opens. Hidden, not removed, so
-// the button's key still works.
+// the button's key still works. Its other buttons join the row with the search.
 export function underTabs(html: string, form: string | undefined) {
   const root = document.createElement("template");
   root.innerHTML = html;
-  const header = [...root.content.children].find((el): el is HTMLElement => el.matches("header:not(.ext-profile, .ext-record-head)"));
+  const top = [...root.content.children];
+  const header = top.find((el): el is HTMLElement => el.matches("header:not(.ext-profile, .ext-record-head)"));
   if (!header) return html;
   for (const el of header.querySelectorAll<HTMLElement>("h1, [data-go]")) el.hidden ||= el.matches("h1") || el.dataset.go === form;
-  header.hidden = !header.querySelector(":is(button, summary, input, select, p):not([hidden])");
+  const shows = (el: Element | null | undefined) => !!el?.querySelector(":is(button, summary, input, select, p):not([hidden])");
+  const actions = header.querySelector(":scope > .actions");
+  if (shows(actions)) top.find((el) => el.matches(".ext-toolbar"))?.append(...actions!.children);
+  header.hidden = !shows(header);
   return root.innerHTML;
 }

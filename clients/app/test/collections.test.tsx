@@ -54,7 +54,7 @@ async function collections(records: ReturnType<typeof record>[], { answer, befor
     const id = url.split("/").at(-2)!;
     if (url.endsWith("index.json")) return new Response(JSON.stringify(Object.keys(BOTH).map((name) => ({ id: name, name, url: `${name}/` }))));
     if (url.endsWith("manifest.json")) return new Response(JSON.stringify({ id, name: `The ${id} extension`, version: "1.0.0", minAppVersion: "0.1.0", scopes: [], main: "main.js", collections: { [id]: BOTH[id] } }));
-    return new Response(`aquamarine.views.register({ id: "stats", name: "Stats", render: () => "" }); aquamarine.views.register({ id: "${BOTH[id]!.listing.view}", name: "${id}", render: ({ path }) => path ? "<h1>" + path + "</h1>" : '<header><h1>${id}</h1><button data-go="new" data-key="n">New</button><button data-go="map">Map</button></header><input type="search" data-key="/">' });`);
+    return new Response(`aquamarine.views.register({ id: "stats", name: "Stats", render: () => "" }); aquamarine.views.register({ id: "${BOTH[id]!.listing.view}", name: "${id}", render: ({ path }) => path ? "<h1>" + path + "</h1>" : '<header><h1>${id}</h1><div class="actions"><button data-go="new" data-key="n">New</button><button data-go="map">Map</button></div></header><div class="ext-toolbar"><input type="search" data-key="/"></div>' });`);
   }) as typeof globalThis.fetch;
   const host = new ExtensionHost(store, { fetch: files, sandbox: inlineSandbox });
   host.makeFrame = inlineFrame;
@@ -148,8 +148,11 @@ describe("the Collections screen", () => {
     expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All", "Films (chosen)", "Plants"]]);
     await vi.waitFor(() => expect(document.activeElement).toBe(tab("Films")));
     // The heading above has the title and New, so the view's own are hidden.
+    // What is left of its header is in the row with the search.
     const shown = () => [...view().querySelectorAll<HTMLElement>("h1, button")].filter((el) => !el.closest("[hidden]")).map((el) => el.textContent);
     await vi.waitFor(() => expect(shown()).toEqual(["Map"]));
+    expect(view().querySelector("input")!.parentElement!.textContent).toContain("Map");
+    expect(view().querySelector("header")!.hidden).toBe(true);
     fireEvent.keyDown(document.body, { key: "/" });
     await vi.waitFor(() => expect(document.activeElement).toBe(view().querySelector("input")));
     (document.activeElement as HTMLElement).blur();

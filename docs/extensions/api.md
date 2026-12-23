@@ -292,7 +292,9 @@ app's Collections screen: a tab, its records in Recent and in the screen's
 search, its filters, and an entry under New. The view opens under the tabs of
 that screen, where the app draws the heading and the New button. In the
 view's own `<header>` the app then hides the `h1` and any button whose
-`data-go` is the listing's `new` path. In a widget they show.
+`data-go` is the listing's `new` path, and moves the other buttons in its
+`.actions` to the end of the `ui.list` toolbar, if the view has one. A widget
+shows the header as it is.
 
 | Key | Required | Meaning |
 | --- | --- | --- |
