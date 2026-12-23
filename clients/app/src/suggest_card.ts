@@ -118,6 +118,9 @@ export function titleBounds(text: string, from: number, to: number, days: Span[]
   return [start, end];
 }
 
+// Whether `words` are only a list marker and fillers, or none at all.
+export const onlyLeadIn = (words: string) => !words.replace(MARKERS, "").trimStart().replace(LEADING_FILLER, "").trim();
+
 const UNIT = "(?:day|weekday|weekend|week|fortnight|month|year|morning|afternoon|evening|night|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)s?";
 // "every", also mistyped, with how often: "every other", "evry 2nd", "every 2".
 const EVERY = String.raw`(?:every|each|evry|evrey|evey|eveyr|everry)(?:\s+(?:other|second|third|fourth|two|three|four|few|couple\s+of|\d{1,2}(?:st|nd|rd|th)?))?`;
