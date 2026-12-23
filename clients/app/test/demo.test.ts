@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DemoBackend, NOT_IN_DEMO, PARAGRAPH_MS } from "../src/demo/backend";
+import { startExtensions } from "../src/demo/extensions";
 import { FIXTURES, playable } from "../src/demo/fixtures";
+import { hostFor } from "../src/extensions/hosts";
+import { Store } from "../src/store";
 import { openDemoStorage, prefixedStorage, type Backing } from "../src/demo/storage";
 
 const API = "http://localhost/demo/api/v1";
@@ -75,6 +78,15 @@ describe("the demo", () => {
     expect(fresh.backend.account).not.toBe(first.backend.account);
     expect(fresh.backend.state.tasks.some((t) => t.title === "Pack the extension leads")).toBe(false);
     expect(fresh.backend.state.pages.some((p) => p.title === "Driftwood Hack")).toBe(true);
+
+    // A workspace an older demo kept has no tasks for Study's records.
+    kept.set("demo_state", JSON.stringify({ ...JSON.parse(kept.get("demo_state")!), version: 1, tasks: [] }));
+    kept.set("snapshot:demo", "{}");
+    const newer = await load(backing);
+    await newer.backend.written();
+    expect(newer.backend.account).not.toBe(fresh.backend.account);
+    expect(newer.backend.state.tasks.length).toBeGreaterThan(0);
+    expect([...kept.keys()]).toEqual(["demo_state"]);
   });
 
   it("runs for the tab when its database cannot be read", async () => {
@@ -286,6 +298,110 @@ describe("the demo", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // The page's policy refuses code from text, which vitest doesn't enforce, so
+  // Function is taken away.
+  it("runs its extensions on invented records, and Study changes nothing when it opens", async () => {
+    const storage = prefixedStorage(localStorage);
+    const backend = new DemoBackend(storage);
+    storage.setItem("server", "http://localhost/demo");
+    storage.setItem("token", "demo");
+    storage.setItem("account", backend.account);
+    for (const key of ["ext_installed", "ext_enabled"]) storage.setItem(`${key}:${backend.account}`, '["people","recipes","study"]');
+    vi.stubGlobal("Function", function () { throw new EvalError("refused by the page's policy"); });
+    const store = new Store(storage, { fetch: backend.fetch });
+    try {
+      await store.refresh();
+      await startExtensions(store);
+      const host = hostFor(store)!;
+      await vi.waitFor(() => expect(host.views().map((v) => v.name)).toEqual(["People", "Recipes", "Study"]));
+      const seeded = structuredClone({ tasks: backend.state.tasks, events: backend.state.events });
+      expect(await host.renderView("study", "study", "")).toContain("Marine Ecology");
+      const samples = structuredClone(backend.state.records);
+      expect(samples!.filter((r) => r.data?.task_id || r.data?.event_id)).toHaveLength(9);
+      await new Promise((r) => setTimeout(r, 300));
+      expect({ tasks: backend.state.tasks, events: backend.state.events }).toEqual(seeded);
+      expect(backend.state.records).toEqual(samples);
+      expect(backend.writes).toBe(0);
+      expect(await host.renderView("people", "people", "")).toContain("Maren Oduya");
+      expect(await host.renderView("recipes", "recipes", "")).toContain("Volunteer chili");
+      const course = samples!.find((r) => r.data?.name === "Marine Ecology")!;
+      expect((await (await call(backend, "GET", `/pages?reference=study/${course.id}`)).json()).map((p: any) => p.title)).toEqual(["BIO 214 lecture 5, kelp forests"]);
+
+      await host.disable("people");
+      await store.flush();
+      expect(host.views().map((v) => v.name)).toEqual(["Recipes", "Study"]);
+      await host.enable("people");
+      await store.flush();
+      await vi.waitFor(() => expect(host.views().map((v) => v.name).sort()).toEqual(["People", "Recipes", "Study"]));
+      expect(Object.keys(backend.state.preferences.extensions as object).sort()).toEqual(["people", "recipes", "study"]);
+    } finally {
+      vi.unstubAllGlobals();
+      store.stop();
+    }
+  });
+
+  it("lists in Activity what the person, the AI and an extension changed, and nothing before that", async () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const receipts = async (query = "") => (await (await call(backend, "GET", `/activity${query}`)).json()).receipts;
+    const brief = (r: any) => [r.writer.kind, r.count, ...r.items.map((i: any) => [i.action, i.title, i.fields, i.present])];
+    await call(backend, "GET", "/extensions/people/records/people");
+    expect(await receipts()).toEqual([]);
+
+    const task = await (await call(backend, "POST", "/tasks", { title: "Print name badges" })).json();
+    await call(backend, "PATCH", `/tasks/${task.id}`, { priority: 2 });
+    await call(backend, "PATCH", `/tasks/${task.id}`, { due_on: "2026-12-30" });
+    await call(backend, "PATCH", "/me", { preferences: { theme: "dark" } });
+    const [change, second] = backend.play(FIXTURES.find((f) => f.id === "plan-hackathon-week")!);
+    await call(backend, "POST", "/ai/actions/batch", { ids: [change.id, second.id], decision: "accept" });
+    await backend.fetch(`${API}/extensions/people/records/people`, { method: "POST", body: JSON.stringify({ data: { name: "Sana Whitcombe" } }), headers: { Authorization: "Bearer demo-ext-people" } });
+    await call(backend, "DELETE", `/tasks/${task.id}`);
+
+    const all = await receipts();
+    expect(all.map(brief)).toEqual([
+      ["you", 1, ["deleted", null, [], false]],
+      ["extension", 1, ["created", "Sana Whitcombe", [], true]],
+      ["ai", 2],
+      ["you", 1, ["updated", null, ["due_on", "priority"], false]],
+      ["you", 1, ["created", null, [], false]]
+    ]);
+    expect(all[2].actions.map((a: any) => a.summary)).toEqual([change.summary, second.summary]);
+    expect(all[3].saves).toBe(2);
+    expect((await receipts("?writer=ai")).map(brief)).toEqual([["ai", 2]]);
+    const page = await (await call(backend, "GET", "/activity?limit=2")).json();
+    expect(await receipts(`?after=${encodeURIComponent(page.next)}`)).toEqual(all.slice(2));
+  });
+
+  it("has a workflow with a finished run, whose changes can be undone", async () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const read = async (path: string) => (await call(backend, "GET", path)).json();
+    const [run] = await read("/workflows/runs");
+    const sessions = () => backend.state.tasks.filter((t) => run.actions.some((a: any) => a.arguments.id === t.id));
+    expect(run).toMatchObject({ status: "done", workflow: { name: "Study sessions" } });
+    expect(new Date(run.created_at).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(sessions().map((t) => t.scheduled_at)).toEqual(run.actions.map((a: any) => a.arguments.scheduled_at));
+    expect(await read("/workflows")).toMatchObject([{ level: "auto", last_run: { id: run.id, undoable: true } }]);
+
+    for (const a of run.actions) await call(backend, "POST", `/ai/actions/${a.id}/undo`);
+    expect(sessions().map((t) => [t.scheduled_at, t.status])).toEqual([[null, "inbox"], [null, "inbox"]]);
+    expect(await read("/workflows")).toMatchObject([{ level: "ask", last_run: { undoable: false } }]);
+  });
+
+  it("refuses to undo a change whose task was edited or deleted since", async () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const [run] = await (await call(backend, "GET", "/workflows/runs")).json();
+    const [edited, deleted] = run.actions;
+    const undo = async (action: any) => {
+      const answer = await call(backend, "POST", `/ai/actions/${action.id}/undo`);
+      return [answer.status, (await answer.json()).error];
+    };
+    await call(backend, "PATCH", `/tasks/${edited.arguments.id}`, { title: "Revise kelp zonation" });
+    await call(backend, "DELETE", `/tasks/${deleted.arguments.id}`);
+    expect(await undo(edited)).toEqual([409, "This was edited after the change, so undo would lose that edit."]);
+    expect(await undo(deleted)).toEqual([409, "What this change touched no longer exists."]);
+    expect(backend.state.tasks.find((t) => t.id === edited.arguments.id)).toMatchObject({ title: "Revise kelp zonation", scheduled_at: edited.arguments.scheduled_at });
+    expect(backend.state.tasks.some((t) => t.id === deleted.arguments.id)).toBe(false);
   });
 
   it("counts only changes to the person's records towards the sign-up offer", async () => {

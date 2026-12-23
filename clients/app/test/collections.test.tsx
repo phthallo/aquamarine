@@ -5,7 +5,7 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { ExtensionHost } from "../src/extensions/host";
 import { inlineFrame } from "../src/extensions/frame_host";
-import { startNoExtensions } from "../src/extensions/hosts";
+import { markDemo } from "../src/extensions/hosts";
 import { inlineSandbox } from "../src/extensions/sandbox";
 import { screenFor } from "../src/screens/routes";
 import { Shell, type Nav } from "../src/screens/shell";
@@ -242,10 +242,11 @@ describe("the Collections screen", () => {
     expect(await commandsFor("collections")).toContain("Collections");
   });
 
-  it("says that there are none, with no link or command to it, where no extensions start", async () => {
+  it("says that there are none, with no link or command to it, in the demo without extensions", async () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch, session: memoryStorage() });
     await store.refresh();
-    startNoExtensions(store);
+    markDemo(store);
+    await new ExtensionHost(store).load();
     location.hash = "#/collections";
     const root = document.createElement("div");
     document.body.append(root);

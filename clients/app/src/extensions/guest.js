@@ -153,9 +153,10 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
 }
 
 // Runs the extension's own code with `aquamarine` as its only binding.
+// `code` is a function where the page may not run code from text.
 export function runExtension(api, code, port) {
   try {
-    new Function("aquamarine", code)(api);
+    (typeof code === "function" ? code : new Function("aquamarine", code))(api);
     port.post({ t: "ready" });
   } catch (e) {
     port.post({ t: "error", message: String((e && e.message) || e) });

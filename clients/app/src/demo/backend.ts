@@ -2,12 +2,17 @@
 // app uses from records kept in this browser's storage. Nothing leaves the
 // page: every request is answered here, and a route the demo doesn't have
 // is refused here too.
-import type { AiAction, AiRun, CalendarEvent, Change, FocusSession, Me, Page, Project, Task } from "../types";
+import type { AiAction, AiRun, CalendarEvent, Change, FocusSession, Me, Page, Project, Task, Workflow } from "../types";
 import { STARTER_SETS, SET_NAMES, addDays, at, eventDay, noteBody, ymd, type StarterSet } from "./starter";
+import { RUN_AT, seedStudy, WORKFLOW_TOOLS } from "./study_seed";
+import { activityPage, itemOf, keepActions, keepReceipt, type KeptItem, type KeptReceipt } from "./receipts";
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
 import { planTasks } from "./plan";
+import type { RecordRequest } from "./extension_records";
+import type { StoredRecord } from "../collection_keys";
 import { CLIENT_VERSION } from "../diagnostics";
 import { isClosed } from "../task_status";
+import { withApprovals } from "../store/shared";
 
 const STATE_KEY = "demo_state";
 // Changes kept for /changes; a cursor older than these resets the client.
@@ -17,14 +22,20 @@ export const PARAGRAPH_MS = 450;
 export const NOT_IN_DEMO = "This isn't part of the demo.";
 export const DEMO_USER = "demo-user";
 export const DEMO_ACCOUNT = "demo-workspace";
+// The extensions that are part of the demo's build (extensions.ts).
+export const DEMO_EXTENSIONS = ["people", "recipes", "study"];
 
 type Kind = "Task" | "Project" | "Page" | "CalendarEvent" | "FocusSession";
 type Row = Task | Project | Page | CalendarEvent | FocusSession;
 
-interface Undo { type: Kind; id: string; before: Row | null }
+// `after`: the record as the change left it, as JSON.
+interface Undo { type: Kind; id: string; before: Row | null; after: string }
+
+// A workspace kept by a page with another number starts over.
+const VERSION = 2;
 
 interface DemoState {
-  version: 1;
+  version: number;
   day: string;
   cursor: number;
   changes: Change[];
@@ -32,8 +43,13 @@ interface DemoState {
   projects: Project[];
   pages: Page[];
   events: CalendarEvent[];
-  // Missing from a workspace kept before focus sessions were answered here.
-  focus?: FocusSession[];
+  focus: FocusSession[];
+  // The extensions' records, made when one is first asked for.
+  records?: StoredRecord[];
+  workflows: Workflow[];
+  runs: AiRun[];
+  // What changed since the seeding, newest first, for Activity.
+  receipts: KeptReceipt[];
   actions: AiAction[];
   undo: Record<string, Undo[]>;
   preferences: Record<string, unknown>;
@@ -41,7 +57,7 @@ interface DemoState {
   writes: number;
   // New with each seeding. The workspace id carries it, so the app's copy
   // of an earlier seeding (other record ids, queued writes) is never used.
-  epoch?: string;
+  epoch: string;
 }
 
 const now = () => new Date().toISOString();
@@ -49,6 +65,9 @@ const id = () => crypto.randomUUID();
 const json = (body: unknown, status = 200) =>
   new Response(status === 204 || body === null ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const refuse = (status: number, error: string) => json({ error }, status);
+
+// Whether Markdown links the record `ref`, "<extension>/<record id>".
+const refers = (text: string | null | undefined, ref: string) => !!text?.includes(`](aquamarine:${ref})`);
 
 // [[Title]] and [[Title|text]] links, and #tags outside code, as the
 // server's pages/text.rs reads the common cases.
@@ -89,11 +108,14 @@ function taskRow(fields: Partial<Task> & { title: string }): Task {
 // A new workspace's records: both starter sets, dated from `today`.
 export function seededState(today: Date, zone: string): DemoState {
   const state: DemoState = {
-    version: 1, day: ymd(today), cursor: 1, changes: [], tasks: [], projects: [], pages: [], events: [], actions: [], undo: {},
-    preferences: { timezone: zone, time_format: "24h", theme: "system", start_page: "today" }, writes: 0, epoch: id()
+    version: VERSION, day: ymd(today), cursor: 1, changes: [], tasks: [], projects: [], pages: [], events: [], focus: [], workflows: [], runs: [], receipts: [], actions: [], undo: {},
+    // The host turns off an extension that has no approval here.
+    preferences: { timezone: zone, time_format: "24h", theme: "system", start_page: "today", extensions: Object.fromEntries(DEMO_EXTENSIONS.map((name) => [name, { scopes: [], source: "official" }])) },
+    writes: 0, epoch: id()
   };
   state.pages.push(pageRow({ title: "Start here", icon: "🌊", body: "Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n- Tasks live in Lists until you plan them onto a day.\n- Press ? anywhere for the keyboard shortcuts.\n" }));
   for (const name of SET_NAMES) addSet(state, STARTER_SETS[name], today);
+  seedStudy(state, today, { task: taskRow, page: pageRow });
   return state;
 }
 
@@ -153,14 +175,19 @@ export class DemoBackend extends EventTarget {
   // Runs of this page load; a reload starts the conversation over, as the app does.
   private runs = new Map<string, Started>();
   private counted = { kind: "", at: 0 };
+  // What the request being answered changed, for its receipt.
+  private touched = new Map<string, KeptItem>();
 
   constructor(storage: Storage & { written?(): Promise<void> }, today = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
     super();
     this.storage = storage;
     let kept: DemoState | null = null;
     try { kept = JSON.parse(storage.getItem(STATE_KEY) || "null"); } catch { /* starts over */ }
-    this.state = kept?.version === 1 ? kept : seededState(today, zone);
-    this.state.epoch ??= id();
+    if (kept?.version === VERSION) this.state = kept;
+    else {
+      if (kept) storage.clear();
+      this.state = seededState(today, zone);
+    }
     this.save();
   }
 
@@ -191,7 +218,7 @@ export class DemoBackend extends EventTarget {
   }
 
   private list(type: Kind): Row[] {
-    return ({ Task: this.state.tasks, Project: this.state.projects, Page: this.state.pages, CalendarEvent: this.state.events, FocusSession: this.state.focus ??= [] } as Record<Kind, Row[]>)[type];
+    return ({ Task: this.state.tasks, Project: this.state.projects, Page: this.state.pages, CalendarEvent: this.state.events, FocusSession: this.state.focus } as Record<Kind, Row[]>)[type];
   }
 
   private me(): Me {
@@ -240,7 +267,9 @@ export class DemoBackend extends EventTarget {
   private write<T extends Row>(type: Kind, record: T, action: Change["action"], undo?: Undo[]) {
     const rows = this.list(type);
     const at = rows.findIndex((r) => r.id === record.id);
-    undo?.push({ type, id: record.id, before: at >= 0 ? structuredClone(rows[at]) : null });
+    undo?.push({ type, id: record.id, before: at >= 0 ? structuredClone(rows[at]) : null, after: JSON.stringify(record) });
+    const item = type === "FocusSession" ? null : action === "deleted" ? { record_type: type, record_id: record.id, action, fields: [] } : itemOf(type, rows[at], record);
+    if (item) this.touched.set(record.id, item);
     if (action === "deleted") { if (at >= 0) rows.splice(at, 1); }
     else if (at >= 0) rows[at] = record;
     else rows.push(record);
@@ -268,8 +297,10 @@ export class DemoBackend extends EventTarget {
       project: (name: string) => s.projects.find((p) => p.name === name)?.id,
       note: (title: string) => s.pages.find((p) => p.title === title && p.kind !== "folder")?.id
     };
+    // One time for the whole answer: Activity groups its changes by it.
+    const created_at = now();
     const made = resolve(fixture, new Date(), lookup, String(s.preferences.time_format || "24h")).map((a): AiAction => ({
-      ...a, id: id(), status: "proposed", error: null, result: null, remote: false, server: null, undoable: true, client: null, created_at: now()
+      ...a, id: id(), status: "proposed", error: null, result: null, remote: false, server: null, undoable: true, client: null, created_at
     }));
     s.actions.push(...made);
     this.save();
@@ -302,8 +333,13 @@ export class DemoBackend extends EventTarget {
     if (!action) return { status: 404, error: "Not found" };
     const from = verb === "undo" ? "applied" : verb === "reopen" ? "rejected" : "proposed";
     if (action.status !== from) return { status: 409, action, error: "This change was already decided." };
+    const refused = verb === "undo" && this.undoRefusal(action);
+    if (refused) return { status: 409, action, error: refused };
     const next = verb === "apply" ? this.apply(action) : verb === "undo" ? this.undo(action) : { ...action, status: verb === "reject" ? "rejected" as const : "proposed" as const };
     s.actions[at] = next;
+    if (verb === "apply") keepActions(s.receipts, [next]);
+    // Undoing a workflow's change makes the workflow ask again, as on the server.
+    if (verb === "undo") for (const w of s.workflows) if (w.name === action.workflow_name && w.level === "auto") w.level = "ask";
     return { status: 200, action: next };
   }
 
@@ -318,6 +354,15 @@ export class DemoBackend extends EventTarget {
       ? { ...started.run, reply }
       : { ...started.run, reply, status: "done", actions: this.play(started.fixture) };
     return started.run;
+  }
+
+  // Why a change can't be undone, in the server's words (`undo` in
+  // routes/ai/executor.rs).
+  private undoRefusal(action: AiAction): string | undefined {
+    const steps = (this.state.undo[action.id] ?? []).map((step) => ({ ...step, row: this.list(step.type).find((r) => r.id === step.id) }));
+    if (steps.some(({ row }) => !row)) return "What this change touched no longer exists.";
+    if (steps.some(({ row, after }) => JSON.stringify(row) !== after)) return "This was edited after the change, so undo would lose that edit.";
+    return undefined;
   }
 
   private undo(action: AiAction): AiAction {
@@ -349,14 +394,73 @@ export class DemoBackend extends EventTarget {
     if (typeof init.body === "string") {
       try { body = JSON.parse(init.body); } catch { body = null; }
     }
-    const answer = this.answer(method, path, url.searchParams, body ?? {});
+    const records = path.match(/^\/extensions\/([^/]+)\/records\/([^/]+)(?:\/([^/]+))?$/);
+    const headers = new Headers(init.headers);
+    const byExtension = headers.get("X-Aquamarine-Extension") || headers.get("Authorization")?.match(/^Bearer demo-ext-(.+)/)?.[1] || null;
+    if (records) await this.loadRecords();
+    // Nothing below waits, so `touched` holds this request's changes only.
+    this.touched.clear();
+    const answer = records
+      ? this.records({ method, extension: records[1], collection: records[2], record: records[3], query: url.searchParams, body: body ?? {} })
+      : this.answer(method, path, url.searchParams, body ?? {});
     if (method !== "GET" && answer.status < 400) {
-      if (/^\/(tasks|pages|projects|calendar_events|captures)\b/.test(path) && !/\/suggestion_decisions\b/.test(path) && !body?.preview) this.count(`${method} ${path.replace(/^(\/\w+\/)[^/]+/, "$1")}`);
+      if (!path.startsWith("/ai/")) keepReceipt(this.state.receipts, { kind: byExtension ? "extension" : "you", name: byExtension, extension_id: byExtension }, [...this.touched.values()]);
+      if (!byExtension && /^\/(tasks|pages|projects|calendar_events|captures)\b/.test(path) && !/\/suggestion_decisions\b/.test(path) && !body?.preview) this.count(`${method} ${path.replace(/^(\/\w+\/)[^/]+/, "$1")}`);
       this.save();
       this.dispatchEvent(new Event("write"));
     }
     return answer;
   };
+
+  private samples: typeof import("./extension_records") | undefined;
+  private async loadRecords() {
+    this.samples ??= await import("./extension_records");
+    if (this.state.records) return;
+    this.state.records = this.samples.sampleRecords(this.state.day, this.state.tasks, this.state.events);
+    this.save();
+  }
+
+  private records(request: RecordRequest): Response {
+    const { method, extension, collection, record } = request;
+    const { status, body } = this.samples!.answerRecords(this.state.records!, request);
+    const action = ({ POST: "created", PATCH: "updated", DELETE: "deleted" } as const)[method];
+    const changed = record ?? (status === 201 ? (body as StoredRecord).id : undefined);
+    if (action && changed) this.touched.set(changed, { record_type: "ExtensionRecord", record_id: changed, action, fields: [], extension_id: extension, collection });
+    return json(body, status);
+  }
+
+  // A record's present name and whether it is still there.
+  private named = ({ record_type, record_id }: KeptItem) => {
+    if (record_type === "ExtensionRecord") {
+      const data = this.state.records?.find((r) => r.id === record_id)?.data;
+      return { title: (data?.title ?? data?.name ?? null) as string | null, present: !!data };
+    }
+    const row = this.list(record_type as Kind).find((r) => r.id === record_id) as { title?: string; name?: string; archived_at?: string | null } | undefined;
+    return { title: row?.title || row?.name || null, present: !!row && !row.archived_at };
+  };
+
+  // A run with its changes as they stand now, and its workflow with its last run and next start.
+  private workflowRun(run: AiRun): AiRun {
+    return { ...run, actions: run.actions.map((a) => this.state.actions.find((x) => x.id === a.id) ?? a) };
+  }
+
+  private workflow(w: Workflow): Workflow {
+    const next = at(new Date(), RUN_AT);
+    const last = this.state.runs.find((r) => r.id === w.last_run?.id);
+    return {
+      ...w, next_run_at: !w.enabled || w.level === "off" ? null : new Date(next) > new Date() ? next : at(addDays(new Date(), 1), RUN_AT),
+      last_run: w.last_run && { ...w.last_run, undoable: !!last && this.workflowRun(last).actions.some((a) => a.status === "applied") }
+    };
+  }
+
+  // Every sample run is done, so the filter "Done" keeps them all.
+  private runsFor(q: URLSearchParams) {
+    const text = (q.get("q") ?? "").toLowerCase();
+    const since = q.get("days") ? Date.now() - Number(q.get("days")) * 86_400_000 : 0;
+    if (q.get("before") || (q.get("result") && q.get("result") !== "done")) return [];
+    return this.state.runs.filter((r) => (!q.get("workflow") || r.workflow?.id === q.get("workflow")) && new Date(r.created_at).getTime() >= since
+      && `${r.workflow?.name} ${r.reply}`.toLowerCase().includes(text)).map((r) => this.workflowRun(r));
+  }
 
   private answer(method: string, path: string, q: URLSearchParams, body: any): Response {
     const s = this.state;
@@ -371,12 +475,13 @@ export class DemoBackend extends EventTarget {
         case "/calendar": return json(this.calendar(q.get("from")!, q.get("to")!));
         case "/tasks": {
           const ref = q.get("reference");
-          return json(ref ? [] : s.tasks.filter((t) => !t.parent_id));
+          return json(s.tasks.filter((t) => (ref ? refers(t.notes, ref) : !t.parent_id)));
         }
         case "/projects": return json(q.get("archived") ? s.projects : s.projects.filter((p) => !p.archived_at));
         case "/pages": {
-          if (q.get("reference") || Number(q.get("offset") || 0) > 0) return json([]);
-          return json(s.pages.filter((p) => q.get("archived") || !p.archived_at).map(({ body: _b, ...p }) => p));
+          if (Number(q.get("offset") || 0) > 0) return json([]);
+          const ref = q.get("reference");
+          return json(s.pages.filter((p) => (q.get("archived") || !p.archived_at) && (!ref || refers(p.body, ref))).map(({ body: _b, ...p }) => p));
         }
         case "/pages/daily": {
           const title = ymd(new Date());
@@ -426,13 +531,22 @@ export class DemoBackend extends EventTarget {
         case "/focus_sessions": return json(this.list("FocusSession"));
         case "/routines": case "/notifications": case "/calendar_feeds": case "/publishing_domains":
         case "/settings/connections": case "/settings/devices": case "/settings/webhooks": case "/settings/runners":
-        case "/settings/passkeys": case "/workflows": case "/calendar_events": case "/web/watches": case "/view_feeds": case "/ai/services":
+        case "/settings/passkeys": case "/web/watches": case "/view_feeds": case "/ai/services":
           return json([]);
+        // The extensions that can be installed: none, beside those built in.
+        case "/demo/extensions/index.json": return json([]);
+        case "/workflows": return json(s.workflows.map((w) => this.workflow(w)));
+        case "/workflows/tools": return json(WORKFLOW_TOOLS);
+        case "/workflows/runs": return json(this.runsFor(q));
+        // Every event is in /calendar; an extension reads its own here.
+        case "/calendar_events": return json(!q.get("extension_id") ? [] : (s.events as (CalendarEvent & { record_id?: string })[])
+          .filter((e) => ["extension_id", "record_id", "id"].every((k) => !q.has(k) || e[k as "id"] === q.get(k))));
+        case "/agents": return json({ agents: [], next: null, workspace_count: 0 });
         case "/suggestion_decisions/counts": return json({});
         case "/rates": return json({ base: "EUR", date: null, rates: {} });
-        // What agents, workflows and other members do: the demo has none of
-        // them, so these are always empty rather than refused, which would
-        // put an error where the screen's list goes.
+        // What agents and other members do: the demo has none of them, so
+        // these are always empty rather than refused, which would put an
+        // error where the screen's list goes.
         case "/needs": return json({ items: [] });
         case "/working": return json({ count: 0, items: [], next: null, finished: [] });
         case "/presence/away": return json({ away_since: null, held: [], waiting_for_device: 0, brief: null });
@@ -441,8 +555,10 @@ export class DemoBackend extends EventTarget {
         case "/follow_ups": return json({ follow_ups: [] });
         case "/related": return json({ notes: [] });
         case "/records/unseen": return json({ pages: [] });
-        case "/activity": return json({ receipts: [], next: null });
+        case "/activity": return json(activityPage(s.receipts, s.actions, this.named, q));
       }
+      const workflowRuns = path.match(/^\/workflows\/([^/]+)\/(runs|try)$/);
+      if (workflowRuns) return json(workflowRuns[2] === "try" ? null : this.runsFor(new URLSearchParams({ workflow: workflowRuns[1], before: q.get("before") ?? "" })));
       if (/^\/records\/[^/]+\/[^/]+\/marks$/.test(path)) return json({ seen_at: null, unseen: 0, marks: [] });
       const focus = path.match(/^\/focus_sessions\/([^/]+)$/);
       if (focus) {
@@ -485,8 +601,11 @@ export class DemoBackend extends EventTarget {
     const known = <T extends Row>(rows: T[]) => (body?.id ? rows.find((r) => r.id === body.id) : undefined);
     if (path === "/me" && method === "PATCH") {
       if (body.preferences) s.preferences = { ...s.preferences, ...body.preferences };
+      if (body.extension_approvals) s.preferences = { ...s.preferences, extensions: withApprovals(s.preferences.extensions, body.extension_approvals) };
       return json(this.me());
     }
+    // An extension turned on again asks for a new token.
+    if (path === "/settings/devices" && body.extension_id) return json({ id: id(), token: `demo-ext-${body.extension_id}` }, 201);
     if (path === "/tasks" && method === "POST") {
       const kept = known(s.tasks);
       if (kept) return json(kept);
@@ -603,6 +722,18 @@ export class DemoBackend extends EventTarget {
     // Reports that a note is on screen or was read, for other members and
     // agents; the demo has neither, so there is nothing to keep.
     if (/^\/records\/[^/]+\/[^/]+\/(viewing|seen)$/.test(path)) return json(null, 204);
+    const workflow = path.match(/^\/workflows\/([^/]+)$/);
+    if (workflow && (method === "PATCH" || method === "DELETE")) {
+      const n = s.workflows.findIndex((w) => w.id === workflow[1]);
+      if (n < 0) return refuse(404, "Not found");
+      if (method === "DELETE") {
+        const [gone] = s.workflows.splice(n, 1);
+        s.runs = s.runs.filter((r) => r.workflow?.id !== gone.id);
+        return json(null, 204);
+      }
+      s.workflows[n] = { ...s.workflows[n], ...body };
+      return json(this.workflow(s.workflows[n]));
+    }
     if (path === "/notifications/read_all") return json([]);
     if (/^\/notifications\/[^/]+$/.test(path)) return json(null, 204);
     const decisions = path.match(/^\/pages\/([^/]+)\/suggestion_decisions(?:\/([^/]+))?$/);

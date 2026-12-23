@@ -4,6 +4,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workflowsScreen } from "../src/screens/workflows_screen";
 import { undoLast } from "../src/notify";
+import { markDemo } from "../src/extensions/hosts";
 import type { Nav } from "../src/screens/shell";
 import type { Agent } from "../src/agents";
 import index from "../../../community/agents/index.json";
@@ -15,10 +16,16 @@ const workflow = (over: Record<string, unknown> = {}) => ({
   failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, ...over
 });
 
-async function open(query: string, options: Record<string, unknown> = {}) {
+// `listed`: what the answer with the workflows waits for.
+async function open(query: string, { listed, demo, ...options }: Record<string, unknown> & { listed?: Promise<void>; demo?: boolean } = {}) {
   const server = fakeServer({ ai: {}, ...options });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  const fetch = (async (url: string, init: RequestInit = {}) => {
+    if (new URL(url).pathname.endsWith("/api/v1/workflows")) await listed;
+    return server.fetch(url, init);
+  }) as typeof globalThis.fetch;
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
   await store.refresh();
+  if (demo) markDemo(store);
   const nav = { go: vi.fn(), replace: vi.fn() };
   const screen = workflowsScreen(store, nav as unknown as Nav, query);
   document.body.append(screen.el);
@@ -350,8 +357,48 @@ describe("Workflows and agents", () => {
     expect(location.hash).toBe("#/workflows?tab=agents");
     expect(nav.replace).not.toHaveBeenCalled();
     button(tabs, "Agents").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
-    expect(nav.replace).toHaveBeenCalledWith("workflows");
+    expect(nav.replace).toHaveBeenCalledWith("workflows?tab=workflows");
     expect(tab().contains(name)).toBe(true);
     expect(tab().getAttribute("aria-labelledby")).toBe(document.activeElement!.id);
+  });
+
+  it.each([
+    ["on Ready-made once the list has come empty", "", [], "ready-made"],
+    ["on the tab in the address", "tab=workflows", [], "workflows"],
+    ["on Workflows while there is one", "", [workflow()], "workflows"]
+  ])("opens %s", async (_, query, workflows, shown) => {
+    let answer = () => {};
+    const { el, tab, button } = await open(query, { workflows, listed: new Promise<void>((r) => { answer = r; }) });
+    const showing = () => tab().id.replace("workflows-panel-", "");
+    // Time for the other requests to be answered.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(showing()).toBe("workflows");
+    answer();
+    await vi.waitFor(() => expect(button(el, "New workflow") ?? tab().querySelector("article, li, tbody tr")).toBeTruthy());
+    await vi.waitFor(() => expect(showing()).toBe(shown));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(showing()).toBe(shown);
+  });
+
+  it("offers no new workflow in the demo, and Run now says why it is off", async () => {
+    const { el, row, button } = await open("", { demo: true, workflows: [workflow({ instructions: null, tool: "tasks_create" })] });
+    await vi.waitFor(() => expect(row("Distill notes")).toBeDefined());
+    const items = async (name: string) => {
+      const trigger = el.querySelector<HTMLElement>(`button[aria-label="${name}"]`)!;
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const menu = await vi.waitFor(() => {
+        const id = trigger.getAttribute("aria-controls");
+        expect(id).toBeTruthy();
+        return document.getElementById(id!)!;
+      });
+      return [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")].map((i) => ({ label: i.textContent, off: i.getAttribute("aria-disabled") === "true", title: i.title }));
+    };
+    expect(button(el, "New workflow")).toBeUndefined();
+    expect((await items("More")).map((i) => i.label)).toEqual(["Interruptions a day: 3", "Weekly report"]);
+    expect(await items("Distill notes actions")).toEqual([
+      { label: "Run now", off: true, title: "The demo doesn't run workflows" },
+      ...["Edit", "Export", "Delete"].map((label) => ({ label, off: false, title: "" }))
+    ]);
   });
 });

@@ -13,6 +13,7 @@ import type { MenuTarget } from "../menu_target";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import type { FrameMenuItem } from "../extensions/frame_host";
 import { watchItem } from "../web_watches";
+import { inDemo } from "../extensions/hosts";
 import { extensionOf } from "../extensions/menu";
 import { extensionSettings } from "./extension";
 import { SEPARATOR, type Action, type MenuEntry } from "./action";
@@ -142,7 +143,7 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
   // "Automate…" opens a new workflow that starts when the record changes.
   const own: Action[] = [];
   if (id && t.kind in RECORD_TYPES && t.kind !== "page") own.push({ label: "History", glyph: History, run: () => nav.open(`activity/${t.kind}/${id}`) });
-  if ((t.kind === "task" && f.task) || (t.kind === "page" && f.page)) own.push({ label: "Automate…", glyph: Workflow, run: () => nav.open(`workflows?automate=${t.kind === "task" ? "task" : "note"}:${id}`) });
+  if (((t.kind === "task" && f.task) || (t.kind === "page" && f.page)) && !inDemo(store)) own.push({ label: "Automate…", glyph: Workflow, run: () => nav.open(`workflows?automate=${t.kind === "task" ? "task" : "note"}:${id}`) });
   if (own.length) {
     const danger = out.findIndex((e, i) => e === SEPARATOR && typeof out[i + 1] === "object" && (out[i + 1] as Action).danger);
     if (danger >= 0) out.splice(danger, 0, ...own);

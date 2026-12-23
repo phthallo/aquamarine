@@ -79,6 +79,9 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
     return first ? itemTitle(props.store, first) : null;
   });
   const filtered = () => writer() !== "everyone" || q().trim() !== "" || away();
+  // Stays true, so the field being typed in is not removed while a filter
+  // that matched nothing is cleared.
+  const filterable = createMemo<boolean>((was) => was || receipts().length > 0, false);
 
   return (
     <>
@@ -88,7 +91,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
           <Button variant="link" size="sm" onClick={() => props.nav.go("activity")}>All activity</Button>
         </Show>
       </header>
-      <Show when={!props.record}>
+      <Show when={!props.record && filterable()}>
         <div class="activity-filters">
           <input type="search" class="search-box" placeholder="Search" aria-label="Search activity" autocomplete="off" maxlength="200"
             value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
