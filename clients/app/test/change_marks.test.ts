@@ -1,13 +1,16 @@
 // Which blocks of a note an agent's changes marked, and which words each
 // change added (G9 change marks).
 import { describe, it, expect } from "vitest";
-import { addedRuns, MARGIN, MARK_BESIDE, MARK_X, markBlocks, markPlace, plain, ROWS_AT, suggestionLane, type Mark } from "../src/editor/marks";
+import { addedRuns, findBlock, MARGIN, MARK_BESIDE, MARK_X, markBlocks, markPlace, plain, ROWS_AT, shownBlocks, suggestionLane, type Mark } from "../src/editor/marks";
+import { fromMarkdown } from "../src/editor/markdown_doc";
 
 const mark = (id: string, before: string | null, extra: Partial<Mark> = {}): Mark => ({
   id, run_id: null, kind: "change", status: "applied", tool: "notes_update", summary: `Change ${id}`,
   arguments: {}, before, depends_on: [], at: "2026-12-19T02:14:00Z", seen: false,
   writer: { kind: "workflow", name: "Link gardener" }, ...extra
 });
+
+const element = (text: string): HTMLElement =>Object.assign(document.createElement("div"), { textContent: text });
 
 describe("change marks", () => {
   it.each([
@@ -30,7 +33,43 @@ describe("change marks", () => {
     const before = "# Trip\n\nBook the room\n\nPack the bags";
     const body = "# Trip\n\nBook the room at Pebblebed\n\nPack the bags";
     const blocks = markBlocks(body, [mark("a", before, { after: body })]);
-    expect(blocks).toEqual([{ text: "Book the room at Pebblebed", added: ["at Pebblebed"], marks: [expect.objectContaining({ id: "a" })] }]);
+    expect(blocks).toEqual([{ index: 1, text: "Book the room at Pebblebed", added: ["at Pebblebed"], marks: [expect.objectContaining({ id: "a" })] }]);
+  });
+
+  // The element is looked up among the blocks of the rich editor's document.
+  it.each([
+    ["the second of two equal paragraphs is edited", "Call Sam\n\nPack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam and Kai", null, 2, ["and Kai"]],
+    ["another paragraph is edited to read like the first", "Call Sam\n\nPack\n\nCall Kai", "Call Sam\n\nPack\n\nCall Sam", null, 2, ["Sam"]],
+    ["a copy of a paragraph is added below", "Call Sam\n\nPack", "Call Sam\n\nPack\n\nCall Sam", null, 2, ["Call Sam"]],
+    ["a copy is added above", "Pack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam", null, 0, ["Call Sam"]],
+    ["the member then edits the changed copy", "Call Sam\n\nPack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam today", "Call Sam\n\nPack\n\nCall Sam tomorrow", 2, []],
+    ["the member then writes the same paragraph above", "Pack", "Pack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam", 2, ["Call Sam"]],
+    ["the member then adds a word to every copy", "Call Sam about lunch\n\nPack\n\nCall Sam about lunch", "Call Sam about lunch\n\nPack\n\nCall Sam about lunch please", "Call Sam about lunch today\n\nPack\n\nCall Sam about lunch tomorrow", 2, []],
+    ["the copy is a list with blank lines between its items", "- Milk\n\n- Eggs\n\nPack", "- Milk\n\n- Eggs\n\nPack\n\n- Milk\n\n- Eggs", null, 2, ["Milk Eggs"]]
+  ])("marks the copy that changed when %s", (_, before, after, now, at, added) => {
+    const body = now ?? after;
+    const [block, ...others] = markBlocks(body, [mark("a", before, { after })]);
+    expect(others).toEqual([]);
+    expect(block.added).toEqual(added);
+    const elements = fromMarkdown(body).doc.children.map((node) => element(node.textContent));
+    expect(elements.indexOf(findBlock(elements, shownBlocks(body), block.index) as HTMLElement)).toBe(at);
+  });
+
+  it.each([
+    ["only some copies of a paragraph are drawn", ["Call Sam"], "Call Sam\n\nPack\n\nCall Sam"],
+    ["a line of a longer paragraph reads the same", ["Call Sam", "about lunch", "", "Pack", "", "Call Sam"], "Call Sam\nabout lunch\n\nPack\n\nCall Sam"]
+  ])("finds no element in the source view while %s", (_, lines, body) => {
+    expect(findBlock(lines.map(element), shownBlocks(body), 2)).toBeNull();
+  });
+
+  it.each([
+    ["1. Book\n\n2. Pack\n\n   Bring a coat\n\nLeave"],
+    ["- Run\n\n  ```\n  make\n\n  test\n  ```\n\n- Check"],
+    ["- Milk\n\n* Eggs"],
+    ["- Milk\n\n  - Oat\n\n- Eggs\n\n\n\nPack"]
+  ])("cuts lists into the blocks the rich editor has: %j", (body) => {
+    const bare = (text: string) => text.replace(/\s+/g, "");
+    expect(shownBlocks(body).map(bare)).toEqual(fromMarkdown(body).doc.children.map((node) => bare(node.textContent)));
   });
 
   it("puts a block's words down to the change that added them when two changes edited it", () => {

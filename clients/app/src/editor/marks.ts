@@ -28,31 +28,47 @@ export interface Mark {
 
 export interface MarksPage { seen_at: string | null; unseen: number; marks: Mark[] }
 
-// One block of the note that has marks: its text as shown, the runs of
-// words the changes added to it, and the marks, oldest first.
+// One block of the note that has marks: its place among the note's blocks
+// (shownBlocks), its text as shown, the runs of words the changes added to
+// it, and the marks, oldest first.
 export interface MarkedBlock {
+  index: number;
   text: string;
   added: string[];
   marks: Mark[];
 }
 
-// A Markdown body cut into the blocks both editors show as one element
-// each: paragraphs, headings, lists, quotes and fenced code.
+// The start of a list item: its bullet, or the `.` or `)` after its number. A
+// line of only bullets is a rule.
+const ITEM = /^ {0,3}(?!(?:[-*]\s*){3,}$)(?:([-+*])|\d{1,9}([.)]))(?:\s{1,4}|$)/;
+
+// A Markdown body cut into the blocks the rich editor and the reading view
+// show as one element each: paragraphs, headings, lists, quotes and fenced
+// code. A list may have blank lines between its items and inside them.
 export function blocks(body: string): string[] {
   const out: string[] = [];
   let current: string[] = [];
   let fence: string | null = null;
-  const flush = () => { if (current.length) out.push(current.join("\n")); current = []; };
+  // The list `current` is, with the indent of its last item's text.
+  let list: { bullet: string; indent: number } | null = null;
+  let blank = false;
+  const flush = () => { if (current.length) out.push(current.join("\n")); current = []; list = null; };
   for (const line of withoutFrontmatter(body).split("\n")) {
     const open = /^\s*(```|~~~)/.exec(line);
     if (fence) {
       current.push(line);
-      if (open && open[1] === fence) { fence = null; flush(); }
+      if (open && open[1] === fence) { fence = null; if (!list) flush(); }
       continue;
     }
-    if (open) { flush(); fence = open[1]; current.push(line); continue; }
-    if (!line.trim()) { flush(); continue; }
+    if (!line.trim()) { blank = true; if (!list) flush(); continue; }
+    const item = ITEM.exec(line), bullet = item && (item[1] ?? item[2]);
+    const inside = !!list && /^\s*/.exec(line)![0].replace(/\t/g, "    ").length >= list.indent;
+    const goesOn = inside || (!!list && bullet === list.bullet);
+    if (blank && !goesOn) flush();
+    blank = false;
+    if (open) { if (!inside) flush(); fence = open[1]; current.push(line); continue; }
     if (/^#{1,6}\s/.test(line)) { flush(); out.push(line); continue; }
+    if (item && !inside && (list || !current.length)) list = { bullet: bullet!, indent: item[0].length };
     current.push(line);
   }
   flush();
@@ -84,28 +100,57 @@ const words = (text: string) => text.split(" ").filter(Boolean);
 // "library" are the same.
 const key = (word: string) => word.replace(/^[("'“‘]+|[)"'”’.,;:!?]+$/g, "").toLowerCase() || word;
 
-// The runs of words in `after` that are not in `before`, by the longest
-// common subsequence of their words.
-export function addedRuns(before: string, after: string): string[] {
-  const a = words(before).map(key), b = words(after).map(key);
-  const shown = words(after);
-  if (!a.length) return b.length ? [shown.join(" ")] : [];
-  // Long blocks are rare; past this the whole block counts as changed.
-  if (a.length * b.length > 250_000) return [shown.join(" ")];
+// For each item of `b`, the index of the item of `a` it stayed the same as,
+// or -1, by their longest common subsequence.
+function matches(a: string[], b: string[]): number[] {
+  const out = new Array<number>(b.length).fill(-1);
+  // Lists this long are rare; past this nothing counts as the same.
+  if (a.length * b.length > 250_000) return out;
   const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--)
     for (let j = b.length - 1; j >= 0; j--)
       table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-  const runs: string[] = [];
-  let run: string[] = [];
   let i = 0, j = 0;
-  while (j < b.length) {
-    if (i < a.length && a[i] === b[j]) { if (run.length) runs.push(run.join(" ")); run = []; i++; j++; }
-    else if (i < a.length && table[i + 1][j] >= table[i][j + 1]) i++;
-    else { run.push(shown[j]); j++; }
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) out[j++] = i++;
+    else if (table[i + 1][j] >= table[i][j + 1]) i++;
+    else j++;
   }
-  if (run.length) runs.push(run.join(" "));
-  return runs;
+  return out;
+}
+
+// As `matches`, for blocks: one that only moved also stayed the same.
+function sameBlocks(before: string[], after: string[]): number[] {
+  // Most of a note stays, so only its changed middle is compared.
+  const least = Math.min(before.length, after.length);
+  let top = 0, end = 0;
+  while (top < least && before[top] === after[top]) top++;
+  while (end < least - top && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  const middle = matches(before.slice(top, before.length - end), after.slice(top, after.length - end));
+  const out = after.map((_, j) => {
+    if (j < top) return j;
+    if (j >= after.length - end) return j - after.length + before.length;
+    return middle[j - top] < 0 ? -1 : middle[j - top] + top;
+  });
+  const used = new Set(out);
+  after.forEach((text, j) => {
+    if (out[j] >= 0) return;
+    const i = before.findIndex((t, i) => t === text && !used.has(i));
+    if (i >= 0) { out[j] = i; used.add(i); }
+  });
+  return out;
+}
+
+// The runs of words in `after` that are not in `before`.
+export function addedRuns(before: string, after: string): string[] {
+  const same = matches(words(before).map(key), words(after).map(key));
+  const runs: string[][] = [];
+  words(after).forEach((word, j) => {
+    if (same[j] >= 0) return;
+    if (j && same[j - 1] < 0) runs[runs.length - 1].push(word);
+    else runs.push([word]);
+  });
+  return runs.map((run) => run.join(" "));
 }
 
 const shared = (a: string, b: string) => {
@@ -113,14 +158,20 @@ const shared = (a: string, b: string) => {
   return words(b).filter((w) => set.has(w)).length;
 };
 
-// The blocks of `after` that differ from `before`, each with what was added.
-export function changedBlocks(before: string, after: string): { text: string; added: string[] }[] {
-  const old = blocks(before).map(plain).filter(Boolean);
-  const kept = new Set(old);
-  return blocks(after).map(plain).filter((text) => text && !kept.has(text)).map((text) => {
+// A note's blocks as a reader sees them, in order.
+export const shownBlocks = (body: string) => blocks(body).map(plain).filter(Boolean);
+
+// The blocks of `after` that differ from `before`, each with what was added
+// to the block it was, among those that didn't stay.
+function changedBlocks(before: string[], after: string[]): { index: number; text: string; added: string[] }[] {
+  const same = sameBlocks(before, after);
+  const stayed = new Set(same);
+  const gone = before.filter((_, i) => !stayed.has(i));
+  return after.flatMap((text, index) => {
+    if (same[index] >= 0) return [];
     let best = "", score = 0;
-    for (const o of old) { const s = shared(o, text); if (s > score) { score = s; best = o; } }
-    return { text, added: addedRuns(best, text) };
+    for (const o of gone) { const s = shared(o, text); if (s > score) { score = s; best = o; } }
+    return [{ index, text, added: addedRuns(best, text) }];
   });
 }
 
@@ -142,13 +193,13 @@ function aboutText(mark: Mark): string | null {
 // is), with no added words, since those may be someone else's. A change to a
 // sealed note marks the block it names, or the first one.
 export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
-  const shown = blocks(body).map(plain).filter(Boolean);
+  const shown = shownBlocks(body);
   // A note that was emptied still lists its changes, on its empty first line.
   if (!shown.length) shown.push("");
   const at = new Map<number, MarkedBlock>();
   const put = (index: number, mark: Mark, added: string[]) => {
     if (index < 0 || index >= shown.length) return;
-    const block = at.get(index) ?? { text: shown[index], added: [], marks: [] };
+    const block = at.get(index) ?? { index, text: shown[index], added: [], marks: [] };
     for (const run of added) if (!block.added.includes(run) && shown[index].includes(run)) block.added.push(run);
     if (!block.marks.includes(mark)) block.marks.push(mark);
     at.set(index, block);
@@ -161,14 +212,25 @@ export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
   for (const [i, mark] of changes.entries()) {
     const named = mark.after == null ? about(mark) : -1;
     if (mark.before == null || named >= 0) { put(Math.max(0, named), mark, []); continue; }
-    const after = mark.after ?? changes.slice(i + 1).find((m) => m.before != null)?.before ?? body;
-    const found = changedBlocks(mark.before, after);
+    const after = shownBlocks(mark.after ?? changes.slice(i + 1).find((m) => m.before != null)?.before ?? body);
+    const found = changedBlocks(shownBlocks(mark.before), after);
+    const same = sameBlocks(after, shown);
     let placed = false;
     for (const block of found) {
-      // The block as it now reads, which a later edit may have changed: the
-      // one that kept the most of its words, and more than half of them.
-      let near = shown.indexOf(block.text), kept = words(block.text).length / 2;
-      if (near < 0) shown.forEach((s, i) => { const n = shared(s, block.text); if (n > kept) { kept = n; near = i; } });
+      // The block as it now reads, which a later edit may have changed: of
+      // the blocks that are not another one of `after`, the one that kept the
+      // most of its words, and more than half of them. Of several that kept as
+      // many, the one with the most of its neighbours unchanged.
+      let near = same.indexOf(block.index), kept = words(block.text).length / 2, beside = 0;
+      if (near < 0) shown.forEach((s, i) => {
+        const n = same[i] < 0 ? shared(s, block.text) : 0;
+        if (n < kept || (near < 0 && n === kept)) return;
+        const unchanged = [-1, 1].filter((d) => {
+          const was = block.index + d, is = i + d;
+          return was < 0 || was >= after.length ? is < 0 || is >= shown.length : same[is] === was;
+        }).length;
+        if (n > kept || unchanged > beside) { kept = n; near = i; beside = unchanged; }
+      });
       if (near >= 0) { put(near, mark, mark.after == null ? [] : block.added); placed = true; }
     }
     if (!placed) put(0, mark, []);
@@ -180,15 +242,25 @@ export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
   return [...at.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block);
 }
 
-// The element in `blocks` that shows `text`: the same words, or failing
-// that the one that starts with its first words.
-export function findBlock(elements: Iterable<Element>, text: string): Element | null {
-  const norm = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
-  const list = [...elements];
-  const exact = list.find((el) => norm(el) === text);
-  if (exact) return exact;
-  const start = text.slice(0, 40);
-  return list.find((el) => start.length >= 8 && norm(el).startsWith(start)) ?? null;
+// The element that shows the block at `index` of the note's blocks `texts`:
+// the same words, or failing that the first words. When several blocks read
+// so it is the one with the same place among them. There is none when the
+// elements that read so are not as many as the blocks: the source view draws
+// one element per line, and of a long note only the lines near the screen.
+// Compared without spaces, since a list's element has none between its items.
+export function findBlock(elements: Iterable<Element>, texts: string[], index: number): Element | null {
+  const bare = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, "");
+  const list = [...elements].map((el) => ({ el, text: bare(el.textContent) }));
+  const all = texts.map(bare), text = all[index] ?? "", start = text.slice(0, 40);
+  // Undefined when no element reads so.
+  const find = (reads: (t: string) => boolean) => {
+    const found = list.filter((e) => reads(e.text));
+    if (!found.length) return undefined;
+    return found.length === all.filter(reads).length ? found[all.slice(0, index).filter(reads).length].el : null;
+  };
+  const same = find((t) => t === text);
+  if (same !== undefined) return same;
+  return (start.length >= 8 ? find((t) => t.startsWith(start)) : null) ?? null;
 }
 
 // Text ranges of each run inside `el`, for the CSS highlight that underlines

@@ -3,6 +3,7 @@ import { Portal } from "solid-js/web";
 import { ChevronLeft, ChevronRight, History } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { Button } from "~/ui/button";
+import { safeEdges } from "~/ui/safe_edges";
 import { Sheet } from "~/ui/sheet";
 import type { Store } from "../store";
 import { notice } from "../notify";
@@ -13,7 +14,7 @@ import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
 import { DraftCard } from "~/ui/draft-card";
 import { MarkDot, MarkTint } from "~/ui/mark-dot";
-import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, type Described, markBlocks, markHue, markPlace, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
+import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, type Described, markBlocks, markHue, markPlace, markSummary, proposedText, rangesOf, shownBlocks, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
 
 // Change marks (G9) and the changes button (G10) on a note. Changes already
@@ -46,7 +47,8 @@ const waits = (m: Mark) => m.kind === "suggestion" && m.status === "proposed";
 const textOf = (root: HTMLElement) => root.querySelector(".ProseMirror, .cm-content, .prose");
 
 // Where each block's mark goes, and whether there is room for marks at all.
-function place(root: HTMLElement, blocks: MarkedBlock[]): { wide: boolean; placed: Placed[]; clip: DOMRect | null } {
+// `texts` are all the note's blocks.
+function place(root: HTMLElement, blocks: MarkedBlock[], texts: string[]): { wide: boolean; placed: Placed[]; clip: DOMRect | null } {
   const text = textOf(root);
   if (!text) return { wide: false, placed: [], clip: null };
   const column = text.getBoundingClientRect();
@@ -56,7 +58,7 @@ function place(root: HTMLElement, blocks: MarkedBlock[]): { wide: boolean; place
   // Where the AI's proposals (note_suggestions.tsx) have their dots.
   const proposals = [...root.querySelectorAll(".sg-dots .mark-dot")].map((dot) => { const at = dot.getBoundingClientRect(); return at.top + at.height / 2; });
   blocks.forEach((b, block) => {
-    const el = findBlock(children, b.text);
+    const el = findBlock(children, texts, b.index);
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (!rect.height) return;
@@ -95,6 +97,7 @@ export default function NoteMarks(props: {
   // A change has no block until its texts are here, and none is looked for
   // while the changes don't show, since that compares the note's texts.
   const blocks = createMemo(() => markBlocks(body(), props.texts && (all() || sheet() || flash()) ? props.page.marks : props.page.marks.filter((m) => m.kind === "suggestion")));
+  const texts = createMemo(() => shownBlocks(body()));
   const [layout, setLayout] = createSignal<ReturnType<typeof place>>({ wide: false, placed: [], clip: null });
   const [hovered, setHovered] = createSignal<Element | null>(null);
   // The marks of a block that show now.
@@ -166,7 +169,7 @@ export default function NoteMarks(props: {
 
   // Measured on the next frame after anything that moves the blocks.
   let frame = 0;
-  const measureNow = () => setLayout(place(props.root, blocks()));
+  const measureNow = () => setLayout(place(props.root, blocks(), texts()));
   const measure = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => { frame = 0; measureNow(); });
@@ -268,7 +271,7 @@ export default function NoteMarks(props: {
   });
 
   const elementOf = (block: number) => layout().placed.find((p) => p.block === block)?.el
-    ?? findBlock(textOf(props.root)?.children ?? [], blocks()[block]?.text ?? "");
+    ?? findBlock(textOf(props.root)?.children ?? [], texts(), blocks()[block]?.index ?? 0);
   // `focus`: opened from the keyboard, so the popover takes the focus.
   const openAt = (index: number, focus = false, block: number | null = null) => {
     const count = steps().length;
@@ -414,10 +417,11 @@ export default function NoteMarks(props: {
     const h = popEl?.offsetHeight || 120;
     // A block the note shows differently, such as a table, has no place found.
     if (!spot) { const clip = layout().clip; return clip && { x: Math.round(clip.right - POP_WIDTH - POP_GAP), y: Math.round(Math.max(8, clip.top) + POP_GAP) }; }
+    const { right, bottom } = safeEdges();
     let x = spot.x + POP_GAP, y = spot.y - 18;
     // No room in the margin: under the block, so the block stays readable.
-    if (x + POP_WIDTH > innerWidth - 8) { x = Math.max(8, spot.x + 12 - POP_WIDTH); y = spot.rect.bottom + 6; }
-    return { x: Math.round(x), y: Math.round(Math.min(Math.max(8, y), innerHeight - h - 8)) };
+    if (x + POP_WIDTH > innerWidth - 8 - right) { x = Math.max(8, spot.x + 12 - POP_WIDTH); y = spot.rect.bottom + 6; }
+    return { x: Math.round(x), y: Math.round(Math.min(Math.max(8, y), innerHeight - h - 8 - bottom)) };
   };
 
   const where = (e: Entry) => {
