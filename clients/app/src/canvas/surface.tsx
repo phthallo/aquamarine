@@ -116,7 +116,7 @@ const keptViews = new Map<string, View>();
 // selects the card but leaves the press to the control. A press on a link
 // or a button that then moves past CLICK_SLOP moves the card; in a field it
 // never does.
-const LIVE = "[data-canvas-live]";
+const LIVE = "[data-canvas-live], .card-prose a[href]";
 const TYPING = "input, textarea, select, [contenteditable], .card-editor";
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";
@@ -554,7 +554,8 @@ export default function Surface(props: SurfaceProps) {
     lastMove = null;
     if ((e.target as Element).closest(CHROME)) return;
     // A press in connect mode connects, so a link or button it lands on must not act too.
-    swallowClick = !!linking();
+    // Nor may a press with Space held, which pans.
+    swallowClick = !!linking() || space();
     if (e.pointerType === "pen") {
       pens.add(e.pointerId);
       gesture(fingers.penDown());
@@ -588,7 +589,8 @@ export default function Surface(props: SurfaceProps) {
     }
     const live = target.closest(LIVE)?.closest<HTMLElement>("[data-node]");
     if (e.pointerType === "touch") liveTouch = !!live;
-    if (live) {
+    const panning = panPress(e);
+    if (live && (!panning || e.pointerType === "touch" || target.closest(TYPING))) {
       if (!isSelected(live.dataset.node!)) setSelected(new Set([live.dataset.node!]));
       if (props.readOnly || target.closest(TYPING)) return;
       // No pointer capture yet: a press that does not move is a click on
@@ -605,8 +607,9 @@ export default function Surface(props: SurfaceProps) {
       return;
     }
     if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
-    root.setPointerCapture?.(e.pointerId);
-    const panning = panPress(e);
+    // A pan from a control is captured once it moves, so a middle click still
+    // reaches the link.
+    if (!live) root.setPointerCapture?.(e.pointerId);
     const handle = target.closest<HTMLElement>("[data-handle]");
     const card = target.closest<HTMLElement>("[data-node]");
     if (!panning && handle && card && !props.readOnly) {
@@ -675,7 +678,10 @@ export default function Surface(props: SurfaceProps) {
       case "pan":
         if (far || d.moved) {
           setView(panBy(d.start, e.clientX - d.x, e.clientY - d.y));
-          if (!d.moved) setDrag({ ...d, moved: true });
+          if (!d.moved) {
+            root.setPointerCapture?.(e.pointerId);
+            setDrag({ ...d, moved: true });
+          }
         }
         break;
       case "move":

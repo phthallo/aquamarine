@@ -60,6 +60,7 @@ import { COLLECTIONS, NAV, viewIcon } from "./nav";
 import { todayDraft } from "../tray_draft";
 import { draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
+import { screenUrl, takeAppLinks } from "../app_links";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { inExtensions, sidebarLinks, SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { EINK_NO_TABS, einkOn, onDisplayChange } from "../eink";
@@ -68,9 +69,6 @@ import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 import { nextTask } from "../next_task";
 
-// The web page has <base href="/client/">, which a bare "#/route" would
-// resolve against, leaving an address the server does not serve.
-const hashUrl = (route: string) => `${location.pathname}${location.search}#/${route}`;
 // Where Back and Forward show, history_nav replaces this to number each entry.
 let pushRoute = (route: string) => { location.hash = `#/${route}`; };
 const prefetchSettings = () => preloadRoutes(["settings"]);
@@ -510,7 +508,7 @@ export function Shell(props: { store: Store }) {
     go: (path) => opener.open({ path }, () => goNow(path)),
     // Changes the URL for the current screen without rebuilding it.
     replace: (path) => {
-      history.replaceState(null, "", hashUrl(path));
+      history.replaceState(null, "", screenUrl(path));
       setRoute(path);
       ws.setTabRoute(path);
     },
@@ -684,7 +682,7 @@ export function Shell(props: { store: Store }) {
     if (merged.route !== next) {
       // The old address leaves the history: Back would only come here again,
       // and the tab change below reads the address.
-      history.replaceState(null, "", hashUrl(merged.route));
+      history.replaceState(null, "", screenUrl(merged.route));
       ws.showInTab(merged.route, merged.filter ? { filter: merged.filter } : {});
       return;
     }
@@ -910,14 +908,6 @@ export function Shell(props: { store: Store }) {
     if (button && link.contains(button)) return;
     if (opener.open({ path: link.getAttribute("href")!.slice(2) }, () => {})) e.preventDefault();
   }
-  // The served page has <base href="/client/">, so a "#/…" link no handler
-  // took would leave the app. Runs in the bubble phase, after every handler.
-  function linkFallback(e: MouseEvent) {
-    const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href^="#/"]') : null;
-    if (!link || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    location.hash = link.getAttribute("href")!;
-  }
 
   // The desktop webview refuses to leave the app, so a link elsewhere (in a
   // note, a model's reply or a published page's preview) opens in the
@@ -935,18 +925,19 @@ export function Shell(props: { store: Store }) {
   document.addEventListener("click", externalClick);
   window.addEventListener("mousedown", pressStart, true);
   window.addEventListener("click", clickStart, true);
-  window.addEventListener("click", clickEnd);
   document.addEventListener("click", linkClick, true);
-  window.addEventListener("click", linkFallback);
   window.addEventListener("hashchange", onHashChange);
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
   document.addEventListener("contextmenu", tagContextMenu, true);
   document.addEventListener("contextmenu", tabContextMenu, true);
   window.addEventListener("contextmenu", recordContextMenu);
+  // Before clickEnd, so a note link it opens still counts as this click.
+  const leaveAppLinks = takeAppLinks(s, nav);
+  window.addEventListener("click", clickEnd);
   const unwatchFocus = watchFocus();
   const untrackTask = trackContextTask();
-  if (!location.hash) history.replaceState(null, "", hashUrl(routeFromHash()));
+  if (!location.hash) history.replaceState(null, "", screenUrl(routeFromHash()));
   navigate();
 
   createEffect(on(store, () => {
@@ -964,7 +955,7 @@ export function Shell(props: { store: Store }) {
     window.removeEventListener("click", clickStart, true);
     window.removeEventListener("click", clickEnd);
     document.removeEventListener("click", linkClick, true);
-    window.removeEventListener("click", linkFallback);
+    leaveAppLinks();
     document.removeEventListener("click", externalClick);
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);

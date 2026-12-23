@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { screenUrl } from "./app_links";
 
 // The app's place in the session history, so Back and Forward know when the
 // next step would leave the app (the web build's sign-in is another page).
@@ -81,11 +82,9 @@ export function pushRoute(route: string) {
   if (posOf(history.state) === null) mark(pos() + 1);
 }
 
-// Goes to `route` in place of the current entry, keeping its place. The path is
-// needed: the web page's <base href="/client/"> would send a bare "#/route" to
-// another page.
+// Goes to `route` in place of the current entry, keeping its place.
 export function replaceHash(route: string) {
-  location.replace(`${location.pathname}${location.search}#/${route}`);
+  location.replace(screenUrl(route));
   if (posOf(history.state) === null) mark(pos(), false);
 }
 
