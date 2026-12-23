@@ -139,15 +139,17 @@ export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
 }
 
 // The capture chat's own opt-in for an encrypted workspace: the provider
-// hosts the person agreed to send journal text to.
-const CAPTURE_KEY = "aquamarine.capture-ai";
+// hosts the person agreed to send journal text to. Another member who signs
+// in on this device is asked too. Null until it is known who is signed in.
+const captureKey = (store: Store) => { const user = store.personId(); return user && `aquamarine.capture-ai.${user}`; };
 // The wording the hosts were agreed under. Version 2 added folder and note
 // titles, version 3 workflow names; a host agreed under an older one is
-// asked again.
-const CAPTURE_TERMS = 3;
+// asked again. The server accepts only the current one (runs.rs `ENTRY_TERMS`).
+export const CAPTURE_TERMS = 3;
 
 function captureHosts(store: Store): string[] {
-  const saved = readJson<{ hosts?: unknown; terms?: unknown }>(CAPTURE_KEY, store, {});
+  const key = captureKey(store);
+  const saved = key ? readJson<{ hosts?: unknown; terms?: unknown }>(key, store, {}) : {};
   if (saved.terms !== CAPTURE_TERMS || !Array.isArray(saved.hosts)) return [];
   return saved.hosts.filter((h): h is string => typeof h === "string");
 }
@@ -157,7 +159,8 @@ export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
 }
 
 export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
-  writeJson(CAPTURE_KEY, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
+  const key = captureKey(store);
+  if (key) writeJson(key, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
 }
 
 // The AI host, whether or not notes are encrypted.

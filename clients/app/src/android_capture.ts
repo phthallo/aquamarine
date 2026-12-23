@@ -10,7 +10,7 @@ import { einkOn, onDisplayChange } from "./eink";
 import { notice } from "./notify";
 import type { Store } from "./store";
 import type { AiSettings } from "./types";
-import { notesSealed } from "./suggest_setting";
+import { CAPTURE_TERMS, captureAiAgreed, notesSealed, providerEndpoint, type AiEndpoint } from "./suggest_setting";
 
 export interface PhoneCaptures {
   // Deletes this person's text for every workspace not in `accounts`.
@@ -29,14 +29,16 @@ type Message =
   // Without `account` nobody is signed in, or with `signed_in` no workspace is
   // open. `reader` names the provider that reads what the box sends, and is
   // empty when the server would give it to none. Without it the box keeps the
-  // one it has for this workspace.
-  | { do: "target"; eink: boolean; signed_in?: true; server?: string; account?: string; user?: string; name?: string; several?: boolean; encrypted?: boolean; reader?: string | undefined }
+  // one it has for this workspace. `reads`: the consent to send that provider
+  // text while notes are encrypted, null without one. Left out like `reader`.
+  | { do: "target"; eink: boolean; signed_in?: true; server?: string; account?: string; user?: string; name?: string; several?: boolean; encrypted?: boolean; reader?: string | undefined; reads?: Reads | null | undefined }
   | { do: "take"; server: string; account: string; user: string }
   | { do: "file"; server: string; account: string; user: string; id: string; file: string; at: number }
   | { do: "taken"; id: string }
   | { do: "drop"; server: string; user: string; accounts: string[] }
   | { do: "forget"; server: string; account: string }
   | { do: "token"; server: string; account: string; user: string; token: string };
+interface Reads { host: string; terms: number }
 interface PhoneFile { id: string; name: string; type: string; size: number }
 type Waiting = PhoneEntry & { files?: PhoneFile[] };
 // `token`: whether the phone can send entries for this workspace itself.
@@ -49,6 +51,8 @@ class NoAnswer extends Error {}
 
 // The first use of the phone's Keystore after a start can take seconds.
 const ANSWER_WAIT = 20_000;
+// Between looks at entries that the server's AI is still reading.
+const READING_WAIT = 3_000;
 
 export function watchCapture(store: Store) {
   const box = window.aquamarineCapture;
@@ -75,15 +79,26 @@ export function watchCapture(store: Store) {
     get taking() { return looking; },
     reads: (settings) => {
       const provider = settings.providers.find((p) => p.selected) ?? settings.providers[0];
-      reader = provider && !provider.local ? provider.name : "";
+      const served = !!provider && !provider.local;
+      reader = served ? provider.name : "";
+      endpoint = served ? providerEndpoint(settings) : null;
       void tell();
     }
   };
 
-  // Undefined until this workspace's settings were read.
+  // Both undefined until this workspace's settings were read.
   let reader: string | undefined;
+  let endpoint: AiEndpoint | null | undefined;
+  // Undefined while the box has to keep what it was told.
+  const consent = () => {
+    if (!store.aiEnabled) return null;
+    if (endpoint === undefined) return undefined;
+    return endpoint && captureAiAgreed(store, endpoint) ? { host: endpoint.host, terms: CAPTURE_TERMS } : null;
+  };
   // The box opens for the workspace that was open here last.
   let target = "";
+  // Whether the box was told of a consent for the open workspace.
+  let agreed = false;
   const tell = async () => {
     const generation = store.generation;
     const { server, me, accountId } = store;
@@ -94,15 +109,21 @@ export function watchCapture(store: Store) {
       if (!server || !me?.user || me.account.id !== accountId) return;
       const encrypted = await notesSealed(store).catch(() => true);
       if (store.stale(generation)) return;
-      message = { ...message, server, account: me.account.id, user: me.user.id, name: store.workspaceName, several: store.accounts.length > 1, encrypted, reader: store.aiEnabled && !encrypted ? reader : "" };
+      const reads = encrypted ? consent() : undefined;
+      message = { ...message, server, account: me.account.id, user: me.user.id, name: store.workspaceName, several: store.accounts.length > 1, encrypted, reader: store.aiEnabled && reads !== null ? reader : "", reads };
     }
     const next = JSON.stringify(message);
     if (next === target) return;
     target = next;
     send(message);
+    agreed = !!message.reads;
+    // The phone deletes its token with the consent, and takes none before.
+    if (message.reads === null) tokenless = true;
+    if (agreed && server && me?.user) giveToken({ server, account: me.account.id, user: me.user.id }, generation);
   };
 
   let looking = false;
+  let again: ReturnType<typeof setTimeout> | undefined;
   // Something may wait on the phone: at the start, after a switch, when the
   // app comes to the front, and while an entry could not be written.
   let wanted = true;
@@ -142,9 +163,15 @@ export function watchCapture(store: Store) {
   // One at a time: a new token ends the one before, so the phone has to get
   // the last one that the server made.
   let giving = Promise.resolve();
-  const giveToken = async (who: { server: string; account: string; user: string }, started: number) => {
-    // The server can't write into encrypted notes.
-    if (!who.server.startsWith("https://") || await notesSealed(store).catch(() => true) || store.stale(started)) return;
+  let tokenless = false;
+  const giveToken = (who: { server: string; account: string; user: string }, started: number) => {
+    giving = giving.then(() => makeToken(who, started));
+  };
+  const makeToken = async (who: { server: string; account: string; user: string }, started: number) => {
+    if (!who.server.startsWith("https://")) return;
+    const sealed = await notesSealed(store).catch(() => true);
+    if (!tokenless || (sealed && !agreed) || store.stale(started)) return;
+    tokenless = false;
     try {
       const { token } = await store.api.captureToken();
       if (!store.stale(started)) send({ do: "token", ...who, token });
@@ -165,6 +192,8 @@ export function watchCapture(store: Store) {
     wanted = false;
     tried = moment;
     const started = store.generation;
+    clearTimeout(again);
+    store.captureChat.phoneReading = false;
     try {
       const owner = { server, account: me.account.id, user: me.user.id };
       const { entries, lost, token } = await ask<Taken>({ do: "take", ...owner });
@@ -175,7 +204,10 @@ export function watchCapture(store: Store) {
       store.api.aiSettings().then((settings) => {
         if (!store.stale(started)) store.phone?.reads(settings);
       }, () => { /* the box keeps the last one it was told */ });
-      if (token === false) giving = giving.then(() => giveToken(owner, started));
+      if (token === false && !store.stale(started)) {
+        tokenless = true;
+        giveToken(owner, started);
+      }
       if (lost) notice({ kind: "failed", text: lost === 1 ? "A note written in the phone's box couldn't be read and is lost" : `${lost} notes written in the phone's box couldn't be read and are lost` });
       if (!entries.length || store.stale(started)) return;
       // Offline, files can't go up, and only the server knows whether it has
@@ -227,7 +259,16 @@ export function watchCapture(store: Store) {
       wanted = true;
     } finally {
       looking = false;
-      if (!store.stale(started)) store.captureChat.runWaiting();
+      if (!store.stale(started)) {
+        store.captureChat.runWaiting();
+        if (store.captureChat.phoneReading && !store.offline) {
+          again = setTimeout(() => {
+            if (store.stale(started)) return;
+            tried = null;
+            void look();
+          }, READING_WAIT);
+        }
+      }
       // A switch or a nudge while this one ran.
       check();
     }
@@ -239,6 +280,9 @@ export function watchCapture(store: Store) {
       wanted = true;
       tried = null;
       reader = undefined;
+      endpoint = undefined;
+      agreed = false;
+      tokenless = false;
       said.clear();
     }
     void tell();

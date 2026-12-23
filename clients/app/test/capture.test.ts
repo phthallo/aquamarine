@@ -35,6 +35,14 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     store.captureChat.allowAi();
     await store.captureChat.send("then a walk");
     expect(runs()).toHaveLength(1);
+
+    provider.endpoint = "https://api.example.com";
+    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Choose Allow in Today");
+    store.captureChat.allowAi();
+    await store.captureChat.answer("Home", "c9");
+    expect(runs()[1].body).toMatchObject({ conversation_id: "c9", context: { agreed_host: "api.example.com" } });
+    vi.spyOn(store.api, "aiRunStatus").mockResolvedValue({ id: "r9", conversation_id: "c9", prompt: "Home", reply: null, status: "failed", error: "Could not reach Claude.", question: null, blocks: [], actions: [] } as never);
+    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Could not reach Claude.");
     store.stop();
   });
 
@@ -49,7 +57,7 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     const keys = keysFor(store);
     keys.ready = async () => {};
     keys.encrypted = () => true;
-    localStorage.setItem("aquamarine.capture-ai.a1",JSON.stringify({ terms: 2, hosts: ["api.anthropic.com"] }));
+    localStorage.setItem("aquamarine.capture-ai.u1.a1", JSON.stringify({ terms: 2, hosts: ["api.anthropic.com"] }));
 
     await store.captureChat.send("lunch with Sam");
     expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });

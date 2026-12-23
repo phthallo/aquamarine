@@ -59,7 +59,7 @@ afterEach(() => {
   cleanup();
   // Ask mode is the page's, so it outlives one test's app.
   setAskMode(false);
-  localStorage.removeItem("aquamarine.capture-ai.a1");
+  localStorage.removeItem("aquamarine.capture-ai.u1.a1");
   document.body.replaceChildren();
   location.hash = "";
 });
@@ -390,7 +390,7 @@ describe("the answer card", () => {
     expect(runs()[0].body.context.search_first).toBe(true);
     expect(runs()[0].body.context).not.toHaveProperty("found_notes");
 
-    localStorage.setItem("aquamarine.capture-ai.a1", JSON.stringify({ terms: 3, hosts: ["api.anthropic.com"] }));
+    localStorage.setItem("aquamarine.capture-ai.u1.a1", JSON.stringify({ terms: 3, hosts: ["api.anthropic.com"] }));
     await vi.waitFor(() => expect(store.ai.thread.busy).toBe(false));
     // The bodies as this device decrypts them (`loadEncryptedBodies`).
     for (const page of pages) store.pages.set(page.id, { ...store.pages.get(page.id)!, body: page.body });

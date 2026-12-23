@@ -59,7 +59,7 @@ function type(input: HTMLTextAreaElement, text: string) {
 
 afterEach(() => {
   cleanup();
-  localStorage.removeItem("aquamarine.capture-ai.a1");
+  localStorage.removeItem("aquamarine.capture-ai.u1.a1");
   document.body.replaceChildren();
   location.hash = "";
 });

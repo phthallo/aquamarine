@@ -190,10 +190,9 @@ export interface WebReading {
 
 // What the server did with a journal entry from the phone. `left_note`: it took
 // the line out of the note again, so `anchor` can be another entry's by now.
-// `workflow`: whether
-// the workflow it asked for started as the run `workflow_run_id`, waits to
-// start by itself, waits for Run, or needs nothing more. Null when it asked
-// for none or that wasn't saved.
+// `workflow`: whether the workflow it asked for started as the run
+// `workflow_run_id`, waits to start by itself, waits for Run, or needs nothing
+// more. Null when it asked for none or that wasn't saved.
 export interface TakenEntry { written: boolean; page_id: string | null; anchor: string | null; left_note: boolean; ai_run_id: string | null; workflow: "started" | "queued" | "asks" | "answered" | null; workflow_run_id: string }
 
 // JSON client for /api/v1. Device tokens come from the sign-in flow; the

@@ -6,7 +6,7 @@ The Android app takes text, links, photos and files from other apps' share sheet
 
 ## The simple case
 
-In a browser the user picks Share, then Aquamarine. The capture box opens over the browser with the page's title and address in it, on two lines. The user adds a few words and presses Save. The box says "Saved" with Undo, and closes. The phone then sends the entry to the server, which adds it to today's note ([quick capture](quick-capture.md)).
+In a browser the user picks Share, then Aquamarine. The capture box opens over the browser with the page's title and address in it, on two lines. The user adds a few words and presses Save. The box says "Saved" with Undo, and closes. The phone then sends the entry to the server, which adds it to today's note. In an encrypted workspace the app adds it when it is next opened ([quick capture](quick-capture.md)).
 
 In the photos app the user shares three pictures. They show in the box in one row above the text, each with a button that removes it.
 
