@@ -14,18 +14,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
 :is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { flex: none; margin-left: auto; }
-/* Today's Timeline and Needs you tabs, under the heading. */
-.today-tabs { display: flex; gap: 4px; margin: -4px 0 8px; }
-/* Too narrow for both tabs side by side, they wrap rather than run past the tile. */
-[data-tile="compact"] .today-tabs { flex-wrap: wrap; }
-.today-tabs button { white-space: nowrap; }
-.today-tabs button { display: inline-flex; align-items: baseline; gap: 6px; min-height: 32px; padding: 6px 12px; border: 1px solid transparent; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .today-tabs button:not([aria-selected="true"]):hover { background: var(--state-hover); color: var(--ink); } }
-/* Selected is the pressed key: the edge keeps it 3:1 from its neighbours. */
-.today-tabs button[aria-selected="true"] { color: var(--key-pressed-ink); background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
-/* Only the Now card uses the accent on Today. */
-.today-tabs .presence-dot { --dot: var(--ink); --dot-ring: transparent; position: relative; top: -2px; width: 5px; height: 5px; }
-@media (pointer: coarse) { .today-tabs button { min-height: 44px; align-items: center; } }
 .tl-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Narrow, the link takes a row of its own so the day's name and the menu keep theirs. */
 [data-tile="compact"] .page > header.tl-head:has(.back-today) { flex-wrap: wrap; row-gap: 4px; }

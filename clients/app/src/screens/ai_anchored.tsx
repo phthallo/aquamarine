@@ -130,7 +130,7 @@ function freeSpot(at: { x: number; y: number }, { w, h, stack }: Size, area: Are
 function pageBoxes(vh: number) {
   const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
   const heads = new Set([...document.querySelectorAll(".content h1")].filter((h) => !h.closest(".prose")).map((h) => h.closest(".content header") ?? h));
-  const titles = [...heads, ...document.querySelectorAll(".content .today-tabs, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
+  const titles = [...heads, ...document.querySelectorAll(".content .tab-row, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
   const composer = [...document.querySelectorAll(".today-tray .composer, .calendar-proposals .ai-proposal-bar")].map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
   const days = [...document.querySelectorAll(".content .calendar-page .week")].flatMap((week) => {
     const row = week.querySelector(":scope > .head")?.getBoundingClientRect();

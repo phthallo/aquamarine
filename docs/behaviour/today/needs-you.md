@@ -12,7 +12,7 @@ Nothing here decides by itself. A card with no answer stays, and the count stays
 
 ## The simple case
 
-A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees the tab "Needs you" with the count "1". They open the tab. Under the open heading "Morning triage" (the workflow's name), one card reads "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add all", "Dismiss" and "Why?". They press "Add all". The tasks are added, the card goes, the count goes, and the tab shows "Nothing needs you".
+A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees a dot on the tab "Needs you". They open the tab. Under the open heading "Morning triage" (the workflow's name), one card reads "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add all", "Dismiss" and "Why?". They press "Add all". The tasks are added, the card, the dot and the sidebar's "1" go, and the tab shows "Nothing needs you".
 
 ## The interaction, event by event
 
@@ -28,7 +28,7 @@ stateDiagram-v2
 
 ### Starting
 
-The tab bar (a tab list labelled "Today") shows under the header on today only. Other days show the day without tabs. The user picks "Needs you" with a click, with the Right arrow from "Timeline" (and the Left arrow back; the arrows move focus too), or by a widget's button. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
+The tab bar (a tab list labelled "Today") shows under the header on today only. Other days show the day without tabs. It follows the setting "Tabs" in Settings, Appearance. The user picks "Needs you" with a click, with the arrow keys, Home or End (which move the focus too), or by a widget's button. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
 
 The tab chosen is remembered for the session on this device, for every Today screen, not saved to the workspace. If the user leaves Today on "Needs you", it opens on "Needs you" next time. On another day the tabs are hidden and that day shows; the choice is kept.
 
@@ -137,7 +137,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Not today | No tabs; the day shows. The chosen tab is kept. | No effect. |
-| Count over 99 | The tab, the sidebar and the widget read "99+". | The number follows the cards. |
+| Count over 99 | The sidebar and the widget read "99+". The tab's tooltip has the full number. | The number follows the cards. |
 | One waiting | "1 needs you" in the widget. | No effect. |
 | Narrow window | The same tab, in the Today screen. The phone's bottom bar shows the count beside "Today". | No effect. |
 | Encrypted workspace | The same cards. A dismiss that the server would strip waits until its Dismissed line goes (see History and undo). | No effect. |
@@ -198,7 +198,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 
 **Where the count shows.**
 
-- **The tab.** "Needs you" with the count after it, when above zero.
+- **The tab.** A dot after "Needs you" when something waits. The number is in its tooltip and its accessible name, such as "Needs you, 2 waiting" or "Needs you, 6 waiting from 3 agents".
 - **The sidebar.** A quiet number after "Today". Read aloud as ", N need you".
 - **The phone's bottom navigation bar.** The number after "Today" ("Today 4"), read out "Today, 4 need you".
 - **The tray.** The tray under the timeline carries no count, since the tab above it does. It no longer lists extension questions, people proposals or found tasks.

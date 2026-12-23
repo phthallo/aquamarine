@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, type JSX, 
 import { SETTLE_MS, taskDay } from "../views/task_views";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { CalendarPlus, Flag } from "lucide-solid";
+import { Bell, CalendarPlus, Flag, Sun } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -31,6 +31,7 @@ import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
+import { Tabs } from "../ui/tabs";
 import { RelatedStrip } from "./related_strip";
 import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tookTasks, tooLateForLater, type Question, type Row } from "../today_timeline";
 import { nearestDuration } from "../task_choices";
@@ -123,19 +124,8 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
       </header>
       <ZoneNotice store={props.store} />
       <Show when={isToday()}>
-        <div class="today-tabs" role="tablist" aria-label="Today" onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          e.preventDefault();
-          const next = todayTab() === "timeline" ? "needs" : "timeline";
-          setTodayTab(next);
-          document.getElementById(`today-tab-${next}`)?.focus();
-        }}>
-          <button type="button" role="tab" id="today-tab-timeline" aria-controls="today-panel" aria-selected={todayTab() === "timeline"} tabindex={todayTab() === "timeline" ? 0 : -1} onClick={() => setTodayTab("timeline")}>Timeline</button>
-          <button type="button" role="tab" id="today-tab-needs" aria-controls="today-panel" aria-selected={todayTab() === "needs"} tabindex={todayTab() === "needs" ? 0 : -1} onClick={() => setTodayTab("needs")}
-            aria-label={needs() ? `Needs you, ${needs()}` : undefined} ref={(el) => tip(el, needs, "top")}>
-            Needs you<Show when={needs()}><span class="presence-dot" aria-hidden="true" /></Show>
-          </button>
-        </div>
+        <Tabs id="today-tab" label="Today" panel={() => "today-panel"} value={todayTab()} onChange={setTodayTab}
+          items={[{ id: "timeline", label: "Timeline", icon: Sun }, { id: "needs", label: "Needs you", icon: Bell, dot: needs() }]} />
       </Show>
       <Show when={store().today} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
         <div class="today-timeline">
