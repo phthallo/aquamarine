@@ -171,7 +171,7 @@ Standing agents start on Ask. The Reviewer starts on Auto, for these reasons:
 
 **AI and MCP.** The overlap check uses the Reviewer's own model, or else the member's chosen one. Sets from MCP clients and the AI are not reviewed: only runs of the member's agents are.
 
-**Notifications and webhooks.** A held set is left out of the "N changes to review" notification, and a run whose whole set is held sends none. A set put back sends no notification now.
+**Notifications and webhooks.** A held set is left out of the "N changes to review" notification, and a run whose whole set is held sends none. A set put back sends no notification now; the number in the workflow's newest one goes up.
 
 **Preferences.** AI on or off, background work paused, the model, and the Reviewer's level.
 

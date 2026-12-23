@@ -355,7 +355,7 @@ pub(super) fn event(
 }
 
 /// The member's notifications of `kind`, as `[title, body, read]`.
-fn listed(ws: &Workspace, kind: &str) -> Result<Vec<Value>, String> {
+pub(super) fn listed(ws: &Workspace, kind: &str) -> Result<Vec<Value>, String> {
     let list = ws.get("/notifications")?;
     list.status(200)?;
     Ok(list

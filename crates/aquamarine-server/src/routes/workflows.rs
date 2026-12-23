@@ -30,11 +30,12 @@ use super::notifications::{self, ForMember};
 use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
 use super::workflow_levels::{self, Level};
+use super::workflow_notices;
 use super::workflow_sessions as sessions;
 use super::workflow_starts::{self, Kind, Start, Watch};
 use super::workflow_tries;
 use crate::auth::{Controller, Ctx, Rule};
-use crate::changes::{Changes, EXTENSION_RECORD};
+use crate::changes::EXTENSION_RECORD;
 use crate::params::{self, Params, Patch};
 use crate::queue::Failure;
 use crate::{ApiError, AppState, time};
@@ -2191,8 +2192,8 @@ async fn destroy(
 /// second one cascades to it, and can deadlock with that run finishing.
 /// Postgres then stops one of the two transactions. `destroy` tries once
 /// more when it was this one; when it was the run's, the run's job fails and
-/// the run goes with its workflow. Their `workflow_proposed` notifications
-/// go too, logged as deleted.
+/// the run goes with its workflow. The notifications about something the
+/// member could do there go too, logged as deleted.
 async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
         .bind(workflows)
@@ -2200,25 +2201,15 @@ async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx:
         .await?;
     let notified: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "DELETE FROM notifications n USING workflows w WHERE w.id = ANY($1) \
-         AND n.account_id = w.account_id AND n.kind IN ('workflow_proposed', 'workflow_limited') \
+         AND n.account_id = w.account_id AND n.kind IN ('workflow_proposed', 'workflow_limited', \
+           'workflow_review', 'workflow_auto') \
          AND n.path = '/' || w.account_id || '/settings/ai?workflow=' || w.id \
          RETURNING n.account_id, n.id",
     )
     .bind(workflows)
     .fetch_all(&mut *conn)
     .await?;
-    let mut by_account: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
-    for (account, id) in notified {
-        by_account.entry(account).or_default().push(id);
-    }
-    for (account, ids) in by_account {
-        let mut changes = Changes::new(account);
-        for id in ids {
-            changes.deleted("Notification", id);
-        }
-        // As `notifications::logged`: notifications reach no webhook.
-        let _ = changes.save(&mut *conn).await?;
-    }
+    notifications::log_deleted(conn, notified).await?;
     sqlx::query("DELETE FROM workflows WHERE id = ANY($1)")
         .bind(workflows)
         .execute(&mut *conn)
@@ -6865,18 +6856,14 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
 }
 
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    // A change the app applies without asking is not one to review, and
-    // neither is one of a workflow on Suggest, which waits where it applies.
     // An ask in place is answered in the note the member has open: it notifies
     // nobody, and its failures pause nothing.
     let row = sqlx::query(&format!(
         "SELECT ended.status, ended.error, w.id, w.account_id, w.user_id, w.name, \
-         (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = ended.id \
-          AND a.status = 'proposed' AND NOT w.suggest_only AND NOT {} AND NOT {}) AS waiting \
+         EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = ended.id AND {}) AS waiting \
          FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
          AND NOT ended.context ?| array['replay', 'retrying', 'in_place']",
-        agent::auto_apply_sql(),
-        super::ai::reviewer::HELD_SQL
+        workflow_notices::waits_sql()
     ))
     .bind(run)
     .fetch_optional(&mut *conn)
@@ -6892,29 +6879,14 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
                 .bind(workflow)
                 .execute(&mut *conn)
                 .await?;
-            let title = match row.try_get::<i64, _>("waiting")? {
-                0 => return super::ai::auto_offer::first_auto_run(conn, run).await,
-                1 => format!("{name} has 1 change to review"),
-                waiting => format!("{name} has {waiting} changes to review"),
+            let waiting = match row.try_get("waiting")? {
+                true => workflow_notices::review(conn, workflow).await?,
+                false => None,
             };
-            // The changes themselves, so the notification says what they are.
-            let summaries: Vec<String> = sqlx::query_scalar(&format!(
-                "SELECT summary FROM ai_actions a WHERE a.ai_run_id = $1 \
-                 AND a.status = 'proposed' AND NOT {} ORDER BY a.created_at, a.id LIMIT 3",
-                agent::auto_apply_sql()
-            ))
-            .bind(run)
-            .fetch_all(&mut *conn)
-            .await?;
-            let preferences: Value =
-                sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-                    .bind(account)
-                    .fetch_one(&mut *conn)
-                    .await?;
-            let today = time::today(time::zone_of(&preferences));
-            let body =
-                super::ai::actions::with_day_labels(&summaries.join(" · "), &preferences, today);
-            ("workflow_review", title, Some(body))
+            let Some(review) = waiting else {
+                return super::ai::auto_offer::first_auto_run(conn, run).await;
+            };
+            (workflow_notices::REVIEW, review.title, Some(review.body))
         }
         // The monthly token limit and the daily run limit are the member's
         // own settings, not failures: they pause nothing, and the member is
@@ -6982,6 +6954,9 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
         },
     )
     .await?;
+    if kind == workflow_notices::REVIEW {
+        workflow_notices::sent(conn, workflow).await?;
+    }
     Ok(())
 }
 

@@ -29,6 +29,7 @@ use crate::queue::{self, Failure, Job};
 use crate::routes::notifications::{self, ForMember};
 use crate::routes::tasks::Ws;
 use crate::routes::workflow_levels::{self, Level};
+use crate::routes::workflow_notices;
 use crate::routes::workflows;
 use crate::{ApiError, jobs, time};
 
@@ -422,11 +423,10 @@ pub(crate) async fn first_auto_run(conn: &mut PgConnection, run: Uuid) -> Result
     let Some((workflow, name, account, owner, saved)) = row else {
         return Ok(());
     };
-    let title = match saved {
-        0 => return Ok(()),
-        1 => format!("{name} saved a change without asking"),
-        n => format!("{name} saved {n} changes without asking"),
-    };
+    if saved == 0 {
+        return Ok(());
+    }
+    let (title, body) = auto_text(&name, saved, saved, 0);
     let id = notifications::notify_member(
         conn,
         ForMember {
@@ -434,17 +434,67 @@ pub(crate) async fn first_auto_run(conn: &mut PgConnection, run: Uuid) -> Result
             user: owner,
             kind: NOTICE,
             title: &title,
-            body: Some("Each has Undo in Activity."),
+            body: Some(&body),
             path: &workflows::path(account, workflow),
         },
     )
     .await?;
     sqlx::query("UPDATE notifications SET data = $2 WHERE id = $1")
         .bind(id)
-        .bind(json!({ "workflow_id": workflow, "workflow_name": name }))
+        .bind(json!({ "workflow_id": workflow, "workflow_name": name, "run_id": run }))
         .execute(&mut *conn)
         .await?;
-    Ok(())
+    workflow_notices::sent(conn, workflow).await
+}
+
+/// What `workflow`'s [`NOTICE`] `notification` says now, about the run it
+/// was sent for; `None` when that run's changes are gone. A margin
+/// suggestion is only saved when the member accepts it, so none counts.
+pub(crate) async fn first_auto_text(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    name: &str,
+    notification: Uuid,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    // One sent before its run was kept is about the last run before it.
+    let (saved, undoable, undone): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), \
+         count(*) FILTER (WHERE a.status = 'applied' AND a.undo IS NOT NULL \
+           AND a.undo <> 'null'::jsonb), \
+         count(*) FILTER (WHERE a.status = 'undone') \
+         FROM notifications n JOIN ai_actions a ON a.ai_run_id = \
+           COALESCE((n.data->>'run_id')::uuid, (SELECT r.id FROM ai_runs r \
+             WHERE r.workflow_id = $1 AND r.created_at <= n.created_at \
+             AND r.context @> '{\"unattended\": true, \"saves\": true}'::jsonb \
+             ORDER BY r.created_at DESC LIMIT 1)) \
+         WHERE n.id = $2 AND a.status IN ('applied', 'undone') AND a.tool <> $3 \
+         AND NOT a.margin_only",
+    )
+    .bind(workflow)
+    .bind(notification)
+    .bind(super::workspace::NOTIFY_ME)
+    .fetch_one(conn)
+    .await?;
+    Ok((saved > 0).then(|| auto_text(name, saved, undoable, undone)))
+}
+
+/// The title and body for a run that saved `saved` changes, of which
+/// `undoable` can still be undone and `undone` were.
+fn auto_text(name: &str, saved: i64, undoable: i64, undone: i64) -> (String, String) {
+    let title = match saved {
+        1 => format!("{name} saved a change without asking"),
+        n => format!("{name} saved {n} changes without asking"),
+    };
+    let body = match saved {
+        1 if undoable == 1 => "It has Undo in Activity.".into(),
+        1 if undone == 1 => "It was undone.".into(),
+        n if undoable == n => "Each has Undo in Activity.".into(),
+        n if undone == n => "All were undone.".into(),
+        n if undone > 0 => format!("{undone} of {n} undone."),
+        n if undoable > 0 => format!("{undoable} of {n} can be undone in Activity."),
+        _ => String::new(),
+    };
+    (title, body)
 }
 
 #[cfg(test)]
