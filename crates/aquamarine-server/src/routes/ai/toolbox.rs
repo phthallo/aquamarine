@@ -1715,7 +1715,8 @@ async fn fetch(args: &Map<String, Value>) -> Result<(String, bool), ApiError> {
         return Ok(("Give a URL to fetch.".into(), true));
     }
     let mode = args.get("as").map(params::to_s).unwrap_or_default();
-    let Some(mode) = web_read::As::parse(&mode) else {
+    let mode = web_read::As::parse(&mode).filter(|mode| *mode != web_read::As::Save);
+    let Some(mode) = mode else {
         return Ok(("As must be article, metadata, jsonld or json.".into(), true));
     };
     let fetched = tokio::task::spawn_blocking(move || match mode {

@@ -43,14 +43,14 @@ async function init() {
     refresh();
   });
 
-  // The server reads the page and saves its article as a note in Clippings.
+  // The server reads the page and saves its article as a note in "Saved".
   $("clip-page").addEventListener("click", async () => {
     const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url) return;
     await withStatus("Clipping", async () => {
       try {
         const clipped = await AquamarineApi.clip(tab.url);
-        return clipped ? "Saved to Clippings" : queued();
+        return clipped ? "Clipped" : queued();
       } catch (e) {
         // A token from before clipping has no write:notes.
         if (e.status !== 403) throw e;

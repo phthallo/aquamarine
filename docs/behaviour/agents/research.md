@@ -57,4 +57,4 @@ When a person makes a note tagged `project`, or adds the tag to a note, the AI r
 
 ## Reading digest
 
-`notes_reading_digest` takes the notes made in the last 7 days in the top-level "Clippings" folder and writes them, as `[[title]]` links, under the name of the project each one names (its name or keyword, as whole words, in the clip's title or text), then the rest under "Other reading". The note is "Week of <Monday>" in the top-level "Reading digests" folder; a second run in the same week rewrites it. A week with no clips writes nothing. It needs no AI and waits while notes are encrypted.
+`notes_reading_digest` takes the notes made in the last 7 days in the top-level "Saved" folder and writes them, as `[[title]]` links, under the name of the project each one names (its name or keyword, as whole words, in the clip's title or text), then the rest under "Other reading". The note is "Week of <Monday>" in the top-level "Reading digests" folder; a second run in the same week rewrites it. A week with no clips writes nothing. It needs no AI and waits while notes are encrypted.

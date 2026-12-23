@@ -85,7 +85,7 @@ describe("browser extension badge", () => {
     await wait();
     expect(clips.at(-1)).toMatchObject({ url: "https://example.com/a" });
     expect(clips.at(-1).id).toEqual(expect.any(String));
-    expect(status.textContent).toBe("Saved to Clippings");
+    expect(status.textContent).toBe("Clipped");
     expect(document.getElementById("sign-in").hidden).toBe(true);
 
     clipStatus = 403;

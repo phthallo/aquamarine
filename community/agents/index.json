@@ -2,7 +2,7 @@
   { "slug": "inbox-sorter", "name": "Inbox sorter", "kind": "tasks", "path": "standing/inbox-sorter.json", "description": "Inbox tasks, moved to a project and given a day" },
   { "slug": "daily-brief", "name": "Daily brief", "kind": "notes", "path": "standing/daily-brief.json", "description": "What changed while you were away, in one line in Activity" },
   { "slug": "meeting-prep", "name": "Meeting prep", "kind": "people", "path": "standing/meeting-prep.json", "description": "Notes before each meeting, a recap draft after it" },
-  { "slug": "clip-summariser", "name": "Clip summariser", "kind": "research", "path": "standing/clip-summariser.json", "description": "New notes in Clippings, each given a short summary" },
+  { "slug": "clip-summariser", "name": "Clip summariser", "kind": "research", "path": "standing/clip-summariser.json", "description": "New notes in Saved, each given a short summary" },
   { "slug": "deadline-watcher", "name": "Deadline watcher", "kind": "tasks", "path": "standing/deadline-watcher.json", "description": "Tasks due in the next 3 days that have no time yet" },
   { "slug": "reviewer", "name": "Reviewer", "kind": "team", "path": "standing/reviewer.json", "description": "Other agents' changes before Needs you shows them", "askable": false },
   { "slug": "question-queue", "name": "Question queue", "kind": "research", "path": "research/question-queue.json", "description": "Lines starting with ? or \"look up\", answered overnight" },

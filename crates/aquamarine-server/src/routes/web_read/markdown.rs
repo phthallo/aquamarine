@@ -101,18 +101,55 @@ pub(super) fn text_markdown(text: &str) -> String {
     untrusted::clean(&blocks.join("\n\n"))
 }
 
+/// `url` as the address of a Markdown link, written so that it can end
+/// neither the link nor a table cell and opens no comment or wikilink.
+pub(crate) fn link_address(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    let mut chars = url.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '%' if chars.peek() == Some(&'%') => out.push_str("%25"),
+            '[' if chars.peek() == Some(&'[') => out.push_str("%5B"),
+            ' ' => out.push_str("%20"),
+            '(' => out.push_str("%28"),
+            ')' => out.push_str("%29"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            '|' => out.push_str("%7C"),
+            '\\' => out.push_str("%5C"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// `html` as a tree, read leniently: a closing tag ends the nearest open
 /// element of its name and those inside it, one with no open element of its
 /// name is passed over, and what never closes ends with the page. What is
 /// inside an element past `MAX_DEPTH` goes beside it instead, unless a
 /// reader does not see it.
 fn tree(html: &str) -> Vec<Node> {
+    /// An element not closed yet.
+    #[derive(Default)]
+    struct Open {
+        name: String,
+        tag: String,
+        children: Vec<Node>,
+        /// How many elements of each name are open in it past `MAX_DEPTH`.
+        past: HashMap<String, usize>,
+    }
     // Same byte offsets as `html`: only ASCII letters change case.
     let lower = html.to_ascii_lowercase();
-    let mut open: Vec<(String, String, Vec<Node>)> = vec![(String::new(), String::new(), vec![])];
-    let close = |open: &mut Vec<(String, String, Vec<Node>)>| {
-        if let Some((name, tag, children)) = open.pop() {
-            let parent = &mut open.last_mut().expect("the root stays open").2;
+    let mut open = vec![Open::default()];
+    let close = |open: &mut Vec<Open>| {
+        if let Some(Open {
+            name,
+            tag,
+            children,
+            ..
+        }) = open.pop()
+        {
+            let parent = &mut open.last_mut().expect("the root stays open").children;
             parent.push(Node::Element {
                 name,
                 tag,
@@ -120,12 +157,10 @@ fn tree(html: &str) -> Vec<Node> {
             });
         }
     };
-    // How many elements of each name are open past `MAX_DEPTH`.
-    let mut past: HashMap<String, usize> = HashMap::new();
     let mut at = 0;
     while let Some(lt) = lower[at..].find('<').map(|found| at + found) {
         if lt > at {
-            push_text(&mut open.last_mut().expect("root").2, &html[at..lt]);
+            push_text(&mut open.last_mut().expect("root").children, &html[at..lt]);
         }
         let rest = &lower[lt..];
         if rest.starts_with("<!--") {
@@ -139,7 +174,7 @@ fn tree(html: &str) -> Vec<Node> {
             .collect();
         if name.is_empty() && !rest.starts_with("<!") && !rest.starts_with("<?") && !closing {
             // A "<" in the text, as in "a < b".
-            push_text(&mut open.last_mut().expect("root").2, "<");
+            push_text(&mut open.last_mut().expect("root").children, "<");
             at = lt + 1;
             continue;
         }
@@ -151,15 +186,15 @@ fn tree(html: &str) -> Vec<Node> {
             continue;
         }
         if closing {
-            if let Some(count) = past.get_mut(&name).filter(|count| **count > 0) {
-                *count -= 1;
-            } else if let Some(depth) = open.iter().rposition(|(n, ..)| *n == name)
-                && depth > 0
-            {
-                while open.len() > depth {
+            let inside = |e: &Open| e.past.get(&name).is_some_and(|count| *count > 0);
+            if let Some(depth) = open.iter().rposition(|e| e.name == name || inside(e)) {
+                let past = inside(&open[depth]);
+                while open.len() > depth + usize::from(past) {
                     close(&mut open);
                 }
-                past.clear();
+                if past && let Some(count) = open[depth].past.get_mut(&name) {
+                    *count -= 1;
+                }
             }
             continue;
         }
@@ -172,9 +207,8 @@ fn tree(html: &str) -> Vec<Node> {
                 .unwrap_or(html.len());
             continue;
         }
-        if SELF_ENDING.contains(&name.as_str()) && open.last().is_some_and(|(n, ..)| *n == name) {
+        if SELF_ENDING.contains(&name.as_str()) && open.last().is_some_and(|e| e.name == name) {
             close(&mut open);
-            past.clear();
         }
         let holds = !VOID.contains(&name.as_str()) && !tag.ends_with("/>");
         // `open` starts with the page itself. A list shows only its items, so
@@ -188,30 +222,33 @@ fn tree(html: &str) -> Vec<Node> {
             MAX_DEPTH
         };
         if holds && open.len() <= room {
-            open.push((name, tag, vec![]));
+            open.push(Open {
+                name,
+                tag,
+                ..Open::default()
+            });
             continue;
         }
+        let parent = open.last_mut().expect("root");
         if holds {
-            let count = past.entry(name.clone()).or_default();
+            let count = parent.past.entry(name.clone()).or_default();
             if *count == 0 || !SELF_ENDING.contains(&name.as_str()) {
                 *count += 1;
             }
         }
-        open.last_mut().expect("root").2.push(Node::Element {
+        parent.children.push(Node::Element {
             name,
             tag,
             children: vec![],
         });
     }
     if at < html.len() {
-        push_text(&mut open.last_mut().expect("root").2, &html[at..]);
+        push_text(&mut open.last_mut().expect("root").children, &html[at..]);
     }
     while open.len() > 1 {
         close(&mut open);
     }
-    open.pop()
-        .map(|(.., children)| children)
-        .unwrap_or_default()
+    open.pop().map(|root| root.children).unwrap_or_default()
 }
 
 fn push_text(nodes: &mut Vec<Node>, raw: &str) {
@@ -413,13 +450,8 @@ impl<'a> Md<'a> {
                 }
                 match attr(tag, "href").and_then(|href| absolute(self.base, &href)) {
                     Some(url) => {
-                        let url = url
-                            .replace(' ', "%20")
-                            .replace('(', "%28")
-                            .replace(')', "%29")
-                            .replace('<', "%3C")
-                            .replace('>', "%3E");
-                        self.line.push_str(&format!("[{label}]({url})"));
+                        self.line
+                            .push_str(&format!("[{label}]({})", link_address(&url)));
                     }
                     None => self.line.push_str(&label),
                 }
@@ -551,6 +583,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_link_address_cannot_end_its_link_or_open_other_markup() {
+        let cases = [
+            (
+                "https://a.org/x_(y)?q=a b",
+                "https://a.org/x_%28y%29?q=a%20b",
+            ),
+            ("https://a.org/%20", "https://a.org/%20"),
+            ("https://a.org/%%20%%%", "https://a.org/%25%20%25%25%"),
+            ("https://a.org/#[[[x]]", "https://a.org/#%5B%5B[x]]"),
+            ("https://a.org/#<b>|c\\", "https://a.org/#%3Cb%3E%7Cc%5C"),
+        ];
+        for (url, want) in cases {
+            assert_eq!(link_address(url), want, "{url}");
+        }
+    }
+
+    #[test]
     fn an_article_keeps_its_headings_lists_quotes_code_and_links() {
         let html = "\
             <h1>Tide tables</h1>\
@@ -640,7 +689,7 @@ Run `tide` first. &#35;walks \\[\\[Secret\\]\\] &#61;=loud&#61;= &#37;%hidden&#3
         ] {
             let times = 60_000;
             let html = format!(
-                "<p>First</p>{}<p>Deep<p hidden>Hidden</p><p>Deeper</p>{}<p>Last</p>",
+                "<p>First</p>{}<p>Deep<p hidden>Hidden</p><div hidden>Hidden</div><p>Deeper</p>{}<p>Last</p>",
                 open.repeat(times),
                 close.repeat(times)
             );

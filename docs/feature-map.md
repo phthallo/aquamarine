@@ -379,7 +379,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `extensions.test.tsx` ("hands Today's text to a reading only after its keyword, waits 50 ms for the preview, and runs it as a command", "refuses a manifest reading the app cannot offer").
 
 ### Web page reading and clipping
-- **Reach:** `POST /api/v1/web/read` with `as` article, metadata, jsonld or json (`Api.webRead` in `clients/app/src/api.ts`); a workflow's or capture run's `web_fetch` with `as`; the extension API's `web.read`, which Recipes' "Import from a web page" uses with `jsonld`; the browser extension popup's "Clip page" (`POST /web/clip`), which saves a note in the Clippings folder.
+- **Reach:** `POST /api/v1/web/read` with `as` article, metadata, jsonld, json or save (`Api.webRead` in `clients/app/src/api.ts`); a workflow's or capture run's `web_fetch` with `as`; the extension API's `web.read`, which Recipes' "Import from a web page" uses with `jsonld`; the browser extension popup's "Clip page" (`POST /web/clip`), which saves a note in the Saved folder.
 - **Behaviour:** [web page reading](behaviour/external/web-read.md); [capture from the browser](behaviour/browser-extension/capture-from-the-browser.md), "Clip page".
 - **Proof:** `cargo test -p aquamarine-server --lib web_read a_read_of_a_clip`; contract cases `web/read`, `web/read-refused`, `web/clip`, `ai/workflows-read-clip-is-outside-text`; `extension_popup.test.js` "clips the active tab"; `extensions.test.tsx` "fills the new recipe form from a web page…" and "…sending a web address out".
 

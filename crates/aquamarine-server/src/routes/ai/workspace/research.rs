@@ -31,7 +31,6 @@ const SOURCES: usize = 5;
 /// The top-level folders the agents write to.
 pub(crate) const WATCHING: &str = "Watching";
 const DIGESTS: &str = "Reading digests";
-const CLIPPINGS: &str = "Clippings";
 /// The days a digest covers.
 const DIGEST_DAYS: u64 = 7;
 
@@ -610,7 +609,7 @@ pub(super) async fn notes_reading_digest(
          AND c.created_at >= $3 ORDER BY c.created_at",
     )
     .bind(account)
-    .bind(CLIPPINGS)
+    .bind(web_read::SAVED_FOLDER)
     .bind(since)
     .fetch_all(&mut *conn)
     .await?;

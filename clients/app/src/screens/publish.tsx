@@ -9,6 +9,7 @@ import { IconButton } from "~/ui/icon-button";
 import { attempt, notice, undoNote, undoWindow } from "../notify";
 import { fmtFullDate, fmtRelative, noteTitle } from "../format";
 import { ApiError } from "../api";
+import { properties } from "../markdown";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
 import { publishedLinkers, shortList } from "./takedown";
@@ -50,22 +51,38 @@ export async function confirmUnpublish(store: Store, page: Page): Promise<{ conf
   const linkers = publishedLinkers(store, page);
   if (!linkers.length) return { confirmTakedown: false };
   const names = shortList(linkers.map((p) => `“${noteTitle(p)}”`));
+  const again = isWebCopy(await withBody(store, page.id)) ? "" : " Publishing again puts it back at the same address.";
   const ok = await confirm(`Unpublish “${noteTitle(page)}”?`, {
-    body: `Links to it from ${names} turn grey. Publishing again puts it back at the same address.`, action: "Unpublish", danger: true
+    body: `Links to it from ${names} turn grey.${again}`, action: "Unpublish", danger: true
   });
   return ok ? { confirmTakedown: true } : null;
+}
+
+// Whether a note's text was read from a web page. The server won't publish
+// one (`saved_from` in pages/publications.rs).
+export function isWebCopy(page: Page | undefined) {
+  const { untrusted, source } = properties(page?.body ?? "");
+  return /^(true|yes)$/i.test(untrusted ?? "") && /^["']?https?:\/\//i.test(source ?? "");
+}
+
+// The notes list leaves bodies out, so a note that isn't open may lack one.
+async function withBody(store: Store, id: string) {
+  const page = store.pages.get(id);
+  return page && page.body == null ? store.loadPage(id).catch(() => page) : page;
 }
 
 // Undo publishes again with the publication's kept settings, at the same
 // address unless another page took it meanwhile. It was published with
 // these links before, so it does not ask about them again. A republish
 // snapshots the page as it is now, so there is no Undo when the published
-// copy was behind the note: that would publish the newer text. `shown`
-// gets what Undo and Redo answer, for an open panel.
+// copy was behind the note: that would publish the newer text. A copy of a
+// web page can't be published again. `shown` gets what Undo and Redo
+// answer, for an open panel.
 export async function unpublishWithUndo(store: Store, pageId: string, confirmTakedown: boolean, shown?: (p: Publication) => void) {
-  const stale = !!store.pages.get(pageId)?.publication?.stale;
+  const page = await withBody(store, pageId);
+  const final = !!page?.publication?.stale || isWebCopy(page);
   const publication = await store.unpublish(pageId, confirmTakedown);
-  if (stale) notice({ text: "Unpublished" });
+  if (final) notice({ text: "Unpublished" });
   else undoNote("Unpublished", async () => shown?.(await store.publish(pageId, {}, true)), async () => shown?.(await store.unpublish(pageId, confirmTakedown)), undoWindow());
   return publication;
 }
@@ -109,8 +126,16 @@ function PublishPanel(props: { store: Store; page: Page }) {
     if (!props.page.publication) return undefined;
     try { return await props.store.api.publication(pageId); } catch (e) { return e instanceof ApiError && e.status === 404 ? undefined : failed(e); }
   });
+  // Why the note can't be published. One already public can still be
+  // unpublished.
+  const [refused, setRefused] = createSignal<string | null>(null);
   const [check, { refetch: recheck }] = createResource(async () => {
-    try { return (await props.store.publicationCheck(pageId)).items; } catch (e) { return failed(e); }
+    setRefused(null);
+    try { return (await props.store.publicationCheck(pageId)).items; } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 422) return failed(e);
+      setRefused(e.message);
+      return undefined;
+    }
   });
   const reload = () => { setLoadError(null); refetch(); recheck(); };
   const state = () => stateOf(props.page, full(), full.loading);
@@ -224,6 +249,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         )}
       </Show>
 
+      <Show when={refused()}><p class="publish-check" role="status">{refused()}</p></Show>
       <Show when={(check() || []).length}>
         <div class="publish-check" role="status">
           <p>Check before publishing:</p>
@@ -231,7 +257,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
             <For each={check()}>{(item: PublicationCheckItem) => (
               <li data-blocking={item.blocking}>
                 <span class="title">{item.kind === "properties" ? `Properties: ${item.title}` : item.kind === "embed" ? `![[${item.title}]]` : `[[${item.title}]]`}</span>
-                <span class="reason">{item.reason === "missing" && props.store.attachments.find(item.title) ? "file, not published" : REASONS[item.reason] || item.reason}</span>
+                <span class="reason">{item.reason === "missing" && props.store.attachments.find(item.title) ? "file, not published" : item.host ? `links to ${item.host}` : REASONS[item.reason] || item.reason}</span>
               </li>
             )}</For>
           </ul>
@@ -326,7 +352,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         <Show when={published()}>
           <Button size="sm" variant="ghost" disabled={busy()} onClick={unpublish}>Unpublish</Button>
         </Show>
-        <Button size="sm" variant={state() === "live" ? "outline" : "default"} disabled={busy() || check.loading || full.loading} onClick={publish}>
+        <Button size="sm" variant={state() === "live" ? "outline" : "default"} disabled={busy() || check.loading || full.loading || !!refused()} onClick={publish}>
           {blocking().length ? "Publish anyway" : state() === "none" ? "Publish" : "Republish"}
         </Button>
       </div>

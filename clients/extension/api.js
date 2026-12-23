@@ -102,7 +102,7 @@ const AquamarineApi = {
   capture(text, source = "extension") { return this.send("/captures", { text, source }); },
   createTask(attrs) { return this.send("/tasks", attrs); },
   // The server reads the page (POST /web/clip) and saves its article as a
-  // note in Clippings, marked untrusted, with the address it came from.
+  // note in the "Saved" folder, marked untrusted, with the address it came from.
   clip(url) { return this.send("/web/clip", { url }); },
 
   // A capture made while the server is unreachable or failing, or while

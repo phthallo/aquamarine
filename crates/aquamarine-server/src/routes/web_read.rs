@@ -1,8 +1,8 @@
 //! One public web page read by the server, because a browser may not fetch
 //! another site's page:
 //! - `POST /web/read` answers it `as` its article text, its metadata, its
-//!   JSON-LD or its JSON;
-//! - `POST /web/clip` saves its article as a note in "Clippings", for the
+//!   JSON-LD, its JSON or what the app saves of a link;
+//! - `POST /web/clip` saves its article as a note in "Saved", for the
 //!   browser extension's "Clip page".
 //!
 //! Every page is fetched by `web_fetch::fetch`, so each request, redirects
@@ -11,6 +11,7 @@
 //! text: every string answered is cleaned with `untrusted::clean`, answers
 //! say `"untrusted": true`, and a clipped note says `untrusted: true` in its
 //! frontmatter. Only a clip is stored.
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use aquamarine_core::untrusted;
@@ -19,6 +20,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::post;
 use axum::{Json, Router};
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -30,6 +32,7 @@ use crate::routes::{client_ids, pages};
 use crate::{ApiError, AppState, time};
 
 mod markdown;
+pub(crate) use markdown::link_address;
 
 pub struct WebReadController;
 
@@ -71,10 +74,35 @@ const EXCERPT_CHARS: usize = 300;
 const META_CHARS: usize = 2_000;
 const JSONLD_ITEMS: usize = 20;
 /// The top-level folder clips go to.
-const CLIPPINGS: &str = "Clippings";
+pub(crate) const SAVED_FOLDER: &str = "Saved";
 const TITLE_CHARS: usize = 200;
 /// Elements that are never an article's text.
 const NOT_TEXT: &[&str] = &["nav", "aside", "footer", "form", "button", "svg", "dialog"];
+/// The `<meta>` names a DOI is written under. The `dc` ones also hold other
+/// identifiers, such as an ISBN.
+const DOI_METAS: &[&str] = &[
+    "citation_doi",
+    "prism.doi",
+    "bepress_citation_doi",
+    "dc.identifier",
+    "dc.identifier.doi",
+];
+/// JSON-LD types that describe a page, its site or who runs it.
+const PAGE_TYPES: &[&str] = &[
+    "AboutPage",
+    "BreadcrumbList",
+    "CollectionPage",
+    "ImageObject",
+    "ItemList",
+    "Organization",
+    "Person",
+    "SearchAction",
+    "SiteNavigationElement",
+    "WPFooter",
+    "WPHeader",
+    "WebPage",
+    "WebSite",
+];
 
 /// How a page is read.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,6 +116,9 @@ pub(crate) enum As {
     Jsonld,
     /// A JSON document, such as an API's answer.
     Json,
+    /// What the app saves of a link: the metadata, the DOI, the JSON-LD
+    /// item the page is about and the article as Markdown, in one read.
+    Save,
 }
 
 impl As {
@@ -98,6 +129,7 @@ impl As {
             "metadata" => Some(Self::Metadata),
             "jsonld" => Some(Self::Jsonld),
             "json" => Some(Self::Json),
+            "save" => Some(Self::Save),
             _ => None,
         }
     }
@@ -108,6 +140,7 @@ impl As {
             Self::Metadata => "metadata",
             Self::Jsonld => "jsonld",
             Self::Json => "json",
+            Self::Save => "save",
         }
     }
 }
@@ -164,8 +197,9 @@ async fn read(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let (url, mode) = address(&params, "Paste the address of a page.")?;
-    let mode = As::parse(&mode)
-        .ok_or_else(|| ApiError::unprocessable("As must be article, metadata, jsonld or json."))?;
+    let mode = As::parse(&mode).ok_or_else(|| {
+        ApiError::unprocessable("As must be article, metadata, jsonld, json or save.")
+    })?;
     limit(&state, ctx.account.id)?;
     Ok(Json(fetched(url, move |page| reading(&page, mode)).await?))
 }
@@ -224,6 +258,7 @@ fn reading(page: &Page, mode: As) -> Result<Value, String> {
                 serde_json::from_str(page.body.trim()).map_err(|_| "This page is not JSON.")?;
             Map::from_iter([("data".to_string(), cleaned(data))])
         }
+        As::Save => save(page),
     };
     out.insert("as".into(), json!(mode.as_str()));
     out.insert("url".into(), json!(page.url));
@@ -290,6 +325,105 @@ fn article(page: &Page) -> Map<String, Value> {
     ])
 }
 
+/// [`metadata`]'s facts with `doi`, `schema_type`, `schema` and `markdown`.
+/// A page with no text a reader sees has an empty `markdown`, and one that
+/// is not HTML has `null` for the rest.
+fn save(page: &Page) -> Map<String, Value> {
+    let html = if page.kind == Kind::Html {
+        page.body.as_str()
+    } else {
+        ""
+    };
+    let mut out = metadata(html, &page.url);
+    let (schema_type, schema) = main_item(ld_json(html)).unzip();
+    let text = article(page);
+    let text = text["text"].as_str().unwrap_or_default();
+    let markdown = article_markdown(page, out["title"].as_str(), text);
+    out.insert("doi".into(), json!(doi(html)));
+    out.insert("schema_type".into(), json!(schema_type));
+    out.insert("schema".into(), json!(schema));
+    out.insert("markdown".into(), json!(markdown));
+    out
+}
+
+/// The page's article as Markdown for a note titled `title`, where `text`
+/// is [`article`]'s text of the page.
+fn article_markdown(page: &Page, title: Option<&str>, text: &str) -> String {
+    match page.kind {
+        Kind::Html => markdown::markdown(
+            &main_part(&page.body),
+            &page.url,
+            title,
+            ARTICLE_CHARS,
+            CUT_NOTE,
+        ),
+        Kind::Text => markdown::text_markdown(text),
+    }
+}
+
+/// The page's DOI, such as `10.1000/182`, from the tags journals and
+/// repositories write it in.
+fn doi(html: &str) -> Option<String> {
+    static DOI: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.[0-9]{4,9}/[-._;()/:<>#+&a-z0-9]+)$",
+        )
+        .unwrap()
+    });
+    metas(html, &html.to_ascii_lowercase())
+        .into_iter()
+        .filter(|(key, _)| DOI_METAS.contains(&key.as_str()))
+        .find_map(|(_, value)| Some(DOI.captures(&plain(&value, META_CHARS)?)?[1].to_string()))
+}
+
+/// The JSON-LD item that says what the page is about, with its type: a
+/// recipe, else an article or a post, else the first item that describes
+/// something other than the page and its site. The article's text is left
+/// out of it.
+fn main_item(items: Vec<Value>) -> Option<(String, Value)> {
+    let (_, kind, mut item) = items
+        .into_iter()
+        .flat_map(|mut item| match item.get_mut("@graph").map(Value::take) {
+            Some(Value::Array(graph)) => graph,
+            _ => vec![item],
+        })
+        .filter_map(|item| {
+            let (rank, kind) = schema_types(&item)
+                .into_iter()
+                .filter(|kind| !PAGE_TYPES.contains(kind))
+                .map(|kind| {
+                    let rank = match kind {
+                        "Recipe" => 0,
+                        _ if kind.ends_with("Article") || kind.ends_with("Posting") => 1,
+                        _ => 2,
+                    };
+                    (rank, kind.to_string())
+                })
+                .min_by_key(|(rank, _)| *rank)?;
+            Some((rank, kind, item))
+        })
+        .min_by_key(|(rank, ..)| *rank)?;
+    if let Value::Object(fields) = &mut item {
+        fields.remove("articleBody");
+    }
+    Some((untrusted::clean(&kind), cleaned(item)))
+}
+
+/// The names in an item's `@type`, without a vocabulary's address.
+fn schema_types(item: &Value) -> Vec<&str> {
+    let types = match item.get("@type") {
+        Some(Value::Array(types)) => types.iter().collect(),
+        Some(kind) => vec![kind],
+        None => Vec::new(),
+    };
+    types
+        .into_iter()
+        .filter_map(Value::as_str)
+        .map(|kind| kind.rsplit(['/', '#', ':']).next().unwrap_or(kind))
+        .filter(|kind| !kind.is_empty())
+        .collect()
+}
+
 /// The HTML of the part of a page a reader reads: what is visible of its
 /// first `<article>`, else its `<main>`, else its `<body>` without the site's
 /// header, less navigation, asides, footers, forms, buttons and dialogs.
@@ -314,16 +448,7 @@ fn main_part(html: &str) -> String {
 /// absolute http or https addresses.
 fn metadata(html: &str, base: &str) -> Map<String, Value> {
     let lower = html.to_ascii_lowercase();
-    let mut metas: Vec<(String, String)> = Vec::new();
-    for tag in tags(html, &lower, "meta") {
-        let key = ["property", "name", "itemprop"]
-            .iter()
-            .find_map(|a| attr(tag, a))
-            .map(|k| k.trim().to_ascii_lowercase());
-        if let (Some(key), Some(content)) = (key, attr(tag, "content")) {
-            metas.push((key, content));
-        }
-    }
+    let metas = metas(html, &lower);
     let meta = |keys: &[&str]| {
         keys.iter().find_map(|key| {
             metas
@@ -381,6 +506,19 @@ fn metadata(html: &str, base: &str) -> Map<String, Value> {
         ),
         ("canonical".to_string(), json!(canonical)),
     ])
+}
+
+/// The name, in lower case, and the content of each `<meta>` tag.
+fn metas(html: &str, lower: &str) -> Vec<(String, String)> {
+    tags(html, lower, "meta")
+        .into_iter()
+        .filter_map(|tag| {
+            let key = ["property", "name", "itemprop"]
+                .iter()
+                .find_map(|a| attr(tag, a))?;
+            Some((key.trim().to_ascii_lowercase(), attr(tag, "content")?))
+        })
+        .collect()
 }
 
 /// An attribute value or element text as plain text: tags stripped,
@@ -558,7 +696,7 @@ fn ld_json(html: &str) -> Vec<Value> {
 }
 
 /// `POST /web/clip`: `{url, id}` saved as a note in the top-level
-/// "Clippings" folder, made when missing. The note's frontmatter holds the
+/// "Saved" folder, made when missing. The note's frontmatter holds the
 /// page's address after redirects, the day it was clipped and
 /// `untrusted: true`; its text is the page's article. A repeat with the same
 /// `id` answers the note it made with 200.
@@ -591,7 +729,7 @@ async fn clip(
     }
     let mut changes = Changes::new(account);
     let folder =
-        pages::top_folder(&mut tx, account, keys.as_ref(), &mut changes, CLIPPINGS).await?;
+        pages::top_folder(&mut tx, account, keys.as_ref(), &mut changes, SAVED_FOLDER).await?;
     let note = pages::create_note(
         &mut tx,
         account,
@@ -636,16 +774,7 @@ fn clipping(page: Page) -> Result<(String, String, String), String> {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "Clipping".into());
-    let text = match page.kind {
-        Kind::Html => markdown::markdown(
-            &main_part(&page.body),
-            &page.url,
-            Some(&title),
-            ARTICLE_CHARS,
-            CUT_NOTE,
-        ),
-        Kind::Text => markdown::text_markdown(text),
-    };
+    let text = article_markdown(&page, Some(&title), text);
     Ok((page.url, title, text))
 }
 
@@ -785,7 +914,7 @@ mod tests {
     #[test]
     fn each_reading_says_it_is_untrusted_and_where_the_page_was() {
         let html = html_page(&page(r#"[{"@type":"A","name":"x\u200by"},{"@type":"B"}]"#));
-        for mode in [As::Article, As::Metadata, As::Jsonld] {
+        for mode in [As::Article, As::Metadata, As::Jsonld, As::Save] {
             let read = reading(&html, mode).unwrap();
             assert_eq!(read["untrusted"], json!(true));
             assert_eq!(read["as"], json!(mode.as_str()));
@@ -814,6 +943,81 @@ mod tests {
         );
         assert_eq!(As::parse(" "), Some(As::Article));
         assert_eq!(As::parse("rss"), None);
+    }
+
+    #[test]
+    fn a_saved_page_is_described_by_the_item_it_is_about() {
+        let cases = [
+            (
+                r#"{"@graph":[{"@type":"WebSite","name":"Site"},{"@type":["NewsArticle","WebPage"],"name":"News","articleBody":"All of it"}]}"#,
+                json!(["NewsArticle", { "@type": ["NewsArticle", "WebPage"], "name": "News" }]),
+            ),
+            (
+                r#"[{"@type":"BlogPosting","name":"Post"},{"@type":"http://schema.org/Recipe","name":"So\u200bup"}]"#,
+                json!(["Recipe", { "@type": "http://schema.org/Recipe", "name": "Soup" }]),
+            ),
+            (
+                r#"[{"@type":"Organization"},{"@type":"CafeOrCoffeeShop","name":"Café"},{"@type":"Product"}]"#,
+                json!(["CafeOrCoffeeShop", { "@type": "CafeOrCoffeeShop", "name": "Café" }]),
+            ),
+            (
+                r#"[{"@type":"WebPage"},{"name":"No type"},"text",{"@graph":7}]"#,
+                json!([null, null]),
+            ),
+        ];
+        for (items, want) in cases {
+            let read = save(&html_page(&page(items)));
+            assert_eq!(
+                json!([read["schema_type"], read["schema"]]),
+                want,
+                "{items}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_doi_is_read_from_the_tags_journals_write_it_in() {
+        let cases = [
+            (
+                r#"name="citation_doi" content="10.1000/182""#,
+                Some("10.1000/182"),
+            ),
+            (
+                r#"name="DC.Identifier" content="https://doi.org/10.1234/a(b)&lt;c""#,
+                Some("10.1234/a(b)<c"),
+            ),
+            (
+                r#"name="prism.doi" content="DOI: 10.1234/x""#,
+                Some("10.1234/x"),
+            ),
+            (
+                r#"name="dc.identifier" content="isbn 978-10.1000/182""#,
+                None,
+            ),
+            (
+                r#"name="citation_doi" content="10.1000/x)](javascript:alert(1))""#,
+                None,
+            ),
+            (r#"name="description" content="10.1000/182""#, None),
+        ];
+        for (tag, want) in cases {
+            let html =
+                format!(r#"<meta name="dc.identifier" content="9780262046305"><meta {tag}>"#);
+            assert_eq!(doi(&html).as_deref(), want, "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_text_page_is_saved_as_its_paragraphs_and_one_with_no_text_as_none() {
+        let text = save(&Page {
+            kind: Kind::Text,
+            ..html_page("one\n\n[[two]]")
+        });
+        assert_eq!(text["title"], Value::Null);
+        assert_eq!(text["markdown"], json!("one\n\n\\[\\[two\\]\\]"));
+        let empty = save(&html_page("<title>App</title><body><nav>Menu</nav></body>"));
+        assert_eq!(empty["title"], json!("App"));
+        assert_eq!(empty["markdown"], json!(""));
     }
 
     #[test]

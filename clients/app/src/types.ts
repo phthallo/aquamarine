@@ -250,6 +250,8 @@ export interface PublicationCheckItem {
   title: string;
   reason: string;
   blocking: boolean;
+  // Of the web page that readers are sent to in place of a saved copy.
+  host?: string;
 }
 
 // Fields PUT and PATCH accept. An empty password removes it; an empty

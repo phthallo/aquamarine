@@ -34,6 +34,35 @@ describe("publish panel", () => {
     store.stop();
   });
 
+  it("lets a public note that may no longer be published be unpublished", async () => {
+    const refusal = "This note is a copy of a web page, so it can't be published.";
+    const server = fakeServer({ pages: [{ id: "p1", title: "Clip", body: "---\nsource: \"https://example.com/tides\"\nuntrusted: true\n---\n\nHi\n", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    let refuses = false;
+    const fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String((input as Request).url || input), "https://s").pathname;
+      if (refuses && /\/publication\/check$/.test(path)) {
+        return Promise.resolve(new Response(JSON.stringify({ error: refusal }), { status: 422, headers: { "content-type": "application/json" } }));
+      }
+      return server.fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    let open = () => {};
+    render(() => <PublishButton store={store} page={store.pages.get("p1")!} register={(fn) => (open = fn)} />);
+    open();
+    const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".publish-panel button")].find((b) => b.textContent === label);
+    await vi.waitFor(() => expect(button("Publish")?.disabled).toBe(false));
+    refuses = true;
+    button("Publish")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".publish-panel")?.textContent).toContain(refusal));
+    expect(button("Republish")!.disabled).toBe(true);
+    button("Unpublish")!.click();
+    await vi.waitFor(() => expect(store.pages.get("p1")!.publication?.live).toBe(false));
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Unpublished"));
+    expect(document.querySelector("#note button")?.textContent ?? "").not.toContain("Undo");
+    store.stop();
+  });
+
   it("unpublishes with Undo, which publishes the page again at the same address", async () => {
     const server = fakeServer({ pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
