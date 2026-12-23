@@ -82,7 +82,7 @@ Mentions: on a record's page, "Linked from" appears when the record opens and li
 | Navigate away | The pill is gone. | The name that arrives later is dropped. |
 | Switch workspace | The note is gone. | The answer is dropped. |
 | Window hidden or closed | No effect. | No effect. |
-| Server unreachable | The saved label shows. Names for notes, tasks and events come from this device. An extension record's name needs its collection and may stay on the saved label. | Mentions from the server do not arrive; those found on this device do. The status shows "Offline · N waiting" if writes wait. |
+| Server unreachable | The saved label shows. Names for notes, tasks and events come from this device. An extension record's name needs its collection and may stay on the saved label. | Mentions from the server do not arrive; those found on this device do. The status shows "Offline, N changes waiting" if writes wait. |
 | Signed out | The app returns to sign-in. | Same. |
 | Key unavailable | A reference to an encrypted record shows the saved label or unavailable. Mentions from encrypted records are not listed. | Same. |
 | Changed elsewhere | A rename of the record shows after the next sync, the next time the pill is drawn. | The pill is redrawn when the note is. |

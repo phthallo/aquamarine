@@ -154,7 +154,6 @@ async function bootApp(store: Store) {
   // Refused for want of an encryption key: point at where the device is approved.
   store.addEventListener("refused-locked", (e) =>
     notice({ kind: "failed", text: (e as CustomEvent<string>).detail, action: { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } } }));
-  store.addEventListener("outbox-at-risk", () => notice({ kind: "failed", text: "Couldn't save unsent changes on this device. Keep the app open until they sync." }));
   // Device runs start after the first sync, so this loads apart from the
   // startup scripts.
   void import("./device_workflows").then((m) => m.watchDeviceWorkflows(store));

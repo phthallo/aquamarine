@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
+import { notice } from "../src/notify";
 import { encryptPages } from "./account_key_fixture";
 import { preload } from "./preload";
+import { screen } from "./screen_media";
 
 beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/tag", "screens/settings", "extensions/view"));
 
@@ -257,11 +259,150 @@ describe("a tag chip in the shell", () => {
   });
 });
 
-describe("the offline note in the shell", () => {
+describe("losing the connection on a phone", () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Reflect.deleteProperty(document, "hidden"); });
+
+  async function phone(down = false) {
+    screen(390, 844, "coarse");
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    let full = false;
+    const setItem = storage.setItem;
+    storage.setItem = (k: string, v: string) => {
+      if (full && k.startsWith("outbox:")) throw new DOMException("full", "QuotaExceededError");
+      return setItem(k, v);
+    };
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const sync = async () => { const done = store.sync(); await pass(0); await done; };
+    const connected = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const lose = async (connection = false) => { connected.mockReturnValue(connection); server.state.down = true; await sync(); expect(store.offline).toBe(true); };
+    const restore = async () => { connected.mockReturnValue(true); server.state.down = false; await sync(); expect(store.offline).toBe(false); };
+    if (down) await lose();
+    const dispose = render(() => <Shell store={store} />, root);
+    return {
+      server, store, pass, lose, restore,
+      fill: (now: boolean) => { full = now; },
+      hide: (hidden: boolean) => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+        document.dispatchEvent(new Event("visibilitychange"));
+      },
+      line: () => root.querySelector(".mobile-bar .offline-line")?.textContent,
+      row: () => root.querySelector(".sync-banner"),
+      note: () => { const el = document.getElementById("note"); return el && !el.hidden ? el.textContent : null; },
+      said: () => [...root.querySelectorAll(".app > .sr-only[role=status]")].map((el) => el.textContent).join(""),
+      stop: () => { dispose(); root.remove(); store.stop(); }
+    };
+  }
+
+  it.each([["while the app is open", false], ["before the app opens", true]])("says so in the header after 4 seconds, when it is lost %s", async (_name, down) => {
+    const { store, pass, lose, restore, line, row, said, stop } = await phone(down);
+    if (!down) await lose();
+    await pass(3900);
+    expect(line()).toBeUndefined();
+    await pass(200);
+    expect(line()).toBe("Offline");
+    expect(said()).toBe("Offline");
+    store.createPage("Plans", "Dinner with Bob");
+    await pass(0);
+    expect(line()).toBe("Offline, 1 change waiting");
+    expect(row()).toBeNull();
+    await restore();
+    expect(line()).toBeUndefined();
+    expect(said()).toBe("Back online");
+    stop();
+  });
+
+  it("says nothing about repeated short breaks, and sends what waited", async () => {
+    const { server, store, pass, lose, restore, line, said, stop } = await phone();
+    for (const title of ["One", "Two", "Three"]) {
+      await lose();
+      store.createPage(title, "");
+      await pass(3000);
+      expect(line()).toBeUndefined();
+      await restore();
+      expect(server.state.pages.map((p: { title: string }) => p.title)).toContain(title);
+      expect(said()).toBe("");
+    }
+    stop();
+  });
+
+  it("doesn't count the time the app was hidden", async () => {
+    const { pass, lose, hide, line, stop } = await phone();
+    await lose();
+    await pass(3000);
+    hide(true);
+    await pass(60_000);
+    hide(false);
+    await pass(3900);
+    expect(line()).toBeUndefined();
+    await pass(200);
+    expect(line()).toBe("Offline");
+    hide(true);
+    await pass(0);
+    hide(false);
+    await pass(3900);
+    expect(line()).toBeUndefined();
+    await pass(200);
+    expect(line()).toBe("Offline");
+    stop();
+  });
+
+  it("says that it can't sync when the device has a connection", async () => {
+    const { pass, lose, restore, line, said, stop } = await phone();
+    await lose(true);
+    await pass(4100);
+    expect(line()).toBe("Can't sync");
+    expect(said()).toBe("Can't sync");
+    await restore();
+    expect(said()).toBe("Syncing again");
+    stop();
+  });
+
+  it("warns until changes held only in memory are saved, whatever the connection does and through other notes", async () => {
+    const WARNING = "Some changes aren't saved on this device yet. Keep the app open until they sync.";
+    const { server, store, pass, lose, restore, fill, note, said, stop } = await phone();
+    await lose();
+    fill(true);
+    store.createPage("Plans", "Dinner with Bob");
+    await store.saveNow();
+    await pass(100);
+    expect(note()).toBe(WARNING);
+    expect(document.getElementById("note-live")?.textContent).toBe(WARNING);
+
+    notice({ text: "Task done" });
+    expect(note()).toBe("Task done");
+    await pass(2600);
+    expect(note()).toBe(WARNING);
+    expect(document.getElementById("note-live")?.textContent).toBe("Task done");
+
+    server.state.refuse = 429;
+    await restore();
+    await pass(7000);
+    expect(store.pending).toBe(1);
+    expect(said()).toBe("Back online");
+    expect(note()).toBe(WARNING);
+
+    fill(false);
+    store.createPage("More plans", "");
+    await store.saveNow();
+    await pass(100);
+    expect(store.pending).toBe(2);
+    expect(note()).toBeNull();
+    stop();
+  });
+});
+
+describe("going offline in a wide window", () => {
   it.each([
-    ["kept on this device", false, "Can't reach the server. Changes are saved on this device and sync once you're back online."],
-    ["held only in memory", true, "Can't reach the server. Some changes aren't saved on this device yet. Keep the app open until you're back online."]
-  ])("says what happens to changes %s", async (_name, encrypted, text) => {
+    ["nothing about changes kept on this device", false],
+    ["that changes are held only in memory", true]
+  ])("notes %s", async (_name, encrypted) => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const first = new Store(storage, { fetch: server.fetch });
@@ -281,7 +422,17 @@ describe("the offline note in the shell", () => {
     await store.sync();
     await wait(30);
     expect(store.offline).toBe(true);
-    expect(document.getElementById("note")?.textContent).toBe(text);
+    const note = document.getElementById("note")?.textContent ?? "";
+    if (encrypted) {
+      expect(note).toBe("Some changes aren't saved on this device yet. Keep the app open until they sync.");
+      server.state.down = false;
+      await store.sync();
+      // This device still has no key to send or keep the note with.
+      expect(store.offline).toBe(false);
+      expect(store.pending).toBe(1);
+      expect(document.getElementById("note")?.hidden).toBe(false);
+      expect(document.getElementById("note")?.textContent).toBe(note);
+    } else expect(note).not.toMatch(/offline|online|server/i);
     dispose();
     store.stop();
   });

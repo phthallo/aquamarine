@@ -32,7 +32,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 - **Deleted elsewhere**: the same record is archived or removed elsewhere.
 - **Input changes**: the pointer is cancelled by the system, a key is pressed during a drag, or a different input device takes over.
 
-**Note (status note).** The short message at the bottom of the window (along the top edge on a phone) that reports what just happened ("Saved", "Back online.", an error). It disappears by itself. Not to be confused with a *note* page, which is always written "note page" where the two could be confused.
+**Note (status note).** The short message at the bottom of the window (along the top edge on a phone) that reports what just happened ("Saved", an error). It disappears by itself. Not to be confused with a *note* page, which is always written "note page" where the two could be confused.
 
 **Confirmation.** A dialog that asks before something that cannot be undone, with the action's own button and Cancel. Escape, a click outside or Cancel all mean no.
 
@@ -50,7 +50,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Saved locally.** A committed write that has been applied to this device's copy of the record. The user sees the change at once.
 
-**Queued.** A write that is saved locally and waiting in this device's outbox to be sent. Shown in the sync status as "N waiting".
+**Queued.** A write that is saved locally and waiting in this device's outbox to be sent. Shown in the sync status as "N changes waiting".
 
 **Outbox.** The ordered list of queued writes on this device. It is kept on this device (in IndexedDB) across restarts, sign-out and a workspace switch, for the same person and workspace. Writes are sent one at a time, oldest first.
 
@@ -108,7 +108,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Footer bar.** The bar along the bottom of the window, below the sidebar and the main view, that holds the sync status. It stays visible in a narrow window.
 
-**Sync status.** The button at the left of the footer bar that shows where sync stands ("Synced 2 min ago · 3 waiting", "Offline · 3 waiting", "Syncing", "Sync failed"). See [sync status](shell/sync-status.md).
+**Sync status.** The button at the left of the footer bar that shows where sync stands ("Synced 2 min ago, 3 changes waiting", "Offline, 3 changes waiting", "Syncing", "Sync failed"). See [sync status](shell/sync-status.md).
 
 **Route.** The address of a screen inside the app, shown after `#/` in the web app's URL (for example `page/<id>`, `tasks/kanban`).
 

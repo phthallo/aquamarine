@@ -9,6 +9,7 @@ import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { DayTray } from "./today_tray";
+import { OfflineLine, changesWaiting, offlineLine, riskWarning } from "./offline_line";
 import { MAX_PICKED, NOTE_TEXT, createPicks, markWords, pointedRef, pointTargets, recordAt, trackPointer, type Pointed, type TextPoint, type Words } from "../point_context";
 import type { TextLookups } from "../point_text";
 import { selectedRefs } from "../views/selection";
@@ -213,13 +214,29 @@ export function Shell(props: { store: Store }) {
   // The sync line also counts quiet writes waiting to send.
   const outbox = useStore(s, [QUIET_CHANGE]);
   const offline = createMemo(() => store().offline);
-  createEffect(on(offline, (now, before) => {
-    // One note: while writes are held only in memory, the usual promise is false.
-    if (now) notice({ kind: "warning", text: s.withheld || s.outboxAtRisk
-      ? "Can't reach the server. Some changes aren't saved on this device yet. Keep the app open until you're back online."
-      : "Can't reach the server. Changes are saved on this device and sync once you're back online." });
-    else if (before) notice({ text: "Back online." });
-  }));
+  const line = offlineLine(offline);
+  // The store is offline when the server can't be reached, also while the
+  // device has a connection.
+  const offlineWord = createMemo(() => { store(); return navigator.onLine === false ? "Offline" : "Can't sync"; });
+  // Both flags can outlast the changes, which may have been sent since.
+  const warned = riskWarning(createMemo(() => (store().withheld || store().outboxAtRisk) && outbox().pending > 0), offline);
+  // For screen readers, without the count, which would be read at every
+  // change. The end of a break is only said after the line or the warning
+  // showed, so a short break is silent.
+  let broken = "";
+  const connection = createMemo<string>((said) => {
+    if (offline()) {
+      // The device's connection is back before the first sync, so the word
+      // the break started with decides what its end is called.
+      if (line.shown() || warned()) broken ||= offlineWord();
+      if (line.shown()) return offlineWord();
+      return broken && said === broken ? said : "";
+    }
+    if (!broken) return said;
+    const back = broken === "Offline" ? "Back online" : "Syncing again";
+    broken = "";
+    return back;
+  }, "");
   const [route, setRoute] = createSignal("");
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
@@ -1122,7 +1139,7 @@ export function Shell(props: { store: Store }) {
       ...THEMES.filter(([value]) => value !== (s.pref("theme") || "system")).map(([theme, label, glyph, aliases]) => ({
         label, kind: "Do", glyph, aliases, run: () => attempt(() => s.updatePreferences({ theme }))
       })),
-      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: desktop("Mod+R"), run: () => s.refresh() },
+      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: desktop("Mod+R"), run: async () => { await s.refresh(); line.show(); } },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
       { label: "Keyboard shortcuts", kind: "Go", glyph: Keyboard, keys: "?", aliases: ["keys", "hotkeys", "help"], run: () => setKeysOpen(true) },
       { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
@@ -1149,12 +1166,12 @@ export function Shell(props: { store: Store }) {
     ...commands().flatMap((c) => (c.keys ? [{ label: c.label, keys: c.keys }] : []))
   ];
   const current = (key: string) => (head() === key ? "page" : undefined);
+  const queued = () => outbox().pending - outbox().notSaved.length;
   const syncLabel = () => {
     const st = outbox();
     const refused = st.notSaved.length;
-    const queued = st.pending - refused;
-    const waiting = (queued > 0 ? ` · ${queued} waiting` : "") + (refused ? ` · ${refused} not saved` : "");
-    if (st.offline) return `Offline${waiting}`;
+    const waiting = changesWaiting(queued()) + (refused ? `, ${refused} not saved` : "");
+    if (st.offline) return `${offlineWord()}${waiting}`;
     if (st.error) return "Sync failed";
     if (st.syncing) return "Syncing";
     return st.syncedAt ? `Synced ${fmtRelative(st.syncedAt.toISOString())}${waiting}` : "";
@@ -1257,7 +1274,10 @@ export function Shell(props: { store: Store }) {
         <Show when={narrow() && phoneSearch()} fallback={<>
           {historyControls("touch", barTight())}
           <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
-          {ws.switcher}
+          <div class="title-slot" classList={{ offline: line.shown() }}>
+            {ws.switcher}
+            <Show when={line.shown()}><OfflineLine word={offlineWord()} waiting={queued()} /></Show>
+          </div>
           <IconButton size="touch" class="bell" label={bellLabel()} title={bellTitle()} ref={bellTip("bottom")} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
             {bellGlyph(18)}
           </IconButton>
@@ -1281,13 +1301,13 @@ export function Shell(props: { store: Store }) {
       <Show when={!narrow()}>
         <div class="sr-only" role="status">{store().notSaved.length ? `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved` : ""}</div>
       </Show>
-      <Show when={narrow() && (store().offline || syncReason() || store().notSaved.length)}>
-        <div class="sync-banner" classList={{ offline: store().offline }} role="status">
+      <div class="sr-only" role="status">{connection()}</div>
+      <Show when={narrow() && (syncReason() || store().notSaved.length)}>
+        <div class="sync-banner" role="status">
           <Switch>
-            <Match when={store().offline}><CloudOff size={14} aria-hidden="true" /><span>{syncLabel()}</span></Match>
             <Match when={syncReason()}>
               <span>Sync failed: {syncReason()}</span>
-              <Button size="sm" variant="ghost" onClick={() => s.refresh()}>Retry</Button>
+              <Button size="sm" variant="ghost" onClick={async () => { await s.refresh(); line.show(); }}>Retry</Button>
             </Match>
             <Match when={store().notSaved.length}>{(n) => <>
               <span>{n() === 1 ? "1 change" : `${n()} changes`} not saved</span>
@@ -1351,8 +1371,7 @@ export function Shell(props: { store: Store }) {
         <footer class="status">
           <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
             <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={12} aria-hidden="true" /></Show>
-            {syncLabel()}
-            <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
+            <Show when={syncReason()} fallback={syncLabel()}><span class="reason">Sync failed: {syncReason()}</span></Show>
           </button>
           <Show when={updateAvailable()}>
             <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>

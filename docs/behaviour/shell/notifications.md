@@ -9,7 +9,7 @@ Three things are called notifications, and this document covers them.
   - *Extensions turned on from other devices.* Also an item of this device's own, with "Turn off everywhere" ([manage extensions](../extensions/manage-extensions.md)).
   - *Not by you.* Under the notifications the popover has a section of receipts for changes that other writers made: members, the AI, workflows, clients and extensions ([activity](activity.md)). It is not a notification and the bell does not count it.
 - **System notifications.** The alerts the browser, desktop or phone shows outside the app ([system notifications](#system-notifications)).
-- **Status notes.** The short message at the bottom of the window that reports what just happened ("Back online.", an error). They are not records and are not in the list.
+- **Status notes.** The short message at the bottom of the window that reports what just happened ("Saved", an error). They are not records and are not in the list.
 
 The old Notifications screen no longer exists. The route `notifications` opens Today ([navigation](../foundations/navigation.md)). Notification records follow [records and sync](../foundations/records-and-sync.md) like any other record.
 
@@ -165,7 +165,7 @@ The desktop app has no subscription. When the push service answers that an addre
 - A dialog that stays open after an undoable action leaves its note's button clickable: a click on the note doesn't count as a click outside the dialog, so Undo works without closing it. The file viewer does this (`onInteractOutside` and `body:has(.file-view) #note` in `clients/app/src/screens/file_view.tsx` and `styles/files.css`); any other dialog that stays open after an action with Undo should do the same.
 - An action that fails without a message shows "That didn't work. Try again."
 - A write the server refuses shows its message as an error note.
-- Losing the server shows the warning "Can't reach the server. Changes are saved on this device and sync once you're back online." While some changes are held only in memory, it says instead "Can't reach the server. Some changes aren't kept on this device yet. Keep the app open until you're back online." Getting it back shows "Back online." ([sync status](sync-status.md)).
+- Losing the server shows no status note. While some changes are held only in memory, the warning "Some changes aren't saved on this device yet. Keep the app open until they sync." stays ([sync status](sync-status.md#losing-the-connection)).
 
 Timings are owned by [actions and input](../foundations/actions-and-input.md).
 

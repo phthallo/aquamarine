@@ -5,7 +5,7 @@
 .mobile-bar, .drawer-scrim { display: none; }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto; }
-  .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); background: var(--case); color: var(--case-ink); }
+  .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; min-height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); background: var(--case); color: var(--case-ink); }
   .mobile-bar .icon-btn { min-width: 44px; min-height: 44px; color: var(--case-ink-3); }
   @media (hover: hover) and (pointer: fine) { .mobile-bar .icon-btn:hover { background: var(--case-fill); color: var(--case-ink); } }
   .mobile-bar .pane-title { font-size: 18px; font-weight: 600; color: var(--case-ink); }
@@ -53,11 +53,29 @@
 .workspace .tabs .history-buttons { margin-right: 4px; }
 .side .rail-end .history-buttons { flex-direction: column; }
 
-/* A failed or offline sync, under the top bar. */
+/* The phone's title, with the offline line under it. The empty two-line box
+   keeps the bar as tall as both, so that at a large text size the line
+   doesn't change the bar's height. */
+.title-slot { position: relative; flex: 1; min-width: 0; align-self: stretch; display: grid; }
+.title-slot > * { grid-area: 1 / 1; min-width: 0; }
+.title-slot::before { grid-area: 1 / 1; content: "\A\200B"; visibility: hidden; padding-block: 5px; font-size: var(--text-lg); line-height: 1.2; white-space: pre; }
+.title-slot .pane-title { height: calc(100% - 8px); }
+.title-slot .pane-title > span { line-height: 1.3; }
+.title-slot.offline .pane-title { align-items: flex-start; padding-top: 3px; }
+.offline-line { align-self: end; display: flex; align-items: center; gap: 4px; margin: 0 8px 6px; color: var(--case-ink-3); font-size: var(--text-xs); line-height: 1.3; white-space: nowrap; pointer-events: none; }
+.offline-line > svg { flex: none; }
+/* As the title's padding there (eink.ts). */
+@media (max-width: 599.98px) { [data-eink="on"] .offline-line { margin-inline: 4px; } }
+/* Too narrow for the word beside the icon, where a title shows a letter or
+   two: the word takes the title's place, or the icon where the word doesn't
+   fit there either. The title stays there to be pressed and named. */
+.offline-line.alone { align-self: center; margin-block: 0; line-height: 1.1; white-space: normal; }
+.offline-line.alone:not(.icon) > svg, .offline-line.icon > span { display: none; }
+.title-slot:has(> .alone) .pane-title > * { opacity: 0; }
+
+/* A failed sync, under the top bar. */
 .sync-banner { display: flex; align-items: center; gap: 8px; padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--danger) 8%, var(--bg)); color: var(--danger); font-size: var(--text-sm); }
 .sync-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.sync-banner > svg { flex: none; }
-.sync-banner.offline { background: var(--warn-bg); color: var(--warn); }
 
 .bottom-nav { display: flex; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--case); }
 .bottom-nav[hidden] { display: none; }
