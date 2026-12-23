@@ -12,7 +12,8 @@
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took),
-// `ext_auto_noted:<account>:<id>` (the device said it turned on by itself),
+// `ext_auto_noted:<account>:<person>:<id>` (it has been on here for them,
+// so turning on by itself needs no note; web_boot.js keeps it),
 // `ext_choice:<account>:<id>` (the scope option its token was minted with),
 // `ext_views:<account>` (the tabs extensions last registered, see kept_views.ts).
 // `ext_enabled` lists what runs on this device. The member's `extensions`
@@ -325,16 +326,27 @@ export class ExtensionHost extends EventTarget {
     // the host itself acts on.
     store.changed();
     store.subscribe(() => this.storeChanged());
+    // The session can end before the host exists, as when the server refuses
+    // it at start.
+    if (!store.signedIn) this.signedOut();
   }
 
   // Lifecycle ----------------------------------------------------------------
 
+  // Started with no session, though none is known to have ended here: a
+  // keychain that failed may give the token at the next start. The tokens
+  // stay until a session ends or someone signs in.
+  private unread = false;
+
+  private signedOut() {
+    this.unread = !this.loaded && this.store.read("session_ended") == null;
+    if (!this.unread) this.revokeAll();
+    this.loaded = false;
+  }
+
   private storeChanged() {
-    if (!this.store.signedIn) {
-      this.revokeAll();
-      this.loaded = false;
-      return;
-    }
+    if (!this.store.signedIn) { this.signedOut(); return; }
+    if (this.unread) { this.unread = false; this.revokeAll(); }
     if (!this.loaded && this.store.hasWorkspace) { this.load(); return; }
     if (this.loaded && this.store.accountId !== this.account) {
       this.account = this.store.accountId;
@@ -417,7 +429,9 @@ export class ExtensionHost extends EventTarget {
   // revoked; one whose manifest now asks for more than it was granted waits
   // to be enabled again. While a desktop workspace has no folder yet its
   // folder extensions are unknown, so nothing starts and nothing is disabled.
+  // The same goes for a folder still being read; its scan runs this at the end.
   private startEnabled() {
+    if (this.scanning) return;
     this.startedEnabled = true;
     if (this.fs && this.store.vault?.available && !this.store.vault.enabled) return;
     for (const id of this.list(this.enabledKey)) {
@@ -536,9 +550,9 @@ export class ExtensionHost extends EventTarget {
   // preference has never been written (null, not an empty map), they are
   // approved with their manifest's scopes that the token was granted, and
   // their source, and stay on. Once it exists, it decides, so all of them
-  // are written at once. One without a token was turned on by whoever signed
-  // out here last, and gets no approval. When each was turned on is not
-  // known, so they have no `at`, and ordered() sorts them by name.
+  // are written at once. One without a token does not run here and gets no
+  // approval. When each was turned on is not known, so they have no `at`,
+  // and ordered() sorts them by name.
   private seedApprovals(approved: Record<string, Approval>) {
     if (this.store.me?.account?.preferences?.extensions != null) return;
     const seeded: Record<string, Approval> = {};
@@ -565,10 +579,11 @@ export class ExtensionHost extends EventTarget {
   // no more than was approved. A copy that asks for more waits for the
   // person to enable it.
   private followApprovals() {
-    if (!this.store.signedIn || (this.fs && this.store.vault?.available && !this.store.vault.enabled)) return;
+    if (this.scanning || !this.store.signedIn || (this.fs && this.store.vault?.available && !this.store.vault.enabled)) return;
     const approved = this.approvals();
     if (!approved) return;
     this.seedApprovals(approved);
+    this.clearNotes(approved);
     const here = this.list(this.enabledKey);
     for (const id of here) {
       if (this.busy.has(id)) continue;
@@ -583,8 +598,10 @@ export class ExtensionHost extends EventTarget {
         if (changed && this.approvalCovers(id, approval)) this.regrant(id, choice ?? null).catch((e) => { this.errors.set(id, (e as Error).message); this.changed(); });
         continue;
       }
-      // Turned off elsewhere, so enabling it there again turns it on here again.
+      // Turned off elsewhere, so enabling it there again turns it on here
+      // again, with its note.
       this.autoTried.delete(`${this.store.accountId}:${id}`);
+      this.installedApproved.delete(`${this.store.accountId}:${id}`);
       // The device that turned it off took its MCP tools away, so enabling it
       // here must register them again.
       const registered = this.key("ext_registered", id);
@@ -691,8 +708,23 @@ export class ExtensionHost extends EventTarget {
     return !this.autoTried.has(tried) && this.approvalCovers(id, approval);
   }
 
+  // Set once the extension has been on here for the person, who then gets no
+  // note when it turns on by itself after they sign in again.
+  private notedKey(id: string) { return this.key("ext_auto_noted", `${this.store.me?.user?.id}:${id}`); }
+
+  // One no longer approved says so again when another device turns it on.
+  private notesFor: unknown = null;
+  private clearNotes(approved: Record<string, Approval>) {
+    const extensions = this.store.me!.account!.preferences?.extensions;
+    if (extensions === this.notesFor) return;
+    this.notesFor = extensions;
+    const prefix = this.notedKey("");
+    for (const key of this.storedKeys(prefix)) if (!approved[key.slice(prefix.length)]) this.store.write(key, null);
+  }
+
   private async autoEnable(id: string) {
     const account = this.store.accountId;
+    const noted = this.store.read(this.notedKey(id));
     try {
       await this.enable(id, true);
     } catch (e) {
@@ -700,10 +732,7 @@ export class ExtensionHost extends EventTarget {
       return;
     }
     if (this.store.accountId !== account) return;
-    const noted = this.key("ext_auto_noted", id);
-    if (this.store.read(noted)) return;
-    this.store.write(noted, "1");
-    if (this.installedApproved.has(`${account}:${id}`)) return;
+    if (noted || this.installedApproved.has(`${account}:${id}`)) return;
     this.announce({ id, name: this.installed.get(id)?.manifest.name ?? id, enabled: true });
   }
 
@@ -783,25 +812,38 @@ export class ExtensionHost extends EventTarget {
   // The extensions folder last scanned, so a workspace switch or a newly
   // chosen workspace folder brings in that folder's extensions.
   private scanned: string | null = null;
+  private scanning = false;
+  // A switch can start a scan before the last one has ended. Only the newest
+  // counts, also when both read the same folder.
+  private scans = 0;
+
+  private async scanFolder() {
+    const dir = this.folder;
+    const scan = ++this.scans;
+    this.scanned = dir;
+    this.scanning = !!dir;
+    if (!dir || !this.fs) return;
+    const newest = () => scan === this.scans;
+    try { await this.readFolder(dir, this.fs, newest); } finally { if (newest()) this.scanning = false; }
+  }
 
   // Extensions unpacked into the workspace folder: <folder>/.aquamarine/extensions/<name>/.
-  async scanFolder() {
-    const dir = this.folder;
-    this.scanned = dir;
-    if (!dir || !this.fs) return;
+  private async readFolder(dir: string, fs: LocalFs, newest: () => boolean) {
     let entries;
-    try { entries = await this.fs.readDir(dir); } catch { return; }
+    try { entries = await fs.readDir(dir); } catch { return; }
     for (const entry of entries) {
       if (!entry.isDirectory) continue;
       try {
-        const manifest = validateManifest(JSON.parse(await this.fs.readText(`${dir}/${entry.name}/manifest.json`)));
-        const code = await this.fs.readText(`${dir}/${entry.name}/${manifest.main}`);
+        const manifest = validateManifest(JSON.parse(await fs.readText(`${dir}/${entry.name}/manifest.json`)));
+        const code = await fs.readText(`${dir}/${entry.name}/${manifest.main}`);
+        if (!newest()) return;
         if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
         // A file dropped into the folder must not take over an installed
         // extension's token and data.
         if (this.installed.has(manifest.id)) throw new Error(`${manifest.name} is already installed. Remove that copy to load this one.`);
         this.installed.set(manifest.id, { manifest, code, source: "folder", official: false });
       } catch (e) {
+        if (!newest()) return;
         this.errors.set(entry.name, (e as Error).message);
         this.folderKeys.add(entry.name);
       }
@@ -1016,6 +1058,7 @@ export class ExtensionHost extends EventTarget {
       }
       if (!followed) this.approve(id, { scopes, source: this.sourceOf(id), ...picked });
       this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
+      this.store.write(this.notedKey(id), "1");
     } finally {
       if (owned) this.busy.delete(id);
     }
@@ -1115,7 +1158,8 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Sign-out: every extension token on this device goes with the user's,
-  // in every workspace, running or not, and so do extension settings.
+  // in every workspace, running or not, and so do extension settings and
+  // the lists of what is on.
   private revokeAll() {
     for (const id of [...this.running.keys()]) this.stop(id);
     this.ended.clear();
@@ -1126,6 +1170,11 @@ export class ExtensionHost extends EventTarget {
       for (const name of TOKEN_KEYS) this.store.write(`${name}:${rest}`, null);
     }
     for (const key of this.storedKeys("ext_settings:")) this.store.write(key, null);
+    // The approvals of whoever signs in next decide what is on.
+    for (const key of this.storedKeys("ext_enabled:")) this.store.write(key, null);
+    this.autoTried.clear();
+    this.installTried.clear();
+    this.installedApproved.clear();
   }
 
   // Other workspaces keep their own copy, so only this one's token goes.

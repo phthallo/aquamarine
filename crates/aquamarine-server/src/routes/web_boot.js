@@ -42,7 +42,8 @@
     keys.forEach(function (key) {
       var outbox = /^outbox:([^|]*\|[^|]*)\|([^|]*)/.exec(key);
       var known = outbox && (outbox[2] !== "?" || ls.getItem("last_person:" + outbox[1]) === boot.person);
-      if (/^last_person:/.test(key) || known || (key === "held_writes" && theirs) || key === "alerts_off") return;
+      var noted = /^ext_auto_noted:[^:]*:([^:]*):/.exec(key);
+      if (/^last_person:/.test(key) || known || (noted && noted[1] === boot.person) || (key === "held_writes" && theirs) || key === "alerts_off") return;
       ls.removeItem(key);
     });
   }
