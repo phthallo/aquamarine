@@ -5,7 +5,6 @@
 .workflows-screen h3 { margin: 20px 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 /* The phone's top bar or a widget's tab names the screen (.repeats-bar). */
 .workflows-screen > header .actions { margin-left: auto; }
-.workflows-tabs { margin-bottom: 12px; }
 
 .workflows-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 8px; }
 .workflows-filters .search-box { flex: 1 1 140px; max-width: 240px; margin-right: 8px; padding: 6px 10px; font-size: var(--text-base); }
@@ -101,8 +100,6 @@ p.workflows-fact > .hint { text-align: right; }
 /* Narrow: each row is a name over what the hidden columns said, and an open
    record takes the whole page until closed. */
 @container (max-width: 720px) {
-  .workflows-tabs > .segment { display: flex; flex-wrap: nowrap; overflow-x: auto; }
-  .workflows-tabs button { flex: none; }
   .workflows-table thead, .workflows-table :is(.workflows-starts, .workflows-with, .workflows-last, .workflows-result) { display: none; }
   .workflows-table .workflows-name { width: auto; }
   .workflows-name > .workflows-under { display: block; }
@@ -110,7 +107,7 @@ p.workflows-fact > .hint { text-align: right; }
   .workflows-table td.workflows-level { width: 1%; }
   .workflows:has(> .workflow-pane) { display: block; }
   .workflows:has(> .workflow-pane) > .workflows-list { display: none; }
-  .workflows-screen:has(.workflows-tab:not([hidden]) .workflow-pane) > :is(header, .workflows-tabs) { display: none; }
+  .workflows-screen:has(.workflows-tab:not([hidden]) .workflow-pane) > :is(header, .tab-row) { display: none; }
   .workflow-pane-back { display: inline-flex; margin-left: -8px; }
   .workflow-pane-close { display: none; }
 }
