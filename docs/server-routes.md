@@ -888,6 +888,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
 - [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
+- [x] POST /api/v1/ai/runs/:id/dismiss_question (Rust only: takes the run's question out of `GET /needs`, unanswered; case `working/finished-with-a-dismissed-question`)
 - [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments, step?, outputs? }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`. A run of steps takes a tool step's call alone, with `step` and `outputs`, checked against the saved step; cases `ai/workflows-device-loop`, `device/steps-run-on-device`)
 - [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
 - [x] POST /api/v1/browser/tasks (full session; `{ prompt, sites?, canvas_id?, page_id? }`, answered 202 with the run, whose `browser` lists each site's state and last step; cases `browser/`. An ask's answer can suggest a task in a `browser_task` block, which starts nothing)
@@ -2787,7 +2788,7 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)
 

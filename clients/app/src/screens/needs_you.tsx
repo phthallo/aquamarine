@@ -5,12 +5,12 @@
 // found and entries waiting to be filed; then what only needs knowing:
 // agents held back, paused or stopped at the AI limit. A D E J K act on the
 // card in focus, and the arrow keys move between agent groups.
-import { createContext, createMemo, createResource, createSignal, createUniqueId, For, lazy, onCleanup, onMount, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
+import { createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, lazy, on, onCleanup, onMount, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
 import { ChevronRight, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiAction, AiContext } from "../types";
+import type { AiAction, AiContext, AiRun } from "../types";
 import { startAsked, type FileFound } from "../capture";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
@@ -22,8 +22,9 @@ import { dayOf } from "../zone";
 import { pageOf } from "../filing";
 import { askLater, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
+import { nextTask } from "../next_task";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dropPaused, dropRemoteQuestion, dropToStart, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTitle, setTrayAnswering, todayOf, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, todayOf, unlessGone, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { needsWords } from "../needs_words";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
@@ -183,11 +184,13 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     if (await bulk(key, actions, "reject")) addLine({ key, agent, text, undo: () => bulk(`${key}:back`, actions, "reopen") });
   };
   const dismissLater = (key: string, text: string, send: () => Promise<unknown>) => {
-    hideUntilSent([key], true);
+    // The line first: its Undo then takes the focus before the app's focus
+    // watcher sees that the card is gone and moves it to the page's heading.
+    // An item whose dismiss fails shows again beside the notice.
     addLine({ key, agent: null, text, inline: true, undo: async () => hideUntilSent([key], false), send: async () => {
-      await send();
-      hideUntilSent([key], false);
+      try { await send(); } finally { hideUntilSent([key], false); }
     } });
+    hideUntilSent([key], true);
   };
   const undo = async (line: Dismissed) => {
     setLines(lines().filter((l) => l !== line));
@@ -215,7 +218,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     }
   };
   const dismissStart = async (w: ToStart) => {
-    await props.store.api.dismissAskedWorkflow(w.id);
+    await unlessGone(props.store.api.dismissAskedWorkflow(w.id));
     dropToStart(w.id);
     props.store.captureChat.workflowAnswered(w.id, false);
   };
@@ -279,8 +282,32 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     });
   });
 
+  // The question opened from a widget: in view and focused once its card
+  // shows, or the Undo of the line that took its place. One that this device
+  // doesn't hold yet is asked for first.
+  const showQuestion = (id: string) => {
+    const at = [...list.querySelectorAll<HTMLElement>("[data-question], [data-line]")]
+      .find((el) => el.dataset.question === id || el.dataset.line === laterKey.question(id));
+    const target = at?.dataset.line ? at.querySelector("button") : at;
+    if (!target?.isConnected) return false;
+    setQuestionToShow(null);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: "center" });
+    return true;
+  };
+  createEffect(on(questionToShow, async (id) => {
+    if (!id || showQuestion(id)) return;
+    // This first runs before the screen is put in the page (lazyScreen),
+    // where nothing can take focus.
+    await new Promise<void>(nextTask);
+    if (questionToShow() !== id || showQuestion(id)) return;
+    await refreshNeeds(props.store);
+    if (questionToShow() === id && !showQuestion(id)) setQuestionToShow(null);
+  }));
+
   const needs: Needs = { primary, dismissSet, dismissLater, lines, addLine, undo };
   const hidden = (key: string) => laterDismissed().has(key);
+  const threadOf = (run: AiRun) => props.store.ai.threads.find((t) => t.runs.includes(run));
   const lineOf = (key: string) => lines().find((l) => l.key === key);
 
   return (
@@ -295,26 +322,34 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
             return <AgentSets store={props.store} nav={props.nav} group={group()} open={isOpen(group())} toggle={() => toggle(group())} />;
           }}</For>
           <For each={asked()}>{(run) => (
-            <Asked title={run.question!.text} from="AI" options={run.question!.options}
-              answer={(text) => props.store.ai.ask(text, {} as AiContext, props.store.ai.threads.find((t) => t.runs.includes(run))?.id)}
-              open={() => props.nav.ai?.()} />
+            <Show when={!hidden(laterKey.question(run.id))} fallback={<DismissedLine line={lineOf(laterKey.question(run.id))} />}>
+              <Asked store={props.store} id={run.id} title={run.question!.text} from="AI" options={run.question!.options}
+                answer={(text) => props.store.ai.ask(text, {} as AiContext, threadOf(run)?.id)}
+                open={() => { const thread = threadOf(run); if (thread) props.nav.aiThread?.(thread.id); }} />
+            </Show>
           )}</For>
-          <For each={remote()}>{(q) => (
-            <Asked title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options}
-              answer={async (text) => {
-                // Only the capture box acts on what its run answers, such as
-                // a workflow to start.
-                if (q.capture) {
-                  await props.store.captureChat.answer(text, q.conversation_id);
-                  dropRemoteQuestion(q.id);
-                  return true;
-                }
-                const run = await props.store.api.aiRun(text, {} as AiContext, q.conversation_id);
-                dropRemoteQuestion(q.id);
-                props.store.ai.track(run);
-                return true;
-              }} />
-          )}</For>
+          {/* By id, so that the refresh as the tab opens keeps the focus. */}
+          <For each={remote().map((q) => q.id)}>{(id) => {
+            const q = untrack(remote).find((r) => r.id === id)!;
+            return (
+              <Show when={!hidden(laterKey.question(id))} fallback={<DismissedLine line={lineOf(laterKey.question(id))} />}>
+                <Asked store={props.store} id={id} title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options}
+                  answer={async (text) => {
+                    // Only the capture box acts on what its run answers, such as
+                    // a workflow to start.
+                    if (q.capture) {
+                      await props.store.captureChat.answer(text, q.conversation_id);
+                      dropRemoteQuestion(id);
+                      return true;
+                    }
+                    const run = await props.store.api.aiRun(text, {} as AiContext, q.conversation_id);
+                    dropRemoteQuestion(id);
+                    props.store.ai.track(run);
+                    return true;
+                  }} />
+              </Show>
+            );
+          }}</For>
           <Group title="Workflows to run" items={toStart()} action="Run" keyOf={laterKey.start}
             label={(w) => w.workflow_name} detail={askedOn}
             done={(w) => (started().includes(w) ? `Started “${w.workflow_name}”` : null)}
@@ -544,14 +579,15 @@ function NextLine(props: { text: string; label: string; go: () => void }) {
 // "Dismissed “…”" with Undo, in the dismissed item's place.
 function DismissedLine(props: { line: Dismissed | undefined }) {
   const needs = useNeeds();
+  const id = createUniqueId();
   return (
     <Show when={props.line}>{(line) => (
-      <p class="needs-done" aria-live="polite">
-        <span>{line().text}
+      <p class="needs-done" data-line={line().key} aria-live="polite">
+        <span id={id}>{line().text}
           <Show when={line().link}>{(link) => <>{" "}<Button variant="link" size="sm" onClick={link().go}>{link().label}</Button></>}</Show>
         </span>
         <Show when={line().out}>{(out) => <Button as="a" ref={take} variant="link" size="sm" tone="quiet" href={out().url} target="_blank" rel="noopener noreferrer">{out().label}</Button>}</Show>
-        <Show when={line().undo}><Button ref={take} variant="link" size="sm" tone="quiet" onClick={() => void needs.undo(line())}>Undo</Button></Show>
+        <Show when={line().undo}><Button ref={take} variant="link" size="sm" tone="quiet" aria-describedby={id} onClick={() => void needs.undo(line())}>Undo</Button></Show>
       </p>
     )}</Show>
   );
@@ -726,23 +762,31 @@ function VisitorMessage(props: { text: string }) {
   );
 }
 
-// A question the AI asked, with its suggested answers as buttons.
-function Asked(props: { title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void }) {
+// A question the AI asked, with its suggested answers as buttons. `id`: the
+// run's that asked it.
+function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void }) {
+  const needs = useNeeds();
   const [ref, primary] = usePrimary();
   const [busy, setBusy] = createSignal(false);
+  const questionId = createUniqueId();
   const send = async (text: string) => {
     setBusy(true);
     try { await attempt(() => props.answer(text)); } finally { setBusy(false); }
   };
+  const dismiss = () => {
+    const { store, id, title } = props;
+    needs.dismissLater(laterKey.question(id), `Dismissed “${title}”`, () => dismissQuestion(store, id));
+  };
   return (
-    <section class="needs-card" data-need tabindex="-1" ref={ref}>
+    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-labelledby={questionId} ref={ref}>
       <p class="needs-from">{props.from} asks</p>
-      <p class="needs-question">{props.title}</p>
+      <p class="needs-question" id={questionId}>{props.title}</p>
       <div class="needs-actions">
         <For each={props.options}>{(option, i) => (
           <Button variant={i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
         )}</For>
         <Show when={props.open}><Button variant="ghost" size="sm" data-key="e" onClick={() => props.open?.()}>Reply</Button></Show>
+        <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
       </div>
     </section>
   );

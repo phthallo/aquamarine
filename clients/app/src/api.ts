@@ -769,7 +769,7 @@ export class Api {
   // Stops the run before its next request to the model.
   cancelAiRun(id: string) { return this.post<AiRun>(`/ai/runs/${id}/cancel`); }
   // The workflow that entry `id` asked for is no longer wanted.
-  dismissAskedWorkflow(id: string) { return this.delete(`/journal/${id}/workflow`); }
+  dismissAskedWorkflow(id: string) { return this.delete(`/journal/${id}/workflow`, true); }
   // Says that this app writes the journal entry `id`, unless the server wrote
   // it first; the answer is the same each time.
   takeJournalEntry(id: string) { return this.put<TakenEntry>(`/journal/${id}/taken`, {}); }
@@ -781,6 +781,7 @@ export class Api {
   pauseBrowserTask(id: string) { return this.post<AiRun>(`/browser/tasks/${id}/pause`); }
   // Clears a finished run's plain reply once its answer is kept sealed.
   forgetAiReply(id: string) { return this.post<null>(`/ai/runs/${id}/forget_reply`); }
+  dismissAiQuestion(id: string) { return this.send<null>("POST", `/ai/runs/${id}/dismiss_question`, { keepalive: true }); }
   // A watch for the same url answers the one already there.
   webWatches() { return this.get<WebWatch[]>("/web/watches"); }
   watchWebPage(url: string) { return this.post<WebWatch>("/web/watches", { url }); }

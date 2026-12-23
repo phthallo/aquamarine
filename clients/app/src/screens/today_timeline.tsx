@@ -20,7 +20,7 @@ import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
 import { TodayTray } from "./tray_questions";
 import { keptDraft } from "../tray_draft";
-import { refreshNeeds, setTodayTab, todayTab } from "../needs";
+import { questionToShow, refreshNeeds, setTodayTab, todayTab } from "../needs";
 import { needsWords } from "../needs_words";
 import { tip } from "../ui/tip";
 import { Button } from "../ui/button";
@@ -112,6 +112,8 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const later = laterToday(props.store, today);
   const needs = () => (store(), needsWords(props.store));
   onMount(() => void refreshNeeds(props.store));
+  // Needs you shows on today only.
+  createEffect(() => { if (questionToShow()) setOffset(0); });
   return (
     <>
       <header class="tl-head">

@@ -1077,8 +1077,9 @@ export interface AiRun {
   reply: string | null;
   status: "running" | "done" | "failed" | "cancelled";
   error: string | null;
-  // A question the model asked; the next message in the conversation answers it.
-  question: { text: string; options: string[] } | null;
+  // A question the model asked; the next message in the conversation answers
+  // it. `dismissed`: the member took it out of Needs you.
+  question: { text: string; options: string[]; dismissed?: boolean } | null;
   // The answer in the order it shows: the reply, lists of records the model
   // looked up, where the proposed changes go, and follow-up buttons.
   blocks?: AiBlock[];

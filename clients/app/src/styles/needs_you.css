@@ -21,12 +21,16 @@
 /* An added, filed or dismissed one, in its place: quiet, with Undo. */
 .needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 14px; font-size: var(--text-sm); color: var(--ink-2); }
 .needs-done > span { min-width: 0; overflow-wrap: anywhere; }
+/* Not one with a link in it, whose focus ring this would clip. */
+.needs-done > span:not(:has(> button)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.needs-done > :is(a, button) { flex: none; }
 .needs-from { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
 .needs-small .needs-from { display: inline; }
-.needs-question { margin: 0; font-size: var(--text-md); font-weight: 600; }
+.needs-question { margin: 0; font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
 .needs-why { margin: 0; font-size: var(--text-sm); color: var(--ink-2); white-space: pre-wrap; }
 .needs-why.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .needs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.needs-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .needs-change { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-base); }
 .needs-change[data-status="rejected"] { color: var(--ink-3); text-decoration: line-through; }
 .needs-change-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

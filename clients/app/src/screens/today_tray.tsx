@@ -149,8 +149,8 @@ export function DayTray(props: {
   // Replies fold under their entries behind one summary line. Only one that
   // waits for an answer or a decision starts open. What the person opens or
   // closes holds for the session.
-  // A question waits until the next message answers it.
-  const waiting = (m: CaptureMessage, run: AiRun) => (!!run.question && m === last()) || run.actions.some((a) => {
+  // A question waits until the next message answers it or it is dismissed.
+  const waiting = (m: CaptureMessage, run: AiRun) => (!!run.question && !run.question.dismissed && m === last()) || run.actions.some((a) => {
     const now = store().ai.latest(a);
     return now.status === "proposed" && !now.auto_apply;
   });
