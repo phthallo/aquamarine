@@ -1,11 +1,11 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
 //! workflow's proposed changes as one set, the questions the AI asked
-//! that nobody has answered, the workflows paused after 3 failures, the
-//! workflows the member's AI limits stopped, the workflows a journal entry
-//! asked for that wait for the member's Run, and the browser tasks that
-//! wait for an answer, which only their Task tab takes. Suggestions an
-//! extension or this device makes (Today's tray, People proposals, the
-//! journal sweep) live on the device and are counted there.
+//! that nobody has answered or dismissed, the workflows paused after 3
+//! failures, the workflows the member's AI limits stopped, the workflows a
+//! journal entry asked for that wait for the member's Run, and the browser
+//! tasks that wait for an answer, which only their Task tab takes.
+//! Suggestions an extension or this device makes (Today's tray, People
+//! proposals, the journal sweep) live on the device and are counted there.
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -62,12 +62,13 @@ pub(super) fn waiting_sql() -> String {
     )
 }
 
-/// The AI's questions to the member nobody answered, by `ai_runs` row `r`. An
-/// answer whose run failed was not read.
+/// The AI's questions to the member nobody answered or dismissed, by
+/// `ai_runs` row `r`. An answer whose run failed was not read.
 pub(super) fn question_sql() -> String {
     format!(
         "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
          AND r.question IS NOT NULL AND r.question <> 'null'::jsonb AND NOT r.context ? 'replay' \
+         AND NOT r.question ? 'dismissed' \
          AND r.created_at > now() - interval '{QUESTION_DAYS} days' \
          AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
            AND later.created_at > r.created_at AND later.status <> 'failed')"

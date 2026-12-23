@@ -156,6 +156,32 @@ describe("live stream", () => {
     store.stop();
   });
 
+  it("drops a question from the AI bar once another device dismissed it", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const server = fakeServer({ aiEnabled: true });
+    const ai = fakeAi(server, []);
+    const live = liveStream();
+    const question: { text: string; options: string[]; dismissed?: boolean } = { text: "Which project?", options: [] };
+    const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
+      if (pathOf(url) === "/live") return Promise.resolve(live.response());
+      if (pathOf(url) === "/ai/runs/r1") return Promise.resolve(json({ id: "r1", conversation_id: "r1", prompt: "Plan", reply: "", status: "done", error: null, question, actions: [], created_at: "2026-12-18T00:00:00Z" }));
+      return ai.fetch(url, init);
+    };
+    const store = await Store.open(memoryStorage(signedIn), { fetch, session: memoryStorage() });
+    await store.refresh();
+    store.start();
+    live.send("ready", {});
+    await vi.waitFor(() => expect(store.live.up).toBe(true));
+    expect(await store.ai.ask("Plan", {})).toBe(true);
+    live.send("run", { id: "r1", status: "done", error: null, actions: 0, at: 0, text: "" });
+    await vi.waitFor(() => expect(needsCount(store)).toBe(1));
+
+    question.dismissed = true;
+    live.send("run", { id: "r1", status: "done", error: null, actions: 0, at: 0, text: "" });
+    await vi.waitFor(() => expect(needsCount(store)).toBe(0));
+    store.stop();
+  });
+
   it("drives a run with a local model on this device", async () => {
     const server = fakeServer({ providerKey: { kind: "openai", base_url: "http://localhost:11434/v1", model: "llama3.1", api_key: null } });
     const sent: { path: string; body: any }[] = [];

@@ -10,6 +10,10 @@ pub const CASES: &[Case] = &[
     case("working/last-finished-runs", finished),
     case("working/finished-counts-the-whole-session", whole_session),
     case("working/finished-with-a-question", question),
+    case(
+        "working/finished-with-a-dismissed-question",
+        dismissed_question,
+    ),
     case("working/finished-with-a-failed-change", failed_change),
     case("working/finished-same-failures-in-one-row", same_failures),
     case("working/finished-dismissed-or-undone", decided),
@@ -239,6 +243,49 @@ fn question(env: &Env) -> Outcome {
             json!([answer.to_string(), false, 1]),
             json!([unsure.to_string(), true, 1]),
             json!([idle.to_string(), false, 1]),
+        ],
+    )
+}
+
+/// A dismissed question waits no more, here or in Needs you. Only the member
+/// who was asked can dismiss it.
+fn dismissed_question(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let asked = ended(&ws, "Move the dentist", json!({}), None, "done", 1)?;
+    let plain = ended(&ws, "Plan the week", json!({}), None, "done", 2)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET question = $2, created_at = now() AT TIME ZONE 'UTC' - interval '1 hour' WHERE id = $1")
+            .bind(asked)
+            .bind(json!({ "text": "Which one?", "options": ["Dr Lee"] })),
+    )?;
+    // Only a member with AI on can read the run itself.
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let path = format!("/ai/runs/{asked}/dismiss_question");
+    let (_, user, _, other) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, user.ok_or("the identity has no user")?, 0)?;
+    env.call(
+        "POST",
+        &path,
+        Some(&other),
+        Some(&ws.account()),
+        Body::Json(&json!({})),
+    )?
+    .status(404)?;
+    ws.post(&format!("/ai/runs/{plain}/dismiss_question"), json!({}))?
+        .refused(422, "This run asked no question")?;
+    ws.get("/needs")?
+        .same("/items/0/id", json!(asked.to_string()))?;
+    ws.post(&path, json!({}))?.status(204)?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    ws.get(&format!("/ai/runs/{asked}"))?.same(
+        "/question",
+        json!({ "text": "Which one?", "options": ["Dr Lee"], "dismissed": true }),
+    )?;
+    expect(
+        rows(&ws, &["id", "asks"])?,
+        vec![
+            json!([asked.to_string(), false]),
+            json!([plain.to_string(), false]),
         ],
     )
 }

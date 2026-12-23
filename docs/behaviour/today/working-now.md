@@ -92,7 +92,7 @@ A conversation or a session is one row with the title of its last run, and the c
 
 A workflow's runs that left nothing (no change made, failed or to review, no notification, no question and no retry to come) are one row at the place of the latest, with "×3" beside the workflow's name. Those that read "Dismissed" are another such row, those that read "Undone" another, and those that failed with the same first line of the error and left nothing another.
 
-Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab. Pressing another row of a workflow or an agent opens that workflow with its runs. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History.
+Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with that question in view and focused; the question is dismissed there, not on the row. Pressing another row of a workflow or an agent opens that workflow with its runs. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History.
 
 ## The server
 
@@ -205,6 +205,6 @@ The columns have fixed widths, so every title is cut at the same point and the r
 
 ## Open questions and verification
 
-- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/finished-counts-the-whole-session`, `working/finished-with-a-question`, `working/finished-with-a-failed-change`, `working/finished-same-failures-in-one-row`, `working/finished-dismissed-or-undone`, `working/finished-waiting-for-a-device`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
+- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/finished-counts-the-whole-session`, `working/finished-with-a-question`, `working/finished-with-a-dismissed-question`, `working/finished-with-a-failed-change`, `working/finished-same-failures-in-one-row`, `working/finished-dismissed-or-undone`, `working/finished-waiting-for-a-device`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

@@ -2,6 +2,7 @@
 // the Needs you widget and the phone's bottom bar show. It is read from what
 // this device already holds, so it shows with no request.
 import { createSignal } from "solid-js";
+import { ApiError } from "./api";
 import type { Store } from "./store";
 import type { AiAction, AiRun, BrowserTask, FollowUp, StuckTask } from "./types";
 import { followUps, stuckTasks } from "./task_agents";
@@ -93,6 +94,7 @@ export { hideUntilSent, laterDismissed };
 export const laterKey = {
   found: (f: { key: string }) => `found:${f.key}`,
   file: (f: { key: string }) => `file:${f.key}`,
+  question: (id: string) => `question:${id}`,
   ask: (a: { pageId: string; key: string }) => `ask:${a.pageId}:${a.key}`,
   offer: (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`,
   start: (w: { id: string }) => `start:${w.id}`
@@ -169,11 +171,12 @@ export async function putBack(store: Store, set: AiAction[]) {
   store.changed();
 }
 
-// Questions the AI asked in a thread on this device that nobody answered.
+// Questions the AI asked in a thread on this device that nobody answered or
+// dismissed.
 export function openQuestions(store: Store): AiRun[] {
   return store.ai.threads.flatMap((thread) => {
     const last = thread.runs[thread.runs.length - 1];
-    return last && !thread.busy && last.status === "done" && last.question ? [last] : [];
+    return last && !thread.busy && last.status === "done" && last.question && !last.question.dismissed ? [last] : [];
   });
 }
 
@@ -257,6 +260,32 @@ export function dropRemoteQuestion(id: string) {
   setRemote((all) => ({ ...all, items: all.items.filter((q) => q.id !== id) }));
 }
 
+// The questions that wait, by the id of the run that asked, without those
+// whose Dismissed line still shows.
+export function waitingQuestions(store: Store): { id: string; text: string }[] {
+  const hidden = laterDismissed();
+  return [
+    ...openQuestions(store).map((run) => ({ id: run.id, text: run.question!.text })),
+    ...remoteQuestions(store).map((q) => ({ id: q.id, text: q.question.text }))
+  ].filter((q) => !hidden.has(laterKey.question(q.id)));
+}
+
+// Waits for a dismiss. An item the server no longer has needs none.
+export async function unlessGone(sent: Promise<unknown>) {
+  try { await sent; } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
+}
+
+// Takes a run's question out of Needs you, unanswered. The AI bar's and the
+// capture box's copies of the run are marked as the server marks its own.
+export async function dismissQuestion(store: Store, id: string) {
+  await unlessGone(store.api.dismissAiQuestion(id));
+  const runs = [...store.ai.threads.flatMap((t) => t.runs), ...store.captureChat.messages.map((m) => m.run)];
+  for (const run of runs) if (run?.id === id && run.question) run.question.dismissed = true;
+  dropRemoteQuestion(id);
+  store.changed();
+  store.workWatch?.changed();
+}
+
 export function todayOf(store: Store) {
   return store.today?.date || dayOf(new Date(), store.timezone);
 }
@@ -268,8 +297,7 @@ export function needsCount(store: Store): number {
   const chat = store.captureChat;
   const hidden = laterDismissed();
   return proposalSets(store).length
-    + openQuestions(store).length
-    + remoteQuestions(store).length
+    + waitingQuestions(store).length
     + pausedWorkflows(store).length
     + cappedWorkflows(store).length
     + browserNeeds(store).length
@@ -289,6 +317,10 @@ export function openNeeds() {
   setTodayTab("needs");
   location.hash = "#/today";
 }
+
+// The run whose question Needs you scrolls to and focuses, once, when its
+// card shows. Set before going to Today.
+export const [questionToShow, setQuestionToShow] = createSignal<string | null>(null);
 
 // The extension question Today's box is answering, picked in Needs you.
 export const [trayAnswering, setTrayAnswering] = createSignal<{ extensionId: string; id: string } | null>(null);

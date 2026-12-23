@@ -48,8 +48,9 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/live", get(live))
 }
 
-/// The `pg_notify` channel the triggers write to.
-const CHANNEL: &str = "aquamarine_live";
+/// The `pg_notify` channel the triggers write to, and `dismiss_question`
+/// (routes/ai/runs.rs).
+pub(super) const CHANNEL: &str = "aquamarine_live";
 /// Open streams per server process. A tab holds one.
 const MAX_STREAMS: usize = 200;
 /// Open streams per session: a few tabs of one browser or app.

@@ -1217,7 +1217,7 @@
           ],
           "path": "/needs",
           "scope": "full",
-          "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered, or `{kind: \"paused\", id, at, workflow_name, error}` for one of the member's workflows paused after 3 failed runs, with its last run's error, or `{kind: \"browser\", id, at, conversation_id, browser}` for a browser task with a question that waits in its Task tab, where alone it can be answered; `browser` is as `GET /ai/runs/:id` answers it. A full session only."
+          "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered and the member has not dismissed, or `{kind: \"paused\", id, at, workflow_name, error}` for one of the member's workflows paused after 3 failed runs, with its last run's error, or `{kind: \"browser\", id, at, conversation_id, browser}` for a browser task with a question that waits in its Task tab, where alone it can be answered; `browser` is as `GET /ai/runs/:id` answers it. A full session only."
         },
         {
           "verbs": [
@@ -1819,6 +1819,14 @@
           "path": "/ai/runs/:id/forget_reply",
           "scope": "full",
           "description": "Clears the reply of an \"Ask about this\" run that has ended, with the record lists and buttons beside it, once the app has saved the answer elsewhere. Answers 204; 422 for another kind of run or one still running."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/runs/:id/dismiss_question",
+          "scope": "full",
+          "description": "Takes the question a run ended with out of `GET /needs`, unanswered. The run's `question` then has `dismissed: true`. Answers 204, also when the question was already dismissed; 422 for a run that asked none."
         },
         {
           "verbs": [

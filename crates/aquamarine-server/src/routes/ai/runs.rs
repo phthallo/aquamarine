@@ -22,7 +22,7 @@ use super::toolbox::Outside;
 use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
-use crate::routes::{needs, tasks, workflows};
+use crate::routes::{live, needs, tasks, workflows};
 use crate::{ApiError, AppState, preferences, time};
 
 pub struct RunsController;
@@ -51,6 +51,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs/{id}/conversation", get(conversation))
         .route("/ai/runs/{id}/cancel", post(cancel))
         .route("/ai/runs/{id}/forget_reply", post(forget_reply))
+        .route("/ai/runs/{id}/dismiss_question", post(dismiss_question))
         .route("/ai/runs/{id}/tool_calls", post(tool_calls))
         .route("/ai/runs/{id}/finish", post(finish))
 }
@@ -161,7 +162,7 @@ impl AiRun {
     fn json(&self, zone: Tz, proposed: bool) -> Map<String, Value> {
         let question = self.question.as_ref().filter(|q| !q.is_null()).map(|q| {
             let mut kept = Map::new();
-            for key in ["text", "options"] {
+            for key in ["text", "options", "dismissed"] {
                 if let Some(value) = q.get(key) {
                     kept.insert(key.into(), value.clone());
                 }
@@ -774,6 +775,34 @@ async fn forget_reply(
         return Err(params::invalid(&["This run is still going".to_string()]));
     }
     tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /ai/runs/:id/dismiss_question`: takes the run's question out of
+/// Needs you, unanswered. `updated_at` stays, because it orders the runs that
+/// ended. The triggers send `working` only for a changed status, so this
+/// sends it for the row that no longer needs an answer.
+async fn dismiss_question(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    let dismissed = sqlx::query(
+        "WITH dismissed AS (UPDATE ai_runs SET question = question || '{\"dismissed\": true}'::jsonb \
+         WHERE id = $1 AND status = 'done' AND jsonb_typeof(question) = 'object' \
+         RETURNING account_id, user_id) \
+         SELECT pg_notify($2, json_build_object('kind', 'working', 'account', account_id, \
+         'user', user_id)::text) FROM dismissed",
+    )
+    .bind(run.id)
+    .bind(live::CHANNEL)
+    .execute(&mut *conn)
+    .await?;
+    if dismissed.rows_affected() == 0 {
+        return Err(params::invalid(&["This run asked no question".to_string()]));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

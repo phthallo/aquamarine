@@ -11,7 +11,7 @@ import { fmtMinutes, fmtRelative, fmtTime, noteTitle, quotedDays } from "../form
 import { plainText } from "../markdown";
 import { summaryText } from "../ai_session";
 import { asSentence, changes, runResult, type RunResult } from "../run_result";
-import { setTodayTab } from "../needs";
+import { setQuestionToShow, setTodayTab } from "../needs";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
 import { FinishedRow, WorkList, WorkRow } from "~/ui/work-row";
@@ -150,13 +150,15 @@ function rowId(item: FinishedItem) {
   return item.runs && item.workflow_id && !left ? `${item.workflow_id} ${resultOf(item).text} ${item.summary}` : item.group_id ?? item.id;
 }
 
-function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; after?: () => HTMLElement | null | undefined }) {
+function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; onOpen?: () => void; after?: () => HTMLElement | null | undefined }) {
   const store = useStore(props.store);
   const now = useNow();
   const rows = () => props.items.map((run) => ({ id: rowId(run), group: run.group_id, run }));
   const open = (item: FinishedItem) => {
+    props.onOpen?.();
     if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}`);
     if (item.waiting || item.asks) {
+      setQuestionToShow(item.asks ? item.id : null);
       setTodayTab("needs");
       return props.nav.open("today");
     }
@@ -207,7 +209,7 @@ function AllSheet(props: { store: Store; nav: Nav; open: boolean; onClose: () =>
       <Show when={all().finished.length}>
         <section>
           <WidgetHeading>Recently finished</WidgetHeading>
-          <FinishedList store={props.store} nav={props.nav} items={all().finished} />
+          <FinishedList store={props.store} nav={props.nav} items={all().finished} onOpen={props.onClose} />
         </section>
       </Show>
     </Sheet>

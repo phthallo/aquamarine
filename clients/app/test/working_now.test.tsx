@@ -5,7 +5,7 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { WorkingWidget } from "../src/screens/working_now";
-import { setTodayTab, todayTab } from "../src/needs";
+import { questionToShow, setQuestionToShow, setTodayTab, todayTab } from "../src/needs";
 import { workingMeta } from "../src/views/task_meta";
 import type { WidgetProps } from "../src/screens/widgets";
 
@@ -274,6 +274,8 @@ describe("Working now widget", () => {
     expect(nav.go).not.toHaveBeenCalled();
     expect(nav.open).toHaveBeenCalledWith("today");
     expect(todayTab()).toBe("needs");
+    expect(questionToShow()).toBe("f1");
+    setQuestionToShow(null);
   });
 
   it("says that a change waits for a device, and that a failed run is tried again", async () => {

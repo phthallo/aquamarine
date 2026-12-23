@@ -28,7 +28,7 @@ stateDiagram-v2
 
 ### Starting
 
-The tab bar (a tab list labelled "Today") shows under the header on today only. Other days show the day without tabs. It follows the setting "Tabs" in Settings, Appearance. The user picks "Needs you" with a click, with the arrow keys, Home or End (which move the focus too), or by a widget's button. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
+The tab bar (a tab list labelled "Today") shows under the header on today only. Other days show the day without tabs. It follows the setting "Tabs" in Settings, Appearance. The user picks "Needs you" with a click, with the arrow keys, Home or End (which move the focus too), or by a widget's button. A question's line in the "Needs you" widget, and a "Needs an answer" row in the "Working now" widget, open the tab with that question in view and focused, or with the focus on Undo while its dismiss waits. These rows only open the question; "Dismiss" is on its card. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
 
 The tab chosen is remembered for the session on this device, for every Today screen, not saved to the workspace. If the user leaves Today on "Needs you", it opens on "Needs you" next time. On another day the tabs are hidden and that day shows; the choice is kept.
 
@@ -38,8 +38,8 @@ The page has three parts, top to bottom.
 
 **2. Questions and small suggestions**, in this order:
 
-1. **A question the AI asked** in a conversation on this device: "AI asks", the question, one button for each suggested answer, and "Reply", which opens the AI bar.
-2. **A question a workflow or agent run asked** that no conversation on this device holds: "<workflow's name> asks" (or "AI asks"), the question and its suggested answers. It has no "Reply".
+1. **A question the AI asked** in a conversation on this device: "AI asks", the question, one button for each suggested answer, "Reply", which opens that conversation, and "Dismiss".
+2. **A question a workflow or agent run asked** that no conversation on this device holds: "<workflow's name> asks" (or "AI asks"), the question, its suggested answers and "Dismiss". It has no "Reply".
 3. **"Workflows to run"**: workflows that a journal entry of the last 7 days asked for while no app was open, and that wait for the member. A workflow waits when it can no longer start by itself (after the day the entry was written on, or 15 minutes after it was written where that is later), when the entry's text was shared from another app, or when 20 other requests waited. Each workflow has one row, for the newest entry that asked for it, and there are at most 20 rows. A row shows the workflow's current name, "Asked today" or "Asked <date>" in the workspace's date format, "Run" and a dismiss button. While the entry is still in a note on this device, "Asked <date>" opens that note. "Run" also starts a paused workflow. The row then reads "Started “<name>”" with "Open workflow", which gets the focus, until the tab is left. Deleting the workflow removes the row. A question from a browser task comes after these rows.
 4. **A question an extension offers**: a small card "<Extension name> asks <question>" with "Answer", a button "Not now" and a menu "<Extension name> questions" with "Stop asking".
 5. **People to add**: one card of the People extension's proposals from an answer ([community extensions](../extensions/community-extensions.md)). Once shown, it stays mounted so its "Added" line and Undo outlive the proposal.
@@ -121,7 +121,7 @@ Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes 
 
 ### While extended
 
-**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused); `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss" on a change set, the ✕ on a row or "Not now" on an extension question, and does nothing on an AI question; focus then moves to the Undo of the Dismissed line; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. On a reply card `A` presses the main button ("Send", "Try again", "Reconnect" or "Open in Slack"), `E` "Edit" and `D` "Dismiss"; no key presses "Send anyway" or "Send again". While an agent heading has focus, the Up and Down arrows move focus between agent headings; Enter or Space opens or folds the focused group. Keys with Ctrl, Cmd or Alt, and keys typed in a field, are not taken. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
+**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused); `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss" on a change set or an AI question, the ✕ on a row or "Not now" on an extension question; focus then moves to the Undo of the Dismissed line; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. On a reply card `A` presses the main button ("Send", "Try again", "Reconnect" or "Open in Slack"), `E` "Edit" and `D` "Dismiss"; no key presses "Send anyway" or "Send again". While an agent heading has focus, the Up and Down arrows move focus between agent headings; Enter or Space opens or folds the focused group. Keys with Ctrl, Cmd or Alt, and keys typed in a field, are not taken. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
 
 The count and the cards follow the store: a proposal decided in the AI bar, a question answered there or a task added from the journal elsewhere changes them at once.
 
@@ -152,7 +152,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 | Click outside | No effect. | No effect. |
 | Navigate away | The tab choice is kept; nothing is decided. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
 | Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. | A decision in flight completes on the server. |
-| Window hidden or closed | Nothing is lost; the cards come from the store and the server. | A dismiss still waiting is sent. If the window closes before that request completes, the dismiss is lost and the item shows again on the next load. |
+| Window hidden or closed | Nothing is lost; the cards come from the store and the server. | A dismiss still waiting is sent (see History and undo for what is lost). |
 | Server unreachable | The count stays, from what the device holds. Deciding a change set fails with an error. | Same. |
 | Signed out | The tab closes with the shell. | Same. |
 | Key unavailable | No interaction. | No interaction. |
@@ -175,11 +175,12 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the member leaves the tab.
 
 - **Change sets.** The dismiss is sent at once, and Undo asks the server to put the changes back to waiting (`POST /ai/actions/:id/reopen`, or the batch's "reopen"). The server refuses this after the dismiss stripped the change, so for those the dismiss waits instead: when the workspace has an encrypted extension collection, for a device run's change (`read_updated_at`), and for a change that writes a note this device encrypts.
-- **Journal rows, entries to file, extension questions** ("Not now", the ✕) **and suggestions to answer** wait the same way.
+- **AI questions, journal rows, entries to file, extension questions** ("Not now", the ✕) **and suggestions to answer** wait the same way. A dismissed AI question is marked on its run (`POST /ai/runs/:id/dismiss_question`), so it leaves the other devices too, and the AI gets no answer. Another device whose AI bar holds the conversation asks for the run again when its live notice arrives, and drops the question.
 - **A waiting dismiss** is hidden at once, left out of the count on this device, and sent when the line goes: the tab is left, or the window is hidden or closed (`pagehide`).
-- **Costs of waiting.** Until it is sent, other devices, the AI bar on other devices and their counts still show the item. If the window closes before the request completes, the dismiss is lost and the item shows again on the next load.
+- **A waiting dismiss that fails**, such as one sent offline, puts the item back in the list and the count, with a notice. An AI question whose conversation was deleted, or a workflow whose entry was, goes with no notice.
+- **Costs of waiting.** Until it is sent, other devices, the AI bar on other devices and their counts still show the item. The dismiss of an AI question or a workflow to run is sent even as the window closes. Another item's is lost if the window closes before the request completes, and the item shows again on the next load. The capture box on another device keeps showing a dismissed question until the app loads again there.
 - **Self-tuning.** A dismiss that was sent may queue a self-tuning job for the agent. Undo puts the changes back, but the job stays queued.
-- **No Undo.** People proposals (People to add) and AI questions have no Undo.
+- **No Undo.** People proposals (People to add) have no Undo.
 
 **Containers.** Needs you belongs to one workspace; a switch rebuilds it.
 
@@ -191,7 +192,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 
 **Extensions.** An extension offers one question to Today. It, and the People extension's proposals, show here. An extension may stop offering after "Stop asking".
 
-**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while its conversation has no later run, other than failed ones; and proposals of remote servers (messages to other people included), of tools that apply at once and of runs with no run id are left out. The Android widget takes its count from this route, so a waiting message is not in it.
+**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while its conversation has no later run, other than failed ones, and the member has not dismissed it; and proposals of remote servers (messages to other people included), of tools that apply at once and of runs with no run id are left out. The Android widget takes its count from this route, so a waiting message is not in it.
 
 **Notifications and webhooks.** No notification is made for a waiting card.
 
@@ -220,6 +221,11 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 - Kept tests: `clients/app/test/needs_you.test.tsx`:
   - "loads the waiting changes with AI off"
   - "shows one card per run's changes and per question, as many as the count says"
+  - "dismisses a question with Undo, and tells the server as the tab is left"
+  - "brings a question back when its dismiss fails"
+  - "drops a question whose chat was deleted"
+  - "opens at the question that was clicked, also one that this device has yet to load"
+  - "opens at a question it holds when mounted outside the page, without waiting for the server"
   - "moves between cards with J and K from the tab just clicked, and accepts the card in focus with A"
   - "names merges and line edits by their verb, not by the words their summaries quote"
   - "groups a plain workflow's sets under its name, folds all but the first, and keeps booking requests and the AI's own sets ungrouped"
@@ -242,7 +248,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo"
   - the `changeLine` and `countLabel` ("shows %i as %j") suites.
 
-  `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.
+  `clients/app/test/live.test.ts` "drops a question from the AI bar once another device dismissed it". `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`working.rs` beside it): "working/finished-with-a-dismissed-question"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.
 - **Not confirmed:** the reply card against the real Slack, including the form of its thread text, which the names, the messages and the link are read from. The same card against the real Gmail, including whether the saved draft's link opens the draft.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

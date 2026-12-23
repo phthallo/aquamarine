@@ -1,8 +1,8 @@
 // The Activity and Needs you widgets, loaded when a pane first shows one.
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createResource, createSignal, For, Index, Show } from "solid-js";
 import { useStore } from "../solid";
 import { fetchActivity, type Receipt } from "../activity";
-import { countLabel, needsCount, openQuestions, proposalSets, remoteQuestions, setTitle, setTodayTab } from "../needs";
+import { countLabel, needsCount, proposalSets, setQuestionToShow, setTitle, setTodayTab, waitingQuestions } from "../needs";
 import { rowsThatFit, useBox } from "~/ui/responsive";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { ReceiptLine } from "./receipts";
@@ -39,14 +39,13 @@ export function ActivityWidget(props: WidgetProps) {
 export function NeedsWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const open = () => { setTodayTab("needs"); props.nav.open("today"); };
-  const lines = () => {
+  const lines = (): { text: string; id?: string }[] => {
     store();
     return [
       // As the tab names them: by agent, then the set's title, which may
       // have a colon of its own ("Spring hackathon: 2 changes").
-      ...proposalSets(props.store).map((set) => `${set[0].agent?.name ?? set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"} · ${setTitle(props.store, set)}`),
-      ...openQuestions(props.store).map((run) => run.question!.text),
-      ...remoteQuestions(props.store).map((q) => q.question.text)
+      ...proposalSets(props.store).map((set) => ({ text: `${set[0].agent?.name ?? set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"} · ${setTitle(props.store, set)}` })),
+      ...waitingQuestions(props.store)
     ];
   };
   const n = () => (store(), needsCount(props.store));
@@ -60,7 +59,9 @@ export function NeedsWidget(props: WidgetProps) {
       <Show when={n()} fallback={<WidgetEmpty text="Nothing needs you" />}>
         <button type="button" class="needs-widget-count" onClick={open}>{countLabel(n())} need{n() === 1 ? "s" : ""} you</button>
         <ul class="needs-widget-list">
-          <For each={lines().slice(0, shown())}>{(line) => <li><button type="button" onClick={open}>{line}</button></li>}</For>
+          <Index each={lines().slice(0, shown())}>{(line) => (
+            <li><button type="button" onClick={() => { setQuestionToShow(line().id ?? null); open(); }}>{line().text}</button></li>
+          )}</Index>
         </ul>
       </Show>
     </WidgetBody>

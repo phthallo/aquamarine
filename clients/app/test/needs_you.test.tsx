@@ -5,8 +5,9 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
-import { changeLine, countLabel, needsCount } from "../src/needs";
+import { changeLine, countLabel, needsCount, setQuestionToShow } from "../src/needs";
 import { needsWords } from "../src/needs_words";
+import { clearNote } from "../src/notify";
 import { fmtTime, setDateFormat } from "../src/format";
 import { timePassed } from "../src/event_times";
 import type { Nav } from "../src/screens/shell";
@@ -42,7 +43,7 @@ async function open(more: object[] = [], options: Record<string, unknown> = { ne
   };
   onTestFinished(() => { dispose(); el.remove(); store.stop(); });
   const cards = () => [...el.querySelectorAll<HTMLElement>("[data-need]")];
-  return { server, store, el, tab, cards, nav, remount };
+  return { server, store, el, tab, cards, nav, remount, leave: () => dispose() };
 }
 
 // The words a node shows, a space between each element's.
@@ -75,6 +76,93 @@ describe("Needs you", () => {
     expect(needsCount(store)).toBe(3);
     expect(el.querySelector(".needs-lede")!.textContent).toBe("3 waiting");
     expect(cards().map((c) => c.querySelector(".uc-decide .accept, .needs-question")!.textContent)).toEqual(["Add all", "Add", "Which project?"]);
+  });
+
+  it("dismisses a question with Undo, and tells the server as the tab is left", async () => {
+    const sent: string[] = [];
+    const { el, store, cards, remount } = await open([], undefined, (fetch) => async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (!path.endsWith("/dismiss_question")) return fetch(url, init);
+      sent.push(`${init?.method} ${path.replace("/api/v1", "")}`);
+      return new Response(null, { status: 204 });
+    });
+    const asked = () => cards().find((c) => c.textContent!.includes("Which project?"));
+    await vi.waitFor(() => expect(cards()).toHaveLength(3));
+    buttonIn(asked()!, "Dismiss").click();
+    await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Which project?” Undo"));
+    expect(needsCount(store)).toBe(2);
+    buttonIn(el.querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
+    expect(needsCount(store)).toBe(3);
+    expect(sent).toEqual([]);
+    asked()!.focus();
+    fireEvent.keyDown(asked()!, { key: "d" });
+    await vi.waitFor(() => expect(asked()).toBeUndefined());
+    remount();
+    await vi.waitFor(() => expect(sent).toEqual(["POST /ai/runs/r9/dismiss_question"]));
+  });
+
+  it.each([
+    ["brings a question back when its dismiss fails", 500, 3],
+    ["drops a question whose chat was deleted", 404, 2]
+  ])("%s", async (_, status, count) => {
+    let sent = 0;
+    const { server, store, cards, remount } = await open([], undefined, (fetch) => async (url, init) => {
+      if (!String(url).endsWith("/dismiss_question")) return fetch(url, init);
+      sent++;
+      if (status === 404) server.state.needs = [];
+      return new Response(JSON.stringify({ error: "No" }), { status, headers: { "Content-Type": "application/json" } });
+    });
+    const asked = () => cards().find((c) => c.textContent!.includes("Which project?"));
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
+    buttonIn(asked()!, "Dismiss").click();
+    await vi.waitFor(() => expect(asked()).toBeUndefined());
+    clearNote();
+    remount();
+    await vi.waitFor(() => expect(sent).toBe(1));
+    await vi.waitFor(() => expect(needsCount(store)).toBe(count));
+    const failed = status !== 404;
+    await vi.waitFor(() => expect(!!asked()).toBe(failed));
+    expect(document.getElementById("note")?.hidden === false).toBe(failed);
+  });
+
+  it("opens at the question that was clicked, also one that this device has yet to load", async () => {
+    const { server, cards, remount } = await open([], { needs: [{ ...question, id: "r8", question: { text: "Which room?", options: ["Main hall"] } }, question] });
+    await vi.waitFor(() => expect(cards()).toHaveLength(4));
+    setQuestionToShow("r9");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Which project?"));
+    (document.activeElement as HTMLElement).blur();
+    server.state.needs.push({ ...question, id: "r7", question: { text: "Which day?", options: ["Friday"] } });
+    setQuestionToShow("r7");
+    remount();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Which day?"));
+    // Once only: the next visit starts at the top.
+    (document.activeElement as HTMLElement).blur();
+    remount();
+    await vi.waitFor(() => expect(cards()).toHaveLength(5));
+    expect(document.activeElement).toBe(document.body);
+    // Dismissed a moment ago, its line's Undo stands in for the card.
+    buttonIn(cards().find((c) => c.textContent!.includes("Which day?"))!, "Dismiss").click();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
+    (document.activeElement as HTMLElement).blur();
+    setQuestionToShow("r7");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
+  });
+
+  // As lazyScreen does, which mounts a screen before it is in the page.
+  it("opens at a question it holds when mounted outside the page, without waiting for the server", async () => {
+    let offline = false;
+    const { store, cards, leave } = await open([], undefined, (fetch) => (url, init) => (offline ? new Promise<Response>(() => {}) : fetch(url, init)));
+    await vi.waitFor(() => expect(cards()).toHaveLength(3));
+    leave();
+    offline = true;
+    const page = document.createElement("div");
+    setQuestionToShow("r9");
+    const dispose = render(() => <NeedsYou store={store} nav={{ go: vi.fn() } as unknown as Nav} />, page);
+    onTestFinished(() => { dispose(); page.remove(); });
+    await Promise.resolve();
+    document.body.append(page);
+    await vi.waitFor(() => expect(document.activeElement).toBe(page.querySelector("[data-question=r9]")));
   });
 
   it("sends an answer to the capture box's question as that box, in the question's conversation", async () => {

@@ -151,7 +151,14 @@ fn working_notice(env: &Env) -> Outcome {
         sqlx::query("UPDATE ai_actions SET status = 'dismissed' WHERE ai_run_id = $1").bind(run),
     )?;
     next_is(&mut mine, "working")?;
-    env.exec(sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(run))?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET status = 'done', question = $2 WHERE id = $1")
+            .bind(run)
+            .bind(json!({ "text": "Which one?", "options": [] })),
+    )?;
+    next_is(&mut mine, "working")?;
+    ws.post(&format!("/ai/runs/{run}/dismiss_question"), json!({}))?
+        .status(204)?;
     next_is(&mut mine, "working")?;
     let workflow: Uuid = env.insert(
         sqlx::query(

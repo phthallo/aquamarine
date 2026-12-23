@@ -372,7 +372,10 @@ export class AiSession {
   piece(piece: RunPiece): boolean {
     const waiting = this.waiting.get(piece.id);
     const run = waiting?.thread.runs.find((r) => r.id === piece.id);
-    if (!waiting || !run) return false;
+    if (!waiting || !run) {
+      if (piece.status !== "running") void this.refreshQuestion(piece.id);
+      return false;
+    }
     const reply = run.reply ?? "";
     if (piece.status !== "running" || piece.actions !== run.actions.length || piece.at > reply.length) {
       waiting.wake("ask");
@@ -382,6 +385,24 @@ export class AiSession {
     if (next !== reply) this.put(waiting.thread, { ...run, reply: next });
     waiting.wake("text");
     return true;
+  }
+
+  // The question of a finished run held here may have been dismissed on
+  // another device.
+  private async refreshQuestion(id: string) {
+    const held = () => this.threads.flatMap((t) => t.runs).find((r) => r.id === id);
+    const waits = held()?.question;
+    if (!waits || waits.dismissed) return;
+    const generation = this.store.generation;
+    try {
+      const { question } = await this.store.api.aiRunStatus(id);
+      const run = held();
+      if (this.store.stale(generation) || !run?.question || !question?.dismissed) return;
+      run.question.dismissed = true;
+      this.store.changed();
+    } catch {
+      // Best effort: the question stays until the app loads again.
+    }
   }
 
   // The live stream opened or may have dropped notices: every followed run
