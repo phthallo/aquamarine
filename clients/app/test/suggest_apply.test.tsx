@@ -3,7 +3,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { render } from "solid-js/web";
 import { pageScreen } from "../src/screens/pages";
+import { suggestSource } from "../src/screens/note_suggestions";
+import { SourceEditor } from "../src/screens/source_editor";
+import type { Known } from "../src/suggestions";
 import type { Nav } from "../src/screens/shell";
 import type { AiSuggestionRequest } from "../src/types";
 
@@ -87,6 +91,35 @@ describe("the open note as a link target", () => {
     write(t.screen.el, "Notes on my routine and long swims.\n");
     await vi.waitFor(() => expect(dots(t.screen.el).map((d) => d.ariaLabel)).toEqual(["Create note: Swimming"]), { timeout: 5000 });
     t.screen.dispose!();
+  });
+});
+
+describe("the people on a new task's card", () => {
+  const person = (recordId: string, name: string) => ({ extensionId: "people", recordId, name, prefix: "@", collection: "People", person: true, aliases: [] });
+  const known: Known = { notes: [{ id: "p2", title: "Dana Whitfield", aliases: [] }], tags: [], records: [person("n", "Priya Nair"), person("r", "Priya Raman"), person("d", "Dana Whitfield")] };
+
+  it.each([
+    ["Call Dana Whitfield on friday.", ["Dana Whitfield"]],
+    ["Call the landlord on friday. Dana Whitfield got the promotion.", []],
+    ["Priya Raman is back. Call Priya Raman on friday.", ["Priya Raman"]],
+    ["Call Priya on friday.", []],
+    ["Call Priya Raman on friday.", ["Priya Raman"]]
+  ])("%s", async (line, people) => {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
+    await store.refresh();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => {
+      const suggest = { ...suggestSource(store, nav, { pageId: () => null, self: () => [], open: () => {} }), known: () => known };
+      return <SourceEditor body={line} onBody={() => {}} suggest={suggest} />;
+    }, host);
+    const day = await vi.waitFor(() => [...host.querySelectorAll<HTMLElement>(".suggest")].find((s) => s.textContent === "on friday") ?? Promise.reject(new Error("no underline")));
+    day.click();
+    const card = () => document.querySelector(".suggest-menu [role=dialog]");
+    if (!card()) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Create task…")!.click();
+    const names = known.records.map((r) => r.name);
+    expect([...card()!.querySelectorAll(".sg-chip")].map((c) => c.textContent!.trim()).filter((t) => names.includes(t))).toEqual(people);
+    dispose();
   });
 });
 

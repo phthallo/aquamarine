@@ -732,7 +732,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     if (r === rest || !view) return;
     rest = r;
     parsed = fromMarkdown(r);
-    view.updateState(replaceState(view.state, parsed.doc, options));
+    const { doc } = parsed;
+    suggestions.outside(() => view!.updateState(replaceState(view!.state, doc, options)));
   }, { defer: true }));
 
   onCleanup(() => view?.destroy());
