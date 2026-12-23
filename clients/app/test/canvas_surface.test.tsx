@@ -81,13 +81,13 @@ const selectedIds = (surface: HTMLElement) => [...surface.querySelectorAll<HTMLE
 // A mouse or pen on empty space of the surface, as MouseEvents with pointer fields.
 function pointer(surface: HTMLElement, type: "mouse" | "pen") {
   let button = 0;
-  const send = (kind: string, x: number, y: number, opts: { button?: number; shiftKey?: boolean } = {}) => {
+  const send = (kind: string, x: number, y: number, opts: { button?: number; shiftKey?: boolean; on?: Element } = {}) => {
     const e = new MouseEvent(kind, { bubbles: true, cancelable: true, clientX: x, clientY: y, button, shiftKey: !!opts.shiftKey });
     Object.defineProperties(e, { pointerType: { value: type }, pointerId: { value: 3 } });
-    surface.dispatchEvent(e);
+    (opts.on ?? surface).dispatchEvent(e);
   };
   return {
-    down: (x: number, y: number, opts: { button?: number; shiftKey?: boolean } = {}) => { button = opts.button ?? 0; send("pointerdown", x, y, opts); },
+    down: (x: number, y: number, opts: { button?: number; shiftKey?: boolean; on?: Element } = {}) => { button = opts.button ?? 0; send("pointerdown", x, y, opts); },
     move: (x: number, y: number) => send("pointermove", x, y),
     up: (x: number, y: number) => send("pointerup", x, y)
   };
@@ -603,20 +603,25 @@ describe("canvas surface", () => {
     expect(view(surface)).toEqual(before);
   });
 
-  it("pans with a drag while Space is held, with the middle button and with the Hand tool, selecting nothing", () => {
-    const { surface, key } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+  it.each(["empty space", "a card's link"])("pans with a drag from %s while Space is held, with the middle button and with the Hand tool, selecting and moving nothing", (from) => {
+    const text = () => <div class="prose card-prose"><a href="#">Plan</a></div>;
+    const { surface, key, bodies } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] }, undefined, undefined, text);
+    const link = surface.querySelector(".card-prose a")!;
+    const on = from === "empty space" ? surface : link;
     const m = pointer(surface, "mouse");
     const drag = (dx: number, opts: { button?: number } = {}) => {
       const before = view(surface);
-      m.down(700, 500, opts);
+      m.down(700, 500, { ...opts, on });
       m.move(700 + dx, 500);
       m.up(700 + dx, 500);
       expect(view(surface).x).toBeCloseTo(before.x + dx);
-      expect(selectedIds(surface)).toEqual([]);
+      expect([selectedIds(surface), bodies]).toEqual([[], []]);
     };
     key(" ");
     expect(surface.classList.contains("panning")).toBe(true);
     drag(-50);
+    // Nor does a click with Space held open the link.
+    if (on === link) expect(link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }))).toBe(false);
     surface.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
     drag(-40, { button: 1 });
     surface.dataset.inkTool = "hand";

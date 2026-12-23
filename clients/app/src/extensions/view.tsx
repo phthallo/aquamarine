@@ -27,6 +27,7 @@ import { tagRoute, viewRoute } from "../screens/routes";
 import { CollectionActions, collectionPanel, CollectionTabs, listedViews, underTabs } from "../screens/collection_tabs";
 import { COLLECTIONS } from "../screens/nav";
 import { parseExtRoute } from "../ext_routes";
+import { screenUrl } from "../app_links";
 import { replaceHash } from "../history_nav";
 import { keptViews } from "./kept_views";
 import { keysFor, tagName } from "../collection_keys";
@@ -232,7 +233,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       trail[trail.length - 1] = { path, mark: null };
       // Not location.replace: where Back and Forward show, history_nav keeps
       // the entry's place through replaceState.
-      history.replaceState(null, "", `${location.pathname}${location.search}#/${route}`);
+      history.replaceState(null, "", screenUrl(route));
       dispatchEvent(new HashChangeEvent("hashchange"));
     } else {
       trail.push({ path, mark: null });

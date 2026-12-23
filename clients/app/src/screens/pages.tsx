@@ -71,7 +71,7 @@ import { forgetDecision } from "../suggest_subject";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
-import { inTauriMobile, openExternal, reloadApp } from "../platform";
+import { inTauri, inTauriMobile, openExternal, reloadApp } from "../platform";
 import { isMissingChunk, UPDATED } from "../chunks";
 import { confirmArchive } from "./takedown";
 import { confirm } from "./confirm";
@@ -1502,14 +1502,13 @@ function Reader(props: { store: Store; body: string; onEdit: () => void; openLin
     const image = (e.target as HTMLElement).closest<HTMLElement>("img[data-attachment]");
     if (image && !image.closest("a")) return props.openFile(image.dataset.attachment!);
     const link = (e.target as HTMLElement).closest("a");
-    if (!link) return;
+    // Footnotes and their back links go on to the shell's handler (app_links.ts).
+    if (!link || /^#fn(ref)?-/.test(link.getAttribute("href") || "")) return;
+    // So does a link the browser is to open in a new tab or window. A missing
+    // note has no address yet, so it opens here.
+    if ((e.ctrlKey || e.metaKey || e.shiftKey) && !inTauri() && link.dataset.wiki != null && props.store.linkTarget(link.dataset.wiki)) return;
     e.preventDefault();
-    const hash = link.getAttribute("href") || "";
-    // Footnotes and their back links; the app's own routes use the hash.
-    if (/^#fn(ref)?-/.test(hash)) {
-      const to = prose?.querySelector(`[id="${CSS.escape(hash.slice(1))}"]`);
-      if (to) glideTo(to);
-    } else if (link.dataset.attachment != null) props.openFile(link.dataset.attachment);
+    if (link.dataset.attachment != null) props.openFile(link.dataset.attachment);
     else if (link.dataset.wiki != null) props.openLink({ wiki: link.dataset.wiki });
     else if (link.dataset.ref != null) props.openLink({ href: `aquamarine:${link.dataset.ref}`, text: link.dataset.label ?? link.textContent ?? "" });
     else if (/^(https?|mailto):/.test(link.getAttribute("href") || "")) openExternal(link.href);

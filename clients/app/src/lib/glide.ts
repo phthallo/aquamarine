@@ -19,9 +19,12 @@ export function scroller(el: Element): Element {
   return document.scrollingElement ?? document.documentElement;
 }
 
-export function glideTo(el: Element, block: "start" | "center" = "start") {
-  const box = scroller(el);
-  const top = el.getBoundingClientRect().top - (box === document.scrollingElement ? 0 : box.getBoundingClientRect().top);
+// `card` is a canvas card's text, which scrolls though its style hides that.
+// The canvas draws it scaled, and scrollTop is not.
+export function glideTo(el: Element, block: "start" | "center" = "start", card?: HTMLElement | null) {
+  const box = card ?? scroller(el);
+  const scale = card ? card.getBoundingClientRect().height / card.offsetHeight : 1;
+  const top = (el.getBoundingClientRect().top - (box === document.scrollingElement ? 0 : box.getBoundingClientRect().top)) / scale;
   const offset = block === "center" ? (box.clientHeight - el.getBoundingClientRect().height) / 2 : 0;
   const to = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, box.scrollTop + top - offset));
   if (motionOff()) { box.scrollTop = to; return; }
