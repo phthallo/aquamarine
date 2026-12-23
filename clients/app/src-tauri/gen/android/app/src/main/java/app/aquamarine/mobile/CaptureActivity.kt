@@ -1,6 +1,9 @@
 package app.aquamarine.mobile
 
 import android.Manifest.permission.RECORD_AUDIO
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
@@ -28,9 +31,12 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -48,7 +54,8 @@ import kotlin.math.ceil
 // text in the note the next time it is open.
 class CaptureActivity : AppCompatActivity() {
   private val store by lazy { Captures.store(applicationContext) }
-  private val box by lazy { Captures.boxes(applicationContext).current() }
+  private lateinit var box: CaptureBox
+  private lateinit var speech: Speech
   // One object, by which the box knows this window.
   private val view: () -> Unit = ::draw
   private val timer = Handler(Looper.getMainLooper())
@@ -63,11 +70,62 @@ class CaptureActivity : AppCompatActivity() {
   // The page knows whether the e-ink look is on. Until it has said so, the maker does.
   private val eink by lazy { store.target()?.eink ?: einkMaker() }
 
-  private val speech by lazy {
+  private fun take(next: CaptureBox) {
+    box = next
     val level = findViewById<LevelView>(R.id.capture_level)
-    Speech(box, recognisers(this, level::show), Host(), SystemClock::elapsedRealtime, if (eink) EINK_REDRAW else 0, ::draw)
+    speech = Speech(box, recognisers(this, level::show), Host(), SystemClock::elapsedRealtime, if (eink) EINK_REDRAW else 0, ::draw)
   }
   private val access = registerForActivityResult(ActivityResultContracts.RequestPermission()) { speech.answered(it) }
+
+  // The camera or a picker covers this window, which must not close then.
+  private var picking = false
+  private val photo by lazy { cameraFile(applicationContext) }
+  private val camera = registerForActivityResult(TakePhoto()) { done ->
+    picking = false
+    if (done) box.share(taken(photo)) else photo.delete()
+  }
+  private val photos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(CaptureBox.FILES_MAX), ::add)
+  private val picker = registerForActivityResult(ActivityResultContracts.GetMultipleContents(), ::add)
+  private var menu: PopupMenu? = null
+
+  private fun add(files: List<Uri>) {
+    picking = false
+    if (files.isNotEmpty()) box.share(picked(applicationContext, files))
+  }
+
+  // Not while a save runs or waits, whose end would close the box under the picker.
+  private val attaches get() = box.takesText && !speech.finishing && !picking
+
+  private fun attach(button: View) {
+    if (!attaches || !box.hasRoom()) return
+    menu?.dismiss()
+    // A screen reader would read the menu into the microphone.
+    speech.dismiss()
+    menu = PopupMenu(this, button).apply {
+      inflate(R.menu.capture_attach)
+      setForceShowIcon(true)
+      setOnMenuItemClickListener {
+        choose(it.itemId)
+        true
+      }
+      show()
+    }
+  }
+
+  private fun choose(item: Int) {
+    if (!attaches) return
+    picking = true
+    try {
+      when (item) {
+        R.id.capture_take_photo -> camera.launch(FileProvider.getUriForFile(this, "$packageName.fileprovider", photo))
+        R.id.capture_choose_photo -> photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        else -> picker.launch("*/*")
+      }
+    } catch (_: ActivityNotFoundException) {
+      picking = false
+      box.noApp()
+    }
+  }
 
   private inner class Host : SpeechHost {
     private val services by lazy { getSharedPreferences("speech", MODE_PRIVATE) }
@@ -94,6 +152,9 @@ class CaptureActivity : AppCompatActivity() {
     super.onCreate(savedInstanceState)
     WindowCompat.setDecorFitsSystemWindows(window, false)
     setContentView(R.layout.capture)
+    take(Captures.boxes(applicationContext).current())
+    // Left when Android ended the app under the camera, and nothing asks for it any more.
+    if (savedInstanceState == null) photo.delete()
     if (resources.configuration.fontScale > STACKED_ABOVE) {
       for (row in listOf(R.id.capture_help, R.id.capture_answers)) findViewById<LinearLayout>(row).orientation = LinearLayout.VERTICAL
       findViewById<View>(R.id.capture_problem).updateLayoutParams { width = ViewGroup.LayoutParams.MATCH_PARENT }
@@ -121,16 +182,17 @@ class CaptureActivity : AppCompatActivity() {
       speech.dismiss()
     }
     files.after = field
-    files.onRemove = box::remove
+    files.onRemove = { box.remove(it) }
     files.read = { file -> file.stored?.let { stored -> box.target?.key?.let { store.bytes(it, stored) } } }
     findViewById<View>(R.id.capture_save).setOnClickListener {
-      speech.finish {
+      if (!picking) speech.finish {
         box.save()
         speech.dismiss()
         if (box.saving) timer.postDelayed(slowly, SLOW)
       }
     }
     findViewById<View>(R.id.capture_mic).setOnClickListener { speech.toggle() }
+    findViewById<View>(R.id.capture_attach).setOnClickListener(::attach)
     findViewById<View>(R.id.capture_use).setOnClickListener { speech.agree() }
     findViewById<View>(R.id.capture_not_now).setOnClickListener { write() }
     findViewById<View>(R.id.capture_fix).setOnClickListener {
@@ -176,7 +238,6 @@ class CaptureActivity : AppCompatActivity() {
       }
     }
     start(intent, savedInstanceState == null, true)
-    if (box.saving) timer.postDelayed(slowly, SLOW)
   }
 
   // `fresh`: this start isn't a repeat of an intent that was already handled.
@@ -190,6 +251,7 @@ class CaptureActivity : AppCompatActivity() {
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
       if (typing) WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE else WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
     if (open) box.open(view)
+    if (open && box.saving) timer.postDelayed(slowly, SLOW)
     if (new) sharedFrom(applicationContext, intent)?.let(box::share)
   }
 
@@ -212,13 +274,22 @@ class CaptureActivity : AppCompatActivity() {
     slow = box.saving
     draw()
   }
-  private val close = Runnable { finishAndRemoveTask() }
+  private val close = Runnable { if (!picking) finishAndRemoveTask() }
   private val shrink = Runnable { shrink() }
 
   // A widget was tapped while the box was open. Only the "Saved" row gives way to a new box.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    start(intent, true, box.saved != null)
+    // The app can have opened another workspace since the person left the camera or a picker.
+    val current = Captures.boxes(applicationContext).current()
+    val moved = current !== box
+    if (moved) {
+      timer.removeCallbacksAndMessages(null)
+      speech.release()
+      box.close(view)
+      take(current)
+    }
+    start(intent, true, moved || box.saved != null)
   }
 
   override fun onResume() {
@@ -239,6 +310,8 @@ class CaptureActivity : AppCompatActivity() {
   // Home, another app or the screen going off closes the box.
   override fun onStop() {
     super.onStop()
+    menu?.dismiss()
+    if (picking) return
     box.close(view)
     if (!isChangingConfigurations) finishAndRemoveTask()
   }
@@ -246,6 +319,8 @@ class CaptureActivity : AppCompatActivity() {
   override fun onDestroy() {
     timer.removeCallbacksAndMessages(null)
     speech.release()
+    // Android can end a window that the camera or a picker covers.
+    box.close(view)
     super.onDestroy()
   }
 
@@ -362,6 +437,7 @@ class CaptureActivity : AppCompatActivity() {
     slow -> R.string.capture_saving
     box.tooMany -> R.string.capture_too_many
     box.notAdded > 0 && !speech.active -> R.plurals.capture_not_added
+    box.noApp -> R.string.capture_no_app
     else -> when (speech.state) {
       Speech.State.STARTING -> R.string.capture_starting
       Speech.State.LISTENING -> R.string.capture_listening
@@ -411,6 +487,10 @@ class CaptureActivity : AppCompatActivity() {
     mic.isInvisible = !speech.available
     mic.setImageResource(if (pauses) R.drawable.capture_pause else R.drawable.widget_mic)
     mic.contentDescription = getString(if (pauses) R.string.capture_pause else R.string.capture_speak)
+    for (button in listOf(mic, findViewById<View>(R.id.capture_attach))) {
+      button.isEnabled = box.takesText && !speech.finishing
+      button.alpha = if (button.isEnabled) 1f else DISABLED
+    }
     findViewById<View>(R.id.capture_level).isVisible = state == Speech.State.LISTENING && !eink
     findViewById<View>(R.id.capture_still).isVisible = state == Speech.State.LISTENING && eink
   }
@@ -529,6 +609,15 @@ class CaptureActivity : AppCompatActivity() {
 
   private fun einkMaker() = listOf(Build.MANUFACTURER, Build.BRAND).any { maker -> EINK_MAKERS.any { maker.contains(it, ignoreCase = true) } }
 
+  // Lets the camera app write the photo. Android gives that right by itself
+  // only to apps for older versions.
+  private class TakePhoto : ActivityResultContracts.TakePicture() {
+    override fun createIntent(context: Context, input: Uri) = super.createIntent(context, input).apply {
+      clipData = ClipData.newRawUri("", input)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    }
+  }
+
   private companion object {
     // src/android.ts `EINK_READERS`.
     val EINK_MAKERS = listOf("ratta", "supernote")
@@ -538,7 +627,7 @@ class CaptureActivity : AppCompatActivity() {
     // The level and its margin, in dp.
     const val LEVEL = 33 + 8
     // The least of a long workspace name that is worth showing, in dp.
-    const val NAME_MIN = 56
+    const val NAME_MIN = 80
     const val SLOW = 500L
     const val ROW_TIME = 5000
     const val PANEL_MAX = 600
@@ -551,8 +640,9 @@ class CaptureActivity : AppCompatActivity() {
     const val STACKED_ABOVE = 1.5f
     const val NARROW = 360
     // The bottom row without its left part: paddings, the gap between the
-    // status and the name, the microphone's place and Save's.
-    const val ROW_TAKEN = 12 + 14 + 14 + 48 + 8 + 48
+    // status and the name, Attach's place, the microphone's and Save's.
+    const val ROW_TAKEN = 12 + 4 + 14 + 48 + 48 + 8 + 48
+    const val DISABLED = 0.38f
     const val ROW_FLAGS = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
   }
 }

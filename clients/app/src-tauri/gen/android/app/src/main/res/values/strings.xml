@@ -68,6 +68,11 @@
     <string name="capture_file_phone_full">Phone is full</string>
     <string name="capture_file_failed">Could not open</string>
     <string name="capture_file_remove">Remove %1$s</string>
+    <string name="capture_attach">Attach</string>
+    <string name="capture_take_photo">Take photo</string>
+    <string name="capture_choose_photo">Choose photo</string>
+    <string name="capture_add_file">Add file</string>
+    <string name="capture_no_app">No app for this</string>
     <string name="capture_too_many">%1$d files at most</string>
     <plurals name="capture_not_added">
         <item quantity="one">%1$d file not added</item>

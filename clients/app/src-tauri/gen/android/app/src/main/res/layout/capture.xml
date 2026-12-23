@@ -139,6 +139,15 @@
                 android:minHeight="48dp"
                 android:orientation="horizontal">
 
+                <ImageButton
+                    android:id="@+id/capture_attach"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/capture_attach"
+                    android:src="@drawable/capture_plus"
+                    app:tint="?attr/captureInk2" />
+
                 <LinearLayout
                     android:id="@+id/capture_left"
                     android:layout_width="0dp"
@@ -146,7 +155,7 @@
                     android:layout_weight="1"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
+                    android:paddingStart="4dp"
                     android:paddingEnd="0dp">
 
                     <LinearLayout

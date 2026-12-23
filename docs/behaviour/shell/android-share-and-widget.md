@@ -28,19 +28,27 @@ stateDiagram-v2
 
 Android offers Aquamarine for text and for any kind of file, one or several. The box opens in a window of its own and the app does not start. A share's subject, which browsers fill with the page title, goes on the first line unless the text already contains it or files are shared. Text longer than 20,000 characters is cut there.
 
+The box's + button, Attach, has the same three choices as the box in the app:
+
+- **Take photo** opens the phone's camera app.
+- **Choose photo** opens the phone's photo picker, for up to 10 photos.
+- **Add file** opens the phone's file picker, for any files.
+
+None of them needs a permission.
+
 ### Ending at once
 
-A share with neither text nor files opens the box and adds nothing. The + button opens the box with its draft, if it has one.
+A share with neither text nor files opens the box and adds nothing. Leaving the camera or a picker without a choice changes nothing. A widget's write button opens the box with its draft, if it has one.
 
 ### Becoming extended
 
-Shared text goes below the text in the box, after an empty line. Files go in one row above the text, which scrolls sideways when they don't fit:
+Shared text goes below the text in the box, after an empty line. Files, shared or picked, go in one row above the text, which scrolls sideways when they don't fit:
 
 - **A photo or video** is a small picture. A video has its length on it.
 - **A sound** is its name and length. The box can't play it.
 - **Any other file**, or a photo or video that can't be shown, is its name and size.
 
-Each file is first copied into the app's private storage, and says "Adding" meanwhile. The box takes 10 files, each up to 25 MB and together up to 100 MB. When a share has more files than fit, the box takes the first ones and says "10 files at most".
+Each file is first copied into the app's private storage, and says "Adding" meanwhile. The box takes 10 files, each up to 25 MB and together up to 100 MB. When more files are shared or picked than fit, the box takes the first ones and says "10 files at most". Attach says the same when the box is full.
 
 A file that can't be added stays in the row with the reason, the row scrolls to it, and the box says "1 file not added":
 
@@ -123,7 +131,7 @@ Each waits for sign-in and the shell, and only the last of its kind to arrive be
 |---|---|---|
 | Escape | Cannot happen: what was shared is put in the box as it opens. | Back closes the box and keeps the draft. |
 | Click outside | Cannot happen, as above. | Closes the box and keeps the draft. |
-| Navigate away | Cannot happen, as above. | Home or another app closes the box and keeps the draft. |
+| Navigate away | Cannot happen, as above. | Home or another app closes the box and keeps the draft. The camera and the pickers leave the box open. |
 | Switch workspace | The box writes to the workspace that was last open in the app. | A saved entry waits until its own workspace is open. Every stored day is cleared, days still being read are dropped, and the widget shows the new workspace's day once the app reads it. |
 | Window hidden or closed | Cannot happen, as above. | The draft is kept, and its files go on being copied. If Android ends the app before a copy is done, that file is shown as not added next time. |
 | Server unreachable | No effect. | An entry with files waits on the phone. The app takes one without files and queues it as any capture. The widget keeps the last days it was sent. |
@@ -167,6 +175,10 @@ Each waits for sign-in and the shell, and only the last of its kind to arrive be
 - A file without a name is called "photo", "video", "sound" or "file". A name without a known ending gets the one of the file's type, and a name over 200 characters is cut before its ending.
 - When the workspace's draft and what was shared while signed out are together over 10 files, the box keeps the first 10 and says "10 files at most". Text over 20,000 characters is cut there.
 - A second share while signed out is added to the first, and the day starts again.
+- After Home from the camera or a picker, the next tap on a widget's write button closes it and shows the box with its draft. If the app has opened another workspace meanwhile, the box is that workspace's.
+- On a phone with no app for a choice under Attach, the box says "No app for this" until the person does something else.
+- While a save runs or waits for the last words, Attach and the microphone are off.
+- Opening Attach while the box listens ends the recording and keeps the words.
 - With no time zone set for the workspace, the server splits the days in UTC, and so does the widget.
 - On a day with more than five items the Today widget shows the first five and "N more".
 - The app keeps at most nine events and nine other lines a day. When today has more, the Next event widget lists no later days, and "N more" counts the rest.

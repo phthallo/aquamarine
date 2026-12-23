@@ -7,8 +7,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.IntentCompat
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 // What another app shares, or null when the intent is no share. Any app can
@@ -22,15 +25,30 @@ fun sharedFrom(context: Context, intent: Intent): Shared? {
       else listOf(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
     val texts = if (several) intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT) else null
     val text = texts?.joinToString("\n") ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
-    val shared = files.filterNotNull().map { uri ->
-      SharedUri(intent.type.orEmpty()) { open(AndroidFile(context.contentResolver, uri), intent.type, context.packageName, PhoneEndings) }
-    }
+    val shared = files.filterNotNull().map { theirs(context, it, intent.type) }
     Shared(sharedText(text, if (shared.isEmpty()) intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty() else ""), shared)
   } catch (_: RuntimeException) {
     // Its extras can't be read.
     null
   }
 }
+
+// What the person chose in the phone's photo or file picker.
+fun picked(context: Context, files: List<Uri>) = Shared("", files.map { theirs(context, it, null) })
+
+// The camera app writes here.
+fun cameraFile(context: Context) = File(context.cacheDir, "capture-photo.jpg")
+
+// Opens the photo now, so that its file can go before the next one is taken.
+fun taken(photo: File): Shared {
+  val name = "Photo ${SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.ROOT).format(Date())}.jpg"
+  val bytes = runCatching { photo.inputStream() }
+  photo.delete()
+  return Shared("", listOf(SharedUri(PHOTO_TYPE) { Opened(name, PHOTO_TYPE, bytes.getOrThrow()) }))
+}
+
+private fun theirs(context: Context, uri: Uri, type: String?) =
+  SharedUri(type.orEmpty()) { open(AndroidFile(context.contentResolver, uri), type, context.packageName, PhoneEndings) }
 
 // A browser sends a page's title as the subject and its address as the text.
 fun sharedText(text: String, subject: String): String {
@@ -96,5 +114,6 @@ private object PhoneEndings : Endings {
   override fun known(ending: String) = map.hasExtension(ending)
 }
 
+private const val PHOTO_TYPE = "image/jpeg"
 private const val ANY_TYPE = "application/octet-stream"
 private const val NAME_MAX = 200

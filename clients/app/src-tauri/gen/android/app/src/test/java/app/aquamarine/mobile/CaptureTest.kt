@@ -554,9 +554,14 @@ class CaptureTest {
     signIn(home)
     val box = box().apply { share(Shared("", List(9) { file("$it.jpg") })) }
     assertFalse(box.tooMany)
+    assertTrue(box.hasRoom())
     box.share(Shared("", listOf(file("9.jpg"), file("10.jpg"))))
     assertTrue(box.tooMany)
     assertEquals(List(10) { "$it.jpg" }, names(box))
+    box.type("Signed")
+    assertFalse(box.tooMany)
+    assertFalse(box.hasRoom())
+    assertTrue(box.tooMany)
   }
 
   @Test

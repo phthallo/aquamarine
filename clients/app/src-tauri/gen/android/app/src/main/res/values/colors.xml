@@ -27,6 +27,8 @@
     <color name="capture_box">#FFF7F7F5</color>
     <color name="capture_saved">#FFF7F7F5</color>
     <color name="capture_live">#FFC4520F</color>
+    <!-- What Attach offers, over the box. -->
+    <color name="capture_menu">#FFDEDED9</color>
     <!-- A photo or file in it, and one that can't be added. -->
     <color name="capture_piece">#FFE6E6E2</color>
     <color name="capture_problem">#FFB4232C</color>
