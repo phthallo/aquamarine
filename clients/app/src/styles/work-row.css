@@ -70,8 +70,8 @@
 .uc-work-detail > :last-child:not(:first-child) { flex: none; white-space: pre; }
 .uc-work-ended[data-tone="quiet"] .uc-work-title { font-weight: 400; color: var(--ink-2); }
 .uc-work-ended[data-tone="quiet"] .uc-work-result { color: var(--ink-3); }
-.uc-work-ended[data-tone="review"] .uc-work-result { font-weight: 600; color: var(--ink); }
-.uc-work-ended[data-tone="failed"] .uc-work-result { font-weight: 600; color: var(--danger); }
+.uc-work-ended[data-tone="review"] .uc-work-result, .uc-notice[data-strong][data-tone="review"] .uc-notice-result { font-weight: 600; color: var(--ink); }
+.uc-work-ended[data-tone="failed"] .uc-work-result, .uc-notice[data-strong][data-tone="failed"] .uc-notice-result { font-weight: 600; color: var(--danger); }
 
 .uc-work-running { margin: 0; }
 /* The bar has no end: a short segment moves along it while the run goes.

@@ -1,27 +1,35 @@
-import { type Component, createMemo, createResource, createSignal, For, type JSX, on, Show } from "solid-js";
+import { type Accessor, type Component, createMemo, createResource, createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Check, ChevronDown, ChevronRight } from "lucide-solid";
+import { Bell, Check, ChevronRight, History, Undo2 } from "lucide-solid";
 import { ownMenu } from "../menu_target";
 import type { Action } from "../actions/action";
 import { useStore } from "../solid";
-import { eventStarted, isRoutineNotification, needsAttention, notificationRow, type Store } from "../store";
+import { eventStarted, isRoutineNotification, type Store } from "../store";
 import type { Nav } from "./shell";
-import type { Device, NoticeAction, Notification } from "../types";
+import type { AiAction, Device, NoticeAction, Notification, Workflow } from "../types";
 import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
+import { NoticeRow, type NoticeSource } from "~/ui/notice-row";
+import { Tabs } from "~/ui/tabs";
+import { WorkList } from "~/ui/work-row";
 import { attempt, errorText, notice } from "../notify";
 import { setLevel } from "../workflow_levels";
-import { fetchActivity } from "../activity";
-import { isSentNotification } from "../ai_session";
+import { fetchActivity, named, type Receipt, statusWords, undoPlan, verbLine, type WriterKind, writerLabel } from "../activity";
+import type { BulkVerb } from "../ai_session";
 import { fmtRelative } from "../format";
+import { type ChangeLine, changeLines, type ExtensionUpdate, extensionUpdates, joined, newestFirst, type NoticeGroup, noticeGroups, offerWords, reviewDetail, withReceipt, type Words, wordsOf } from "../notification_rows";
+import { dayOf } from "../zone";
 import { confirmLeave } from "./confirm";
-import { ReceiptLine } from "./receipts";
+import { LoadState } from "./load_state";
+import { itemTitle, undoReceipt, writerName } from "./receipts";
+
+type Go = Pick<Nav, "go" | "task">;
 
 // Opens what a notification's Rails path points at, when the client has a
 // screen for it. The path is "/<account id>/<rest>".
-function target(path: string | null | undefined): ((nav: Pick<Nav, "go" | "task">) => void) | null {
+function target(path: string | null | undefined): ((nav: Go) => void) | null {
   const rest = (path || "").replace(/^\/[^/]+\//, "");
   let m: RegExpMatchArray | null;
   if ((m = rest.match(/^routines\/([^/]+)/))) { const id = m[1]; return (nav) => nav.go(`routines/${id}`); }
@@ -35,7 +43,7 @@ function target(path: string | null | undefined): ((nav: Pick<Nav, "go" | "task"
   return null;
 }
 
-export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | undefined): boolean {
+export function follow(nav: Go, path: string | null | undefined): boolean {
   const open = target(path);
   open?.(nav);
   return !!open;
@@ -44,7 +52,7 @@ export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | unde
 // Opens the path of a system notification that was clicked. It can come from
 // the page's address, which anyone can write, so it opens only a workspace
 // the person is in. A task may not have reached this device yet.
-export async function followClicked(store: Store, nav: Pick<Nav, "go" | "task">, path: string) {
+export async function followClicked(store: Store, nav: Go, path: string) {
   const account = /^\/([^/]+)\//.exec(path)?.[1];
   if (!account || !target(path)) return;
   if (account !== store.accountId) {
@@ -84,11 +92,6 @@ function workflowName(n: Notification, l: Limited) {
   const suffix = " with limited reach";
   return n.title.startsWith(prefix) && n.title.endsWith(suffix) ? n.title.slice(prefix.length, -suffix.length) : null;
 }
-function limitedTitle(n: Notification, l: Limited) {
-  const name = workflowName(n, l);
-  if (!name) return n.title;
-  return l.ran ? `${name} ran with limited access` : `${name} did not run`;
-}
 
 function limitedBody(n: Notification, l: Limited, devices: Device[]) {
   if (!l.ran) return n.body ?? "";
@@ -97,275 +100,376 @@ function limitedBody(n: Notification, l: Limited, devices: Device[]) {
   return l.unreached.length ? started : `${started} It ran without web pages, remote servers or your Behaviour instructions.`;
 }
 
-// The server titles an `extension_updated` notification "Updated <name> to <version>".
-function extensionUpdate(n: Notification) {
-  const m = n.kind === "extension_updated" ? n.title.match(/^Updated (.+) to (\S+)$/) : null;
-  return m ? { name: m[1], version: m[2] } : null;
-}
-
-// One row: `n` is shown, `all` is every notification it stands for, and
-// they are marked read together.
-type Item = { n: Notification; all: Notification[]; title: string };
-// `key` stays the same while the row's notifications change, so the row
-// keeps its element and focus. `items`: the extensions a group row opens to.
-type Row = Item & { key: string; attention: boolean; items?: Item[] };
-
-// Whether a row shows the same after a sync, so it keeps its element and the
-// focus. An answer is a function, so a notification with some is compared as
-// an object.
-const sameNotification = (a: Notification, b: Notification) => a === b || (!a.actions && !b.actions && JSON.stringify(a) === JSON.stringify(b));
-const sameItem = (a: Item, b: Item) => a.title === b.title && a.all.length === b.all.length && a.all.every((n, i) => sameNotification(n, b.all[i]));
-
-const newest = <T,>(list: T[], at: (x: T) => string) => list.reduce((a, b) => (at(b) > at(a) ? b : a));
-
-// Unread notifications that need the person come first; the rest keep the
-// store's order. A workflow that runs every day says the same thing each
-// time, so its notifications fold into the newest. One day's updates of an
-// extension fold into one row naming the latest version, and a day on which
-// several extensions updated is one row that opens to show them. `started`
-// tells which events' reminders go below.
-function buildRows(list: Notification[], started: (n: Notification) => boolean): Row[] {
-  const folds = new Map<string, Item>();
-  const days = new Map<string, Map<string, Notification[]>>();
-  const out: Row[] = [];
-  for (const n of list) {
-    const update = extensionUpdate(n);
-    if (update) {
-      const day = new Date(n.created_at).toDateString();
-      let names = days.get(day);
-      if (!names) {
-        names = new Map();
-        days.set(day, names);
-        out.push({ n, all: [], title: "", key: `updates ${day}`, attention: false });
-      }
-      names.set(update.name, [...(names.get(update.name) ?? []), n]);
-      continue;
-    }
-    const key = notificationRow(n);
-    const fold = folds.get(key);
-    if (fold) { fold.all.push(n); continue; }
-    const row: Row = { n, all: [n], title: n.title, key, attention: needsAttention(n, started(n)) };
-    folds.set(key, row);
-    out.push(row);
-  }
-  const rows = out.map((row): Row => {
-    if (row.all.length) return row;
-    // Unread ones come first in the list, so the latest is found by time.
-    const items = [...days.get(row.key.slice("updates ".length))!.values()].map((all) => {
-      const n = newest(all, (x) => x.created_at);
-      const update = extensionUpdate(n)!;
-      return { n, all, title: `${update.name} updated to ${update.version}` };
-    });
-    if (items.length === 1) return { ...row, ...items[0] };
-    const all = items.flatMap((i) => i.all);
-    return { ...row, n: newest(items, (i) => i.n.created_at).n, all, title: `${items.length} extensions updated`, items };
-  });
-  return [...rows.filter((r) => r.attention), ...rows.filter((r) => !r.attention)];
+// Before a press takes a row's buttons away: the row keeps the focus.
+function settle(row: HTMLElement) {
+  if (!row.contains(document.activeElement)) return;
+  const line = row.querySelector<HTMLElement>("[data-row]") ?? row;
+  if (line === row) row.tabIndex = -1;
+  line.focus({ preventScroll: true });
 }
 
 // The sidebar's notification popover, and the phone's sheet, which passes
 // its dialog title as `Title`.
-export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task">; Title?: Component<{ children: JSX.Element }> }) {
+export function Notifications(props: { store: Store; nav: Go; Title?: Component<{ children: JSX.Element }> }) {
   const store = useStore(props.store);
-  // An event that starts while the list is open leaves its row in place until
+  const [tab, setTab] = createSignal<"waiting" | "changes">("waiting");
+  let head!: HTMLDivElement;
+  // An event that starts while the panel is open leaves its row in place until
   // the next opening, so that no row moves under the pointer or loses focus.
   const started = new Map<string, boolean>();
   const startedAtOpen = (n: Notification) => {
     if (!started.has(n.id)) started.set(n.id, eventStarted(n));
     return started.get(n.id)!;
   };
-  const rows = createMemo(on(store, (s) => buildRows(s.notificationList, startedAtOpen)));
-  const [expanded, setExpanded] = createSignal<string | null>(null);
-  const read = (...all: Notification[]) => {
-    for (const n of all) if (!n.read_at) attempt(() => props.store.markNotification(n.id));
-  };
-  function act(n: Notification, a: NoticeAction) {
-    if ("go" in a) { read(n); return props.nav.go(a.go); }
-    attempt(async () => { await a.run(); props.store.dismissNotice(n.id); read(n); });
-  }
-  // A workflow's first run on Auto.
-  const actionsOf = (n: Notification): NoticeAction[] | undefined => {
-    if (n.actions) return n.actions;
-    const id = n.kind === "workflow_auto" && !n.read_at ? n.data?.workflow_id : undefined;
-    if (!id) return undefined;
-    const name = n.data?.workflow_name ?? "Workflow";
-    return [{ label: "Back to Ask", run: () => setLevel(props.store.api, { id, name, level: "auto" }, "ask") }];
-  };
-  function open(n: Notification, all: Notification[] = [n]) {
-    read(...all);
-    follow(props.nav, n.path);
-  }
+  const groups = createMemo(() => noticeGroups(store().notificationList, startedAtOpen));
+  const news = () => groups().filter((g) => !g.waits && g.unread);
   // A limited run's notification names the client's reach, which the
   // device list has; read once, only when one is shown.
   const [devices] = createResource(() => store().notificationList.some((n) => limited(n)?.client), () => props.store.api.devices().catch(() => [] as Device[]));
-  // Either answer marks it read, which takes the buttons away, as does a
-  // workflow or client that is gone.
-  async function answer(n: Notification, l: Limited, access: "full" | "limited") {
-    if (access === "full" && !(await confirmFullAccess(l.name, !!l.provider, l.unreached))) return;
-    const api = props.store.api;
-    try {
-      await (l.provider ? api.setWorkflowIntegration(l.workflow_id, l.provider, access) : api.setWorkflowClient(l.workflow_id, l.client!, access));
-    } catch (e) {
-      if (!(e instanceof ApiError && (e.status === 404 || e.status === 422))) return void notice({ kind: "failed", text: errorText(e) });
-      read(n);
-      return void notice({ text: "That workflow or client no longer exists." });
+  // The workflows on Auto, whose notices have "Back to Ask"; read only when
+  // one is shown, and again after each sync.
+  const [autos, { mutate: setAutos }] = createResource<string[] | undefined, string>(
+    () => store().notificationList.some((n) => n.kind === "workflow_auto") && `at ${store().cursor}`,
+    async (_, { value }) => {
+      const all = await props.store.api.workflows().catch(() => null);
+      return all ? all.filter((w) => w.level === "auto").map((w) => w.id) : value;
     }
-    read(n);
-    if (access === "full") notice({ text: `${l.name} has full access to ${workflowName(n, l) ?? "this workflow"}` });
-  }
-  const cls = (item: Item, unread: boolean, extra = "") =>
-    `notif${extra}${unread ? " unread" : ""}${isRoutineNotification(item.n) || eventStarted(item.n) ? " routine" : ""}`;
-  // A review's title already gives the total over all its runs.
-  const times = (item: Item) => (item.all.length > 1 && !isRoutineNotification(item.n) && item.n.kind !== "workflow_review" ? item.all.length : 0);
-  // The title and its time on one line, the body under them. `title` is
-  // the title's own element, a button on a row whose answers sit beside it.
-  const text = (item: Item, unread: boolean, title?: JSX.Element, body?: string) => (
-    <>
-      <span class="mark" aria-hidden="true" />
-      <Show when={unread}><span class="sr-only">Unread: </span></Show>
-      <span class="head">
-        {title ?? <span class="title" title={item.title}>{item.title}</span>}
-        <span class="meta"><span class="when">{fmtRelative(item.n.created_at)}</span></span>
-      </span>
-      <Show when={times(item)}>{(n) => <span class="meta count">{n()} times</span>}</Show>
-      <Show when={body ?? store().noticeBody(item.n)}>{(line) => <span class="text">{line()}</span>}</Show>
-    </>
   );
-  // A right-click on a notification offers what its row does: open it,
-  // its own answers, and Mark read.
-  const menuOf = (item: Item) => (el: HTMLElement) => ownMenu(el, (): Action[] => {
-    const { n, all } = item;
-    const out: Action[] = [];
-    const answers = actionsOf(n);
-    const l = limited(n);
-    if (answers) out.push(...answers.map((a) => ({ label: a.label, run: () => act(n, a) })));
-    else if (l) {
-      out.push({ label: "Open", glyph: ChevronRight, run: () => open(n) });
-      if (!n.read_at) out.push({ label: "Give full access", run: () => answer(n, l, "full") }, { label: "Keep limited", run: () => answer(n, l, "limited") });
-    } else if (target(n.path)) out.push({ label: "Open", glyph: ChevronRight, run: () => open(n, all) });
-    else if (all.some((x) => !x.read_at)) out.push({ label: "Mark read", glyph: Check, run: () => read(...all) });
-    return out;
-  });
-  const row = (item: Item) => {
-    const { n, all } = item;
-    const unread = all.some((x) => !x.read_at);
-    return (
-      <Show when={!actionsOf(n)} fallback={
-        <div ref={menuOf(item)} class={cls(item, unread, " plain")}>
-          {text(item, unread)}
-          <span class="notif-actions">
-            <For each={actionsOf(n)}>{(a, i) => (
-              <Button size="sm" variant={i() === 0 ? "outline" : "ghost"} onClick={() => act(n, a)}>{a.label}</Button>
-            )}</For>
-          </span>
-        </div>
-      }>
-        <Show when={limited(n)} fallback={
-          // A notification with nowhere to go is text with its own "Mark read",
-          // not a button that opens nothing.
-          <Show when={target(n.path)} fallback={
-            <div ref={menuOf(item)} class={cls(item, unread, " plain")}>
-              {text(item, unread)}
-              <Show when={unread}>
-                <span class="notif-actions"><Button variant="link" tone="quiet" onClick={() => read(...all)}>Mark read</Button></span>
-              </Show>
-            </div>
-          }>
-            <button type="button" ref={menuOf(item)} class={cls(item, unread)} onClick={() => open(n, all)}>
-              {text(item, unread)}
-              <ChevronRight size={16} class="go" aria-hidden="true" />
-            </button>
-          </Show>
-        }>{(l) => (
-          // Its answers sit beside the text, so the row is not one button.
-          <div ref={menuOf(item)} class={cls(item, !n.read_at, " plain limited")}>
-            {text(item, !n.read_at, <button type="button" class="title" onClick={() => open(n)}>{limitedTitle(n, l())}</button>, limitedBody(n, l(), devices() ?? []))}
-            <Show when={!n.read_at}>
-              <span class="notif-actions">
-                <Button size="sm" variant="outline" onClick={() => answer(n, l(), "full")}>Give full access</Button>
-                <Button size="sm" variant="ghost" onClick={() => answer(n, l(), "limited")}>Keep limited</Button>
-              </span>
-            </Show>
-          </div>
-        )}</Show>
-      </Show>
-    );
+  const levelSet = (w: Workflow) => setAutos((ids) => [...(ids ?? []).filter((id) => id !== w.id), ...(w.level === "auto" ? [w.id] : [])]);
+  const row = (group: Accessor<NoticeGroup>) => <NotificationRow store={props.store} nav={props.nav} group={group()} devices={devices() ?? []} autos={autos.latest} onLevel={levelSet} />;
+  const readNews = () => {
+    // The button goes, so the focus moves to the chosen tab.
+    head.parentElement?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus();
+    for (const n of news().flatMap((g) => g.all)) if (!n.read_at) attempt(() => props.store.markNotification(n.id));
   };
-  // Opening a day's updates shows each of them, so it marks them read.
-  function toggle(r: Row) {
-    if (expanded() === r.key) return setExpanded(null);
-    setExpanded(r.key);
-    read(...r.all);
-  }
-  const byKey = createMemo(() => new Map(rows().map((r) => [r.key, r])));
-  const keys = createMemo(() => rows().map((r) => r.key), undefined, { equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]) });
   return (
     <>
-      <div class="pop-head">
+      <div class="notif-head" ref={head}>
         <Dynamic component={props.Title ?? "span"}>Notifications</Dynamic>
-        <Show when={store().attentionCount}>{(n) => <span class="pop-new">{n()} new</span>}</Show>
-        <Show when={store().unreadCount}>
-          <Button variant="link" tone="quiet" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
+        <Show when={tab() === "waiting" && news().length}><Button variant="link" tone="quiet" onClick={readNews}>Mark all read</Button></Show>
+      </div>
+      <Tabs id="notif" label="Notifications" value={tab()} onChange={setTab} items={[
+        { id: "waiting", label: "Waiting", icon: Bell },
+        { id: "changes", label: "Changes", icon: History }
+      ]} />
+      <div role="tabpanel" id="notif-panel" aria-labelledby={`notif-${tab()}`}>
+        <Show when={tab() === "waiting"} fallback={<Changes store={props.store} nav={props.nav} read={groups().filter((g) => !g.waits && !g.unread)} row={row} />}>
+          <Waiting store={props.store} waiting={groups().filter((g) => g.waits)} news={news()} row={row} />
         </Show>
       </div>
-      <Show when={rows().length} fallback={<EmptyState size="line" class="notif-empty" title="No notifications" />}>
-        <ul class="notif-list" role="list">
-          <For each={keys()}>{(key, i) => {
-            // The last row under this key, while For removes a key that left.
-            const r = createMemo<Row>((last) => byKey().get(key) ?? last, byKey().get(key)!, { equals: sameItem });
-            return (
-              <li classList={{ split: i() > 0 && !r().attention && !!byKey().get(keys()[i() - 1])?.attention }}>
-                <Show when={r().items} fallback={<Show when={r()} keyed>{row}</Show>}>{(items) => {
-                  // The button stays while its notifications are marked
-                  // read, so it keeps the focus.
-                  const unread = () => r().all.some((x) => !x.read_at);
-                  return (
-                    <>
-                      <button type="button" class={cls(r(), unread(), " fold")} aria-expanded={expanded() === key ? "true" : "false"} onClick={() => toggle(r())}>
-                        <Show when={r()} keyed>{(cur) => text(cur, unread(), undefined, items().map((item) => extensionUpdate(item.n)!.name).join(", "))}</Show>
-                        <ChevronDown size={16} class="go" aria-hidden="true" />
-                      </button>
-                      <Show when={expanded() === key}>
-                        <ul class="notif-list nested" role="list">
-                          <For each={items()}>{(item) => <li>{row(item)}</li>}</For>
-                        </ul>
-                      </Show>
-                    </>
-                  );
-                }}</Show>
-              </li>
-            );
-          }}</For>
-        </ul>
-      </Show>
-      <NotByYou store={props.store} nav={props.nav} />
+      <div class="notif-foot">
+        <Button variant="link" tone="quiet" onClick={() => props.nav.go("activity")}>All activity</Button>
+      </div>
     </>
   );
 }
 
-// The last changes others made: members, the AI, workflows, clients and
-// extensions, without the notifications they sent, which are in the list
-// above. The bell counts only notifications.
-function NotByYou(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
-  const [receipts, { mutate }] = createResource(async () => {
-    const page = await fetchActivity(props.store.api, { limit: 30 });
-    return page.receipts
-      .filter((r) => r.writer.kind !== "you" && !(r.actions.length && r.actions.every(isSentNotification)))
-      .slice(0, 10)
-      .map((r) => ({ ...r, actions: r.actions.filter((a) => !isSentNotification(a)) }));
+type GroupRow = (group: Accessor<NoticeGroup>) => JSX.Element;
+type WaitingItem = { id: string; at: string; notice?: NoticeGroup; offer?: AiAction };
+
+// What waits for a decision or an answer, read or not, then the unread news,
+// reminders of events that have started last.
+function Waiting(props: { store: Store; waiting: NoticeGroup[]; news: NoticeGroup[]; row: GroupRow }) {
+  const store = useStore(props.store);
+  let panel!: HTMLDivElement;
+  const items = createMemo((): WaitingItem[] => {
+    const item = (notice: NoticeGroup) => ({ id: notice.id, at: notice.n.created_at, notice });
+    const offers = store().openOffers.map((offer) => ({ id: `offer ${offer.id}`, at: offer.created_at, offer }));
+    return [
+      ...[...props.waiting.map(item), ...offers].sort((a, b) => newestFirst(a.at, b.at)),
+      ...props.news.filter((g) => !g.over).map(item), ...props.news.filter((g) => g.over).map(item)
+    ];
   });
   return (
-    <Show when={!receipts.error && receipts()?.length}>
-      <div class="pop-head notif-others">
-        <span>Not by you</span>
-        <Button variant="link" tone="quiet" onClick={() => props.nav.go("activity")}>All activity</Button>
-      </div>
-      <ul class="uc-receipt-list notif-receipts">
-        <For each={receipts()}>{(r) => (
-          <ReceiptLine store={props.store} nav={props.nav} receipt={r} time={fmtRelative(r.at)}
-            onChange={(next) => mutate((all) => all?.map((x) => (x.id === next.id ? next : x)))} />
+    <div ref={panel}>
+      <WorkList items={items()} class="uc-notice-list" after={() => panel}>{(item) => (
+        <li>
+          <Show when={item().offer} fallback={props.row(() => item().notice!)}>
+            {(offer) => <OfferRow store={props.store} offer={offer()} />}
+          </Show>
+        </li>
+      )}</WorkList>
+      <Show when={!items().length}><EmptyState size="line" title="Nothing waiting" /></Show>
+    </div>
+  );
+}
+
+// A workflow asks whether it may save without asking.
+function OfferRow(props: { store: Store; offer: AiAction }) {
+  const store = useStore(props.store);
+  const words = createMemo(() => offerWords(props.offer));
+  const key = (offer: AiAction) => `notif:${offer.id}`;
+  const busy = () => !!store().ai.bulks.get(key(props.offer))?.running;
+  // Whether it was done. A press while an answer is on its way does nothing.
+  const decide = async (offer: AiAction, verb: BulkVerb) => {
+    const { ai } = props.store;
+    if (ai.bulks.get(key(offer))?.running) return false;
+    await ai.bulk(key(offer), [offer], verb);
+    const failed = ai.bulks.get(key(offer))?.failed ?? [];
+    if (failed.length) notice({ kind: "failed", text: failed[0].error });
+    return failed.length === 0;
+  };
+  // The row leaves with the answer, so its words are read first.
+  const turnOn = async () => {
+    const { offer } = props;
+    const { name } = words();
+    if (await decide(offer, "apply")) notice({ text: `${name} saves without asking`, undo: { run: () => decide(offer, "undo") } });
+  };
+  const dismiss = async () => {
+    const { offer } = props;
+    if (await decide(offer, "reject")) notice({ text: "You can turn on Auto in Workflows", undo: { run: () => decide(offer, "reopen") } });
+  };
+  return (
+    <NoticeRow source="workflow" name={words().title} strong detail={words().detail} when={fmtRelative(props.offer.created_at)}
+      ref={(el) => ownMenu(el, (): Action[] => (busy() ? [] : [{ label: "Turn on Auto", run: turnOn }, { label: "Dismiss", run: dismiss }]))}
+      answers={<>
+        <Button size="sm" variant="outline" aria-disabled={busy() || undefined} onClick={turnOn}>Turn on Auto</Button>
+        <Button size="sm" variant="ghost" aria-disabled={busy() || undefined} onClick={dismiss}>Dismiss</Button>
+      </>} />
+  );
+}
+
+type Answer = { label: string; quiet?: boolean; run: () => unknown };
+
+function NotificationRow(props: { store: Store; nav: Go; group: NoticeGroup; devices: Device[]; autos: string[] | undefined; onLevel: (w: Workflow) => void }) {
+  const store = useStore(props.store);
+  let row!: HTMLElement;
+  const n = () => props.group.n;
+  const unread = () => props.group.unread;
+  const read = () => {
+    for (const x of props.group.all) if (!x.read_at) attempt(() => props.store.markNotification(x.id));
+  };
+  const open = () => {
+    const { path } = n();
+    read();
+    follow(props.nav, path);
+  };
+  const markRead = () => {
+    settle(row);
+    read();
+  };
+  function act(a: NoticeAction) {
+    if ("go" in a) { read(); return props.nav.go(a.go); }
+    attempt(async () => {
+      await a.run();
+      markRead();
+      props.store.dismissNotice(n().id);
+    });
+  }
+  // Either answer ends the question and marks it read, as does a workflow or
+  // client that is gone.
+  async function answer(l: Limited, access: "full" | "limited") {
+    if (access === "full" && !(await confirmFullAccess(l.name, !!l.provider, l.unreached))) return;
+    const api = props.store.api;
+    const workflow = workflowName(n(), l) ?? "this workflow";
+    let gone = false;
+    try {
+      await (l.provider ? api.setWorkflowIntegration(l.workflow_id, l.provider, access) : api.setWorkflowClient(l.workflow_id, l.client!, access));
+    } catch (e) {
+      if (!(e instanceof ApiError && (e.status === 404 || e.status === 422))) return void notice({ kind: "failed", text: errorText(e) });
+      gone = true;
+    }
+    const known = props.store.notifications.get(n().id);
+    if (known) props.store.notifications.set(known.id, { ...known, waits: false });
+    markRead();
+    props.store.changed();
+    if (gone) notice({ text: "That workflow or client no longer exists." });
+    else if (access === "full") notice({ text: `${l.name} has full access to ${workflow}` });
+  }
+  // The row's buttons, the first one outlined.
+  const answers = (): Answer[] => {
+    const own = n().actions;
+    if (own) return own.map((a) => ({ label: a.label, run: () => act(a) }));
+    const l = n().waits ? limited(n()) : null;
+    if (l) return [{ label: "Give full access", run: () => void answer(l, "full") }, { label: "Keep limited", run: () => void answer(l, "limited") }];
+    const d = n().data;
+    // A workflow's first run on Auto. Until the levels are read, an unread
+    // notice counts as one on Auto: the server marks it read when that ends.
+    if (n().kind === "workflow_auto" && d?.workflow_id && (props.autos?.includes(d.workflow_id) ?? unread())) {
+      const workflow = { id: d.workflow_id, name: d.workflow_name ?? "Workflow", level: "auto" as const };
+      const saved = (w: Workflow) => { settle(row); props.onLevel(w); };
+      const back = { label: "Back to Ask", run: () => setLevel(props.store.api, workflow, "ask", saved) };
+      return [{ label: back.label, run: () => act(back) }];
+    }
+    if (!unread()) return [];
+    return target(n().path) ? [] : [{ label: "Mark read", quiet: true, run: markRead }];
+  };
+  // By label, so that a button keeps its element and the focus over a sync.
+  const labels = createMemo(() => answers().map((a) => a.label), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
+  const run = (label: string) => answers().find((a) => a.label === label)?.run();
+  const words = createMemo((): Words => {
+    const l = limited(n());
+    const name = l && workflowName(n(), l);
+    return name ? { source: "workflow", name, result: l.ran ? "Limited access" : "Didn't run" } : wordsOf(n());
+  });
+  const detail = () => {
+    const l = limited(n());
+    if (l) return limitedBody(n(), l, props.devices);
+    if (n().kind === "workflow_review") return reviewDetail(n(), store().ai.proposals);
+    if (n().kind === "digest" || n().kind.startsWith("workflow_")) return joined(n().body);
+    return store().noticeBody(n()) ?? "";
+  };
+  const opens = () => !!target(n().path) && !n().actions;
+  const menu = (): Action[] => {
+    const out: Action[] = opens() ? [{ label: "Open", glyph: ChevronRight, run: open }] : [];
+    for (const a of answers()) out.push(a.quiet ? { label: a.label, glyph: Check, run: a.run } : { label: a.label, run: a.run });
+    if (unread() && !answers().some((a) => a.quiet)) out.push({ label: "Mark read", glyph: Check, run: markRead });
+    return out;
+  };
+  return (
+    <NoticeRow source={words().source} name={words().name} result={words().result} tone={words().tone} detail={detail()} when={fmtRelative(n().created_at)}
+      unread={unread()} strong={props.group.waits} onOpen={opens() ? open : undefined}
+      ref={(el) => { row = el; ownMenu(el, menu); }}
+      answers={<Show when={labels().length}>
+        <For each={labels()}>{(label, i) => (
+          <Show when={label !== "Mark read"} fallback={<Button variant="link" tone="quiet" onClick={() => run(label)}>{label}</Button>}>
+            <Button size="sm" variant={i() === 0 ? "outline" : "ghost"} onClick={() => run(label)}>{label}</Button>
+          </Show>
         )}</For>
-      </ul>
-    </Show>
+      </Show>} />
+  );
+}
+
+const SOURCES: Record<WriterKind, NoticeSource> = {
+  you: "member", member: "member", ai: "ai", workflow: "workflow", agent: "agent", mcp: "client", client: "client", extension: "extension", sync: "notice", server: "notice"
+};
+const CHANGES_SHOWN = 10;
+type ChangeItem = { id: string; at: string; line?: ChangeLine; updates?: ExtensionUpdate[]; notice?: NoticeGroup };
+
+// What others changed (members, the AI, workflows, clients and extensions)
+// and the news that has been read.
+function Changes(props: { store: Store; nav: Go; read: NoticeGroup[]; row: GroupRow }) {
+  const store = useStore(props.store);
+  // Read again after each sync that brought something. One that fails then
+  // leaves the lines as they are.
+  const [lines, { mutate, refetch }] = createResource(() => `at ${store().cursor}`, async (_, { value }: { value: ChangeLine[] | undefined }) => {
+    try {
+      const { receipts } = await fetchActivity(props.store.api, { limit: 50, others: true });
+      return changeLines(receipts, (at) => dayOf(new Date(at), props.store.timezone)).slice(0, CHANGES_SHOWN);
+    } catch (e) {
+      if (value) return value;
+      throw e;
+    }
+  });
+  // Reading a failed resource throws, and `latest` keeps the lines on screen
+  // while they are read again.
+  const loaded = () => (lines.error ? undefined : lines.latest);
+  const items = createMemo((): ChangeItem[] => {
+    const updates = extensionUpdates(store().notificationList);
+    const all: ChangeItem[] = (loaded() ?? []).map((line) => ({ id: line.id, at: line.receipt.at, line }));
+    if (updates.length) all.push({ id: "updates", at: updates[0].at, updates });
+    for (const notice of props.read) all.push({ id: `news ${notice.id}`, at: notice.n.created_at, notice });
+    return all.sort((a, b) => newestFirst(a.at, b.at));
+  });
+  const change = (id: string, receipt: Receipt) => mutate((all) => all && withReceipt(all, id, receipt));
+  return (
+    <>
+      <WorkList items={items()} class="uc-notice-list">{(item) => (
+        <li>
+          <Switch>
+            <Match when={item().line?.calls}>{(calls) => <CallsRow store={props.store} nav={props.nav} receipt={item().line!.receipt} calls={calls()} onChange={change} />}</Match>
+            <Match when={item().line}>{(line) => <ChangeRow store={props.store} nav={props.nav} line={line()} onChange={change} />}</Match>
+            <Match when={item().updates}>{(updates) => <UpdatesRow store={props.store} nav={props.nav} updates={updates()} />}</Match>
+            <Match when={item().notice}>{(notice) => props.row(notice)}</Match>
+          </Switch>
+        </li>
+      )}</WorkList>
+      <Show when={!loaded()}><LoadState error={lines.error ? errorText(lines.error) : null} retry={() => void refetch()} /></Show>
+      <Show when={loaded() && !items().length}><EmptyState size="line" title="No changes by others" /></Show>
+    </>
+  );
+}
+
+type SaveReceipt = (id: string, receipt: Receipt) => void;
+
+const recordName = (store: Store, r: Receipt) => named(r, (i) => itemTitle(store, i));
+// "added task Buy milk", "changed 4 notes".
+function didWords(store: Store, r: Receipt) {
+  const verb = verbLine(r);
+  const text = verb.text.charAt(0).toLowerCase() + verb.text.slice(1);
+  return verb.named ? `${text} ${recordName(store, r) ?? ""}`.trimEnd() : text;
+}
+const statusLine = (r: Receipt) => statusWords(r).replace(/^./, (c) => c.toUpperCase());
+// The writer's kind, unless its name says it.
+const kindLabel = (store: Store, r: Receipt) => (writerLabel(r.writer.kind) === writerName(store, r) ? "" : writerLabel(r.writer.kind));
+
+// Calls of one client and kind that followed each other, on one line that
+// opens to them.
+function CallsRow(props: { store: Store; nav: Go; receipt: Receipt; calls: ChangeLine[]; onChange: SaveReceipt }) {
+  const store = useStore(props.store);
+  const [expanded, setExpanded] = createSignal(false);
+  const names = () => props.calls.map((c) => recordName(store(), c.receipt)).filter(Boolean).join(", ");
+  return (
+    <>
+      <NoticeRow source={SOURCES[props.receipt.writer.kind]} sourceLabel={kindLabel(store(), props.receipt)} name={writerName(store(), props.receipt)} result={didWords(store(), props.receipt)}
+        detail={expanded() ? undefined : statusLine(props.receipt) || names()} when={fmtRelative(props.receipt.at)} expanded={expanded()} onOpen={() => setExpanded(!expanded())} />
+      <Show when={expanded()}>
+        <WorkList items={props.calls} class="uc-notice-list">{(call) => (
+          <li><ChangeRow store={props.store} nav={props.nav} line={call()} onChange={props.onChange} listed /></li>
+        )}</WorkList>
+      </Show>
+    </>
+  );
+}
+
+// `listed`: under its writer's line, so it names only the record.
+function ChangeRow(props: { store: Store; nav: Go; line: ChangeLine; onChange: SaveReceipt; listed?: boolean }) {
+  const store = useStore(props.store);
+  const [busy, setBusy] = createSignal(false);
+  let row!: HTMLElement;
+  const r = () => props.line.receipt;
+  const did = () => didWords(store(), r());
+  const name = () => (props.listed ? recordName(store(), r()) ?? did() : writerName(store(), r()));
+  // Several saves or calls have no page of their own in Activity.
+  const open = () => props.nav.go(props.line.ids.length === 1 ? `activity/receipt/${encodeURIComponent(r().id)}` : "activity");
+  const undo = async () => {
+    if (busy()) return;
+    setBusy(true);
+    try {
+      const next = await undoReceipt(props.store, r());
+      if (!next) return;
+      // The button goes with the last change it can undo.
+      if (!undoPlan(next)) settle(row);
+      props.onChange(props.line.id, next);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const menu = (): Action[] => {
+    const out: Action[] = [{ label: "Open", glyph: ChevronRight, run: open }];
+    if (undoPlan(r()) && !busy()) out.push({ label: "Undo", glyph: Undo2, run: () => void undo() });
+    return out;
+  };
+  return (
+    <NoticeRow source={SOURCES[r().writer.kind]} sourceLabel={props.listed ? "" : kindLabel(store(), r())} name={name()} result={props.listed ? undefined : did()} detail={statusLine(r())} when={fmtRelative(r().at)}
+      onOpen={open} ref={(el) => { row = el; ownMenu(el, menu); }}
+      aside={<Show when={undoPlan(r())}><Button variant="ghost" size="sm" aria-label={props.listed ? `Undo ${did()}` : `Undo ${name()}, ${did()}`} aria-disabled={busy() || undefined} onClick={undo}>Undo</Button></Show>} />
+  );
+}
+
+// Every extension's latest update on one line, which opens to the list and
+// marks them read. One alone opens Settings > Extensions.
+function UpdatesRow(props: { store: Store; nav: Go; updates: ExtensionUpdate[] }) {
+  const store = useStore(props.store);
+  const [expanded, setExpanded] = createSignal(false);
+  const unread = () => store().notificationList.filter((n) => isRoutineNotification(n) && !n.read_at);
+  const only = () => (props.updates.length === 1 ? props.updates[0] : null);
+  const press = () => {
+    const update = only();
+    for (const n of unread()) attempt(() => props.store.markNotification(n.id));
+    if (update) follow(props.nav, update.path);
+    else setExpanded(!expanded());
+  };
+  return (
+    <>
+      <NoticeRow source="extension" sourceLabel={only() ? undefined : ""} name={only()?.name ?? `${props.updates.length} extensions`} result={only() ? `updated to ${only()!.version}` : "updated"}
+        detail={only() || expanded() ? undefined : props.updates.map((u) => u.name).join(", ")} when={fmtRelative(props.updates[0].at)}
+        unread={unread().length > 0} expanded={only() ? undefined : expanded()} onOpen={press} />
+      <Show when={expanded() && !only()}>
+        <WorkList items={props.updates} class="uc-notice-list">{(u) => (
+          <li><NoticeRow source="extension" name={u().name} result={`updated to ${u().version}`} when={fmtRelative(u().at)} onOpen={() => follow(props.nav, u().path)} /></li>
+        )}</WorkList>
+      </Show>
+    </>
   );
 }

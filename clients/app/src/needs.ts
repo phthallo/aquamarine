@@ -9,7 +9,7 @@ import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
 import { dayOf } from "./zone";
 import { askLater } from "./ask_later";
-import { kindSummary, summaryText } from "./ai_session";
+import { hideUntilSent, kindSummary, laterDismissed, summaryText } from "./ai_session";
 import { fmtDate, fmtFullDate, noteTitle } from "./format";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
@@ -87,14 +87,9 @@ export function agentGroups(from: GroupSources): AgentGroup[] {
 // A group with something to decide; one without has only status.
 export const decides = (g: AgentGroup) => g.sets.length + g.stuck.length + g.followUps.length > 0;
 
-// Changes dismissed on this device whose dismiss is not sent yet: in a
-// workspace with an encrypted collection the server strips a dismissed
-// change, so the dismiss waits until its Undo line goes. Hidden from the
-// list and the count meanwhile.
-const [laterDismissed, setLaterDismissed] = createSignal<ReadonlySet<string>>(new Set());
-export { laterDismissed };
-// The keys of this device's own suggestions in that set, which wait the
-// same way so that each dismiss has its Undo.
+export { hideUntilSent, laterDismissed };
+// The keys of this device's own suggestions in `laterDismissed`, which wait
+// the same way so that each dismiss has its Undo.
 export const laterKey = {
   found: (f: { key: string }) => `found:${f.key}`,
   file: (f: { key: string }) => `file:${f.key}`,
@@ -102,11 +97,6 @@ export const laterKey = {
   offer: (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`,
   start: (w: { id: string }) => `start:${w.id}`
 };
-export function hideUntilSent(ids: string[], hidden: boolean) {
-  const next = new Set(laterDismissed());
-  for (const id of ids) hidden ? next.add(id) : next.delete(id);
-  setLaterDismissed(next);
-}
 
 // A set's title in Needs you: the change itself for one; "<note>: N
 // changes" when every change is to one note; else the changes by kind.

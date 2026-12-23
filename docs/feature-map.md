@@ -138,7 +138,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `instructions_diff.test.tsx`; contract case `agents/self-tuning`
 
 ### Offering Auto
-- **Reach:** Today, the Needs you tab: "You accepted all of <workflow>'s changes N times in 2 weeks. Let it save without asking?" with "Turn on Auto"; "Auto since <day>" under Changes in the open workflow; "Back to Ask" on the notification of the workflow's first run on Auto.
+- **Reach:** Today, the Needs you tab: "You accepted all of <workflow>'s changes N times in 2 weeks. Let it save without asking?" with "Turn on Auto"; the Waiting tab of the notifications popover, "Let <workflow> save without asking?" with the same buttons; "Auto since <day>" under Changes in the open workflow; "Back to Ask" on the notification of the workflow's first run on Auto.
 - **Route:** `go today`, `go workflows`
 - **Behaviour:** [standing agents](behaviour/agents/standing.md#offering-auto).
 - **Proof:** `needs_you.test.tsx`, `notifications.test.tsx`; contract case `agents/auto-offer`

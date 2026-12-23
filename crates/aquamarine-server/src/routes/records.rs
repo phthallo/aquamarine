@@ -491,33 +491,10 @@ pub(crate) async fn by_ids(
             .await?
             .into_iter()
             .unzip(),
-        "Notification" => {
-            let rows = sqlx::query(&format!(
-                "{} AND n.id = ANY($3)",
-                super::notifications::VISIBLE
-            ))
-            .bind(ws.account_id)
-            .bind(user)
-            .bind(ids)
-            .fetch_all(&mut *conn)
-            .await?;
-            let values = rows
-                .iter()
-                .map(|row| {
-                    Ok(json!({
-                        "id": row.try_get::<Uuid, _>("id")?.to_string(),
-                        "kind": row.try_get::<String, _>("kind")?,
-                        "title": row.try_get::<String, _>("title")?,
-                        "body": row.try_get::<Option<String>, _>("body")?,
-                        "path": row.try_get::<Option<String>, _>("path")?,
-                        "data": row.try_get::<Option<Value>, _>("data")?,
-                        "read_at": at(row.try_get("read_at")?, zone),
-                        "created_at": time::json(row.try_get("created_at")?, zone),
-                    }))
-                })
-                .collect::<Result<Vec<_>, sqlx::Error>>()?;
-            (ids_of(&rows)?, values)
-        }
+        "Notification" => super::notifications::by_ids(conn, ws.account_id, user, zone, ids)
+            .await?
+            .into_iter()
+            .unzip(),
         // `data` is Active Record encrypted; until that is ported (with the
         // extension records routes) a plain record answers it as null.
         crate::changes::EXTENSION_RECORD => {

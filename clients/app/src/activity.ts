@@ -1,6 +1,6 @@
 // Receipts: what `GET /activity` answers, and the words a receipt row
 // shows. Loaded with the Activity screen, a record's History and the
-// notifications popover's "Not by you" list, never at startup.
+// notifications panel, never at startup.
 import type { Api } from "./api";
 import type { AiAction } from "./types";
 import { isSentNotification, itemLabel, kindSummary } from "./ai_session";
@@ -48,6 +48,8 @@ export interface ActivityQuery {
   limit?: number;
   // Only changes by others since the member was last away.
   away?: boolean;
+  // Leaves the member's own out.
+  others?: boolean;
 }
 
 export function fetchActivity(api: Api, query: ActivityQuery = {}): Promise<ActivityPage> {
@@ -58,6 +60,7 @@ export function fetchActivity(api: Api, query: ActivityQuery = {}): Promise<Acti
   if (query.after) sent.after = query.after;
   if (query.limit) sent.limit = String(query.limit);
   if (query.away) sent.away = "1";
+  if (query.others) sent.others = "1";
   return api.get<ActivityPage>("/activity", sent);
 }
 
@@ -171,12 +174,18 @@ export function sourceLine(r: Receipt): string {
   const fields = r.items.length === 1 ? changedFields(r.items[0], 3) : "";
   if (fields) parts.push(fields);
   if (r.saves && r.saves > 1) parts.push(`${r.saves} saves`);
+  const status = statusWords(r);
+  if (status) parts.push(status);
+  return parts.join(", ");
+}
+
+// "undone", "failed" or "some failed"; "" where the changes stand.
+export function statusWords(r: Receipt): string {
   const statuses = new Set(r.actions.map((a) => a.status));
   // A sent notification stays sent when the rest of its run is undone.
   const kept = r.actions.some((a) => a.status !== "undone" && !isSentNotification(a));
-  if (statuses.has("undone") && !kept) parts.push("undone");
-  else if (statuses.has("failed")) parts.push(statuses.size === 1 ? "failed" : "some failed");
-  return parts.join(", ");
+  if (statuses.has("undone") && !kept) return "undone";
+  return statuses.has("failed") ? (statuses.size === 1 ? "failed" : "some failed") : "";
 }
 
 // What Undo does for a receipt, when it can work: the AI's own undo while

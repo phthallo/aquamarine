@@ -975,8 +975,8 @@ describe("install, enable, disable, uninstall", () => {
     const list = document.createElement("div");
     document.body.append(list);
     const disposeList = render(() => <Notifications store={b.store} nav={{ go: vi.fn(), task: vi.fn() }} />, list);
-    const row = () => [...list.querySelectorAll<HTMLElement>(".notif")].find((r) => r.querySelector(".title")?.textContent === "People turned on from your other devices");
-    await vi.waitFor(() => expect(row()?.classList.contains("unread")).toBe(true));
+    const row = () => [...list.querySelectorAll<HTMLElement>(".uc-notice")].find((r) => r.textContent!.includes("People turned on from your other devices"));
+    await vi.waitFor(() => expect(row()?.textContent).toMatch(/^Unread:/));
     expect(b.store.unreadCount).toBe(1);
     expect(document.getElementById("note")?.textContent ?? "").not.toContain("other devices");
     // Later changes neither mint another token nor say it again.

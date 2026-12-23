@@ -1185,7 +1185,7 @@
           "scope": [
             "read:notifications"
           ],
-          "description": "The 50 latest notifications, unread first. `data` is null except on `workflow_limited`, where it is `{workflow_id, workflow_name, ran, client {id, name} or integration {provider, name}, unreached}`: the workflow a client's or provider's change or ask started with limited reach, or did not run when `ran` is false, the client or provider, and the kinds of record and outward services the run could not reach."
+          "description": "The 50 latest notifications, unread first, and older ones that still wait. `waits` is true while a workflow's changes wait for a review (`change_ids` are their AI actions' ids) or the question of a `workflow_limited` is unanswered, whether the notification is read or not. `data` is null except on `workflow_limited`, where it is `{workflow_id, workflow_name, ran, client {id, name} or integration {provider, name}, unreached}`: the workflow a client's or provider's change or ask started with limited reach, or did not run when `ran` is false, the client or provider, and the kinds of record and outward services the run could not reach."
         },
         {
           "verbs": [
@@ -1209,7 +1209,7 @@
           ],
           "path": "/activity",
           "scope": "any_read",
-          "description": "Receipts of the changes to the workspace, newest first: `{receipts, next}`. A receipt is one save, or one AI run's changes, as `{id, at, writer {kind, name, extension_id}, count, saves?, items [{record_type, record_id, action, fields, title, present, sealed?, extension_id?, collection?}], actions}`; `actions` are the run's changes, with Undo. Only the record types the session can read are listed, and other members' AI changes are left out. Query: `after` (the last answer's `next`), `limit` (50, at most 200), `writer` (you, ai, workflows, agents, clients or extensions), `record_type` with `record_id` (one record's History), `q` (titles and summaries) and `away=1` (\"While you were away\": only others' changes since `GET /presence` answers `away_since`, none before the first use; it needs `read:workspace`)."
+          "description": "Receipts of the changes to the workspace, newest first: `{receipts, next}`. A receipt is one save, or one AI run's changes, as `{id, at, writer {kind, name, extension_id}, count, saves?, items [{record_type, record_id, action, fields, title, present, sealed?, extension_id?, collection?}], actions}`; `actions` are the run's changes, with Undo. Only the record types the session can read are listed, and other members' AI changes are left out. Query: `after` (the last answer's `next`), `limit` (50, at most 200), `writer` (you, ai, workflows, agents, clients or extensions), `record_type` with `record_id` (one record's History), `q` (titles and summaries), `others=1` (without the member's own changes) and `away=1` (\"While you were away\": only others' changes since `GET /presence` answers `away_since`, none before the first use; it needs `read:workspace`)."
         },
         {
           "verbs": [

@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { ApiError, Superseded, type SealedNote, type SealedRecord } from "./api";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
@@ -875,6 +876,23 @@ export const isDraftAction = (action: AiAction) => action.tool === "notes_create
 // A sent notification isn't a change, and can't be undone with the rest of
 // its run.
 export const isSentNotification = (action: AiAction) => action.tool === "notify_me" && action.status === "applied";
+// A workflow's question whether it may save without asking
+// (routes/ai/auto_offer.rs). The server keeps it among the proposed changes.
+export const AUTO_OFFER = "workflows_set_level";
+
+// Changes dismissed on this device whose dismiss is not sent yet: in a
+// workspace with an encrypted collection the server strips a dismissed
+// change, so the dismiss waits until its Undo line goes. Hidden from the
+// list and the counts meanwhile. The bell counts at start-up, when `needs.ts`
+// isn't loaded.
+const [laterDismissed, setLaterDismissed] = createSignal<ReadonlySet<string>>(new Set());
+export { laterDismissed };
+export function hideUntilSent(ids: string[], hidden: boolean) {
+  const next = new Set(laterDismissed());
+  for (const id of ids) hidden ? next.add(id) : next.delete(id);
+  setLaterDismissed(next);
+}
+
 export const sentText = (n: number) => (n === 1 ? "Notification sent" : `${n} notifications sent`);
 
 export function groupActions(run: AiRun): Group[] {
