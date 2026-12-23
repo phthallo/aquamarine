@@ -12,6 +12,7 @@ import { openEvent, openFoundRecord } from "./open_reference";
 import { recentOpened } from "../recent";
 import { isClosed, isWontDo } from "../task_status";
 import { useStore } from "../solid";
+import { holds, shortLead, Snippet, snippetOf } from "../ui/snippet";
 
 export type { Icon };
 
@@ -26,6 +27,9 @@ export interface PaletteItem extends Command {
   // A record's day or time after its kind: "Today", "12:00". Called only
   // for the rows shown.
   detail?: (() => string) | undefined;
+  // The line of its text that matched, when its name doesn't say why it is
+  // in the list. Called only for the rows shown.
+  line?: (() => { text: string; query: string } | undefined) | undefined;
   // Its place among the actions offered while nothing is typed.
   suggested?: number | undefined;
   // The record it names, for the right-click menu (menu_target.ts).
@@ -177,9 +181,15 @@ export function paletteSearch(props: SearchProps) {
       try {
         const r = await s.search(q);
         if (mine !== generation) return;
+        // The words searched for, without any filters typed with them.
+        const words = r.query;
+        const line = (name: string, row: Parameters<typeof snippetOf>[0]) => () => {
+          const text = holds(name, words) ? "" : shortLead(snippetOf(row, words), words);
+          return text ? { text, query: words } : undefined;
+        };
         setRemote([
-          ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),
-          ...r.tasks.map((t) => ({ label: t.title, kind: taskKind(t), detail: () => taskDetail(s, t), glyph: taskGlyph(t), run: () => props.nav.task(t.id), of: { "data-ref": `task:${t.id}` } })),
+          ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", line: line(noteTitle(p), p), glyph: p.icon || FileText, run: () => props.nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),
+          ...r.tasks.map((t) => ({ label: t.title, kind: taskKind(t), line: line(t.title, { snippet: t.snippet, body: t.notes }), detail: () => taskDetail(s, t), glyph: taskGlyph(t), run: () => props.nav.task(t.id), of: { "data-ref": `task:${t.id}` } })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id), of: { "data-routine": routine.id } })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }), of: { "data-ref": `project:${p.id}` } })),
           ...r.events.map((e) => ({ label: e.title, kind: "Event", detail: () => eventDetail(s, e), glyph: CalendarDays, run: () => openEvent(s, props.nav, e), of: { "data-ref": `event:${e.id}` } })),
@@ -231,16 +241,25 @@ export function paletteSearch(props: SearchProps) {
     });
   });
   const items = () => sections().flatMap((sec) => sec.items);
-  // The highlighted row, kept when the server's results arrive and move it.
+  const show = (row: number) => document.getElementById(`palette-opt-${row}`)?.scrollIntoView?.({ block: "nearest" });
+  // The highlighted row, kept when the server's results arrive and move it if
+  // the person moved to it or its name has the words. "Ask AI about …" quotes
+  // them, so it is kept; "Search everything for …" gives way to a result.
   let pinned: string | null = null;
+  let moved = false;
+  const keeps = (item: PaletteItem) => moved || (item.kind !== "Search" && (score(query(), item) ?? 0) > LOOSE);
   createEffect(on(items, (list) => {
     const at = pinned == null ? -1 : list.findIndex((i) => itemKey(i) === pinned);
-    if (at >= 0) return setSelected(at);
+    if (at >= 0) {
+      if (at !== selected()) { setSelected(at); show(at); }
+      return;
+    }
     const n = Math.min(selected(), Math.max(0, list.length - 1));
     setSelected(n);
-    pinned = list[n] ? itemKey(list[n]) : null;
+    pinned = list[n] && keeps(list[n]) ? itemKey(list[n]) : null;
   }));
   function select(to: number) {
+    moved = true;
     setSelected(to);
     const item = items()[to];
     pinned = item ? itemKey(item) : null;
@@ -253,7 +272,7 @@ export function paletteSearch(props: SearchProps) {
   }
   function move(to: number) {
     select(to);
-    document.getElementById(`palette-opt-${to}`)?.scrollIntoView?.({ block: "nearest" });
+    show(to);
   }
   function keydown(e: KeyboardEvent) {
     if (e.key === "ArrowDown") { move(Math.min(items().length - 1, selected() + 1)); e.preventDefault(); }
@@ -262,6 +281,7 @@ export function paletteSearch(props: SearchProps) {
   }
   function type(text: string) {
     pinned = null;
+    moved = false;
     setSelected(0);
     setQuery(text);
   }
@@ -295,6 +315,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
                   <Glyph of={item.glyph} /><span class="label">{item.label}</span>
                   <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
                   <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
+                  <Show when={item.line?.()}>{(line) => <Snippet {...line()} />}</Show>
                 </li>
               );
             }}</For>

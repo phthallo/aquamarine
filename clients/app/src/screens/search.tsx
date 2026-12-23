@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, D
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
+import { Snippet, snippetOf } from "~/ui/snippet";
 import { TaskRow } from "./tasks";
 import { createListSelection, SelectionSlot } from "../views/selection";
 import { LoadState } from "./load_state";
@@ -36,26 +37,6 @@ const collectionWords = (collection: string) => {
   const words = collection.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
-
-// The page's line around the match: the server's, or from the body on this
-// device (sealed notes are searched here). Cut as views.rs `snippet` does.
-function snippetOf(page: SearchResults["pages"][number], query: string) {
-  if (page.snippet || !page.body || !query) return page.snippet ?? "";
-  const text = page.body.split(/\s+/).filter(Boolean).join(" ");
-  const at = text.toLowerCase().indexOf(query.toLowerCase());
-  if (at < 0) return "";
-  const reach = Math.max(0, at - 20);
-  const space = text.indexOf(" ", reach);
-  const start = reach === 0 || text[reach - 1] === " " || space < 0 || space >= at ? reach : space + 1;
-  const end = Math.min(text.length, at + query.length + 80);
-  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
-}
-
-// The line with each place the query occurs in bold.
-function Snippet(props: { text: string; query: string }) {
-  const parts = () => props.text.split(new RegExp(`(${props.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "i"));
-  return <span class="snippet"><For each={parts()}>{(part, i) => (i() % 2 ? <b>{part}</b> : part)}</For></span>;
-}
 
 // The chip menu's words for switching a filter to `f`, its opposite.
 function oppositeWords(f: SearchFilters, key: FilterKey) {

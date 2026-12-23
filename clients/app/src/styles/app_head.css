@@ -71,8 +71,8 @@
 .head-field:focus-within kbd { border-color: var(--line-strong); color: var(--ink-3); }
 .head-results { position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-popover); box-sizing: border-box; width: 100%; margin: 0; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover, var(--bg)); color: var(--ink); box-shadow: var(--shadow); }
 .head-results > ul { max-height: min(60vh, 520px); }
-/* The list is as wide as the field, down to 240px, so each row stays on one line. */
-.head-search:not(.phone) .head-results li[role="option"] .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The list is as wide as the field, down to 240px, so each name stays on one line. */
+.head-search:not(.phone) .head-results li[role="option"] .label { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head-search:not(.phone) .head-results li[role="option"] :is(.kind, kbd) { flex: none; white-space: nowrap; }
 
 /* Phones: the top bar turns into the field with Cancel; the results fill
