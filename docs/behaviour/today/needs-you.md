@@ -113,7 +113,7 @@ Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes 
 
 ### Becoming extended
 
-- **"Why?".** Opens a line under the actions: the run's own reply, fetched when it is opened, or "The workflow <name> proposed these." when the run left no reply and a workflow made it, or "The AI didn't say why.". While the reply loads the line is empty. Pressing it again closes it.
+- **"Why?".** Opens a line under the actions: the run's own reply; when it left none, "The workflow <name> proposed these." for a workflow's run, or what the member wrote, "You wrote: “<message>”", cut to three lines, for any other. With neither, as when the message was cleared because the workspace is encrypted, it says "The message for this change isn't kept." The run is fetched when the line is opened, and the line is empty while it loads. If that fails it says "Couldn't load this. Try again." and pressing "Why?" again fetches it again; otherwise pressing it again closes the line. An MCP client's change has no run, so it has no "Why?".
 - **Ticks.** Unticking a change also unticks the changes that use what it makes; "Add all" then reads "Accept <n>" ([proposed actions](../ai/proposed-actions.md)).
 - **"Answer" on an extension question.** The tray's write box turns to that question: its label reads "Answer: <question>", with the extension's placeholder or "Answer", and a Cancel.
 
@@ -224,6 +224,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows the new values on a set's change lines, in the member's date format"
   - "shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens"
   - "puts an agent's AI limit and pause beside its name, and an agent with nothing to decide in the status section"
+  - "loads a run only on Why?, which tells what the member wrote when there is no reply, and loads it again after a failure"
   - "names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open"
   - "shows a quiet line for each watched page that can't be read, whose Stop watching stops it"
   - "groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out"

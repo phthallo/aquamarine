@@ -471,13 +471,17 @@ describe("the answer card", () => {
     store.stop();
   });
 
-  it("reads out that a run only sent a notification", async () => {
-    const { store, ai } = await open("inbox", {}, [], { actions: [{ id: "a1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, undoable: false }] });
+  const badges = (id: string) => ({ id, tool: "tasks_create", summary: "Create task “Print badges”", arguments: { title: "Print badges" } });
+  it.each([
+    ["1 change proposed, Notification sent", [{ id: "a1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, undoable: false }, badges("a2")]],
+    ["1 change proposed, 1 change saved", [badges("a1"), badges("a2")]]
+  ])("reads out %s for a run without a reply whose first change is applied", async (words, actions) => {
+    const { store, ai } = await open("inbox", {}, [], { actions });
     await ai.fetch("https://s/api/v1/ai/actions/a1/apply", { method: "POST" });
     ctrlJ();
     await wait();
-    type(box(), "tell me when the badges are printed");
-    await vi.waitFor(() => expect(card()?.querySelector('[aria-live="polite"]')?.textContent).toBe("Notification sent"));
+    type(box(), "print the badges");
+    await vi.waitFor(() => expect(card()?.querySelector('[aria-live="polite"]')?.textContent).toBe(words));
     store.stop();
   });
 

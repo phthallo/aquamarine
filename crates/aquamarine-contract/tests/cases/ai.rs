@@ -104,6 +104,14 @@ pub const CASES: &[Case] = &[
         capture_without_text,
     ),
     case(
+        "ai/run-that-only-proposes-ends-without-text",
+        proposal_without_text,
+    ),
+    case(
+        "ai/device-run-that-only-proposes-ends-without-text",
+        device_proposal_without_text,
+    ),
+    case(
         "ai/pointed-projects-days-and-records-reach-the-prompt",
         pointed_context,
     ),
@@ -5547,6 +5555,153 @@ fn capture_without_text(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// A model that proposes a task and ends with no text, then answers the
+/// next message.
+const PROPOSES_SILENTLY: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_make","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"Weed\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    SILENT[0],
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Nothing else."},"finish_reason":"stop"}]}"#,
+];
+
+/// A run that proposes a change and ends without text is done, with an
+/// empty reply. The next message sends the model no empty reply and says
+/// once that the change waits, also where a device starts from the earlier
+/// messages as text.
+fn proposal_without_text(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let listener = listen_in_turn(port, requests.clone(), stop.clone(), PROPOSES_SILENTLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Remote", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "selected": true }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Add weeding" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/error", Value::Null)?;
+        done.same("/reply", json!(""))?;
+        done.same("/actions/0/summary", json!("Create task “Weed”"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+
+        let next = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Anything else?", "conversation_id": run }),
+        )?;
+        finished(&ws, &aquamarine_contract::id_of(&next.body)?)?
+            .same("/reply", json!("Nothing else."))?;
+        let sent: Value = {
+            let requests = requests.lock().map_err(|e| e.to_string())?;
+            let last = requests.last().ok_or("the model got no request")?;
+            serde_json::from_str(&last.body).map_err(|e| e.to_string())?
+        };
+        let messages = sent["messages"].as_array().cloned().unwrap_or_default();
+        let empty = |m: &Value| {
+            m["role"] == json!("assistant")
+                && m["tool_calls"].is_null()
+                && m["content"].as_str().is_none_or(|s| s.trim().is_empty())
+        };
+        let waits = "Create task “Weed”: still waiting for the user";
+        let asked = messages
+            .last()
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default();
+        if messages.iter().any(empty) || asked.matches(waits).count() != 1 {
+            return Err(format!(
+                "the next request: {}",
+                aquamarine_contract::excerpt(&sent)
+            ));
+        }
+
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1", "local": true, "selected": true }),
+        )?;
+        let offered = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "And now?", "conversation_id": run }),
+        )?;
+        offered.status(202)?;
+        let opening = offered.at("/device_loop/opening");
+        let opening = opening.as_str().unwrap_or_default();
+        if !opening.starts_with(
+            "<earlier>\nUser: Add weeding\nUser: Anything else?\nYou: Nothing else.\n</earlier>",
+        ) || opening.matches(waits).count() != 1
+        {
+            return Err(format!("the opening is {opening:?}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A run a device drives that proposed a change may finish without a reply;
+/// one that did nothing says that the model sent nothing. A message after a
+/// stopped run says once that the stopped run's change waits.
+fn device_proposal_without_text(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1", "local": true, "selected": true }),
+    )?;
+    let ask = |prompt: &str, conversation: Option<&str>| -> Result<(String, String), String> {
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": prompt, "conversation_id": conversation }),
+        )?;
+        started.status(202)?;
+        let opening = started.at("/device_loop/opening");
+        Ok((
+            aquamarine_contract::id_of(&started.body)?,
+            opening.as_str().unwrap_or_default().to_string(),
+        ))
+    };
+    let propose = |run: &str| {
+        ws.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": [{ "id": "a", "name": "tasks_create", "arguments": { "title": "Weed" } }] }),
+        )?
+        .same("/results/0/is_error", json!(false))
+    };
+    let finish = |run: &str| {
+        ws.post(
+            &format!("/ai/runs/{run}/finish"),
+            json!({ "reply": null, "failed": false }),
+        )
+    };
+
+    let (proposed, _) = ask("Add weeding", None)?;
+    propose(&proposed)?;
+    let done = finish(&proposed)?;
+    done.same("/status", json!("done"))?;
+    done.same("/reply", json!(""))?;
+    done.same("/actions/0/status", json!("proposed"))?;
+
+    let (silent, _) = ask("What's on today?", None)?;
+    finish(&silent)?.same(
+        "/reply",
+        json!("The model sent an empty answer. Try again."),
+    )?;
+
+    let (stopped, _) = ask("Add weeding", None)?;
+    propose(&stopped)?;
+    ws.post(&format!("/ai/runs/{stopped}/cancel"), json!({}))?;
+    let (_, opening) = ask("Anything else?", Some(&stopped))?;
+    let waits = "Create task “Weed”: still waiting for the user";
+    if !opening.starts_with("Anything else?") || opening.matches(waits).count() != 1 {
+        return Err(format!("the opening is {opening:?}"));
+    }
+    Ok(())
 }
 
 /// The `<context>` JSON of the first user message a model was sent.

@@ -220,6 +220,34 @@ describe("Needs you", () => {
     expect(needsCount(store)).toBe(5);
   });
 
+  it("loads a run only on Why?, which tells what the member wrote when there is no reply, and loads it again after a failure", async () => {
+    const loads: string[] = [];
+    const wrote = (fetch: Fetch): Fetch => async (input, init) => {
+      const id = /\/ai\/runs\/(r\d)$/.exec(String(input))?.[1];
+      if (!id) return fetch(input, init);
+      loads.push(id);
+      if (loads.length === 1) return Response.json({ error: "Down" }, { status: 500 });
+      // r2's message was cleared.
+      return Response.json({ ...(await (await fetch(input, init)).json()), prompt: id === "r1" ? "sort out the bank and rent" : "" });
+    };
+    const { store, cards } = await open([task("a4", "Book the hall", "r2")], { needs: [] }, wrote);
+    await vi.waitFor(() => expect(cards()).toHaveLength(3));
+    store.changed();
+    const card = (title: string) => cards().find((c) => c.textContent!.includes(title))!;
+    const says = (title: string) => card(title).querySelector(".needs-why")?.textContent;
+    // The change without a run came from an MCP client.
+    expect(buttonIn(card("Water the plants"), "Why?")).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(loads).toEqual([]);
+    buttonIn(card("Pay rent"), "Why?").click();
+    await vi.waitFor(() => expect(says("Pay rent")).toBe("Couldn't load this. Try again."));
+    buttonIn(card("Pay rent"), "Why?").click();
+    await vi.waitFor(() => expect(says("Pay rent")).toBe("You wrote: “sort out the bank and rent”"));
+    buttonIn(card("Book the hall"), "Why?").click();
+    await vi.waitFor(() => expect(says("Book the hall")).toBe("The message for this change isn't kept."));
+    expect(loads).toEqual(["r1", "r1", "r2"]);
+  });
+
   it("names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open", async () => {
     const description = "Requested on [https://s/p/intro](https://s/p/intro) by Sam Lee (sam@example.com).\n\n> About the venue\n> [click](https://x) **now**\n";
     const booking = { id: "b1", run_id: "rb", booking: "Booking request from Sam Lee", tool: "events_create", summary: "Create event “Intro call with Sam Lee” at Mon 21 Dec 11:00", arguments: { title: "Intro call with Sam Lee", description } };
