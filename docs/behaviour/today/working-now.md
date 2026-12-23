@@ -112,7 +112,7 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab. Press
 | `step_count` | The number of steps in all. |
 | `browser` | On a browser task only: its state, its sites with their last steps, and what waits for the member. |
 
-`finished` holds up to 10 runs that ended in the last 7 days, the latest first: the last of each conversation or session, one for all of a workflow's that left nothing, one for all of a workflow's with a change that was dismissed and none left, one for those whose changes were all undone, and one for all of a workflow's that failed with the same error and left nothing. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, and records of changes made without a run. Each has:
+`finished` holds up to 10 runs that ended in the last 7 days, the latest first: the last of each conversation or session, one for all of a workflow's that left nothing, one for all of a workflow's with a change that was dismissed and none left, one for those whose changes were all undone, and one for all of a workflow's that failed with the same error and left nothing. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, records of changes made without a run, and captures that only started a workflow, once that workflow has a later run. The server does not store which run a capture started, so any later run of that workflow counts, also one that its schedule started. A capture that stays in the daily note, got a reply, linked words or changed something is listed. Each has:
 
 | Field | Meaning |
 |---|---|

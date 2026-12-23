@@ -14,6 +14,10 @@ pub const CASES: &[Case] = &[
     case("working/finished-same-failures-in-one-row", same_failures),
     case("working/finished-dismissed-or-undone", decided),
     case("working/finished-waiting-for-a-device", saving),
+    case(
+        "working/finished-without-a-workflows-start",
+        workflow_started,
+    ),
     case("working/stop-ends-a-run-and-its-session", stop),
 ];
 
@@ -525,6 +529,81 @@ fn finished(env: &Env) -> Outcome {
         Body::None,
     )?
     .same("/finished", json!([]))?;
+    Ok(())
+}
+
+/// A capture that only started a workflow is left out, for the workflow's own
+/// row. One whose workflow has not run since, that also answered, or that
+/// stays in the daily note is listed, and so is the message before it in the
+/// conversation.
+fn workflow_started(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agenda = workflow(&ws, "Stand-up agenda")?;
+    let review = workflow(&ws, "Weekly review")?;
+    let start = |w: Uuid| json!({ "type": "workflow", "id": w.to_string(), "name": "" });
+    let only_start = |w: Uuid| json!([{ "type": "not_journal" }, start(w)]);
+    let capture = |prompt: &str, blocks: Value, reply: &str, minutes| {
+        let id = ended(
+            &ws,
+            prompt,
+            json!({ "capture": true }),
+            None,
+            "done",
+            minutes,
+        )?;
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET blocks = $2, reply = $3 WHERE id = $1")
+                .bind(id)
+                .bind(blocks)
+                .bind(reply.to_string()),
+        )?;
+        Ok::<Uuid, String>(id)
+    };
+    // A run from before the capture is no sign that the capture's start worked.
+    let before = ended(&ws, "Review", json!({}), Some(review), "done", 1)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET created_at = created_at - interval '1 day' WHERE id = $1")
+            .bind(before),
+    )?;
+    // Nor is a row that only records a change to the workflow.
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(run(
+            &ws,
+            "Tune",
+            json!({}),
+            Some(review),
+        )?),
+    )?;
+    let started = capture("kick off the stand-up agenda", only_start(agenda), "", 2)?;
+    let unstarted = capture("run my weekly review", only_start(review), "", 3)?;
+    let answered = capture(
+        "agenda, and when is lunch?",
+        only_start(agenda),
+        "At noon.",
+        4,
+    )?;
+    let earlier = capture("Lunch with Sam", json!([]), "", 5)?;
+    let noted = capture(
+        "Finished the essay, run the agenda",
+        json!([start(agenda)]),
+        "",
+        6,
+    )?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET conversation_id = $2 WHERE id = $1")
+            .bind(earlier)
+            .bind(started),
+    )?;
+    let ran = ended(&ws, "Agenda", json!({}), Some(agenda), "done", 0)?;
+
+    let resp = ws.get("/working")?;
+    resp.ok()?;
+    let list = resp.at("/finished").as_array().ok_or("no finished list")?;
+    let ids: Vec<&str> = list.iter().filter_map(|r| r["id"].as_str()).collect();
+    let wanted = [ran, before, unstarted, answered, earlier, noted].map(|id| id.to_string());
+    if ids != wanted {
+        return Err(format!("expected {wanted:?}, got {list:?}"));
+    }
     Ok(())
 }
 
