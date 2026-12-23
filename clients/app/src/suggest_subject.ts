@@ -1,6 +1,7 @@
 // What a dismissed suggestion was about, and whether another one is about
 // the same thing, so a dismissal outlives edits to its sentence.
 import { typoDistance } from "./fuzzy";
+import { RELATIONS, shortFor } from "./people_words";
 import type { Store } from "./store";
 import { sentenceBounds } from "./suggest_card";
 import { dismissedPeople, noteDecisions, removeDecisions } from "./suggest_decisions";
@@ -26,7 +27,9 @@ const BEFORE_NAME = new Set("call ring phone text txt email message msg tell ask
 // Verbs that need the words after them to say which plan it is.
 const ACTIONS = new Set([...ERRAND, ...BEFORE_NAME, "get", "do", "make", "go", "talk", "start"]);
 
-interface Word { word: string; time: boolean; filler: boolean }
+// `capital`: written with one, and not only because it starts a sentence.
+// `gap`: what stands between the word before and this one.
+interface Word { word: string; time: boolean; filler: boolean; capital: boolean; gap: string }
 
 // The layer asks about every suggestion against every dismissal on each
 // keystroke, so a text is read once.
@@ -58,7 +61,9 @@ const words = once((text): Word[] => {
     const after = found[i + 1]?.[0] ?? "";
     // "call Will", "see may friday", but not "see 5 May" or "in May".
     const name = NAME_TOO.has(word) && !/^\d/.test(after) && (BEFORE_NAME.has(before) || (word === "will" && /^W/.test(m[0]) && /[\p{L}\p{N},]\s+$/u.test(clean.slice(0, m.index))));
-    return { word, time: !name && timeWord(word), filler: !name && FILLER.has(word) };
+    const capital = /^\p{Lu}/u.test(m[0]) && /[\p{L}\p{N},]\s+\S?$/u.test(clean.slice(0, m.index));
+    const last = found[i - 1];
+    return { word, time: !name && timeWord(word), filler: !name && FILLER.has(word), capital, gap: clean.slice(last ? last.index + last[0].length : 0, m.index) };
   });
 });
 
@@ -94,6 +99,98 @@ function sameName(a: string, b: string, inNote: boolean): boolean {
   return short.every((w) => has(long, w));
 }
 const sharedName = (a: string[] | undefined, b: string[] | undefined, inNote: boolean) => (a ?? []).some((x) => (b ?? []).some((y) => sameName(x, y, inNote)));
+
+// Verbs that a person's name follows. "send" and "give" need more to go by:
+// "send tim the lease", "send the lease to tim".
+const CONTACT = new Set([...BEFORE_NAME, "remind", "ping", "contact", "chase"]);
+const WRITES = new Set(["text", "txt", "email", "message", "msg"]);
+const HANDS_OVER =new Set(["send", "give"]);
+const DETERMINER = new Set("the a an my our your his her their this that these those some".split(" "));
+// Words in a name's place that may stand for anyone, or name nobody.
+const NOT_A_NAME = new Set("him her them you everyone everybody someone anyone people team folks guys family landlord dentist doctor vet plumber electrician agent lawyer accountant teacher gp hr reception client customer school office work reception support insurance bank council if whether how what when where why who which back up off out over around again asap now tho though".split(" "));
+// Relatives a person has few of, so two of them are two people.
+const KIN = new Set(["mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle"]);
+const HONORIFIC = /^(?:dr|mr|mrs|ms|mx|miss|prof|professor)$/;
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+// Numbers that are part of a day, a time or a length of time.
+const TIME_NUMBER = new RegExp(`\\d{4}-\\d\\d-\\d\\d(?:t[\\d:]+)?|\\b\\d{1,2}[:.]\\d\\d\\b|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b|\\b\\d+\\s*(?:am|pm|st|nd|rd|th|h|hours?|hrs?|mins?|minutes?|days?|weeks?|months?|years?)\\b|\\b\\d{1,2}\\s+(?:of\\s+)?${MONTH}|\\b${MONTH}\\s+\\d{1,2}\\b|\\b(?:at|by|until|till|before|from)\\s+\\d{1,2}\\b|\\b(?:19|20)\\d\\d\\b`, "g");
+
+// `kin` is set for "mum" and the like, which may be anyone's name.
+interface Person { first: string; last: string; titled: boolean; kin: string }
+
+// The person named at `i`, and where the words after the name start.
+function personAt(all: Word[], i: number): [Person, number] | null {
+  const titled = HONORIFIC.test(all[i]?.word ?? "");
+  if (titled) i++;
+  const naming = (w: Word | undefined) => !!w && !w.time && !w.filler && !NOT_A_NAME.has(w.word) && !ACTIONS.has(w.word);
+  const w = all[i];
+  if (!naming(w)) return null;
+  const next = all[i + 1];
+  const runsOn = naming(next) && !next.gap.trim();
+  if (Object.hasOwn(RELATIONS, w.word)) {
+    const kin = RELATIONS[w.word];
+    if (runsOn && (next.capital || kin === "aunt" || kin === "uncle")) return personAt(all, i + 1);
+    return KIN.has(kin) ? [{ first: "", last: "", titled, kin }, i + 1] : null;
+  }
+  const last = runsOn && (next.capital || titled) ? next.word : "";
+  return [{ first: w.word, last, titled, kin: "" }, i + (last ? 2 : 1)];
+}
+
+function peopleIn(all: Word[]): Person[] {
+  const out: Person[] = [];
+  all.forEach((w, i) => {
+    let named: [Person, number] | null = null;
+    if (HANDS_OVER.has(w.word)) {
+      named = personAt(all, i + 1);
+      if (named && !DETERMINER.has(all[named[1]]?.word)) named = null;
+      const to = all.findIndex((x, j) => j > i && (x.word === "to" || ACTIONS.has(x.word)));
+      if (!named && all[to]?.word === "to") named = personAt(all, to + 1);
+    } else if (CONTACT.has(w.word) || (w.word === "to" && /^(?:talk|speak)$/.test(all[i - 1]?.word ?? ""))) {
+      named = personAt(all, i + 1);
+      // "email invoice to sam" is not about someone called Invoice.
+      if (named && WRITES.has(w.word) && all[named[1]]?.word === "to" && !all[i + 1].capital) named = null;
+    }
+    // "sam, tim and dana"
+    while (named) {
+      out.push(named[0]);
+      let at: number = named[1];
+      if (all[at]?.word === "and") at++;
+      else if (!/[,&+/]/.test(all[at]?.gap ?? "")) break;
+      named = personAt(all, at);
+    }
+  });
+  return out;
+}
+
+const namedIn = once((text) => {
+  const bare = text.normalize("NFD").replace(/\p{M}/gu, "");
+  const people = peopleIn(words(bare).map((w) => ({ ...w, word: w.word.replace(/'s?$/, "") })));
+  const numbers = [...bare.toLowerCase().replace(TIME_NUMBER, " ").matchAll(/(?<![\p{L}\d.])\d+(?:\.\d+)*(?![\p{L}\d])/gu)].map((m) => m[0]);
+  return { people, numbers };
+});
+
+// Dana is not short for Dan.
+const shortened = (a: string, b: string) => shortFor(a, b) && !(b.startsWith(a) && b.length - a.length < 2);
+// "jhon" for "john".
+const swapped = (a: string, b: string) => a.length === b.length && a.length >= 3 && [...a].some((c, i) => i > 0 && a.slice(0, i - 1) + c + a[i - 1] + a.slice(i + 1) === b);
+const sameWord = (a: string, b: string) => !!a && !!b && (near(a, b) || swapped(a, b) || shortened(a, b) || shortened(b, a));
+
+function maybeSame(p: Person, q: Person): boolean {
+  if (p.kin || q.kin) return !p.kin || !q.kin || p.kin === q.kin;
+  const [first, last] = [sameWord(p.first, q.first), sameWord(p.last, q.last)];
+  if (p.last && q.last && !p.titled && !q.titled) return first && last;
+  return first || last || sameWord(p.first, q.last) || sameWord(p.last, q.first);
+}
+
+// Whether two texts are about different people or numbers, such as "call tim
+// about the lease" and "call sam about the lease". A name or number that
+// only one of them has does not count, nor does a role or a pronoun beside a
+// name: "the dentist" may be Dr Patel.
+export function namesDiffer(a: string, b: string): boolean {
+  const [x, y] = [namedIn(a), namedIn(b)];
+  if (x.people.length && y.people.length && !x.people.some((p) => y.people.some((q) => maybeSame(p, q)))) return true;
+  return x.numbers.some((n) => !y.numbers.includes(n)) && y.numbers.some((n) => !x.numbers.includes(n));
+}
 
 type Data = NonNullable<SuggestionDecision["data"]>;
 

@@ -7,7 +7,7 @@ import { journalEntries } from "./journal";
 import { LINK_LINE, linkWords } from "./journal_links";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "./ai_suggest";
 import { aiSuggestionsOn, savedAutonomy } from "./suggest_setting";
-import { isDismissed, planSubject } from "./suggest_subject";
+import { isDismissed, namesDiffer, planSubject } from "./suggest_subject";
 import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
 import { wallClock } from "./zone";
@@ -86,8 +86,9 @@ export async function journalSweep(store: Store, day: string, after: string | nu
     });
     for (const s of answer.suggestions) {
       const entry = batch[Number(s.paragraph_id)];
-      if (!entry || !wanted(s) || openTwin(store, s.fields.title!)) continue;
+      if (!entry) continue;
       const quote = entry.sent.slice(s.span[0], s.span[1]);
+      if (!wanted(s, quote, candidates) || openTwin(store, s.fields.title!)) continue;
       const key = `ai|task|${quote.toLowerCase()}`;
       const about = planSubject(s.fields, entry.sent, s.span[0], s.span[1]);
       if (seen.has(key) || isDismissed(decided, [], { key, kind: "task", text: quote, about }, () => entries.filter((e) => e !== entry).map((e) => e.sent))) continue;
@@ -106,8 +107,12 @@ function withoutFiles(store: Store, text: string) {
   return text.split("\n").filter((line) => !LINK_LINE.test(line)).join("\n").replace(FILE_LINK, (link, title?: string) => (title && store.linkTarget(title) ? link : "")).replace(/ {2,}/g, " ").trim();
 }
 
-function wanted(s: AiSuggestion) {
-  return s.kind === "task" && !!s.fields.title && s.confidence >= AT_LEAST && (s.owner ?? 1) >= AT_LEAST && !(s.same_as && s.same_as.p >= AT_LEAST);
+function wanted(s: AiSuggestion, quote: string, open: { id: string; title: string }[]) {
+  if (s.kind !== "task" || !s.fields.title || s.confidence < AT_LEAST || (s.owner ?? 1) < AT_LEAST) return false;
+  if (!s.same_as || s.same_as.p < AT_LEAST) return true;
+  // The model may take a task for the same one although it names someone else.
+  const same = open.find((t) => t.id === s.same_as!.id);
+  return !!same && namesDiffer(quote, same.title);
 }
 
 // The task an item adds, linked to its entry.

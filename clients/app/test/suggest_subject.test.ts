@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { forgetDecision, isDismissed, planSubject, type Proposed } from "../src/suggest_subject";
+import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../src/suggest_subject";
 import { dismissedPeople, noteDecisions, recordDecision } from "../src/suggest_decisions";
 import { isLocal, Store } from "../src/store";
 import type { SuggestionDecision, SuggestionSubject } from "../src/types";
@@ -74,6 +74,71 @@ describe("a dismissed task or event", () => {
     const hides = (p: Proposed) => isDismissed([old], [], p, () => []);
     expect(hides(plan("task", "[pls call the landlord on friday]", "Call the landlord", FRI))).toBe(true);
     expect(hides(plan("task", "[call the landlord on monday]", "Call the landlord", "2026-12-28"))).toBe(false);
+  });
+});
+
+describe("whether a line names someone or something else than a task", () => {
+  it.each<[line: string, task: string, differ: boolean]>([
+    ["call tim on friday about the lease and the keys", "call sam about the lease and the keys", true],
+    ["Call Tim about the lease", "Call Sam about the lease", true],
+    ["lunch with Tom friday", "lunch with Tim", true],
+    ["call dan about the lease", "call Dana about the lease", true],
+    ["call mum about the lease", "call dad about the lease", true],
+    ["call aunt sarah about the lease", "call aunt jane about the lease", true],
+    ["call Sam Lee about the lease", "call Sam Smith about the lease", true],
+    ["ask dr lee about the results", "ask dr smith about the results", true],
+    ["meet sam with the notes", "meet tim with the notes", true],
+    ["call tim about sam's lease", "call sam about the lease", true],
+    ["call will about the lease", "call sam about the lease", true],
+    ["send the notes to Ana", "send the notes to Bob", true],
+    ["send tim the lease", "send sam the lease", true],
+    ["send tim the lease", "send the lease to sam", true],
+    ["talk to tim about the lease", "talk to sam about the lease", true],
+    ["speak to tim about the lease", "call sam about the lease", true],
+    ["call sam and tim about the lease", "call ana, max & bob about the lease", true],
+    ["pay invoice 12 on friday", "pay invoice 13", true],
+    // A role or a pronoun may be the person.
+    ["call the dentist about my tooth", "call Dr Patel about my tooth", false],
+    ["ring the landlord about the leak", "ring sam about the leak", false],
+    ["ring landlord about the leak", "ring sam about the leak", false],
+    ["call him back about the lease", "call sam about the lease", false],
+    ["call mum about the lease", "call sarah about the lease", false],
+    // One of several people.
+    ["call sam and tim about the lease", "call tim about the lease", false],
+    ["call sam & tim about the lease", "call tim about the lease", false],
+    ["call sam, max and tim about the lease", "call tim about the lease", false],
+    // Words that aren't a person after a verb such as "call".
+    ["buy a gift for mum", "buy a gift for her birthday", false],
+    ["get the keys from sam", "get keys from the office", false],
+    ["pay the power bill", "pay electricity bill", false],
+    ["pay off the credit card", "pay credit card", false],
+    ["send the CV to Google", "send my Resume to Google", false],
+    ["send invoice to sam", "send sam the invoice", false],
+    ["email invoice to sam", "email sam the invoice", false],
+    // Two letters swapped.
+    ["call jhon about the lease", "call john about the lease", false],
+    ["call sma about the lease", "call sam about the lease", false],
+    // The same person, written another way.
+    ["call zaheed about the lease", "call Zahed about the lease", false],
+    ["call bob about the lease", "Call Robert about the lease", false],
+    ["call sam about the lease", "Call Samantha about the lease", false],
+    ["call dave about the lease", "Call David about the lease", false],
+    ["call mum about the lease", "Call mother about the lease", false],
+    ["call jose about the lease", "Call José about the lease", false],
+    ["call sam about the lease", "Call Sam Lee about the lease", false],
+    ["call the plumber sam about the leak", "call sam about the leak", false],
+    ["call the plumber back about the leak", "call the plumber asap about the leak", false],
+    // A name that only one of them has, or in another place.
+    ["call about the lease and the keys", "call sam about the lease and the keys", false],
+    ["call sam on friday about the lease", "sam lease", false],
+    ["email the invoice to sam", "email sam the invoice", false],
+    ["remind sam to pay the rent", "remind sam to transfer the rent", false],
+    // Days and times are not names or numbers of the plan.
+    ["pay invoice 12 on 5 May at 9", "pay invoice 12 by 3pm", false],
+    ["call sam at 9 about the lease", "call sam at noon about the lease", false],
+    ["submit the essay in 3 days", "submit the essay in 2 weeks", false]
+  ])("%s / %s", (line, task, differ) => {
+    expect([namesDiffer(line, task), namesDiffer(task, line)]).toEqual([differ, differ]);
   });
 });
 
