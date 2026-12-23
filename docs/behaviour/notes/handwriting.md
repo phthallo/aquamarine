@@ -102,7 +102,7 @@ On the calendar and in extension views, ink is tied to a box rather than to word
 | Navigate away | A group not yet saved is saved first. When another note opens in the same tab within the 600 ms, the group is dropped, since its words are no longer on screen. |
 | Switch workspace | As navigate away. |
 | Window hidden or closed | A group not yet saved is saved when the page is hidden. |
-| Server unreachable | Groups and erases are kept on the device and sent in order once the server is back. The device copy is shown meanwhile. |
+| Server unreachable | Groups and erases are kept on the device. They are sent in order at the next sync, or when the app next opens, even if the note stays closed. The device copy is shown meanwhile. |
 | Signed out | Unsent groups stay on the device under that workspace and are sent at the next sign-in. |
 | Key unavailable | Writing a group that cannot be sealed keeps it on screen for this session only. Groups that cannot be opened are listed under Loose ink. |
 

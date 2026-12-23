@@ -14,9 +14,10 @@ interface Connection { closed: boolean; onclose: (() => void) | null; onversionc
 export function memoryIdb() {
   const databases = new Map<string, Map<string, Rows>>();
   const connections = new Set<Connection>();
-  const state = { opened: 0, unreadable: false };
+  // `silent`: the database whose requests are never answered.
+  const state = { opened: 0, unreadable: false, silent: "" };
 
-  function connect(stores: Map<string, Rows>) {
+  function connect(database: string, stores: Map<string, Rows>) {
     const connection: Connection = { closed: false, onclose: null, onversionchange: null };
     connections.add(connection);
     return Object.assign(connection, {
@@ -31,6 +32,7 @@ export function memoryIdb() {
           const req: { result?: unknown; error?: unknown; onsuccess?: () => void; onerror?: () => void } = {};
           waiting++;
           setTimeout(() => {
+            if (state.silent === database) return;
             if (state.unreadable) {
               req.error = new DOMException("The disk could not be read.", "UnknownError");
               req.onerror?.();
@@ -66,7 +68,7 @@ export function memoryIdb() {
         setTimeout(() => {
           const made = databases.has(name);
           if (!made) databases.set(name, new Map());
-          req.result = connect(databases.get(name)!);
+          req.result = connect(name, databases.get(name)!);
           if (!made) req.onupgradeneeded?.();
           req.onsuccess?.();
         });

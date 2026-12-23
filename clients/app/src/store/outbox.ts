@@ -5,6 +5,10 @@ import { mergeLines } from "../text_merge";
 import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry } from "./shared";
 import { StoreSync } from "./sync";
 
+// A timeout, a rate limit or a write that met another says nothing about the
+// write itself: it stays queued.
+export const staysQueued = (e: ApiError) => e.unreachable || e.unauthenticated || e.retryable || [408, 425, 429].includes(e.status);
+
 export abstract class StoreOutbox extends StoreSync {
   holdRecords() { this.recordsHeld++; }
   recordsWritten() { if (this.recordsHeld) this.recordsWaiting = true; }
@@ -254,9 +258,7 @@ export abstract class StoreOutbox extends StoreSync {
         // Published from another device after this one queued the archive.
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not archived: this note was published from another device.") : e;
-        // A timeout, a rate limit or a write that met another says nothing
-        // about the write itself: it stays queued for the next sync.
-        if (e.unreachable || e.unauthenticated || e.retryable || [408, 425, 429].includes(e.status)) {
+        if (staysQueued(e)) {
           this.fail(refusal);
           this.changed();
           return;

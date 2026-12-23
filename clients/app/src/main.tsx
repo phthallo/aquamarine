@@ -170,7 +170,11 @@ async function bootApp(store: Store) {
   afterFirstLists(store, () => {
     watchPush(store);
     void startExtensions(store);
-    whenIdle(() => { void preloadEditor(store); preloadPanels(store); });
+    whenIdle(() => {
+      void preloadEditor(store);
+      preloadPanels(store);
+      void import("./ink/waiting").then((m) => m.sendWaiting(store)).catch(() => {});
+    });
   });
 
   // Resync when the window comes back after a sleep or a long background.
