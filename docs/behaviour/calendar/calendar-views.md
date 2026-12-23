@@ -100,7 +100,7 @@ After an interrupt the user is left on the same range, or on the screen they wen
 
 **Other devices and members.** Changes arrive through the change feed.
 
-**History and undo.** No interaction.
+**History and undo.** No interaction, except that dropping a task on a slot can be undone ([drag tasks](../tasks/drag-tasks.md)).
 
 **Containers.** Each workspace has its own calendar.
 

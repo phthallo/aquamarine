@@ -102,7 +102,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 **Other devices and members.** They see the new tasks and counts within 30 seconds.
 
-**History and undo.** No undo. Delete the tasks one by one.
+**History and undo.** No undo, except for a task dropped on "Unscheduled" in the sidebar ([drag tasks](drag-tasks.md)). Delete the tasks one by one.
 
 **Containers.** A hashtag in the text can set a project ([projects](projects.md)).
 

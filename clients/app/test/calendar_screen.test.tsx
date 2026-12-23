@@ -6,6 +6,8 @@ import { calendarScreen, eventEditor } from "../src/screens/calendar";
 import type { Nav, Screen } from "../src/screens/shell";
 import { keysFor, CORE } from "../src/collection_keys";
 import { saveEink } from "../src/eink";
+import { moveTask } from "../src/task_drop";
+import { undoLast } from "../src/notify";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 // The fake server's workspace date is 2026-11-03.
@@ -328,6 +330,46 @@ describe("tasks on the calendar", () => {
     screen.el.querySelector<HTMLButtonElement>(".allday .block.task [aria-label='Mark ‘Pay rent’ done']")!.click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t3").status).toBe("done"));
     expect(nav.task).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("tasks moved outside the calendar", () => {
+  it.each([["a week", 1168, 7, null], ["three days in a picked timezone", 400, 3, Intl.DateTimeFormat().resolvedOptions().timeZone]])("asks for %s once for a drop on the sidebar, its undo, and a sync that brings many tasks", async (_range, width, columns, zone) => {
+    if (zone) localStorage.setItem("calendar_zone", zone);
+    vi.stubGlobal("ResizeObserver", class { constructor(private fn: () => void) {} observe() { this.fn(); } unobserve() {} disconnect() {} });
+    const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+    const tasks = Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}`, status: "planned", scheduled_at: at(3, 9 + i), duration_minutes: 60, tags: [] }));
+    const server = fakeServer({ tasks });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    const blocks = () => screen!.el.querySelectorAll('.block[data-ref^="task:"]').length;
+    await vi.waitFor(() => expect(blocks()).toBe(5));
+    expect(screen.el.querySelectorAll(".col[data-date]").length).toBe(columns);
+
+    const asked = async (change: () => unknown) => {
+      const count = () => server.state.requests.filter((r: { path: string }) => r.path === "/calendar").length;
+      const before = count();
+      await change();
+      await store.flush();
+      await wait(50);
+      return count() - before;
+    };
+    expect(await asked(() => moveTask(store, "t0", { kind: "inbox" }))).toBe(1);
+    expect(blocks()).toBe(4);
+    expect(await asked(() => undoLast())).toBe(1);
+    expect(blocks()).toBe(5);
+
+    server.state.tasks.forEach((task: { scheduled_at: string }, i: number) => {
+      task.scheduled_at = at(4, 9 + i);
+      (server.state.changes as unknown[]).push({ id: ++server.state.cursor, type: "Task", record_id: `t${i}`, record: { ...task }, action: "updated" });
+    });
+    expect(await asked(() => store.sync())).toBe(1);
+    expect(screen.el.querySelectorAll('.col[data-date="2026-11-04"] .block[data-ref^="task:"]').length).toBe(5);
+    store.stop();
+    clientWidth.mockRestore();
+    localStorage.removeItem("calendar_zone");
   });
 });
 

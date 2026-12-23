@@ -105,7 +105,7 @@ The user is left on the same screen with the task where it was, or where the dro
 
 **Other devices and members.** They see the new place within 30 seconds. A device with a write waiting for the same task keeps its own version.
 
-**History and undo.** A move made in a task view (a column, group, day, cell or project) shows "Moved <title>" with "Undo", and Ctrl+Z or Cmd+Z undoes it too: undo puts back the fields the move changed, completing or reopening the task as its column says. A reorder, and a drop on the sidebar, a project chip, a calendar slot or a pane, have no undo; drag the task back.
+**History and undo.** A move made in a task view (a column, group, day, cell or project), or a drop on the sidebar, a project chip or a calendar slot, shows a notice with "Undo": "Moved <title> to Today" or "Unscheduled <title>" for the sidebar, "Moved <title> to <project>" for a project chip, and "Moved <title>" for the rest. Ctrl+Z or Cmd+Z undoes it too: undo puts back the fields the move changed, completing or reopening the task as its column says. A drop that changes nothing on the sidebar, a project chip or a calendar slot shows nothing. A reorder and a drop on a pane have no undo.
 
 **Containers.** Dropping on a project chip moves the task between projects ([projects](projects.md)). Dropping on a pane creates a widget, not a move.
 
@@ -125,8 +125,7 @@ The user is left on the same screen with the task where it was, or where the dro
 
 ## Edge cases
 
-- **Dropping a task where it already is** (the same column, project or day) still sends a write in Kanban, Grid, Planner, Calendar and Matrix. It changes nothing for the user.
-- **A scheduled task dropped on the sidebar's Today** uses this device's clock to keep its time of day; the views use the workspace time zone. If they differ, the time can move.
+- **Dropping a task where it already is** (the same column, project or day) still sends a write in Kanban, Grid, Planner, the Calendar task view and Matrix. It changes nothing for the user.
 - **Dragging out of "Done" in Kanban** reopens the task before moving it, in two writes.
 - **A drag from Kanban to the "Unscheduled" chip** unschedules the task but does not change its column.
 - **Dropping on a project chip while the filter hides the task afterward** removes the card from view.
@@ -135,6 +134,6 @@ The user is left on the same screen with the task where it was, or where the dro
 
 - **Reordering has no undo.** Dragging a card back is another reorder.
 - **Not confirmed:** Matrix drops on a done task.
-- Kept tests in `clients/app/test/task_views.test.tsx`: "moves a due date, or a scheduled time keeping its clock time"; "completes on the Done column and reopens when leaving it"; "puts a card dropped between two cards of a Kanban column there, and a card from another column too"; "reorders a List group by drag and takes no cards from other groups". `clients/app/test/record_menu.test.tsx` "moves a task up or down its List group in place of a drag, and offers no move the group's day order would undo". Contract case `tasks/reorder`. The calendar drag-to-slot test belongs to [calendar events](../calendar/calendar-events.md). No kept test covers the sidebar, project chip, pane or Matrix drops.
+- Kept tests in `clients/app/test/task_views.test.tsx`: "moves a due date, or a scheduled time keeping its clock time"; "completes on the Done column and reopens when leaving it"; "puts a card dropped between two cards of a Kanban column there, and a card from another column too"; "reorders a List group by drag and takes no cards from other groups". `clients/app/test/record_menu.test.tsx` "moves a task up or down its List group in place of a drag, and offers no move the group's day order would undo". Contract case `tasks/reorder`. The calendar drag-to-slot test belongs to [calendar events](../calendar/calendar-events.md). `clients/app/test/task_drop.test.ts` "undoes and redoes a task's drop on Today, leaving the move before it", and the same on Unscheduled, a project and a calendar slot; "adds nothing to undo for a task dropped on Today when it is there already"; "keeps a task done when its drop on Unscheduled is undone after it was ticked off"; "undoes the drop of a task that the server only then took". `clients/app/test/calendar_screen.test.tsx` "asks for a week once for a drop on the sidebar, its undo, and a sync that brings many tasks", and the same for three days in a picked timezone. No kept test covers the drag onto the sidebar or a project chip itself, or the pane and Matrix drops.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
