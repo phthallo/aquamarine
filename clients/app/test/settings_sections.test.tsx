@@ -720,6 +720,50 @@ describe("settings sections", () => {
     }
   });
 
+  it("tells records with one title apart by kind, due day, project and whether they are done", async () => {
+    vi.useFakeTimers();
+    try {
+      const task = (id: string, title: string, more: object) => ({ id, title, status: "inbox", position: 1, tags: [], ...more });
+      const long = "Ask the council about the permit for the long bed";
+      const { el, wait } = await workflows({
+        workflows: [{ ...saved, id: "w1", name: "Seeds" }],
+        projects: [{ id: "pr1", name: "Garden" }, { id: "pr2", name: "Kitchen" }],
+        pages: [{ id: "p1", title: "Buy seeds", body: "", updated_at: "2026-11-01T05:00:00Z" }],
+        tasks: [
+          task("t1", "Water plants", { due_on: "2031-03-04", project_id: "pr1", updated_at: "2026-11-02T05:00:00Z" }),
+          task("t2", "Water plants", { due_on: "2031-03-04", project_id: "pr2", updated_at: "2026-11-02T04:00:00Z" }),
+          task("t3", "Water plants", { due_on: "2031-03-05", project_id: "pr1", updated_at: "2026-11-02T03:00:00Z" }),
+          task("t4", "Water plants", { project_id: "pr1", updated_at: "2026-11-02T02:00:00Z" }),
+          task("t5", "Buy seeds", { due_on: "2031-03-04", project_id: "pr1", updated_at: "2026-11-02T01:00:00Z" }),
+          task("t6", "Water plants", { due_on: "2031-03-05", project_id: "pr1", status: "done", updated_at: "2026-11-01T04:00:00Z" }),
+          task("t7", long, { due_on: "2031-03-04", updated_at: "2026-11-01T03:00:00Z" }),
+          task("t8", long, { due_on: "2031-03-05", updated_at: "2026-11-01T02:00:00Z" }),
+          task("t9", `${long} by the gate`, { due_on: "2031-03-05", updated_at: "2026-11-01T01:00:00Z" }),
+          task("t10", "Water plants", { project_id: "pr1", status: "scheduled", updated_at: "2026-11-01T00:30:00Z" })
+        ]
+      });
+      button(rowOf(el, "Seeds"), "Seeds").click();
+      await wait(50);
+      const options = [...el.querySelector("[aria-label='Record to try on']")!.querySelectorAll("option")].map((o) => o.textContent);
+      expect(options).toEqual([
+        "Pick a record",
+        "Water plants, due Tue 4 Mar 2031, in Garden",
+        "Water plants, due Tue 4 Mar 2031, in Kitchen",
+        "Water plants, due Wed 5 Mar 2031",
+        "Water plants",
+        "Buy seeds",
+        "Buy seeds, note",
+        "Water plants, done, due Wed 5 Mar 2031",
+        `${long}, due Tue 4 Mar 2031`,
+        `${long}, due Wed 5 Mar 2031`,
+        `${long} by the gate`,
+        "Water plants (2)"
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lists a proposal first, reviews it with what the client asked for left off, and turns it on with every setting", async () => {
     vi.useFakeTimers();
     try {
