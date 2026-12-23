@@ -3,6 +3,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The Needs you widget asks the server only when there is a network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Speaking into the capture box (Speech.kt). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -96,6 +104,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_write_info" />
+        </receiver>
+
+        <receiver
+            android:name=".VoiceWidget"
+            android:exported="false"
+            android:label="@string/widget_speak">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_voice_info" />
         </receiver>
 
         <receiver
