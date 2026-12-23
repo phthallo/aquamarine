@@ -330,7 +330,7 @@ async fn finished(
                    {TITLE_CHARS} - 1), E' \\t\\r') \
                ELSE id::text END AS fold FROM latest) l), \
          kept AS (SELECT * FROM folded WHERE nth = 1 ORDER BY at DESC, id DESC LIMIT {FINISHED}) \
-         SELECT g.id, g.workflow_id, g.status, g.error, g.at, g.asks, g.runs, c.*, \
+         SELECT g.id, g.chain, g.workflow_id, g.status, g.error, g.at, g.asks, g.runs, c.*, \
            r.prompt, r.context, w.name AS workflow, ag.name AS agent \
          FROM kept g JOIN ai_runs r ON r.id = g.id \
          CROSS JOIN LATERAL (SELECT \
@@ -373,6 +373,7 @@ async fn finished(
         }
         list.push(json!({
             "id": row.try_get::<Uuid, _>("id")?.to_string(),
+            "group_id": row.try_get::<Uuid, _>("chain")?.to_string(),
             "writer": writer_of(agent.as_deref(), workflow.as_deref()),
             "title": match &workflow {
                 Some(name) => name.clone(),

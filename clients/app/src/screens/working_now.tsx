@@ -7,9 +7,9 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { BrowserTask } from "../types";
 import { sitesDone } from "../browser_task";
-import { fmtMinutes, fmtRelative, fmtTime, quotedDays } from "../format";
+import { fmtMinutes, fmtRelative, fmtTime, noteTitle, quotedDays } from "../format";
 import { plainText } from "../markdown";
-import { summaryText } from "../ai_session";
+import { sentText, summaryText } from "../ai_session";
 import { setTodayTab } from "../needs";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
@@ -71,8 +71,9 @@ function factsOf(item: WorkItem, name: string) {
 // has it. The writer's name where the server holds no text.
 function titleOf(store: Store, item: WorkItem | FinishedItem) {
   const t = item.writer.kind === "ai" ? null : item.target;
-  const record = t && (t.kind === "task" ? store.tasks.get(t.id) : store.pages.get(t.id));
-  return record?.title || plainText(item.title) || writerName(item);
+  const page = t && t.kind !== "task" ? store.pages.get(t.id) : undefined;
+  const title = page?.title ? noteTitle(page) : t?.kind === "task" && store.tasks.get(t.id)?.title;
+  return title || plainText(item.title) || writerName(item);
 }
 
 function Row(props: { store: Store; nav: Nav; item: WorkItem; steps?: number | undefined }) {
@@ -137,7 +138,7 @@ function outcomeOf(item: FinishedItem): { result: string; tone?: "quiet" | "revi
   if (item.asks) return { result: "Needs an answer", tone: "review", ...after(review || failed) };
   if (review) return { result: review, tone: "review", ...change };
   if (failed && !item.made) return { result: failed, tone: "failed", ...change };
-  const sent = item.sent ? { detail: item.sent === 1 ? "Notification sent" : `${item.sent} notifications sent` } : undefined;
+  const sent = item.sent ? { detail: sentText(item.sent) } : undefined;
   if (item.status === "stopped") return { result: "Stopped", ...(item.made ? after(failed) : sent) };
   if (item.made) return { result: changes(item.made), ...after(failed) };
   if (sent) return { result: "Notified you", ...(item.sent > 1 ? sent : undefined) };
@@ -147,15 +148,16 @@ function outcomeOf(item: FinishedItem): { result: string; tone?: "quiet" | "revi
 // The server counts a workflow's runs that left nothing in one row, and those
 // that failed with one error in another. The latest run of such a row
 // changes, so its id is the workflow and the error, which keeps its focus.
+// Any other row is a conversation or a session, whose latest run changes too.
 function rowId(item: FinishedItem) {
   const left = item.asks || item.made || item.sent || item.proposed || item.failed || item.status === "stopped";
-  return item.runs && item.workflow_id && !left ? `${item.workflow_id} ${item.status} ${item.summary}` : item.id;
+  return item.runs && item.workflow_id && !left ? `${item.workflow_id} ${item.status} ${item.summary}` : item.group_id ?? item.id;
 }
 
 function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; after?: () => HTMLElement | null | undefined }) {
   const store = useStore(props.store);
   const now = useNow();
-  const rows = () => props.items.map((run) => ({ id: rowId(run), run }));
+  const rows = () => props.items.map((run) => ({ id: rowId(run), group: run.group_id, run }));
   const open = (item: FinishedItem) => {
     if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}`);
     if (item.waiting || item.asks) {

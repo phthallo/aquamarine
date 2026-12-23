@@ -28,7 +28,7 @@ stateDiagram-v2
 The widget shows as many rows as fit its tile, and "+N more" for the rest. Each row has:
 
 - an icon for who runs it, with a text name for screen readers: a chat bubble for the member's own question ("You asked"), a robot for an agent, a flow chart for a workflow;
-- the title: what was asked of the AI, or the task or note a workflow or an agent works on, else the workflow's name; a long title is cut with an ellipsis;
+- the title: what was asked of the AI, or the task or note a workflow or an agent works on, else the workflow's name; a daily note is named as its day ("18 Dec"); a long title is cut with an ellipsis;
 - after the title, where there is room: "run 3" for a session, "on <device>", and the name of the workflow or the agent where the title is not that name;
 - how far along it is, on one line: "4 changes, 2 min", or "next run 16:00" for a waiting session; a fact with no room is left out;
 - an outline "Stop" button;
@@ -57,7 +57,7 @@ The row stays until the server answers. The list keeps refreshing.
 
 ### Finishing
 
-The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. After the widget's last running row it goes to the first finished one, and after its last finished row to the first running one. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
+The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. After the widget's last running row it goes to the first finished one, and after its last finished row to the first running one. When a session's "No changes" row is replaced by one with a result, or the other way round, the focus goes to the session's new row. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
 
 The list refreshes when the server's live stream ([records and sync](../foundations/records-and-sync.md)) tells of a change: a run started, ended or was stopped, a change was proposed, made or decided, a session's next run was set or cleared, or a browser task took a step. Changes within 0.3 seconds are read with one request. The text of a reply being written causes no refresh. The list also refreshes when the stream opens, when the server may have dropped notices, after "Run now", and when the app becomes visible.
 
@@ -110,7 +110,8 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab. Press
 
 | Field | Meaning |
 |---|---|
-| `id`, `writer`, `title`, `target` | As for a running item. |
+| `id`, `writer`, `title`, `target` | As for a running item. `id` is the last run's. |
+| `group_id` | The id of the conversation or the session. It stays the same when that runs again, so the row keeps the focus. |
 | `status` | `done`, `failed` or `stopped`. |
 | `at` | When the run ended. |
 | `workflow_id` | The workflow it was a run of, or null. |
