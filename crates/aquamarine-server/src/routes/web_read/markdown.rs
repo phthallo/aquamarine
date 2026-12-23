@@ -3,6 +3,8 @@
 //! that the page cannot add tags, links to notes, highlights, comments or
 //! formatting the page did not have; code keeps its text as written, since
 //! the workspace reads no tags or links in code.
+use std::collections::HashMap;
+
 use aquamarine_core::untrusted;
 
 use super::{absolute, attr};
@@ -40,6 +42,9 @@ const BLOCK: &[&str] = &[
 ];
 /// Elements an opening tag of the same name ends when left open.
 const SELF_ENDING: &[&str] = &["p", "li", "dt", "dd"];
+/// Elements kept inside one another. The tree is read and dropped by
+/// recursion, so a page must not choose how deep it goes.
+const MAX_DEPTH: usize = 100;
 
 enum Node {
     Text(String),
@@ -98,7 +103,9 @@ pub(super) fn text_markdown(text: &str) -> String {
 
 /// `html` as a tree, read leniently: a closing tag ends the nearest open
 /// element of its name and those inside it, one with no open element of its
-/// name is passed over, and what never closes ends with the page.
+/// name is passed over, and what never closes ends with the page. What is
+/// inside an element past `MAX_DEPTH` goes beside it instead, unless a
+/// reader does not see it.
 fn tree(html: &str) -> Vec<Node> {
     // Same byte offsets as `html`: only ASCII letters change case.
     let lower = html.to_ascii_lowercase();
@@ -113,6 +120,8 @@ fn tree(html: &str) -> Vec<Node> {
             });
         }
     };
+    // How many elements of each name are open past `MAX_DEPTH`.
+    let mut past: HashMap<String, usize> = HashMap::new();
     let mut at = 0;
     while let Some(lt) = lower[at..].find('<').map(|found| at + found) {
         if lt > at {
@@ -142,12 +151,15 @@ fn tree(html: &str) -> Vec<Node> {
             continue;
         }
         if closing {
-            if let Some(depth) = open.iter().rposition(|(n, ..)| *n == name)
+            if let Some(count) = past.get_mut(&name).filter(|count| **count > 0) {
+                *count -= 1;
+            } else if let Some(depth) = open.iter().rposition(|(n, ..)| *n == name)
                 && depth > 0
             {
                 while open.len() > depth {
                     close(&mut open);
                 }
+                past.clear();
             }
             continue;
         }
@@ -162,16 +174,34 @@ fn tree(html: &str) -> Vec<Node> {
         }
         if SELF_ENDING.contains(&name.as_str()) && open.last().is_some_and(|(n, ..)| *n == name) {
             close(&mut open);
+            past.clear();
         }
-        if VOID.contains(&name.as_str()) || tag.ends_with("/>") {
-            open.last_mut().expect("root").2.push(Node::Element {
-                name,
-                tag,
-                children: vec![],
-            });
+        let holds = !VOID.contains(&name.as_str()) && !tag.ends_with("/>");
+        // `open` starts with the page itself. A list shows only its items, so
+        // it needs a level for them too; an element that is not shown may go
+        // one level deeper, so that its text stays out.
+        let room = if UNSEEN.contains(&name.as_str()) || hidden(&tag) {
+            MAX_DEPTH + 1
+        } else if matches!(name.as_str(), "ul" | "ol") {
+            MAX_DEPTH - 1
         } else {
+            MAX_DEPTH
+        };
+        if holds && open.len() <= room {
             open.push((name, tag, vec![]));
+            continue;
         }
+        if holds {
+            let count = past.entry(name.clone()).or_default();
+            if *count == 0 || !SELF_ENDING.contains(&name.as_str()) {
+                *count += 1;
+            }
+        }
+        open.last_mut().expect("root").2.push(Node::Element {
+            name,
+            tag,
+            children: vec![],
+        });
     }
     if at < html.len() {
         push_text(&mut open.last_mut().expect("root").2, &html[at..]);
@@ -597,6 +627,38 @@ Run `tide` first. &#35;walks \\[\\[Secret\\]\\] &#61;=loud&#61;= &#37;%hidden&#3
             markdown(html, "https://example.com/", None, 1000, "CUT"),
             "Open\n\nShut\n\nAfter"
         );
+    }
+
+    #[test]
+    fn a_deeply_nested_page_keeps_its_text_within_a_worker_threads_stack() {
+        for (open, close) in [
+            ("<i>", "</i>"),
+            ("<ul><li>", "</li></ul>"),
+            ("<b><ul><li>", "</li></ul></b>"),
+            ("<blockquote>", "</blockquote>"),
+            ("<div>", ""),
+        ] {
+            let times = 60_000;
+            let html = format!(
+                "<p>First</p>{}<p>Deep<p hidden>Hidden</p><p>Deeper</p>{}<p>Last</p>",
+                open.repeat(times),
+                close.repeat(times)
+            );
+            // Tokio's default stack size.
+            let read = std::thread::Builder::new()
+                .stack_size(2 * 1024 * 1024)
+                .spawn(move || markdown(&html, "https://example.com/", None, 1000, "CUT"))
+                .expect("the thread starts")
+                .join()
+                .expect("the page is read");
+            assert_eq!(
+                read.split_whitespace()
+                    .filter(|word| !matches!(*word, "-" | ">"))
+                    .collect::<Vec<_>>(),
+                ["First", "Deep", "Deeper", "Last"],
+                "{open}"
+            );
+        }
     }
 
     #[test]

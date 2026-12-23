@@ -144,8 +144,13 @@ fn limit(state: &AppState, account: uuid::Uuid) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn fetched(url: String) -> Result<Page, ApiError> {
-    tokio::task::spawn_blocking(move || web_fetch::fetch(&url))
+/// What `read` makes of the page at `url`, off the threads that answer
+/// requests.
+async fn fetched<T: Send + 'static>(
+    url: String,
+    read: impl FnOnce(Page) -> Result<T, String> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(move || read(web_fetch::fetch(&url)?))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(ApiError::unprocessable)
@@ -162,8 +167,7 @@ async fn read(
     let mode = As::parse(&mode)
         .ok_or_else(|| ApiError::unprocessable("As must be article, metadata, jsonld or json."))?;
     limit(&state, ctx.account.id)?;
-    let page = fetched(url).await?;
-    Ok(Json(reading(&page, mode).map_err(ApiError::unprocessable)?))
+    Ok(Json(fetched(url, move |page| reading(&page, mode)).await?))
 }
 
 /// What `web_fetch` with `as` other than `article` gives the model: that
@@ -574,36 +578,9 @@ async fn clip(
         }
     }
     limit(&state, account)?;
-    let page = fetched(url).await?;
-    let read = article(&page);
-    let text = read["text"].as_str().unwrap_or_default();
-    if text.is_empty() {
-        return Err(ApiError::unprocessable(
-            "This page has no text the app can read.",
-        ));
-    }
-    let title = read["title"]
-        .as_str()
-        .map(str::to_string)
-        .or_else(|| {
-            url::Url::parse(&page.url)
-                .ok()?
-                .host_str()
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| "Clipping".into());
-    let text = match page.kind {
-        Kind::Html => markdown::markdown(
-            &main_part(&page.body),
-            &page.url,
-            Some(&title),
-            ARTICLE_CHARS,
-            CUT_NOTE,
-        ),
-        Kind::Text => markdown::text_markdown(text),
-    };
+    let (source_url, title, text) = fetched(url, clipping).await?;
     let title = cut(title, TITLE_CHARS);
-    let body = clip_body(&page.url, time::today(ctx.zone), &text);
+    let body = clip_body(&source_url, time::today(ctx.zone), &text);
 
     let mut tx = state.pool.begin().await?;
     let keys = pages::ring(&mut tx, &ctx).await?;
@@ -635,10 +612,41 @@ async fn clip(
             "id": note,
             "title": title,
             "parent_id": folder,
-            "source_url": page.url,
+            "source_url": source_url,
             "untrusted": true,
         }),
     ))
+}
+
+/// The page's address, its title, else its host, and its article as
+/// Markdown.
+fn clipping(page: Page) -> Result<(String, String, String), String> {
+    let read = article(&page);
+    let text = read["text"].as_str().unwrap_or_default();
+    if text.is_empty() {
+        return Err("This page has no text the app can read.".into());
+    }
+    let title = read["title"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| {
+            url::Url::parse(&page.url)
+                .ok()?
+                .host_str()
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "Clipping".into());
+    let text = match page.kind {
+        Kind::Html => markdown::markdown(
+            &main_part(&page.body),
+            &page.url,
+            Some(&title),
+            ARTICLE_CHARS,
+            CUT_NOTE,
+        ),
+        Kind::Text => markdown::text_markdown(text),
+    };
+    Ok((page.url, title, text))
 }
 
 /// A clipped note's body: frontmatter, then `markdown`, which
