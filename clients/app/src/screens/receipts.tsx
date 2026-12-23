@@ -88,8 +88,8 @@ export function ReceiptLine(props: {
   onChange?: (next: Receipt) => void;
   onSelect?: (() => void) | undefined;
   selected?: boolean | undefined;
-  // Shows the day before the time, for a list without day headings.
-  day?: string | undefined;
+  // Shown in place of the clock time, for a list without day headings.
+  time?: string | undefined;
 }) {
   const [busy, setBusy] = createSignal(false);
   const r = () => props.receipt;
@@ -97,7 +97,7 @@ export function ReceiptLine(props: {
   const single = () => (r().items.length === 1 && r().count === 1 ? r().items[0] : null);
   const open = () => { const item = single(); return item ? opener(props.store, props.nav, item) : null; };
   const name = () => (verb().named ? named(r(), (i) => itemTitle(props.store, i)) : null);
-  const time = () => (props.day ? `${props.day} ${props.store.clock(r().at)}` : props.store.clock(r().at));
+  const time = () => props.time ?? props.store.clock(r().at);
   const undo = async () => {
     setBusy(true);
     try {

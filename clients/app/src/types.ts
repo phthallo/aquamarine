@@ -392,7 +392,8 @@ export interface Notification {
   // changes started it and the kinds the run could not reach. `quiet`: over
   // the member's interruption budget, so no system notification.
   // `workflow_auto`: the workflow whose first run on Auto it tells of.
-  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean } | null;
+  // `event_reminder`: when its event starts.
+  data?: { starts_at?: string; workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean } | null;
   // Only on the ones this device makes itself; the first is the answer.
   actions?: NoticeAction[];
 }

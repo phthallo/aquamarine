@@ -178,6 +178,12 @@ function trackClock() {
   clock();
 }
 
+// The time now, which redraws a reactive scope as the minutes pass.
+export function clockNow() {
+  trackClock();
+  return Date.now();
+}
+
 // "5 min ago"; `short` gives "5m ago", `long` "5 minutes ago" for screen readers.
 export function fmtRelative(iso: string | null | undefined, form: "short" | "medium" | "long" = "medium") {
   trackClock();

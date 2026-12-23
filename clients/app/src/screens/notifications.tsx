@@ -1,10 +1,10 @@
-import { type Component, createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
+import { type Component, createMemo, createResource, createSignal, For, type JSX, on, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { Check, ChevronDown, ChevronRight } from "lucide-solid";
 import { ownMenu } from "../menu_target";
 import type { Action } from "../actions/action";
 import { useStore } from "../solid";
-import { isRoutineNotification, type Store } from "../store";
+import { eventStarted, isRoutineNotification, needsAttention, notificationRow, type Store } from "../store";
 import type { Nav } from "./shell";
 import type { Device, NoticeAction, Notification } from "../types";
 import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access";
@@ -14,13 +14,10 @@ import { EmptyState } from "~/ui/empty-state";
 import { attempt, errorText, notice } from "../notify";
 import { setLevel } from "../workflow_levels";
 import { fetchActivity } from "../activity";
-import { dayLabel, fmtRelative, parseTime } from "../format";
-import { dayOf } from "../zone";
+import { isSentNotification } from "../ai_session";
+import { fmtRelative } from "../format";
 import { confirmLeave } from "./confirm";
 import { ReceiptLine } from "./receipts";
-
-// Kinds whose notifications of one workflow fold into one row.
-const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];
 
 // Opens what a notification's Rails path points at, when the client has a
 // screen for it. The path is "/<account id>/<rest>".
@@ -113,14 +110,21 @@ type Item = { n: Notification; all: Notification[]; title: string };
 // keeps its element and focus. `items`: the extensions a group row opens to.
 type Row = Item & { key: string; attention: boolean; items?: Item[] };
 
+// Whether a row shows the same after a sync, so it keeps its element and the
+// focus. An answer is a function, so a notification with some is compared as
+// an object.
+const sameNotification = (a: Notification, b: Notification) => a === b || (!a.actions && !b.actions && JSON.stringify(a) === JSON.stringify(b));
+const sameItem = (a: Item, b: Item) => a.title === b.title && a.all.length === b.all.length && a.all.every((n, i) => sameNotification(n, b.all[i]));
+
 const newest = <T,>(list: T[], at: (x: T) => string) => list.reduce((a, b) => (at(b) > at(a) ? b : a));
 
 // Unread notifications that need the person come first; the rest keep the
 // store's order. A workflow that runs every day says the same thing each
 // time, so its notifications fold into the newest. One day's updates of an
 // extension fold into one row naming the latest version, and a day on which
-// several extensions updated is one row that opens to show them.
-function buildRows(list: Notification[]): Row[] {
+// several extensions updated is one row that opens to show them. `started`
+// tells which events' reminders go below.
+function buildRows(list: Notification[], started: (n: Notification) => boolean): Row[] {
   const folds = new Map<string, Item>();
   const days = new Map<string, Map<string, Notification[]>>();
   const out: Row[] = [];
@@ -137,11 +141,11 @@ function buildRows(list: Notification[]): Row[] {
       names.set(update.name, [...(names.get(update.name) ?? []), n]);
       continue;
     }
-    const key = FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path}` : null;
-    const fold = key ? folds.get(key) : undefined;
+    const key = notificationRow(n);
+    const fold = folds.get(key);
     if (fold) { fold.all.push(n); continue; }
-    const row: Row = { n, all: [n], title: n.title, key: key ?? n.id, attention: !n.read_at && !isRoutineNotification(n) };
-    if (key) folds.set(key, row);
+    const row: Row = { n, all: [n], title: n.title, key, attention: needsAttention(n, started(n)) };
+    folds.set(key, row);
     out.push(row);
   }
   const rows = out.map((row): Row => {
@@ -163,7 +167,14 @@ function buildRows(list: Notification[]): Row[] {
 // its dialog title as `Title`.
 export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task">; Title?: Component<{ children: JSX.Element }> }) {
   const store = useStore(props.store);
-  const rows = createMemo(() => buildRows(store().notificationList));
+  // An event that starts while the list is open leaves its row in place until
+  // the next opening, so that no row moves under the pointer or loses focus.
+  const started = new Map<string, boolean>();
+  const startedAtOpen = (n: Notification) => {
+    if (!started.has(n.id)) started.set(n.id, eventStarted(n));
+    return started.get(n.id)!;
+  };
+  const rows = createMemo(on(store, (s) => buildRows(s.notificationList, startedAtOpen)));
   const [expanded, setExpanded] = createSignal<string | null>(null);
   const read = (...all: Notification[]) => {
     for (const n of all) if (!n.read_at) attempt(() => props.store.markNotification(n.id));
@@ -203,10 +214,19 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     if (access === "full") notice({ text: `${l.name} has full access to ${workflowName(n, l) ?? "this workflow"}` });
   }
   const cls = (item: Item, unread: boolean, extra = "") =>
-    `notif${extra}${unread ? " unread" : ""}${isRoutineNotification(item.n) ? " routine" : ""}`;
+    `notif${extra}${unread ? " unread" : ""}${isRoutineNotification(item.n) || eventStarted(item.n) ? " routine" : ""}`;
+  // A reminder names its event's start in the workspace's time format, or as
+  // the server wrote it when it has no `starts_at`.
+  const bodyOf = (n: Notification) => {
+    const at = n.kind === "event_reminder" ? store().clock(n.data?.starts_at) : "";
+    const body = at ? `Starts at ${at}` : n.body;
+    return eventStarted(n) ? body?.replace(/^Starts at /, "Was due to start at ") : body;
+  };
+  // A review's title already gives the total over all its runs.
+  const times = (item: Item) => (item.all.length > 1 && !isRoutineNotification(item.n) && item.n.kind !== "workflow_review" ? item.all.length : 0);
   // The title and its time on one line, the body under them. `title` is
   // the title's own element, a button on a row whose answers sit beside it.
-  const text = (item: Item, unread: boolean, title?: JSX.Element, body: string | null = item.n.body) => (
+  const text = (item: Item, unread: boolean, title?: JSX.Element, body?: string) => (
     <>
       <span class="mark" aria-hidden="true" />
       <Show when={unread}><span class="sr-only">Unread: </span></Show>
@@ -214,8 +234,8 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
         {title ?? <span class="title" title={item.title}>{item.title}</span>}
         <span class="meta"><span class="when">{fmtRelative(item.n.created_at)}</span></span>
       </span>
-      <Show when={item.all.length > 1 && !isRoutineNotification(item.n)}><span class="meta count">{item.all.length} times</span></Show>
-      <Show when={body}><span class="text">{body}</span></Show>
+      <Show when={times(item)}>{(n) => <span class="meta count">{n()} times</span>}</Show>
+      <Show when={body ?? bodyOf(item.n)}>{(line) => <span class="text">{line()}</span>}</Show>
     </>
   );
   // A right-click on a notification offers what its row does: open it,
@@ -299,8 +319,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
         <ul class="notif-list" role="list">
           <For each={keys()}>{(key, i) => {
             // The last row under this key, while For removes a key that left.
-            let last: Row;
-            const r = () => (last = byKey().get(key) ?? last);
+            const r = createMemo<Row>((last) => byKey().get(key) ?? last, byKey().get(key)!, { equals: sameItem });
             return (
               <li classList={{ split: i() > 0 && !r().attention && !!byKey().get(keys()[i() - 1])?.attention }}>
                 <Show when={r().items} fallback={<Show when={r()} keyed>{row}</Show>}>{(items) => {
@@ -332,17 +351,16 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
 }
 
 // The last changes others made: members, the AI, workflows, clients and
-// extensions. The bell counts only notifications.
+// extensions, without the notifications they sent, which are in the list
+// above. The bell counts only notifications.
 function NotByYou(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
   const [receipts, { mutate }] = createResource(async () => {
     const page = await fetchActivity(props.store.api, { limit: 30 });
-    return page.receipts.filter((r) => r.writer.kind !== "you").slice(0, 10);
+    return page.receipts
+      .filter((r) => r.writer.kind !== "you" && !(r.actions.length && r.actions.every(isSentNotification)))
+      .slice(0, 10)
+      .map((r) => ({ ...r, actions: r.actions.filter((a) => !isSentNotification(a)) }));
   });
-  const today = () => dayOf(new Date(), props.store.timezone);
-  const day = (at: string) => {
-    const d = dayOf(parseTime(at) ?? new Date(at), props.store.timezone);
-    return d === today() ? undefined : dayLabel(d, today());
-  };
   return (
     <Show when={!receipts.error && receipts()?.length}>
       <div class="pop-head notif-others">
@@ -351,7 +369,7 @@ function NotByYou(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
       </div>
       <ul class="uc-receipt-list notif-receipts">
         <For each={receipts()}>{(r) => (
-          <ReceiptLine store={props.store} nav={props.nav} receipt={r} day={day(r.at)}
+          <ReceiptLine store={props.store} nav={props.nav} receipt={r} time={fmtRelative(r.at)}
             onChange={(next) => mutate((all) => all?.map((x) => (x.id === next.id ? next : x)))} />
         )}</For>
       </ul>

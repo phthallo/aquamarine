@@ -1,7 +1,7 @@
 import type { Page } from "../types";
 import { canvasLinkTitle, fileName, withoutCopyNumber } from "../note_links";
 import { isNote, isNoteOrCanvas } from "../page_kind";
-import { CONFLICT_COPY, isRoutineNotification, taskBlock, type LinkEdges, byPosition, byRecent, namesOf, byTreeOrder } from "./shared";
+import { CONFLICT_COPY, needsAttention, notificationRow, taskBlock, type LinkEdges, byPosition, byRecent, namesOf, byTreeOrder } from "./shared";
 import { StoreState } from "./state";
 import { isClosed } from "../task_status";
 
@@ -28,8 +28,8 @@ export abstract class StoreViews extends StoreState {
     return [...this.notifications.values(), ...this.notices.values(), ...(notice ? [notice] : [])].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
   }
   get unreadCount() { return this.notificationList.filter((n) => n.read_at == null).length; }
-  // The bell's count: unread notifications that are not routine.
-  get attentionCount() { return this.notificationList.filter((n) => n.read_at == null && !isRoutineNotification(n)).length; }
+  // The bell's count: the list's rows that need the person.
+  get attentionCount() { return new Set(this.notificationList.filter((n) => needsAttention(n)).map(notificationRow)).size; }
   // Notes only; folders and sections are in `pageTree`.
   get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
   // pageList with canvases, for lists that only open what they show.

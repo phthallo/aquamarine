@@ -4,7 +4,7 @@ import { outboxDb } from "./outbox_db";
 import { type Storage, memoryStorage, type StoreOptions, keychain } from "./store/shared";
 import { StoreSearch } from "./store/search";
 
-export { CONFLICT_COPY, QUIET_CHANGE, FOCUS_MINUTES, CRASH_NOTICE_ID, isRoutineNotification, blockMinutes, taskBlock, SYSTEM_FOLDER, COPY_FORGOTTEN, type CopyForgotten, type LinkEdges, type StoreOptions, SWITCHED, type ExtensionRecordWrite, type ExtensionRecordSender, ExtensionNotReady, isLocal, NOTE_READ_STALE, RECORD_READ_STALE, sameInstant } from "./store/shared";
+export { CONFLICT_COPY, QUIET_CHANGE, FOCUS_MINUTES, CRASH_NOTICE_ID, eventStarted, isRoutineNotification, needsAttention, notificationRow, blockMinutes, taskBlock, SYSTEM_FOLDER, COPY_FORGOTTEN, type CopyForgotten, type LinkEdges, type StoreOptions, SWITCHED, type ExtensionRecordWrite, type ExtensionRecordSender, ExtensionNotReady, isLocal, NOTE_READ_STALE, RECORD_READ_STALE, sameInstant } from "./store/shared";
 
 // One store for the whole app: connection, the signed-in user, the
 // workspace's records, and the change-feed sync that keeps them current.
