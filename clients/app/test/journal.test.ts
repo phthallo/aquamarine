@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, withEntriesOf, withEntryReplaced,withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, withEntriesOf, withEntryReplaced, withJournalEntry, withoutFile, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
@@ -87,6 +87,16 @@ describe("journal entries in the daily note", () => {
     const after = withEntryReplaced(withJournalEntry(before, E), E, written)!;
     expect(withoutJournalEntry(after, written)).toBe(before);
     expect(withoutJournalEntry(withJournalEntry("", E), E)).toBe("## Journal\n");
+  });
+
+  it.each([
+    ["with its entry when that is only the file", "## Journal\n**09:05** ![[a.png]]\n**09:06** next\n", "## Journal\n**09:06** next\n"],
+    ["and keeps the stamp for the words under it", "## Journal\n**09:05** ![[a.png]]\nthe view\n", "## Journal\n**09:05** the view\n"],
+    ["with its line, leaving no blank one in the entry", "## Journal\n**09:05** ![[b.png]]\n![[a.png]]\nthe view\n", "## Journal\n**09:05** ![[b.png]]\nthe view\n"],
+    ["from the middle of a sentence", "seen ![[a.png]] today", "seen  today"],
+    ["and changes nothing when it isn't there", "**09:05** the view", "**09:05** the view"]
+  ])("takes the link to a file out %s", (_, body, expected) => {
+    expect(withoutFile(body, "![[a.png]]")).toBe(expected);
   });
 
   it("undo removes the newest copy of a repeated message", () => {

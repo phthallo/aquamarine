@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from "vitest";
 import { createSignal, mergeProps } from "solid-js";
 import { render } from "solid-js/web";
+import { newPiece } from "../src/capture_kinds";
 import { Composer } from "../src/ui/composer";
 import { startVoice } from "../src/voice_on";
 
@@ -221,6 +222,101 @@ describe("the microphone", () => {
     act(c);
     expect(session.aborted).toBe(true);
     if (leaves) expect(c.root.querySelector("[role=status]")!.textContent).toBe("");
+    c.dispose();
+  });
+});
+
+describe("the files in the write box", () => {
+  // jsdom has no blob URLs.
+  beforeEach(() => { Object.assign(URL, { createObjectURL: () => "blob:test/1", revokeObjectURL: () => {} }); });
+  afterEach(() => {
+    delete (URL as { createObjectURL?: unknown }).createObjectURL;
+    delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
+  });
+
+  const file = (name: string, type = "application/pdf", size = 3) => Object.defineProperty(new File(["abc"], name, { type }), "size", { value: size });
+
+  // A box whose caller keeps the files, as the tray does.
+  function withFiles(...files: File[]) {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const [pieces, setPieces] = createSignal(files.map(newPiece));
+    const onSend = vi.fn();
+    const dispose = render(() => <Composer placeholder="Write" onSend={onSend} pieces={pieces()} onAdd={(added) => setPieces((list) => [...list, ...added.map(newPiece)])}
+      onRemove={(id) => setPieces((list) => list.filter((p) => p.id !== id))} />, root);
+    const box = root.querySelector("textarea")!;
+    const send = () => root.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+    const names = () => pieces().map((p) => p.name);
+    const button = (name: string) => vi.waitFor(() => {
+      const found = root.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    return { root, box, onSend, send, names, button, dispose };
+  }
+  const fire = (el: Element, type: string, data: object) => {
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), data);
+    el.dispatchEvent(event);
+    return event;
+  };
+
+  it("adds pasted and dropped files and keeps the words, but not a dropped folder", () => {
+    const c = withFiles();
+    c.box.value = "the view";
+    const paste = (added: File, text: string) => fire(c.box, "paste", { clipboardData: { files: [added], getData: () => text } });
+    expect(paste(file("timetable.pdf"), "").defaultPrevented).toBe(true);
+    // Text copied from a document comes with a picture of it: the text is pasted.
+    expect(paste(file("image.png", "image/png"), "Meeting notes for Monday").defaultPrevented).toBe(false);
+    const folder = { webkitGetAsEntry: () => ({ isDirectory: true, name: "Trip" }) };
+    const event = fire(c.box, "drop", { dataTransfer: { types: ["Files"], files: [file("Trip", ""), file("notes.txt", "text/plain")], items: [folder] } });
+    expect(event.defaultPrevented).toBe(true);
+    expect(c.names()).toEqual(["timetable.pdf", "notes.txt"]);
+    expect(c.box.value).toBe("the view");
+    expect(c.onSend).not.toHaveBeenCalled();
+    c.dispose();
+  });
+
+  it("tells a screen reader how many files wait as they are added and removed", async () => {
+    const c = withFiles(file("a.pdf"), file("regatta.zip", "application/zip", 26 * 1024 * 1024));
+    const said = (text: string) => vi.waitFor(() => expect(c.root.querySelector("[role=status]")?.textContent).toBe(text));
+    await said("1 file to send. regatta.zip: Too large to send");
+    fire(c.box, "drop", { dataTransfer: { types: ["Files"], files: [file("b.pdf")], items: [] } });
+    await said("2 files to send. regatta.zip: Too large to send");
+    (await c.button("Remove regatta.zip")).click();
+    await said("2 files to send");
+    c.dispose();
+  });
+
+  it("sends files without words, and not when the only file is too large", async () => {
+    const c = withFiles(file("timetable.pdf"));
+    expect(c.send().disabled).toBe(false);
+    c.send().click();
+    expect(c.onSend).toHaveBeenCalledWith("");
+    c.dispose();
+
+    const large = withFiles(file("regatta.zip", "application/zip", 26 * 1024 * 1024));
+    await vi.waitFor(() => expect(large.root.querySelector("li")?.textContent).toContain("Too large"));
+    expect(large.send().disabled).toBe(true);
+    large.dispose();
+  });
+
+  it("is one tab stop with the arrow keys, and removing a file moves focus to the next, then to the text", async () => {
+    const c = withFiles(file("a.pdf"), file("b.pdf"), file("c.pdf"));
+    const b = await c.button("Remove b.pdf");
+    const stops = () => [...c.root.querySelectorAll<HTMLButtonElement>("ul button")].filter((x) => x.tabIndex === 0).map((x) => x.getAttribute("aria-label"));
+    expect(stops()).toEqual(["Remove a.pdf"]);
+    (await c.button("Remove a.pdf")).focus();
+    fire(document.activeElement!, "keydown", { key: "ArrowRight" });
+    expect(document.activeElement).toBe(b);
+    expect(stops()).toEqual(["Remove b.pdf"]);
+    const focused = () => document.activeElement?.getAttribute("aria-label");
+    b.click();
+    expect(focused()).toBe("Remove c.pdf");
+    (document.activeElement as HTMLElement).click();
+    expect(focused()).toBe("Remove a.pdf");
+    (document.activeElement as HTMLElement).click();
+    expect(document.activeElement).toBe(c.box);
+    expect(c.names()).toEqual([]);
     c.dispose();
   });
 });

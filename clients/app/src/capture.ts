@@ -8,7 +8,7 @@ import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journal
 import { entryLinks, linkEntry } from "./journal_links";
 import { errorText, notice } from "./notify";
 import { parseCoreRef } from "./references";
-import type { Upload } from "./attachments";
+import { embedMarkdown, replaceLink, withFileBack, withFileLine, type Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
@@ -89,11 +89,13 @@ export interface CaptureMessage {
   // What the AI reads in place of `text`, which holds file links; with no
   // caption the AI doesn't run.
   prompt?: string;
-  // How many file links the text of one from the phone starts with, one to a line.
+  // How many file links the text starts with, one to a line.
   links?: number;
   // Some of its text came from another app, so the person starts a workflow
   // that it asks for.
   shared?: true;
+  // The tasks "Make it a task" made, whose notes link the files.
+  madeTasks?: string[];
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
   unkept?: boolean | undefined;
@@ -108,12 +110,22 @@ export interface CaptureMessage {
 export interface PhoneEntry { id: string; written_at: number; text: string; again: boolean; sent?: true; links?: number; shared?: true }
 
 const FILE_LINK = /^\s*!?\[\[[^\]]+\]\]\s*$/;
-// `text` without the first `links` lines, as far as they still are file links.
-function withoutLinks(text: string, links: number) {
+// `text` in two: its first `links` lines, as far as they still are file links,
+// and the words after them.
+function splitLinks(text: string, links = 0) {
   const lines = text.split("\n");
   let from = 0;
   while (from < links && FILE_LINK.test(lines[from] ?? "")) from++;
-  return lines.slice(from).join("\n").trim();
+  return { files: lines.slice(0, from), words: lines.slice(from).join("\n").trim() };
+}
+
+export function changeTaskNotes(store: Store, ids: readonly string[], change: (notes: string) => string) {
+  for (const id of ids) {
+    const task = store.tasks.get(store.serverId(id));
+    const notes = task?.notes ?? "";
+    const next = change(notes);
+    if (task && next !== notes) void store.updateTask(task.id, { notes: next });
+  }
 }
 
 // `id` and `name` are the workflow's; `runId` names its run, so a start sent
@@ -319,6 +331,7 @@ export class CaptureChat {
     this.writes.clear();
     this.lastWrite = Promise.resolve();
     this.abandoned.clear();
+    this.files.clear();
     this.onDisk.clear();
     this.runningWaiting = false;
     this.phoneTasks = [];
@@ -353,9 +366,8 @@ export class CaptureChat {
   private lastWrite: Promise<void> = Promise.resolve();
   // Writes given up before a switch or sign-out: they write nothing.
   private abandoned = new Set<string>();
-  // Uploads sent before today's note existed, by message: the journal write
-  // gives them that note, so a later rename or discard edits their link.
-  private held = new Map<string, Upload[]>();
+  // The uploads sent with each message, also once they have ended.
+  private files = new Map<string, readonly Upload[]>();
   // Ids on the kept list as last read or written.
   private onDisk = new Set<string>();
   // Held entries this session dismissed, or filed and then undid.
@@ -654,19 +666,26 @@ export class CaptureChat {
   discard(id: string) {
     const message = this.live.get(id);
     if (!message?.failed || this.writing.has(id)) return;
-    const generation = this.store.generation;
-    this.live.delete(id);
+    const { attachments, generation } = this.store;
+    this.drop(message);
     this.unkeep(message);
-    this.messages = this.messages.filter((m) => m.id !== id);
-    this.store.changed();
     void this.persist();
+    const stopped = attachments.stop(this.files.get(id) ?? []);
     notice({ text: "Entry discarded", undo: { run: () => {
       if (this.store.stale(generation) || this.live.has(id)) return;
-      this.live.set(id, message);
-      this.messages = [...this.messages, { ...message }].sort((a, b) => a.sent.getTime() - b.sent.getTime());
-      this.store.changed();
+      for (const upload of stopped) {
+        const link = embedMarkdown(upload.name);
+        message.text = replaceLink(message.text, link, attachments.restart(upload));
+      }
+      this.show(message);
       return this.persist();
     } } });
+  }
+
+  private drop(message: CaptureMessage) {
+    this.live.delete(message.id);
+    this.messages = this.messages.filter((m) => m.id !== message.id);
+    this.store.changed();
   }
 
   // Run when the chat opens, from the hour the workspace chose, or the next
@@ -792,22 +811,26 @@ export class CaptureChat {
   // conversation the one before started, and each journal write reads the
   // note the one before wrote. `chip`: an answer picked from the AI's
   // buttons, which are its words, so it stays out of the journal.
-  send(text: string, { chip = false, prompt }: { chip?: boolean; prompt?: string } = {}) {
+  send(text: string, { chip = false, prompt, links }: { chip?: boolean; prompt?: string; links?: number } = {}) {
     text = text.trim();
     if (!text) return this.queue;
-    const generation = this.store.generation;
     this.countKeptFilings();
     // Kept messages come back after a reload, so ids must not repeat across sessions.
     const message: CaptureMessage = {
       id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
       plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null, meeting: meetingNote(this.store, new Date()),
-      ...(prompt != null && { prompt })
+      ...(prompt != null && { prompt }), ...(links && { links })
     };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
+    return this.enqueue(message);
+  }
+
+  private enqueue(message: CaptureMessage) {
+    const { generation } = this.store;
     // Counted as being written from now, so a leave before its turn keeps it.
-    if (!chip) this.writing.add(message.id);
+    if (!message.chip) this.writing.add(message.id);
     const next = () => this.handle(message, generation);
     this.queue = this.queue.then(next, next);
     return this.queue;
@@ -914,7 +937,7 @@ export class CaptureChat {
     return {
       id, text, chip: false, pageId: null, written: null, leftOut: false, sent, phone: true, run: null,
       plain: false, tasks: 0, quick: [], error: null, day: dayOf(sent, this.store.timezone), failed: null,
-      ...(shared && { shared }), ...(links && { links, prompt: withoutLinks(text, links) })
+      ...(shared && { shared }), ...(links && { links, prompt: splitLinks(text, links).words })
     };
   }
 
@@ -1045,7 +1068,7 @@ export class CaptureChat {
     const written = entryAt(body, anchor, length);
     if (!written) return store.outbox.some((e) => "id" in e && e.id === page) ? undefined : null;
     message.text = written.slice(stampLength(written));
-    if (links) Object.assign(message, { links, prompt: withoutLinks(message.text, links) });
+    if (links) Object.assign(message, { links, prompt: splitLinks(message.text, links).words });
     message.written = written;
     message.pageId = page;
     if (page !== dailyId) message.meeting = page;
@@ -1092,45 +1115,128 @@ export class CaptureChat {
   // Photos and files: each goes up through the attachment store, sealed
   // where notes are, and the entry is their links followed by `text`.
   sendFiles(files: File[], text = "") {
-    const store = this.store;
-    const today = store.today?.date;
-    const daily = today ? store.dailyNoteOf(today) : null;
-    const page = meetingNote(store, new Date()) ?? (daily && daily !== "archived" ? daily.id : null);
     const links: string[] = [];
-    const held: Upload[] = [];
-    let messageId: string | null = null;
-    for (const file of files) {
-      let link = "";
-      // A rename after upload, or a discard, rewrites the link in the note;
-      // before the entry is in a note, in the entry itself.
-      const edit = {
-        insert: (markdown: string) => { link = markdown; },
-        replace: (markdown: string, next: string) => {
-          const message = messageId ? this.live.get(messageId) : null;
-          if (!message || message.pageId) return;
-          message.text = message.text.replace(markdown, next);
-          this.update(message);
-        }
-      };
-      const upload = store.attachments.add(file, edit, page);
-      if (!page) held.push(upload);
-      if (link) links.push(link);
-    }
+    let message: CaptureMessage | undefined;
+    const relinked = (markdown: string, next: string) => { if (message) this.relinked(message, markdown, next); };
+    const edit = { insert: (markdown: string) => { links.push(markdown); }, replace: relinked, relinked };
+    // In no note until `write` puts the entry in one.
+    const uploads = files.map((file) => this.store.attachments.add(file, edit, "", { inTurn: true }));
     // The AI reads the caption only: a sealed file's name stays on the device.
-    const sent = this.send([...links, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim() });
-    messageId = this.messages.at(-1)?.id ?? null;
-    if (messageId && held.length) this.held.set(messageId, held);
+    const sent = this.send([...links, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim(), links: links.length });
+    message = this.live.get(this.messages.at(-1)!.id);
+    if (message) this.files.set(message.id, uploads);
     return sent;
   }
 
-  // Without the AI: the message as a task in place of the journal entry.
+  // A file's link was renamed, or taken out when `next` is "".
+  private relinked(message: CaptureMessage, markdown: string, next: string) {
+    message.text = replaceLink(message.text, markdown, next);
+    if (!next && message.links) message.links--;
+    if (message.written) message.written = replaceLink(message.written, markdown, next) || null;
+    if (message.linked) message.linked = { ...message.linked, typed: replaceLink(message.linked.typed, markdown, next) };
+    changeTaskNotes(this.store, message.madeTasks ?? [], (notes) => replaceLink(notes, markdown, next));
+    if (message.failed) {
+      if (!message.text) this.unkeep(message);
+      void this.persist();
+    }
+    if (message.text) this.update(message);
+    else this.drop(message);
+  }
+
+  // Takes a file still going up out of its entry, with Undo: the box may have
+  // held the only copy. The note itself is read again at Undo, as either may
+  // have changed since.
+  removeFile(upload: Upload) {
+    const { store } = this;
+    const { attachments, generation } = store;
+    if (!attachments.uploads.includes(upload)) return;
+    const message = [...this.live.values()].find((m) => this.files.get(m.id)?.includes(upload));
+    const link = embedMarkdown(upload.name);
+    const entry = message ? message.written : this.entryWith(link, upload.page);
+    const pageId = message ? message.pageId : upload.page;
+    const lines = (message?.text ?? entry?.slice(stampLength(entry)) ?? "").split("\n");
+    const at = Math.max(0, lines.indexOf(link));
+    const alone = lines.length === 1;
+    attachments.discard(upload.id);
+    notice({ text: `Removed ${upload.name}`, undo: { run: async () => {
+      if (store.stale(generation)) return;
+      // An entry that held only the file left the note with it. A message can
+      // have been written since, without the file.
+      const was = message?.madeTasks ? null : message?.written ?? (alone || !message ? entry : null);
+      const page = was && store.serverId(message?.pageId ?? pageId!);
+      const body = page && await this.body(page);
+      if (store.stale(generation)) return;
+      if (page && body == null) throw new Error("The note couldn't be opened.");
+      const back = attachments.restart(upload);
+      const put = was && body != null ? withFileBack(body, was, back, at, alone && !message?.written) : null;
+      if (message) {
+        message.text = withFileLine(message.text, back, at);
+        message.links = (message.links ?? 0) + 1;
+        if (message.linked) message.linked = { ...message.linked, typed: withFileLine(message.linked.typed, back, at) };
+        if (put) message.written = put.entry;
+        if (this.live.has(message.id)) this.update(message);
+        else this.show(message);
+      }
+      if (page && put) {
+        attachments.place(upload, page);
+        await store.updatePage(page, { body: put.body });
+      } else if (message?.madeTasks) changeTaskNotes(store, message.madeTasks, (notes) => [notes, back].filter(Boolean).join("\n"));
+      else if (message?.failed) await this.persist();
+      // With `entry`, it was written and taken out of the note since.
+      else if (message && !entry && !this.writing.has(message.id)) void this.enqueue(message);
+    } } });
+  }
+
+  // The entry in note `pageId` with a file's link, with its stamp.
+  private entryWith(link: string, pageId: string | null) {
+    const body = pageId ? this.store.pages.get(this.store.serverId(pageId))?.body ?? "" : "";
+    const found = journalEntries(body).find((e) => e.text.split("\n").includes(link));
+    return found ? entryAt(body, found.anchor, found.text.length) : null;
+  }
+
+  // Without the AI: the message as a task in place of the journal entry. A
+  // task is not end-to-end encrypted, so where notes are, an entry with files
+  // stays one.
   async toTask(id: string) {
+    const { store } = this;
+    const { generation } = store;
     const message = this.live.get(id);
     if (!message || message.tasks) return;
-    await this.store.capture(message.text);
+    const { files, words } = splitLinks(message.text, message.links);
+    if (!words || (files.length && await notesSealed(store))) return;
+    if (store.stale(generation) || message.tasks) return;
     message.tasks = 1;
+    message.madeTasks = (await store.capture(words)).map((t) => t.id);
+    message.tasks = message.madeTasks.length;
+    // Read again: an upload may have ended under another name meanwhile.
+    const links = splitLinks(message.text, message.links).files;
+    if (links.length) changeTaskNotes(store, message.madeTasks, (notes) => [notes, ...links].filter(Boolean).join("\n"));
     await this.unjournal(id);
+    if (!message.written) this.placeFiles(message, "");
     this.update(message);
+  }
+
+  // The entry's Undo: takes it out of the note and gives up on its files that
+  // are still going up. With any, a notice offers the entry back, as the box
+  // may have held the only copy.
+  async undo(id: string, openNote?: (pageId: string) => void) {
+    const message = this.live.get(id);
+    await this.unjournal(id, openNote);
+    if (!message || message.written) return;
+    const { attachments, generation } = this.store;
+    const stopped = attachments.stop(this.files.get(id) ?? []);
+    if (!stopped.length) return;
+    let { text } = message;
+    const { links } = message;
+    for (const upload of stopped) this.relinked(message, embedMarkdown(upload.name), "");
+    notice({ text: "Entry removed", undo: { run: async () => {
+      if (this.store.stale(generation) || message.written || this.writing.has(id)) return;
+      for (const upload of stopped) text = replaceLink(text, embedMarkdown(upload.name), attachments.restart(upload));
+      Object.assign(message, { text, links });
+      if (this.live.has(id)) this.update(message);
+      else this.show(message);
+      await this.journal(message, generation);
+    } } });
   }
 
   private async handle(message: CaptureMessage, generation: number) {
@@ -1138,6 +1244,11 @@ export class CaptureChat {
     if (store.stale(generation)) {
       this.writing.delete(message.id);
       return;
+    }
+    // Its only file was removed before its turn.
+    if (!message.text) {
+      this.writing.delete(message.id);
+      return store.changed();
     }
     if (!message.chip && !message.written) await this.journal(message, generation);
     if (store.stale(generation) || this.abandoned.has(message.id)) return;
@@ -1533,6 +1644,11 @@ export class CaptureChat {
     return run;
   }
 
+  // The message's entry is now in note `page`, or in none ("").
+  private placeFiles(message: CaptureMessage, page: string) {
+    for (const upload of this.files.get(message.id) ?? []) this.store.attachments.place(upload, page);
+  }
+
   private async write(message: CaptureMessage, generation: number) {
     const store = this.store;
     const kept = !!message.failed;
@@ -1548,6 +1664,8 @@ export class CaptureChat {
       // message waits (retryWaiting) and is written once the body loads.
       const body = await this.body(page.id, true);
       current();
+      // Its only file was removed meanwhile.
+      if (!message.text) return;
       if (body == null) throw new Error("The daily note couldn't be opened.");
       const entry = journalEntry(message.sent, message.text, body, this.store.timezone, journalAuthor(this.store.me));
       // A repeating meeting has one note, and stamps have no date, so its
@@ -1558,8 +1676,7 @@ export class CaptureChat {
       message.pageId = page.id;
       message.written = entry;
       message.failed = null;
-      for (const upload of this.held.get(message.id) ?? []) store.attachments.place(upload, page.id);
-      this.held.delete(message.id);
+      this.placeFiles(message, page.id);
       await queued;
     } catch (e) {
       // This tab left the workspace or gave the write up, and kept the
@@ -1568,6 +1685,8 @@ export class CaptureChat {
       // Only a message not in the note is written here.
       message.pageId = null;
       message.written = null;
+      if (!message.text) return;
+      this.placeFiles(message, "");
       message.failed = e instanceof ApiError && e.unreachable ? WAITING : errorText(e);
     }
     this.update(message);

@@ -1,0 +1,25 @@
+/* ui/composer_pieces.tsx: the row is placed over the padding it needs at the
+   top of the box. */
+.composer-box[data-pieces] { --row-inset: var(--composer-inset); --row-gap: 6px; --row: max(56px, 3em); position: relative; padding-top: calc(var(--row-inset) + var(--row) + var(--row-gap)); }
+.composer-pieces { position: absolute; inset: var(--row-inset) var(--row-inset) auto; display: flex; gap: 6px; height: var(--row); margin: 0; padding: 0; border-radius: 6px; list-style: none; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; user-select: none; }
+.composer-piece { --frame: 56px; flex: none; display: flex; align-items: center; max-width: 100%; border-radius: 6px; background: var(--bg); overflow: hidden; }
+.composer-piece > .icon-btn { flex: none; color: var(--ink-3); }
+.composer-piece > .icon-btn:focus-visible { outline-offset: -2px; }
+.composer-piece > .icon-btn:first-child { margin-inline: 4px; color: var(--ink); }
+.piece-icon { flex: none; display: grid; place-items: center; width: 40px; color: var(--ink-2); }
+.piece-text { display: grid; min-width: 0; max-width: 128px; line-height: 1.4; }
+.file-frame + .piece-text { padding-left: 8px; }
+.piece-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.piece-name { font-size: var(--text-sm); font-weight: 500; }
+.piece-size { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.piece-size.error { color: var(--danger); }
+@media (pointer: coarse) { .composer-box[data-pieces] { --row-inset: 6px; --row-gap: 0px; } }
+:root[data-eink="on"] .composer-box[data-pieces] { --row-inset: 4px; --row-gap: 6px; }
+:root[data-eink="on"] .composer .composer-piece > .icon-btn { min-width: 48px !important; min-height: 48px !important; }
+
+/* In a low pane or a short tile the row takes the room of the entries and of
+   the preview; the picked chip still says what the text becomes. */
+@container not (min-height: 420px) { .today-tray:has(> .composer > .composer-box[data-pieces]) :is(.tray-log, .tray-preview) { display: none; } }
+[data-tile-short] .today-tray:has(> .composer > .composer-box[data-pieces]) :is(.tray-log, .tray-preview) { display: none; }
+/* As in today.css, less the row. */
+@supports not (field-sizing: content) { .today-tray .composer-box[data-pieces] textarea { max-height: max(var(--send), min(40vh, 100cqh - var(--kb-inset) - 452px)); } }

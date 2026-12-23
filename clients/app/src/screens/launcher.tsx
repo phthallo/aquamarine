@@ -10,12 +10,12 @@ import { attempt } from "../notify";
 import { noteTitle } from "../format";
 import { todayOf } from "../needs";
 import { Button } from "../ui/button";
-import { addText } from "../ui/composer";
 import { Tabs, type TabItem } from "../ui/tabs";
+import { keptDraft } from "../tray_draft";
 import { PaletteSearch, dayWords, taskDetail, type Icon, type PaletteItem } from "./palette";
 import { DayTray } from "./today_tray";
 import { NAV } from "./nav";
-import { confirm } from "./confirm";
+import { confirm, confirmLeave } from "./confirm";
 import { TASKS_PLAIN } from "../convert";
 import type { LauncherNav, LauncherTarget } from "./launcher_target";
 
@@ -113,27 +113,10 @@ export function launcherCommands(store: Store, nav: LauncherNav): PaletteItem[] 
   ];
 }
 
-// Keeps the write box's unsent text in `drafts` when the box goes, and puts
-// it back in the next one for the same person and workspace. `person` is null
-// until the person is known, and again once they are signed out.
-// `beforeSend` hears each click, key press, paste and drop before the box does.
-function KeepDraft(props: { drafts: Map<string, string>; person: string | null; workspace: string; beforeSend: (e: Event) => void; children: JSX.Element }) {
+// `beforeSend` hears each click and key press before the write box does.
+function BeforeSend(props: { beforeSend: (e: Event) => void; children: JSX.Element }) {
   let within!: HTMLDivElement;
-  let owner: string | null = null;
-  const { drafts, workspace } = props;
-  const box = () => within.querySelector<HTMLTextAreaElement>(".today-tray > .composer textarea");
-  createEffect(() => {
-    if (!props.person || owner) return;
-    owner = `${props.person} ${workspace}`;
-    const text = drafts.get(owner), input = box();
-    if (text && input) addText(input, text);
-  });
-  // Read as the box goes: a send empties it without an input event.
-  onCleanup(() => {
-    const input = box();
-    if (owner && input) drafts.set(owner, input.value);
-  });
-  onMount(() => { for (const type of ["keydown", "click", "paste", "drop"]) within.addEventListener(type, props.beforeSend, true); });
+  onMount(() => { for (const type of ["keydown", "click"]) within.addEventListener(type, props.beforeSend, true); });
   return <div ref={within} style={{ display: "contents" }}>{props.children}</div>;
 }
 
@@ -153,9 +136,8 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
   // Bumped on each show, so the search field starts empty again and the
   // write box takes focus.
   const [shown, setShown] = createSignal(0);
-  const drafts = new Map<string, string>();
-  // A session that ended on its own keeps them for the same person.
-  createEffect(() => { if (store().signedOut) drafts.clear(); });
+  // A session that ended on its own keeps the drafts for the same person.
+  createEffect(() => { if (store().signedOut) props.store.trayDrafts.clear(); });
   const [clip, setClip] = createSignal<string | null>(null);
   const [saved, setSaved] = createSignal<LauncherTarget | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -168,17 +150,19 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
   // The main window may have switched workspace since this one loaded. Until
   // this one has too, the write box already holds the next one's draft.
   const [following, setFollowing] = createSignal<string | null>(null);
+  const draft = keptDraft(props.store, () => {
+    const person = props.store.personId();
+    return person && `${person} ${following() ?? props.store.accountId ?? ""}`;
+  });
   const followWorkspace = () => {
     const current = props.store.read("account");
     if (!current || !props.store.accountId || current === props.store.accountId || current === following()) return;
     setFollowing(current);
-    void props.store.switchWorkspace(current).finally(() => { if (following() === current) setFollowing(null); });
+    void confirmLeave(props.store, "Switch").then((ok) => (ok ? props.store.switchWorkspace(current) : undefined))
+      .finally(() => { if (following() === current) setFollowing(null); });
   };
   // What is sent before then would go to the workspace being left.
-  // The write box also sends files as they are pasted or dropped.
   const sends = (e: Event) => {
-    if (e.type === "paste") return !!(e as ClipboardEvent).clipboardData?.files.length;
-    if (e.type === "drop") return !!(e as DragEvent).dataTransfer?.types.includes("Files");
     if ((e.target as Element).closest('[aria-label="Close"]')) return false;
     return e.type === "click" || ((e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).shiftKey);
   };
@@ -279,8 +263,8 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
             </Match>
             <Match when={tab() === "write"}>
               <Show when={`${shown()} ${store().accountId ?? ""}`} keyed>
-                <KeepDraft drafts={drafts} person={store().personId()} workspace={following() ?? props.store.accountId ?? ""} beforeSend={holdSend}>
-                  <DayTray store={props.store} nav={nav} date={today()} offset={0} docked
+                <BeforeSend beforeSend={holdSend}>
+                  <DayTray store={props.store} nav={nav} date={today()} offset={0} docked draft={draft()}
                     onClose={() => props.bridge.hide()} onSent={(settled) => done({ daily: true }, props.store.aiEnabled && !props.store.offline ? settled : undefined)}
                     onMade={(made) => done(made.kind === "task" && made.ids.length === 1 ? { task: made.ids[0] } : made.kind === "event" ? { go: "calendar" } : { go: "today" })}>
                     <Show when={clip()}>{(url) => (
@@ -289,7 +273,7 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
                       </button>
                     )}</Show>
                   </DayTray>
-                </KeepDraft>
+                </BeforeSend>
               </Show>
             </Match>
           </Switch>

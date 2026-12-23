@@ -169,6 +169,24 @@ export function withEntriesOf(base: string, mine: string, theirs: string): strin
   return added.reduce((body, block) => (blockAt(body, block) >= 0 ? body : withJournalEntry(body, block, { byStamp: true })), mine);
 }
 
+// The body without the link to a file: with its line when the link is alone
+// there, and with its journal entry when that held only the link. A blank
+// line left inside an entry would end it there (journalEntries).
+export function withoutFile(body: string, link: string): string {
+  const at = body.indexOf(link);
+  if (at < 0) return body;
+  const from = at ? body.lastIndexOf("\n", at - 1) + 1 : 0;
+  const end = body.indexOf("\n", at);
+  const to = end < 0 ? body.length : end;
+  const before = body.slice(from, at);
+  const stamp = stampLength(before);
+  if (before.slice(stamp).trim() || body.slice(at + link.length, to).trim()) return body.slice(0, at) + body.slice(at + link.length);
+  if (!stamp) return end < 0 ? body.slice(0, Math.max(0, from - 1)) : body.slice(0, from) + body.slice(end + 1);
+  const next = end < 0 ? "" : body.slice(end + 1).split("\n", 1)[0];
+  const goesOn = next.trim() && !entryAnchor(next) && !next.startsWith(">") && !HEADING.test(next);
+  return goesOn ? body.slice(0, at) + body.slice(end + 1) : withoutJournalEntry(body, body.slice(from, to)) ?? body;
+}
+
 // Where `entry` sits as whole lines in `body`; the newest copy, since a
 // later message can repeat an earlier one.
 function blockAt(body: string, entry: string): number {

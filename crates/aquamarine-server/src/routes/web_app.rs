@@ -314,7 +314,7 @@ fn set_policy(response: &mut Response, nonce: Option<&str>) {
     let nonce = nonce.map_or_else(String::new, |n| format!(" 'nonce-{n}'"));
     let policy = format!(
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: {}{nonce}; worker-src 'self' blob:; \
-         connect-src 'self' https:; img-src 'self' data: blob: http: https:; \
+         connect-src 'self' https:; img-src 'self' data: blob: http: https:; media-src 'self' blob:; \
          style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
          base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
         *RELAY_HASH

@@ -1,5 +1,6 @@
 import { wasmLoaded, wasmReady } from "./wasm";
 import { inTauri } from "./platform";
+import { uploadFetch, type UploadInit } from "./lib/upload_fetch";
 import { outboxDb } from "./outbox_db";
 import { type Storage, memoryStorage, type StoreOptions, keychain } from "./store/shared";
 import { StoreSearch } from "./store/search";
@@ -25,6 +26,7 @@ export class Store extends StoreSearch {
     // Extensions' requests go through it too, so every write is counted.
     this.fetchFn = ((input, init) => {
       if (init?.method && init.method !== "GET") this.writesSent++;
+      if (!fetchFn && (init as UploadInit | undefined)?.progress) return uploadFetch(String(input), init!);
       return (fetchFn ?? globalThis.fetch)(input, init);
     }) as typeof globalThis.fetch;
     this.deviceName = deviceName;

@@ -17,6 +17,6 @@ export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g)
 export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
 
 export async function confirmSignOut(store: Store) {
-  const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
+  const ok = store.pending || store.heldFiles(true) ?await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
   if (ok) store.signOut();
 }

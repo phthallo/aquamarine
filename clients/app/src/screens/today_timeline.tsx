@@ -19,6 +19,7 @@ import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
 import { TodayTray } from "./tray_questions";
+import { keptDraft } from "../tray_draft";
 import { refreshNeeds, setTodayTab, todayTab } from "../needs";
 import { needsWords } from "../needs_words";
 import { tip } from "../ui/tip";
@@ -103,6 +104,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const today = () => store().today?.date;
   const date = () => (today() ? addDays(today()!, offset()) : isoDate(new Date()));
   const isToday = () => offset() === 0;
+  const draft = keptDraft(props.store, () => props.store.keptKey(isToday() ? "draft" : `draft ${date()}`));
   const title = () => offset() === 0 ? "Today" : offset() === -1 ? "Yesterday" : offset() === 1 ? "Tomorrow" : WEEKDAYS[noon(date()).getDay()];
   // Session only: questions answered or put off, shared by the header link
   // and the timeline, which keeps the asked task out of the free time.
@@ -140,7 +142,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
             </Switch>
           </section>
           <Show when={date()} keyed>{(d) => (
-            <Show when={isToday()} fallback={<DayTray store={props.store} nav={props.nav} date={d} offset={offset()} />}>
+            <Show when={isToday()} fallback={<DayTray store={props.store} nav={props.nav} date={d} offset={offset()} draft={draft()} />}>
               <TodayTray store={props.store} nav={props.nav} date={d}><LaterLine store={props.store} later={later} /></TodayTray>
             </Show>
           )}</Show>

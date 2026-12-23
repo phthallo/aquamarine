@@ -410,6 +410,18 @@ export abstract class StoreSaved extends StoreViews {
   // that could not be sealed for keeping, and capture messages held only in
   // memory (CaptureChat.unkept).
   get unsaved() { return this.writesUnsaved || this.captureChat.unkept; }
+  // The files held only in memory that leaving this workspace loses: those not
+  // uploaded yet. The ones waiting in write boxes last until sign-out.
+  heldFiles(signOut: boolean) {
+    const waiting = signOut ? [...this.trayDrafts.values()].reduce((n, draft) => n + draft.pieces[0]().length, 0) : 0;
+    return this.attachments.uploads.length + waiting;
+  }
+  // Closing now would lose something.
+  get losesOnClose() { return this.unsaved || this.heldFiles(true) > 0; }
+  // A write box has words, which are in memory only, or a file is held.
+  get holdsDraft() {
+    return this.heldFiles(true) > 0 || [...this.trayDrafts.values()].some((draft) => !!(draft.text[0]().trim() || draft.answer[0]().trim()));
+  }
   private get writesUnsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0; }
 
   // Whether every change made so far is kept on this device or sent, once

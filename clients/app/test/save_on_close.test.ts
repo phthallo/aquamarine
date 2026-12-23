@@ -4,7 +4,9 @@ import { emit } from "@tauri-apps/api/event";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
 import type { KeyBackend } from "../src/account_keys";
+import { newPiece } from "../src/capture_kinds";
 import { saveOnClose } from "../src/save_on_close";
+import { newTrayDraft } from "../src/tray_draft";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 
@@ -85,6 +87,32 @@ describe("saving on close", () => {
     expect(leave()).toBe(true);
     await store.saveNow();
     expect(leave()).toBe(false);
+  });
+
+  it("asks before the page goes while a file waits in a write box or isn't uploaded", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    await store.saveNow();
+    stop = await saveOnClose(store);
+    const photo = new File(["x"], "ridge.png", { type: "image/png" });
+    const draft = newTrayDraft();
+    store.trayDrafts.set("today", draft);
+    expect(leave()).toBe(false);
+    draft.pieces[1]([newPiece(photo)]);
+    expect(leave()).toBe(true);
+    draft.pieces[1]([]);
+    expect(leave()).toBe(false);
+
+    server.state.uploadsUnreachable = true;
+    const upload = store.attachments.add(photo, { insert: () => {}, replace: () => {} }, "");
+    expect(leave()).toBe(true);
+    await upload.sent;
+    expect(leave()).toBe(true);
+    server.state.uploadsUnreachable = false;
+    store.attachments.retry(upload.id);
+    await vi.waitFor(() => expect(leave()).toBe(false));
+    store.stop();
   });
 
   it("keeps a delete undoable while the page is only hidden, and sends it once the page goes", async () => {

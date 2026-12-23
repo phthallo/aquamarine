@@ -16,6 +16,7 @@ import { confirm } from "./screens/confirm";
 import { onError, watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchAndroidInsets } from "./android_insets";
+import { catchStrayDrops } from "./stray_drops";
 import { watchTrayStatus } from "./tray_status";
 import { reloadWith, watchMissingChunks } from "./chunks";
 import { preloadRoutes } from "./screens/routes";
@@ -30,13 +31,14 @@ fitViewport();
 if (inTauriMobile()) watchAndroidInsets();
 watchKeyboardInset();
 if (!inTauri()) startVoice();
+catchStrayDrops();
 // The desktop app's launcher window runs the same files with a store of
 // its own, and no workspace folder, extensions, device workflows or task
 // reminders: those run once, in the main window.
 const launcher = inTauri() && (await import("@tauri-apps/api/window")).getCurrentWindow().label === "launcher";
 const DEVICE_NAMES = { web: "Web browser", desktop: "Desktop app", android: "Android app" } as const;
 const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount(), ownOutbox: launcher, deviceName: DEVICE_NAMES[clientKind()] });
-reloadWith({ serverVersion: () => store.api.serverVersion(), save: () => store.saveNow(true) });
+reloadWith({ serverVersion: () => store.api.serverVersion(), save: () => store.saveNow(true), holdsDraft: () => store.holdsDraft });
 if (launcher) await bootLauncher(store);
 else await bootApp(store);
 
@@ -121,7 +123,7 @@ async function startExtensions(store: Store) {
 async function bootLauncher(store: Store) {
   const { Launcher, launcherTab, tauriBridge } = await import("./screens/launcher");
   void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
-    body: "Some changes aren't saved on this device yet.",
+    body: "Some changes or files aren't saved yet.",
     action: "Quit anyway", cancel: "Keep open", danger: true
   }));
   store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
@@ -135,7 +137,7 @@ async function bootLauncher(store: Store) {
 async function bootApp(store: Store) {
   if (!inTauri()) store.subscribe(() => followAccountPath(store.accountId));
   void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
-    body: "Some changes aren't saved on this device yet.",
+    body: "Some changes or files aren't saved yet.",
     action: "Quit anyway", cancel: "Keep open", danger: true
   }));
   if (inTauriMobile()) void import("./android").then((m) => m.watchAndroid(() => store.pref("start_page") || "today", store));

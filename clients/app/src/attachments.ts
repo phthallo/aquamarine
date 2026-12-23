@@ -6,8 +6,10 @@
 // random key. The bytes go up as the IV then AES-GCM ciphertext, bound to
 // the workspace and the attachment id; the name, type and key are sealed
 // under the pages key like a note. The server never sees the name.
-import { ApiError, type Api } from "./api";
+import { createSignal, type Signal } from "solid-js";
+import { ApiError, type Api, type UploadWatch } from "./api";
 import { encode, decode, randomBytes } from "./collection_crypto";
+import { entryAnchor, entryAt, journalEntries, stampLength, withEntryReplaced, withJournalEntry, withoutFile } from "./journal";
 import { namesImage, noteWikilinks } from "./markdown";
 import type { Change, StoredAttachment } from "./types";
 
@@ -73,8 +75,19 @@ export interface Upload {
   error: string | null;
   // The server will not take it (too large): trying again cannot help.
   refused: boolean;
+  // The server couldn't be reached at this time; `retryUnsent` sends it again.
+  unsentAt: number | null;
+  // Goes up after the uploads added before it with `inTurn`.
+  inTurn: boolean;
+  waiting: boolean;
+  // The part of the bytes sent so far, 0 to 1. Its own signal, so that a
+  // step does not draw every screen again.
+  progress: Signal<number>;
+  // Discarding, or leaving the workspace, stops an upload on its way.
+  stop: AbortController;
   edit: NoteEdit;
-  // The note it was added to, when it has an id.
+  // The note it was added to, when it has an id. "" for a file in no note: a
+  // task's, or one of an entry not written yet.
   page: string | null;
   // Settles when the server has answered.
   sent: Promise<void>;
@@ -85,7 +98,13 @@ export interface Upload {
 export interface NoteEdit {
   insert(markdown: string): void;
   replace(markdown: string, next: string): void;
+  // Told of a link changed in the note `page`, for whoever keeps a copy of
+  // the words around it.
+  relinked?(markdown: string, next: string): void;
 }
+
+// How long after a failed try `retryUnsent` waits: syncs run every few seconds.
+const RETRY_AFTER_MS = 30_000;
 
 const aad = (account: string, id: string) => `attachment|${account}|${id}`;
 
@@ -138,6 +157,23 @@ export function freeName(name: string, taken: (name: string) => boolean) {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+// The files a paste adds, or none when the clipboard also holds text to
+// paste: Word, Excel and web pages put a picture of the copied text beside the
+// text itself.
+export function pastedFiles(data: Pick<DataTransfer, "files" | "getData"> | null): File[] {
+  const files = data ? [...data.files] : [];
+  if (!files.length) return [];
+  const text = (data!.getData("text/plain") || "").trim();
+  if (!text) return files;
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // A file manager puts the copied files' paths or URIs beside them.
+  const decoded = (line: string) => { try { return decodeURIComponent(line); } catch { return line; } };
+  if (lines.every((l) => files.some((f) => f.name && decoded(l).endsWith(f.name)))) return files;
+  // A browser's "Copy image" may give the image's address as the text.
+  if (lines.length === 1 && /^https?:\/\/\S+$/.test(lines[0]) && files.every((f) => f.type.startsWith("image/"))) return files;
+  return [];
+}
+
 // The name a file gets in the note. A pasted screenshot arrives as
 // "image.png"; it gets a dated name, as Obsidian gives one.
 export function uploadName(file: File, now = new Date()) {
@@ -151,6 +187,52 @@ export function uploadName(file: File, now = new Date()) {
 // What goes into the note for a file: images are embedded.
 export function embedMarkdown(name: string) {
   return namesImage(name) ? `![[${name}]]` : `[[${name}]]`;
+}
+
+const LINK_LINE = /^\s*(!?)\[\[([^\]|]+)\]\]\s*$/;
+
+// The files linked on lines of their own before an entry's words, and the
+// words. `known`: a link without "!" can be to a note as well.
+export function splitFiles(text: string, known: (name: string, embed: boolean) => boolean) {
+  const lines = text.split("\n");
+  const files: string[] = [];
+  for (const line of lines) {
+    const [, embed, name] = line.match(LINK_LINE) ?? [];
+    if (!name || !((embed && namesImage(name)) || known(name, !!embed))) break;
+    files.push(name);
+  }
+  return { files, words: lines.slice(files.length).join("\n") };
+}
+
+// The text with the link to a file renamed, or taken out when `next` is "".
+export const replaceLink = (text: string, markdown: string, next: string) => (next ? text.replace(markdown, () => next) : withoutFile(text, markdown));
+
+// `entry`, with its stamp or without, and the file `link` as line `at` of its
+// words.
+export function withFileLine(entry: string, link: string, at: number) {
+  const stamp = entry.slice(0, stampLength(entry));
+  const words = entry.slice(stamp.length);
+  const lines = words ? words.split("\n") : [];
+  lines.splice(at, 0, link);
+  return stamp + lines.join("\n");
+}
+
+// The body with the file `link` back as line `at` of `entry`, however its words
+// read now, and that entry. `alone`: the entry held only the file and left the
+// note with it.
+export function withFileBack(body: string, entry: string, link: string, at: number, alone: boolean) {
+  const anchor = entryAnchor(entry)!;
+  const now = alone ? null : entryAt(body, anchor, -1);
+  if (now) {
+    const next = withFileLine(now, link, at);
+    return { body: withEntryReplaced(body, now, next) ?? body, entry: next };
+  }
+  // A later entry can have its stamp by now.
+  const used = new Set(journalEntries(body).map((e) => e.anchor));
+  let time = anchor;
+  for (let s = 0; used.has(time) && s < 60; s++) time = `${anchor.slice(0, 5)}:${pad(s)}`;
+  const next = entry.slice(0, stampLength(entry)).replace(anchor, time) + link;
+  return { body: withJournalEntry(body, next, { byStamp: true }), entry: next };
 }
 
 // `![[folder/photo.png]]` finds `photo.png`, as Obsidian finds it by name.
@@ -167,8 +249,10 @@ export class Attachments {
   private editors = new Map<string, NoteEdit>();
   uploads: Upload[] = [];
 
-  // The server's list has been read since the workspace opened.
-  loaded = false;
+  // The server's list has been read since the workspace opened. A signal, so
+  // that an empty list draws again only what shows a file's link.
+  private read = createSignal(false);
+  get loaded() { return this.read[0](); }
   // Every file on the server could be opened here; false while some are
   // sealed under keys this device does not hold.
   complete = true;
@@ -201,11 +285,12 @@ export class Attachments {
   // Replaces a link in the note the upload went into: in its open editor,
   // else in the stored note.
   private relink(upload: Upload, markdown: string, next: string) {
-    if (upload.page == null) return upload.edit.replace(markdown, next);
+    if (!upload.page) return upload.edit.replace(markdown, next);
     const page = this.host.noteId(upload.page);
     const open = this.editors.get(page) ?? [...this.editors].find(([id]) => this.host.noteId(id) === page)?.[1];
     if (open) open.replace(markdown, next);
-    else this.host.editNote(page, (body) => body.replace(markdown, next));
+    else this.host.editNote(page, (body) => replaceLink(body, markdown, next));
+    upload.edit.relinked?.(markdown, next);
   }
 
   list(): Attachment[] { return [...this.byId.values()]; }
@@ -253,9 +338,11 @@ export class Attachments {
 
   // Replaces what this device knows with the server's list.
   async load() {
+    const generation = this.host.generation();
     const rows = await this.host.api().attachments();
     const list = await this.opened(rows);
-    this.loaded = true;
+    // The workspace was left meanwhile.
+    if (this.host.generation() !== generation) return;
     this.complete = list.length === rows.filter((r) => r.sealed || r.name).length;
     const same = list.length === this.byId.size && list.every((a) => {
       const known = this.byId.get(a.id);
@@ -265,11 +352,13 @@ export class Attachments {
     this.plainLeft = this.host.keys().sealing() ? rows.filter((r) => !r.sealed && r.name).length : 0;
     // An earlier run on any device that stopped part way is finished here.
     if (this.plainLeft) void this.sealPlain().catch(() => {});
-    if (same) return;
-    const kept = new Set(list.map((a) => a.id));
-    for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
-    for (const a of list) this.put(a);
-    this.changed();
+    if (!same) {
+      const kept = new Set(list.map((a) => a.id));
+      for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
+      for (const a of list) this.put(a);
+    }
+    this.read[1](true);
+    if (!same) this.changed();
   }
 
   // Plain files added before notes were encrypted, still to be uploaded
@@ -391,13 +480,15 @@ export class Attachments {
 
   clear() {
     for (const id of [...this.byId.keys()]) this.drop(id);
-    this.loaded = false;
+    this.read[1](false);
     this.complete = true;
     this.plainLeft = 0;
     this.nameTaken = 0;
     this.unopened.clear();
     this.loading.clear();
+    for (const u of this.uploads) u.stop.abort();
     this.uploads = [];
+    this.turn = Promise.resolve();
   }
 
   // The file's bytes as they were added.
@@ -537,13 +628,14 @@ export class Attachments {
 
   // Puts the link to `file` into note `page` at once and uploads the file.
   // A refused upload stays in `uploads` with its reason, its link in place.
-  add(file: File, edit: NoteEdit, page: string | null = null): Upload {
+  // `inTurn`: it waits for the ones added before it the same way.
+  add(file: File, edit: NoteEdit, page: string | null = null, { inTurn = false } = {}): Upload {
     const name = freeName(uploadName(file), (n) => this.taken(n));
-    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, refused: false, edit, page, sent: Promise.resolve() };
+    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, refused: false, unsentAt: null, inTurn, waiting: false, progress: createSignal(0), stop: new AbortController(), edit, page, sent: Promise.resolve() };
     this.uploads = [...this.uploads, upload];
     // Before the insert: the editor asks for the image as the link goes in,
     // and url() waits on `sent`.
-    upload.sent = this.send(upload);
+    this.start(upload);
     edit.insert(embedMarkdown(name));
     return upload;
   }
@@ -564,31 +656,84 @@ export class Attachments {
     const upload = this.uploads.find((u) => u.id === id);
     if (upload?.error == null) return;
     upload.error = null;
+    upload.unsentAt = null;
     this.uploads = [...this.uploads];
-    upload.sent = this.send(upload);
+    this.start(upload);
   }
 
-  // Gives up on a refused upload and takes its link out of the note.
+  // Called after each sync, when the server can be reached.
+  retryUnsent() {
+    for (const u of this.uploads) if (u.unsentAt != null && Date.now() - u.unsentAt >= RETRY_AFTER_MS) this.retry(u.id);
+  }
+
+  // Gives up on an upload, also one on its way, and takes its link out of
+  // the note.
   discard(id: string) {
     const upload = this.uploads.find((u) => u.id === id);
-    this.uploads = this.uploads.filter((u) => u.id !== id);
-    if (upload) this.relink(upload, embedMarkdown(upload.name), "");
-    this.changed();
+    if (!upload) return;
+    this.relink(upload, embedMarkdown(upload.name), "");
+    this.stop([upload]);
   }
 
-  private async send(upload: Upload) {
+  // Gives up on uploads whose links the caller takes out. Answers the ones
+  // that were still in the list.
+  stop(uploads: readonly Upload[]): Upload[] {
+    const stopped = this.uploads.filter((u) => uploads.includes(u));
+    this.uploads = this.uploads.filter((u) => !stopped.includes(u));
+    for (const u of stopped) u.stop.abort();
+    if (stopped.length) this.changed();
+    return stopped;
+  }
+
+  // Starts an upload given up on again, for Undo. Answers its link, which the
+  // caller puts back: its name may have been taken since.
+  restart(upload: Upload): string {
+    const name = freeName(upload.name, (n) => this.taken(n));
+    // The server deletes what it has under the old id.
+    Object.assign(upload, { id: crypto.randomUUID(), name, error: null, refused: false, unsentAt: null, stop: new AbortController() });
+    this.uploads = [...this.uploads, upload];
+    this.start(upload);
+    return embedMarkdown(name);
+  }
+
+  // The last upload added with `inTurn`.
+  private turn = Promise.resolve();
+
+  private start(upload: Upload) {
+    const { signal } = upload.stop;
+    if (!upload.inTurn) { upload.sent = this.send(upload, signal); return; }
+    upload.waiting = true;
+    upload.sent = this.turn.then(() => this.send(upload, signal));
+    this.turn = upload.sent.catch(() => {});
+  }
+
+  // `signal` is this try's own: a restarted upload has a new one.
+  private async send(upload: Upload, signal: AbortSignal) {
+    // Stopped while it waited its turn.
+    if (signal.aborted) return;
+    const { id } = upload;
+    upload.waiting = false;
+    const [, progress] = upload.progress;
+    progress(0);
     this.changed();
-    const account = this.host.account();
+    const generation = this.host.generation();
+    const api = this.host.api();
     try {
-      const made = await this.store(upload);
-      // The workspace changed while it went up; its note is not open.
-      if (this.host.account() !== account) return;
+      const made = await this.store(upload, { progress, signal });
       this.put(made);
       this.uploads = this.uploads.filter((u) => u !== upload);
       // Another device took the name meanwhile.
       if (made.name !== upload.name) this.relink(upload, embedMarkdown(upload.name), embedMarkdown(made.name));
     } catch (e) {
+      // The workspace was left; its note may link the file.
+      if (this.host.generation() !== generation) return;
+      if (signal.aborted) {
+        // The server may have it already.
+        await api.deleteAttachment(id).catch(() => {});
+        return;
+      }
       upload.error = uploadError(e);
+      upload.unsentAt = unreachable(e) ? Date.now() : null;
       // A full workspace takes it again once files are deleted.
       upload.refused = tooLarge(e);
       this.uploads = [...this.uploads];
@@ -622,28 +767,34 @@ export class Attachments {
     }
   }
 
-  private async store(upload: Pick<Upload, "id" | "file" | "name">): Promise<Attachment> {
+  private async store(upload: Pick<Upload, "id" | "file" | "name">, watch?: UploadWatch): Promise<Attachment> {
     const { file, id } = upload;
     const api = this.host.api();
     const keys = this.host.keys();
     const account = this.host.account();
     const type = file.type || "application/octet-stream";
-    if (!(await keys.encrypted())) {
-      const row = await api.uploadAttachment(id, { name: upload.name }, file, type);
+    const generation = this.host.generation();
+    const going = <T,>(value: T) => {
+      watch?.signal?.throwIfAborted();
+      if (this.host.generation() !== generation) throw new Error("the workspace changed");
+      return value;
+    };
+    if (!going(await keys.encrypted())) {
+      const row = going(await api.uploadAttachment(id, { name: upload.name }, file, type, watch));
       return { id: row.id, name: row.name!, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 };
     }
     if (!account) throw new Error("No workspace is open.");
     // The server cannot see sealed names, so this device keeps them unique.
     const name = freeName(upload.name, (n) => { const a = this.find(n); return a != null && a.id !== id; });
     const raw = randomBytes(KEY_BYTES);
-    const plain = new Uint8Array(await file.arrayBuffer());
-    const sha256 = await digest(plain);
-    const body = await encryptFile(raw, plain, aad(account, id));
-    const sealed = await keys.seal(id, { name, content_type: type, key: encode(raw), sha256 });
-    const row = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
+    const plain = new Uint8Array(going(await file.arrayBuffer()));
+    const sha256 = going(await digest(plain));
+    const body = going(await encryptFile(raw, plain, aad(account, id)));
+    const sealed = going(await keys.seal(id, { name, content_type: type, key: encode(raw), sha256 }));
+    const row = going(await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream", watch));
     // A retry after a lost answer gets the row the first try made, sealed
     // with that try's file key.
-    const [made] = await this.opened([row], keys);
+    const [made] = going(await this.opened([row], keys));
     if (!made) throw new Error("could not open the uploaded file's details");
     return made;
   }
@@ -662,9 +813,8 @@ export class Attachments {
         placed.set(vaultPath(path), existing.name);
         continue;
       }
-      const upload: Upload = { id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null), error: null, refused: false, edit: { insert() {}, replace() {} }, page: null, sent: Promise.resolve() };
       try {
-        const made = await this.store(upload);
+        const made = await this.store({ id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null) });
         this.put(made);
         added++;
         placed.set(vaultPath(path), made.name);
@@ -732,10 +882,12 @@ export function storageSize(bytes: number) {
 const workspaceFull = (e: unknown) => e instanceof ApiError && e.status === 413 && typeof e.data?.limit === "number";
 const tooLarge = (e: unknown) => e instanceof ApiError && e.status === 413 && !workspaceFull(e);
 
+const unreachable = (e: unknown) => (e instanceof ApiError && e.status === 0) || e instanceof TypeError;
+
 // Without the server's address, which the person cannot act on. Shown after
 // "Not uploaded: ".
 export function uploadError(e: unknown): string {
-  if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) return "Can't reach the server. Try again when you're online.";
+  if (unreachable(e)) return "Can't reach the server. Try again when you're online.";
   if (workspaceFull(e)) return `the workspace's files are at their ${storageSize((e as ApiError).data.limit)} limit. Delete attachments to make room.`;
   return e instanceof Error ? e.message : String(e);
 }

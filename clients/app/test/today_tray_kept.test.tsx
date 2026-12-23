@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterAll, afterEach, beforeAll, vi } from "vitest";
 import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { DayTray } from "../src/screens/today_tray";
+import { confirmLeave } from "../src/screens/confirm";
+import { todayDraft } from "../src/tray_draft";
+import { newPiece } from "../src/capture_kinds";
+import { createRoot } from "solid-js";
 import { keysFor } from "../src/collection_keys";
 import { encryptPages } from "./account_key_fixture";
 import { CaptureChat } from "../src/capture";
@@ -467,31 +471,109 @@ describe("today's tray photos and files", () => {
   // Node's File: jsdom's has no arrayBuffer(), which sealing reads.
   const png = (name: string) => new NodeFile([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }) as unknown as File;
 
-  async function tray(encrypted = false) {
-    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  // jsdom has no blob URLs. They stay until the last tray is unmounted, which
+  // happens after this block's own afterEach.
+  beforeAll(() => { Object.assign(URL, { createObjectURL: () => "blob:test/1", revokeObjectURL: () => {} }); });
+  afterAll(() => {
+    delete (URL as { createObjectURL?: unknown }).createObjectURL;
+    delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
+  });
+
+  // `opens`: false when the server can't answer a note's text, or a promise it
+  // waits for.
+  async function tray({ encrypted = false, date = "2026-11-03", opens = true as boolean | Promise<void> } = {}) {
+    const at = "2026-11-03T10:00:00Z";
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: at }, { id: "p0", title: "2026-11-02", body: "## Journal\n", updated_at: at }] });
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (/\/pages\/p\d$/.test(new URL(String(url)).pathname)) {
+        if (!opens) return new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 });
+        await opens;
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     if (encrypted) await encryptPages(server, store, "");
-    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    render(() => <DayTray store={store} nav={nav} date={date} offset={date === "2026-11-03" ? 0 : -1} />);
     const box = await screen.findByRole("textbox") as HTMLTextAreaElement;
     const entries = () => store.captureChat.messages.map((m) => m.text);
-    return { store, server, box, entries };
+    const body = (id: string) => server.state.pages.find((p: { id: string }) => p.id === id).body as string;
+    return { store, server, box, entries, body, opensNow: () => { opens = true; } };
   }
+  const opening = () => {
+    let open!: () => void;
+    return { opened: new Promise<void>((done) => { open = done; }), open: () => open() };
+  };
+  const undoNotice = (text: string | RegExp) => {
+    const note = within(document.getElementById("note")!);
+    expect(note.getByText(text)).toBeTruthy();
+    fireEvent.click(note.getByRole("button", { name: "Undo" }));
+  };
+  const waiting = async () => within(await screen.findByRole("list", { name: "Files to send" })).getAllByRole("listitem");
+  const send = (box: HTMLElement) => fireEvent.keyDown(box, { key: "Enter" });
   const choose = (label: string, file: File) => {
     const input = document.querySelector<HTMLInputElement>(`input[type=file][aria-label="${label}"]`)!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     fireEvent.change(input);
   };
 
-  it("sends a chosen photo as its embed followed by the words typed with it, and uploads it", async () => {
-    const { store, server, box, entries } = await tray();
-    fireEvent.input(box, { target: { value: "the view from the ridge" } });
+  it("holds chosen files until Send, then writes them and the words as one entry and uploads them", async () => {
+    const { store, server, box, entries, body } = await tray();
     choose("Choose photo", png("ridge.png"));
-    await vi.waitFor(() => expect(entries()).toEqual(["![[ridge.png]]\nthe view from the ridge"]));
+    choose("Add file", png("summit.png"));
+    fireEvent.input(box, { target: { value: "the view from the ridge" } });
+    expect(await waiting()).toHaveLength(2);
+    expect(entries()).toEqual([]);
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "POST")).toEqual([]);
+
+    send(box);
+    await vi.waitFor(() => expect(entries()).toEqual(["![[ridge.png]]\n![[summit.png]]\nthe view from the ridge"]));
     expect(box.value).toBe("");
-    await vi.waitFor(() => expect(server.state.attachments.map((a: { name: string }) => a.name)).toEqual(["ridge.png"]));
+    expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
+    await vi.waitFor(() => expect(server.state.attachments.map((a: { name: string }) => a.name)).toEqual(["ridge.png", "summit.png"]));
     await store.flush();
-    expect(server.state.pages.find((p: { id: string }) => p.id === "p1").body).toContain("![[ridge.png]]\nthe view from the ridge");
+    expect(body("p1")).toContain("![[ridge.png]]\n![[summit.png]]\nthe view from the ridge");
+    expect(await screen.findByRole("button", { name: "Open ridge.png" })).toBeTruthy();
+    expect(screen.getByText("the view from the ridge")).toBeTruthy();
+    store.stop();
+  });
+
+  it("links the files from the notes of a task made with them, and leaves the journal alone", async () => {
+    const { store, server, box, body } = await tray();
+    choose("Add file", png("lease.png"));
+    await waiting();
+    fireEvent.input(box, { target: { value: "call the landlord tomorrow 5pm" } });
+    await screen.findByRole("radio", { name: /^Task/, checked: true });
+    expect(screen.queryByRole("radio", { name: /^Event/ })).toBeNull();
+    send(box);
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
+    await store.flush();
+    expect([...store.tasks.values()].find((t) => t.title === "call the landlord")?.notes).toBe("![[lease.png]]");
+    expect(body("p1")).toBe("## Journal\n");
+    store.stop();
+  });
+
+  it("writes files to another day's note", async () => {
+    const { store, server, box, body } = await tray({ date: "2026-11-02" });
+    choose("Choose photo", png("ridge.png"));
+    await waiting();
+    send(box);
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
+    await store.flush();
+    expect(body("p0")).toMatch(/^## Journal\n+\*\*\d\d:\d\d\*\* !\[\[ridge\.png\]\]\n?$/);
+    expect(body("p1")).toBe("## Journal\n");
+    store.stop();
+  });
+
+  it("puts the words and files back when another day's note can't be opened", async () => {
+    const { store, server, box } = await tray({ date: "2026-11-02", opens: false });
+    choose("Choose photo", png("ridge.png"));
+    fireEvent.input(box, { target: { value: "the view" } });
+    await waiting();
+    send(box);
+    await vi.waitFor(() => expect(box.value).toBe("the view"));
+    expect(await waiting()).toHaveLength(1);
+    expect(server.state.attachments).toEqual([]);
     store.stop();
   });
 
@@ -502,36 +584,215 @@ describe("today's tray photos and files", () => {
     // Another device took the name after this one last looked.
     server.state.attachments.push({ id: "x1", name: "ridge.png", content_type: "image/png", byte_size: 4 });
     render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
-    await screen.findByRole("textbox");
+    const box = await screen.findByRole("textbox");
     choose("Choose photo", png("ridge.png"));
+    await waiting();
+    send(box);
     await vi.waitFor(() => expect(server.state.attachments).toHaveLength(2));
     await store.flush();
     await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-03")?.body).toContain("![[ridge 1.png]]"));
     store.stop();
   });
 
-  it("says when a photo couldn't be uploaded, and Try again sends it", async () => {
+  it("says when there is no server for a photo, and removing it takes its entry out of the note", async () => {
+    const { store, server, box, body } = await tray();
+    server.state.uploadsUnreachable = true;
+    fireEvent.paste(box, { clipboardData: { files: [png("image.png")], getData: () => "" } });
+    await waiting();
+    send(box);
+    expect(await screen.findByText("Uploads when online")).toBeTruthy();
+    await store.flush();
+    expect(body("p1")).toMatch(/!\[\[Pasted image \d{14}\.png\]\]/);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove Pasted image/ }));
+    await vi.waitFor(() => expect(screen.queryByText("Uploads when online")).toBeNull());
+    await store.flush();
+    expect(body("p1")).not.toContain("image");
+
+    // The box held the only copy.
+    server.state.uploadsUnreachable = false;
+    undoNotice(/^Removed Pasted image/);
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
+    await store.flush();
+    expect(body("p1")).toMatch(/^## Journal\n+\*\*[\d:]+\*\* !\[\[Pasted image \d{14}\.png\]\]\n?$/);
+    store.stop();
+  });
+
+  it("puts a file removed from the box back where it was on Undo", async () => {
+    const { store, box } = await tray();
+    choose("Add file", png("ridge.png"));
+    choose("Add file", png("summit.png"));
+    await waiting();
+    const names = () => [...document.querySelectorAll(".composer-pieces button")].map((b) => b.getAttribute("aria-label")).filter((l) => l?.startsWith("Remove"));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove ridge.png" }));
+    expect(names()).toEqual(["Remove summit.png"]);
+    undoNotice("Removed ridge.png");
+    await vi.waitFor(() => expect(names()).toEqual(["Remove ridge.png", "Remove summit.png"]));
+    expect(box.value).toBe("");
+    store.stop();
+  });
+
+  it("makes a task of the words alone, with the files in its notes", async () => {
+    const { store, server, box, body } = await tray();
+    choose("Add file", png("lease.png"));
+    await waiting();
+    fireEvent.input(box, { target: { value: "ask about the lease" } });
+    send(box);
+    fireEvent.click(await screen.findByRole("button", { name: "Make it a task" }));
+    await vi.waitFor(() => expect(store.openTasks.map((t) => [t.title, t.notes])).toContainEqual(["ask about the lease", "![[lease.png]]"]));
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
+    await store.flush();
+    expect(server.state.tasks).toContainEqual(expect.objectContaining({ title: "ask about the lease", notes: "![[lease.png]]" }));
+    expect(body("p1")).toBe("## Journal\n");
+    store.stop();
+  });
+
+  it("offers no task for an encrypted entry with files, and one for words alone", async () => {
+    const { store, box } = await tray({ encrypted: true });
+    choose("Add file", png("lease.png"));
+    await waiting();
+    fireEvent.input(box, { target: { value: "ask about the lease" } });
+    send(box);
+    await screen.findByText("ask about the lease");
+    fireEvent.input(box, { target: { value: "ask about the rent" } });
+    send(box);
+    await vi.waitFor(() => expect(screen.getAllByRole("button", { name: "Make it a task" })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Make it a task" }).closest(".tray-entry")?.textContent).toContain("ask about the rent");
+    await store.captureChat.toTask(store.captureChat.messages[0].id);
+    expect(store.openTasks.map((t) => t.title)).not.toContain("ask about the lease");
+    store.stop();
+  });
+
+  it.each(["is still opening", "couldn't be opened"])("writes no link to a file removed while the note %s, and nothing when it was the only one", async (state) => {
+    const failed = state === "couldn't be opened";
+    const note = opening();
+    const { store, server, box, entries, body, opensNow } = await tray({ opens: failed ? false : note.opened });
+    server.state.uploadsUnreachable = true;
+    choose("Add file", png("ridge.png"));
+    choose("Add file", png("summit.png"));
+    fireEvent.input(box, { target: { value: "the view" } });
+    await waiting();
+    send(box);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove ridge.png" }));
+    choose("Add file", png("map.png"));
+    await waiting();
+    send(box);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove map.png" }));
+    await vi.waitFor(() => expect(entries()).toEqual(["![[summit.png]]\nthe view"]));
+    note.open();
+    if (failed) {
+      opensNow();
+      void store.captureChat.retry(store.captureChat.messages[0].id);
+    }
+    await vi.waitFor(() => expect(store.captureChat.messages[0].written).toBeTruthy());
+    await store.flush();
+    expect(body("p1")).toMatch(/^## Journal\n+\*\*\d\d:\d\d\*\* !\[\[summit\.png\]\]\nthe view\n?$/);
+    store.stop();
+  });
+
+  it("takes the whole entry out on Undo after one of its files was removed and stops the others, until that is undone", async () => {
+    const { store, server, box, body } = await tray();
+    server.state.uploadsUnreachable = true;
+    choose("Add file", png("ridge.png"));
+    choose("Add file", png("summit.png"));
+    fireEvent.input(box, { target: { value: "the view" } });
+    await waiting();
+    send(box);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
+    fireEvent.click(await screen.findByRole("button", { name: "Remove ridge.png" }));
+    await store.flush();
+    expect(body("p1")).toContain("![[summit.png]]\nthe view");
+    fireEvent.click(screen.getByRole("button", { name: "In today's note" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => expect(store.attachments.uploads).toEqual([]));
+    await store.flush();
+    expect(body("p1")).toBe("## Journal\n");
+
+    server.state.uploadsUnreachable = false;
+    // Changed on another device, so both entries wait for the note to load.
+    server.state.pages.find((p: { id: string }) => p.id === "p1").updated_at = "2026-11-03T12:00:00Z";
+    await store.refresh();
+    expect(store.pages.get("p1")?.body).toBeUndefined();
+    fireEvent.input(box, { target: { value: "the way down" } });
+    undoNotice("Entry removed");
+    send(box);
+    await vi.waitFor(() => expect(server.state.attachments.map((a: { name: string }) => a.name)).toEqual(["summit.png"]));
+    await vi.waitFor(() => expect(store.captureChat.messages.map((m) => !!m.written)).toEqual([true, true]));
+    await store.flush();
+    expect(body("p1")).toMatch(/^## Journal\n+\*\*[\d:]+\*\* !\[\[summit\.png\]\]\nthe view\n+\*\*[\d:]+\*\* the way down\n?$/);
+    store.stop();
+  });
+
+  it("stops the uploads of a discarded entry, and Undo starts them again", async () => {
+    const { store, server, box, entries } = await tray({ opens: false });
+    server.state.uploadsUnreachable = true;
+    choose("Add file", png("ridge.png"));
+    await waiting();
+    send(box);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.failed).toBeTruthy());
+    await vi.waitFor(() => expect(store.attachments.uploads[0]?.error).toBeTruthy());
+    store.captureChat.discard(store.captureChat.messages[0].id);
+    expect(store.attachments.uploads).toEqual([]);
+    server.state.uploadsUnreachable = false;
+    undoNotice("Entry discarded");
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
+    expect(entries()).toEqual(["![[ridge.png]]"]);
+    store.stop();
+  });
+
+  it("says when a file in the note isn't stored", async () => {
+    const at = "2026-11-03T10:00:00Z";
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n\n**09:00** ![[ridge.png]]\nthe view\n**09:10** [[Node.js]]\n", updated_at: at }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    // A link to a note not written yet is no file.
+    expect(await screen.findAllByText("Not available")).toHaveLength(1);
+    expect(screen.getByText("the view")).toBeTruthy();
+    expect(screen.getByText("Node.js").className).toBe("tray-said");
+    store.stop();
+  });
+
+  it("asks before a switch or a sign-out loses files that aren't uploaded", async () => {
     const { store, server } = await tray();
     server.state.uploadsUnreachable = true;
-    choose("Choose photo", png("ridge.png"));
-    expect(await screen.findByText(/ridge\.png not uploaded/)).toBeTruthy();
-    server.state.uploadsUnreachable = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
-    await vi.waitFor(() => expect(screen.queryByText(/not uploaded/)).toBeNull());
+    const draft = createRoot(() => todayDraft(store)());
+    draft.pieces[1]([newPiece(png("summit.png"))]);
+    // The box keeps its files over a switch, not over a sign-out.
+    expect(await confirmLeave(store, "Switch")).toBe(true);
+    const answer = async (title: string, action: string, button = action) => {
+      const left = confirmLeave(store, action);
+      fireEvent.click(within(await screen.findByRole("dialog", { name: title })).getByRole("button", { name: button }));
+      return left;
+    };
+    expect(await answer("1 file hasn't uploaded yet", "Sign out", "Cancel")).toBe(false);
+
+    void store.captureChat.sendFiles([png("ridge.png")]);
+    expect(await answer("1 file hasn't uploaded yet", "Switch", "Cancel")).toBe(false);
+    expect(await answer("1 file hasn't uploaded yet", "Switch")).toBe(true);
+    expect(await answer("2 files haven't uploaded yet", "Sign out")).toBe(true);
     store.stop();
   });
 
-  it("sends a pasted image the same way", async () => {
-    const { store, box, entries } = await tray();
-    fireEvent.paste(box, { clipboardData: { files: [png("image.png")] } });
-    await vi.waitFor(() => expect(entries()).toEqual([expect.stringMatching(/^!\[\[Pasted image \d{14}\.png\]\]$/)]));
+  it("says why the server refused a file", async () => {
+    const { store, server, box } = await tray();
+    server.state.refuseUploads = "Files can be at most 25 MB";
+    choose("Add file", png("ridge.png"));
+    await waiting();
+    send(box);
+    expect(await screen.findByText("Not uploaded: Files can be at most 25 MB")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
     store.stop();
   });
 
-  it("uploads the file sealed while notes are encrypted", async () => {
-    const { store, server } = await tray(true);
+  it("uploads the file sealed while notes are encrypted, and offers no task, which isn't sealed", async () => {
+    const { store, server, box } = await tray({ encrypted: true });
     choose("Take photo", png("ridge.png"));
+    await waiting();
+    fireEvent.input(box, { target: { value: "call the landlord tomorrow 5pm" } });
+    await screen.findByRole("radio", { name: /^Journal/, checked: true });
+    expect(screen.queryByRole("radio", { name: /^Task/ })).toBeNull();
+    send(box);
     await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
     expect(server.state.attachments[0]).toMatchObject({ ciphertext: expect.any(String) });
     expect(JSON.stringify(server.state.attachments[0])).not.toContain("ridge");

@@ -13,6 +13,7 @@ import type { Sealing } from "./sealing";
 import type { ScreenReport } from "./screen_report";
 import { filterParams, type SearchFilters } from "./search_filters";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
+import type { UploadInit } from "./lib/upload_fetch";
 import { clientKind } from "./platform";
 
 // Plain http only to this machine or the local network: across the internet
@@ -129,7 +130,20 @@ export class ApiError extends Error {
 }
 
 type Query = Record<string, string>;
+// `progress` is called with the part of the body sent so far, from 0 to 1, where
+// the store sends through `uploadFetch`; `signal` stops the request.
+export interface UploadWatch { progress?: (part: number) => void; signal?: AbortSignal }
 type Fetch = typeof globalThis.fetch;
+
+// AbortSignal.any, which Chrome 109 on the e-ink tablets doesn't have.
+function eitherSignal(a: AbortSignal, b: AbortSignal) {
+  const stop = new AbortController();
+  for (const signal of [a, b]) {
+    if (signal.aborted) stop.abort();
+    else signal.addEventListener("abort", () => stop.abort(), { once: true });
+  }
+  return stop.signal;
+}
 
 const PAGE_NOTES = 200;
 
@@ -214,7 +228,7 @@ export class Api {
   // A FormData body goes as multipart, a Blob or bytes as they are with
   // `contentType`; anything else as JSON. `keepalive`: sent even if the
   // page closes meanwhile.
-  async request(method: string, path: string, { query, body, contentType, timeout, keepalive }: { query?: Query | undefined; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } = {}): Promise<Response> {
+  async request(method: string, path: string, { query, body, contentType, timeout, keepalive, progress, signal }: { query?: Query | undefined; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } & UploadWatch = {}): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
     for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -229,16 +243,19 @@ export class Api {
 
     let response: Response;
     const started = performance.now();
+    const limit = AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000));
     try {
-      response = await this.fetch(url.toString(), {
+      const init: UploadInit = {
         method,
         headers,
         ...(body !== undefined && { body: multipart || raw ? (body as BodyInit) : JSON.stringify(body) }),
-        signal: AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000)),
-        ...(keepalive && { keepalive })
-      });
+        signal: signal ? eitherSignal(limit, signal) : limit,
+        ...(keepalive && { keepalive }),
+        ...(progress && { progress })
+      };
+      response = await this.fetch(url.toString(), init);
     } catch {
-      recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
+      if (!signal?.aborted) recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
       throw new ApiError(0, UNREACHABLE);
     }
     if (response.status >= 400) {
@@ -423,8 +440,8 @@ export class Api {
   // Files added to notes. `query` is the name, or a sealed file's
   // ciphertext and key version.
   attachments() { return this.get<{ attachments: StoredAttachment[] }>("/attachments").then((r) => r.attachments); }
-  async uploadAttachment(id: string, query: Query, body: Blob | Uint8Array, contentType: string): Promise<StoredAttachment> {
-    const response = await this.request("POST", "/attachments", { query: { id, ...query }, body, contentType, timeout: 300000 });
+  async uploadAttachment(id: string, query: Query, body: Blob | Uint8Array, contentType: string, watch: UploadWatch = {}): Promise<StoredAttachment> {
+    const response = await this.request("POST", "/attachments", { query: { id, ...query }, body, contentType, timeout: 300000, ...watch });
     return response.json();
   }
   async attachmentBytes(id: string): Promise<Blob> {

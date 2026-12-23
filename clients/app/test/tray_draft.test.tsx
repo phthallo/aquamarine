@@ -62,6 +62,24 @@ describe("what is typed in Today's box and not sent", () => {
     expect((await toToday()).value).toBe("");
   });
 
+  it("stays with its day", async () => {
+    await open("today", {}, true);
+    await vi.waitFor(() => expect(todayBox()).not.toBeNull());
+    const box = () => document.querySelector<Box>(".workspace .today-tray textarea");
+    const step = async (to: string, today: boolean) => {
+      document.querySelector<HTMLElement>(`[aria-label="${to} day"]`)!.click();
+      await vi.waitFor(() => expect([!!box(), !!todayBox()]).toEqual([true, today]));
+    };
+    type(todayBox()!, "ring the venue");
+    await step("Previous", false);
+    expect(box()!.value).toBe("");
+    type(box()!, "we met Sam");
+    await step("Next", true);
+    expect(todayBox()!.value).toBe("ring the venue");
+    await step("Previous", false);
+    expect(box()!.value).toBe("we met Sam");
+  });
+
   it("keeps the reading picked for it, and takes focus only when the docked box had it", async () => {
     const { root } = await open("tasks");
     capture(root);

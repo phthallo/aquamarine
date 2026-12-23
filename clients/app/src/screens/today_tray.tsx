@@ -6,16 +6,20 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page, Task, Workflow } from "../types";
-import { waitsForServer, type AskedWorkflow, type CaptureMessage } from "../capture";
+import { Superseded } from "../api";
+import { changeTaskNotes, waitsForServer, type AskedWorkflow, type CaptureMessage } from "../capture";
 import type { Filed } from "../filing";
-import { embedMarkdown } from "../attachments";
+import { replaceLink, splitFiles, type NoteEdit, type Upload } from "../attachments";
+import { newPiece, overLimit } from "../capture_kinds";
+import { notesSealed } from "../suggest_setting";
+import { EntryFiles } from "./entry_files";
 import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { attempt, silentUndo } from "../notify";
+import { attempt, notice, silentUndo } from "../notify";
 import { CaptureConsent } from "./capture_consent";
 import { Button } from "../ui/button";
-import { Composer } from "../ui/composer";
+import { Composer, loadPieces } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ReadingChips } from "../ui/reading-chips";
@@ -75,7 +79,7 @@ export function DayTray(props: {
   // Turns the box to answering a question: its words go to `send`, which
   // resolves false to keep them in the box.
   answer?: TrayAnswer | null | undefined;
-  // Today's draft, shared by the trays of the same person and workspace.
+  // The day's draft, shared by the trays of the same person and workspace.
   // Without one the box keeps its words only while it is on screen.
   draft?: TrayDraft;
 }) {
@@ -210,11 +214,30 @@ export function DayTray(props: {
   const draft = () => box().text[0]();
   const picked = () => box().picked[0]();
   const setPicked = (id: ReadingId | null) => box().picked[1](id);
+  // The files waiting in the box go to the note or to a task, never to the AI.
+  const pieces = () => (answering() ? [] : box().pieces[0]());
+  const hasPieces = createMemo(() => pieces().length > 0);
+  const addPieces = (files: File[]) => {
+    setAskMode(false);
+    box().pieces[1]((list) => [...list, ...files.map(newPiece)]);
+  };
+  const removePiece = (id: string) => {
+    const [pieces, setPieces] = box().pieces;
+    const at = pieces().findIndex((p) => p.id === id);
+    const piece = pieces()[at];
+    if (!piece) return;
+    setPieces((list) => list.filter((p) => p !== piece));
+    notice({ text: `Removed ${piece.name}`, undo: { run: () => { setPieces((list) => [...list.slice(0, at), piece, ...list.slice(at)]); } } });
+  };
+  // A task is not end-to-end encrypted, so where notes are, a file's name
+  // stays out of tasks.
+  const [sealed] = createResource(() => hasPieces() && `workspace ${store().accountId}`, () => notesSealed(props.store));
+  const filesInTasks = () => sealed.state === "ready" && !sealed();
   const me = Symbol();
   createEffect(() => onCleanup(joinDraft(box(), me)));
   const aiOn = () => store().aiEnabled && !!props.nav.ai;
   // Ctrl+J's ask mode. Only one tray is open to type in at a time.
-  const asking = () => askMode() && aiOn() && !answering();
+  const asking = () => askMode() && aiOn() && !answering() && !hasPieces();
   // The answer to the last question asked here, above the box.
   const answerShown = () => box().answerIn[0]() === me;
   const hideAnswer = () => box().answerIn[1]((shown) => (shown === me ? null : shown));
@@ -222,7 +245,7 @@ export function DayTray(props: {
   if (!wasm()) void wasmReady.then(() => setWasm(true), () => {});
   // Extension readings whose keyword starts the box; only then does the
   // text go to the extension, for its preview.
-  const named = createMemo(() => (answering() || !draft().trim() ? [] : (store(), hostFor(props.store)?.readingsFor(draft()) ?? [])));
+  const named = createMemo(() => (answering() || hasPieces() || !draft().trim() ? [] : (store(), hostFor(props.store)?.readingsFor(draft()) ?? [])));
   const [previews] = createResource(() => (named().length ? { text: draft(), list: named() } : null), async ({ text, list }) => {
     const host = hostFor(props.store);
     return new Map(await Promise.all(list.map(async (r) => [readingId(r), await host?.previewReading(r, text) ?? null] as const)));
@@ -245,7 +268,10 @@ export function DayTray(props: {
     if (answering() || !draft().trim()) return null;
     wasm();
     const extensions = named().map((r) => ({ id: readingId(r), label: r.name, preview: previews.latest?.get(readingId(r)) ?? null }));
-    return composerReadings(props.store, draft(), { ai: aiOn(), day: isToday() ? null : props.date, extensions, workflows: typedWith() ?? ours() ?? [], workflowsLate: !typedWith(), asking: asking() });
+    const r = composerReadings(props.store, draft(), { ai: aiOn() && !hasPieces(), day: isToday() ? null : props.date, extensions, workflows: typedWith() ?? ours() ?? [], workflowsLate: !typedWith(), asking: asking() });
+    if (!hasPieces()) return r;
+    const list = r.list.filter((x) => x.id === "journal" || (x.id === "task" && filesInTasks()));
+    return { ...r, list, fallback: list.some((x) => x.id === r.fallback) ? r.fallback : "journal" };
   });
   const reading = (): ReadingId => {
     const r = read();
@@ -332,32 +358,54 @@ export function DayTray(props: {
     if (!now || now === document.body || tray.contains(now)) before.focus();
   });
 
-  async function writeTo(text: string) {
+  // Throws once the workspace the box was sent from is left: its words and
+  // files must not reach another one. A send that fails puts them back in the
+  // box they came from.
+  function sameWorkspace() {
+    const { generation } = props.store;
+    return () => { if (props.store.stale(generation)) throw new Superseded(); };
+  }
+  // Starts the uploads and answers them with their links. `page`: "" for none.
+  function upload(files: File[], page: string, replace: NoteEdit["replace"] = () => {}) {
+    const links: string[] = [];
+    const uploads = files.map((file) => props.store.attachments.add(file, { insert: (link) => links.push(link), replace }, page, { inTurn: true }));
+    return { uploads, links };
+  }
+  async function writeTo(text: string, files: File[]) {
     const date = props.date;
+    const same = sameWorkspace();
+    let uploads: Upload[] = [];
     const ok = await attempt(async () => {
       const known = await props.store.dailyPageFor(date);
+      same();
       const current = known.body == null ? await props.store.loadPage(known.id) : known;
+      same();
       const body = current.body || "";
-      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body, props.store.timezone, journalAuthor(props.store.me))) }, { base: body });
+      const added = upload(files, current.id);
+      uploads = added.uploads;
+      const entry = [...added.links, text].filter((line) => line.trim()).join("\n");
+      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), entry, body, props.store.timezone, journalAuthor(props.store.me))) }, { base: body });
     });
-    // The box was cleared on send; a failed write puts the words back.
-    if (!ok && input && !input.value) {
-      input.value = text;
-      input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    }
+    if (!ok) props.store.attachments.stop(uploads);
+    return ok;
   }
-  function send(text: string) {
-    const settled = isToday() ? props.store.captureChat.send(text) : writeTo(text);
-    props.onSent?.(settled);
-  }
-  // Enter: the words go where their reading says (plan U3). A send that
-  // resolves false puts them back in the box.
+  // Enter: the words go where their reading says (plan U3), with the files
+  // that can go. A send that resolves false puts both back in the box.
   async function run(text: string): Promise<boolean> {
+    const [waiting, setWaiting] = box().pieces;
+    const over = overLimit(waiting());
+    const going = waiting().filter((p) => !over.has(p.id));
+    if (going.length) setWaiting((list) => list.filter((p) => !going.includes(p)));
+    const ok = await runWith(text, going.map((p) => p.file));
+    if (!ok && going.length) setWaiting((list) => [...going, ...list]);
+    return ok;
+  }
+  async function runWith(text: string, files: File[]): Promise<boolean> {
     const kept = sending?.text.trim() === text.trim() ? sending : null;
     sending = null;
     const id = kept?.id ?? "journal";
     const r = kept?.read;
-    if (id === "task" && r?.task) return makeTasks(r, kept?.length ?? null);
+    if (id === "task" && r?.task) return makeTasks(r, kept?.length ?? null, files);
     if (id === "event" && r?.event) return makeEvent(r);
     if (id === "ask") return ask(text);
     // The form opens filled in a tab of its own, as from "Automate…";
@@ -365,13 +413,22 @@ export function DayTray(props: {
     if (id === "workflow" && r?.workflow) { (props.nav.open ?? props.nav.go)(workflowDraftQuery(r.workflow)); return true; }
     const start = r?.run.find((w) => id === `run:${w.id}`);
     if (start) {
+      const today = isToday();
+      const written = r!.runMore && !today ? writeTo(text, []) : true;
       // An empty prompt keeps the AI from reading the line as well.
-      if (r!.runMore) void (isToday() ? props.store.captureChat.send(text, { prompt: "" }) : writeTo(text));
-      void props.store.captureChat.startWorkflow(start, !isToday());
-      return true;
+      if (r!.runMore && today) void props.store.captureChat.send(text, { prompt: "" });
+      void props.store.captureChat.startWorkflow(start, !today);
+      return written;
     }
     if (id.startsWith("ext:")) return runReading(id, text);
-    send(text);
+    if (!isToday()) {
+      const written = writeTo(text, files);
+      props.onSent?.(written);
+      return written;
+    }
+    const chat = props.store.captureChat;
+    const sent = files.length ? chat.sendFiles(files, text) : chat.send(text);
+    props.onSent?.(sent);
     return true;
   }
   async function runReading(id: ReadingId, text: string) {
@@ -380,17 +437,24 @@ export function DayTray(props: {
     if (!host || !reading) return false;
     return attempt(() => host.runReading(reading, text));
   }
-  async function makeTasks(r: Readings, length: number | null) {
+  async function makeTasks(r: Readings, length: number | null, files: File[]) {
     const to = box();
+    const same = sameWorkspace();
     const ids: string[] = [];
     const ok = await attempt(async () => {
       for (const f of readTasks(props.store, r, isToday() ? null : props.date)) {
         ids.push((await props.store.createTask({ ...taskAttrs(f), ...(length && !f.duration_minutes && { duration_minutes: length }) })).id);
+        same();
       }
     });
     if (!ok) return false;
+    const { uploads, links } = upload(files, "", (link, next) => changeTaskNotes(props.store, ids, (notes) => replaceLink(notes, link, next)));
+    if (links.length) changeTaskNotes(props.store, ids, (notes) => [notes, ...links].filter(Boolean).join("\n"));
     const label = ids.length === 1 ? `Added task ${props.store.tasks.get(ids[0])?.title ?? ""}`.trim() : `Added ${ids.length} tasks`;
-    const undo = silentUndo(label, async () => { for (const id of ids) await props.store.deleteTask(props.store.serverId(id)); });
+    const undo = silentUndo(label, async () => {
+      for (const id of ids) await props.store.deleteTask(props.store.serverId(id));
+      props.store.attachments.stop(uploads);
+    });
     land(to, { kind: "task", ids, undo });
     return true;
   }
@@ -426,12 +490,6 @@ export function DayTray(props: {
     }
     return sent;
   }
-  function sendFiles(files: File[], text: string) {
-    const settled = props.store.captureChat.sendFiles(files, text);
-    props.onSent?.(settled);
-  }
-  // The box's own way to send files with what is typed in it.
-  let attach: ((files: File[]) => void) | undefined;
   const openNote = () => attempt(async () => {
     props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id);
     if (props.sheet) props.onClose?.();
@@ -508,15 +566,16 @@ export function DayTray(props: {
               )}</Show>
             </div>
           )}</Show>}
-          onEscape={landed() ? closeLanded : asking() || answerShown() ? () => { setAskMode(false); hideAnswer(); } : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
+          onEscape={landed() ? closeLanded : asking() || answerShown() ? () => { setAskMode(false); hideAnswer(); } : answering()?.cancel}
+          pieces={pieces()} onAdd={answering() ? undefined : addPieces} onRemove={removePiece}
           context={answering() && (<>
             <p>{answering()!.question}</p>
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
           </>)}
           tools={<>
-            <Show when={isToday() && !answering()}><FileTools attach={(files) => attach?.(files)} /></Show>
+            <Show when={!answering()}><FileTools attach={(files) => { if (files.length) addPieces(files); input.focus(); }} /></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
-            <Show when={aiOn() && !answering()}>
+            <Show when={aiOn() && !answering() && !hasPieces()}>
               <IconButton label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} class="composer-tool" pressed={asking()} onClick={() => { setAskMode(!asking()); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
             </Show>
           </>} />
@@ -538,7 +597,7 @@ function FileTools(props: { attach: (files: File[]) => void }) {
   ];
   const pickers = new Map<string, HTMLInputElement>();
   return (<>
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => { if (open) loadPieces(); }}>
       <DropdownMenuTrigger as={IconButton} label="Attach" class="composer-tool"><Plus size={18} aria-hidden="true" /></DropdownMenuTrigger>
       <DropdownMenuContent>
         <For each={tools}>{(t) => (
@@ -657,24 +716,31 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   };
   const savedLine = () => <>
     {writtenTo()}
-    <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
+    <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.undo(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
   </>;
-  // Files sent with this message that the server didn't take.
-  const failedUploads = () => {
-    const text = m()?.text;
-    return text ? (store(), props.store.attachments.uploads.filter((u) => u.error && text.includes(embedMarkdown(u.name)))) : [];
-  };
+  const parts = createMemo(() => {
+    const { attachments } = store();
+    // One that is gone still reads as a file when it is embedded and has an
+    // extension, unless a note has the name.
+    const gone = (name: string) => attachments.loaded && /\.[a-z][a-z0-9]{0,4}$/i.test(name) && !store().linkTarget(name);
+    return splitFiles(props.text, (name, embed) => !!(attachments.uploading(name) || attachments.find(name)) || (embed && gone(name)));
+  });
+  // A task's words are not end-to-end encrypted, so where notes are, an entry
+  // with files can't become one (CaptureChat.toTask).
+  const [sealed] = createResource(() => m()?.plain && !!m()?.links && `workspace ${store().accountId}`, () => notesSealed(props.store));
+  const canBeTask = () => !!m()?.plain && !!parts().words && !m()!.chip && !m()!.tasks && !m()!.failed && (!m()!.links || (sealed.state === "ready" && !sealed()));
+  const files = () => <Show when={parts().files.length}><EntryFiles store={props.store} nav={props.nav} names={parts().files} /></Show>;
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
-      <p class="tray-said">{linkWords(props.text.replace(LIST_MARKER, ""))}</p>
+      <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said">{linkWords(words().replace(LIST_MARKER, ""))}</p>}</Show>
       <span class="tray-meta">
         <Show when={made()}>
           <Show when={props.tasks?.length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>
             <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.nav.task(props.tasks![0].id)}>{madeLabel()}</Button>
           </Show>
         </Show>
-        <Show when={m()?.plain && !m()!.chip && !m()!.tasks && !m()!.failed}>
+        <Show when={canBeTask()}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
         <Show when={m()?.failed}>{(failed) => <>
@@ -684,10 +750,6 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
         </>}</Show>
         <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
-        <For each={failedUploads()}>{(u) => <>
-          <span class="error">{u.name} not uploaded: {u.error}</span>
-          <Show when={!u.refused}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.attachments.retry(u.id)}>Try again</Button></Show>
-        </>}</For>
         <Show when={m()?.leftOut}>
           <span>{notIn()}</span>
           <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
@@ -717,6 +779,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
           </Show>
         </Show>
       </span>
+      <Show when={parts().words}>{files()}</Show>
       <Show when={m()?.workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m()!.id} asked={asked()} />}</Show>
       <Show when={props.fold}>{(f) => (
         <p class="tray-ai">

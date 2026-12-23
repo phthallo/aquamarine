@@ -1,11 +1,18 @@
-import { children, createEffect, createSignal, Show, type JSX, type Signal } from "solid-js"
+import { children, createEffect, createMemo, createSignal, ErrorBoundary, lazy, Show, Suspense, type JSX, type Signal } from "solid-js"
 import { ArrowUp } from "lucide-solid"
 
+import { pastedFiles } from "~/attachments"
+import { overLimit, type Piece } from "~/capture_kinds"
 import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
 import { COARSE } from "~/ui/responsive"
 import type { Speech } from "../speech"
 import { voiceOn } from "../voice_on"
+
+const ComposerPieces = lazy(() => import("./composer_pieces"))
+// Called when a file is about to be added, so that a part missing since a
+// deploy is found while the box holds none. chunks.ts tells the person.
+export const loadPieces = () => { ComposerPieces.preload().catch(() => {}) }
 
 // Whether a write box already has the text, on lines of its own.
 export const holdsText = (box: HTMLTextAreaElement, text: string) => `\n${box.value.trim()}\n`.includes(`\n${text}\n`)
@@ -17,9 +24,16 @@ export function addText(box: HTMLTextAreaElement, text: string) {
   box.focus()
 }
 
+// A dropped folder is listed as a file, which can't be read.
+function droppedFiles(data: DataTransfer) {
+  const folders = new Set([...(data.items ?? [])].map((i) => i.webkitGetAsEntry?.()).filter((entry) => entry?.isDirectory).map((entry) => entry!.name))
+  return [...data.files].filter((f) => !folders.has(f.name))
+}
+
 // A write box that grows with its text: Enter sends, Shift+Enter makes a
-// new line. One box holds everything: the tools at its start, the text, and
-// a round Send at its end, filled only while there is text to send.
+// new line. One box holds everything: the files to send with the text, the
+// tools at its start, the text, and a round Send at its end, filled only
+// while there is something to send.
 export function Composer(props: {
   placeholder: string
   label?: string
@@ -46,10 +60,13 @@ export function Composer(props: {
   // Tab in the box, with `back` for Shift+Tab. Answers true when it used
   // the key, which then does not move focus.
   onTab?: ((back: boolean) => boolean) | undefined
-  // Files pasted or dropped into the box, or handed to `attach`, sent with
-  // the words typed so far, which leave the box.
-  onFiles?: ((files: File[], text: string) => void) | undefined
-  attach?: (send: (files: File[]) => void) => void
+  // The files waiting in a row at the top of the box, kept by the caller,
+  // who takes the ones that go out when `onSend` runs. With one that can go,
+  // the box sends without words too.
+  pieces?: readonly Piece[] | undefined
+  // Files pasted or dropped into the box.
+  onAdd?: ((files: File[]) => void) | undefined
+  onRemove?: ((id: string) => void) | undefined
   // The text and caret position after each edit or caret move. Called with
   // "" just before a send empties the box.
   onChange?: (text: string, caret: number) => void
@@ -63,7 +80,8 @@ export function Composer(props: {
   let input!: HTMLTextAreaElement
   const changed = () => props.onChange?.(input.value, input.selectionStart ?? input.value.length)
   createEffect(() => { text(); fitText(input) })
-  const empty = () => !text().trim()
+  const over = createMemo(() => overLimit(props.pieces ?? []))
+  const empty = () => !text().trim() && !props.pieces?.some((p) => !over().has(p.id))
   const tools = children(() => props.tools)
   let speech: Speech | undefined
   // Not `lazy`, which would hide the whole screen while the file loads.
@@ -91,36 +109,37 @@ export function Composer(props: {
       if (signal()[1] !== put) return
     }
     const value = words()
-    if (!value.trim()) return
+    if (empty()) return
     speech?.dismiss()
     props.onChange?.("", 0)
     put("")
     if (!spoken || keepsFocus()) input.focus()
-    if ((await props.onSend(value)) === false) {
+    if ((await props.onSend(value)) === false && value.trim()) {
       const back = put((typed) => (typed.trim() ? `${value}\n${typed}` : value))
       props.onChange?.(back, back.length)
     }
   }
-  function sendFiles(files: File[]) {
-    if (!files.length || !props.onFiles) return
-    speech?.leave()
-    speech?.dismiss()
-    const value = text().trim()
-    props.onChange?.("", 0)
-    setText("")
-    props.onFiles(files, value)
+  function add(files: File[]) {
+    if (!files.length) return
+    props.onAdd?.(files)
     input.focus()
   }
-  props.attach?.(sendFiles)
-  const dragsFiles = (e: DragEvent) => !!props.onFiles && !!e.dataTransfer?.types.includes("Files")
+  const dragsFiles = (e: DragEvent) => !!props.onAdd && !!e.dataTransfer?.types.includes("Files")
   return (
     <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); void send() }}>
       <Show when={props.context}>{(context) => <div class="composer-context">{context()}</div>}</Show>
       {/* A press on the box's padding puts the caret in the text. */}
-      <div class="composer-box"
+      <div class="composer-box" data-pieces={props.pieces?.length ? "" : undefined}
         onPointerDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); input.focus() } }}
+        onDragEnter={(e) => { if (dragsFiles(e)) loadPieces() }}
         onDragOver={(e) => { if (dragsFiles(e)) e.preventDefault() }}
-        onDrop={(e) => { if (!dragsFiles(e)) return; e.preventDefault(); sendFiles([...e.dataTransfer!.files]) }}>
+        onDrop={(e) => { if (!dragsFiles(e)) return; e.preventDefault(); add(droppedFiles(e.dataTransfer!)) }}>
+        <Show when={props.pieces?.length}>
+          {/* Without the row's code, the files can still be sent. */}
+          <ErrorBoundary fallback={<p class="muted">{props.pieces?.length === 1 ? "1 file" : `${props.pieces?.length} files`}</p>}>
+            <Suspense><ComposerPieces pieces={props.pieces!} over={over()} onRemove={(id) => props.onRemove?.(id)} focusText={() => input.focus()} /></Suspense>
+          </ErrorBoundary>
+        </Show>
         <Show when={tools.toArray().length}>
           <div class="composer-tools">{tools()}</div>
         </Show>
@@ -138,10 +157,10 @@ export function Composer(props: {
           onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
           onClick={changed}
           onPaste={(e) => {
-            const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"))
-            if (!images.length || !props.onFiles) return
+            const files = pastedFiles(e.clipboardData)
+            if (!files.length || !props.onAdd) return
             e.preventDefault()
-            sendFiles(images)
+            add(files)
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

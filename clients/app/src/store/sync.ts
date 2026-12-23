@@ -222,6 +222,7 @@ export abstract class StoreSync extends StoreSession {
       this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
       // Notes show without their files until this answers.
       void this.attachments.load().catch(() => {});
+      this.attachments.retryUnsent();
     } catch (e) {
       await this.failSync(e, generation);
     } finally {
@@ -387,6 +388,7 @@ export abstract class StoreSync extends StoreSession {
       // again on a sync, for changes that come in without records.
       quiet = !received && !me && !today && !wasDown && this._changes === seen && editingText();
       void this.captureChat.retryWaiting().catch(() => {});
+      this.attachments.retryUnsent();
     } catch (e) {
       await this.failSync(e, generation);
     } finally {
