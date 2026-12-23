@@ -23,6 +23,7 @@ import { todayOf } from "../needs";
 import type { RefKey } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
+import { keepFocus } from "../keep_focus";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, hasDetails } from "./ai_args";
 import { Chip } from "~/ui/chip";
@@ -706,7 +707,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   props.register?.(() => input?.focus());
 
   return (
-    <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
+    <section class="ai-bar" data-ai-ui aria-label="Ask AI" tabIndex={-1} ref={(el) => { bar = el; keepFocus(el, () => input.focus()); }} onKeyDown={keydown}>
       <AnswerAnnouncer run={last} />
       <Show when={runs().length || ai().queued.length}>
         <div class="ai-thread" ref={thread} onScroll={follow.onScroll}>

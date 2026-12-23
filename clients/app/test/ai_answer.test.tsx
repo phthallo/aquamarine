@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { narrowWindow } from "./screen_media";
-import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
@@ -501,6 +501,49 @@ describe("the answer card", () => {
     store.stop();
   });
 
+  // Focus left on the page would run its shortcuts with the next keys typed.
+  it.each(["the answer card", "the whole conversation"])("keeps the cursor in the field of %s once a change in it is added", async (where) => {
+    // On Settings the change shows only in the answer, not also on the page.
+    const { store } = await open("settings");
+    ctrlJ();
+    await wait();
+    type(box(), "call the dentist");
+    await vi.waitFor(() => expect(button(card()!, "Add task")).toBeTruthy());
+    let shown = card()!;
+    // The proposed task has a field of its own, for its title.
+    let field = screen.getByLabelText("Write to today's note", { selector: "textarea" });
+    if (where === "the whole conversation") {
+      fireEvent.click(button(shown, "Open in AI"));
+      shown = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
+      field = within(shown).getByLabelText("Ask AI", { selector: "textarea" });
+      await vi.waitFor(() => expect(button(shown, "Add task")).toBeTruthy());
+    }
+    const add = button(shown, "Add task");
+    add.focus();
+    add.click();
+    await vi.waitFor(() => expect(button(shown, "Undo")).toBeTruthy());
+    expect(shown.isConnected).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    store.stop();
+  });
+
+  it.each([{ presses: ["Add all", "Undo all"] }, { presses: ["Dismiss all"] }])("keeps the cursor in Today's composer after $presses", async ({ presses }) => {
+    const actions = ["Call the dentist", "Book a flight"].map((title, i) => ({ ...addTask, id: `a${i}`, summary: `Add task “${title}”`, arguments: { title } }));
+    const { store } = await open("today", {}, [], { actions });
+    ctrlJ();
+    await wait();
+    type(box(), "plan the trip");
+    const shown = await vi.waitFor(() => (button(card()!, presses[0]) ? card()! : Promise.reject(new Error("no changes"))));
+    for (const press of presses) {
+      const pressed = await vi.waitFor(() => button(shown, press) ?? Promise.reject(new Error(`no ${press}`)));
+      pressed.focus();
+      pressed.click();
+      await vi.waitFor(() => expect(button(shown, press)).toBeUndefined());
+      await wait();
+      expect(document.activeElement).toBe(box());
+    }
+    store.stop();
+  });
 });
 
 describe("AI on a canvas", () => {

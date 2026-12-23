@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { focusScreen, watchFocus } from "../src/focus_return";
+import { keepFocus } from "../src/keep_focus";
+import { screen } from "./screen_media";
 
 // Each test's page redraws a heading when it changes; REDRAWS stops a page
 // that would otherwise go on for ever, so a loop fails the test, not the run.
 const REDRAWS = 50;
-const settle = () => new Promise((r) => setTimeout(r, 0));
+// Two tasks: the watcher can wait for the task after the change.
+const settle = async () => {
+  for (let i = 0; i < 2; i++) await new Promise((r) => setTimeout(r, 0));
+};
 
 let stop: (() => void) | null = null;
 afterEach(() => {
@@ -12,6 +17,7 @@ afterEach(() => {
   stop = null;
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function heading(text: string) {
@@ -19,6 +25,102 @@ function heading(text: string) {
   h1.textContent = text;
   return h1;
 }
+
+describe("focus in an AI answer", () => {
+  function answer(pointer: "fine" | "coarse" = "fine") {
+    screen(1440, 900, pointer);
+    const main = document.createElement("main");
+    main.innerHTML = `<h1>Today</h1><section tabindex="-1"><button>Accept</button><input type="date"><textarea></textarea></section><textarea class="title"></textarea><div role="menu"><button>Copy</button></div>`;
+    document.body.append(main);
+    const box = main.querySelector("section")!;
+    const reply = box.querySelector("textarea")!;
+    stop = watchFocus();
+    keepFocus(box, () => reply.focus());
+    return { box, reply, accept: box.querySelector("button")!, date: box.querySelector("input")!, title: main.querySelector<HTMLElement>(".title")!, menu: main.querySelector<HTMLElement>("[role=menu]")! };
+  }
+
+  it("goes to its field, not the screen's heading, when the button that had it goes", async () => {
+    const { accept, reply } = answer();
+    accept.focus();
+    accept.remove();
+    await settle();
+    expect(document.activeElement).toBe(reply);
+  });
+
+  it("goes to its field when the button that had it is disabled", async () => {
+    const { accept, reply } = answer();
+    accept.focus();
+    accept.disabled = true;
+    await settle();
+    expect(document.activeElement).toBe(reply);
+  });
+
+  it("goes to the answer itself on touch, so no keyboard opens", async () => {
+    const { accept, box } = answer("coarse");
+    accept.focus();
+    accept.remove();
+    await settle();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it.each(["pressed", "tabbed to"])("stays on what was %s when the field left for it goes", async (how) => {
+    const { date, title } = answer();
+    date.addEventListener("blur", () => date.remove());
+    date.focus();
+    if (how === "pressed") title.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    // A browser runs the blur, then microtasks, and only then moves focus on,
+    // unless one of those moved it already.
+    date.blur();
+    await Promise.resolve();
+    if (document.activeElement === document.body) title.focus();
+    await settle();
+    expect(document.activeElement).toBe(title);
+  });
+
+  it("goes to its field when a date is chosen with the mouse in the field that has focus", async () => {
+    const { date, reply } = answer();
+    date.focus();
+    date.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    date.remove();
+    await settle();
+    expect(document.activeElement).toBe(reply);
+  });
+
+  it("stays on a listed record when more of the answer arrives and draws the list again", async () => {
+    const { box, reply } = answer();
+    const list = document.createElement("div");
+    const draw = (...ids: string[]) => { list.innerHTML = ids.map((id) => `<button data-ref="task:${id}">${id}</button>`).join(""); };
+    box.prepend(list);
+    draw("a", "b");
+    list.querySelector<HTMLElement>("[data-ref='task:b']")!.focus();
+    draw("a", "b", "c");
+    await settle();
+    expect(document.activeElement).toBe(list.querySelector("[data-ref='task:b']"));
+    draw("a", "c");
+    await settle();
+    expect(document.activeElement).toBe(reply);
+  });
+
+  it("goes back to the button a menu was opened from while that button is still there", async () => {
+    const { accept, menu } = answer();
+    accept.focus();
+    menu.querySelector("button")!.focus();
+    menu.querySelector("button")!.blur();
+    menu.remove();
+    await settle();
+    expect(document.activeElement).toBe(accept);
+  });
+
+  it("stays on the page when the person pressed it before the button went", async () => {
+    const { accept } = answer();
+    accept.focus();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    accept.blur();
+    accept.remove();
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+});
 
 describe("focus on a new screen", () => {
   it("leaves a heading in a note's text to the editor, which redraws it when it is marked", async () => {
