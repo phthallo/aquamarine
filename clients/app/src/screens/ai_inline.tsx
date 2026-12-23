@@ -9,7 +9,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, summaryText, targetOf, type BulkVerb } from "../ai_session";
-import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
+import { fmtDay, fmtMinutes, isoDate, noteTitle, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
 import { todayOf } from "../needs";
 import { compose, diffText, hunks, type Part } from "../text_diff";
@@ -232,7 +232,7 @@ function fieldChange(store: Store, task: Task, key: string, next: unknown): { la
       case "duration_minutes": return fmtMinutes(Number(value)) || "none";
       case "priority": return PRIORITIES[Number(value)]?.[1] || String(value);
       case "project_id": return store.projects.get(String(value))?.name || "a project";
-      case "page_id": return store.pages.get(String(value))?.title || "a note";
+      case "page_id": { const page = store.pages.get(String(value)); return page?.title ? noteTitle(page) : "a note"; }
       case "parent_id": return store.tasks.get(String(value))?.title || "a task";
       case "tags": return (value as string[]).map((t) => `#${t}`).join(" ");
       case "notes": return "edited";
