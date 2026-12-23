@@ -497,23 +497,60 @@ describe("install, enable, disable, uninstall", () => {
     expect(host2.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true });
   });
 
-  it("loads the extensions of the open workspace's folder after a switch", async () => {
-    const server = fakeServer();
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const folders: Record<string, string> = { a1: "/w1", a2: "/w2" };
-    store.vault = { available: true, get enabled() { return true; }, get path() { return folders[store.accountId!]; } };
+  // Workspace folders /w1 and /w2, the first with the extension "one" and the
+  // second with "two".
+  function folderFs() {
     const files = new Map<string, string>();
     for (const [dir, id] of [["/w1", "one"], ["/w2", "two"]]) {
       files.set(`${dir}/.aquamarine/extensions/${id}/manifest.json`, JSON.stringify({ ...MANIFEST, id, name: id }));
       files.set(`${dir}/.aquamarine/extensions/${id}/main.js`, "");
     }
-    const fs = {
+    return {
       readText: async (p: string) => { if (!files.has(p)) throw new Error(`No such file: ${p}`); return files.get(p)!; },
       readDir: async (p: string) => [...new Set([...files.keys()].filter((f) => f.startsWith(p + "/")).map((f) => f.slice(p.length + 1).split("/")[0]))].map((name) => ({ name, isDirectory: true })),
       writeText: async () => {}, mkdir: async () => {}, remove: async () => {}
     };
-    const host = new ExtensionHost(store, { fs, fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+  }
+
+  it("keeps a folder extension on when a sync ends while the folder is still being read", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    // Each start gets a server that has no approvals yet.
+    const open = async (fs: ReturnType<typeof folderFs>) => {
+      const store = new Store(storage, { fetch: fakeServer().fetch });
+      store.vault = { available: true, enabled: true, path: "/w1" } as unknown as typeof store.vault;
+      await store.refresh();
+      return { store, host: new ExtensionHost(store, { fs, fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }) };
+    };
+    const first = await open(folderFs());
+    await first.host.load();
+    await first.host.enable("one");
+    await first.store.flush();
+
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => { read = resolve; });
+    const files = folderFs();
+    const { store, host } = await open({ ...files, readDir: async (p) => { await reading; return files.readDir(p); } });
+    const token = store.read("ext_token:a1:one");
+    const loaded = host.load();
+    await store.refresh();
+    read();
+    await loaded;
+    expect(host.states()).toMatchObject([{ id: "one", enabled: true, running: true }]);
+    expect(store.read("ext_token:a1:one")).toBe(token);
+  });
+
+  // A host in workspace a1, whose folder is /w1; the folder of a2 is /w2.
+  async function twoFolders(fs: ReturnType<typeof folderFs>) {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const folders: Record<string, string> = { a1: "/w1", a2: "/w2" };
+    store.vault = { available: true, get enabled() { return true; }, get path() { return folders[store.accountId!]; } };
+    return { store, host: new ExtensionHost(store, { fs, fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }) };
+  }
+
+  it("loads the extensions of the open workspace's folder after a switch", async () => {
+    const { store, host } = await twoFolders(folderFs());
     await host.load();
     expect(host.states().map((s) => s.id)).toEqual(["one"]);
 
@@ -521,6 +558,26 @@ describe("install, enable, disable, uninstall", () => {
     await settle();
     await settle();
     expect(host.states().map((s) => s.id)).toEqual(["two"]);
+  });
+
+  it.each([
+    ["another workspace", ["a2"], "two"],
+    ["another workspace and back", ["a2", "a1"], "one"]
+  ])("ignores a folder scan that ends after a switch to %s", async (_, switches, id) => {
+    let read!: () => void;
+    let held: Promise<void> | null = new Promise<void>((resolve) => { read = resolve; });
+    const files = folderFs();
+    // Only the first scan waits.
+    const { store, host } = await twoFolders({ ...files, readDir: async (p) => { const wait = held; held = null; await wait; return files.readDir(p); } });
+    const loaded = host.load();
+    for (const account of switches) {
+      store.switchWorkspace(account);
+      await settle();
+      await settle();
+    }
+    read();
+    await loaded;
+    expect(host.states().map((s) => [s.id, s.error])).toEqual([[id, null]]);
   });
 
   // An author name is free text, so only the server's own index makes an extension official.
@@ -1186,6 +1243,103 @@ describe("install, enable, disable, uninstall", () => {
       expect(states).toMatchObject([{ id: "recipes", enabled: false, error: null }, { id: "word-count", enabled: false, error: null }]);
       expect(approvals).toEqual(saved);
     }
+  });
+
+  it("turns a person's extensions on again after they sign out and in, and leaves off the ones they turned off", async () => {
+    const { server, store, host } = await workspace();
+    const notes: unknown[] = [];
+    host.addEventListener("auto-enable", (e) => notes.push((e as CustomEvent).detail));
+    for (const id of ["word-count", "recipes"]) {
+      await host.install((await host.index()).find((e) => e.id === id)!);
+      await host.enable(id);
+    }
+    await host.disable("recipes");
+    await store.flush();
+    const { user, accounts } = store.me!;
+    // The second time, it had already been turned on by itself this session.
+    for (const minted of [2, 3]) {
+      await store.signOut();
+      await store.finishSignIn({ token: "tok", user, accounts } as Parameters<Store["finishSignIn"]>[0]);
+      await store.refresh();
+      await vi.waitFor(() => expect(host.states()).toMatchObject([{ id: "recipes", enabled: false }, { id: "word-count", enabled: true, running: true }]));
+      expect([mints(server, "word-count"), mints(server, "recipes")]).toEqual([minted, 1]);
+    }
+    // It was on here all along, not on another device.
+    expect(notes).toEqual([]);
+  });
+
+  it("says that an extension the last person had on turned on from the next person's other devices, and again after they turned it off there", async () => {
+    const { server, store, host } = await workspace();
+    const notes: unknown[] = [];
+    host.addEventListener("auto-enable", (e) => notes.push((e as CustomEvent).detail));
+    await host.install((await host.index()).find((e) => e.id === "word-count")!);
+    await host.enable("word-count");
+    await store.flush();
+    await store.signOut();
+
+    server.me.user.id = "u2";
+    const approve = (extensions: object) => { Object.assign(server.me.account.preferences, { extensions }); };
+    const approved = { "word-count": { scopes: ["read:notes"], source: "official" } };
+    approve(approved);
+    await store.finishSignIn({ token: "tok", user: server.me.user, accounts: server.me.accounts } as Parameters<Store["finishSignIn"]>[0]);
+    await store.refresh();
+    await vi.waitFor(() => expect(notes).toEqual([{ id: "word-count", name: "Word count", enabled: true }]));
+
+    approve({});
+    await store.refresh();
+    await vi.waitFor(() => expect(host.states()).toMatchObject([{ enabled: false, running: false }]));
+    approve(approved);
+    await store.refresh();
+    await vi.waitFor(() => expect(notes).toHaveLength(2));
+  });
+
+  it("keeps the extension tokens when the keychain can't be read at start, until someone signs in", async () => {
+    const { server, store: before, host: first, storage } = await workspace();
+    await first.install((await first.index()).find((e) => e.id === "word-count")!);
+    await first.enable("word-count");
+    await before.flush();
+    const token = storage.getItem("ext_token:a1:word-count");
+    expect(token).toBeTruthy();
+    // The desktop app keeps the session's token in the keychain only.
+    storage.removeItem("token");
+    mockIPC((cmd) => { if (cmd === "session_token_get") throw { kind: "failed", message: "The keychain did not answer." }; return null; });
+    try {
+      const store = await Store.open(storage, { fetch: server.fetch });
+      expect(store.signedIn).toBe(false);
+      new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+      store.changed();
+      expect([store.read("ext_token:a1:word-count"), store.read("ext_enabled:a1")]).toEqual([token, '["word-count"]']);
+
+      server.me.user.id = "u2";
+      await store.finishSignIn({ token: "tok", user: server.me.user, accounts: server.me.accounts } as Parameters<Store["finishSignIn"]>[0]);
+      await vi.waitFor(() => expect(server.state.requests).toContainEqual(expect.objectContaining({ method: "DELETE", path: "/session", headers: expect.objectContaining({ Authorization: `Bearer ${token}` }) })));
+      store.stop();
+    } finally {
+      clearMocks();
+    }
+  });
+
+  it("ends the extension tokens of a session refused before the host started, but keeps them while the keychain is locked", async () => {
+    const { server, store: before, host: first, storage } = await workspace();
+    await first.install((await first.index()).find((e) => e.id === "word-count")!);
+    await first.enable("word-count");
+    await before.flush();
+    const copy = () => memoryStorage(Object.fromEntries(Array.from({ length: storage.length }, (_, i) => [storage.key(i)!, storage.getItem(storage.key(i)!)!])));
+    const token = storage.getItem("ext_token:a1:word-count");
+
+    const locked = new Store(copy(), { fetch: server.fetch });
+    locked.keychainLocked = true;
+    new ExtensionHost(locked, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    expect(locked.read("ext_token:a1:word-count")).toBe(token);
+
+    const store = new Store(copy(), { fetch: server.fetch });
+    server.state.unauthorized = true;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.signedIn).toBe(false));
+    server.state.unauthorized = false;
+    new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    expect([store.read("ext_token:a1:word-count"), store.read("ext_enabled:a1")]).toEqual([null, null]);
+    await vi.waitFor(() => expect(server.state.requests).toContainEqual(expect.objectContaining({ method: "DELETE", path: "/session", headers: expect.objectContaining({ Authorization: `Bearer ${token}` }) })));
   });
 
   it("turns off an extension enabled only here once the synced list exists without it", async () => {

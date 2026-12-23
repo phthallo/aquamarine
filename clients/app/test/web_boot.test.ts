@@ -69,7 +69,8 @@ describe("web boot", () => {
         "snapshot:https://s|a1": "{}", "cursor:https://s|a1": "5", "refreshed_at:https://s|a1": "1", "link_index:https://s|a1": "{}",
         "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}", "outbox:https://s|a1|?|tab-y-1": "{}",
         held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }),
-        alerts_off: "true", push_account: "a1"
+        alerts_off: "true", push_account: "a1",
+        "ext_auto_noted:a1:u1:people": "1", "ext_enabled:a1": "[\"people\"]"
       };
       for (const [k, v] of Object.entries(before)) localStorage.setItem(k, v);
       new Function(script.replace("__BOOT__", JSON.stringify({ server: "https://s", token: "new", account: "a2", person })))();
@@ -80,8 +81,8 @@ describe("web boot", () => {
       "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}"
     };
 
-    it("keeps the unsent writes, whose they are, that notifications are off here, and the held-writes notice for the same person", () => {
-      expect(signIn("u1")).toEqual({ ...kept, "outbox:https://s|a1|?|tab-y-1": "{}", held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }) });
+    it("keeps the unsent writes, whose they are, that notifications are off here, and for the same person the held-writes notice and the extensions that were on", () => {
+      expect(signIn("u1")).toEqual({ ...kept, "ext_auto_noted:a1:u1:people": "1","outbox:https://s|a1|?|tab-y-1": "{}", held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }) });
     });
 
     it("drops the held-writes notice and the writes kept before the person was known for another person, and the old session's mark for anyone", () => {
