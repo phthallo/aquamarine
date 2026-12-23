@@ -4,7 +4,7 @@
 
 Three things are called notifications, and this document covers them.
 
-- **The notifications list.** Records the server makes, such as reminders, sync errors and workflow notices ([which events alert](#which-events-alert)). A bell button in the sidebar header opens a popover that lists them. On a phone the bell is in the top bar and opens the list as a full-screen sheet ([narrow window](narrow-window.md)). A row that opens something ends in a chevron. The bell shows a dot while the member has unread notifications, and its name, tooltip and popover give the number. Extension updates do not count. The list holds at most 50 notifications.
+- **The notifications list.** Records the server makes, such as reminders, sync errors and workflow notices ([which events alert](#which-events-alert)). A bell button in the sidebar header opens a popover that lists them. On a phone the bell is in the top bar and opens the list as a full-screen sheet ([narrow window](narrow-window.md)). A row that opens something ends in a chevron. The bell shows a dot while a row of the list needs the member, and its name, tooltip and popover give the number of those rows. A row needs the member while it is unread, except extension updates and reminders of events that have started. The list holds at most 50 notifications.
   - *Crash reports.* Until the member answers the crash report question, this device adds one item of its own to the list, "Crash reports are off", with what a report holds under it and the buttons "Turn on" and "Settings". It starts unread and counts on the bell like the others. "Turn on" sends the consent, which takes the item away. "Settings" marks it read and opens Settings > About > Diagnostics. Answering in onboarding, in Settings or on another device also takes it away. It is not shown while onboarding or a joining member's steps are open, or while the workspace is still loading. Read state is kept on this device per person.
   - *Extensions turned on from other devices.* Also an item of this device's own, with "Turn off everywhere" ([manage extensions](../extensions/manage-extensions.md)).
   - *Not by you.* Under the notifications the popover has a section of receipts for changes that other writers made: members, the AI, workflows, clients and extensions ([activity](activity.md)). It is not a notification and the bell does not count it.
@@ -45,20 +45,20 @@ There is no extended phase for the list: each click is one complete step.
 
 ### While extended
 
-The heading "Notifications" shows "<n> new" and a "Mark all read" button while something is unread.
+The heading "Notifications" shows "<n> new" while a row needs the member, and a "Mark all read" button while something is unread. The number counts rows, so a workflow's folded notifications count once, and it is the same number as on the bell.
 
-The list shows unread notifications first, then read ones; inside each group the newest is first. Unread extension updates are listed with the read ones. Each row shows the title, the time since it was made (such as "2 h ago") and the body in a muted colour, cut to two lines. Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications".
+The list shows the rows that need the member first, then a line and the rest; inside each group unread comes before read and the newest is first. Unread extension updates and unread reminders of events that have started are in the second group, with a grey dot and a title of normal weight. Each row shows the title, the time since it was made (such as "2 h ago") and the body in a muted colour, cut to two lines. Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications".
 
 Some notifications share a row:
 
-- A workflow's repeated "changes to review" or failure notifications fold into the newest, with "<n> times". A click marks all of them read.
+- A workflow's repeated "changes to review" or failure notifications fold into the newest. Failures and pauses show "<n> times"; "changes to review" does not, because its title gives the total. A click marks all of them read.
 - One day's updates of an extension are one row. When several extensions updated that day, the row reads "<n> extensions updated" and opens to show each, which marks them read.
 
 A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button (24 px tall) while unread; its body is shown in full, since nothing else opens it. A `workflow_limited` row (a workflow ran with only a client's or a connected account's access, or did not run) is also not one button: its title opens the workflow, its body is shown in full, and while it is unread "Give full access" and "Keep limited" sit on a row of their own under the body, 44 px tall under a coarse pointer. After "Give full access" a note says "<client> has full access to <workflow>". When the server answers either with 404 or 422, the row is marked read and a note says "That workflow or client no longer exists." ([workflows](../workflows.md)). An unread notification of a workflow's first changes on Auto has "Back to Ask" ([standing agents](../agents/standing.md#offering-auto)).
 
 A right click on a row offers what the row does: "Open", its own buttons, or "Mark read".
 
-Under the list, the section "Not by you" has the link "All activity", which opens Activity ([activity](activity.md)), and up to 10 receipts. They are the newest receipts that were not made by the signed-in member, picked from the newest 30 the server answers. Each row reads like a row of Activity (the writer, what it did, the record's name, the time, and "Undo" where it can work); a receipt from a day other than today shows the day before the time. The section is not shown when no receipt qualifies or the request fails. "Mark all read" does not touch it. A click on a record's name opens the record; whether the popover then closes is not confirmed.
+Under the list, the section "Not by you" has the link "All activity", which opens Activity ([activity](activity.md)), and up to 10 receipts. They are the newest receipts that were not made by the signed-in member, picked from the newest 30 the server answers. Each row reads like a row of Activity (the writer, what it did, the record's name, the time, and "Undo" where it can work); the time is worded as in the list, such as "4 h ago". Notifications that a workflow or the AI sent are left out, because the list above has them; Activity shows them. The section is not shown when no receipt qualifies or the request fails. "Mark all read" does not touch it. A click on a record's name opens the record; whether the popover then closes is not confirmed.
 
 ### Finishing
 
@@ -115,11 +115,13 @@ Six kinds show as system notifications. Every other kind is in the list only.
 | Kind | Title and line under it | Opens |
 |---|---|---|
 | Task reminder (`task_reminder`) | The task's title. "Starts at HH:MM" or "Due <day>". | The task. |
-| Event reminder (`event_reminder`) | The event's title. "Starts at HH:MM" in the workspace's time zone. | Today. |
+| Event reminder (`event_reminder`) | The event's title. "Starts at HH:MM", and "Was due to start at HH:MM" in the list once that time has passed. | Today. |
 | Digest (`digest`) | "Digest · N notifications". Their titles, joined by " · ". | No link. |
 | Changes to review (`workflow_review`), when a workflow run ends with changes waiting in Needs you | "<workflow> has 2 changes to review", with up to three of the changes under it. | The workflow. |
 | Notify me (`workflow_notice`), when a workflow's "Notify me" step runs | The step's title, and its line when it has one. | Activity. |
 | Workflow paused (`workflow_paused`), when a third failure in a row pauses a workflow | "<workflow> was paused after 3 failures". How to resume it, then the last error. | The workflow's runs. |
+
+HH:MM is in the workspace's time zone and follows its time format, so it can read "2:30 pm".
 
 An end-to-end encrypted event's title is never on the server, so its reminder is titled "Event", with only the start time under it. An event with a blank title is titled "Event" too. Task titles are not sealed. A push is encrypted for the device, so the push service cannot read the title, the line or the link. The server cuts the title and the line to 200 characters each.
 
@@ -127,7 +129,7 @@ An end-to-end encrypted event's title is never on the server, so its reminder is
 
 **Task reminders.** A task with a reminder ("Reminder" in the task editor's Add row: at the time, 5, 10, 15 or 30 minutes, 1 or 2 hours, or 1 or 2 days before) reminds its assignee. With no assignee it reminds the member who last set the reminder, or every member when an API client, the AI or an integration set it. A task assigned to an agent reminds nobody. The time is the task's scheduled time, or the workspace's "Work starts" time (09:00 unless changed) on its due date in the workspace's time zone. The editor's options name the moment each gives, such as "At 17:45 on Fri 18 Dec · 15 min before". A reminder is sent once per time the task is set to: moving the task, changing its due date or changing the reminder sends it again. A task that is done or marked "won't do" gets none, and one found more than 12 hours late (the server was down, or the time was already past when it was set) is skipped.
 
-**Event reminders.** Each member gets one before every event in the workspace that starts at a time, at the lead their "Event reminders" setting picks (10 minutes before unless changed; "Off" sends none). Each occurrence of a repeating event is reminded once. All-day events get none, and neither does an event made for a task that has a reminder of its own. Events from Google and from calendar feeds are reminded like any other. A reminder found more than 5 minutes after the event started is skipped; one whose time has passed when the event is made, but before it starts, comes at once. Events have no reminder of their own, so the member's setting is the only one.
+**Event reminders.** Each member gets one before every event in the workspace that starts at a time, at the lead their "Event reminders" setting picks (10 minutes before unless changed; "Off" sends none). Each occurrence of a repeating event is reminded once. All-day events get none, and neither does an event made for a task that has a reminder of its own. Events from Google and from calendar feeds are reminded like any other. A reminder found more than 5 minutes after the event started is skipped; one whose time has passed when the event is made, but before it starts, comes at once. Events have no reminder of their own, so the member's setting is the only one. Once the start has passed, the list says "Was due to start at HH:MM", because the event may have been moved or deleted since. It stops counting the reminder, and the next time it opens it shows the reminder below the rows that need the member. It stays unread. The start is the reminder's `data.starts_at`; a reminder stored before the server sent that counts as started 60 minutes after it was made, which is the longest lead.
 
 The server checks for due reminders once a minute.
 

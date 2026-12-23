@@ -191,13 +191,14 @@ describe("notifications popover", () => {
     dispose();
   });
 
-  it("folds one workflow's review notifications into the newest, and opening it marks them all read", async () => {
+  it("folds one workflow's notifications of a kind into the newest, and opening it marks them all read", async () => {
     const review = (id: string, day: number, read_at: string | null) => ({
-      id, kind: "workflow_review", title: "News has 1 change to review", body: "Add to a note", path: "/a1/settings/workflows?workflow=w1",
+      id, kind: "workflow_review", title: "News has 4 changes to review", body: "Add to a note", path: "/a1/settings/workflows?workflow=w1",
       read_at, created_at: `2026-12-${day}T07:00:00Z`
     });
+    const failed = (id: string, day: number) => ({ id, kind: "workflow_failed", title: "Digest failed", body: null, path: "/a1/settings/workflows?workflow=w3", read_at: "2026-12-09T08:00:00Z", created_at: `2026-12-0${day}T07:00:00Z` });
     const others = { id: "n9", kind: "workflow_review", title: "Sort has 1 change to review", body: null, path: "/a1/settings/workflows?workflow=w2", read_at: null, created_at: "2026-12-10T07:00:00Z" };
-    const server = fakeServer({ notifications: [review("n3", 12, null), review("n2", 11, null), review("n1", 9, "2026-12-09T08:00:00Z"), others] });
+    const server = fakeServer({ notifications: [review("n3", 12, null), review("n2", 11, null), review("n1", 9, "2026-12-09T08:00:00Z"), others, failed("n8", 8), failed("n7", 7)] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const nav = { go: vi.fn(), task: vi.fn() } as unknown as Nav;
@@ -206,13 +207,17 @@ describe("notifications popover", () => {
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
     const rows = () => [...el.querySelectorAll<HTMLElement>(".notif")];
     expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".count")?.textContent])).toEqual([
-      ["News has 1 change to review", "3 times"], ["Sort has 1 change to review", undefined]
+      // A review's title is the total over its runs; "3 times" would multiply it.
+      ["News has 4 changes to review", undefined], ["Sort has 1 change to review", undefined], ["Digest failed", "2 times"]
     ]);
+    // Three unread notifications in two rows.
+    expect([store.unreadCount, store.attentionCount]).toEqual([3, 2]);
+    expect(el.querySelector(".pop-new")!.textContent).toBe("2 new");
 
     rows()[0].click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(1));
     expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.classList.contains("unread")])).toEqual([
-      ["Sort has 1 change to review", true], ["News has 1 change to review", false]
+      ["Sort has 1 change to review", true], ["News has 4 changes to review", false], ["Digest failed", false]
     ]);
     dispose();
   });
@@ -249,6 +254,69 @@ describe("notifications popover", () => {
     nested.querySelector<HTMLButtonElement>("button.notif")!.click();
     expect(nav.go).toHaveBeenCalledWith("settings/extensions");
     dispose();
+  });
+
+  it("words a reminder as past once its event has started, below what needs the person, uncounted and still unread", async () => {
+    const opened = Date.parse("2026-12-22T14:31:00Z");
+    const now = vi.spyOn(Date, "now").mockReturnValue(opened);
+    onTestFinished(() => now.mockRestore());
+    const ago = (minutes: number) => new Date(opened - minutes * 60_000).toISOString();
+    const reminder = (id: string, title: string, minutes: number, starts_at?: string) => ({ id, kind: "event_reminder", title, body: "Starts at 14:30", path: "/a1/today", read_at: null, created_at: ago(minutes), ...(starts_at ? { data: { starts_at } } : {}) });
+    const server = fakeServer({ preferences: { timezone: "UTC", time_format: "12h" }, notifications: [
+      reminder("e3", "Standup", 10, ago(1)),
+      reminder("e4", "Review", 9, ago(-1)),
+      // Stored before reminders carried `starts_at`: at most an hour ahead.
+      reminder("e1", "Lunch", 61),
+      reminder("e2", "Dentist", 59),
+      { id: "f1", kind: "workflow_failed", title: "Inbox sort failed", body: null, path: "/a1/settings/ai?workflow=w1", read_at: null, created_at: ago(600) }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    const rows = () => [...el.querySelectorAll(".notif")].map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".text")?.textContent, r.classList.contains("unread")]);
+    expect(rows()).toEqual([
+      ["Review", "Starts at 2:32 pm", true], ["Dentist", "Starts at 14:30", true], ["Inbox sort failed", undefined, true],
+      ["Standup", "Was due to start at 2:30 pm", true], ["Lunch", "Was due to start at 14:30", true]
+    ]);
+    expect([store.unreadCount, store.attentionCount]).toEqual([5, 3]);
+
+    // Two more start while the list is open: their rows stay where they are.
+    const focused = el.querySelector<HTMLElement>("button.notif")!;
+    focused.focus();
+    now.mockReturnValue(opened + 2 * 60_000);
+    await store.markNotification("e3");
+    expect(document.activeElement).toBe(focused);
+    expect(rows()).toEqual([
+      ["Review", "Was due to start at 2:32 pm", true], ["Dentist", "Was due to start at 14:30", true], ["Inbox sort failed", undefined, true],
+      ["Lunch", "Was due to start at 14:30", true], ["Standup", "Was due to start at 2:30 pm", false]
+    ]);
+    expect(store.attentionCount).toBe(1);
+  });
+
+  it("leaves sent notifications out of Not by you, and gives its times as the list does", async () => {
+    const at = new Date(Date.now() - 4 * 3_600_000).toISOString();
+    const action = (id: string, tool: string, summary: string, title: string) => ({ id, tool, summary, arguments: { title }, status: "applied", error: null, remote: false, server: null, undoable: false, client: null });
+    const sent = (id: string) => action(id, "notify_me", "Send notification “Bins tonight”", "Bins tonight");
+    const receipt = (id: string, actions: object[]) => ({ id, at, writer: { kind: "workflow", name: "Evening", extension_id: null }, count: actions.length, items: [], actions });
+    const server = fakeServer({ activity: [
+      receipt("a:1", [sent("x1")]),
+      receipt("a:2", [sent("x2"), action("x3", "tasks_create", "Add task “Take bins out”", "Take bins out")])
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    await vi.waitFor(() => expect(el.querySelector(".uc-receipt")).not.toBeNull());
+    const rows = [...el.querySelectorAll(".uc-receipt")].map((r) => r.textContent);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain("Take bins out");
+    expect(rows[0]).toContain("4 h ago");
+    expect(rows[0]).not.toMatch(/notification/i);
   });
 
   it("shows a notification with nowhere to go as text with its own Mark read", async () => {

@@ -1,5 +1,5 @@
 import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, Task } from "../types";
-import { isoDate } from "../format";
+import { clockNow, isoDate, parseTime } from "../format";
 import type { OutboxDb } from "../outbox_db";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
 import { occurrencesIn } from "../recurrence";
@@ -37,6 +37,18 @@ export const CRASH_NOTICE_KEY = "aquamarine.crash-notice";
 // Notifications that only inform, which the bell's count leaves out. Every
 // other kind, including ones the server adds later, counts.
 export const isRoutineNotification = (n: Notification) => n.kind === "extension_updated";
+// The server's longest `event_reminder` lead. A reminder made before the
+// server sent `starts_at` counts as started once this has passed.
+const EVENT_LEAD_MAX = 60 * 60_000;
+export function eventStarted(n: Notification) {
+  if (n.kind !== "event_reminder") return false;
+  const starts = parseTime(n.data?.starts_at)?.getTime() ?? (parseTime(n.created_at)?.getTime() ?? NaN) + EVENT_LEAD_MAX;
+  return clockNow() >= starts;
+}
+export const needsAttention = (n: Notification, started = eventStarted(n)) => n.read_at == null && !isRoutineNotification(n) && !started;
+// Kinds whose notifications of one workflow share a row, and count as one.
+const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];
+export const notificationRow = (n: Notification) => (FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path}` : n.id);
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
 // The server's `MEMORY_LIMIT`, in code points.

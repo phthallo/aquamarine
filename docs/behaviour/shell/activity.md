@@ -132,7 +132,7 @@ The user is left on Activity, with the list as it was.
 
 **AI and MCP.** The MCP tool `activity_list` takes `after`, `limit` (1 to 200), `writer` (everyone, you, members, ai, workflows, agents, clients, extensions, sync), `record_type` with `record_id`, and `q`, and answers `{ receipts, next }` as the route does. It needs any read scope. The resource `aquamarine://activity` is the newest page; it is listed, and can be read, with any read scope. A write by an MCP client that answers a JSON object also answers `receipt_id`, the id of its receipt in this list (`a:<action id>`). A tool that answers a list or fails has none.
 
-**Notifications and webhooks.** The popover's "Not by you" section: under the notifications, a heading "Not by you" with the link "All activity" and up to 10 of the latest receipts that are not yours, taken from the newest 30. A row has the same writer, verb and Undo as in Activity and, for a day other than today, the day before the time. The section is left out when there are none or the request fails. The bell does not count them. No webhook carries a receipt.
+**Notifications and webhooks.** The popover's "Not by you" section: under the notifications, a heading "Not by you" with the link "All activity" and up to 10 of the latest receipts that are not yours, taken from the newest 30. A row has the same writer, verb and Undo as in Activity, and its time is worded as in the notifications list ("4 h ago"). Sent notifications are left out, because the list above has them. The section is left out when there are none or the request fails. The bell does not count them. No webhook carries a receipt.
 
 **Preferences.** The workspace's time zone sets the day headings; the time format sets the clock.
 
