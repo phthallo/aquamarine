@@ -6,6 +6,7 @@ import { Stepper } from "~/ui/stepper";
 import { EmptyState } from "~/ui/empty-state";
 import { atMost, useBox, type TileSize } from "~/ui/responsive";
 import { draggable, dropTarget, type Payload } from "../../dnd";
+import { addDays } from "../../calendar";
 import { dayLabel, fmtDayLabel, fmtSpan, isoDate, localDay } from "../../format";
 import { tagChipClass, MoreRows } from "../task_views";
 import { groupItems, valueText } from "./model.js";
@@ -242,12 +243,6 @@ function weekStartOf(day: string, weekStart: "monday" | "sunday") {
   const d = localDay(day);
   const back = (d.getDay() - (weekStart === "sunday" ? 0 : 1) + 7) % 7;
   d.setDate(d.getDate() - back);
-  return isoDate(d);
-}
-
-function addDays(day: string, n: number) {
-  const d = localDay(day);
-  d.setDate(d.getDate() + n);
   return isoDate(d);
 }
 

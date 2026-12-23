@@ -7,7 +7,8 @@ import { noteTitle } from "../format";
 import { attempt, deleteNote, undoNote } from "../notify";
 import { confirm } from "../screens/confirm";
 import { moveDestinations } from "../screens/page_tree";
-import { addDays, endOfWeek, moveToDay, type Patch } from "../views/task_views";
+import { addDays } from "../calendar";
+import { endOfWeek, moveToDay, type Patch } from "../views/task_views";
 import { SEPARATOR, type Action, type ActionGroup, type MenuEntry } from "./action";
 import type { RecordRef } from "./selection";
 

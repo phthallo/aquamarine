@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { fmtDay, fmtTime, fmtWeekday } from "../format";
 import { attempt, notice, undoNote } from "../notify";
 import { dayOf, validTimezone } from "../zone";
-import { addDays } from "./task_views";
+import { addDays } from "../calendar";
 import { slippedTasks } from "./slipped";
 import { LeftForLater, applyPlan, placementEnd } from "../screens/autoplan";
 import { taskSheet } from "../screens/tasks";
