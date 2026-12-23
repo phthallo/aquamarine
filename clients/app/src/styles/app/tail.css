@@ -1,6 +1,6 @@
 /* Today's tray docked under the current page by Ctrl+N or the bottom bar's capture button. */
 .app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + max(var(--kb-inset), env(safe-area-inset-bottom))); background: var(--bg); }
-.today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
+.today-tray.docked .tray-log { flex-grow: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
 .tray-head-actions { display: flex; align-items: center; gap: 8px; }
 .ai-journal { margin: 0; font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-journal.whole { white-space: normal; overflow-wrap: anywhere; }

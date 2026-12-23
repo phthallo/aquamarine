@@ -53,9 +53,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
   .today-timeline:not([data-tile-short] *) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -8px; padding-inline: 8px; }
-  .today-timeline:not([data-tile-short] *) > .today-tray { position: static; min-height: 0; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
-  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
-  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log > .tray-entry:first-child { margin-top: auto; }
+  .today-timeline:not([data-tile-short] *) > .today-tray { position: static; min-height: 0; padding: 0 0 var(--tray-foot, 0px) 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
+  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
 }
 /* Under 760px the note sits under the timeline, on the pane's bottom edge
    however short the day. The rest of today's hours spread over the spare
@@ -64,7 +63,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
   .page > .today-timeline:not([data-tile-short] *) { flex: 1 0 auto; }
   .page > .today-timeline:not([data-tile-short] *) > .tl-main { flex: 1 0 auto; }
-  .page > .today-timeline:not([data-tile-short] *) > .today-tray { margin-top: auto; }
+  /* The note reaches over the page's bottom padding, so its box is at the
+     same height at the page's end as before it. */
+  .page > .today-timeline:not([data-tile-short] *) > .today-tray { margin: auto 0 -12px; padding-bottom: calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
   .today-timeline:not([data-tile-short] *) > .tl-main > .tl:has(> .tl-tick) { flex: 1 0 auto; display: flex; flex-direction: column; }
   .today-timeline:not([data-tile-short] *) > .tl-main > .tl > .tl-tick { display: grid; flex: 1 1 0; min-height: 0; padding: 0; align-items: start; container: tl-tick / size; }
 }
@@ -102,9 +103,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    room. While the box has focus the latest lines and replies show above it.
    They stay while the focus is on the Undo of an entry's check, which is
    drawn on the body. */
-[data-tile-short] .today-timeline > .today-tray { gap: 4px; padding-top: 8px; }
+[data-tile-short] :is(.main, .widget-body.screen) > .page:has(> .today-timeline) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
+[data-tile-short] .page > .today-timeline { flex: 1 0 auto; }
+[data-tile-short] .today-timeline > .today-tray { gap: 4px; margin: auto 0 -12px; padding: 8px 0 calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
 [data-tile-short] .today-timeline > .today-tray:not(:focus-within, :has(.tray-check[aria-expanded="true"])) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
-[data-tile-short] .today-timeline > .today-tray > .tray-log { max-height: 30cqh; margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
+[data-tile-short] .today-timeline > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.3); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the count done, the Now task
    with its main action (with none, the first task that fits a gap, with Do
@@ -261,7 +264,18 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* Only the Now card uses the accent on Today. */
 .tray-head-actions > button { color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }
-.tray-log { display: flex; flex-direction: column; gap: 4px; }
+/* The block padding holds the check, which sticks out of its row, so entries
+   that fit don't scroll. */
+.tray-log { --log-pad: 4px; --check: 32px; display: flex; flex-direction: column; gap: 4px; margin-block: -4px; padding-block: var(--log-pad); scroll-padding-block: min(4px, (100% - var(--check)) / 2); }
+@media (pointer: coarse) { .tray-log { --log-pad: 11px; --check: 44px; } }
+/* Where the note runs out of height, the entries (or the AI's answer) give
+   way first, down to one line, and then the write box, down to one line. */
+.today-tray > :is(.tray-log, .ai-answer) { flex-shrink: 9999; }
+.tray-log:not(:empty) { min-height: calc(27px + 2 * var(--log-pad)); }
+.today-tray > .composer { min-height: 0; justify-content: flex-end; }
+.today-tray > .composer > :is(.composer-context, .tray-reading) { flex: none; }
+.today-tray .composer-box { min-height: 46px; }
+.today-tray .composer textarea { align-self: stretch; }
 .tray-more { align-self: flex-start; }
 .tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
 .tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
@@ -286,8 +300,19 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* The entries and an opened reply scroll in their own box, so the Now card
      stays in view. The inline padding holds the check, which sticks out of
      its row by up to 12px. */
-  .today-timeline > .today-tray > .tray-log { max-height: 40cqh; margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
+  .today-timeline > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.4); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 }
+/* Under the timeline the note never reaches the page's header, or it would
+   push the write box down out of the pane. Over a keyboard that covers most
+   of the page, the entries give up their last line too, and hideCovered
+   (lib/keep_end.ts) hides what no longer fits. */
+@container not (min-width: 760px) {
+  .today-timeline > .today-tray { max-height: calc(100cqh - var(--today-head, 128px)); justify-content: flex-end; }
+  .today-timeline:not([data-tile-short] *) > .today-tray > .tray-log:not(:empty) { min-height: clamp(0px, 100cqh - var(--kb-inset) - 358px, 27px + 2 * var(--log-pad)); }
+}
+/* The smallest tiles have a smaller header; 200px holds the entry, the chips
+   and the box. */
+[data-tile-short] .today-timeline > .today-tray { max-height: max(100cqh - var(--today-head, 128px), 200px); justify-content: flex-end; }
 [data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed) { display: none; }
 .tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
 [data-tile-short] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -332,30 +357,20 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
     .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
   }
 }
-/* How the box's words will be read, in a strip over what is above the box,
-   so typing moves neither. The chips are next to the box, so the preview
-   above them can come and go without moving them. */
-.today-tray .composer { position: relative; }
-.tray-reading { position: absolute; inset: auto 0 100%; display: flex; flex-direction: column-reverse; background: var(--pane-bg, var(--bg)); }
-/* Room to scroll the end of the entries, or of the AI's answer, clear of the
-   strip, which a control that takes focus also scrolls clear of. The negative
-   margin keeps the room out of the box's own height. Without overflow-anchor,
-   Chrome scrolls them as the strip comes and goes. */
-.today-tray > :is(.tray-log, .ai-answer) { overflow-anchor: none; scroll-padding-bottom: var(--reading-height, 0px); }
-.today-tray > :is(.tray-log, .ai-answer)::after { content: ""; display: block; flex: none; height: var(--reading-height, 0px); margin-bottom: calc(-1 * var(--reading-height, 0px)); }
-.tray-log::after { margin-top: -4px; }
+/* How the box's words will be read, in a strip above the box. The chips are
+   next to the box, so the preview above them can come and go without moving
+   them. */
+.tray-reading { position: relative; z-index: 1; order: -1; display: flex; flex-direction: column-reverse; background: var(--pane-bg, var(--bg)); }
 /* One line, which scrolls sideways when it runs out of room. The padding
    keeps the chips' focus outline inside the scroller. */
 .composer-chips { display: flex; align-items: center; gap: 6px; padding: 4px 4px 8px; overflow-x: auto; scrollbar-width: none; }
 .composer-chips > * { flex: none; }
 .composer-chips > .reading-chips { flex-wrap: nowrap; }
 @media (pointer: coarse) { .tray-reading > .composer-chips > .chip { min-height: 44px; padding-inline: 12px; } }
-/* A short tile's one line shows its entry and the strip only while in use.
-   Hidden this way the strip keeps its size, which the sheet stops above. */
-[data-tile-short] .today-timeline > .today-tray:not(:focus-within) .tray-reading { visibility: hidden; }
-/* Nor over a control with the keyboard focus that cannot scroll clear of it. */
-:is(.today-tray:has(> .tray-more:focus-visible), [data-tile-short] .today-timeline > .today-tray:has(> .tray-log :focus-visible)) .tray-reading { visibility: hidden; }
-[data-tile-short] .today-timeline > .today-tray > .tray-log::after { content: none; }
+/* A short tile shows the strip only while in use, and has room for the
+   chips' preview or the last entry, not both. */
+[data-tile-short] .today-timeline > .today-tray:not(:focus-within) .tray-reading { display: none; }
+[data-tile-short] .today-timeline > .today-tray:has(.tray-preview) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 .tray-preview { display: flex; flex-direction: column; gap: 2px; margin: 4px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview > strong { color: var(--ink); font-weight: 600; }
 /* ui/composer.tsx */
@@ -395,5 +410,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 :root[data-eink="on"] .composer .composer-tools > .icon-btn { min-width: 48px !important; min-height: 48px !important; }
 :root[data-eink="on"] .composer-send { width: 48px; height: 48px; padding: 6px; }
 :root[data-eink="on"] .composer textarea { min-height: 48px; padding-block: 14px; }
-:root[data-eink="on"] .today-timeline > .today-tray { padding-bottom: calc(12px + var(--kb-inset)); }
+:root[data-eink="on"] .today-tray .composer-box { min-height: 58px; }
+/* Without field-sizing the field's height is set on the element
+   (lib/fit_text.ts), so it can't shrink with the box. */
+@supports not (field-sizing: content) { .today-tray .composer textarea { max-height: max(var(--send), min(40vh, 100cqh - var(--kb-inset) - 390px)); } }
+:root[data-eink="on"] .today-timeline > .today-tray { --tray-foot: 12px; --today-head: 160px; }
 

@@ -22,6 +22,7 @@ import { ReadingChips } from "../ui/reading-chips";
 import { useMedia } from "../ui/responsive";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { linkWords } from "../journal_links";
+import { hideCovered, keepEnd, keepHeight } from "../lib/keep_end";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { composerReadings, eventAttrs, readTasks, taskAttrs, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
 import { clock } from "../onboarding_plan";
@@ -263,18 +264,7 @@ export function DayTray(props: {
   const newest = createMemo(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length].join(" "));
   createEffect(on(newest, () => queueMicrotask(toNewest)));
   let tray!: HTMLElement;
-  // The strip over the end of the entries while the box holds words. Its
-  // height is the extra room the entries can scroll by (today.css).
-  const [strip, setStrip] = createSignal<HTMLElement>();
-  createEffect(() => {
-    const el = strip();
-    if (!el) return;
-    const size = () => tray.style.setProperty("--reading-height", `${el.offsetHeight}px`);
-    size();
-    const observer = new ResizeObserver(size);
-    observer.observe(el);
-    onCleanup(() => { observer.disconnect(); tray.style.removeProperty("--reading-height"); });
-  });
+  const watchHeight = hideCovered(() => tray);
   // Docked, the tray hands focus back to what had it before it opened.
   let before: Element | null = null;
   onMount(() => {
@@ -388,7 +378,7 @@ export function DayTray(props: {
   const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id));
 
   return (
-    <section class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
+    <section class="today-tray" ref={(el) => { tray = el; watchHeight(el); }} classList={{ docked: props.docked }} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
       onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
       <h2 class="tray-head">
         {heading()}
@@ -397,7 +387,7 @@ export function DayTray(props: {
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
-      <div class="tray-log" ref={log} aria-live="polite">
+      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); }} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
@@ -432,9 +422,9 @@ export function DayTray(props: {
           <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { setAnswerShown(false); setAskMode(false); }} onOpen={(id) => props.nav.aiThread?.(id)} focusBox={() => input?.focus()} />
         </Show>
         <Composer placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
-          ref={(el) => (input = el)} onSend={(text) => answering()?.send(text) ?? run(text)} onChange={change} onTab={cycle}
+          ref={(el) => { input = el; watchHeight(el); }} onSend={(text) => answering()?.send(text) ?? run(text)} onChange={change} onTab={cycle}
           reading={<Show when={read()}>{(r) => (
-            <div class="tray-reading" ref={(el) => { setStrip(el); onCleanup(() => setStrip(undefined)); }}>
+            <div class="tray-reading" ref={(el) => { keepHeight(el, picked); watchHeight(el); }}>
               <div class="composer-chips">
                 <ReadingChips readings={r().list} value={reading()} onChange={setPicked} onRun={() => input.form?.requestSubmit()} />
                 <Show when={lengthless()}>{(title) => (
@@ -460,7 +450,7 @@ export function DayTray(props: {
           </>} />
       </Show>
       <Show when={landed()}>
-        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={() => setLanded(null)} avoid={() => strip() ?? input?.closest(".composer") ?? undefined} />
+        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={() => setLanded(null)} avoid={() => input?.closest(".composer") ?? undefined} />
       </Show>
     </section>
   );

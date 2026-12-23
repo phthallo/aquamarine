@@ -1,4 +1,4 @@
-import { For } from "solid-js"
+import { createEffect, For, on } from "solid-js"
 
 import { cn } from "~/lib/utils"
 
@@ -19,6 +19,10 @@ export function ReadingChips<T extends string>(props: {
   class?: string
 }) {
   let group!: HTMLDivElement
+  // The chips can sit in a line that scrolls sideways.
+  createEffect(on(() => props.value, (id) => {
+    if (id) group.querySelector(`[data-reading="${id}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+  }, { defer: true }))
   const pick = (id: T, focus: boolean) => {
     props.onChange(id)
     if (focus) queueMicrotask(() => group.querySelector<HTMLElement>(`[data-reading="${id}"]`)?.focus())

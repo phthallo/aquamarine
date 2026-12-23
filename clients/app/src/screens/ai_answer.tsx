@@ -2,6 +2,7 @@ import { createResource, createSignal, For, Show, type Accessor } from "solid-js
 import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { keepEnd } from "~/lib/keep_end";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
@@ -105,7 +106,7 @@ export function AnswerCard(props: { store: Store; nav: Navigate; route: () => st
   };
   const close = () => { props.onClose(); props.focusBox(); };
   return (
-    <section class="ai-answer ai-convo" data-ai-ui aria-label="AI answer"
+    <section ref={keepEnd} class="ai-answer ai-convo" data-ai-ui aria-label="AI answer"
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="ai-answer-head">
         <p>{about() ? `Ask AI · ${about()}` : "Ask AI"}</p>
