@@ -271,6 +271,18 @@ describe("page tree", () => {
       store.stop();
     });
 
+    it("leaves the star to the menu on a day's row in the sidebar, where it would cover the date", async () => {
+      const { store, mount } = await mountDaily([item("x", "Ideas")]);
+      const tree = mount();
+      tree.row("Daily notes").click();
+      const buttons = (title: string) => [...tree.row(title).querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
+      expect(buttons("2 Nov")).toEqual(["2 Nov actions"]);
+      expect(buttons("Ideas")).toEqual(["Star Ideas", "Ideas actions"]);
+      tree.row("2 Nov").querySelector<HTMLElement>(".tree-menu")!.click();
+      await vi.waitFor(() => expect([...document.querySelectorAll("[role=menuitem]")].map((m) => m.textContent)).toContain("Star"), { timeout: 2000 });
+      store.stop();
+    });
+
     it("remembers a month closed or opened by hand", async () => {
       const { store, mount } = await mountDaily();
       const tree = mount();

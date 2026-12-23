@@ -430,6 +430,25 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
   .page-tree:not(.detail) .tree-row:not(:hover, :focus-within) .tree-star,
   .page-tree.detail .tree-row:not(:hover, :focus-within) .tree-star:not([aria-pressed="true"]) { display: none; }
 }
+/* E-ink's 48px button is taller than the row, which must not grow on hover. */
+:root[data-eink="on"] .page-tree .tree-menu { margin-block: -6px; }
+/* A daily note's date is the row's only name, so in a sidebar too narrow for
+   both "30 Apr 2025" and the menu button, the button goes. */
+.tree-row.day { container-type: inline-size; }
+@container (width < 7.8em) { .page-tree .tree-row.day .tree-menu { display: none; } }
+/* Where all of it fits, the date starts where it would after an icon. */
+@container (width >= 9.6em) { .tree-row.day > * { --day-indent: calc(14px + var(--space)); } }
+/* Both widths grow with the 48px button on e-ink and the 44px one on touch. */
+@container (width < 9.2em) { :root[data-eink="on"] .page-tree .tree-row.day .tree-menu { display: none; } }
+@container (width < 10.6em) { :root[data-eink="on"] .tree-row.day > * { --day-indent: 0px; } }
+@media (pointer: coarse) {
+  @container (width < 9.6em) { .page-tree .tree-row.day .tree-menu { display: none; } }
+  @container (width < 11.4em) { .tree-row.day > * { --day-indent: 0px; } }
+}
+.tree-row.day .title { margin-left: var(--day-indent, 0px); }
+/* The dot stands before the date and takes no width from it: 7px, and the
+   row's gap. */
+.tree-row.day .tree-changed { order: -1; margin-left: calc(-5px - var(--space)); translate: var(--day-indent, 0px); }
 .icon-picker { max-width: 420px; }
 .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 2px; }
 .icon-grid button { aspect-ratio: 1; border: 0; border-radius: var(--radius); background: none; font-size: var(--text-xl); cursor: pointer; }

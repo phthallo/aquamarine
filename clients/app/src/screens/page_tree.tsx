@@ -516,8 +516,11 @@ export function PageTree(props: TreeProps) {
   }
 
   // A note or canvas row. In the starred list (`starred`) a filled star
-  // takes the glyph's place and the row has no children under it.
-  function NoteRow(p: { page: Page; depth: number; level: number; starred?: boolean }) {
+  // takes the glyph's place and the row has no children under it. A row under
+  // a month (`day`) has little room in the sidebar, so there it leaves out its
+  // icon and the star, which is in its menu.
+  function NoteRow(p: { page: Page; depth: number; level: number; starred?: boolean; day?: boolean }) {
+    const sidebarDay = () => !!p.day && !props.detail;
     return (
       <a
         data-menu-trigger
@@ -525,7 +528,7 @@ export function PageTree(props: TreeProps) {
         role="treeitem"
         aria-level={p.level}
         class="tree-row note"
-        classList={{ starred: !!p.starred }}
+        classList={{ starred: !!p.starred, day: sidebarDay() }}
         style={{ "--depth": p.depth }}
         href={`#/page/${p.page.id}`}
         aria-current={props.active === p.page.id ? "page" : undefined}
@@ -535,9 +538,11 @@ export function PageTree(props: TreeProps) {
         onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page, !!p.starred); } }}
         {...draggable({ type: "page", page_id: p.page.id }, noteTitle(p.page))}
       >
-        <span class="glyph">{p.starred ? <Star size={13} fill="currentColor" /> : p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={14} /> : <FileText size={14} />)}</span>
+        <Show when={!sidebarDay()}>
+          <span class="glyph">{p.starred ? <Star size={13} fill="currentColor" /> : p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={14} /> : <FileText size={14} />)}</span>
+        </Show>
         <Title page={p.page} starred={!!p.starred} />
-        <Show when={!p.starred}><StarButton page={p.page} /></Show>
+        <Show when={!p.starred && !sidebarDay()}><StarButton page={p.page} /></Show>
         <Show when={props.detail}>
           <Show when={p.page.tags?.length}>
             <span class="tags">
@@ -598,7 +603,7 @@ export function PageTree(props: TreeProps) {
           <DailyGroup folder={p.folder} period={year} label={year} depth={p.depth} level={p.level}>
             <For each={months().filter((month) => month.startsWith(year))}>{(month) => (
               <DailyGroup folder={p.folder} period={month} label={MONTHS_LONG[Number(month.slice(5)) - 1]!} depth={p.depth + 1} level={p.level + 1}>
-                <Nodes list={held().months.get(month) ?? []} depth={p.depth + 2} level={p.level + 2} />
+                <Nodes list={held().months.get(month) ?? []} depth={p.depth + 2} level={p.level + 2} days />
               </DailyGroup>
             )}</For>
           </DailyGroup>
@@ -647,11 +652,11 @@ export function PageTree(props: TreeProps) {
 
   // `depth` indents; `level` is the tree level a screen reader announces,
   // which counts the section a row sits in.
-  function Nodes(p: { list: Page[]; depth: number; level: number }) {
+  function Nodes(p: { list: Page[]; depth: number; level: number; days?: boolean }) {
     return (
       <For each={p.list}>{(page) => (
         <Show when={isNoteOrCanvas(page)} fallback={<FolderNode page={page} depth={p.depth} level={p.level} />}>
-          <NoteRow page={page} depth={p.depth} level={p.level} />
+          <NoteRow page={page} depth={p.depth} level={p.level} day={!!p.days} />
           <Nodes list={children(page.id)} depth={p.depth + 1} level={p.level + 1} />
         </Show>
       )}</For>
