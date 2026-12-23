@@ -561,7 +561,7 @@ export class Api {
     return { comment, sealed };
   }
   deleteAiComment(pageId: string, id: string) { return this.delete(`/pages/${pageId}/ai_comments/${id}`); }
-  suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number }>>("/suggestion_decisions/counts"); }
+  suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number; streak: number; last: boolean[] }>>("/suggestion_decisions/counts"); }
   // A published page needs `confirmTakedown`, or the server answers 409.
   archivePage(id: string, confirmTakedown = false) {
     return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);

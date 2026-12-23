@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { CORE, keysFor } from "./collection_keys";
 import type { Store } from "./store";
 import type { AiSettings } from "./types";
-import { AUTONOMIES, POLICY_KINDS, type Autonomy, type Counts, type PolicyKind } from "./suggest_policy";
+import { AUTONOMIES, POLICY_KINDS, RECENT, type Autonomy, type Counts, type PolicyKind } from "./suggest_policy";
 
 // Bumped on each save, so open editors pick up a change made in Settings,
 // in this tab or another.
@@ -406,8 +406,14 @@ export function syncSuggestionCounts(store: Store) {
 // `instead`: a skip that replaces an accept counted earlier.
 export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolean, { instead = false } = {}) {
   const all = suggestionCounts(store);
-  const c = all[kind] ?? { accepted: 0, skipped: 0 };
-  all[kind] = accepted ? { ...c, accepted: c.accepted + 1, streak: (c.streak ?? 0) + 1 } : { accepted: instead ? Math.max(0, c.accepted - 1) : c.accepted, skipped: c.skipped + 1, streak: 0 };
+  const before = all[kind];
+  const last = [...before?.last ?? []];
+  const replaced = instead ? last.lastIndexOf(true) : -1;
+  if (replaced >= 0) last.splice(replaced, 1);
+  last.push(accepted);
+  last.splice(0, last.length - RECENT);
+  const taken = last.filter(Boolean).length;
+  all[kind] = { accepted: taken, skipped: last.length - taken, streak: accepted ? (before?.streak ?? 0) + 1 : 0, last };
   writeJson(COUNTS_KEY, store, all);
   // A new run of accepts may be offered again.
   if (!accepted) markTrustOffered(store, kind, false);

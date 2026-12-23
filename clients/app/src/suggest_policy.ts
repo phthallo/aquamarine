@@ -19,9 +19,14 @@ export const AUTONOMIES: Autonomy[] = ["off", "suggest", "ask", "auto"];
 // match in an unfinished sentence.
 export type Moment = "settle" | "typing";
 
-// Accepted and skipped suggestions of one kind; `streak`: accepted since
-// the last skip.
-export interface Counts { accepted: number; skipped: number; streak?: number }
+// How many of a kind's decisions count, so old ones stop counting. The
+// server's `RECENT` is the same number.
+export const RECENT = 30;
+
+// Accepted and skipped among the last RECENT suggestions of one kind, and
+// those in order (`last`, oldest first, true for accepted). `streak`:
+// accepted since the last skip, however long ago.
+export interface Counts { accepted: number; skipped: number; streak?: number; last?: boolean[] }
 
 const GAIN: Record<PolicyKind, number> = { link: 1, note: 1.1, person: 1.1, task: 1.3, event: 1.3, file: 1 };
 // Rises link < note < person < task < event: a wrong event lands on the
@@ -54,17 +59,24 @@ export const AUTO_PERSON_AT = 0.85;
 // Below this note-context score a task or event is not suggested at all.
 export const QUIET_BELOW = 0.5;
 
+// At or above this, skips don't hide a suggestion on a finished line. The
+// device shows its own matches from 0.6; the server sends from 0.35.
+const CLEAR_AT = 0.5;
+
 // `context` is how likely the line's tasks and events are the writer's own
-// (see note_context.ts); below 1 nothing is applied without asking.
+// (see note_context.ts); below 1 nothing is applied without asking. The
+// counts decide what is applied without asking and what shows mid-sentence;
+// at a settle point they hide only guesses below CLEAR_AT.
 export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy; moment: Moment; counts?: Counts | undefined; context?: number }): Decision {
   if (input.autonomy === "off") return "hide";
   const context = input.context ?? 1;
   const planned = input.kind === "task" || input.kind === "event";
   if (planned && context < QUIET_BELOW) return "hide";
-  const p = calibrate(planned ? input.p * context : input.p, input.counts);
-  const worth = p * gain(input.kind);
-  if (input.autonomy === "auto" && context >= 1 && worth > (1 - p) * undoCost(input.kind) && (input.kind !== "person" || p >= AUTO_PERSON_AT)) return "auto";
-  return worth > interruptCost(input.moment) ? "show" : "hide";
+  const own = planned ? input.p * context : input.p;
+  const p = calibrate(own, input.counts);
+  if (input.autonomy === "auto" && context >= 1 && p * gain(input.kind) > (1 - p) * undoCost(input.kind) && (input.kind !== "person" || p >= AUTO_PERSON_AT)) return "auto";
+  const shown = input.moment === "settle" && own >= CLEAR_AT ? Math.max(p, own) : p;
+  return shown * gain(input.kind) > interruptCost(input.moment) ? "show" : "hide";
 }
 
 // Whether a paste offer (editor/paste_offers.tsx) shows in the row under
