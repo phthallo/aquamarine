@@ -613,7 +613,8 @@ export abstract class StoreSaved extends StoreViews {
       this.replaceRecords(this.focusSessions, data.focusSessions || []);
       this.replaceRecords(this.notifications, data.notifications || []);
       this.calendars = new Map(Array.isArray(data.calendars) ? data.calendars.map(([k, c]: [string, Calendar]) => [k, { ...c, days: days(c.days) }]) : []);
-      this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted : []);
+      // App 0.1.11 and older could save an id that leads to itself (see adopt).
+      this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted.filter(([local, id]: [string, string]) => local !== id) : []);
       this.accounts = this.me?.accounts || [];
     } catch {
       this.writeCopy("snapshot", null);

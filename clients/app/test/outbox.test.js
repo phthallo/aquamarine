@@ -403,4 +403,32 @@ describe("kept outbox", () => {
     expect(server.state.pages.find((p) => p.kind === "section")?.title).toBe("Trips");
     expect([...store.pages.values()].filter((p) => p.kind === "section").map((p) => p.title)).toEqual(["Trips"]);
   });
+
+  // serverId never returns for an id that leads to itself, and no test
+  // timeout stops that, so the map is checked before serverId is called.
+  const leadsToItself = (store) => [...store.adopted].filter(([from, to]) => from === to);
+
+  it("finds a note queued with its final id, as an extension makes one offline, once the server has it", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    const id = crypto.randomUUID();
+    server.state.down = true;
+    store.createPage("Memory", "Likes tea", null, "page", id);
+    await store.flush();
+    server.state.down = false;
+    await store.refresh();
+    expect(server.state.pages.find((p) => p.id === id)).toMatchObject({ title: "Memory", body: "Likes tea" });
+    expect(leadsToItself(store)).toEqual([]);
+    expect(store.serverId(id)).toBe(id);
+    store.stop();
+  });
+
+  it("opens a saved copy in which an id leads to itself, and keeps the ids that lead to another", async () => {
+    const adopted = [["n1", "n1"], ["local-1", "n2"]];
+    const store = Store.load(memoryStorage({ ...signedIn, "snapshot:https://s|a1": JSON.stringify({ adopted }) }), { fetch: fakeServer().fetch });
+    expect(leadsToItself(store)).toEqual([]);
+    expect(["n1", "local-1"].map((id) => store.serverId(id))).toEqual(["n1", "n2"]);
+    store.stop();
+  });
 });
