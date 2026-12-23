@@ -161,6 +161,68 @@ describe("task editor", () => {
     expect(store.tasks.get("t1")?.status).toBe("done");
   });
 
+  it("keeps a line another device added to the notes while the sheet was open", async () => {
+    const { server, dialog, store, closed } = await open({ id: "t1" }, { tasks: [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: [], notes: "Socks" }] });
+    server.state.tasks[0].notes = "Socks\nCharger";
+    await store.refresh();
+    expect(store.tasks.get("t1")?.notes).toBe("Socks\nCharger");
+    type(q(dialog, "#task-notes"), "Wool socks");
+    submit(dialog);
+    await closed;
+    await store.flush();
+    expect(server.state.tasks[0].notes).toBe("Wool socks\nCharger");
+  });
+
+  it("saves notes put back as they were after Done saved an edit and a blocker kept the sheet open", async () => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [], notes: "Socks", blocked_by: ["t2"] },
+      { id: "t2", title: "Buy a bag", status: "inbox", position: 2, tags: [] }
+    ];
+    const { server, dialog, store, closed } = await open({ id: "t1" }, { tasks });
+    type(q(dialog, "#task-notes"), "Wool socks");
+    button(dialog, "Mark ‘Pack’ done").click();
+    await wait(10);
+    expect(server.state.tasks[0]).toMatchObject({ status: "inbox", notes: "Wool socks" });
+    type(q(dialog, "#task-notes"), "Socks");
+    submit(dialog);
+    await closed;
+    await store.flush();
+    expect(server.state.tasks[0].notes).toBe("Socks");
+  });
+
+  // Done saves the edits, a blocker keeps the sheet open, and the server
+  // refuses each of those saves.
+  it.each([
+    ["one save", 422, ["Socks\nCall Maya"], "Socks\nCall Maya"],
+    ["one save, with more typed after it", 422, ["Socks\nCall Maya"], "Socks\nCall Maya\nBring keys"],
+    ["two saves made offline", 422, ["Socks\nCall Maya", "Socks\nCall Maya\nBring keys"], "Socks\nCall Maya\nBring keys"],
+    ["two saves with a 404", 404, ["Socks\nCall Maya", "Socks\nCall Maya\nBring keys"], "Socks\nCall Maya\nBring keys"]
+  ])("sends every field again after the server refused %s and the sheet stayed open", async (_what, status, saves, last) => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [], notes: "Socks", location: "home", blocked_by: ["t2"] },
+      { id: "t2", title: "Buy a bag", status: "inbox", position: 2, tags: [] }
+    ];
+    const { server, dialog, store, closed } = await open({ id: "t1" }, { tasks });
+    server.state.down = true;
+    type(q(dialog, "#task-location"), "office");
+    for (const notes of saves) {
+      type(q(dialog, "#task-notes"), notes);
+      button(dialog, "Mark ‘Pack’ done").click();
+      await wait(10);
+    }
+    expect(store.pending).toBe(saves.length);
+    server.state.down = false;
+    server.state.refuse = status;
+    await store.flush();
+    expect(store.pending).toBe(0);
+    server.state.refuse = false;
+    type(q(dialog, "#task-notes"), last);
+    submit(dialog);
+    await closed;
+    await store.flush();
+    expect(server.state.tasks[0]).toMatchObject({ notes: last, location: "office" });
+  });
+
   it.each(["on Saturday", "by sat", "next week", "tmrw"])("renaming an existing task with a date in the title keeps its due date and offers the new one: %s", async (words) => {
     onTuesday();
     const tasks = [{ id: "t1", title: "Book the venue", status: "inbox", position: 1, tags: [], due_on: "2026-11-06" }];

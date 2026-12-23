@@ -238,7 +238,8 @@ export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // the server's id once its create flushes. `sealed`: the entry's text, as
 // restored from the snapshot and not yet opened on this device. `uid`: the
 // id a create sends on every attempt, so a retry makes no duplicate.
-// `tried`: sent at least once, so the server may have it. `refused`: why
+// `tried`: a create or a change of a task's notes that was sent at least
+// once, so the server may have it. `refused`: why
 // the server refused a create; its record stays on this device as a draft,
 // and the create waits until the person tries again or discards it.
 // `at`: when it was queued, which orders the outboxes of several tabs.
@@ -246,7 +247,10 @@ export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // not sent again before then.
 export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number; retries?: number; retryAt?: number } & (
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
-  | { kind: "task.update"; id: string; attrs: Partial<Task> }
+  // `base_notes`: the notes the edit started from, for a change of the notes.
+  // Once the edit is merged with the server's notes these are the server's,
+  // and `first_notes` keeps the ones it started from.
+  | { kind: "task.update"; id: string; attrs: Partial<Task>; base_notes?: string; first_notes?: string }
   | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
   // `more`: the local tasks shown for the second and later lines, in order.

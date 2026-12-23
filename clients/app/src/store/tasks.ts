@@ -34,11 +34,15 @@ export abstract class StoreTasks extends StoreCalendar {
     return task;
   }
 
-  async updateTask(id: string, attrs: Partial<Task>) {
+  // `editedNotes`: the notes the change started from, when the store may have
+  // newer ones by now. `whenRefused` runs if the server refuses the change.
+  async updateTask(id: string, attrs: Partial<Task>, editedNotes?: string, whenRefused?: () => void) {
+    const known = this.knownTask(id);
+    const baseNotes = editedNotes ?? (known && (known.notes ?? ""));
     // The server plans or unplans an open task to match its time.
     const planned = attrs.scheduled_at !== undefined && !attrs.status && !this.closed(id);
     const task = this.patchTask(id, planned ? { ...attrs, status: attrs.scheduled_at ? "planned" : "inbox" } : attrs);
-    this.enqueue({ kind: "task.update", id, attrs });
+    this.enqueue({ kind: "task.update", id, attrs, ...(attrs.notes !== undefined && baseNotes !== undefined && { base_notes: baseNotes }) }, whenRefused);
     return task;
   }
 

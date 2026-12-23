@@ -338,8 +338,21 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       ...(picked() !== undefined && { assignee_id: picked() || null })
     };
   }
-  // Read through values() so a field's untouched form value equals its baseline.
-  const before = values();
+  // The fields as last saved. Read through values() so a field's untouched
+  // form value equals its baseline.
+  let before = values();
+  // The sheet's saves, each with the values its fields had before it.
+  const saves: Partial<Task>[] = [];
+  // A refused save's fields count as unsaved again. A later save of the same
+  // field started from a value the server never got, so it takes the earlier one.
+  function refused(save: Partial<Task>) {
+    const later = saves.splice(saves.indexOf(save)).slice(1);
+    saves.push(...later);
+    for (const [key, value] of Object.entries(save)) {
+      const from = later.find((s) => key in s) ?? before;
+      Object.assign(from, { [key]: value });
+    }
+  }
 
   // An existing task gets only the fields that changed.
   function attrs(): Partial<Task> {
@@ -389,7 +402,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         parentId = (await props.store.createTask({ ...props.patch, ...changes })).id;
         props.onCreated?.("task", parentId);
       }
-      else if (Object.keys(changes).length) await props.store.updateTask(id, changes);
+      else if (Object.keys(changes).length) {
+        const replaced = Object.fromEntries(Object.keys(changes).map((key) => [key, before[key as keyof Task]])) as Partial<Task>;
+        saves.push(replaced);
+        await props.store.updateTask(id, changes, before.notes ?? "", () => refused(replaced));
+        before = { ...before, ...changes };
+      }
       if (id && props.store.draftError(id)) void props.store.retryDraft(id);
       for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
     });
