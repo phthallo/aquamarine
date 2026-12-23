@@ -29,7 +29,7 @@ describe("change marks", () => {
   it("marks only the blocks a change touched, with the words it added", () => {
     const before = "# Trip\n\nBook the room\n\nPack the bags";
     const body = "# Trip\n\nBook the room at Pebblebed\n\nPack the bags";
-    const blocks = markBlocks(body, [mark("a", before)]);
+    const blocks = markBlocks(body, [mark("a", before, { after: body })]);
     expect(blocks).toEqual([{ text: "Book the room at Pebblebed", added: ["at Pebblebed"], marks: [expect.objectContaining({ id: "a" })] }]);
   });
 
@@ -37,16 +37,33 @@ describe("change marks", () => {
     const v0 = "Notes\n\nCall Sam";
     const v1 = "Notes\n\nCall Sam about the venue";
     const body = "Notes\n\nCall Sam about the venue\n\nBudget is 400";
-    const blocks = markBlocks(body, [mark("a", v0), mark("b", v1)]);
+    const blocks = markBlocks(body, [mark("a", v0, { after: v1 }), mark("b", v1, { after: body })]);
     expect(blocks.map((b) => [b.text, b.marks.map((m) => m.id), b.added])).toEqual([
       ["Call Sam about the venue", ["a"], ["about the venue"]],
       ["Budget is 400", ["b"], ["Budget is 400"]]
     ]);
   });
 
-  it("keeps a mark on its block after the member edits the block again", () => {
-    const blocks = markBlocks("Intro\n\nCall Sam about the venue today", [mark("a", "Intro\n\nCall Sam")]);
-    expect(blocks.map((b) => b.text)).toEqual(["Call Sam about the venue today"]);
+  it.each([
+    ["edits the block again and writes another", "Tea and cake\n\nCall Sam and Kai at noon today\n\nMy own line", "Call Sam and Kai at noon today", ["and Kai at noon"]],
+    ["deletes the block", "Tea and cake\n\nMy own line", "Tea and cake", []],
+    ["empties the note", "", "", []]
+  ])("marks a change's own words where they now are once the member %s", (_, body, text, added) => {
+    const blocks = markBlocks(body, [mark("a", "Tea and cake\n\nCall Sam", { after: "Tea and cake\n\nCall Sam and Kai at noon" })]);
+    expect(blocks.map((b) => [b.text, b.added])).toEqual([[text, added]]);
+  });
+
+  // The server has no `after` for a change followed more than 5 s later by
+  // another, or by the member's typing.
+  it("finds the block of a change whose text after it is unknown, and names no added words", () => {
+    const v0 = "Intro\n\nCall Sam\n\nPack", v1 = "Intro\n\nCall Sam about the venue\n\nPack";
+    const body = "Intro\n\nCall Sam about the venue\n\nPack two tents";
+    const placed = (marks: Mark[]) => markBlocks(body, marks).map((b) => [b.text, b.marks.map((m) => m.id), b.added]);
+    expect(placed([mark("a", v0, { after: null }), mark("b", v1, { after: body })])).toEqual([
+      ["Call Sam about the venue", ["a"], []],
+      ["Pack two tents", ["b"], ["two tents"]]
+    ]);
+    expect(placed([mark("b", v1, { after: null })])).toEqual([["Pack two tents", ["b"], []]]);
   });
 
   it("places a suggestion on the line it names, and a sealed note's change on the first block", () => {

@@ -18,6 +18,8 @@ export interface Mark {
   arguments: Record<string, unknown>;
   // The note's text before the change, when the server could read it.
   before: string | null;
+  // Its text right after the change, when the server still has it.
+  after?: string | null;
   depends_on: string[];
   at: string;
   seen: boolean;
@@ -134,11 +136,15 @@ function aboutText(mark: Mark): string | null {
 }
 
 // Every block with marks, in the order of the note. Each change is read
-// against the note as the next change found it, so text a later change
-// added is not put down to an earlier one. A change whose earlier text is
-// unknown, such as one to a sealed note, marks the first block.
+// against the text it left, so what anyone wrote later is not put down to
+// it. When the text it left is unknown, the block it names is marked, or the
+// ones that differ from the next change's text before it (or the note as it
+// is), with no added words, since those may be someone else's. A change to a
+// sealed note marks the block it names, or the first one.
 export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
   const shown = blocks(body).map(plain).filter(Boolean);
+  // A note that was emptied still lists its changes, on its empty first line.
+  if (!shown.length) shown.push("");
   const at = new Map<number, MarkedBlock>();
   const put = (index: number, mark: Mark, added: string[]) => {
     if (index < 0 || index >= shown.length) return;
@@ -147,23 +153,28 @@ export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
     if (!block.marks.includes(mark)) block.marks.push(mark);
     at.set(index, block);
   };
+  const about = (mark: Mark) => {
+    const text = aboutText(mark);
+    return text ? shown.findIndex((s) => s.includes(text)) : -1;
+  };
   const changes = marks.filter((m) => m.kind === "change");
-  changes.forEach((mark, i) => {
-    const next = changes.slice(i + 1).find((m) => m.before != null)?.before ?? body;
-    if (mark.before == null) { put(0, mark, []); return; }
-    const found = changedBlocks(mark.before, next);
+  for (const [i, mark] of changes.entries()) {
+    const named = mark.after == null ? about(mark) : -1;
+    if (mark.before == null || named >= 0) { put(Math.max(0, named), mark, []); continue; }
+    const after = mark.after ?? changes.slice(i + 1).find((m) => m.before != null)?.before ?? body;
+    const found = changedBlocks(mark.before, after);
     let placed = false;
     for (const block of found) {
-      // The block as it now reads, which a later change may have edited.
-      const index = shown.indexOf(block.text);
-      const near = index >= 0 ? index : shown.findIndex((s) => block.added.some((run) => s.includes(run)));
-      if (near >= 0) { put(near, mark, block.added); placed = true; }
+      // The block as it now reads, which a later edit may have changed: the
+      // one that kept the most of its words, and more than half of them.
+      let near = shown.indexOf(block.text), kept = words(block.text).length / 2;
+      if (near < 0) shown.forEach((s, i) => { const n = shared(s, block.text); if (n > kept) { kept = n; near = i; } });
+      if (near >= 0) { put(near, mark, mark.after == null ? [] : block.added); placed = true; }
     }
     if (!placed) put(0, mark, []);
-  });
+  }
   for (const mark of marks.filter((m) => m.kind === "suggestion")) {
-    const text = aboutText(mark);
-    const index = text ? shown.findIndex((s) => s.includes(text)) : -1;
+    const index = about(mark);
     put(index >= 0 ? index : shown.length - 1, mark, []);
   }
   return [...at.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block);

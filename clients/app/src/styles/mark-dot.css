@@ -6,8 +6,8 @@
 .mark-dot[data-kind="suggestion"]::after { border-radius: 1px; rotate: 45deg; }
 /* Half of a 7px ring would read as a filled dot. */
 .mark-dot[data-kind="outdated"]::after { inset: 7.5px; background: linear-gradient(0deg, var(--mark-hue) 50%, transparent 50%); box-shadow: inset 0 0 0 1px var(--mark-hue); }
-/* Seen marks of suggestions stay until decided, a step quieter. */
-.mark-dot[data-seen]::after { opacity: 0.55; }
+/* Seen marks are smaller, not paler: a paler one is under 3:1. */
+.mark-dot[data-seen]::after { inset: 9.5px; }
 .mark-dot:focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; border-radius: 50%; }
 @media (hover: hover) and (pointer: fine) { .mark-dot:hover::after { inset: 7.5px; opacity: 1; } .mark-dot[data-kind="outdated"]:hover::after { inset: 6.5px; } }
 
