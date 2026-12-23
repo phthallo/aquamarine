@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, it, expect, vi, onTestFinished } from "vitest";
+import { afterEach, beforeAll, describe, it, expect, vi, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { askAbout } from "../src/note_comments";
@@ -18,6 +18,12 @@ import { askLater, dismissAskLater } from "../src/ask_later";
 import { needsCount } from "../src/needs";
 import type { Autonomy } from "../src/suggest_policy";
 import type { AiSuggestionRequest } from "../src/types";
+
+// The editors measure text, which jsdom can't do.
+beforeAll(() => {
+  Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+});
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const q = <T extends HTMLElement = HTMLInputElement>(root: Element, selector: string) => root.querySelector<T>(selector)!;
@@ -240,9 +246,6 @@ describe("page uploads", () => {
     ["a saved note", "p1"],
     ["a new note, saved after the file was added", null]
   ])("marks the embed of a file that could not be sent, without the server's address, in %s", async (_, id) => {
-    // An empty note opens focused, so the editor scrolls the caret into view.
-    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
-    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
     const { server, screen, el } = await open(id ? [{ id, title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }] : [], id, "Trip");
     await showMode(screen, "Edit");
     server.state.uploadsUnreachable = true;
@@ -1177,7 +1180,7 @@ describe("page", () => {
     await vi.waitFor(() => expect(q<HTMLElement>(screen.el, ".rich-host a.ref").dataset.ref).toBe(`aquamarine/event-${event.id}`));
     // Nothing of the Undo line is in the text.
     const words = () => q<HTMLElement>(screen.el, ".rich-host p").textContent;
-    expect(words()).toBe("Ask Bob about it.");
+    expect(words()).toBe("Ask Bob about it on Friday 3pm.");
     // "Added Undo" removes the event and puts the words back.
     const added = [...screen.el.querySelectorAll<HTMLElement>(".suggest-line")].find((l) => l.textContent?.startsWith("Added"))!;
     q<HTMLButtonElement>(added, ".suggest-line-action").click();
@@ -1785,7 +1788,7 @@ describe("page", () => {
     await store.flush();
     // The note takes no text from elsewhere until its own is saved.
     await vi.waitFor(() => expect(server.state.pages[0].body).toBe("call the landlord on friday\n"));
-    const linked =`[call the landlord on friday](aquamarine:aquamarine/task-${store.serverId(first.id)})\n`;
+    const linked = `[call the landlord](aquamarine:aquamarine/task-${store.serverId(first.id)}) on friday\n`;
     let release = () => {};
     if (when !== "before Add") {
       server.state.hold = new Promise<void>((done) => { release = done; });
@@ -1937,20 +1940,28 @@ describe("page", () => {
     localStorage.clear();
   });
 
-  it("adds a task for an instruction with a day without AI, and Undo removes it and puts the words back", async () => {
-    const { server, screen } = await writeTodo();
+  // The words that become the task's link are written <words>.
+  it.each([
+    ["<call the landlord> on friday", "call the landlord"],
+    ["<call the landlord on friday about the lease and the keys>", "call the landlord about the lease and the keys"]
+  ])("adds one task for an instruction with a day without AI, and Undo removes it and puts the words back: %s", async (linked, title) => {
+    const words = linked.replace(/[<>]/g, "");
+    const { server, screen } = await writeTodo(undefined, words);
     const line = await vi.waitFor(() => {
       const l = screen.el.querySelector<HTMLElement>(".suggest-line");
       expect(l?.textContent).toBe("Added automatically Undo");
       return l!;
     });
     const task = server.state.tasks[0] as { id: string; title: string; due_on: string };
-    expect(task.title).toBe("call the landlord");
+    expect(task.title).toBe(title);
     expect(new Date(`${task.due_on}T12:00`).getDay()).toBe(5);
-    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[call the landlord on friday](aquamarine:aquamarine/task-${task.id})\n`));
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`${linked.replace(/<(.*)>/, `[$1](aquamarine:aquamarine/task-${task.id})`)}\n`));
+    // The day beside the link makes no second task.
+    await wait(400);
+    expect(server.state.tasks).toHaveLength(1);
     q<HTMLButtonElement>(line, ".suggest-line-action").click();
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
-    expect(source(screen.el).state.doc.toString()).toBe("call the landlord on friday\n");
+    expect(source(screen.el).state.doc.toString()).toBe(`${words}\n`);
     await wait(50);
     expect(server.state.tasks).toHaveLength(0);
     screen.dispose!();
@@ -1976,7 +1987,7 @@ describe("page", () => {
     release();
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(1));
     const task = server.state.tasks[0] as { id: string };
-    await vi.waitFor(() => expect(server.state.pages[0].body).toBe(`[call the landlord on friday](aquamarine:aquamarine/task-${task.id})\n`));
+    await vi.waitFor(() => expect(server.state.pages[0].body).toBe(`[call the landlord](aquamarine:aquamarine/task-${task.id}) on friday\n`));
     localStorage.clear();
   });
 

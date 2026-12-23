@@ -5,7 +5,7 @@ import { wasmLoaded } from "./wasm";
 import { isoDate } from "./format";
 import { typoDistance, typoName } from "./fuzzy";
 import { dateWordSpans } from "./note_links";
-import { sentenceBounds } from "./suggest_card";
+import { sentenceBounds, TABLE_ROW } from "./suggest_card";
 
 // Suggestions while writing: names of notes, people and tags, and day and
 // time phrases, found in the text of a note as it is typed. Everything here
@@ -341,9 +341,11 @@ function spansIn(text: string) {
 // deeper; `heading` is a heading's level. `done`
 // is a checked item or a struck-out line, which gets no suggestions;
 // `ticked` is a checked checkbox item.
+// `row` is a table's row in the source editor; in the rich one each cell is a
+// block.
 // `linked` holds the words and targets of links the rich editor masks in
 // `text`, at their offsets and with the length they take there.
-export interface Block { from: number; text: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
+export interface Block { from: number; text: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested
@@ -637,6 +639,8 @@ function justPassed(p: DatePhrase, words: string, today: string) {
 const planned = (sentence: string) => isTodo(sentence) || OCCASION.test(sentence) || /\b(?:next\s+year|will|going\s+to|gonna)\b/i.test(sentence)
   || (sentence.toLowerCase().match(/[a-z]+/g) ?? []).some((w) => PLANNED.has(w) && w !== "moved") || datePhrases(sentence).some((p) => p.time);
 
+const TABLE_DASHES = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
 // The blocks of Markdown source text, one per line, without the frontmatter
 // and fenced code, which are never matched.
 export function sourceBlocks(doc: string): Block[] {
@@ -644,7 +648,10 @@ export function sourceBlocks(doc: string): Block[] {
   let at = 0;
   let fence: string | null = null;
   let front = doc.startsWith("---\n") || doc.startsWith("---\r\n");
-  doc.split("\n").forEach((line, i) => {
+  const lines = doc.split("\n");
+  // In a table below its line of dashes, whose rows may have no outer pipes.
+  let table = false;
+  lines.forEach((line, i) => {
     const from = at;
     at += line.length + 1;
     if (front) {
@@ -657,12 +664,14 @@ export function sourceBlocks(doc: string): Block[] {
       return;
     }
     if (open) { fence = open[1]; return; }
+    table = line.includes("|") && (table || TABLE_DASHES.test(line));
+    const row = table || TABLE_ROW.test(line) || (line.includes("|") && TABLE_DASHES.test(lines[i + 1] ?? ""));
     const task = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+\[ \]\s)/);
     const item = line.match(/^([\t ]*)(?:[-*+]|\d+[.)])\s/);
     const heading = line.match(/^ {0,3}(#{1,6})\s/);
     const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(line);
     const ticked = /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s/.test(line);
-    blocks.push({ from, text: line, task: !done && (!!task || isTodo(line)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}) });
+    blocks.push({ from, text: line, task: !done && (!!task || isTodo(line)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}) });
   });
   return blocks;
 }

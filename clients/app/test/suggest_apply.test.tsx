@@ -24,8 +24,9 @@ beforeAll(() => {
 });
 afterEach(() => { document.body.innerHTML = ""; });
 
-// The AI's link suggestions: the words, and the note title it names.
-type AiLinks = [words: string, title: string][];
+// The AI's suggestions: the words, and the title of the note it names or of
+// the task it proposes.
+type AiLinks = [words: string, title: string, kind?: "link" | "task"][];
 
 async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null) {
   const server = fakeServer({ pages: [
@@ -36,9 +37,9 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   if (ai) server.me.user.ai_enabled = true;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
-    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name]) => {
+    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link"]) => {
       const at = p.text.indexOf(words);
-      return { paragraph_id: p.id, span: [at, at + words.length], kind: "link", fields: { title: name }, blanks: [], confidence: 0.8, label: `Link · ${name}` };
+      return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name }, blanks: [], confidence: 0.8, label: `Link · ${name}` };
     })).filter((s) => s.span[0] >= 0);
     return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
@@ -119,6 +120,95 @@ describe("a note named several times", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Link")!.click();
     await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["Link Hobbies"]));
     t.screen.dispose!();
+  });
+});
+
+describe("the day of a task made from the note", () => {
+  type Row = [line: string, linked: string, left: RegExp, title?: string];
+  const rows: Row[] = [
+    ["call the landlord on friday", "<call the landlord> on friday", /^$/],
+    ["Tomorrow, email the venue.", "Tomorrow, <email the venue>.", /^$/],
+    ["call sam on friday about the lease and the keys", "<call sam on friday about the lease and the keys>", /^$/],
+    ["call mum on friday (urgent)", "<call mum on friday (urgent)>", /^$/],
+    ["call mum on friday #family", "<call mum on friday #family>", /^$/],
+    ["finish the report by the end of friday", "<finish the report> by the end of friday", /^$/],
+    ["dentist friday", "<dentist friday>", /^$/, "Dentist friday"],
+    // The other plan of the line is still offered.
+    ["dentist friday, then lunch on monday", "<dentist> friday, then lunch on monday", /^Add (task|event): lunch, [^;]*$/],
+    ["call mum on friday and email dad on monday", "<call mum> on friday and email dad on monday", /^Add task: email dad, [^;]*$/]
+  ];
+  it.each((["Edit", "Source"] as const).flatMap((mode) => rows.map((row): ["Edit" | "Source", ...Row] => [mode, ...row])))("is not offered again once its words are linked, the line reads the same, and Undo restores it: %s, %s", async (mode, line, linked, left, title) => {
+    const t = await edit("Trip", line, mode);
+    const plans = () => names(t.screen.el).filter((n) => /Add (task|event)|Link |suggestions/.test(n!)).join();
+    const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === label);
+    const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
+    dot.click();
+    if (/suggestions/.test(dot.ariaLabel!)) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")][0].click();
+    const add = () => button("Add task") ?? button("Add event");
+    if (!add()) (button("Create task…") ?? button("Create event…"))!.click();
+    if (title) {
+      const field = document.querySelector<HTMLInputElement>(".suggest-menu input[aria-label=Title]")!;
+      field.value = title;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    add()!.click();
+    await vi.waitFor(() => expect(t.body()?.replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/(?:task|event)-[^)]*\)/, "<$1>")).toBe(linked), { timeout: 5000 });
+    // The link has its record's name, and the dots are read again, by now.
+    await new Promise((r) => setTimeout(r, 600));
+    expect(plans()).toMatch(left);
+    if (plans()) {
+      dots(t.screen.el)[0].click();
+      expect(document.querySelector(".suggest-menu")!.textContent).not.toContain("Same as");
+      dots(t.screen.el)[0].click();
+    }
+    if (mode === "Edit") expect(t.screen.el.querySelector(".rich-host .ProseMirror")!.textContent!.toLowerCase()).toBe(line.toLowerCase());
+    const undo = await vi.waitFor(() => t.screen.el.querySelector<HTMLButtonElement>(".suggest-line-action") ?? Promise.reject(new Error("no Undo")));
+    undo.click();
+    await vi.waitFor(() => expect(t.body()).toBe(line));
+    t.screen.dispose!();
+  });
+
+  it("is not made into a task or event when it repeats, by the device or the AI", async () => {
+    const lines = ["pay rent every friday", "gym each other monday", "stretch every day at 7am", "standup daily at 9:30", "yoga every monday and friday", "piano evry 2nd friday", "feed the snake every 2 weeks from friday"];
+    const t = await edit("Trip", "", "Source", [...lines.map((line): AiLinks[number] => [line, line, "task"]), ["long swims", "Swimming"]]);
+    const text = [...lines, "Notes on long swims."].join("\n\n") + "\n";
+    write(t.screen.el, text);
+    await vi.waitFor(() => expect(names(t.screen.el).join()).toContain("Swimming"), { timeout: 8000 });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(names(t.screen.el)).toEqual(["Create note: Swimming"]);
+    // Auto, the default for tasks, links what it makes.
+    expect(source(t.screen.el).state.doc.toString()).toBe(text);
+    t.screen.dispose!();
+  });
+
+  it("stays inside one cell of a table in Source, and is not offered when the day has a cell of its own", async () => {
+    const table = (cell: string) => `| Plan | Day |\n| --- | --- |\n| call mum | friday |\nemail dad | monday\n| ${cell} | soon |`;
+    const t = await edit("Trip", table("call the landlord on friday"), "Source");
+    const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
+    expect(names(t.screen.el)).toEqual([expect.stringMatching(/^Add task: call the landlord, /)]);
+    dot.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
+    await vi.waitFor(() => expect(t.body()?.replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/task-[^)]*\)/, "<$1>")).toBe(table("<call the landlord> on friday")), { timeout: 5000 });
+    t.screen.dispose!();
+  });
+});
+
+describe("a link to a task in Read", () => {
+  it.each([
+    ["call sam on friday about the lease", "call sam on friday about the lease"],
+    ["call sam", "Call Sam about the lease"]
+  ])("shows its own words when they hold a day, else the task's title: %s", async (words, seen) => {
+    const server = fakeServer({ tasks: [{ id: "t1", title: "Call Sam about the lease", status: "open" }], pages: [{ id: "p1", title: "Trip", body: `[${words}](aquamarine:aquamarine/task-t1)`, updated_at: "2026-11-01T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    const read = await vi.waitFor(() => screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Read]") ?? Promise.reject(new Error("no mode buttons")));
+    read.click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".prose a.ref")).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.el.querySelector(".prose a.ref")!.textContent).toBe(seen);
+    screen.dispose!();
   });
 });
 

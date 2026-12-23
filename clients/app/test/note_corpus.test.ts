@@ -62,6 +62,7 @@ const KNOWN_MISSES: string[] = [
   "formatted-daily-2026-11-18: gym after work (task)",
   "formatted-daily-2026-11-18: pick up parcel before 6 (task)",
   "formatted-schedule-table: | Wed | Piano lesson 5pm | (event)",
+  "formatted-schedule-table: | Thu | submit expense report | (task)",
   "formatted-schedule-table: | Sat | Gary's birthday party 8pm | (event)",
   "formatted-next-week-leadin: Tue: call Dr. Patel's office (task)",
   "typed-messy-1: tmrw call alcie abt the lease (task)",

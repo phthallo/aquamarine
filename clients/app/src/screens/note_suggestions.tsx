@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, MASK, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, MASK, maskText, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
@@ -10,7 +10,7 @@ import { signalPer } from "../signal_per";
 import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
-import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds, type Span } from "../suggest_card";
+import { cellPipes, clauseBounds, isRepeat, linkBeside, linkBounds, localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds, type Span } from "../suggest_card";
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { keepAskLater, openAskLater } from "../ask_later";
 import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
@@ -687,6 +687,9 @@ function linksRecord(item: AiShown) {
 
 // A wikilink or Markdown link written in source text; group 1 is the target.
 const WRITTEN_LINK = /\[\[[^\]\n]*\]\]|\[[^\]\n]*\]\(([^)\s]*)\)/g;
+
+// `text` with its Markdown links as the words they show.
+const labelled = (text: string) => text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1");
 
 // The links in `block` that hold `text` as part of them.
 const linksOver = (block: string, text: string) => [...block.matchAll(WRITTEN_LINK)].filter((m) => m[0].length > text.length && m[0].includes(text));
@@ -1379,9 +1382,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (gone(v, () => ({ key: localQuote(v), kind: v.kind === "date" ? "task" : "link", text: v.text, about: localSubject(v) }))) return false;
       const block = blockAt(v.from);
       if (v.kind === "date" && block) {
-        if (isMaking("task", v.text, block)) return false;
+        // A task or event made here can't repeat yet.
+        if (isRepeat(block.text, v.from - block.from, v.to - block.from)) return false;
+        if (isMaking("task", v.text, block) || datedByLink(s, block, v.from, v.to, v.refs[0] as DateRef)) return false;
         const [start, end] = localWords(block, v.from, v.to);
         const { date, time } = v.refs[0] as DateRef;
+        // A link can't cross a table's cells, and a day alone in a cell is
+        // about the rest of its row.
+        if (block.row && (cellPipes(block.text.slice(start - block.from, end - block.from)).length || daysIn(block).some((d) => !d.made && !localTitle(block.from + d.from, block.from + d.to)))) return false;
         if (madeFrom(s, block.text.slice(start - block.from, end - block.from), date ?? (time ? s.anchor() ?? today : null))) return false;
       }
       const kind = localKind(v, block, frame.blocks, places);
@@ -1429,13 +1437,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     for (const item of [...answered, ...(s.on() ? todos(frame.blocks, caretBlock, answered) : [])]) {
       const sug = item.suggestion;
       // Checking an item keeps its text, so an earlier answer still matches.
-      if (item.block.done) continue;
+      if (item.block.done || (item.block.row && cellPipes(item.text).length)) continue;
       // A line already made into a task or event, by the device or an
       // earlier answer, gets no second one.
       const repeated = (a: Accepted) => repeats(s, a, fieldsDay(taskFields(item)));
       if ((sug.kind === "task" || sug.kind === "event") && accepted.some((a) => a.quote !== item.text && item.block.text.includes(a.quote) && (a.quote.includes(item.text) || item.text.includes(a.quote)) && repeated(a))) continue;
       // An answer from before the line had a list under it.
-      if ((sug.kind === "task" || sug.kind === "event") && places[frame.blocks.indexOf(item.block)]?.leadIn) continue;
+      if ((sug.kind === "task" || sug.kind === "event") && (places[frame.blocks.indexOf(item.block)]?.leadIn || onlyRepeats(s, item))) continue;
       if (sug.kind === "task" || sug.kind === "event") aiRecords.push(item);
       // A group holds within one answer; the same existing record holds
       // across answers, as does a name already offered.
@@ -1475,7 +1483,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if ((kind === "note" || kind === "link") && !entries.length && ownTitle(s, sug.fields.title ?? "")) continue;
       // Words already linked to a task or event are done, until the server
       // answers their new text.
-      if ((kind === "task" || kind === "event") && linksRecord(item)) continue;
+      if ((kind === "task" || kind === "event") && (linksRecord(item) || datesLinked(s, item))) continue;
       const at = moment(item.to, item.block, caret, caretBlock);
       const day = fieldsDay(sug.fields);
       const same = kind === "task" || kind === "event" ? sameFor(s, item.block, item.from, item.to, day, sug.same_as ?? null) : null;
@@ -1859,17 +1867,22 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return day ? { ...f, due_on: day.date } : f;
   }
 
-  // The existing record the sentence around [from, to) is about: the
-  // server's answer when there is one, else the device's guess.
+  // The existing record the words of the day at [from, to) are about: the
+  // server's answer when there is one, else the device's guess. Another plan
+  // of the sentence, and its link, are not read.
   function sameFor(s: SuggestSource, block: Block, from: number, to: number, day: string | null, server: { id: string; p: number } | null): Same | null {
     const records = (frameRecords ??= s.records());
     if (server) {
       const record = records.find((r) => r.id === server.id);
       return record ? { record, p: server.p } : null;
     }
-    const [start, end] = sentenceBounds(block.text, from - block.from, to - block.from);
-    const linked = (block.linked ?? []).filter((l) => l.at >= start && l.at < end).map((l) => ` ${l.text}`).join("");
-    return localSameAs(records, day, block.text.slice(start, end) + linked);
+    const [a, b] = [from - block.from, to - block.from];
+    const days = daysIn(block);
+    const [start, end] = clauseBounds(block.text, a, b, days);
+    const linked = (block.linked ?? []).filter((l) => l.at >= start && l.at < end).map((l) => l.text);
+    // "Fri" in "dentist Tue and Fri" has no words but the title "dentist".
+    const title = days.some((d) => d.from === a && d.to === b) ? sentenceTitle(block.text, a, b, days) : "";
+    return localSameAs(records, day, [block.text.slice(start, end), ...linked, title].join(" "));
   }
 
   // The collection entries an AI person or link may be, best first: the
@@ -1920,7 +1933,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!id || entry?.undone) return null;
     // The editor is gone, so the link goes into the note as saved.
     if (closed) {
-      if (pageId) src.linkSaved(pageId, words.text, recordLink({ kind: made.type, id, title: words.text.trim() || title }).markdown);
+      if (pageId) {
+        const [start, end] = linkedPart(src, words.text, [...words.text.matchAll(WRITTEN_LINK)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, href: m[1] ?? "" })), title);
+        const link = recordLink({ kind: made.type, id, title: labelled(words.text.slice(start, end)).trim() || title });
+        src.linkSaved(pageId, words.text, `${words.text.slice(0, start)}${link.markdown}${start === end ? " " : ""}${words.text.slice(end)}`);
+      }
       return null;
     }
     const at = wordsNow(words, entry?.block);
@@ -1963,40 +1980,39 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return out.sort((a, b) => a.start - b.start);
   }
 
+  // [start, end) of the words that a link to their task or event replaces:
+  // the days and the other links in them stay, except words that `title`, the
+  // record's, repeats.
+  function linkedPart(s: SuggestSource, words: string, written: Written[], title: string) {
+    const daysOf = (text: string) => datePhrases(maskText(text), isoDate(new Date()), s.dateOrder());
+    return linkBounds(words, daysOf(words), written.filter((w) => !ENTRY_HREF.test(w.href)).map((w) => ({ from: w.start, to: w.end })), { text: title, dated: daysOf(title).length > 0 });
+  }
+
   // Links the clause [from, to) to an existing task or event when its words
-  // are still `words`, under the record's title. People and other entries
-  // linked in the words move onto the record ("meet with [@Alice](…) on
-  // friday" becomes the task, with Alice); other links stay, after it.
+  // are still `words`, under the words as typed. People and other entries
+  // linked in the clause go onto the record ("meet with [@Alice](…) on
+  // friday" becomes the task, with Alice, before "on friday").
   function linkRecord(from: number, to: number, words: string, record: AiCandidate): { markdown: string; text: string; refs: string[] } | null {
     const s = source();
     if (!s || edit.text(from, to) !== words) return null;
     const written = writtenIn(from, words);
     const refs = written.flatMap((w) => w.href.match(ENTRY_HREF)?.[1] ?? []);
-    const kept = written.filter((w) => !ENTRY_HREF.test(w.href));
+    const [start, end] = linkedPart(s, words, written, record.title);
     // Undo puts the words back; in the rich editor a linked name returns as
     // its label.
     const block = blockAt(from);
-    const replaced = kept.length ? words.slice(0, kept[0].start) : words;
-    const text = block?.linked ? replaced.replace(new RegExp(MASK, "g"), (_, i: number) => block.linked!.find((l) => block.from + l.at === from + i)?.text ?? "") : replaced;
+    const replaced = words.slice(start, end);
+    const text = block?.linked ? replaced.replace(new RegExp(MASK, "g"), (_, i: number) => block.linked!.find((l) => block.from + l.at === from + start + i)?.text ?? "") : replaced;
     // The link's text is the writer's words as typed, not the record's
     // title; a person linked in them is named by the link's text.
-    const typed = text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(new RegExp(MASK, "g"), "").replace(/\s+/g, " ").trim();
+    const typed = labelled(text).replace(new RegExp(MASK, "g"), "").replace(/\s+/g, " ").trim();
     const link = recordLink({ ...record, title: typed || record.title });
-    // From the end, so earlier offsets hold: the words between kept links
-    // go, and the record's link takes the words before the first.
-    const removed: Link = { kind: "text", markdown: "" };
     writing = true;
     let wrote = false;
     try {
-      kept.forEach((_, i) => {
-        const at = kept.length - 1 - i;
-        const next = at + 1 < kept.length ? kept[at + 1].start : words.length;
-        edit.link(from + kept[at].end, from + next, next === words.length ? removed : { kind: "text", markdown: " " });
-      });
-      if (kept.length) {
-        edit.link(from + kept[0].start, from + kept[0].start, { kind: "text", markdown: " " });
-        wrote = edit.link(from, from + kept[0].start, link);
-      } else wrote = edit.link(from, to, link);
+      // Words that are only another link keep it, after the record's.
+      if (start === end) edit.link(from + start, from + start, { kind: "text", markdown: " " });
+      wrote = edit.link(from + start, from + end, link);
     } finally { writing = false; }
     if (!wrote) return null;
     const added = refs.length ? s.addRefs(record, refs) : [];
@@ -2051,12 +2067,32 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // record's link, there is nothing more to make from it.
   const stillWritten = (text: string) => blocks.some((b) => unlinkedAt(b.text, text).length > 0);
 
-  // The kind of record that `text` is linked to, when a link holds it
-  // everywhere in the note.
+  // The kind of record that `text` or a part of it is linked to, when that
+  // is so everywhere in the note.
   function linkedAs(text: string): CardKind | null {
     if (stillWritten(text)) return null;
-    const hrefs = blocks.flatMap((b) => [...(b.linked ?? []).filter((l) => l.text === text).map((l) => l.href), ...linksOver(b.text, text).map((m) => m[1] ?? "")]);
-    return (hrefs.map((h) => h.match(RECORD_HREF)?.[1]).find(Boolean) as CardKind | undefined) ?? null;
+    const words = labelled(text);
+    for (const b of blocks) {
+      // The line as it reads, and where in it a task or event is linked.
+      let line = "";
+      let at = 0;
+      const made: { start: number; end: number; kind: string }[] = [];
+      for (const w of writtenIn(b.from, b.text)) {
+        if (w.start < at) continue;
+        const label = b.linked?.find((l) => l.at === w.start)?.text ?? labelled(b.text.slice(w.start, w.end));
+        line += b.text.slice(at, w.start);
+        const kind = w.href.match(RECORD_HREF)?.[1];
+        if (kind) made.push({ start: line.length, end: line.length + label.length, kind });
+        line += label;
+        at = w.end;
+      }
+      line += b.text.slice(at);
+      for (let i = line.indexOf(words); words && i >= 0; i = line.indexOf(words, i + 1)) {
+        const hit = made.find((m) => m.start < i + words.length && m.end > i);
+        if (hit) return hit.kind as CardKind;
+      }
+    }
+    return null;
   }
 
   function applyAuto(item: AiShown, block: number, same: SameTarget | null, plan: ReturnType<typeof autoPlan>, pass: number) {
@@ -2261,7 +2297,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (c && !retitled(c) && !stillWritten(c.text)) {
         const inside = !!menuEl?.contains(document.activeElement);
         closeMenu();
-        if (blocks.some((b) => b.text.includes(c.text) || b.linked?.some((l) => l.text === c.text))) setTold("Already added");
+        if (linkedAs(c.text)) setTold("Already added");
         // The editor is in the middle of an update here.
         if (inside) queueMicrotask(() => edit.focus());
       }
@@ -2398,6 +2434,30 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const days = base.visible.filter((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length).map((v) => ({ from: v.from - block.from, to: v.to - block.from }));
     const made = writtenIn(block.from, block.text).filter((w) => RECORD_HREF.test(w.href)).map((w) => ({ from: w.start, to: w.end, made: true }));
     return [...days, ...made];
+  }
+
+  // Whether the day `ref` at [from, to) is the one of a task or event linked
+  // beside it, whose link leaves the day as text. A day with words of its
+  // own past a comma or an "and" is that record's only when the two agree.
+  function datedByLink(s: SuggestSource, block: Block, from: number, to: number, ref: Pick<DateRef, "date">) {
+    const beside = linkBeside(block.text, from - block.from, to - block.from, daysIn(block));
+    if (!beside?.apart) return !!beside;
+    const href = writtenIn(block.from, block.text).find((w) => w.start === beside.link.from)?.href.match(/^aquamarine:aquamarine\/(task|event)-(.+)$/);
+    const now = href && s.current({ type: href[1] as "task" | "event", id: href[2] });
+    return !!now && !!ref.date && fieldsDay(now) === ref.date;
+  }
+
+  const daysOf = (s: SuggestSource, item: AiShown) => datePhrases(maskText(item.text), s.anchor() ?? undefined, s.dateOrder());
+
+  // Whether the day in an AI task's or event's words is a linked record's.
+  const datesLinked = (s: SuggestSource, item: AiShown) =>
+    daysOf(s, item).some((d) => datedByLink(s, item.block, item.from + d.from, item.from + d.to, d));
+
+  // Whether every day an AI task or event names repeats ("every friday").
+  function onlyRepeats(s: SuggestSource, item: AiShown) {
+    const days = daysOf(s, item);
+    const at = item.from - item.block.from;
+    return days.length > 0 && days.every((d) => isRepeat(item.block.text, at + d.from, at + d.to));
   }
 
   function localTitle(from: number, to: number) {
