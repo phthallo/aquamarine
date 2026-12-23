@@ -504,6 +504,11 @@ fn moodboard_offers(env: &Env) -> Outcome {
 /// one with no pull request get none. Accepted, the line is in the note.
 fn dev_log(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "Pacific/Tongatapu" } }),
+    )?
+    .ok()?;
     let task = |title: &str, notes: &str, complete: bool| -> Result<String, String> {
         let id = ws.create("/tasks", json!({ "title": title, "notes": notes }))?;
         if complete {
@@ -561,6 +566,18 @@ fn dev_log(env: &Env) -> Outcome {
         .as_str()
         .unwrap_or_default()
         .to_string();
+    // Tonga is 13 hours ahead of UTC all year.
+    let finished: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT to_char(completed_at + interval '13 hours', 'YYYY-MM-DD **HH24:MI**') \
+             FROM tasks WHERE account_id = $1 AND title = 'Fix login'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let stamp = lines[0].trim_start_matches("## Journal\n\n");
+    if !format!("{day} {stamp}").starts_with(&finished) {
+        return Err(format!("finished at {finished}, logged at {day} {stamp}"));
+    }
     ws.post(
         "/ai/actions/batch",
         json!({ "ids": [offers[0]["id"]], "decision": "accept" }),

@@ -280,13 +280,19 @@ async fn own_tool(
 /// Whether Close-out may run at `now` for a member with preferences
 /// `stored`: a work day whose work end has passed. Answers the day.
 fn workday_over(stored: &Value, zone: chrono_tz::Tz, now: NaiveDateTime) -> Option<NaiveDate> {
-    let local = time::local(zone, now);
+    let local = time::wall(now, zone);
     let end = NaiveTime::parse_from_str(
         &preferences::text(&preferences::get(stored, "work_end")),
         "%H:%M",
     )
     .ok()?;
     (preferences::work_day(stored, local.date()) && local.time() >= end).then_some(local.date())
+}
+
+/// The wall time in `zone` a task at `at` (UTC) moves to: the same clock
+/// time on `tomorrow`. Close-out reads no task later than today.
+fn moved_to(tomorrow: NaiveDate, at: NaiveDateTime, zone: chrono_tz::Tz) -> NaiveDateTime {
+    tomorrow.and_time(time::wall(at, zone).time())
 }
 
 /// The first [`NAMED`] titles, then "and N more".
@@ -409,12 +415,7 @@ async fn close_out(
             slipped.push(plain(&row.try_get::<String, _>("title")?));
             continue;
         };
-        let local = time::local(ws.zone, at) + TimeDelta::days(1);
-        let local = if local.date() < tomorrow {
-            tomorrow.and_time(local.time())
-        } else {
-            local
-        };
+        let local = moved_to(tomorrow, at, ws.zone);
         let mut args = Map::new();
         args.insert("id".into(), json!(id.to_string()));
         args.insert(
@@ -1250,6 +1251,25 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 12, 18)
         );
         assert_eq!(workday_over(&stored, zone, at("2026-12-19T18:00")), None);
+        // Friday 17:00 in Sydney.
+        let sydney = chrono_tz::Australia::Sydney;
+        assert_eq!(workday_over(&stored, sydney, at("2026-12-18T05:59")), None);
+        assert_eq!(
+            workday_over(&stored, sydney, at("2026-12-18T06:00")),
+            NaiveDate::from_ymd_opt(2026, 12, 18)
+        );
+    }
+
+    #[test]
+    fn close_out_keeps_a_tasks_clock_time_in_the_workspaces_zone() {
+        let tomorrow = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        // 09:30 in Sydney on the 18th, and on the 15th for an overdue task.
+        for scheduled in ["2026-12-17T22:30", "2026-12-14T22:30"] {
+            assert_eq!(
+                moved_to(tomorrow, at(scheduled), chrono_tz::Australia::Sydney),
+                at("2026-12-19T09:30")
+            );
+        }
     }
 
     #[test]

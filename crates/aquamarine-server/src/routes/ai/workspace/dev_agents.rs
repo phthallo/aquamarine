@@ -144,7 +144,7 @@ async fn dev_log(
         if logged.iter().any(|text| text.contains(&format!("({url})"))) {
             continue;
         }
-        let at = time::local(ws.zone, completed_at);
+        let at = time::wall(completed_at, ws.zone);
         let day = at.date();
         let body = match bodies.entry(day) {
             Entry::Occupied(known) => known.into_mut(),
