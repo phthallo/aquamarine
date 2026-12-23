@@ -126,6 +126,14 @@ export const CODE_REFUSALS = {
 // `member` of GET /onboarding before the member answered anything.
 const EMPTY_MEMBER = { at: 0, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
 
+// On the device's day, as the server uses the workspace's: a UTC prefix puts
+// a morning event east of UTC on the day before.
+function onDay(/** @type {string | null | undefined} */ time, /** @type {Date} */ day) {
+  if (!time) return false;
+  const at = new Date(time.length > 10 ? time : `${time}T00:00:00`);
+  return at.getFullYear() === day.getFullYear() && at.getMonth() === day.getMonth() && at.getDate() === day.getDate();
+}
+
 // A fetch stand-in that answers the API routes the store uses, with
 // records kept in memory.
 export function fakeServer(options = {}) {
@@ -594,21 +602,14 @@ export function fakeServer(options = {}) {
       return new Response(null, { status: 303, headers: { location: "/a1/app/settings/sign-in-and-devices" } });
     }
     if (path === "/report" && options.report) return json(options.report);
-    if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => (e.starts_at || "").startsWith(today)), routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
+    if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => onDay(e.starts_at, new Date(`${today}T00:00:00`))), routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {
       const from = u.searchParams.get("from");
       const to = u.searchParams.get("to");
       const days = [];
       for (let d = new Date(`${from}T00:00:00`); d <= new Date(`${to}T00:00:00`); d.setDate(d.getDate() + 1)) {
         const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        // On the device's day, as the server uses the workspace's: a UTC
-        // prefix puts a morning event east of UTC on the day before.
-        const onDay = (time) => {
-          if (!time) return false;
-          const at = new Date(time.length > 10 ? time : `${time}T00:00:00`);
-          return at.getFullYear() === d.getFullYear() && at.getMonth() === d.getMonth() && at.getDate() === d.getDate();
-        };
-        days.push({ date, events: state.events.filter((e) => onDay(e.starts_at)), scheduled: state.tasks.filter((t) => onDay(t.scheduled_at)), due: state.tasks.filter((t) => t.due_on === date && !t.scheduled_at) });
+        days.push({ date, events: state.events.filter((e) => onDay(e.starts_at, d)), scheduled: state.tasks.filter((t) => onDay(t.scheduled_at, d)), due: state.tasks.filter((t) => t.due_on === date && !t.scheduled_at) });
       }
       return json({ from, to, today, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }

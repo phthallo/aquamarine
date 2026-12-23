@@ -514,7 +514,7 @@ describe("an event and Google Calendar", () => {
     ["synced", null]
   ])("says in the sheet what Google doesn't have when the server reports %s", async (state, says) => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-03T08:00:00Z"));
+    vi.setSystemTime(at(3, 8));
     const event = { ...lunch, source: "aquamarine", meeting_url: null };
     // The sheet opens on a copy read before the server's state changed.
     const { store, form } = await open({ ...event, google_sync: state === "synced" ? "pending" : "synced" }, { events: [{ ...event, google_sync: state }] });
