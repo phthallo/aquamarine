@@ -23,9 +23,9 @@ beforeAll(async () => { await wasmReady; });
 
 // The page screen's real store and suggestion source, over the fake
 // server; the editor is the note's Markdown, as both editors give it.
-async function setUp(body: string, opts: { sealed?: boolean } = {}) {
+async function setUp(body: string, opts: { sealed?: boolean; title?: string } = {}) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-19T09:00:00Z") });
-  const server = fakeServer({ today: "2026-12-19", pages: [{ ...PAGE, body }] });
+  const server = fakeServer({ today: "2026-12-19", pages: [{ ...PAGE, title: opts.title ?? PAGE.title, body }] });
   const reads: string[] = [];
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (new URL(String(url)).pathname.endsWith("/web/read")) {
@@ -102,6 +102,24 @@ describe("paste offers", () => {
     await undoLast();
     await t.store.flush();
     expect(fromNote(t.server.state.events)).toEqual([]);
+    t.done();
+  });
+
+  it.each([
+    ["2026-12-19", "gym at 5pm", ["Task · Today 17:00"]],
+    ["2026-12-21", "gym at 5pm", ["Task · Mon 21 17:00"]],
+    ["2026-12-21", "gym today at 5pm", ["Task · Today 17:00"]],
+    ["2026-12-21", "call the dentist", []],
+    ["2026-12-21", "- milk\n- eggs\nDinner with Sam 7pm", ["2 tasks", "Event · Mon 21 19:00"]],
+    ["2026-12-18", "- milk\n- eggs\nDinner with Sam 7pm", ["2 tasks"]],
+    ["2026-12-18", "gym at 5pm", []],
+    ["2026-12-18", "- gym at 5pm\n- milk", ["Task"]],
+    ["2026-12-18", "- gym at 5pm\n- run at 6pm", []]
+  ])("in the note of %s, read %j as %j", async (title, text, offers) => {
+    const t = await setUp("", { title });
+    const row = await t.open(text);
+    expect(chips().slice(1)).toEqual(offers);
+    row?.close();
     t.done();
   });
 

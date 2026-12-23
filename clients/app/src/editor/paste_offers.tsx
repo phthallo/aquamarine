@@ -13,6 +13,7 @@ import { readContext, readingsOf } from "../quick_parse";
 import { asParsed, eventAttrs, taskAttrs } from "../composer_readings";
 import { offerAfterPaste, type PolicyKind } from "../suggest_policy";
 import { notesSealed } from "../suggest_setting";
+import { isDaily } from "../link_graph";
 import { coreRef } from "../links";
 import { fmtDay } from "../format";
 import { pasteOffers, type PasteOffer } from "./paste_detect";
@@ -28,10 +29,19 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // The offers worth a chip for this paste, by suggest_policy.ts and the
 // person's settings per kind. A link card is not offered where notes are
 // end-to-end encrypted: reading the page sends its address to the server.
-export async function offersFor(text: string, store: Store, suggest: SuggestSource): Promise<PasteOffer[]> {
+export async function offersFor(text: string, store: Store, suggest: SuggestSource, pageId: string | null): Promise<PasteOffer[]> {
   await wasmReady;
   const cx = readContext(store);
-  const offers = pasteOffers(text, (line) => readingsOf(line, cx), cx.today);
+  const page = pageId ? store.pages.get(store.serverId(pageId)) : undefined;
+  const day = page && isDaily(page) ? page.title.trim() : null;
+  // In another day's note, a time with no day is on that day, as for a line
+  // typed there. A line with no time gets no day from its note.
+  const read = (line: string) => {
+    const readings = readingsOf(line, cx);
+    const timed = readings.some((r) => (r.kind === "event" && r.time) || (r.kind === "task" && r.tasks[0]?.scheduled_at));
+    return timed && day && day !== cx.today ? readingsOf(line, cx, day) : readings;
+  };
+  const offers = pasteOffers(text, read, cx.today);
   if (!offers.length) return [];
   const sealed = offers.some((o) => o.kind === "card") ? await notesSealed(store) : false;
   const autonomy = suggest.autonomy();
@@ -58,7 +68,7 @@ export function chipLabel(store: Store, o: PasteOffer): string {
 // offers nothing. `onClosed` runs once the row is gone, however it went.
 export async function openPasteOffers(text: string, host: PasteHost, suggest: SuggestSource, editor: PasteEditor, onClosed: () => void): Promise<PasteRow | null> {
   const store = host.store;
-  const offers = await offersFor(text, store, suggest).catch(() => []);
+  const offers = await offersFor(text, store, suggest, host.pageId()).catch(() => []);
   const context = editor.dom();
   if (!offers.length || !context?.isConnected) return null;
 
