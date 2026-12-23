@@ -77,6 +77,7 @@ export function memoryIdb() {
         return req;
       }
     },
+    stored(database: string) { return JSON.stringify([...(databases.get(database)?.values() ?? [])].map((rows) => [...rows])); },
     empty() { for (const stores of databases.values()) for (const rows of stores.values()) rows.clear(); },
     // Closes every connection, as the browser does when it clears a site's
     // storage. `told`: with the `close` event, which can also come late or

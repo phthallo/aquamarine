@@ -48,8 +48,9 @@ const users: Record<string, () => { keep(name: string): unknown; list(): Promise
     const session = () => inkCache(new Store(memoryStorage(signedIn), { fetch: withoutInk(fakeServer().fetch) }));
     const mine = session();
     return {
-      keep: (name) => mine.add(target, name, data),
-      list: async () => { const groups = session().groups(target); await settled(); return groups().map((g) => g.id); }
+      // Read from the fake: a transaction here would open the connection that the ink has to open again.
+      keep: async (name) => { await mine.add(target, name, data); await vi.waitFor(() => expect(kept.stored("aquamarine-ink")).toContain(`"${name}"`)); },
+      list: async () => { const groups = session().groups(target); await vi.waitFor(() => expect(groups()).toHaveLength(2)); return groups().map((g) => g.id); }
     };
   }
 };
