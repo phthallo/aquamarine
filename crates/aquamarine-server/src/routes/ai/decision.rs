@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::references::{NEW, Reference, ReferenceResolver};
-use super::suggestions::{Score, SuggestionClassifier};
+use super::suggestions::{PERSON, Score, SuggestionClassifier};
 use super::{answer, decrypt, http_config, internal};
 use crate::params::{self, Params};
 use crate::{ApiError, encryption, outbound, time};
@@ -297,13 +297,13 @@ fn kind_question(kind: &str) -> String {
         "task" => "something the writer has to do",
         "event" => "something that happens at a time or on a day",
         "note" => "a topic worth a note of its own",
-        "person" => "a named person",
+        "person" => PERSON,
         "link" => "a web address",
         other => other,
     };
     format!(
-        "Does this paragraph from the writer's own notes ask for or clearly mention a new \
-         record of this kind: {what}?"
+        "A record can be made for {what}. Does this paragraph from the writer's own notes ask \
+         for or clearly mention a new one?"
     )
 }
 

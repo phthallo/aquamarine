@@ -15,6 +15,9 @@ export interface AnswerStore {
 const DB = "aquamarine-ai-answers";
 const STORE = "answers";
 const MAX_AGE_MS = 30 * 86400000;
+// The server's rules for whom to propose as a new person. Rules 1 proposed
+// public figures too, and their answers have no number in the key.
+export const PERSON_RULES = 2;
 
 interface Row extends Kept { at: number }
 
@@ -58,13 +61,19 @@ export function forgetAnswers(scope: string) {
 }
 
 export function answerStore(scope: string): AnswerStore {
-  const key = (hash: string) => `${scope}|${hash}`;
+  const key = (hash: string) => `${scope}|${PERSON_RULES}|${hash}`;
   const fresh = (row: Row | undefined): Kept | undefined => (row && Date.now() - row.at < MAX_AGE_MS ? { items: row.items, ...(row.checks ? { checks: row.checks } : {}) } : undefined);
+  // The row kept under rules 1 stands in, without its new people.
+  const pick = (row: Row | undefined, old: Row | undefined): Kept | undefined => {
+    const before = row ? undefined : fresh(old);
+    return before ? { ...before, items: before.items.filter((s) => s.kind !== "person" || !!s.same_as) } : fresh(row);
+  };
+  const oldKey = (hash: string) => `${scope}|${hash}`;
   if (typeof indexedDB === "undefined") {
     return {
       async get(hashes) {
         const out = new Map<string, Kept>();
-        for (const h of hashes) { const kept = fresh(memory.get(key(h))); if (kept) out.set(h, kept); }
+        for (const h of hashes) { const kept = pick(memory.get(key(h)), memory.get(oldKey(h))); if (kept) out.set(h, kept); }
         return out;
       },
       put(answers) { for (const [h, kept] of answers) memory.set(key(h), { ...kept, at: Date.now() }); }
@@ -75,8 +84,9 @@ export function answerStore(scope: string): AnswerStore {
       const out = new Map<string, Kept>();
       try {
         const store = (await database()).transaction(STORE).objectStore(STORE);
-        const rows = await Promise.all(hashes.map((h) => request(store.get(key(h)) as IDBRequest<Row | undefined>)));
-        rows.forEach((row, i) => { const kept = fresh(row); if (kept) out.set(hashes[i], kept); });
+        const read = (k: string) => request(store.get(k) as IDBRequest<Row | undefined>);
+        const rows = await Promise.all(hashes.map((h) => Promise.all([read(key(h)), read(oldKey(h))])));
+        rows.forEach(([row, old], i) => { const kept = pick(row, old); if (kept) out.set(hashes[i], kept); });
       } catch { /* asked of the model instead */ }
       return out;
     },

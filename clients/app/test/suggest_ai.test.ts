@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
+import { askLater, keepAskLater } from "../src/ask_later";
+import type { Store } from "../src/store";
 import { decide, linkWins } from "../src/suggest_policy";
 import { localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
 import { updateProposal } from "../src/screens/suggest_records";
@@ -164,6 +166,45 @@ describe("AiSuggester", () => {
     sealed.observe({ blocks: [other], caret: other.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
     expect((await answerStore("a1").get([...new Set(request.mock.calls[1][0].paragraphs.map((p) => p.hash))])).size).toBe(0);
+  });
+
+  it("keeps an older answer's tasks, links and mistakes when the rules for new people change", async () => {
+    // jsdom has no IndexedDB; this one holds what an earlier build kept.
+    const old = { at: Date.now(), checks: [{ paragraph_id: "0" }], items: [
+      answer({}),
+      answer({ kind: "person", fields: { name: "David Bowie" } }),
+      answer({ kind: "person", fields: { name: "Greg" }, same_as: { id: "people/g1", p: 0.9 } })
+    ] };
+    const rows = new Map<string, unknown>([["a1|h1", old], ["a1|h2", old]]);
+    const asRequest = (result?: unknown) => {
+      const req: { result?: unknown; onsuccess?: () => void } = { result };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    };
+    const objectStore = { get: (k: string) => asRequest(rows.get(k)), put: (row: unknown, k: string) => { rows.set(k, row); }, openCursor: () => asRequest(null) };
+    vi.stubGlobal("indexedDB", { open: () => asRequest({ transaction: () => ({ objectStore: () => objectStore }) }) });
+    try {
+      const store = answerStore("a1");
+      const added = answer({ kind: "person", fields: { name: "Priya" } });
+      store.put([["h2", { items: [added] }]]);
+      await vi.waitFor(() => expect(rows.size).toBe(3));
+      const kept = await store.get(["h1", "h2", "h3"]);
+      expect([...kept.keys()]).toEqual(["h1", "h2"]);
+      expect(kept.get("h1")).toEqual({ items: [old.items[0], old.items[2]], checks: old.checks });
+      expect(kept.get("h2")).toEqual({ items: [added] });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("drops new people an earlier build held for Needs you", () => {
+    const store = { accountId: "a1", changed: () => {} } as unknown as Store;
+    const held = (kind: "person" | "task", text: string) => ({ key: `ai|${kind}|${text}`, kind, label: `${kind} · ${text}`, text });
+    localStorage.setItem("aquamarine.ask-later.a1", JSON.stringify([held("person", "David Bowie"), held("task", "Call David")].map((a) => ({ ...a, pageId: "n1" }))));
+    onTestFinished(() => localStorage.clear());
+    expect(askLater(store).map((a) => a.text)).toEqual(["Call David"]);
+    keepAskLater(store, "n2", [held("person", "Priya")], false);
+    expect(askLater(store).map((a) => a.text)).toEqual(["Call David", "Priya"]);
   });
 
   it("waits out a pause only while no match is being typed", async () => {
