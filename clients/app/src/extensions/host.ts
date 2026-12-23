@@ -31,6 +31,7 @@ import type { LocalFs } from "../platform";
 import type { AiRun, CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, UndoLastResult, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
+import { VIEW_ICONS } from "../screens/nav";
 import type { TileSize } from "../ui/responsive";
 import { referenceLabel } from "../references";
 import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
@@ -67,7 +68,6 @@ const COMMAND_TIMEOUT = 120_000;
 const VIEW_TIMEOUT = 20_000;
 const NOT_RUNNING = "The extension is turned off or was removed";
 const NO_VIEW_LEFT = "The extension was updated and no longer has this tab";
-const VIEW_ICONS = ["chef-hat", "users", "book", "heart", "star", "box"];
 const FOLDER = ".aquamarine/extensions";
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
 const REFERENCE_LIMIT = 8;
@@ -1330,7 +1330,7 @@ export class ExtensionHost extends EventTarget {
         const id = str(d.id, "view id");
         if (!KIND.test(id)) throw new Error("view id must be lowercase letters, digits and dashes");
         if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
-        const icon = VIEW_ICONS.includes(String(d.icon)) ? String(d.icon) : "box";
+        const icon = Object.hasOwn(VIEW_ICONS, String(d.icon)) ? String(d.icon) : "box";
         const listed = Object.entries(ext.manifest.collections).find(([, c]) => c.listing?.view === id);
         ext.views.set(id, {
           extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true, ...(d.ink === true && { ink: true }),

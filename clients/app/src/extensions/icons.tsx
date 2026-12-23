@@ -4,16 +4,16 @@
 import { render } from "solid-js/web";
 import type { Component } from "solid-js";
 import {
-  Archive, BookOpen, Bot, Briefcase, Calendar, Check, ChefHat, Download, Ellipsis, FileText, Film, Folder, Funnel, Gift, Heart, House,
-  MapPin, Music, Pencil, Plus, RefreshCw, Search, Settings, Share2, SquareCheckBig, Star, Tag, Trash2, Upload, User, Users, Utensils, X,
-  type LucideProps
+  Archive, Bot, Briefcase, Calendar, Check, Download, Ellipsis, FileText, Film, Folder, Funnel, Gift, House, Music, Pencil, Plus,
+  RefreshCw, Search, Settings, Share2, SquareCheckBig, Tag, Trash2, Upload, User, Utensils, X, type LucideProps
 } from "lucide-solid";
+import { VIEW_ICONS } from "../screens/nav";
 
 export const EXTENSION_ICONS: Record<string, Component<LucideProps>> = {
-  archive: Archive, book: BookOpen, bot: Bot, briefcase: Briefcase, calendar: Calendar, check: Check, "check-square": SquareCheckBig,
-  "chef-hat": ChefHat, download: Download, file: FileText, film: Film, folder: Folder, filter: Funnel, gift: Gift, heart: Heart,
-  home: House, "map-pin": MapPin, more: Ellipsis, music: Music, pencil: Pencil, plus: Plus, refresh: RefreshCw, search: Search,
-  settings: Settings, share: Share2, star: Star, tag: Tag, trash: Trash2, upload: Upload, user: User, users: Users,
+  ...VIEW_ICONS,
+  archive: Archive, bot: Bot, briefcase: Briefcase, calendar: Calendar, check: Check, "check-square": SquareCheckBig, download: Download,
+  file: FileText, film: Film, folder: Folder, filter: Funnel, gift: Gift, home: House, more: Ellipsis, music: Music, pencil: Pencil,
+  plus: Plus, refresh: RefreshCw, search: Search, settings: Settings, share: Share2, tag: Tag, trash: Trash2, upload: Upload, user: User,
   utensils: Utensils, x: X
 };
 

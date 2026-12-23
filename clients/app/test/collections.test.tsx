@@ -18,12 +18,13 @@ const TYPED = 260;
 const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
 
 // Two extensions the app has never heard of: each is a manifest and a view.
+// The app has no icon called valueOf, but every object has a key of that name.
 const FILMS = {
   listing: { name: "Films", singular: "film", icon: "star", view: "library", title: "name", subtitle: "director", filters: ["format", "archived"], new: "new" },
   schema: { type: "object", properties: { name: { type: "string" }, director: { type: "string" }, format: { type: "string", enum: ["reel", "disc"] }, archived: { type: "boolean" } } }
 };
 const PLANTS = {
-  listing: { name: "Plants", singular: "plant", icon: "leaf", view: "garden", title: "name" },
+  listing: { name: "Plants", singular: "plant", icon: "valueOf", view: "garden", title: "name" },
   schema: { type: "object", properties: { name: { type: "string" } } }
 };
 const BOTH: Record<string, { listing: { view: string } }> ={ films: FILMS, plants: PLANTS };
@@ -113,6 +114,7 @@ describe("the Collections screen", () => {
     ]);
     await vi.waitFor(() => expect(rows()).toEqual(["Fern", "Harbour Lights", "Untitled", "Night Bus"]));
     expect([...page().querySelectorAll(".collections-tile")].map((t) => [t.textContent!.trim(), t.getAttribute("href")])).toEqual([["Films", "#/ext/films/library"], ["Plants", "#/ext/plants/garden"]]);
+    expect(page().querySelectorAll(".collections-tile")[1]!.querySelector(".lucide-puzzle")).not.toBeNull();
     expect(page().querySelectorAll(".page-row")[1]!.getAttribute("href")).toBe(`#/ext/films/library/${reel.id}`);
 
     type("harbour");

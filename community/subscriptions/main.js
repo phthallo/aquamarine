@@ -676,7 +676,7 @@ const withoutNulls = (data) => Object.fromEntries(Object.entries(data).filter(([
 aquamarine.views.register({
   id: "subscriptions",
   name: "Subscriptions",
-  icon: "star",
+  icon: "credit-card",
   async render({ path }) {
     const [id, sub = ""] = path.split("/");
     if (id !== "new" && sub !== "edit") drafts.clear();

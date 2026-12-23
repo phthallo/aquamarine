@@ -404,7 +404,7 @@ aquamarine.ui.style(`
 .goal-total strong { font-size: var(--text-lg); }
 `);
 
-aquamarine.views.register({ id: "goals", name: "Goals", icon: "star", render: renderGoals, action: actGoals });
-aquamarine.views.register({ id: "time", name: "Time", icon: "book", render: renderTime, action: () => null });
+aquamarine.views.register({ id: "goals", name: "Goals", icon: "target", render: renderGoals, action: actGoals });
+aquamarine.views.register({ id: "time", name: "Time", icon: "hourglass", render: renderTime, action: () => null });
 aquamarine.widgets.register({ kind: "goals", name: "Goals", render: goalsWidget });
 aquamarine.widgets.register({ kind: "time", name: "Time this week", render: timeWidget });

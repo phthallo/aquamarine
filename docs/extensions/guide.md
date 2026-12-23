@@ -291,7 +291,9 @@ Do not name a form field `name`, `id` or anything else that is a property
 of a form element: the app removes it. The recipes extension uses
 `recipe_name` for this reason.
 
-`icon` is one of `chef-hat`, `users`, `book`, `heart`, `star` or `box`.
+`icon` is one of `book`, `box`, `chef-hat`, `credit-card`,
+`graduation-cap`, `heart`, `hourglass`, `map-pin`, `palette`, `quote`,
+`star`, `target` or `users`. Any other name shows as `box`.
 The app's `ext-*` classes and its buttons (`btn`, `btn-primary`,
 `btn-danger`, `small`) follow the person's theme; [components](components.md#classes)
 lists them all. For a layout they don't cover, [`ui.style`](components.md#uistyle)

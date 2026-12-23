@@ -1,6 +1,6 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Suspense, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
+import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";
 import { extensionViewsFrom, sameExtView } from "../ext_routes";
 import { needsWords } from "../needs_words";
@@ -55,7 +55,7 @@ import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
-import { COLLECTIONS, NAV, VIEW_ICONS } from "./nav";
+import { COLLECTIONS, NAV, viewIcon } from "./nav";
 import { draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
@@ -997,7 +997,7 @@ export function Shell(props: { store: Store }) {
     // A listed view is reached from its tile, whose name and icon its link
     // takes once the person shows it.
     const views = (store(), hostFor(s)?.views() ?? keptViews(s)).map((v): NavItem => ({
-      route: viewRoute(v.extensionId, v.id), label: v.listing?.name ?? v.name, icon: VIEW_ICONS[v.listing?.icon ?? v.icon] || Puzzle, extensionId: v.extensionId,
+      route: viewRoute(v.extensionId, v.id), label: v.listing?.name ?? v.name, icon: viewIcon(v.listing?.icon ?? v.icon), extensionId: v.extensionId,
       ...(v.listing && { optional: true, under: COLLECTIONS.route })
     }));
     const reuse = views.map((v) => prev.find((p) => p.route === v.route && p.label === v.label && p.icon === v.icon && p.under === v.under) || v);
@@ -1116,7 +1116,7 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "New workspace", kind: "Workspace", glyph: Plus, run: () => setNewWorkspaceOpen(true) },
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
-      ...(hostFor(s)?.views() ?? keptViews(s)).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
+      ...(hostFor(s)?.views() ?? keptViews(s)).map((v) => go(v.name, viewIcon(v.icon), viewRoute(v.extensionId, v.id))),
       ...extensionCommands(s),
       ...viewCommands(),
       ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),
