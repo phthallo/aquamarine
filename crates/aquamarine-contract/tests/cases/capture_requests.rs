@@ -372,18 +372,18 @@ fn entry_read(env: &Env) -> Outcome {
         let send = |entry: &Value| read(&ws, entry);
 
         let request = to_read("run tidy");
-        let answer = send(&request)?;
+        let mut answer = send(&request)?;
+        // The start is saved just after the end of the run that read the
+        // entry. The app shows "queued" until then and asks again.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while answer.at("/workflow") == "queued" && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            answer = taken(&ws, &request)?;
+        }
         answer.same("/left_note", json!(true))?;
         answer.same("/workflow", json!("started"))?;
         answer.same("/workflow_run_id", request["id"].clone())?;
         let id = request["id"].as_str().unwrap_or_default();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while runs_of(env, &ws)? == 0 {
-            if Instant::now() > deadline {
-                return Err("the workflow did not start".into());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
         finished(&ws, id)?.same("/status", json!("done"))?;
         let body = bodies(env, &ws)?;
         if body.contains("run tidy") {
