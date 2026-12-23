@@ -93,13 +93,13 @@ export function Secret(props: { value: string }) {
 // controls to point at with aria-labelledby. `clamp` cuts the hint to two
 // lines; the whole text stays in the DOM and in its title.
 // `detail`: a second grey line under the hint.
-export function Row(props: { label: JSX.Element; hint?: string | null | undefined; clamp?: boolean; block?: boolean | undefined; for?: string | undefined; ref?: (el: HTMLDivElement) => void; detail?: string | undefined; children?: JSX.Element }) {
+export function Row(props: { label: JSX.Element; hint?: string | null | undefined; clamp?: boolean; block?: boolean | undefined; for?: string | undefined; ref?: (el: HTMLDivElement) => void; detail?: JSX.Element; children?: JSX.Element }) {
   return (
     <div class={props.block ? "row block" : "row"} ref={props.ref}>
       <div>
         <label for={props.for} id={props.for ? `${props.for}-label` : undefined}>{props.label}</label>
         <Show when={props.hint}><div class={props.clamp ? "hint clamp" : "hint"} title={props.clamp ? props.hint! : undefined}>{props.hint}</div></Show>
-        <Show when={props.detail}><div class="hint">{props.detail}</div></Show>
+        <Show when={props.detail}>{(detail) => <div class="hint">{detail()}</div>}</Show>
       </div>
       {props.children}
     </div>

@@ -21,14 +21,43 @@ const familyScopes = (family: Family, write: boolean) => write ? [`read:${family
 // Workflow scopes a limited token can be given, each on its own.
 const WORKFLOW_SCOPES = [["run:workflows", "Start"], ["propose:workflows", "Propose"]] as const;
 
-// "notes (read and change), calendar (read)".
-function scopeSummary(scopes: string[]) {
+const extensionName = (store: Store, id: string) => hostFor(store)?.states().find((s) => s.id === id)?.manifest.name || id;
+
+// The area and verb of the scopes that aren't `<verb>:<area>`.
+const OTHER_SCOPES: Record<string, [string, string]> = {
+  "browser:tasks": ["browser tasks", "run"],
+  "write:settings:theme": ["saved themes", "add"]
+};
+
+// What each area allows, such as ["notes", ["read", "change"]]. The area of
+// `read:extensions:recipes` is "extensions:recipes".
+function scopeAreas(d: Device) {
   const verbs = new Map<string, string[]>();
-  for (const scope of scopes) {
-    const [verb, family] = scope.split(":");
-    verbs.set(family, [...(verbs.get(family) || []), verb === "write" ? "change" : verb]);
+  for (const scope of d.scopes || []) {
+    const colon = scope.indexOf(":");
+    const [area, verb] = OTHER_SCOPES[scope] || [scope.slice(colon + 1), scope.slice(0, colon)];
+    verbs.set(area, [...(verbs.get(area) || []), verb === "write" ? "change" : verb]);
   }
-  return [...verbs].map(([family, v]) => `${family} (${v.join(" and ")})`).join(", ");
+  return [...verbs];
+}
+
+// "notes (read and change)", "Recipes extension (read)".
+function areaName(store: Store, [area, verbs]: [string, string[]]) {
+  const [family, id] = area.split(":");
+  return `${family === "extensions" && id ? `${extensionName(store, id)} extension` : area} (${verbs.join(" and ")})`;
+}
+// More than this many are counted in the row and listed when it is opened.
+const AREAS_IN_LINE = 2;
+
+function areaList(store: Store, d: Device) {
+  const areas = scopeAreas(d);
+  if (areas.length <= AREAS_IN_LINE) return undefined;
+  return (
+    <details>
+      <summary aria-label={`Limited to ${areas.length} areas, ${label(d)}`}>Limited to {areas.length} areas</summary>
+      <ul><For each={areas}>{(area) => <li>{areaName(store, area)}</li>}</For></ul>
+    </details>
+  );
 }
 
 // "Firefox on Linux" from a user agent; the raw string is kept for its tooltip.
@@ -48,15 +77,16 @@ const byUse = (a: Device, b: Device) => Number(b.current) - Number(a.current) ||
 // A collection as people know it, such as "People's people".
 function collectionName(store: Store, ext: string, collection: string) {
   if (ext === CORE) return collection === "pages" ? "Notes" : "Calendar event text";
-  const name = hostFor(store)?.states().find((s) => s.id === ext)?.manifest.name || ext;
-  return `${name}'s ${collection}`;
+  return `${extensionName(store, ext)}'s ${collection}`;
 }
 
 function meta(store: Store, d: Device) {
   const parts = [d.current ? "This device" : `added ${fmtRelative(d.created_at)}`];
   if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
   if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
-  if (d.scopes) parts.push(d.scopes.length ? `limited to ${scopeSummary(d.scopes)}` : "no access");
+  const areas = scopeAreas(d);
+  if (d.scopes && !areas.length) parts.push("no access");
+  else if (areas.length && areas.length <= AREAS_IN_LINE) parts.push(`limited to ${areas.map((a) => areaName(store, a)).join(", ")}`);
   if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => collectionName(store, k.extension_id, k.collection)).join(", ")}`);
   if (d.kind === "browser" && d.ip_address && !d.last_used_ip) parts.push(`from ${d.ip_address}`);
   return parts.join(", ");
@@ -103,10 +133,21 @@ export function Devices(props: { store: Store }) {
     }
   }
 
-  function shareContext(d: Device, on: boolean) {
-    const set = (share: boolean) => setDevices(devices().map((x) => (x.id === d.id ? { ...x, share_context: share } : x)));
-    set(on);
-    void attempt(() => api().shareContext(d.id, on)).then((ok) => { if (!ok) set(!on); });
+  // What was asked for, until the server answers. The answer goes into the
+  // device in place: a new object in the list would draw its row again and
+  // close an open list of areas.
+  const [asked, setAsked] = createSignal<Record<string, boolean | undefined>>({});
+  const shares = (d: Device) => asked()[d.id] ?? !!d.share_context;
+  async function shareContext(d: Device, on: boolean) {
+    setAsked({ ...asked(), [d.id]: on });
+    await attempt(async () => {
+      await api().shareContext(d.id, on);
+      d.share_context = on;
+      // Shows it when "Try again" in the failure note got this answer.
+      setAsked({ ...asked() });
+    });
+    // A later click may still be waiting for its answer.
+    if (asked()[d.id] === on) setAsked({ ...asked(), [d.id]: undefined });
   }
 
   async function signOut(d: Device) {
@@ -148,10 +189,10 @@ export function Devices(props: { store: Store }) {
       <div class="group">
         <h2>Apps and tokens</h2>
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => (
-          <Row label={label(d)} hint={meta(props.store, d)}>
+          <Row label={label(d)} hint={meta(props.store, d)} detail={areaList(props.store, d)}>
             <div class="row">
               <Show when={!d.current}>
-                <Switch class="row share-context" checked={!!d.share_context} onChange={(on) => shareContext(d, on)} title="Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here">
+                <Switch class="row share-context" checked={shares(d)} onChange={(on) => shareContext(d, on)} title="Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here">
                   <SwitchControl size="sm"><SwitchThumb /></SwitchControl>
                   <SwitchLabel>Share context</SwitchLabel>
                 </Switch>
@@ -199,7 +240,7 @@ export function Devices(props: { store: Store }) {
           <details class="token-group">
             <summary>Extension tokens ({extensions().length})</summary>
             <For each={extensions()}>{(d) => (
-              <Row label={label(d)} hint={meta(props.store, d)}>
+              <Row label={label(d)} hint={meta(props.store, d)} detail={areaList(props.store, d)}>
                 <Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button>
               </Row>
             )}</For>
