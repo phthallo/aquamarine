@@ -7,7 +7,7 @@
 //! held for quiet hours and digests.
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -47,13 +47,27 @@ pub(crate) fn work_start(stored: &serde_json::Value) -> NaiveTime {
     NaiveTime::parse_from_str(&text, "%H:%M").unwrap_or(DAY_START)
 }
 
+/// "Starts at 14:30", or "Starts at 2:30 pm", by the workspace's zone and
+/// `time_format`.
+fn starts_at(at: NaiveDateTime, zone: Tz, workspace: &Value) -> String {
+    let clock = if preferences::get(workspace, "time_format") == json!("12h") {
+        "%-I:%M %P"
+    } else {
+        "%H:%M"
+    };
+    let local = zone.from_utc_datetime(&at).naive_local();
+    format!("Starts at {}", local.format(clock))
+}
+
 /// What a reminder says under the task's title: when the task is.
-fn when(scheduled_at: Option<NaiveDateTime>, due_on: Option<NaiveDate>, zone: Tz) -> String {
+fn when(
+    scheduled_at: Option<NaiveDateTime>,
+    due_on: Option<NaiveDate>,
+    zone: Tz,
+    workspace: &Value,
+) -> String {
     match (scheduled_at, due_on) {
-        (Some(at), _) => {
-            let local = zone.from_utc_datetime(&at).naive_local();
-            format!("Starts at {}", local.format("%H:%M"))
-        }
+        (Some(at), _) => starts_at(at, zone, workspace),
         (None, Some(day)) => format!("Due {}", day.format("%a %-d %b")),
         (None, None) => String::new(),
     }
@@ -107,7 +121,7 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
         }
         if now - at <= LATE {
             let title: String = row.try_get("title")?;
-            let body = when(scheduled_at, due_on, zone);
+            let body = when(scheduled_at, due_on, zone, &stored);
             let path = format!("/{account}/tasks/{id}");
             // The assignee is reminded, else the member who set the
             // reminder. A member who left the workspace gets nothing; with
@@ -265,19 +279,24 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
                 if !claimed {
                     continue;
                 }
-                let local = zone.from_utc_datetime(&event.starts_at).naive_local();
-                notifications::notify_member(
+                let id = notifications::notify_member(
                     &mut tx,
                     ForMember {
                         account,
                         user,
                         kind: notifications::EVENT_REMINDER,
                         title: event_title(&event),
-                        body: Some(&format!("Starts at {}", local.format("%H:%M"))),
+                        body: Some(&starts_at(event.starts_at, zone, &workspace)),
                         path: &format!("/{account}/today"),
                     },
                 )
                 .await?;
+                // Clients word the reminder as past once this has passed.
+                sqlx::query("UPDATE notifications SET data = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(json!({ "starts_at": time::json(event.starts_at, zone) }))
+                    .execute(&mut *tx)
+                    .await?;
             }
         }
         tx.commit().await?;
