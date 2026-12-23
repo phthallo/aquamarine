@@ -4,6 +4,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { ChangeSet } from "../src/ui/change-set";
 import { countLabel, kindSummary, rowLabel, summaryText } from "../src/ai_session";
+import { usesTexts } from "../src/linked_changes";
 import type { AiAction } from "../src/types";
 
 // Stands in for the WebAssembly's download, which a slow network delays.
@@ -94,6 +95,14 @@ describe("ChangeSet", () => {
     expect(ticks()).toEqual([true, true, true]);
     card.ticks()[1].click();
     expect(ticks()).toEqual([false, false, true]);
+  });
+
+  it("says that a change goes with a passed event it is only moved with, and uses one it depends on", () => {
+    const skip = { ...task("a1", "Standup"), tool: "events_update", arguments: { id: "s1", excluded_dates: ["2026-12-24", "2026-12-25"] } } as AiAction;
+    const moved = (id: string, day: string) => ({ ...task(id, "Standup"), tool: "events_create", arguments: { title: "Standup", series_id: "s1", original_date: day } }) as AiAction;
+    const past = moved("a2", "2026-12-24");
+    const follow = { ...task("a4", "Write it up"), depends_on: ["a2"] } as AiAction;
+    expect([...usesTexts([skip, past, moved("a3", "2026-12-25"), follow], [past])]).toEqual([["a1", "Goes with Standup"], ["a3", "Goes with Standup"], ["a4", "Uses Standup"]]);
   });
 
   it("says why a long set, whose rows are in its sheet, accepts fewer than all", () => {

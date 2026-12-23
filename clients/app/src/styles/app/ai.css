@@ -240,6 +240,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 :is(.ai-field, .ai-diff) ins { color: inherit; text-decoration: none; background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .ai-proposal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; margin: 4px 0 6px; padding: 4px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); font-size: var(--text-sm); }
 .ai-proposal-bar .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-proposal-bar > .ai-decide { margin-left: auto; }
 .ai-proposal-bar .label.ai-link { padding: 0; color: inherit; font-size: inherit; text-align: left; text-decoration: none; }
 .ai-proposal-bar .label.ai-link svg { vertical-align: -1px; }
 @media (hover: none) { .ai-proposal-bar .label.ai-link { min-height: 44px; } }
@@ -254,25 +255,33 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-proposal-bar .label .earlier { margin-left: 6px; color: var(--ink-3); }
 /* The calendar's bar floats over the end of the grid, with no height of its
    own, so the hours never move. The grid keeps its size, and the space after
-   it lets the last hours scroll out from under the bar. The holders that
-   stay at the bottom come after that space. The list opens upwards. */
-.calendar-proposals { position: sticky; bottom: 0; flex: none; height: 0; z-index: calc(var(--z-raised) + 3); }
-.week-wrap:has(> .calendar-proposals > *)::after { content: ""; flex: none; height: calc(72px + var(--bar-notice, 0px)); }
-/* A line for the notice, kept while there is none, so the hours don't move
-   when it comes or goes. */
-.week-wrap:has(> .calendar-proposals > *) { --bar-notice: calc(1.5 * var(--text-xs) + 4px); }
-.week-wrap:has(> .calendar-proposals > *) > .week.fit { flex: 0 0 100%; margin-bottom: var(--hours-over, 0px); }
-.week-wrap > :is(.calendar-proposals, .calendar-ink-corner) { order: 1; }
-.calendar-proposals .ai-proposal-bar { position: absolute; left: 60px; bottom: 12px; width: min(30rem, calc(100% - 72px)); margin: 0; padding: 6px 6px 6px 12px; border: 0; background: var(--popover); box-shadow: var(--shadow); }
+   it lets the last hours scroll out from under the bar. The pen's tools,
+   which stay at the bottom, come after that space. The list opens upwards,
+   over the day names and the header where the pane is short. */
+.calendar-proposals { position: relative; flex: none; height: 0; z-index: calc(var(--z-sticky) + 1); }
+.week-wrap:has(+ .calendar-proposals > *)::after { content: ""; flex: none; height: var(--bar-space); }
+/* The bar's row, and a line for the notice that is kept while there is none,
+   so the hours don't move when it comes or goes. */
+.week-wrap:has(+ .calendar-proposals > *) { --bar-space: calc(72px + 1.5 * var(--text-xs) + 4px); }
+:root[data-eink="on"] .week-wrap:has(+ .calendar-proposals > *) { --bar-space: calc(88px + 1.5 * var(--text-xs) + 4px); }
+.week-wrap:has(+ .calendar-proposals > *) > .week.fit { flex: 0 0 100%; margin-bottom: var(--hours-over, 0px); }
+.week-wrap > .calendar-ink-corner { order: 1; }
+/* Only the list, in the first row, gives way when the bar would run past the
+   top of the pane (cqh). 52px: the space around the bar and its padding. */
+.calendar-proposals .ai-proposal-bar { position: absolute; left: 60px; bottom: 12px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; grid-auto-flow: dense; width: min(30rem, calc(100% - 72px)); max-height: calc(100cqh - 52px - var(--page-bar, 0px)); margin: 0; padding: 6px 6px 6px 12px; border: 0; background: var(--popover); box-shadow: var(--shadow); }
 /* Long names of events don't make the bar taller than two lines of notice. */
 .calendar-proposals > * > .wait-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.calendar-proposals .ai-proposal-list { order: -1; max-height: min(40vh, 260px, max(48px, var(--hours-space, 100vh) - 16px - var(--bar-notice, 0px))); overflow-y: auto; }
-:root[data-phone="on"] .calendar-proposals .ai-proposal-bar { left: 12px; width: calc(100% - 24px); }
-:root[data-phone="on"] .calendar-proposals .label { flex: 1 1 0; }
+.calendar-proposals:has(+ .page-bar) { --page-bar: 80px; }
+.calendar-proposals :is(.wait-reason, .ai-proposal-list, .ai-bulk[data-failed]) { grid-column: 1 / -1; }
+.calendar-proposals .ai-proposal-bar > .ai-decide { grid-column: 2; }
+.calendar-proposals .ai-proposal-list { order: -1; align-self: stretch; max-height: min(40vh, 260px); overflow-y: auto; }
+.calendar-proposals .label { white-space: normal; }
+:root[data-phone="on"] .calendar-proposals .ai-proposal-bar { left: 0; width: 100%; box-sizing: border-box; }
 :root[data-phone="on"] .calendar-proposals .earlier { display: block; margin: 0; font-size: var(--text-xs); }
-:root[data-phone="on"] .week-wrap:has(> .calendar-proposals > *) > .calendar-ink-corner .ink-tools { bottom: calc(84px + var(--bar-notice, 0px)); }
+/* The pen's tools go above the bar where the pane is too narrow for both. */
+:root[data-phone="on"] .week-wrap:has(+ .calendar-proposals > *) > .calendar-ink-corner .ink-tools { bottom: calc(var(--bar-space) + 12px); }
+@container (max-width: 720px) { .week-wrap:has(+ .calendar-proposals > *) > .calendar-ink-corner .ink-tools { bottom: calc(var(--bar-space) + 12px); } }
 :root[data-eink="on"] .calendar-proposals .ai-proposal-bar { border: 1px solid var(--ink); box-shadow: none; }
-:root[data-eink="on"] .week-wrap:has(> .calendar-proposals > *)::after { height: calc(88px + var(--bar-notice, 0px)); }
 .ai-proposal-bar.applied { border-color: transparent; color: var(--ink-3); }
 .ai-bulk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 .ai-hunk .ai-decide { margin: 0 4px; vertical-align: 1px; opacity: 0; font-family: var(--font-sans, inherit); }

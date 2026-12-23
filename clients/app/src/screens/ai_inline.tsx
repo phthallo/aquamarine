@@ -107,7 +107,7 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
     <Show when={bulk()}>{(b) => (
       <Show when={b().running} fallback={
         <Show when={b().failed.length}>
-          <span class="ai-bulk" role="status" title={b().failed.map((f) => f.error).join("\n")}>
+          <span class="ai-bulk" data-failed="" role="status" title={b().failed.map((f) => f.error).join("\n")}>
             {b().done} {b().past}, {b().failed.length} failed: {b().failed[0].error}
             <Show when={retryable().length}><Button variant="ghost" size="sm" onClick={retry}>Try again</Button></Show>
           </span>
@@ -138,16 +138,18 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   // Accepting leaves out the changes whose time has passed, and those that
   // use them, unless that leaves none.
   const accepts = () => (current().length ? current() : props.actions);
+  const leftOut = () => props.actions.filter((a) => !accepts().includes(a));
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
   const retryable = useRetryable(store, () => props.bulkKey);
   const deciding = () => running() || retryable().length > 0;
   // What accepting leaves out, or that it adds events that have passed. The
-  // rows of an open list say the latter when that is all of them.
+  // rows of an open list say the same.
   const notice = () => {
-    if (passed()) return listed() ? null : TIME_PASSED;
+    if (listed()) return null;
+    if (passed()) return TIME_PASSED;
     if (!past().length || deciding()) return null;
-    return current().length ? leftOutText(past(), props.actions.filter((a) => !past().includes(a) && !current().includes(a))) : passedText(past());
+    return current().length ? leftOutText(past(), leftOut().filter((a) => !past().includes(a))) : passedText(past());
   };
   const uses = createMemo(() => {
     const all = props.among ?? props.actions;
@@ -195,7 +197,8 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
         <Show when={listed() && props.actions.length}>
           <UsesPassed.Provider value={uses}>
             <ul class="ai-proposal-list">
-              <For each={props.actions}>{row}</For>
+              {/* First, so a list that scrolls shows why the button adds fewer. */}
+              <For each={[...leftOut(), ...accepts()]}>{row}</For>
               <Show when={earlier().length}>
                 <li class="heading">From earlier</li>
                 <For each={earlier()}>{row}</For>

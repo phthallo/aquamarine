@@ -261,7 +261,10 @@ describe("AI changes in place", () => {
     const decide = () => [...bar.querySelectorAll(":scope > .ai-decide > button")].map((b) => b.textContent);
     expect(notice()).toBe("Leaves out Dentist (passed) and Dentist follow-up.");
     fireEvent.click(bar.querySelector(".label")!);
-    expect([...bar.querySelectorAll("li")].map((li) => li.querySelector(".wait-reason")?.textContent)).toEqual(["This time has passed.", undefined, "Uses Dentist"]);
+    expect([...bar.querySelectorAll("li")].map((li) => li.querySelector(".wait-reason")?.textContent)).toEqual(["This time has passed.", "Uses Dentist", undefined]);
+    // The rows of the open list say it.
+    expect(notice()).toBeUndefined();
+    fireEvent.click(bar.querySelector(".label")!);
     fireEvent.click(button(bar, "Add 1"));
     await waitFor(() => expect(server.state.events.map((e: any) => e.title)).toEqual(["Reading"]));
     await waitFor(() => expect(store.ai.proposals.map((a) => a.id)).toEqual(["a1", "a3", "a4"]));

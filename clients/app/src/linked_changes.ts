@@ -16,9 +16,9 @@ const oneMove = (a: AiAction, b: AiAction) => halves(a, b) || halves(b, a);
 
 // The ids of the changes in `actions` that use what `id` makes, however
 // far down, or with `up`, the ones `id` uses. The halves of a move use each
-// other.
-export function linked(actions: AiAction[], id: string, up = false): Set<string> {
-  const uses = new Map(actions.map((a) => [a.id, [...madeIdsUsed(a), ...actions.filter((b) => oneMove(a, b)).map((b) => b.id)]]));
+// other, unless `moves` is false.
+export function linked(actions: AiAction[], id: string, up = false, moves = true): Set<string> {
+  const uses = new Map(actions.map((a) => [a.id, [...madeIdsUsed(a), ...(moves ? actions.filter((b) => oneMove(a, b)).map((b) => b.id) : [])]]));
   const found = new Set<string>();
   const visit = (at: string) => {
     const next = up ? uses.get(at) ?? [] : actions.filter((a) => uses.get(a.id)?.includes(at)).map((a) => a.id);
@@ -41,9 +41,9 @@ export function usesTexts(actions: AiAction[], past: AiAction[]): Map<string, st
   const own = new Set(past.map((a) => a.id));
   const texts = new Map<string, string>();
   for (const event of past) {
-    const users = linked(actions, event.id);
+    const users = linked(actions, event.id), using = linked(actions, event.id, false, false);
     for (const a of actions) {
-      if (users.has(a.id) && !own.has(a.id) && !texts.has(a.id)) texts.set(a.id, `${oneMove(a, event) ? "Goes with" : "Uses"} ${itemLabel(event)}`);
+      if (users.has(a.id) && !own.has(a.id) && !texts.has(a.id)) texts.set(a.id, `${using.has(a.id) ? "Uses" : "Goes with"} ${itemLabel(event)}`);
     }
   }
   return texts;

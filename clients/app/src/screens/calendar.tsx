@@ -501,11 +501,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // With Fit day the grid fills the scroll area and the hours row takes what
   // the day names and all-day row leave; the gutter stretches to that row.
   const [hoursSpace, setHoursSpace] = createSignal(0);
-  const measureHours = (gutter: HTMLElement) => {
-    const observer = new ResizeObserver(() => setHoursSpace(gutter.clientHeight));
-    observer.observe(gutter);
-    onCleanup(() => observer.disconnect());
-  };
+  // How far the rows above the hours run past a grid too short for them.
+  const [aboveOver, setAboveOver] = createSignal(0);
+  let hoursGutter!: HTMLElement;
+  const rowSizes = new ResizeObserver(() => {
+    setHoursSpace(hoursGutter.clientHeight);
+    setAboveOver(Math.max(0, Math.round(hoursGutter.getBoundingClientRect().bottom - hoursGutter.parentElement!.getBoundingClientRect().bottom)));
+  });
+  onCleanup(() => rowSizes.disconnect());
   type DayItems = { day: CalendarDay; timed: Timed<Item>[] };
   const items = createMemo<DayItems[]>((last) => (data()?.days || []).map((next) => {
     const before = last.find((c) => c.day.date === next.date)?.day;
@@ -552,7 +555,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   });
   // How far the hours run past the grid when even the least height is too
   // much for a short pane. The bar of proposed events goes below them.
-  const hoursOver = () => Math.max(0, Math.ceil(shownHours().length * hourHeight() - hoursSpace()));
+  const hoursOver = () => aboveOver() + Math.max(0, Math.ceil(shownHours().length * hourHeight() - hoursSpace()));
   // The rows drawn: one per hour, or longer intervals when an hour is too
   // short to label. The last interval stops at the last hour.
   const rows = createMemo(() => {
@@ -1014,7 +1017,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       )}</Show>
       <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={error()}><LoadState error={error()} retry={reload} /></Show>
-        <div class="week-wrap" style={fit() && hoursSpace() > 0 ? { "--hours-space": `${hoursSpace()}px`, "--hours-over": `${hoursOver()}px` } : undefined}>
+        <div class="week-wrap" style={fit() ? { "--hours-over": `${hoursOver()}px` } : undefined}>
           <div
             class="week"
             classList={{ fit: fit() }}
@@ -1037,7 +1040,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               </div>
             )}</For>
             <Show when={hasAllDay()}>
-            <div class="gutter" />
+            <div class="gutter" ref={(el) => rowSizes.observe(el)} />
             <For each={dates()}>{(date) => {
               const events = () => dayOf(date)?.events.filter((e) => e.all_day) ?? [];
               const proposals = createMemo<ReturnType<typeof proposedOn>>((last) => reuse(last, proposedOn(date).filter((p) => p.event.all_day)), []);
@@ -1084,7 +1087,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               );
             }}</For>
             </Show>
-            <div class="gutter" ref={measureHours}>
+            {/* The grid too: in a short pane this gutter's height stays zero. */}
+            <div class="gutter" ref={(el) => { hoursGutter = el; rowSizes.observe(el); rowSizes.observe(el.parentElement!); }}>
               <For each={rows()}>{(row) => <div class="hour" style={{ height: `${row.height}px`, border: "0" }}>{hourLabel(row.hour)}</div>}</For>
             </div>
             <For each={dates()}>{(date) => (
@@ -1190,11 +1194,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 version={() => [dates(), shownHours(), hourHeight()]} controls={setInkControls} />
             </Show>
           </div>
-          <Show when={proposed().length > (eink() ? 0 : 1) || deciding()}>
-            <div class="calendar-proposals">
-              <ProposalBar store={props.store} bulkKey="calendar" actions={answer().actions} earlier={answer().others} among={store().ai.proposals} when={proposedWhen} list />
-            </div>
-          </Show>
           {/* The pen's tools stay at the corner of the grid while it scrolls. */}
           <Show when={inkOn() && inkTool()}>
             <div class="calendar-ink-corner">
@@ -1205,6 +1204,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             </div>
           </Show>
         </div>
+        {/* Outside the scroll area, which would cut the open list in a short pane. */}
+        <Show when={proposed().length > (eink() ? 0 : 1) || deciding()}>
+          <div class="calendar-proposals">
+            <ProposalBar store={props.store} bulkKey="calendar" actions={answer().actions} earlier={answer().others} among={store().ai.proposals} when={proposedWhen} list />
+          </div>
+        </Show>
         <Show when={hourPages() > 1}>
           <PageBar page={shownHourPage()} pages={hourPages()} onPage={setHourPage} label="Hours"
             previous="Earlier" next="Later" count={`${hourLabel(shownHours()[0] ?? 0)} to ${hourLabel(((shownHours().at(-1) ?? 0) + 1) % 24)}`} />
