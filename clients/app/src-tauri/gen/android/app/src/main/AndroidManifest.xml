@@ -15,6 +15,13 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Android 11 hides other apps: SignInTab.offered asks whether the browser has Custom Tabs. -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <!-- No backup: the device key in the app's data must not reach another phone. -->
     <application
         android:allowBackup="false"
@@ -43,6 +50,13 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- The end of a sign-in in a browser without Auth Tab (SignInTab.kt). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aquamarine" android:host="signed-in" />
             </intent-filter>
         </activity>
 

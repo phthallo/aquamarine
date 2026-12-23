@@ -1,6 +1,6 @@
 import { Api, ApiError, SERVER_ADDRESS_FORMAT, serverAddress, type SignInResult } from "../api";
 import type { Account, Me } from "../types";
-import type { WebSignInProvider } from "../types";
+import type { WebSignInProvider, WebSignInStart } from "../types";
 import { TO_RUN } from "../capture";
 import { forgetKeyAnswers, forgetKeys } from "../collection_keys";
 import { forgetLinkIndex } from "../link_index";
@@ -10,6 +10,14 @@ import { PUSH_ACCOUNT } from "../push_state";
 import { clearNote, clearUndo } from "../notify";
 import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
 import { StoreSaved } from "./saved";
+
+const BROWSER_SIGN_IN = "browser_sign_in";
+
+interface BrowserSignIn {
+  provider: WebSignInProvider;
+  start: WebSignInStart;
+  expires: number;
+}
 
 export abstract class StoreSession extends StoreSaved {
   // Another tab signed out, or in as someone else: this tab signs out too,
@@ -351,9 +359,24 @@ export abstract class StoreSession extends StoreSaved {
   // The server screen opens on the address left here.
   clearServer() {
     if (this.server) this.write("last_server", this.server);
-    for (const key of ["server", "signin_github", "signin_email", "signin_google", "signups_closed", "hosted_server"]) this.write(key, null);
+    for (const key of ["server", "signin_github", "signin_email", "signin_google", "signups_closed", "hosted_server", BROWSER_SIGN_IN]) this.write(key, null);
     this._api = null;
     this.changed();
+  }
+
+  // The Google or GitHub sign-in under way in the browser. Android may end
+  // the app while its tab is in front, and the app then goes on with it.
+  get browserSignIn(): BrowserSignIn | null {
+    const kept = this.read(BROWSER_SIGN_IN);
+    if (!kept) return null;
+    const signIn = JSON.parse(kept) as BrowserSignIn;
+    if (signIn.expires > Date.now()) return signIn;
+    this.keepBrowserSignIn(null);
+    return null;
+  }
+
+  keepBrowserSignIn(signIn: BrowserSignIn | null) {
+    this.write(BROWSER_SIGN_IN, signIn && JSON.stringify(signIn));
   }
 
   requestCode(email: string) { return this.api.requestCode(email); }
@@ -371,7 +394,8 @@ export abstract class StoreSession extends StoreSaved {
   }
 
   // GitHub or Google in the system browser. Returns the page to open and the code to poll with.
-  webSignInStart(provider: WebSignInProvider) { return this.api.webSignInStart(provider, this.deviceName); }
+  // With `returnToApp` the browser ends at the Android app's own address.
+  webSignInStart(provider: WebSignInProvider, returnToApp: boolean) { return this.api.webSignInStart(provider, this.deviceName, returnToApp); }
 
   // One poll of the browser sign-in. Signed in when the result is `done`.
   async webSignInPoll(provider: WebSignInProvider, code: string) {
@@ -387,6 +411,7 @@ export abstract class StoreSession extends StoreSaved {
   async finishSignIn(result: SignInResult) {
     await this.setToken(result.token ?? null);
     this.write("needs_profile", result.user == null);
+    this.keepBrowserSignIn(null);
     this._api = null;
     this.takeAccounts(result);
   }

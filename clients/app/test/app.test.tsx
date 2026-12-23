@@ -163,7 +163,7 @@ describe("app", () => {
     const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await wait();
-    expect(container.textContent).toContain("Finish signing in with GitHub in your browser");
+    expect(container.textContent).toContain("Finish in your browser");
     expect(server.state.requests.find((r) => r.path === "/session/github/web")?.body).toEqual({ device_name: "Desktop app" });
     // The first poll comes after the poll interval.
     await wait(3100);
@@ -198,13 +198,99 @@ describe("app", () => {
 
     fireEvent.click(choices[0]!);
     await wait();
-    expect(container.textContent).toContain("Finish signing in with Google in your browser.");
+    expect(container.textContent).toContain("Finish in your browser");
     expect(container.textContent).not.toContain("Use a code instead");
     await wait(3100);
     expect(server.state.requests.filter((r) => r.path === "/session/google/web/token").map((r) => r.body)).toEqual([{ code: "web-code" }]);
     expect(store.signedIn).toBe(true);
     store.stop();
   }, 10000);
+
+  it("signs in through Android's own browser tab and asks the server as soon as it closes", async () => {
+    const tab = { postMessage: vi.fn(), onmessage: null as (() => void) | null };
+    window.aquamarineSignIn = tab;
+    onTestFinished(() => { delete window.aquamarineSignIn; });
+    const systemBrowser = vi.spyOn(window, "open").mockReturnValue(null);
+    onTestFinished(() => systemBrowser.mockRestore());
+    const server = fakeServer({ signIn: { email: false }, githubReady: 1 });
+    const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await wait();
+    const page = "https://s/session/github/start?code=web-code";
+    expect(tab.postMessage.mock.calls).toEqual([[page]]);
+    expect(server.state.requests.find((r) => r.path === "/session/github/web")?.body).toMatchObject({ return_to_app: true });
+
+    // Android may refuse the app's requests while the tab covers it.
+    const polls = () => server.state.requests.filter((r) => r.path === "/session/github/web/token").length;
+    await wait(3100);
+    expect(polls()).toBe(0);
+    expect(container.textContent).toContain("Finish in your browser");
+
+    // Closed before the sign-in was finished.
+    tab.onmessage?.();
+    await wait();
+    expect(polls()).toBe(1);
+    expect(container.textContent).not.toContain("Finish in your browser");
+    expect(store.signedIn).toBe(false);
+
+    fireEvent.click(button(container, "Open again"));
+    expect(tab.postMessage.mock.calls).toEqual([[page], [page]]);
+    expect(container.textContent).toContain("Finish in your browser");
+    tab.onmessage?.();
+    await wait();
+    expect(store.signedIn).toBe(true);
+    expect(systemBrowser).not.toHaveBeenCalled();
+    store.stop();
+  }, 10000);
+
+  it("goes on with a browser sign-in after a failed request and after a restart, until it is refused", async () => {
+    const systemBrowser = vi.spyOn(window, "open").mockReturnValue(null);
+    onTestFinished(() => systemBrowser.mockRestore());
+    const server = fakeServer({ signIn: { email: false }, githubReady: 0 });
+    let answer: "offline" | "refused" | null = "offline";
+    const fetch: typeof server.fetch = async (url, init) => {
+      if (answer && String(url).endsWith("/web/token")) {
+        if (answer === "offline") throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify({ error: "The sign-in was cancelled in the browser." }), { status: 401, headers: { "Content-Type": "application/json" } });
+      }
+      return server.fetch(url, init);
+    };
+    const storage = memoryStorage({ server: "https://s", signin_github: "true" });
+    const open = () => {
+      const store = new Store(storage, { fetch });
+      return { store, ...render(() => <App store={store} />) };
+    };
+    const starts = () => server.state.requests.filter((r) => r.path === "/session/github/web").length;
+
+    const first = open();
+    await wait(3100);
+    expect(first.container.querySelector("[role=alert]")).toBeNull();
+    expect(first.container.textContent).toContain("Finish in your browser");
+    first.unmount();
+    first.store.stop();
+
+    answer = null;
+    const second = open();
+    await vi.waitFor(() => expect(second.store.signedIn).toBe(true));
+    expect(starts()).toBe(1);
+    second.unmount();
+    second.store.stop();
+
+    // A refusal ends it: the next start asks for a new one.
+    for (const key of ["token", "account", "needs_profile"]) storage.removeItem(key);
+    answer = "refused";
+    const third = open();
+    await wait();
+    expect(starts()).toBe(2);
+    await wait(3100);
+    expect(third.container.querySelector("[role=alert]")?.textContent).toBe("The sign-in was cancelled in the browser.");
+    third.unmount();
+    third.store.stop();
+    const fourth = open();
+    await wait();
+    expect(starts()).toBe(3);
+    fourth.store.stop();
+  }, 15000);
 
   it("falls back to GitHub's device code on request", async () => {
     const server = fakeServer({ newUser: true, signIn: { email: false }, githubReady: 0 });

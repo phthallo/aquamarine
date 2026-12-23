@@ -48,6 +48,8 @@ declare global {
     aquamarinePush?: { postMessage(json: string): void; onmessage: ((event: { data: string }) => void) | null };
     // Captures.kt: android_capture.ts.
     aquamarineCapture?: { postMessage(json: string): void; onmessage: ((event: { data: string }) => void) | null };
+    // SignInTab.kt: screens/gate.tsx sends the page to open and hears when it closed.
+    aquamarineSignIn?: { postMessage(url: string): void; onmessage: (() => void) | null };
   }
 }
 
