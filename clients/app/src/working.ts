@@ -5,7 +5,7 @@
 // first of them.
 import { createSignal } from "solid-js";
 import type { Store } from "./store";
-import type { BrowserTask, RanOn } from "./types";
+import type { AiAction, BrowserTask, RanOn } from "./types";
 import { ApiError } from "./api";
 import { refreshNeeds } from "./needs";
 import { setWorkingOn } from "./views/task_meta";
@@ -31,7 +31,9 @@ export interface WorkItem {
   browser?: BrowserTask | null;
 }
 
-// A run that ended.
+// The newest ended run of a conversation or a session, with what all of its
+// runs left; or the newest of a workflow's `runs` that left nothing, or that
+// failed with the same error and left nothing.
 export interface FinishedItem {
   id: string;
   writer: WorkItem["writer"];
@@ -40,10 +42,22 @@ export interface FinishedItem {
   at: string;
   target: WorkItem["target"];
   workflow_id: string | null;
-  // The changes it made, and those waiting for a review.
+  // This, `asks` and `failed` are missing from an older server's answer.
+  runs?: number;
+  // It ended with a question that is in Needs you.
+  asks?: boolean;
+  // The changes that could not be made.
+  failed?: number;
+  // The changes it made, those not decided yet, and how many of these are in
+  // Needs you.
   made: number;
+  proposed: number;
   waiting: number;
-  // The first line of its reply, or of a failed run's error.
+  // The notifications it sent the member, which `made` leaves out.
+  sent: number;
+  // The first not decided yet, else the first that failed, else the first made.
+  change: Pick<AiAction, "tool" | "remote" | "summary"> | null;
+  // The first line of a failed run's error.
   summary: string;
 }
 

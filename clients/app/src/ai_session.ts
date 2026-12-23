@@ -891,12 +891,15 @@ const singular = (word: string) => IRREGULAR[word] ?? (word.endsWith("ies") ? `$
 const plural = (word: string) =>
   Object.keys(IRREGULAR).find((many) => IRREGULAR[many] === word) ?? (/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : /(s|x|ch|sh)$/.test(word) ? `${word}es` : `${word}s`);
 
+// What a change is called by.
+type Named = Pick<AiAction, "tool" | "remote" | "summary">;
+
 // The verb and the kind of record an action works on, for one and for
 // several: ["Add", "task", "tasks"]. An extension's summary reads
 // "People: log interaction “2026-12-18”" or "Study: courses add “Biology”";
 // one that names no kind, "People: add “Ben”", takes it from the
 // extension's name.
-function verbOf(action: AiAction): [string, string, string] | null {
+function verbOf(action: Named): [string, string, string] | null {
   // The Reviewer either held another agent's set back or showed it with the
   // set it overlaps (ai/reviewer.rs); its summary starts with which.
   if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", "change sets"];
@@ -983,7 +986,7 @@ const namedSummary = (summary: string) =>
   summary.replace(/(?:(?:task|event|project) )?“unknown (task|event|project|page)”/g, (_all, kind: string) => `a ${UNKNOWN[kind]}`);
 // An extension's summary reads as a sentence here: "People: update
 // interaction “…”" is "Change interaction “…”".
-export function summaryText(action: AiAction) {
+export function summaryText(action: Named) {
   const verb = CORE[action.tool] || action.tool === "needs_hold" ? null : verbOf(action);
   const summary = verb && verb[1] !== "record" ? action.summary.replace(/^[^:“]+:[^“(]*(?=“)/, `${verb[0]} ${verb[1]} `) : action.summary;
   return namedSummary(summary).replace(/“(\d{4}-\d{2}-\d{2})”/g, (all, ymd: string) => (titleDay(ymd) ? `“${noteTitle({ title: ymd })}”` : all));

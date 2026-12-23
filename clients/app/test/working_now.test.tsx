@@ -5,7 +5,7 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { WorkingWidget } from "../src/screens/working_now";
-import { todayTab } from "../src/needs";
+import { setTodayTab, todayTab } from "../src/needs";
 import { workingMeta } from "../src/views/task_meta";
 import type { WidgetProps } from "../src/screens/widgets";
 
@@ -30,7 +30,7 @@ async function open(working: object[]) {
 describe("Working now", () => {
   it("lists the runs with their latest step, the rest behind +N more, and marks the task a run is on", async () => {
     const { rows, el, nav } = await open([
-      run("r1", "Plan the hackathon schedule", { target: { kind: "task", id: "t1" }, steps: ["Create note “Agenda”", "Create note “Run of show”"], step_count: 5 }),
+      run("r1", "Plan the hackathon schedule", { target: { kind: "task", id: "t1" }, steps: ["Create note “Agenda”", "Edit “2026-12-18”: − 1 line"], step_count: 5 }),
       { ...run("r2", "Lecture recap"), kind: "waiting", writer: { kind: "workflow", name: "Lecture recap" }, at: new Date(Date.now() + 60_000).toISOString(), next_at: new Date(Date.now() + 60_000).toISOString(), run_number: 2 },
       run("r3", "Third"),
       run("r4", "Fourth")
@@ -38,10 +38,11 @@ describe("Working now", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
     const first = rows()[0];
     const texts = (el: Element) => [...el.children].map((c) => c.textContent);
-    expect(texts(first.querySelector(".uc-work-what")!)).toEqual(["AI", "Plan the hackathon schedule"]);
-    expect(texts(first.querySelector(".uc-work-meta")!)).toEqual(["Running", "5 changes", "2 min"]);
-    expect(first.querySelector(".uc-work-earlier")!.textContent).toBe("4 earlier");
-    expect(texts(first.querySelector(".uc-work-steps")!)).toContain("Create note “Run of show”");
+    expect(first.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("You asked");
+    expect(first.querySelector(".uc-work-name")!.textContent).toBe("Plan the hackathon schedule");
+    expect(first.lastElementChild!.textContent).toBe("Running");
+    expect(texts(first.querySelector(".uc-work-meta")!)).toEqual(["5 changes", "2 min"]);
+    expect(texts(first.querySelector(".uc-work-steps")!)).toContainEqual(expect.stringMatching(/^Edit “18 Dec[^”]*”: − 1 line$/));
     expect(workingMeta("t1")).toBe("AI is on it");
     fireEvent.click(first.querySelector(".uc-work-open")!);
     expect(nav.task).toHaveBeenCalledWith("t1");
@@ -67,8 +68,10 @@ describe("Working now", () => {
 });
 
 const finished = (id: string, title: string, more: object = {}) => ({
-  id, writer: { kind: "ai", name: null }, title, status: "done", at: minutesAgo(5), workflow_id: null, made: 0, waiting: 0, summary: "", ...more
+  id, writer: { kind: "ai", name: null }, title, status: "done", at: minutesAgo(5), workflow_id: null, runs: 1, made: 0, sent: 0, proposed: 0, waiting: 0, change: null, summary: "", ...more
 });
+
+const change = (summary: string) => ({ tool: "update_event", remote: null, summary });
 
 // The widget over a server whose `/working` answer the test sets, and whose
 // live stream says `ready`.
@@ -169,7 +172,7 @@ describe("Working now widget", () => {
       send("working", {});
       await vi.advanceTimersByTimeAsync(1000);
       expect(el.querySelector(".uc-work-meta")!.textContent).toContain(`${count} change`);
-      expect(el.querySelector(".uc-work-outcome")!.textContent).toContain(`${count} change`);
+      expect(el.querySelector(".uc-work-result")!.textContent).toContain(`${count} change`);
       expect(document.activeElement).toBe(focused);
     }
   });
@@ -178,16 +181,16 @@ describe("Working now widget", () => {
     const { el, nav } = await openWidget({ working: true }, {
       items: [],
       finished: [
-        finished("f1", "Plan the week", { made: 1, waiting: 2, summary: "Planned it." }),
+        finished("f1", "Plan the week", { made: 1, proposed: 2, waiting: 2, change: change("Dentist: place to Harris Street") }),
         finished("f2", "Lecture recap", { writer: { kind: "workflow", name: "Lecture recap" }, workflow_id: "w1", status: "failed", summary: "No model." }),
-        finished("f3", "", { made: 3, summary: "Planned **four** days." })
+        finished("f3", "", { made: 1, change: change("Dentist: place to Harris Street") })
       ]
     });
     const rows = [...el.querySelectorAll<HTMLButtonElement>(".uc-work-ended")];
-    expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
-      ["Plan the week", "5 min ago", "2 changes to review"],
-      ["Lecture recap", "5 min ago", "Failed: No model."],
-      ["AI", "5 min ago", "Planned four days."]
+    expect(rows.map((r) => [r.querySelector("[role=img]")!.getAttribute("aria-label"), ...[...r.children].slice(1).map((c) => c.textContent)])).toEqual([
+      ["You asked", "Plan the week", "2 to review", "5 min ago", "Dentist: place to Harris Street, and 1 more"],
+      ["Workflow", "Lecture recap", "Failed", "5 min ago", "No model."],
+      ["You asked", "AI", "1 change", "5 min ago", "Dentist: place to Harris Street"]
     ]);
     expect(el.textContent).not.toContain("Nothing running");
     fireEvent.click(rows[0]);
@@ -199,18 +202,108 @@ describe("Working now widget", () => {
     expect(nav.go).toHaveBeenLastCalledWith("settings/history");
   });
 
-  it("says that a run failed even with changes to review, and names an agent its title doesn't", async () => {
-    const { el } = await openWidget({ working: true }, {
+  it("says that a run failed even with changes to review or only notified, and names an agent its title doesn't", async () => {
+    const { el, page, send } = await openWidget({ working: true }, {
       items: [],
       finished: [
-        finished("f1", "Tidy tags", { status: "failed", waiting: 2, summary: "No model." }),
-        finished("f2", "Weekly tidy", { writer: { kind: "agent", name: "Scout" }, workflow_id: "w1", made: 1 })
+        finished("f1", "Tidy tags", { status: "failed", proposed: 2, waiting: 2, summary: "No model." }),
+        finished("f2", "Weekly tidy", { writer: { kind: "agent", name: "Scout" }, workflow_id: "w1", made: 1 }),
+        finished("f3", "Bin night", { sent: 2 })
       ]
     });
-    expect([...el.querySelectorAll(".uc-work-result")].map((r) => [...r.children].map((c) => c.textContent))).toEqual([
-      ["Failed, 2 changes to review"],
-      ["Scout", "1 change made"]
+    const shown = (row: Element) => [".uc-work-result", ".uc-work-detail"].map((part) => row.querySelector(part)?.textContent);
+    const [failed, tidy, notified] = [...el.querySelectorAll(".uc-work-ended")];
+    expect(shown(failed)).toEqual(["Failed", "2 to review. No model."]);
+    expect(shown(notified)).toEqual(["Notified you", "2 notifications sent"]);
+    expect([...tidy.querySelector(".uc-work-name")!.children].map((c) => c.textContent)).toEqual(["Weekly tidy", "Scout"]);
+    page.finished = [finished("f4", "Bin night", { sent: 1 })];
+    send("working", {});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown(el.querySelector(".uc-work-ended")!)).toEqual(["Notified you", undefined]);
+  });
+
+  it("says that a run waits for an answer or that a change failed, and opens Needs you for the answer", async () => {
+    const recap = { writer: { kind: "workflow", name: "Lecture recap" }, workflow_id: "w1" };
+    const { el, nav } = await openWidget({ working: true }, {
+      items: [],
+      finished: [
+        finished("f1", "Lecture recap", { ...recap, asks: true, proposed: 2, change: change("Create task Read") }),
+        finished("f2", "Lecture recap", { ...recap, failed: 1, made: 2, change: change("Create task Write") }),
+        finished("f3", "Plan the week", { failed: 1, proposed: 1, change: change("Create event Mon") })
+      ]
+    });
+    const rows = [...el.querySelectorAll<HTMLButtonElement>(".uc-work-ended")];
+    expect(rows.map((r) => [".uc-work-result", ".uc-work-detail"].map((part) => r.querySelector(part)?.textContent))).toEqual([
+      ["Needs an answer", "2 to review. Create task Read, and 1 more"],
+      ["2 changes", "1 failed. Create task Write"],
+      ["1 to review", "Create event Mon"]
     ]);
-    expect(el.querySelector(".uc-work-outcome")!.classList).toContain("failed");
+    setTodayTab("timeline");
+    fireEvent.click(rows[0]);
+    expect(nav.go).not.toHaveBeenCalled();
+    expect(nav.open).toHaveBeenCalledWith("today");
+    expect(todayTab()).toBe("needs");
+  });
+
+  it("reads \"1 failed\" as the result only when the run saved nothing", async () => {
+    const failed = { failed: 1, change: change("Create task Write") };
+    const { el } = await openWidget({ working: true }, {
+      items: [],
+      finished: [finished("f1", "Plan the week", failed), finished("f2", "Tidy tags", { ...failed, made: 3 }), finished("f3", "Bin night", { ...failed, made: 1, status: "stopped" })]
+    });
+    const rows = [...el.querySelectorAll<HTMLButtonElement>(".uc-work-ended")];
+    expect(rows.map((r) => [r.dataset.tone, r.querySelector(".uc-work-result")?.textContent, r.querySelector(".uc-work-detail")?.textContent])).toEqual([
+      ["failed", "1 failed", "Create task Write"],
+      [undefined, "3 changes", "1 failed. Create task Write"],
+      [undefined, "Stopped", "1 failed. Create task Write"]
+    ]);
+  });
+
+  it("counts a workflow's runs that left nothing in one row, and those with one error in another, which keep the focus when it runs again", async () => {
+    const people = (id: string, runs: number, more: object = {}) => finished(id, "People pages", { writer: { kind: "workflow", name: "People pages" }, workflow_id: "w1", runs, ...more });
+    const error = { status: "failed", summary: "No model." };
+    const { el, page, send } = await openWidget({ working: true }, { items: [], finished: [people("f3", 3), people("f2", 2, error)] });
+    const rows = [...el.querySelectorAll<HTMLElement>(".uc-work-ended")];
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("People pages×33 runsNo changes"), expect.stringContaining("People pages×22 runsFailed")]);
+    for (const [row, runs] of [[rows[0], 4], [rows[1], 5]] as const) {
+      row.focus();
+      page.finished = [people(`f${runs}`, runs), people(`e${runs}`, runs, error)];
+      send("working", {});
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(row.textContent).toContain(`${runs} runs`);
+      expect(document.activeElement).toBe(row);
+    }
+  });
+
+  it("keeps the focus in a finished row when work starts, and gives it to the running row where no finished one fits", async () => {
+    // Each element is 300px wide and as tall as its case says, or 0 while hidden.
+    let height = 400;
+    const sizes = new Set<() => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) {
+        el.getBoundingClientRect = () => ({ width: 300, height: el.closest("[hidden]") ? 0 : el.matches(".working-widget") ? height : 60 }) as DOMRect;
+        sizes.add(this.cb);
+        queueMicrotask(this.cb);
+      }
+      disconnect() { sizes.delete(this.cb); }
+    });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const { el, page, send } = await openWidget({ working: true }, { items: [], finished: [finished("f1", "Earlier")] });
+    // The stylesheet's heights, which jsdom doesn't load.
+    for (const name of ["--btn-h-sm", "--uc-ended-one", "--uc-ended-two"]) el.querySelector<HTMLElement>(".working-widget")!.style.setProperty(name, "30px");
+    const row = el.querySelector<HTMLElement>(".uc-work-ended")!;
+    row.focus();
+    page.items = [run("r1", "First")];
+    send("working", {});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(el.querySelector(".uc-work")).not.toBeNull();
+    expect(document.activeElement).toBe(row);
+    sizes.forEach((measure) => measure());
+    expect(document.activeElement).toBe(row);
+    height = 90;
+    sizes.forEach((measure) => measure());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(el.querySelector(".uc-work"));
   });
 });

@@ -290,32 +290,68 @@ async fn index(
     Ok(Json(body))
 }
 
-/// The member's last runs that ended, the latest first: one per
-/// conversation or session. Left out are tries, booking requests, failed
-/// runs that a second run took over, and rows that only record changes
-/// (those of the Reviewer, tuning and task splits), which are made `done`
-/// and never ran.
+/// The member's last conversations and sessions with a run that ended, the
+/// latest first: each as its newest such run, with the changes of all of
+/// them. A workflow's that left nothing are one row, and those that failed
+/// with the same error and left nothing are another. Left out are tries,
+/// booking requests, failed runs that a second run took over, and rows that
+/// only record changes (those of the Reviewer, tuning and task splits),
+/// which are made `done` and never ran.
 async fn finished(
     conn: &mut PgConnection,
     ctx: &Ctx<WorkingController>,
 ) -> Result<Value, ApiError> {
     let waiting = needs::waiting_sql();
+    let asks = needs::question_sql();
+    // Proposed, but saved by the app without asking.
+    let saving = format!(
+        "(a.status = 'proposed' AND a.agent_pending IS NULL AND {})",
+        agent::auto_apply_sql()
+    );
+    // `left_any` holds for the statuses counted below. The counts themselves
+    // are only for the rows kept: a workflow can have thousands of runs.
     let rows = sqlx::query(&format!(
-        "SELECT f.*, w.name AS workflow, ag.name AS agent, \
-           (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = f.id \
-             AND a.status = 'applied' AND a.tool <> $5) AS made, \
-           (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = f.id \
-             AND {waiting}) AS waiting \
-         FROM (SELECT DISTINCT ON (coalesce(r.session_id, r.conversation_id)) \
-             r.id, r.workflow_id, r.prompt, r.context, r.status, r.reply, r.error, r.updated_at AS at \
+        "WITH ended AS (SELECT r.id, coalesce(r.session_id, r.conversation_id) AS chain, \
+             r.workflow_id, r.status, r.error, r.updated_at AS at, ({asks}) AS asks, \
+             EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id \
+               AND a.status IN ('applied', 'proposed', 'failed')) AS left_any \
            FROM ai_runs r WHERE r.account_id = $1 AND r.user_id = $2 \
              AND r.status <> 'running' AND r.updated_at > $3 \
              AND NOT r.context ?| array['replay', 'retried', $4] \
-             AND NOT (r.status = 'done' AND r.updated_at = r.created_at) \
-           ORDER BY coalesce(r.session_id, r.conversation_id), r.updated_at DESC, r.id DESC) f \
-         LEFT JOIN workflows w ON w.id = f.workflow_id \
+             AND NOT (r.status = 'done' AND r.updated_at = r.created_at)), \
+         latest AS (SELECT DISTINCT ON (chain) *, bool_or(left_any) OVER (PARTITION BY chain) AS chain_left \
+           FROM ended ORDER BY chain, at DESC, id DESC), \
+         folded AS (SELECT l.*, count(*) OVER (PARTITION BY l.fold) AS runs, \
+             row_number() OVER (PARTITION BY l.fold ORDER BY l.at DESC, l.id DESC) AS nth \
+           FROM (SELECT *, CASE WHEN workflow_id IS NULL OR chain_left OR asks THEN id::text \
+               WHEN status = 'done' THEN workflow_id::text \
+               WHEN status = 'failed' THEN workflow_id || ' ' || \
+                 rtrim(left(split_part(btrim(coalesce(error, ''), E' \\t\\r\\n'), E'\\n', 1), \
+                   {TITLE_CHARS} - 1), E' \\t\\r') \
+               ELSE id::text END AS fold FROM latest) l), \
+         kept AS (SELECT * FROM folded WHERE nth = 1 ORDER BY at DESC, id DESC LIMIT {FINISHED}) \
+         SELECT g.id, g.workflow_id, g.status, g.error, g.at, g.asks, g.runs, c.*, \
+           r.prompt, r.context, w.name AS workflow, ag.name AS agent \
+         FROM kept g JOIN ai_runs r ON r.id = g.id \
+         CROSS JOIN LATERAL (SELECT \
+             count(*) FILTER (WHERE k.made) AS made, \
+             count(*) FILTER (WHERE k.sent) AS sent, \
+             count(*) FILTER (WHERE k.failed) AS failed, \
+             count(*) FILTER (WHERE k.proposed) AS proposed, \
+             count(*) FILTER (WHERE k.waiting) AS waiting, \
+             (array_agg(jsonb_build_object('tool', k.tool, 'remote', k.remote, 'summary', k.summary) \
+                 ORDER BY k.proposed DESC, k.failed DESC, k.created_at, k.id) \
+               FILTER (WHERE k.made OR k.failed OR k.proposed))[1] AS change \
+           FROM (SELECT a.id, a.tool, a.summary, a.created_at, \
+               (a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%') AS remote, \
+               (a.status = 'applied' OR {saving}) AND a.tool <> $5 AS made, \
+               (a.status = 'applied' OR {saving}) AND a.tool = $5 AS sent, \
+               a.status = 'failed' AS failed, \
+               a.status = 'proposed' AND NOT {saving} AS proposed, {waiting} AS waiting \
+             FROM ended e JOIN ai_actions a ON a.ai_run_id = e.id WHERE e.chain = g.chain) k) c \
+         LEFT JOIN workflows w ON w.id = g.workflow_id \
          LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
-         ORDER BY f.at DESC, f.id DESC LIMIT {FINISHED}"
+         ORDER BY g.at DESC, g.id DESC"
     ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
@@ -330,9 +366,11 @@ async fn finished(
         let agent: Option<String> = row.try_get("agent")?;
         let status: String = row.try_get("status")?;
         let prompt: String = row.try_get("prompt")?;
-        // The error of a failed run, or the reply's first line.
-        let text: Option<String> =
-            row.try_get(if status == "failed" { "error" } else { "reply" })?;
+        let error: Option<String> = row.try_get("error")?;
+        let mut change: Option<Value> = row.try_get("change")?;
+        if let Some(change) = &mut change {
+            change["summary"] = json!(title_of(change["summary"].as_str().unwrap_or("")));
+        }
         list.push(json!({
             "id": row.try_get::<Uuid, _>("id")?.to_string(),
             "writer": writer_of(agent.as_deref(), workflow.as_deref()),
@@ -344,9 +382,15 @@ async fn finished(
             "at": time::json(row.try_get("at")?, ctx.zone),
             "target": target_of(&row.try_get("context")?, &prompt, workflow.is_some()),
             "workflow_id": row.try_get::<Option<Uuid>, _>("workflow_id")?.map(|id| id.to_string()),
+            "runs": row.try_get::<i64, _>("runs")?,
+            "asks": row.try_get::<bool, _>("asks")?,
             "made": row.try_get::<i64, _>("made")?,
+            "sent": row.try_get::<i64, _>("sent")?,
+            "failed": row.try_get::<i64, _>("failed")?,
+            "proposed": row.try_get::<i64, _>("proposed")?,
             "waiting": row.try_get::<i64, _>("waiting")?,
-            "summary": title_of(text.as_deref().unwrap_or("")),
+            "change": change,
+            "summary": if status == "failed" { title_of(error.as_deref().unwrap_or("")) } else { String::new() },
         }));
     }
     Ok(json!(list))

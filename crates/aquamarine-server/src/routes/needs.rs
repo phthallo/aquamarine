@@ -66,7 +66,7 @@ pub(super) fn waiting_sql() -> String {
 }
 
 /// The AI's questions to the member nobody answered, by `ai_runs` row `r`.
-fn question_sql() -> String {
+pub(super) fn question_sql() -> String {
     format!(
         "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
          AND r.question IS NOT NULL AND r.question <> 'null'::jsonb AND NOT r.context ? 'replay' \
