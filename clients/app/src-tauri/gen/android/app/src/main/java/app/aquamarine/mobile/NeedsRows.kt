@@ -41,6 +41,7 @@ object NeedsRows {
   private const val TEXT_MAX = 120
   private val ID = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
   private val QUOTED = Regex("“([^”]+)”")
+  private val DAY = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
   // The proposed changes the widget may accept. They reach nobody but the
   // member and need no key. Any tool that is not here opens the app: notes
@@ -76,6 +77,12 @@ object NeedsRows {
     SimpleDateFormat(if (year(date) == year(Date())) "d MMM" else "d MMM yyyy", Locale.getDefault()).format(date)
   } catch (e: ParseException) {
     null
+  }
+
+  // A daily note's title is its ISO day. The server does the same for
+  // notifications (`with_day_labels` in routes/ai/actions.rs).
+  private fun withDays(summary: String) = QUOTED.replace(summary) { found ->
+    found.groupValues[1].takeIf(DAY::matches)?.let(::day)?.let { "“$it”" } ?: found.value
   }
 
   // The server's summary of an update names its fields only, "Change task
@@ -125,7 +132,8 @@ object NeedsRows {
     val first = actions.firstOrNull()
     val source = first?.text("workflow_name") ?: first?.optJSONObject("agent")?.text("name") ?: item.text("workflow_name") ?: first?.text("client") ?: "AI"
     val tool = first?.optString("tool").orEmpty()
-    val summary = first?.text("summary").orEmpty()
+    // What the widget can accept keeps its exact text: a task may have a day as its title.
+    val summary = first?.text("summary").orEmpty().let { if (tool in DECIDED) it else withDays(it) }
     val ids = actions.map { it.optString("id") }
     if (actions.size == 1 && item.optInt("count") == 1) {
       val line = if (tool in UPDATES) updateLine(summary, first?.optJSONObject("arguments") ?: JSONObject()) else summary
