@@ -1525,7 +1525,7 @@ describe("settings sections", () => {
         step("r4", "Waiting for you: Create task “Water”. Your calendar is end-to-end encrypted.", change("x4", "proposed")),
         step("r5", "Not saved (Title is too long). It waits for you: Create task “Water”.", change("x5", "proposed")),
         // Applied by a device, an append named by its day is renamed "Add to a note".
-        step("r6", "Waiting for one of your devices: Add to the daily note for 8 Dec.", { ...change("x6", "applied", true), tool: "notes_append", summary: "Add to a note" })
+        step("r6", "Waiting for one of your devices: Add to “2026-12-08”.", { ...change("x6", "applied", true), tool: "notes_append", summary: "Add to a note" })
       ];
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Water" }], workflowRuns: { e1: runs } });
       button(rowOf(el, "Water"), "Water").click();

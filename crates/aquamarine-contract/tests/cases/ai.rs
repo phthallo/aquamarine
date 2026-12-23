@@ -8569,13 +8569,7 @@ fn workflow_run_now(env: &Env) -> Outcome {
             "/actions/0/arguments",
             json!({ "date": today.format("%Y-%m-%d").to_string(), "text": "- Rain" }),
         )?;
-        done.same(
-            "/actions/0/summary",
-            json!(format!(
-                "Add to the daily note for {}",
-                today.format("%-d %b")
-            )),
-        )?;
+        done.same("/actions/0/summary", json!(format!("Add to “{today}”")))?;
         done.same("/actions/0/undoable", json!(true))?;
         done.same("/actions/1/tool", json!("events_delete"))?;
         done.same("/actions/1/status", json!("proposed"))?;
@@ -15269,7 +15263,7 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
             "Add to a note".to_string(),
             "Add a note".to_string(),
             "Add a note".to_string(),
-            format!("Add to the daily note for {}", today.format("%-d %b")),
+            format!("Add to “{today}”"),
         ];
         let mut ids = Vec::new();
         for (at, summary) in summaries.iter().enumerate() {

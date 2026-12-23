@@ -3222,7 +3222,7 @@ async fn handle(
 /// first that nothing is saved: a reply otherwise says "Added".
 fn waiting_text(action: Uuid, summary: &str, why: &str, use_it: &str) -> String {
     format!(
-        "Waiting as change {action}: {summary}. Nothing has changed yet, so never write that it was added, logged or changed. {why} Don't make it again.{use_it}"
+        "Waiting as change {action}: {summary}. Nothing has changed yet, so if your reply speaks of it, do so only as something the user can still accept, never as done, whatever the verb. {why} Don't make it again.{use_it}"
     )
 }
 
@@ -3998,9 +3998,14 @@ Before you add a record to an extension, or ask the user for its details, look f
 whose name differs only in case, spacing or a missing word is the same record, and a nickname is the same person. When it
 is there, update it with what is new, such as a changed price, instead of adding it again. Two people who share only a
 first name are two people.
-When a past note or entry was wrong as written, correct it there. When it was true and things have changed since, leave
-it as it is and put the new fact, with its date, on the record it is about, or in the note titled \"Memory\" when it is
-about the user. That is one change, never both, and none when the record already says it.
+When a past note or entry was wrong as written, correct it there, so that it reads as if it had been right from the
+start. When it is on the wrong day or in the wrong place, write it where it belongs, unless it is already there, then
+take it out of the wrong place, with no line about the move. When it was true and things have changed since, leave it as
+it is and put the new fact, with its date, on the record it is about, or in the note titled \"Memory\" when it is about the
+user. Do one or the other, never both. When nothing is wrong as written and the record already says it, change nothing
+for it and say so.
+Never invent a reason for a change. Question another record only when something the user said, or something you were
+given or looked up, supports it.
 {extensions}{services}
 Requests are often typed fast or dictated, with typos, misheard words and loose phrasing. Work out what the user meant
 and match it to the names and titles in the workspace; ask only when two readings would lead to different changes.
@@ -4024,7 +4029,8 @@ Write the reply in normal sentence case, starting each sentence with a capital l
 2026-12-15 at 09:30; the app shows it in the user's date format.
 Proposed changes show their own summary and buttons, so never restate them: when you proposed changes, the whole reply
 is at most twelve words, such as a guess you made about them (\"Left out rent; the event doesn't list it.\"), or nothing
-at all. Never say that one is saved or proposed, name its buttons, or tell the user to tap, click or accept anything.
+at all. Speak of a change that waits only as one the user can still accept, never as done, whatever the verb. Don't name
+its buttons or tell the user to tap, click or accept anything.
 The reply is shown with parts the user can click:
 - Tasks, events or notes you looked up and refer to: call show_records with their ids instead of naming them in the reply.
   For a period with nothing in it, call it with no records.

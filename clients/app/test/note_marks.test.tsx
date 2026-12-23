@@ -84,6 +84,12 @@ describe("changes on a narrow note", () => {
     expect(rows).toContainEqual(["Question queue Add a line", "Ask about the deposit"]);
   });
 
+  it("names a daily note's day as the rest of the app shows it", async () => {
+    const { slot } = setup({ seen_at: null, unseen: 1, marks: [mark("a", "Edit “2026-12-18”: − 1 line", "Book the room\n\nBudget is 400")] }, body);
+    fireEvent.click(slot.querySelector("button")!);
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog] .marks-row-text > span")?.textContent).toMatch(/^Link gardener Edited “18 Dec[^”]*”: − 1 line$/));
+  });
+
   it("undoes every change, newest first, from the list", async () => {
     const { sent, slot, changed } = setup({ seen_at: null, unseen: 2, marks }, body);
     fireEvent.click(slot.querySelector("button")!);

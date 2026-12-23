@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import type { Store } from "../../store";
 import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
+import { proseDates } from "../../note_links";
 import { attempt, notice } from "../../notify";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
@@ -79,7 +80,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
   const summary = (r: AiRun) => {
     const state = runState(store(), r);
     if (r.status === "failed" && r.error) return `${state.text}: ${r.error}`;
-    return state.text === "Done" && r.reply ? r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]! : state.text;
+    return state.text === "Done" && r.reply ? proseDates(r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]!) : state.text;
   };
 
   async function act(r: AiRun, run: () => Promise<unknown>) {
