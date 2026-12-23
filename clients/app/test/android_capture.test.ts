@@ -6,6 +6,7 @@ import { watchCapture } from "../src/android_capture";
 import { ApiError } from "../src/api";
 import { keysFor } from "../src/collection_keys";
 import { Store } from "../src/store";
+import { saveCaptureAiHost } from "../src/suggest_setting";
 import type { AiProvider } from "../src/types";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -287,6 +288,27 @@ describe("text from the phone's capture box", () => {
     await vi.waitFor(() => expect(prompts).toEqual(["find my lease"]));
   });
 
+  it("stays listed while AI is off, and the checkbox lines after it become tasks", async () => {
+    const { server, phone, storage, start } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "- [ ] Sign the lease" }
+    ]);
+    const reading = vi.spyOn(store.api, "aiRunStatus").mockReturnValue(new Promise(() => {}));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+    await store.flush();
+
+    server.me.user.ai_enabled = false;
+    start();
+    vi.spyOn(store.api, "aiRunStatus").mockRejectedValue(new ApiError(403, "AI is turned off"));
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect([...store.tasks.values()].map((t) => t.title)).toContain("Sign the lease"));
+    expect(JSON.parse(storage.getItem(keptLists(storage)[0])!)).toMatchObject({ running: [{ id: `c-${UUID}` }], waiting: [] });
+  });
+
   it("waits when an encrypted workspace's AI settings can't be fetched", async () => {
     const { phone, prompts } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }]);
     const refused = vi.spyOn(store.api, "aiRun").mockRejectedValue(new ApiError(429, "Too many requests"));
@@ -538,6 +560,104 @@ describe("text from the phone's capture box", () => {
       await vi.waitFor(() => expect(asked()).toEqual(waitsForRun));
     });
 
+    // An entry of an encrypted workspace, which the server only has its AI
+    // read. Its half is the contract case capture_requests/an-entry-of-an-encrypted-workspace.
+    describe("to be read there and written here", () => {
+      const only = { ai_run_id: "r1", workflow_run_id: OTHER };
+      const runIs = (patch: object) => {
+        const status = store.api.aiRunStatus.bind(store.api);
+        // The run keeps no words of an encrypted note.
+        return vi.spyOn(store.api, "aiRunStatus").mockImplementation(async (id) => ({ ...await status(id), prompt: "", ...patch }));
+      };
+
+      it("stays on the phone until the run has ended, then is written and not read again", async () => {
+        const { phone, prompts, body } = await open([entry], { taken: () => only });
+        const state = { status: "running" };
+        const run = runIs(state);
+        watchCapture(store);
+        await store.refresh();
+        await vi.waitFor(() => expect(run).toHaveBeenCalled());
+        await store.flush();
+        expect(phone.waiting).toHaveLength(1);
+        expect(body("today")).toBe("");
+
+        state.status = "done";
+        await vi.waitFor(() => expect(phone.waiting).toEqual([]), { timeout: 5000 });
+        await store.captureChat.retryWaiting();
+        await store.flush();
+        expect(body("today")).toBe(note);
+        expect(prompts).toEqual([]);
+      });
+
+      it("is written though AI was turned off after the server took it", async () => {
+        const { phone, body } = await open([entry], { taken: () => only, ai: false });
+        const run = vi.spyOn(store.api, "aiRunStatus").mockRejectedValue(new ApiError(403, "AI is turned off"));
+        watchCapture(store);
+        await store.refresh();
+        await vi.waitFor(() => expect(run).toHaveBeenCalled());
+        await settled(phone);
+        await store.flush();
+        expect(body("today")).toBe(note);
+      });
+
+      it("is linked with the task the run made from it", async () => {
+        const { server, phone } = await open([entry], { taken: () => only });
+        const task = { id: "t1", title: "Buy running shoes", status: "inbox", position: 1, tags: [], page_id: null, source_anchor: null };
+        server.state.tasks.push(task);
+        runIs({ actions: [{ id: "x1", tool: "tasks_create", status: "applied", arguments: { title: task.title }, created_id: "t1" }] });
+        watchCapture(store);
+        await store.refresh();
+        await settled(phone);
+        await vi.waitFor(() => expect(store.tasks.get("t1")).toMatchObject({ page_id: "today", source_anchor: "08:00" }));
+      });
+
+      it("shows its words with the workflow it asked for, and Keep it there writes them", async () => {
+        const { phone, body } = await open([entry], {
+          blocks: [{ type: "not_journal" }, { type: "workflow", id: "w1", name: "Weekly review" }],
+          taken: () => ({ ...only, left_note: true, workflow: "started" })
+        });
+        runIs({});
+        watchCapture(store);
+        await store.refresh();
+        await settled(phone);
+        const shown = () => store.captureChat.messages.map((m) => [m.text, m.leftOut, m.workflow?.state]);
+        await vi.waitFor(() => expect(shown()).toEqual([[entry.text, true, "started"]]));
+        await store.flush();
+        expect(body("today")).toBe("");
+        await store.captureChat.keep(`c-${UUID}`);
+        await store.flush();
+        expect(body("today")).toBe(note);
+      });
+
+      it.each([
+        ["only offers Run for a workflow that waits", "asks", [["", false, "ask"]]],
+        ["shows nothing of a workflow that has started", "started", []]
+      ])("after a reload, when its words are gone, %s", async (_, workflow, after) => {
+        const { phone, start } = await open([entry], {
+          blocks: [{ type: "not_journal" }, { type: "workflow", id: "w1", name: "Weekly review" }],
+          taken: () => ({ ...only, left_note: true, workflow })
+        });
+        const openApp = async () => {
+          runIs({});
+          watchCapture(store);
+          await store.refresh();
+        };
+        const shown = () => store.captureChat.messages.map((m) => [m.text, m.leftOut, m.workflow?.state]);
+        await openApp();
+        await settled(phone);
+        await vi.waitFor(() => expect(shown()).toHaveLength(1));
+        await store.flush();
+
+        start();
+        const taken = vi.spyOn(store.api, "takeJournalEntry");
+        await openApp();
+        await vi.waitFor(() => expect(taken).toHaveBeenCalled());
+        await taken.mock.results[0]!.value;
+        await new Promise((r) => setTimeout(r, 20));
+        expect(shown()).toEqual(after);
+      });
+    });
+
     // The server took the request out of the note, so only the run has its
     // words, and an entry sent later in the same minute has its time.
     const coffee = "## Journal\n\n**08:00** had coffee with Sam\n";
@@ -726,6 +846,38 @@ describe("text from the phone's capture box", () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(made).not.toHaveBeenCalled();
       expect(tokens(phone)).toEqual([]);
+    });
+
+    it("is made for encrypted notes once their provider was agreed to, and again after a change back", async () => {
+      const claude = { id: "p2", name: "Anthropic", kind: "openai", base_url: null, endpoint: "https://api.example/v1", model: "m", selected: true, key_set: true, key_hint: null };
+      const { phone } = await open([], { token: false, providers: [claude] });
+      vi.spyOn(store.api, "captureToken").mockResolvedValue({ token: "send-only" });
+      const keys = keysFor(store);
+      vi.spyOn(keys, "encrypted").mockReturnValue(true);
+      vi.spyOn(keys, "ready").mockResolvedValue(undefined as never);
+      const told = () => phone.sent.filter((m) => m.do === "target").map((m) => [m.reader, m.reads]).at(-1);
+      watchCapture(store);
+      await store.refresh();
+      await vi.waitFor(() => expect(told()).toEqual(["", null]));
+      expect(tokens(phone)).toEqual([]);
+
+      const agreed = ["Anthropic", { host: "api.example", terms: 3 }];
+      saveCaptureAiHost(store, { name: "Anthropic", host: "api.example" });
+      store.changed();
+      await vi.waitFor(() => expect(told()).toEqual(agreed));
+      await vi.waitFor(() => expect(tokens(phone)).toHaveLength(1));
+
+      const settings = await store.api.aiSettings();
+      store.phone!.reads({ ...settings, providers: [{ ...claude, endpoint: "https://other.example/v1" }] as AiProvider[] });
+      await vi.waitFor(() => expect(told()).toEqual(["", null]));
+      store.phone!.reads(settings);
+      await vi.waitFor(() => expect(told()).toEqual(agreed));
+      await vi.waitFor(() => expect(tokens(phone)).toHaveLength(2));
+
+      // Another member of the workspace signs in on this phone.
+      store.me = { ...store.me!, user: { ...store.me!.user, id: "u2" } };
+      store.changed();
+      await vi.waitFor(() => expect(told()).toEqual(["", null]));
     });
   });
 

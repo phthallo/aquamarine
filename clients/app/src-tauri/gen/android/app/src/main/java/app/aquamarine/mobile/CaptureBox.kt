@@ -199,8 +199,9 @@ class CaptureBox(
   private var savedDraft = Draft()
   // The saved capture that may not be sent yet, because Undo can take it back.
   private var held: String? = null
-  // Whether the saved capture is sent from here. One with files waits for the app.
-  val sends get() = savedDraft.files.none { it.copy != null }
+  // Whether the saved capture is sent from here. One with files waits for the
+  // app, and so does one that an encrypted workspace's AI can't read.
+  val sends get() = savedDraft.files.none { it.copy != null } && (read || target?.encrypted != true)
   // The server gives no longer text to the AI. It counts an emoji as one.
   val read get() = savedDraft.text.trim().let { it.codePointCount(0, it.length) } <= PROMPT_MAX
   // The draft as last stored.

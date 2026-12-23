@@ -1041,4 +1041,108 @@ class CaptureTest {
     allow(plain)
     assertFalse(store().sends())
   }
+
+  // An encrypted workspace whose AI provider the person agreed to.
+  private val agreed = JSONObject("""{"host":"api.example","terms":3}""")
+  private fun signInEncrypted(reads: Any = agreed) = ask("target", home, "encrypted" to true, "reads" to reads)
+  private val yes = Answer(200, JSONObject("""{"reads":true}"""))
+  private val reading = Answer(201, JSONObject("""{"written":false,"reading":true}"""))
+
+  // One round, with the requests it made.
+  private fun round(check: Answer?, answer: Answer? = reading): Pair<List<Unsent>, Boolean> {
+    val posts = mutableListOf<Unsent>()
+    val again = CaptureSend.sendAll(store()) {
+      posts += it
+      if (it.path == "/journal/check") check else answer
+    }
+    return posts to again
+  }
+
+  @Test
+  fun asksWhoReadsAnEncryptedWorkspacesTextBeforeItSendsAny() {
+    signInEncrypted()
+    allow(home)
+    capture("Call the bank")
+    clock += 60_000
+    capture("Buy milk")
+
+    val (posts, again) = round(yes)
+    assertEquals(listOf("/journal/check", "/journal", "/journal"), posts.map { it.path })
+    assertEquals(agreed.toString(), posts[0].body.toString())
+    for (post in posts.drop(1)) assertEquals("api.example" to 3, post.body.getString("host") to post.body.getInt("terms"))
+    assertFalse(again)
+
+    // The app writes them, once it has asked the server, and they never go again.
+    assertEquals(emptyList<Unsent>(), round(yes).first)
+    assertEquals(2, store().waiting())
+    assertTrue(entry().getBoolean("sent"))
+  }
+
+  @Test
+  fun keepsAnEncryptedWorkspacesTextOnThePhoneWithoutAYes() {
+    val answers = listOf(
+      Answer(200, JSONObject("""{"reads":false}""")) to false,
+      Answer(404, null) to false,
+      Answer(503, null) to true,
+      null to true,
+      Answer(401, null) to false
+    )
+    signInEncrypted()
+    capture("Call the bank")
+    for ((answer, again) in answers) {
+      allow(home)
+      val (posts, later) = round(answer)
+      assertEquals(listOf("/journal/check"), posts.map { it.path })
+      assertEquals("${answer?.status}", again, later)
+      assertEquals(1, files("note").size)
+    }
+    assertFalse("the server refused the token", store().sends())
+  }
+
+  @Test
+  fun leavesTextTooLongForTheAiOfAnEncryptedWorkspaceToTheApp() {
+    signInEncrypted()
+    allow(home)
+    assertFalse(capture("a".repeat(8001)).sends)
+    assertEquals(emptyList<Unsent>(), round(yes).first)
+    assertEquals(1, files("note").size)
+  }
+
+  @Test
+  fun asksAgainWhenTheConsentChangesDuringARound() {
+    signInEncrypted()
+    allow(home)
+    capture("Call the bank")
+    val hosts = mutableListOf<String>()
+    CaptureSend.sendAll(store()) {
+      hosts += "${it.path} ${it.body.getString("host")}"
+      if (hosts.size == 1) signInEncrypted(JSONObject("""{"host":"other.example","terms":3}"""))
+      if (it.id == null) yes else reading
+    }
+    assertEquals(listOf("/journal/check api.example", "/journal/check other.example", "/journal other.example"), hosts)
+  }
+
+  @Test
+  fun deletesTheTokenOfAnEncryptedWorkspaceWithItsConsent() {
+    val ends = mapOf<String, () -> Unit>(
+      "no longer agreed" to { signInEncrypted(JSONObject.NULL) },
+      "signed out" to { signIn(emptyMap()) },
+      "forgotten" to { ask("forget", home) }
+    )
+    for ((name, end) in ends) {
+      signInEncrypted()
+      allow(home)
+      // The page doesn't know its settings yet.
+      ask("target", home, "encrypted" to true)
+      assertEquals(name, 1, files("token").size)
+      end()
+      assertEquals(name, 0, files("token").size + files("reads").size)
+    }
+
+    signInEncrypted()
+    allow(home)
+    signIn(home)
+    assertEquals("decrypted", 1, files("token").size)
+    assertEquals(0, files("reads").size)
+  }
 }

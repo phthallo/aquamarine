@@ -99,6 +99,8 @@ export interface CaptureMessage {
   unkept?: boolean | undefined;
   // The workflow it asked to run.
   workflow?: AskedWorkflow;
+  // The run in which the server read it, when this app writes it.
+  readBy?: string;
 }
 
 // Text from the phone's capture box (android_capture.ts). `again`: the page
@@ -160,8 +162,9 @@ interface EntryPlace { pageId: string; anchor: string }
 interface FromPhone { links?: number | undefined; shared?: true | undefined }
 interface ToRun extends EntryPlace, FromPhone { id: string; sent: string; length: number }
 // `run` is the AI run's id. `filed`: its links are saved and its filing began.
-// `server`: the server wrote the entry and started the run, so it also takes
-// a request out of the note and starts the workflow asked for.
+// `server`: the server started the run, so it also decides whether a request
+// stays in the note, and starts the workflow asked for. A request that the app
+// never wrote has no `pageId` and `anchor`.
 interface Running extends ToRun { run: string; quick: string[]; filed?: true; server?: true }
 // What an earlier `settle` of the same run, or the server, did.
 interface SettledBefore { noted?: boolean; filed?: boolean; server?: boolean }
@@ -274,24 +277,25 @@ export class CaptureChat {
     this.store.changed();
   }
 
-  // `ask` false: without the person's answer it says no and doesn't ask, and
-  // it throws when the server can't tell.
-  private async mayRun(ask: boolean) {
-    if (!(await notesSealed(this.store))) return true;
+  // What a run's context names as agreed to; null when the AI may not read the
+  // message. `ask` false: without the person's answer it says no and doesn't
+  // ask, and it throws when the server can't tell.
+  private async mayRun(ask: boolean): Promise<{ agreed_host?: string } | null> {
+    if (!(await notesSealed(this.store))) return {};
     let endpoint: AiEndpoint | null;
     try {
       endpoint = providerEndpoint(await this.store.api.aiSettings());
     } catch (e) {
       if (!ask) throw e;
-      return false;
+      return null;
     }
-    if (!endpoint) return false;
-    if (captureAiAgreed(this.store, endpoint)) return true;
+    if (!endpoint) return null;
+    if (captureAiAgreed(this.store, endpoint)) return { agreed_host: endpoint.host };
     if (ask && !this.declined) {
       this.consent = endpoint;
       this.store.changed();
     }
-    return false;
+    return null;
   }
 
   get busy() { return this.messages.some((m) => m.run?.status === "running"); }
@@ -828,7 +832,11 @@ export class CaptureChat {
       const done: string[] = [];
       const toRun: ToRun[] = [];
       const running: Running[] = [];
-      const wait = (message: CaptureMessage, place: EntryPlace) => toRun.push(toRunItem(message, place));
+      const wait = (message: CaptureMessage, place: EntryPlace) => {
+        const item = toRunItem(message, place);
+        if (message.readBy) running.push({ ...item, run: message.readBy, quick: [], server: true });
+        else toRun.push(item);
+      };
       const key = store.keptKey(TO_RUN);
       if (key == null) return;
       const known = idsOn(await this.readToRun(key));
@@ -854,27 +862,35 @@ export class CaptureChat {
               else if (written.item) toRun.push(written.item);
               continue;
             }
+            // It may be only a request, which is never written.
+            if (message.run?.status === "running") {
+              this.phoneReading = true;
+              continue;
+            }
           }
           if (message.day === store.today?.date) message.meeting = meetingNote(store, sent);
-          if (again) {
-            const place = await this.inNote(message).catch(() => undefined);
-            if (place) {
-              done.push(id);
-              wait(message, place);
+          if (!message.leftOut) {
+            if (again) {
+              const place = await this.inNote(message).catch(() => undefined);
+              if (place) {
+                done.push(id);
+                wait(message, place);
+              }
+              if (place !== null) continue;
             }
-            if (place !== null) continue;
-          }
-          await this.journal(message, generation);
-          if (store.stale(generation)) return;
-          if (!message.written) {
-            if (message.failed && !waitsForServer(message)) refused ??= message.failed;
-            continue;
+            await this.journal(message, generation);
+            if (store.stale(generation)) return;
+            if (!message.written) {
+              if (message.failed && !waitsForServer(message)) refused ??= message.failed;
+              continue;
+            }
           }
           this.show(message);
         }
         done.push(id);
         const anchor = message.written && entryAnchor(message.written);
         if (anchor && message.pageId && !message.run && !message.plain && !message.error) wait(message, { pageId: message.pageId, anchor });
+        else if (message.readBy && message.leftOut && !message.run) wait(message, { pageId: "", anchor: "" });
       }
       if (!done.length || !(await store.writesKept()) || store.stale(generation)) return;
       const listed = await this.changeToRun((list) => {
@@ -892,13 +908,32 @@ export class CaptureChat {
     return refused;
   }
 
+  // Set when an entry stays on the phone because the server's AI is reading it.
+  phoneReading = false;
+
   // Asks which side writes an entry the phone may have sent. Null when it is
-  // this app; else the entry's place, unless its note is gone, and the run
-  // that reads it. Throws when the server can't tell.
+  // this app, and `message` then has what the server's AI made of it; else the
+  // entry's place, unless its note is gone, and the run that reads it. Throws
+  // when the server can't tell.
   private async fromServer(message: CaptureMessage): Promise<{ item: ToRun | null; run: string | null } | null> {
     const store = this.store;
-    const { written, page_id, anchor, ai_run_id } = await store.api.takeJournalEntry(uuidOf(message));
-    if (!written) return null;
+    const { written, page_id, anchor, ai_run_id, left_note } = await store.api.takeJournalEntry(uuidOf(message));
+    if (!written) {
+      if (!ai_run_id) return null;
+      message.readBy = ai_run_id;
+      message.leftOut = left_note;
+      if (left_note) return null;
+      try {
+        const run = await store.api.aiRunStatus(ai_run_id);
+        if (run.status === "running") message.run = run;
+        // It may have ended since the first answer.
+        else message.leftOut = (await store.api.takeJournalEntry(uuidOf(message))).left_note;
+      } catch (e) {
+        // 403: AI was turned off, and no run is shown until it is on again.
+        if (!(e instanceof ApiError && (e.status === 404 || e.status === 403))) throw e;
+      }
+      return null;
+    }
     if (!page_id || !anchor) return { item: null, run: null };
     try {
       // The copy on this device can be from before the entry.
@@ -988,7 +1023,12 @@ export class CaptureChat {
     const running = list.running.find((r) => !tried.has(r.id));
     if (running) {
       tried.add(running.id);
-      await this.resume(running, generation);
+      try {
+        await this.resume(running, generation);
+      } catch (e) {
+        // With AI off its run can't be read, but the entries after it can be handled.
+        if (!(e instanceof ApiError && e.status === 403)) throw e;
+      }
       return true;
     }
     const item = list.waiting.find((w) => !tried.has(w.id));
@@ -1011,7 +1051,7 @@ export class CaptureChat {
     if (found === undefined || this.store.stale(generation)) return;
     // No longer in its note: what else the run found is still saved.
     const message = found ?? this.fromPhone(item.id, "", new Date(item.sent));
-    if (!found) {
+    if (!found && item.pageId) {
       const daily = this.store.dailyNoteOf(message.day!);
       const page = this.store.serverId(item.pageId);
       if (daily !== "archived" && page !== daily?.id) message.meeting = page;
@@ -1149,7 +1189,8 @@ export class CaptureChat {
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
     // One from the phone stays listed until the server can be reached.
     if (message.phone && store.aiEnabled && store.offline) return;
-    if (!store.aiEnabled || store.offline || !(await this.mayRun(!message.phone))) {
+    const agreed = store.aiEnabled && !store.offline ? await this.mayRun(!message.phone) : null;
+    if (!agreed) {
       if (store.stale(generation) || !(await this.startRun(message)) || store.stale(generation)) return;
       message.plain = true;
       for (const line of message.text.split("\n")) {
@@ -1194,7 +1235,7 @@ export class CaptureChat {
     const place = message.phone && page && from?.anchor ? { pageId: page, anchor: from.anchor } : null;
     let run: AiRun;
     try {
-      run = await store.aiRun(text, { capture: true, screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...places, ...journal }, this.conversation);
+      run = await store.aiRun(text, { capture: true, screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...agreed, ...places, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
       this.conversationRuns++;
     } catch (e) {
@@ -1282,8 +1323,10 @@ export class CaptureChat {
           message.meeting = item.leftOut.meeting;
           const kept = asked ? await store.api.takeJournalEntry(uuidOf(message)) : null;
           if (store.stale(generation)) return;
-          this.showLeftOut(message, run.prompt);
-          if (asked && kept) this.showAsked(message, asked, kept);
+          // Where notes are encrypted the run doesn't keep the words.
+          if (run.prompt) this.showLeftOut(message, run.prompt);
+          const waits = kept?.workflow !== "started" && kept?.workflow !== "answered";
+          if (asked && kept && (run.prompt || waits)) this.showAsked(message, asked, kept);
         } else if (asked) this.offer(this.fromPhone(id, "", new Date()), asked, item.runId);
         else await this.changeToStart(id, () => undefined);
       }
@@ -1428,6 +1471,20 @@ export class CaptureChat {
     if (message.phone) this.phoneTasks.push({ message, ids });
     else this.saidTasks([{ message, ids }]);
     return ids;
+  }
+
+  // Links the tasks of a run that read an entry before it was in a note.
+  private async linkTasks(message: CaptureMessage, run: AiRun) {
+    const store = this.store;
+    if (!message.pageId || !message.written) return;
+    if (isLocal(store.serverId(message.pageId))) await store.flush();
+    const page_id = store.serverId(message.pageId);
+    if (isLocal(page_id)) return;
+    const source_anchor = entryAnchor(message.written);
+    for (const { tool, status, created_id } of run.actions) {
+      const task = tool === "tasks_create" && status === "applied" && created_id ? store.tasks.get(created_id) : undefined;
+      if (task && !task.page_id) await store.updateTask(task.id, { page_id, source_anchor });
+    }
   }
 
   // The tasks made from an entry.
@@ -1597,15 +1654,21 @@ export class CaptureChat {
 
     const kept = server ? await store.api.takeJournalEntry(uuidOf(message)) : null;
     if (store.stale(generation)) return;
-    if (kept?.left_note) {
+    // Put back already, before this.
+    const back = !!message.readBy && !!message.written;
+    if (kept?.left_note && !back) {
       // The copy on this device can still have the line.
       if (message.pageId) await store.loadPage(store.serverId(message.pageId)).catch(() => {});
       if (store.stale(generation)) return;
-      this.showLeftOut(message, run.prompt);
+      // Where notes are encrypted the run doesn't keep the words.
+      const words = run.prompt || message.text;
+      if (words) this.showLeftOut(message, words);
       const leftOut = { sent: message.sent.toISOString(), meeting: message.meeting ?? null };
       await this.changeToStart(message.id, () => ({ id: message.id, run: run.id, runId: kept.workflow_run_id, day: this.today, leftOut }));
       if (store.stale(generation)) return;
     }
+    if (kept && !kept.written) await this.linkTasks(message, run);
+    if (store.stale(generation)) return;
     // Read before the entry may leave the note, which unlinks its tasks.
     const filings = await this.filings(message, run);
     if (store.stale(generation)) return;
@@ -1715,6 +1778,7 @@ export class CaptureChat {
     if (!message?.run) {
       throw new Error(message?.error ?? (this.consent ? "This is encrypted, so the AI didn't read your answer. Choose Allow in Today, then answer again." : "The AI couldn't read your answer. Try again."));
     }
+    if (message.run.status === "failed") throw new Error(message.run.error ?? "The AI couldn't read your answer. Try again.");
     this.offerRun(message);
   }
 

@@ -32,7 +32,7 @@ object CaptureSend {
     val store = Captures.store(context)
     val again = synchronized(round) {
       store.expire()
-      sendAll(store) { Server.call(it.session, "/journal", it.body) { store.unsent(it) } }
+      sendAll(store) { Server.call(it.session, it.path, it.body) { store.unsent(it) } }
     }
     WriteWidget.redraw(context)
     return again
@@ -43,11 +43,23 @@ object CaptureSend {
     val round = SendRound()
     while (true) {
       val sent = store.next(round) ?: return round.again || store.holding()
-      round.tried += sent.id
       val answer = post(sent)
+      if (sent.id == null) {
+        val reads = answer?.body?.opt("reads") as? Boolean
+        // Asked only once: the captures stay for the app after any other answer.
+        if (reads == true) round.agreed[sent.key] = sent.body.toString() else round.full += sent.key
+        when {
+          reads != null -> Unit
+          answer == null -> return true
+          answer.status == 401 || answer.status == 403 -> store.refused(sent)
+          later(answer) -> round.again = true
+        }
+        continue
+      }
+      round.tried += sent.id
       val written = answer?.body?.opt("written") as? Boolean
       when {
-        written != null -> store.answered(sent, written)
+        written != null -> store.answered(sent, written, answer.body.optBoolean("reading"))
         answer == null -> return true
         // Too many entries this hour, which the server counts for each workspace.
         answer.status == 429 -> {
@@ -55,11 +67,14 @@ object CaptureSend {
           round.again = true
         }
         answer.status == 401 || answer.status == 403 -> store.refused(sent)
-        answer.status < 400 || answer.status == 408 || answer.status >= 500 -> round.again = true
+        later(answer) -> round.again = true
         // Any other refusal is final here, and the app writes the entry.
       }
     }
   }
+
+  // Whether the same request can succeed in a later round.
+  private fun later(answer: Answer) = answer.status < 400 || answer.status == 408 || answer.status == 429 || answer.status >= 500
 }
 
 class CaptureJob : JobService() {

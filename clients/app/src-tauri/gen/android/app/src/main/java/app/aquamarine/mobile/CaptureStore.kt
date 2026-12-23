@@ -92,14 +92,19 @@ data class Draft(val text: String = "", val files: List<DraftFile> = emptyList()
   )
 }
 
-// A capture to send, marked as sent already.
-class Unsent(val id: String, val key: String, val session: Session, val body: JSONObject)
+// A capture to send, marked as sent already. Without `id` it is the question
+// that comes before an encrypted workspace's captures, and holds no text.
+class Unsent(val id: String?, val key: String, val session: Session, val body: JSONObject) {
+  val path = if (id == null) "/journal/check" else "/journal"
+}
 
 // One pass over the captures that can be sent.
 class SendRound {
   // The ids already sent in it, and the workspaces that take no more now.
   val tried = mutableSetOf<String>()
   val full = mutableSetOf<String>()
+  // The consent that the server answered yes to, by encrypted workspace.
+  val agreed = mutableMapOf<String, String>()
   // Something is left that a later round can send.
   var again = false
 }
@@ -111,9 +116,11 @@ class SendRound {
 //   given_<server>_<account>_<user>_<id>   the page has it but has not said that it is in the note; never sent
 //   sent_<server>_<account>_<user>_<id>    the server may have it, so only the server can say who writes it
 //   done_<server>_<account>_<user>_<id>    the server wrote it, and the page has not seen that
+//   read_<server>_<account>_<user>_<id>    the server's AI reads it, and the page writes it; never sent again
 //   draft_, cleared_<server>_<account>_<user>
 //   file_<server>_<account>_<user>_<id>    a photo or file that one of these lists (SealedFile.kt)
 //   token_<server>_<account>_<user>        sends captures, and does nothing else
+//   reads_<server>_<account>_<user>        the AI provider's host that the person agreed to for this encrypted workspace
 // `NOBODY` stands for the three while no workspace is open.
 class CaptureStore(
   private val dir: File,
@@ -282,11 +289,13 @@ class CaptureStore(
 
   // The oldest capture that `round` can still send, of any workspace. It is
   // marked as sent before the request leaves, so that the page asks the server
-  // before it writes it too.
+  // before it writes it too. For an encrypted workspace the server is first
+  // asked, without the text, whether its provider is the one agreed to.
   @Synchronized
   fun next(round: SendRound): Unsent? {
     val files = files()
     val tokens = files.filter { it.kind == "token" }.associateBy { it.key }
+    val consents = files.filter { it.kind == "reads" }.associateBy { it.key }
     val ready = files.filter { (it.kind == "note" || it.kind == "sent") && it.id !in round.tried && it.key !in round.full && it.id !in held }
     for (kept in ready.sortedBy { it.file.lastModified() }) {
       val token = tokens[kept.key] ?: continue
@@ -295,9 +304,18 @@ class CaptureStore(
       val entry = readable(round) { read(kept.file) } ?: continue
       // The server takes text only here, so the page uploads the files.
       if (entry.has("files")) continue
+      val text = entry.getString("text")
+      val body = JSONObject()
+      consents[kept.key]?.let { consent ->
+        val agreed = readable(round) { read(consent.file) } ?: continue
+        // The server could only refuse it, once it has the text.
+        if (text.trim().let { it.codePointCount(0, it.length) } > CaptureBox.PROMPT_MAX) continue
+        if (round.agreed[kept.key] != agreed.toString()) return Unsent(null, kept.key, session, agreed)
+        body.put("host", agreed.getString("host")).put("terms", agreed.getInt("terms"))
+      }
       if (kept.kind == "note" && !move(kept, "sent")) continue
       fresh = kept.id.takeIf { kept.kind == "note" }
-      val body = JSONObject().put("id", kept.id).put("text", entry.getString("text")).put("written_at", iso(entry.getLong("written_at"))).put("read", true).put("shared", entry.optBoolean("shared"))
+      body.put("id", kept.id).put("text", text).put("written_at", iso(entry.getLong("written_at"))).put("read", true).put("shared", entry.optBoolean("shared"))
       return Unsent(kept.id!!, kept.key, session, body)
     }
     return null
@@ -321,17 +339,18 @@ class CaptureStore(
   // given it as sent: it may still write it.
   @Synchronized
   fun unsent(sent: Unsent) {
-    if (fresh != sent.id) return
+    if (sent.id == null || fresh != sent.id) return
     files().find { it.kind == "sent" && it.key == sent.key && it.id == sent.id }?.let { move(it, "note") }
   }
 
-  // The server answered `written`: it wrote the capture, or the page took it.
+  // The server answered `written`, that it wrote the capture, or `reading`,
+  // that it only has its AI read it. With neither the page took it.
   @Synchronized
-  fun answered(sent: Unsent, written: Boolean) {
+  fun answered(sent: Unsent, written: Boolean, reading: Boolean) {
     val kept = files().find { it.kind == "sent" && it.key == sent.key && it.id == sent.id } ?: return
     // `expire` counts from here.
     kept.file.setLastModified(now())
-    move(kept, if (written) "done" else "given")
+    move(kept, if (written) "done" else if (reading) "read" else "given")
   }
 
   // The server no longer takes captures with this token.
@@ -362,17 +381,26 @@ class CaptureStore(
         val target = CaptureTarget(message)
         // The page has not read its settings yet, or can't while offline.
         if (!message.has("reader")) target()?.let { if (it.key == target.key) message.put("reader", it.reader) }
+        // Null when the person agreed to no provider that is in use now.
+        val told = message.has("reads")
+        val agreed = message.remove("reads") as? JSONObject
+        val consent = target.key?.let { File(dir, "reads_$it") }
+        val wrote = consent != null && target.encrypted && agreed != null && attempt { write(consent, agreed) } != null
+        val ended = !wrote && (told || !target.encrypted)
+        val signedOut = target.key == null && !target.signedIn
+        val mayNotSend = target.encrypted && (ended || consent?.exists() != true)
+        // The token first: without the consent, it would send the text unasked.
+        if (signedOut || mayNotSend) files().filter { it.kind == "token" && (signedOut || it.key == target.key) }.forEach { it.file.delete() }
+        if (signedOut || ended) files().filter { it.kind == "reads" && (signedOut || it.key == target.key) }.forEach { it.file.delete() }
         replace(File(dir, TARGET), message.toString().toByteArray())
         target.key?.let(left::remove)
-        val signedOut = target.key == null && !target.signedIn
-        for (kept in files()) if (kept.kind == "token" && (signedOut || (target.encrypted && kept.key == target.key))) kept.file.delete()
         expire()
       }
       "token" -> {
         val key = CaptureTarget.keyOf(server, message.optString("account"), message.optString("user")) ?: return null
         val token = message.optString("token")
         val sealedNotes = target()?.let { it.key == key && it.encrypted } == true
-        if (sealedNotes || key in left || token.isEmpty() || !server.startsWith("https://")) return null
+        if ((sealedNotes && !File(dir, "reads_$key").exists()) || key in left || token.isEmpty() || !server.startsWith("https://")) return null
         write(File(dir, "token_$key"), JSONObject().put("server", server.trimEnd('/')).put("token", token))
       }
       "take" -> CaptureTarget.keyOf(server, message.optString("account"), message.optString("user"))?.let { return take(it) }
@@ -412,7 +440,7 @@ class CaptureStore(
       if (entry.has("files")) entry.put("files", JSONArray(listed(entry).map { it.shown() }))
       // One that was sent keeps its name, which doesn't say whether the page had it before.
       entries += entry.put("id", kept.id).put("again", kept.kind != "note")
-      if (kept.kind == "sent" || kept.kind == "done") entry.put("sent", true)
+      if (kept.kind == "sent" || kept.kind == "done" || kept.kind == "read") entry.put("sent", true)
     }
     return JSONObject().put("entries", JSONArray(entries.sortedBy { it.optLong("written_at") })).put("lost", lost)
       .put("token", files().any { it.kind == "token" && it.key == key && attempt { session(it) } != null })
@@ -464,7 +492,8 @@ class CaptureStore(
         replace(open.file, JSONObject().put("eink", target.eink).put("signed_in", true).toString().toByteArray())
       }
     }
-    for (kept in files().filter { it.server == on && gone(it) }) {
+    // Tokens first, as in "target".
+    for (kept in files().filter { it.server == on && gone(it) }.sortedBy { it.kind != "token" }) {
       left += kept.key
       if (kept.file.delete() && kept.waits) counts.put(kept.account, counts.optInt(kept.account) + 1)
     }
@@ -516,7 +545,7 @@ class CaptureStore(
     val id = parts.getOrNull(4)
     val key = "${server}_${account}_$user"
     // Not known to be in a note.
-    val waits = kind == "note" || kind == "given" || kind == "sent"
+    val waits = kind == "note" || kind == "given" || kind == "sent" || kind == "read"
     val isNote = waits || kind == "done"
   }
 
