@@ -24,15 +24,16 @@ export interface Command extends Action {
 
 export interface PaletteItem extends Command {
   kind: string;
-  // A record's day or time after its kind: "Today", "12:00". Called only
-  // for the rows shown.
+  // A record's day, time or folder after its kind: "Today", "12:00". Called
+  // only for the rows shown.
   detail?: (() => string) | undefined;
   // The line of its text that matched, when its name doesn't say why it is
   // in the list. Called only for the rows shown.
   line?: (() => { text: string; query: string } | undefined) | undefined;
   // Its place among the actions offered while nothing is typed.
   suggested?: number | undefined;
-  // The record it names, for the right-click menu (menu_target.ts).
+  // The record it names, for the right-click menu (menu_target.ts) and to
+  // tell apart records with the same name.
   of?: { "data-ref": string } | { "data-routine": string } | undefined;
 }
 
@@ -135,7 +136,8 @@ const RECENT = 5;
 const TYPED_ACTIONS = 2;
 
 type Section = { title: string; start: number; items: PaletteItem[] };
-const itemKey = (i: PaletteItem) => `${i.kind}:${i.label}`;
+// A repeating task leaves a finished copy each time, so those share a row.
+const itemKey = (i: PaletteItem): string => (i.of && i.kind !== "Done" ? Object.values(i.of)[0]! : `${i.kind}:${i.label}`);
 
 export type PaletteNav = Pick<Nav, "go" | "page" | "task" | "routine" | "open">;
 
@@ -211,6 +213,13 @@ export function paletteSearch(props: SearchProps) {
       return { label: row.task.title, kind: taskKind(row.task), detail: () => taskDetail(s, row.task), glyph: taskGlyph(row.task), run: () => props.nav.task(row.task.id), of: { "data-ref": `task:${row.task.id}` } };
     });
   };
+  const folderOf = (note: PaletteItem) => {
+    const parent = s.pages.get(s.pages.get(itemKey(note).slice("page:".length))?.parent_id ?? "");
+    return parent ? noteTitle(parent) : "";
+  };
+  // Notes with the same name show their folders.
+  const withFolders = (list: PaletteItem[]) => list.map((i) =>
+    i.kind === "Note" && list.some((o) => o !== i && o.kind === "Note" && o.label === i.label) ? { ...i, detail: () => folderOf(i) } : i);
   const sections = createMemo((): Section[] => {
     const q = query().trim();
     const groups: [string, PaletteItem[]][] = [];
@@ -231,7 +240,7 @@ export function paletteSearch(props: SearchProps) {
       const actions = [...local(), ...loose()].filter((i) => !isRecord(i)).slice(0, known ? TYPED_ACTIONS : SHOWN);
       const ask = props.ask;
       const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", glyph: MessageSquare, keys: "Mod+J", run: () => ask(q) }] : [];
-      groups.push(["Results", records.slice(0, SHOWN)], ["Actions", [...actions, ...asking, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
+      groups.push(["Results", withFolders(records.slice(0, SHOWN))], ["Actions", [...actions, ...asking, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
     }
     let start = 0;
     return groups.filter(([, list]) => list.length).map(([title, list]) => {

@@ -197,6 +197,24 @@ describe("command palette", () => {
     expect(active()).toBe(before);
   });
 
+  it("shows each of two notes with the same name once, with its folder, and one row for the finished copies of a repeating task", async () => {
+    const page = (id: string, title: string, rest = {}) => ({ id, title, kind: "note", updated_at: "2026-11-01T10:00:00Z", tags: [], ...rest });
+    const notes = [page("p1", "Standup notes", { parent_id: "f1" }), page("p2", "Standup notes", { parent_id: "f2" }), page("p3", "Standup rota", { parent_id: "f1" })];
+    const { store } = await boot({ pages: [page("f1", "Band", { kind: "folder" }), page("f2", "Course", { kind: "folder" }), ...notes] });
+    const done = (id: string) => ({ id, title: "Standup prep", status: "done", tags: [] });
+    vi.spyOn(store, "search").mockResolvedValue({
+      query: "standup", pages: notes, tasks: [done("t1"), done("t2")], projects: [], routines: [], events: [], records: []
+    } as unknown as SearchResults);
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    fireEvent.input(await openField(), { target: { value: "standup" } });
+    await waitFor(() => expect(groups().find((g) => g.title === "Results")?.rows.sort()).toEqual([
+      ["Standup notes", "Note · Band"],
+      ["Standup notes", "Note · Course"],
+      ["Standup prep", "Done"],
+      ["Standup rota", "Note"]
+    ]), { timeout: SLOW });
+  });
+
   it("moves the highlight to the first result when only scattered letters matched before the server answered", async () => {
     const { store } = await boot();
     vi.spyOn(store, "search").mockResolvedValue({
