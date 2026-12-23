@@ -89,15 +89,17 @@ export function voiceService(): Service | undefined {
   if (navigator.vendor.startsWith("Apple")) return { id: "apple", name: "Apple" }
 }
 
-// Set once the person agreed to the service, on this device and for this
-// account.
-const answerKey = (service: Service, account: string) => `aquamarine.voice.${service.id}.${account}`
+// Set once the person agreed to the service, on this device and in this
+// workspace. `person` is `personKey` (suggest_setting.ts), or "" until it is
+// known who is signed in.
+const answerKey = (service: Service, person: string) => `aquamarine.voice.${service.id}.${person}`
 // Settings can be open beside a write box, so its switch follows the answer.
 const [answers, setAnswers] = createSignal(0)
-export const agreedTo = (service: Service, account: string) => (answers(), localStorage.getItem(answerKey(service, account)) !== null)
-export function saveAnswer(service: Service, account: string, agreed: boolean) {
-  if (agreed) localStorage.setItem(answerKey(service, account), "agreed")
-  else localStorage.removeItem(answerKey(service, account))
+export const agreedTo = (service: Service, person: string) => (answers(), !!person && localStorage.getItem(answerKey(service, person)) !== null)
+export function saveAnswer(service: Service, person: string, agreed: boolean) {
+  if (!person) return
+  if (agreed) localStorage.setItem(answerKey(service, person), "agreed")
+  else localStorage.removeItem(answerKey(service, person))
   setAnswers((n) => n + 1)
 }
 // "worked" once the service has returned words, or the browser version whose

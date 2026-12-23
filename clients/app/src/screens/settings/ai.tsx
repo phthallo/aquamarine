@@ -97,7 +97,7 @@ export function AiSettingsPanel(props: { store: Store }) {
         </div>
         <div class="group">
           <h2>While writing</h2>
-          <p class="group-hint">Set per device.</p>
+          <p class="group-hint">Saved on this device.</p>
           <WritingSuggestions store={props.store} />
           <SwitchRow label="Work out sums" checked={sumsOn()} onChange={saveSums}
             title="Shows the answer after a line like 25*18+120, 5 km in mi or today + 10 days. Works without AI." />
@@ -206,11 +206,16 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
     if (!chosen) setOn(savedAiSuggestions(props.store) ? savedAiSuggestions(props.store) === "on" : !value);
   });
   async function toggle(turnOn: boolean) {
-    if (turnOn && sealed()) {
-      if (!(await confirm("Send encrypted notes to AI?", { body: `${endpointsSentence(endpoints())} Only paragraphs you change are sent, without your other records.`, action: "Turn on" }))) return;
+    // Only hosts named in the question are kept: they count as agreed to once
+    // the notes are encrypted.
+    let hosts: string[] = [];
+    if (turnOn && (await notesSealed(props.store))) {
+      const named = endpoints();
+      if (!(await confirm("Send encrypted notes to AI?", { body: `${endpointsSentence(named)} Only paragraphs you change are sent, without your other records.`, action: "Turn on" }))) return;
+      hosts = named.map((e) => e.host);
+      setSealed(true);
     }
     chosen = true;
-    const hosts = turnOn ? endpoints().map((e) => e.host) : [];
     saveAiSuggestions(props.store, turnOn, hosts);
     setAgreed(hosts);
     setOn(turnOn);
@@ -218,7 +223,7 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
   const hint = () => {
     if (!props.enabled || !sealed()) return null;
     const sent = endpointsSentence(endpoints(), "When on, paragraphs you change are sent to");
-    return changed() ? `Off since a new endpoint was added. ${sent}` : sent;
+    return changed() && agreed().length ? `Off since a new endpoint was added. ${sent}` : sent;
   };
   return (
     <SwitchRow label="Check with AI" disabled={!props.enabled} checked={props.enabled && on() && !changed()} hint={hint()}

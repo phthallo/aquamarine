@@ -1,6 +1,7 @@
 import { createMemo, Show } from "solid-js";
 import { agreedTo, saveAnswer, voiceService } from "../../speech";
 import type { Store } from "../../store";
+import { personKey } from "../../suggest_setting";
 import { SwitchRow } from "./row";
 
 // Takes back the answer to the write box's question about the browser's
@@ -10,12 +11,12 @@ import { SwitchRow } from "./row";
 // the device refuses the language.
 export function VoiceRow(props: { store: Store }) {
   const service = voiceService();
-  const account = () => props.store.accountId ?? "";
-  const agreed = () => !!service && agreedTo(service, account());
+  const person = () => personKey(props.store) ?? "";
+  const agreed = () => !!service && agreedTo(service, person());
   const shown = createMemo<boolean>((was) => was || agreed(), false);
   return (
     <Show when={shown() && service}>{(s) => (
-      <SwitchRow label={`Use ${s().name} for voice`} checked={agreed()} onChange={(next) => saveAnswer(s(), account(), next)} />
+      <SwitchRow label={`Use ${s().name} for voice`} checked={agreed()} onChange={(next) => saveAnswer(s(), person(), next)} />
     )}</Show>
   );
 }

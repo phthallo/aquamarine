@@ -43,7 +43,8 @@ export function Composer(props: {
   // meanwhile.
   onSend: (text: string) => void | Promise<boolean>
   // Offers a microphone before Send where the browser can turn speech into
-  // text. Holds the account whose answer about the browser's service counts.
+  // text. Names the person and workspace whose answer about the browser's
+  // service counts.
   voice?: string
   onEscape?: (() => void) | undefined
   // Sending now queues behind work already running.

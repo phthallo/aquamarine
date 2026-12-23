@@ -81,7 +81,7 @@ describe("settings", () => {
     vi.stubGlobal("webkitSpeechRecognition", class { start() {} abort() {} });
     vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
     const LABEL = "Use Apple for voice";
-    const speech = createSpeech({ account: () => "a1", text: () => "", caret: () => 0, write: () => {} });
+    const speech = createSpeech({ account: () => "u1.a1", text: () => "", caret: () => 0, write: () => {} });
     await tick();
     const before = await open({}, "general");
     expect(before.rowOf("Start page")).toBeDefined();

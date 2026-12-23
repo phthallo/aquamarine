@@ -115,6 +115,8 @@ export function previewRecords(day: PreviewDay, date: string, timezone: string) 
 export class PreviewStore extends EventTarget {
   accountId = "preview";
   me: Me | null = null;
+  // Nobody is signed in here, so no consent is read or saved.
+  personId() { return null; }
   today: Today | null = null;
   tasks = new Map<string, Task>();
   pages = new Map<string, Page>();
