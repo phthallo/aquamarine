@@ -23,7 +23,7 @@ use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled}
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::{needs, tasks, workflows};
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, preferences, time};
 
 pub struct RunsController;
 
@@ -1142,23 +1142,14 @@ async fn create(
     if local {
         context.insert("device_loop".into(), json!(true));
     }
-    let id = Uuid::new_v4();
-    let conversation_id = conversation.as_ref().map_or(id, |c| c.conversation_id);
-    let now = time::now();
-    let run: AiRun = sqlx::query_as(&format!(
-        "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
-         conversation_id, status, transcript, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'running', '[]'::jsonb, $8, $8) RETURNING {COLUMNS}"
-    ))
-    .bind(id)
-    .bind(ctx.user.id)
-    .bind(ctx.account.id)
-    .bind(provider)
-    .bind(&prompt)
-    .bind(Value::Object(context))
-    .bind(conversation_id)
-    .bind(now)
-    .fetch_one(&mut *tx)
+    let run = insert(
+        &mut tx,
+        (ctx.account.id, ctx.user.id),
+        provider,
+        &prompt,
+        context,
+        conversation.as_ref().map(|c| c.conversation_id),
+    )
     .await?;
     if !local {
         agent::enqueue(&mut tx, run.id).await?;
@@ -1172,6 +1163,120 @@ async fn create(
         out.insert("device_loop".into(), offer);
     }
     Ok((StatusCode::ACCEPTED, Json(Value::Object(out))).into_response())
+}
+
+/// Saves a running run, which starts a conversation when given none.
+async fn insert(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    provider: Uuid,
+    prompt: &str,
+    context: Map<String, Value>,
+    conversation: Option<Uuid>,
+) -> Result<AiRun, sqlx::Error> {
+    let id = Uuid::new_v4();
+    sqlx::query_as(&format!(
+        "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
+         conversation_id, status, transcript, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'running', '[]'::jsonb, $8, $8) RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(user)
+    .bind(account)
+    .bind(provider)
+    .bind(prompt)
+    .bind(Value::Object(context))
+    .bind(conversation.unwrap_or(id))
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// An entry that `POST /journal` wrote, for the AI to read.
+pub(crate) struct WrittenEntry<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) at: NaiveDateTime,
+    pub(crate) page: Uuid,
+    pub(crate) anchor: &'a str,
+    /// Its text came from another app.
+    pub(crate) shared: bool,
+}
+
+/// Starts the capture run that the app would start for `entry`. `None` when
+/// the server can't make one: the entry is written all the same.
+pub(crate) async fn of_entry<C: Controller>(
+    conn: &mut PgConnection,
+    state: &AppState,
+    ctx: &Ctx<C>,
+    entry: WrittenEntry<'_>,
+) -> Result<Option<Uuid>, ApiError> {
+    let prompt = params::strip(entry.text);
+    if !ctx.user.ai_enabled || prompt.chars().count() > PROMPT_LIMIT {
+        return Ok(None);
+    }
+    let Some(provider) = providers::chosen(conn, ctx.user.id).await? else {
+        return Ok(None);
+    };
+    let local = providers::load(conn, provider)
+        .await?
+        .is_some_and(|p| p.local);
+    if local || rate_limited(state, ctx.user.id).is_err() {
+        return Ok(None);
+    }
+    let mut context = Map::new();
+    if entry.shared
+        && let Value::Object(outside) = Outside::elsewhere().to_context()
+    {
+        context.extend(outside);
+    }
+    let tiers = preferences::get(&ctx.account.preferences, "suggest_tiers");
+    for (key, value) in [
+        ("capture", json!(true)),
+        ("screen", json!("capture")),
+        ("written_at", json!(time::json(entry.at, ctx.zone))),
+        ("timezone", json!(ctx.zone.name())),
+        ("file_autonomy", tiers["file"].clone()),
+        ("journal_page_id", json!(entry.page.to_string())),
+        ("journal_anchor", json!(entry.anchor)),
+    ] {
+        context.insert(key.into(), value);
+    }
+    let owner = (ctx.account.id, ctx.user.id);
+    let run = insert(conn, owner, provider, prompt, context, None).await?;
+    agent::enqueue(conn, run.id).await?;
+    Ok(Some(run.id))
+}
+
+/// What an ended capture run asks of whoever follows it.
+pub(crate) struct Asked {
+    pub(crate) workflow: Option<Uuid>,
+    /// Text from outside can have asked for the workflow, so the member
+    /// starts it themselves.
+    pub(crate) outside: bool,
+    /// The message is only a request and leaves the daily note.
+    pub(crate) leaves_note: bool,
+    pub(crate) prompt: String,
+    pub(crate) zone: Tz,
+}
+
+pub(crate) async fn asked(conn: &mut PgConnection, run: Uuid) -> Result<Asked, sqlx::Error> {
+    let (prompt, context, stored): (String, Value, Value) =
+        sqlx::query_as("SELECT prompt, context, blocks FROM ai_runs WHERE id = $1")
+            .bind(run)
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok(Asked {
+        workflow: blocks::asked_workflow(&stored),
+        outside: context
+            .as_object()
+            .is_some_and(|context| Outside::of_context(context).any()),
+        leaves_note: blocks::leaves_note(&stored),
+        prompt,
+        zone: context["timezone"]
+            .as_str()
+            .and_then(|zone| zone.parse().ok())
+            .unwrap_or(Tz::UTC),
+    })
 }
 
 /// `DELETE /ai/runs/:id`: removes the conversation's first run and its

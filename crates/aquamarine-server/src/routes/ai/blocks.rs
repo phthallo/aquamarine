@@ -325,6 +325,27 @@ pub(super) fn start_workflow(
     )
 }
 
+/// The workflow that a run's stored blocks ask to start.
+pub(super) fn asked_workflow(blocks: &Value) -> Option<Uuid> {
+    let mut blocks = blocks.as_array()?.iter();
+    let block = blocks.find(|b| b["type"] == json!(WORKFLOW))?;
+    Uuid::parse_str(block["id"].as_str()?).ok()
+}
+
+/// Whether a run's stored blocks leave its message out of the daily note.
+/// One that asked for several workflows stays: only the last is stored.
+pub(super) fn leaves_note(blocks: &Value) -> bool {
+    let blocks = blocks.as_array().map(Vec::as_slice).unwrap_or_default();
+    blocks.iter().any(|b| b["type"] == json!(NOT_JOURNAL)) && !asked_several(blocks)
+}
+
+/// Whether a run asked for more workflows than the one its blocks keep.
+pub(super) fn asked_several(blocks: &[Value]) -> bool {
+    blocks
+        .iter()
+        .any(|b| b["type"] == json!(WORKFLOW) && b["more"] == json!(true))
+}
+
 /// Marks the workflow an answer starts as one the member starts themselves.
 pub(super) fn ask_before_start(answer: &mut Value) {
     for block in answer.as_array_mut().into_iter().flatten() {
@@ -715,10 +736,10 @@ pub(super) fn link(url: &str, text: &str) -> Option<Value> {
     Some(json!({ "type": "link", "url": url, "title": title, "site": site }))
 }
 
-/// Keeps the newest `suggest_actions`, `start_workflow` and
-/// `suggest_browser_task`, at most `LISTS_LIMIT` lists, the newest filing of
-/// each journal entry, one card for each link, and one journal block with the
-/// first link of the same words.
+/// Keeps the newest `suggest_actions`, `start_workflow` (with `more` when it
+/// takes the place of another workflow) and `suggest_browser_task`, at most
+/// `LISTS_LIMIT` lists, the newest filing of each journal entry, one card for
+/// each link, and one journal block with the first link of the same words.
 pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
     if block["type"] == json!("journal") {
         let earlier = stored
@@ -751,6 +772,13 @@ pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
         .map(Value::from)
         .contains(&block["type"])
     {
+        if block["type"] == json!(WORKFLOW)
+            && stored.iter().any(|b| {
+                b["type"] == block["type"] && (b["id"] != block["id"] || b["more"] == json!(true))
+            })
+        {
+            block["more"] = json!(true);
+        }
         stored.retain(|b| b["type"] != block["type"]);
     } else if stored
         .iter()

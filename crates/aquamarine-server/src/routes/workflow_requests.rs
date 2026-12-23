@@ -5,57 +5,54 @@
 //! workflow waits only for the run before it to end. Like "Run now", a
 //! request starts a paused workflow and ignores "Pause all background work"
 //! and the clock conditions. One that has not started by its `start_by`
-//! never does: its owner is told instead.
+//! never does: it waits for its owner's Run in Needs you.
 use chrono::{Days, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::ai::providers;
-use super::client_ids;
 use super::members::AgentRun;
 use super::workflows::{
     CLAIM_FOR, CLAIMABLE, MAX_START_FAILURES, MODEL_FREE, ON_DEVICE, Started,
     notify_first_fallback, save_not_started, start_requested,
 };
+use super::{client_ids, journal_runs};
 use crate::{ApiError, time};
 
 /// How long a request waits for a device before the server may take it.
 const UNCLAIMED_FOR: TimeDelta = TimeDelta::minutes(2);
 /// How long after it was asked a run may start, also past midnight.
 const START_WITHIN: TimeDelta = TimeDelta::minutes(15);
-/// The requests of one member that may wait at once.
-const MAX_WAITING: i64 = 20;
+/// The requests of one member that may wait at once, to start by themselves
+/// and, counted apart, for the member's Run.
+pub(super) const MAX_WAITING: i64 = 20;
 /// The requests one job starts, and the late ones it ends. The rest are left
 /// for the next minute.
 const PER_JOB: i64 = 100;
 const NOT_STARTED: &str = "This workflow could not be started 3 times in a row.";
-/// The error of a run that was asked for and had not started by its
-/// `start_by`.
-pub(super) const NOT_IN_TIME: &str = "This run could not start in time. Run it again if you still \
-     want it.";
 
 /// Until when a run asked for at `asked` may start by itself: the end of
 /// that day in the workspace's `zone`, or `START_WITHIN` later when that is
 /// past it.
-fn start_by(asked: NaiveDateTime, zone: Tz) -> NaiveDateTime {
+pub(super) fn start_by(asked: NaiveDateTime, zone: Tz) -> NaiveDateTime {
     let tomorrow = time::date_in(asked, zone) + Days::new(1);
     let day_ends = time::local(zone, tomorrow.and_time(chrono::NaiveTime::MIN));
     day_ends.max(asked + START_WITHIN)
 }
 
-/// Asks for the run `run` of the member's workflow, and answers the id of the
-/// run to look for: that of the request which waited before, if there is one,
-/// and otherwise `run`, also when that run was already made. `None` when
-/// `MAX_WAITING` of the member's wait already. The caller has checked that
-/// the workflow is the member's own and no proposal.
-#[expect(dead_code, reason = "the route that takes journal entries is next")]
+/// Asks for the run `run` of the member's workflow, to start before
+/// `start_by`, and answers the id of the run to look for: that of the request
+/// which waited before, if there is one, which then has until the later of the
+/// two times, and otherwise `run`, also when that run was already made. `None`
+/// when `MAX_WAITING` of the member's wait already. The caller has checked
+/// that the workflow is the member's own and no proposal.
 pub(super) async fn add(
     conn: &mut PgConnection,
     (workflow, user): (Uuid, Uuid),
     run: Uuid,
-    zone: Tz,
-) -> Result<Option<Uuid>, ApiError> {
+    start_by: NaiveDateTime,
+) -> Result<Option<Uuid>, sqlx::Error> {
     // Two at once would each count the others.
     client_ids::xact_lock(conn, &format!("workflow_requests:{user}")).await?;
     client_ids::xact_lock(conn, &run.to_string()).await?;
@@ -68,10 +65,17 @@ pub(super) async fn add(
             .bind(workflow)
             .fetch_optional(&mut *conn)
             .await?;
-    match before {
-        Some((waits, until)) if until > now => return Ok(Some(waits)),
-        Some((late, _)) => end_late(conn, late, now).await?,
-        None => {}
+    if let Some((earlier, until)) = before {
+        if until > now {
+            sqlx::query("UPDATE workflow_requests SET start_by = $2 WHERE run_id = $1")
+                .bind(earlier)
+                .bind(until.max(start_by))
+                .execute(&mut *conn)
+                .await?;
+            return Ok(Some(earlier));
+        }
+        // Too late to start by itself, as `run_waiting` would find.
+        leave_to_member(conn, earlier).await?;
     }
     let waiting: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM workflow_requests q JOIN workflows w ON w.id = q.workflow_id \
@@ -90,7 +94,7 @@ pub(super) async fn add(
     .bind(run)
     .bind(workflow)
     .bind(now)
-    .bind(start_by(now, zone))
+    .bind(start_by)
     .execute(&mut *conn)
     .await?;
     Ok(Some(run))
@@ -236,13 +240,8 @@ pub(super) async fn run_waiting(pool: &PgPool, now: NaiveDateTime) -> Result<(),
     .fetch_all(pool)
     .await?;
     for run in late {
-        let mut tx = pool.begin().await?;
-        match end_late(&mut tx, run, now).await {
-            Ok(()) => tx.commit().await?,
-            Err(error) => {
-                let error = error.body();
-                tracing::error!(%run, %error, "a run asked for too long ago could not be ended");
-            }
+        if let Err(error) = end_late(pool, run).await {
+            tracing::error!(%run, %error, "a run asked for too long ago could not be ended");
         }
     }
     let waiting: Vec<Uuid> = sqlx::query_scalar(&format!(
@@ -255,16 +254,21 @@ pub(super) async fn run_waiting(pool: &PgPool, now: NaiveDateTime) -> Result<(),
     .fetch_all(pool)
     .await?;
     for run in waiting {
-        if let Err(error) = start_one(pool, run, now).await {
-            let error = error.body();
-            tracing::error!(%run, %error, "a run asked for could not be started");
-            if let Err(error) = failed(pool, run, now).await {
-                let error = error.body();
-                tracing::error!(%run, %error, "the failed start could not be saved");
-            }
-        }
+        start_waiting(pool, run, now).await;
     }
     Ok(())
+}
+
+/// Starts the run `run` when it was asked for and is the server's to start.
+pub(super) async fn start_waiting(pool: &PgPool, run: Uuid, now: NaiveDateTime) {
+    if let Err(error) = start_one(pool, run, now).await {
+        let error = error.body();
+        tracing::error!(%run, %error, "a run asked for could not be started");
+        if let Err(error) = failed(pool, run, now).await {
+            let error = error.body();
+            tracing::error!(%run, %error, "the failed start could not be saved");
+        }
+    }
 }
 
 /// Locks the request's id, as `client_ids::made` does, and then its
@@ -390,7 +394,8 @@ async fn server_can(
 }
 
 /// Counts a start that failed. The `MAX_START_FAILURES`th in a row ends the
-/// request: left where it was, it would fail the same way every minute.
+/// request with a failed run, so that its owner is told: left where it was,
+/// it would fail the same way every minute.
 async fn failed(pool: &PgPool, run: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
     let mut tx = pool.begin().await?;
     let Some((workflow, _)) = hold(&mut tx, run).await? else {
@@ -404,38 +409,37 @@ async fn failed(pool: &PgPool, run: Uuid, now: NaiveDateTime) -> Result<(), ApiE
     .fetch_one(&mut *tx)
     .await?;
     if failures >= MAX_START_FAILURES {
-        end(&mut tx, workflow, run, NOT_STARTED, now).await?;
+        answered(&mut tx, run).await?;
+        // Another workspace's run with the id is one way for every start to fail.
+        let id = match made_here(&mut tx, workflow, run).await? {
+            Some(true) => None,
+            Some(false) => Some(Uuid::new_v4()),
+            None => Some(run),
+        };
+        if let Some(id) = id {
+            save_not_started(&mut tx, workflow, id, NOT_STARTED, now).await?;
+        }
     }
     tx.commit().await?;
     Ok(())
 }
 
-/// Ends the request for the run `run` if its time to start has passed.
-async fn end_late(conn: &mut PgConnection, run: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
-    let Some((workflow, _)) = hold(conn, run).await? else {
-        return Ok(());
-    };
-    end(conn, workflow, run, NOT_IN_TIME, now).await
+async fn end_late(pool: &PgPool, run: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    leave_to_member(&mut tx, run).await?;
+    tx.commit().await
 }
 
-/// Replaces the request, which the caller holds, with a run that failed with
-/// `error`, so that its owner is told. When its run was made after all, only
-/// deletes it. The failed run gets another id when `run` is another
-/// workspace's, which is one way for every start to fail.
-async fn end(
-    conn: &mut PgConnection,
-    workflow: Uuid,
-    run: Uuid,
-    error: &str,
-    now: NaiveDateTime,
-) -> Result<(), ApiError> {
-    answered(conn, run).await?;
-    let id = match made_here(conn, workflow, run).await? {
-        Some(true) => return Ok(()),
-        Some(false) => Uuid::new_v4(),
-        None => run,
-    };
-    save_not_started(conn, workflow, id, error, now).await
+/// Leaves a run whose time to start has passed to the member's Run in Needs
+/// you, unless it was made after all.
+async fn leave_to_member(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    if let Some((workflow, _)) = hold(conn, run).await? {
+        answered(conn, run).await?;
+        if made_here(conn, workflow, run).await? != Some(true) {
+            journal_runs::wait_for_member(conn, run, workflow).await?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

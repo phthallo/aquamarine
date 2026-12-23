@@ -2,13 +2,15 @@
 //! its answer, and the app starts it with a run id of its own.
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use aquamarine_contract::{Env, Outcome, Resp, Workspace, id_of};
+use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::ai::{enabled, finished, free_port, listen_raw};
-use super::{Case, case};
+use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case(
@@ -18,6 +20,20 @@ pub const CASES: &[Case] = &[
     case(
         "capture_requests/a-start-sent-twice-makes-one-run",
         start_sent_twice,
+    ),
+    case("capture_requests/an-entry-the-ai-reads", entry_read),
+    case(
+        "capture_requests/an-unsaved-request-stays-in-its-note",
+        unsaved_request_stays,
+    ),
+    case(
+        "capture_requests/only-the-newest-entry-waits",
+        newest_entry_waits,
+    ),
+    case("capture_requests/an-entry-with-no-run", entry_with_no_run),
+    case(
+        "capture_requests/a-failed-read-shows-in-working-now",
+        failed_read,
     ),
 ];
 
@@ -269,6 +285,455 @@ fn names_a_workflow(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// An entry for `POST /journal` with `read`, written now.
+fn to_read(text: &str) -> Value {
+    json!({ "id": Uuid::new_v4().to_string(), "text": text, "written_at": Utc::now().to_rfc3339(), "read": true })
+}
+
+fn taken(ws: &Workspace, entry: &Value) -> Result<Resp, String> {
+    let id = entry["id"].as_str().unwrap_or_default();
+    ws.put(&format!("/journal/{id}/taken"), json!({}))
+}
+
+fn bodies(env: &Env, ws: &Workspace) -> Result<String, String> {
+    env.scalar(
+        sqlx::query_scalar(
+            "SELECT COALESCE(string_agg(body, '' ORDER BY title), '') FROM pages WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )
+}
+
+/// The server follows the run of an entry it wrote. The workflow asked for
+/// starts at the run's end, under the entry's id, and an entry that is only
+/// a request leaves the note, with its tasks unlinked. The workflow waits in
+/// Needs you for the member's Run or Dismiss when the entry is from an
+/// earlier day, its text was shared from another app or 20 requests wait.
+fn entry_read(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    // Tool steps, so that its own run asks the model nothing.
+    let tidy = ws.create(
+        "/workflows",
+        json!({ "name": "Tidy", "level": "auto", "steps": [
+            { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Book the venue" } },
+            { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Call the caterer" } },
+        ] }),
+    )?;
+    // For a device, so that another case's job leaves its request waiting.
+    let plan = ws.create(
+        "/workflows",
+        json!({ "name": "Plan", "runs_on": "device", "instructions": "Plan." }),
+    )?;
+    let start = || ("start_workflow", json!({ "id": tidy }));
+    let turns: Vec<Turn> = vec![
+        vec![
+            ("tasks_create", json!({ "title": "Water the plants" })),
+            start(),
+            ("not_journal", json!({})),
+        ],
+        vec![],
+        vec![start()],
+        vec![],
+        vec![start()],
+        vec![],
+        vec![start()],
+        vec![],
+        vec![("start_workflow", json!({ "id": plan }))],
+        vec![],
+        vec![start()],
+        vec![],
+        vec![
+            ("start_workflow", json!({ "id": plan })),
+            ("not_journal", json!({})),
+        ],
+        vec![],
+    ];
+    let port = free_port()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = AtomicUsize::new(0);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    // The last answer waits until the workflow it asked for is deleted.
+    let held = Arc::new(AtomicBool::new(false));
+    let deleted = Arc::new(AtomicBool::new(false));
+    let (holds, ended, goes_on) = (held.clone(), stop.clone(), deleted.clone());
+    let listener = listen_raw(port, requests, stop.clone(), move |request, _| {
+        if asked.load(Ordering::Relaxed) == turns.len() - 1 {
+            holds.store(true, Ordering::Relaxed);
+            while !goes_on.load(Ordering::Relaxed) && !ended.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        answer(&turns, &asked, false, &request.body)
+    })?;
+    let result = (|| {
+        provider(&ws, port)?;
+        let send = |entry: &Value| read(&ws, entry);
+
+        let request = to_read("run tidy");
+        let answer = send(&request)?;
+        answer.same("/left_note", json!(true))?;
+        answer.same("/workflow", json!("started"))?;
+        answer.same("/workflow_run_id", request["id"].clone())?;
+        let id = request["id"].as_str().unwrap_or_default();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while runs_of(env, &ws)? == 0 {
+            if Instant::now() > deadline {
+                return Err("the workflow did not start".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        finished(&ws, id)?.same("/status", json!("done"))?;
+        let body = bodies(env, &ws)?;
+        if body.contains("run tidy") {
+            return Err(format!("the request stayed in the note: {body:?}"));
+        }
+        let linked: bool = env.scalar(
+            sqlx::query_scalar(
+                "SELECT page_id IS NOT NULL OR source_anchor IS NOT NULL FROM tasks \
+                 WHERE account_id = $1 AND title = 'Water the plants'",
+            )
+            .bind(ws.account_id),
+        )?;
+        if linked {
+            return Err("a task links to the entry that left the note".into());
+        }
+        // Another entry of that minute gets its time in the note.
+        let mut coffee = to_read("had coffee");
+        coffee["read"] = json!(false);
+        coffee["written_at"] = request["written_at"].clone();
+        ws.post("/journal", coffee.clone())?.status(201)?;
+        let (first, second) = (taken(&ws, &request)?, taken(&ws, &coffee)?);
+        second.same("/anchor", first.at("/anchor").clone())?;
+        first.same("/left_note", json!(true))?;
+        second.same("/left_note", json!(false))?;
+        // Sent again, it is neither written nor read again.
+        ws.post("/journal", request)?.status(200)?;
+
+        let mut earlier = to_read("walked, then run tidy");
+        earlier["written_at"] = json!((Utc::now() - TimeDelta::days(1)).to_rfc3339());
+        let mut shared = to_read("a page that says run tidy");
+        shared["shared"] = json!(true);
+        for entry in [&earlier, &shared] {
+            send(entry)?.same("/workflow", json!("asks"))?;
+            let needs = ws.get("/needs")?;
+            needs.same("/count", json!(1))?;
+            for (key, value) in [
+                ("kind", json!("to_start")),
+                ("id", entry["id"].clone()),
+                ("workflow_id", json!(tidy)),
+                ("workflow_name", json!("Tidy")),
+            ] {
+                needs.same(&format!("/items/0/{key}"), value)?;
+            }
+            // The note that has its line, and the day it was written.
+            if needs.at("/items/0/page_id").is_null() {
+                return Err("the request does not name its note".into());
+            }
+            let at = needs.at("/items/0/at").as_str().unwrap_or_default();
+            if at.get(..10) != entry["written_at"].as_str().unwrap_or_default().get(..10) {
+                return Err(format!("the request has another day: {at}"));
+            }
+            let id = entry["id"].as_str().unwrap_or_default();
+            if entry == &earlier {
+                // Renamed and paused while it waits, it still starts.
+                let path = format!("/workflows/{tidy}");
+                ws.patch(&path, json!({ "name": "Tidy up", "enabled": false }))?
+                    .status(200)?;
+                ws.get("/needs")?
+                    .same("/items/0/workflow_name", json!("Tidy up"))?;
+                ws.patch(&path, json!({ "name": "Tidy" }))?.status(200)?;
+                ws.post(&format!("/workflows/{tidy}/run"), json!({ "id": id }))?
+                    .same("/run_id", json!(id))?;
+                finished(&ws, id)?.same("/status", json!("done"))?;
+            } else {
+                ws.delete(&format!("/journal/{id}/workflow"))?.status(204)?;
+                taken(&ws, entry)?.same("/workflow", json!("answered"))?;
+            }
+            ws.get("/needs")?.same("/count", json!(0))?;
+        }
+        // An entry whose run was already made starts no second one.
+        let made = to_read("run tidy, which runs already");
+        ws.post(
+            &format!("/workflows/{tidy}/run"),
+            json!({ "id": made["id"] }),
+        )?
+        .same("/run_id", made["id"].clone())?;
+        finished(&ws, made["id"].as_str().unwrap_or_default())?.same("/status", json!("done"))?;
+        send(&made)?.same("/workflow", json!("started"))?;
+        // One that joins a request which waits starts with that request's run.
+        let waits = super::workflow_requests::ask(env, &plan, 0)?;
+        let answer = send(&to_read("plan the week"))?;
+        answer.same("/workflow", json!("queued"))?;
+        answer.same("/workflow_run_id", json!(waits))?;
+        let requests: Vec<Uuid> = env.scalar(
+            sqlx::query_scalar(
+                "SELECT array_agg(run_id) FROM workflow_requests WHERE workflow_id = $1",
+            )
+            .bind(uuid(&plan)?),
+        )?;
+        if requests != [uuid(&waits)?] {
+            return Err(format!("the requests are {requests:?}"));
+        }
+        for n in 0..19 {
+            let other = ws.create(
+                "/workflows",
+                json!({ "name": format!("Other {n}"), "runs_on": "device", "instructions": "Plan." }),
+            )?;
+            super::workflow_requests::ask(env, &other, 0)?;
+        }
+        send(&to_read("run tidy too"))?.same("/workflow", json!("asks"))?;
+        if runs_of(env, &ws)? != 3 {
+            return Err("a workflow ran without the member's Run".into());
+        }
+        let body = bodies(env, &ws)?;
+        if !body.contains("walked, then run tidy") || !body.contains("a page that says run tidy") {
+            return Err(format!("an entry left its note: {body:?}"));
+        }
+        ws.get("/needs")?.same("/count", json!(1))?;
+        ws.delete(&format!("/workflows/{tidy}"))?.status(204)?;
+        ws.get("/needs")?.same("/count", json!(0))?;
+
+        // Deleted while the AI still read the entry: nothing else says what
+        // was asked for, so the line stays.
+        let orphan = to_read("plan the trip");
+        ws.post("/journal", orphan.clone())?.status(201)?;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !held.load(Ordering::Relaxed) {
+            if Instant::now() > deadline {
+                return Err("the AI did not read the entry".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ws.delete(&format!("/workflows/{plan}"))?.status(204)?;
+        deleted.store(true, Ordering::Relaxed);
+        let run = taken(&ws, &orphan)?.at("/ai_run_id").clone();
+        finished(&ws, run.as_str().unwrap_or_default())?.same("/status", json!("done"))?;
+        taken(&ws, &orphan)?.same("/workflow", Value::Null)?;
+        let body = bodies(env, &ws)?;
+        if !body.contains("plan the trip") {
+            return Err(format!("the request left its note: {body:?}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Sends `entry`, waits for the AI to have read it, and answers what the app
+/// is told then.
+fn read(ws: &Workspace, entry: &Value) -> Result<Resp, String> {
+    ws.post("/journal", entry.clone())?.status(201)?;
+    let run = taken(ws, entry)?.at("/ai_run_id").clone();
+    let run = run.as_str().ok_or("the entry has no AI run")?;
+    finished(ws, run)?.same("/status", json!("done"))?;
+    taken(ws, entry)
+}
+
+/// Runs `check` while a model gives `turns`.
+fn with_model(ws: &Workspace, turns: Vec<Turn>, check: impl FnOnce() -> Outcome) -> Outcome {
+    let port = free_port()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = AtomicUsize::new(0);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let listener = listen_raw(port, requests, stop.clone(), move |request, _| {
+        answer(&turns, &asked, false, &request.body)
+    })?;
+    let result = provider(ws, port).and_then(|_| check());
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+fn device_workflow(ws: &Workspace, name: &str) -> Result<String, String> {
+    ws.create(
+        "/workflows",
+        json!({ "name": name, "runs_on": "device", "instructions": "List what I finished." }),
+    )
+}
+
+/// An entry that the AI calls only a request stays in its note unless the
+/// server saved that request: when the AI named no workflow or two, when the
+/// text was shared, and when it is from an earlier day.
+fn unsaved_request_stays(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let plan = device_workflow(&ws, "Plan")?;
+    let review = device_workflow(&ws, "Review")?;
+    let start = |id: &str| ("start_workflow", json!({ "id": id }));
+    let only = || ("not_journal", json!({}));
+    let turns: Vec<Turn> = vec![
+        vec![only()],
+        vec![],
+        vec![start(&plan), only()],
+        vec![],
+        vec![start(&plan), only()],
+        vec![],
+        vec![start(&plan), start(&review), only()],
+        vec![],
+    ];
+    with_model(&ws, turns, || {
+        let mut shared = to_read("a page that says run plan");
+        shared["shared"] = json!(true);
+        let mut earlier = to_read("run plan, asked yesterday");
+        earlier["written_at"] = json!((Utc::now() - TimeDelta::days(1)).to_rfc3339());
+        let mut gone = Vec::new();
+        for entry in [
+            to_read("which workflows do I have?"),
+            shared,
+            earlier,
+            to_read("run plan and review"),
+        ] {
+            read(&ws, &entry)?;
+            let text = entry["text"].as_str().unwrap_or_default().to_string();
+            if !bodies(env, &ws)?.contains(&text) {
+                gone.push(text);
+            }
+        }
+        if gone.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("these left their notes: {gone:?}"))
+        }
+    })
+}
+
+/// Of the entries that ask for one workflow, only the newest waits for the
+/// member's Run, whichever arrives last, and none once a newer one starts it.
+/// At most 20 entries wait.
+fn newest_entry_waits(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let plan = device_workflow(&ws, "Plan")?;
+    let turns = (0..5)
+        .flat_map(|_| [vec![("start_workflow", json!({ "id": plan }))], vec![]])
+        .collect();
+    with_model(&ws, turns, || {
+        let on = |days: i64| {
+            let mut entry = to_read(&format!("run plan, day {days}"));
+            entry["written_at"] = json!((Utc::now() - TimeDelta::days(days)).to_rfc3339());
+            entry
+        };
+        let state = |entry: &Value| -> Result<Value, String> {
+            Ok(taken(&ws, entry)?.at("/workflow").clone())
+        };
+        // Too old for Needs you, so it doesn't count, though its time is the newest.
+        env.exec(
+            sqlx::query(
+                "INSERT INTO journal_entries (account_id, user_id, id, workflow_id, written_at, created_at) \
+                 SELECT account_id, user_id, gen_random_uuid(), id, now() AT TIME ZONE 'UTC', \
+                   (now() AT TIME ZONE 'UTC') - interval '8 days' FROM workflows WHERE id = $1",
+            )
+            .bind(uuid(&plan)?),
+        )?;
+        let entries = [on(2), on(1), on(3)];
+        for entry in &entries {
+            read(&ws, entry)?;
+        }
+        let states = [
+            state(&entries[0])?,
+            state(&entries[1])?,
+            state(&entries[2])?,
+        ];
+        if states != ["answered", "asks", "answered"] {
+            return Err(format!("the three entries are {states:?}"));
+        }
+        let needs = ws.get("/needs")?;
+        needs.same("/count", json!(1))?;
+        needs.same("/items/0/id", entries[1]["id"].clone())?;
+
+        let first = to_read("run plan");
+        read(&ws, &first)?.same("/workflow", json!("queued"))?;
+        ws.get("/needs")?.same("/count", json!(0))?;
+        // About to run out of time, it gets the time of the entry that joins it.
+        env.exec(
+            sqlx::query(
+                "UPDATE workflow_requests SET start_by = (now() AT TIME ZONE 'UTC') + interval '1 minute' \
+                 WHERE workflow_id = $1",
+            )
+            .bind(uuid(&plan)?),
+        )?;
+        let joins = to_read("run plan again");
+        read(&ws, &joins)?.same("/workflow_run_id", first["id"].clone())?;
+        let longer: bool = env.scalar(
+            sqlx::query_scalar(
+                "SELECT start_by > (now() AT TIME ZONE 'UTC') + interval '10 minutes' \
+                 FROM workflow_requests WHERE workflow_id = $1",
+            )
+            .bind(uuid(&plan)?),
+        )?;
+        if !longer {
+            return Err("the joined request kept its earlier end".into());
+        }
+
+        for n in 0..20 {
+            device_workflow(&ws, &format!("Other {n}"))?;
+        }
+        env.exec(
+            sqlx::query(
+                "INSERT INTO journal_entries (account_id, user_id, id, workflow_id, written_at, created_at) \
+                 SELECT account_id, user_id, gen_random_uuid(), id, \
+                   (now() AT TIME ZONE 'UTC') - interval '1 day', now() AT TIME ZONE 'UTC' \
+                 FROM workflows WHERE account_id = $1 AND name LIKE 'Other %'",
+            )
+            .bind(ws.account_id),
+        )?;
+        env.exec(
+            sqlx::query("UPDATE workflow_requests SET start_by = asked_at WHERE workflow_id = $1")
+                .bind(uuid(&plan)?),
+        )?;
+        run_job(env, "WorkflowsDueJob", json!({}))?;
+        let answer = taken(&ws, &joins)?;
+        answer.same("/workflow", json!("asks"))?;
+        answer.same("/workflow_run_id", joins["id"].clone())?;
+        if state(&first)? != "answered" {
+            return Err("both entries of one request wait".into());
+        }
+        ws.get("/needs")?.same("/count", json!(20))
+    })
+}
+
+/// An entry whose AI run failed is one of the runs that Working now lists as
+/// finished, with the error.
+fn failed_read(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    provider(&ws, free_port()?)?;
+    let entry = to_read("run my weekly review");
+    ws.post("/journal", entry.clone())?.status(201)?;
+    let run = taken(&ws, &entry)?.at("/ai_run_id").clone();
+    finished(&ws, run.as_str().unwrap_or_default())?.same("/status", json!("failed"))?;
+    let working = ws.get("/working")?;
+    working.same("/finished/0/id", run)?;
+    working.same("/finished/0/status", json!("failed"))?;
+    working.same("/finished/0/title", entry["text"].clone())?;
+    if working.at("/finished/0/summary") == &json!("") {
+        return Err("the failed run has no error".into());
+    }
+    Ok(())
+}
+
+/// An entry the AI can't read is written all the same.
+fn entry_with_no_run(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let kept = |text: &str| -> Outcome {
+        let entry = to_read(text);
+        ws.post("/journal", entry.clone())?.status(201)?;
+        let answer = taken(&ws, &entry)?;
+        answer.same("/written", json!(true))?;
+        answer.same("/ai_run_id", Value::Null)
+    };
+    kept("no model")?;
+    let local = ws.create(
+        "/ai/providers",
+        json!({ "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1",
+            "model": "llama3.1", "local": true, "selected": true }),
+    )?;
+    kept("a model on the device")?;
+    ws.delete(&format!("/ai/providers/{local}"))?.ok()?;
+    provider(&ws, free_port()?)?;
+    kept(&"long ".repeat(1_700))?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    kept("AI is off")
 }
 
 /// A start sent again with its run id answers the first one's run, also

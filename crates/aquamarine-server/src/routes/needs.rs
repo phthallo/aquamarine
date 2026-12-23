@@ -1,7 +1,8 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
 //! workflow's proposed changes as one set, the questions the AI asked
 //! that nobody has answered, the workflows paused after 3 failures, the
-//! workflows the member's AI limits stopped, and the browser tasks that
+//! workflows the member's AI limits stopped, the workflows a journal entry
+//! asked for that wait for the member's Run, and the browser tasks that
 //! wait for an answer, which only their Task tab takes. Suggestions an
 //! extension or this device makes (Today's tray, People proposals, the
 //! journal sweep) live on the device and are counted there.
@@ -38,8 +39,9 @@ pub fn router() -> Router<AppState> {
 
 /// The changes a set lists; the rest are counted.
 const ITEMS: i64 = 50;
-/// A question left this long is no longer waiting.
-const QUESTION_DAYS: i32 = 7;
+/// A question, or a workflow an entry asked for, left this long is no longer
+/// waiting.
+pub(super) const QUESTION_DAYS: i32 = 7;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -103,8 +105,17 @@ fn capped_sql() -> String {
 const BROWSER_SQL: &str = "r.account_id = $1 AND r.user_id = $2 AND t.phase = 'active' \
      AND jsonb_array_length(t.state -> 'waiting') > 0";
 
-/// How many sets, questions, paused and capped workflows and browser tasks
-/// wait for member `user`: the count `/needs` answers.
+/// A workflow that a journal entry asked for and that waits for Run, by
+/// `journal_entries` row `e`.
+fn to_start_sql() -> String {
+    format!(
+        "e.account_id = $1 AND e.user_id = $2 AND e.workflow_id IS NOT NULL \
+         AND e.created_at > now() AT TIME ZONE 'UTC' - interval '{QUESTION_DAYS} days'"
+    )
+}
+
+/// How many sets, questions, paused, capped and asked for workflows and
+/// browser tasks wait for member `user`: the count `/needs` answers.
 pub(crate) async fn count(
     conn: &mut sqlx::PgConnection,
     account: Uuid,
@@ -115,11 +126,13 @@ pub(crate) async fn count(
          + (SELECT count(*) FROM ai_runs r WHERE {}) \
          + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL}) \
          + (SELECT count(*) FROM workflows w {LAST_RUN} WHERE {}) \
+         + (SELECT count(*) FROM journal_entries e WHERE {}) \
          + (SELECT count(*) FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id \
             WHERE {BROWSER_SQL})",
         waiting_sql(),
         question_sql(),
-        capped_sql()
+        capped_sql(),
+        to_start_sql()
     ))
     .bind(account)
     .bind(user)
@@ -153,6 +166,7 @@ async fn index(
     let question = question_sql();
     let paused = PAUSED_SQL;
     let capped = capped_sql();
+    let to_start = to_start_sql();
     let mut conn = state.pool.acquire().await?;
     let count = count(&mut conn, ctx.account.id, ctx.user.id).await?;
     let rows = sqlx::query(&format!(
@@ -180,6 +194,12 @@ async fn index(
            SELECT 'capped', w.id, last.created_at, 1, NULL, w.name, \
              jsonb_build_object('error', last.error), NULL, {AGENT} \
            FROM workflows w {LAST_RUN} WHERE {capped} \
+           UNION ALL \
+           SELECT 'to_start', e.id, COALESCE(e.written_at, e.created_at), 1, NULL, w.name, \
+             jsonb_build_object('workflow_id', w.id, 'page_id', p.id), NULL, NULL \
+           FROM journal_entries e JOIN workflows w ON w.id = e.workflow_id \
+           LEFT JOIN pages p ON p.id = e.page_id AND p.archived_at IS NULL \
+             AND strpos(p.body, e.anchor) > 0 WHERE {to_start} \
            UNION ALL \
            SELECT 'browser', r.id, \
              to_timestamp((t.state #>> '{{waiting,0,at}}')::bigint / 1000.0) AT TIME ZONE 'UTC', \
@@ -220,6 +240,14 @@ async fn index(
         } else if kind == "browser" {
             // `id` is the run's.
             item["browser"] = json!(browser::infos(&mut conn, &[id]).await?.remove(&id));
+        } else if kind == "to_start" {
+            // `id` is the entry's, which its run takes, and `at` when it was
+            // written. `page_id` is null once its line has left the note.
+            let asked: Value = row
+                .try_get::<Option<Value>, _>("question")?
+                .unwrap_or_default();
+            item["workflow_id"] = asked["workflow_id"].clone();
+            item["page_id"] = asked["page_id"].clone();
         } else if kind == "paused" || kind == "capped" {
             // `id` is the workflow's.
             let last: Value = row
