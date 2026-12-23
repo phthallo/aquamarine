@@ -19,6 +19,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::extensions::routable;
 use super::pages::{like_escape, locked};
 use super::records::EVENT_COLUMNS as COLUMNS;
 use super::tasks::{self, Ws};
@@ -368,11 +369,7 @@ impl Event {
         {
             errors.push("Timezone is not a known timezone".to_string());
         }
-        if self
-            .extension_id
-            .as_deref()
-            .is_some_and(|e| !tasks::valid_extension_id(e))
-        {
+        if self.extension_id.as_deref().is_some_and(|e| !routable(e)) {
             errors.push("Extension is invalid".to_string());
         }
         if self

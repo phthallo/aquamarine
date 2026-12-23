@@ -19,6 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::Value;
 
+use super::extensions::routable;
 use super::home::{FONT_PRELOAD, Section, SitePage, nonce, site_response};
 use super::web_app::{content_type, public_cache_control, safe_path, send_file};
 use crate::browser::{Browser, esc};
@@ -61,17 +62,6 @@ async fn file(Path(path): Path<String>, headers: HeaderMap) -> Response {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     }
     response
-}
-
-/// An extension id as the app's manifest check allows it
-/// (`^[a-z0-9][a-z0-9-]{1,63}$`), so an install link carries nothing else.
-pub(super) fn valid_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    (2..=64).contains(&bytes.len())
-        && bytes[0] != b'-'
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
 /// One gallery entry: the index's fields and what its manifest asks for.
@@ -135,7 +125,7 @@ fn entries(index: &Value, manifest: impl Fn(&str) -> Option<Value>) -> Vec<Entry
         .filter_map(|raw| {
             let id = text(raw, "id");
             let name = text(raw, "name");
-            if !valid_id(&id) || name.is_empty() {
+            if !routable(&id) || name.is_empty() {
                 return None;
             }
             let folder = folder_of(raw)?;
@@ -434,7 +424,7 @@ pub(super) async fn llms_section(base_url: &str) -> String {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{entries, markdown, page, valid_id};
+    use super::{entries, markdown, page, routable};
 
     fn index() -> Value {
         json!([
@@ -516,7 +506,7 @@ mod tests {
     #[test]
     fn install_ids_are_the_apps_extension_ids() {
         for id in ["recipes", "word-count", "a1", "1a"] {
-            assert!(valid_id(id), "{id}");
+            assert!(routable(id), "{id}");
         }
         let long = "a".repeat(65);
         for id in [
@@ -530,7 +520,7 @@ mod tests {
             "a b",
             long.as_str(),
         ] {
-            assert!(!valid_id(id), "{id}");
+            assert!(!routable(id), "{id}");
         }
     }
 }
