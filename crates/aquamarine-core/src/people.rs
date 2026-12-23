@@ -204,7 +204,7 @@ pub(crate) fn same_name(word: &str, name: &str) -> bool {
 
 /// First names that are also everyday words. Alone, they name someone only
 /// when capitalised and not at the start of a sentence.
-const EVERYDAY: &[&str] = &[
+pub const EVERYDAY: &[&str] = &[
     "will", "mark", "may", "june", "april", "august", "bill", "rose", "grace", "hope", "joy",
     "faith", "pat", "rich", "frank", "art", "sue", "dawn", "eve", "ray", "jack", "guy", "max",
     "sky", "summer", "rob", "sandy", "penny", "holly", "ivy", "iris", "lily", "daisy", "amber",
