@@ -26,6 +26,7 @@ import { Segmented } from "~/ui/segmented";
 import { NARROW, useMedia, useTileSize } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, notice, undoNote } from "../notify";
+import { fitTables } from "../table_fit";
 import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
@@ -1405,7 +1406,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         {/* Until the editor's chunk arrives (a tab restored on reload), the
             text is drawn as the editor will show it. */}
         <Suspense fallback={<Show when={!props.source}>
-          <div class="rich-host"><div class="rich prose" innerHTML={render(props.body, { exists: (t: string) => linkTarget()(t) != null, attachment: store().attachments.lookup })} /></div>
+          <div class="rich-host"><div class="rich prose" innerHTML={render(props.body, { exists: (t: string) => linkTarget()(t) != null, attachment: store().attachments.lookup })} ref={(el) => fitTables(el)} /></div>
         </Show>}>
           <Show
             when={props.source}
@@ -1487,6 +1488,7 @@ function Reader(props: { store: Store; body: string; onEdit: () => void; openLin
   const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
+  const drawn = (el: HTMLDivElement) => { prose = el; fitTables(el); };
 
   function click(e: MouseEvent) {
     const image = (e.target as HTMLElement).closest<HTMLElement>("img[data-attachment]");
@@ -1526,11 +1528,11 @@ function Reader(props: { store: Store; body: string; onEdit: () => void; openLin
     <>
       <PropertyList store={props.store} entries={props_()} />
       <Show when={props.body.trim()} fallback={<button type="button" class="empty-body" onClick={props.onEdit}>Empty note</button>}>
-        <Show when={props.ink} fallback={<div class="prose" innerHTML={html()} onClick={click} ref={prose} />}>
+        <Show when={props.ink} fallback={<div class="prose" innerHTML={html()} onClick={click} ref={drawn} />}>
           {(ink) => (
-            <Suspense fallback={<div class="prose" innerHTML={html()} onClick={click} ref={prose} />}>
+            <Suspense fallback={<div class="prose" innerHTML={html()} onClick={click} ref={drawn} />}>
               <InkSurface store={props.store} target={ink().target} tool={ink().tool} setTool={ink().setTool} version={html}>
-                <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
+                <div class="prose" innerHTML={html()} onClick={click} ref={drawn} />
               </InkSurface>
             </Suspense>
           )}

@@ -1,0 +1,36 @@
+/* Nothing in a note is wider than a phone. */
+.doc .prose { overflow-wrap: break-word; }
+:root[data-phone="on"] .doc .prose pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+:root[data-phone="on"] .doc .prose table:not([data-stacked]) :is(th, td) { padding: 6px 8px; }
+:root[data-phone="on"] .doc .rich .table-block { padding-right: 0; }
+
+/* The width of the names' column, set on a cell in its own text's size. */
+@property --names { syntax: "<length>"; inherits: true; initial-value: 0px; }
+
+/* A table whose columns don't fit (table_fit.ts). A row with a td is a
+   block of values; one with only th cells names the columns. */
+:root .doc .prose table[data-stacked] { display: block; width: 100%; overflow-x: visible; overflow-wrap: anywhere; }
+.doc .prose table[data-stacked] > * { display: block; }
+.doc .prose table[data-stacked] > * > tr { display: block; padding: 8px 12px; }
+.doc .prose table[data-stacked] > thead > tr,
+.doc .prose table[data-stacked] > tbody > tr:not(:last-child) { border-bottom: 2px solid var(--bg); }
+.doc .prose table[data-stacked] > * > tr > * { border: 0; text-align: left !important; }
+.doc .prose table[data-stacked] > * > tr > th { display: inline-block; max-width: 100%; padding: 2px 14px 2px 0; color: var(--ink-3); font-size: var(--text-sm); }
+.doc .prose table[data-stacked] > * > tr:has(> td) > * { display: flow-root; padding: 3px 0; color: inherit; font-size: inherit; }
+.doc .prose table[data-stacked="named"] > * > tr:has(> td) > :not(:first-child) { --names: 7.5em; padding-left: min(44%, var(--names)); }
+.doc .prose table[data-stacked] > * > tr:has(> td) > :first-child { font-weight: 500; }
+.doc .prose table[data-stacked="named"] > * > tr > [data-label]::before { content: attr(data-label); color: var(--ink-3); font-size: var(--text-sm); font-weight: 400; line-height: 1lh; }
+/* 44/56 of the text beside it is 44% of the row. */
+.doc .prose table[data-stacked="named"] > * > tr > [data-label]:not(:first-child)::before { float: left; width: calc(min(4400% / 56, var(--names)) - 8px); margin-left: calc(-1 * min(4400% / 56, var(--names))); }
+/* The title shows no name, but a screen reader says it. An empty title in the
+   editor shows it, to say what goes there. */
+.doc .prose table[data-stacked="named"] > * > tr > [data-label]:first-child:not(.table-scroll [data-empty])::before { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.doc .prose .table-scroll [data-stacked="named"] > * > tr > [data-empty]:first-child { position: relative; }
+.doc .prose .table-scroll [data-stacked="named"] > * > tr > [data-empty]:first-child::before { position: absolute; left: 0; right: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An empty cell stays wide and tall enough to press in the editor, and goes
+   in read mode, where the names beside the values stand for the header row. */
+.doc .prose .table-scroll [data-stacked] [data-empty] { min-width: 44px; min-height: 44px; }
+.doc .prose table[data-stacked="named"]:not(.table-scroll > *) > * > tr:not(:has(> td)),
+.doc .prose table[data-stacked]:not(.table-scroll > *) > * > tr:not(:has(> :not([data-empty]))),
+.doc .prose table[data-stacked]:not(.table-scroll > *) > * > tr:has(> td) > [data-empty] { display: none; }
+:root[data-eink="on"] .doc .prose table[data-stacked] > * > tr { border-bottom: 1px solid var(--line); }

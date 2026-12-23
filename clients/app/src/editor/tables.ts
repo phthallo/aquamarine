@@ -1,6 +1,7 @@
-import { TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
+import { Plugin, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
-import type { Node } from "prosemirror-model";
+import { DOMSerializer, type Node } from "prosemirror-model";
+import { fitTable, markCells, onPhone, onWidth } from "../table_fit";
 import { schema } from "./markdown_doc";
 
 const n = schema.nodes;
@@ -166,6 +167,47 @@ export class TableView implements NodeView {
   }
   stopEvent(event: Event) { return this.buttons.some((b) => b.contains(event.target as globalThis.Node)); }
   ignoreMutation(mutation: MutationRecord | { type: "selection"; target: globalThis.Node }) {
-    return this.buttons.some((b) => b.contains(mutation.target));
+    return mutation.type === "attributes" || this.buttons.some((b) => b.contains(mutation.target));
   }
+}
+
+// A cell drawn as the schema draws it, on which tableFit may set attributes.
+export class CellView implements NodeView {
+  dom: HTMLElement;
+  contentDOM: HTMLElement;
+  constructor(node: Node) {
+    this.dom = this.contentDOM = DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node)).dom as HTMLElement;
+  }
+  ignoreMutation(mutation: MutationRecord | { type: "selection"; target: globalThis.Node }) { return mutation.type === "attributes"; }
+}
+
+// Fits the tables to a phone (table_fit.ts). While the caret is in one its
+// layout stays as it is, and is decided again once the caret leaves it.
+export function tableFit() {
+  return new Plugin({
+    view(view) {
+      const fitted = new WeakMap<globalThis.Node, Node>();
+      const fit = (all: boolean) => {
+        const caret = cellAt(view.state)?.pos;
+        view.state.doc.descendants((node, pos) => {
+          if (node.type !== n.table && node.type !== n.raw) return !node.isTextblock;
+          const dom = view.nodeDOM(pos);
+          if (!(dom instanceof HTMLElement) || (!all && fitted.get(dom) === node)) return false;
+          const tables = dom.querySelectorAll("table");
+          if (!all && pos === caret) tables.forEach(markCells);
+          else {
+            tables.forEach(fitTable);
+            fitted.set(dom, node);
+          }
+          return false;
+        });
+      };
+      return {
+        update(_view, before) {
+          if (onPhone() && (view.state.doc !== before.doc || !view.state.selection.eq(before.selection))) fit(false);
+        },
+        destroy: onWidth(view.dom, () => fit(true))
+      };
+    }
+  });
 }
