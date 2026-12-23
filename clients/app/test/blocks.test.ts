@@ -4,6 +4,7 @@ import { NodeSelection, TextSelection, type Selection } from "prosemirror-state"
 import * as pmView from "prosemirror-view";
 import type { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
+import { forceParsing } from "@codemirror/language";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
 import { command, createState, createView, type Format } from "../src/editor/rich";
 import { moveBlock, setColumnWidths, type Drop } from "../src/editor/blocks";
@@ -807,6 +808,9 @@ describe("the source view", () => {
     const lines = () => [...host.querySelectorAll(".cm-line")];
     return {
       view,
+      // Callout titles come from the parsed text, and on a slow machine the
+      // editor opens with only part of it parsed.
+      parse: () => expect(forceParsing(view, text.length, 10000)).toBe(true),
       // The numbers of the lines shown as layout markers, counted from 0.
       markers: () => lines().flatMap((line, i) => (line.classList.contains("cm-column-marker") ? [i] : [])),
       // The lines shown as callout titles, each with its callout type.
@@ -817,6 +821,7 @@ describe("the source view", () => {
 
   it("marks the lines the other views read as layout markers and callout titles", () => {
     const note = open(["%% col-start %%", "%% col-break:40 %%", "> [!Tip]- Title", "> body", "%% col-break %%", "```", "%% col-break %%", "> [!note]", "```", "%% col-end %%", "%% col-break %%", "> [!] none", "", ">[!danger]"].join("\n"));
+    note.parse();
     expect(note.markers()).toEqual([0, 1, 4, 9]);
     expect(note.callouts()).toEqual([[2, "tip"], [13, "danger"]]);
     note.close();
@@ -824,7 +829,19 @@ describe("the source view", () => {
 
   it("marks a callout title only on the first line of its quote", () => {
     const note = open("> first\n> [!note] not a title\nlazy line\n> [!tip] nor this\n\n> > [!bug] nested\n");
+    note.parse();
     expect(note.callouts()).toEqual([[5, "bug"]]);
+    note.close();
+  });
+
+  it("marks a callout title that is parsed only after the note has opened", async () => {
+    // Each look at the clock is a second later, so the first parse stops early.
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+    const note = open("first\n\nsecond\n\n> [!tip] Title\n");
+    clock.mockRestore();
+    expect(note.callouts()).toEqual([]);
+    await vi.waitFor(() => expect(note.callouts()).toEqual([[4, "tip"]]), { timeout: 5000 });
     note.close();
   });
 
