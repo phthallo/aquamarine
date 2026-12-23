@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ### Starting
 
-The tabs are drawn at once, before the extensions have started, from the views this device kept from the last run. They are in the order the extensions were installed, after "All". They follow the setting "Tabs" in Settings, Appearance: as text, those that don't fit go under "More"; as tiles, all of them show in a grid.
+The tabs are drawn at once, before the extensions have started, from the views this device kept from the last run. They are in the order the extensions were installed, after "All". They follow the setting "Tabs" in Settings, Appearance: as text, those that don't fit go under "More"; as tiles, all of them show in a grid. On a phone with a touch screen, tiles that would take more than two lines take one line that scrolls sideways to the edge of the screen, where the next tile is cut off. The chosen tile is scrolled into view when the page opens and when it is chosen; the page itself doesn't move. On e-ink, and in a narrow window without touch, the tiles stay in a grid.
 
 - **Choosing a tab** opens the view that its listing names, under the same heading and tabs. Each has its own address, so Back returns to the tab before. The path in the desktop header reads "Collections / People", and "Collections" leads back to All.
 - **Ctrl+click (⌘+click on a Mac) and middle-click** open a tab's collection in a new tab of the app. A right-click has the collection's "⋯" menu, described below; on "All" it has only "Open in new tab". The items under "More" take the same clicks, and "More" closes first.

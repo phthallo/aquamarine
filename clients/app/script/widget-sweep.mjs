@@ -214,7 +214,9 @@ const SIDE_SCROLL_ALLOWED = [
   // A table wider than the note or record, in its own scroll box.
   ".prose table", ".table-scroll", ".ext-table",
   // Tab strips: open tabs past the width scroll, like a browser's.
-  ".workspace .tabs .tab-list", ".leaf-head .wtabs"
+  ".workspace .tabs .tab-list", ".leaf-head .wtabs",
+  // Tiles past two lines on a touch phone take one that scrolls.
+  '.tab-row[data-one-line] > [role="tablist"]'
 ];
 function sideScrolls(allowed) {
   const out = new Set();

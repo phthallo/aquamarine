@@ -30,6 +30,10 @@
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"]:disabled { color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"]:not([aria-selected="true"], :disabled):hover { background: color-mix(in srgb, var(--ink) 11%, transparent); } }
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"] > .tab-icon:not(:empty) { display: block; }
+/* One line that scrolls between the screen's edges (fitTiles in
+   ui/tab_row.js). 4px of padding or more keeps the focus ring whole. */
+:root[data-tab-look="tiles"] .tab-row[data-one-line]:not([data-look="text"]) > [role="tablist"] { display: flex; margin: -4px calc(0px - var(--tiles-end)) -4px calc(0px - max(4px, var(--tiles-start))); padding: 4px max(4px, var(--tiles-end)) 4px max(4px, var(--tiles-start)); overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+:root[data-tab-look="tiles"] .tab-row[data-one-line]:not([data-look="text"]) [role="tab"] { max-width: calc(220px + var(--tile-extra, 0px)); padding-inline: calc(12px + var(--tile-extra, 0px) / 2); }
 .tab-row .tab-icon > svg { display: block; width: 16px; height: 16px; }
 :root[data-tab-look="tiles"] .tab-row [role="tab"][aria-selected="true"] > .tab-icon { color: inherit; }
 

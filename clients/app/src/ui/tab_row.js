@@ -27,6 +27,69 @@ export function cutLabel(tab) {
   return label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight + 1 ? label.textContent : "";
 }
 
+// How much of the next tile shows at the end of a line that scrolls, and the
+// least of it that has to be cut off, in pixels.
+var NEXT_SHOWN = 28;
+var NEXT_CUT = 16;
+
+// On a touch phone, tiles that would take more than two lines take one, which
+// scrolls sideways to the edge of the screen. Dragging is slow on e-ink, so
+// they stay in lines there.
+function fitTiles(row, list, tabs) {
+  var root = row.ownerDocument.documentElement;
+  var view = row.ownerDocument.defaultView;
+  if (root.dataset.phone !== "on" || root.dataset.eink === "on" || !view.matchMedia?.("(pointer: coarse)").matches) return;
+  if (new Set(tabs.map((tab) => tab.offsetTop)).size <= 2) return;
+  var start = 0;
+  var end = root.clientWidth;
+  for (var box = row.parentElement; box && box !== root; box = box.parentElement) {
+    if (getComputedStyle(box).overflowX === "visible") continue;
+    start = box.getBoundingClientRect().left + box.clientLeft;
+    end = start + box.clientWidth;
+    break;
+  }
+  // Further away than a page's padding, the row is in a box of its own.
+  var inset = (gap) => `${gap > 0 && gap <= 32 ? gap : 0}px`;
+  var at = row.getBoundingClientRect();
+  list.style.setProperty("--tiles-start", inset(at.left - start));
+  list.style.setProperty("--tiles-end", inset(end - at.right));
+  row.dataset.oneLine = "";
+  // Where a tile would end at the edge, wider ones leave the last one cut, so
+  // that it shows there is more.
+  var left = list.getBoundingClientRect().left - list.scrollLeft;
+  var boxes = tabs.map((tab) => tab.getBoundingClientRect());
+  if (boxes.at(-1).right - left <= list.clientWidth) return;
+  var last = boxes.findLastIndex((b) => b.left - left < list.clientWidth - NEXT_SHOWN);
+  var missing = list.clientWidth + NEXT_CUT - (boxes[last].right - left);
+  if (missing > 0) list.style.setProperty("--tile-extra", `${missing / (last + 1)}px`);
+}
+
+// Scrolls a line of tiles, and nothing around it, until `tab` is in view with
+// a part of the tiles beside it.
+function showTile(list, tab) {
+  var width = list.clientWidth;
+  var most = list.scrollWidth - width;
+  if (!tab || most <= 0 || !("oneLine" in list.parentElement.dataset)) return;
+  var left = list.getBoundingClientRect().left;
+  var box = tab.getBoundingClientRect();
+  var style = getComputedStyle(list);
+  var before = tab.previousElementSibling ? NEXT_SHOWN + 8 : parseFloat(style.paddingLeft) || 0;
+  var after = tab.nextElementSibling ? NEXT_SHOWN + 8 : parseFloat(style.paddingRight) || 0;
+  var by = 0;
+  if (box.left - left < before) by = box.left - left - before;
+  else if (box.right - left > width - after) by = box.right - left - width + after;
+  var to = Math.min(most, Math.max(0, list.scrollLeft + by));
+  if (to > 0 && to < most) {
+    by = to - list.scrollLeft;
+    var next = [...list.children].map((t) => t.getBoundingClientRect()).find((b) => b.right - left - by > width);
+    var shown = next ? width - (next.left - left - by) : NEXT_SHOWN;
+    var cut = next ? next.right - left - by - width : NEXT_CUT;
+    if (shown < NEXT_SHOWN) to += NEXT_SHOWN - shown;
+    else if (cut < NEXT_CUT) to -= NEXT_CUT - cut;
+  }
+  if (Math.abs(to - list.scrollLeft) >= 1) list.scrollLeft = to;
+}
+
 // In the Text look, hides the tabs that don't fit and shows the More menu for
 // them; the chosen tab always stays. Tiles shows every tab. Returns the hidden
 // ones, or null while the row has no size.
@@ -35,7 +98,12 @@ function fitTabs(row, list, more) {
   var tabs = [...list.children];
   for (var tab of tabs) tab.hidden = false;
   more.hidden = true;
-  if (getComputedStyle(list).display === "grid") return [];
+  delete row.dataset.oneLine;
+  list.style.removeProperty("--tile-extra");
+  if (getComputedStyle(list).display === "grid") {
+    fitTiles(row, list, tabs);
+    return [];
+  }
   var gap = parseFloat(getComputedStyle(list).columnGap) || 0;
   var widths = tabs.map((t) => t.getBoundingClientRect().width);
   // Half a pixel covers rounding.
@@ -53,15 +121,33 @@ function fitTabs(row, list, more) {
   });
 }
 
+// How far each line of tiles was scrolled, by the row's name: the page that a
+// tab opens has a row of its own, which starts where the last one was.
+var tilesAt = new Map();
+
 // Fits the row now and each time its width, its tabs or the app's look
 // change, and calls `onFit` with the hidden tabs. Returns what stops it.
 export function watchTabs(row, onFit) {
   var list = row.querySelector('[role="tablist"]');
   var more = row.querySelector(":scope > .tab-more");
+  var name = list.getAttribute("aria-label");
+  var at = tilesAt.get(name) ?? 0;
+  var shown = null;
   var fit = () => {
     var hidden = fitTabs(row, list, more);
-    if (hidden) onFit(hidden);
+    if (!hidden) return;
+    if ("oneLine" in row.dataset) {
+      list.scrollLeft = at;
+      var chosen = list.querySelector('[aria-selected="true"]');
+      if (chosen !== shown) showTile(list, chosen);
+      shown = chosen;
+      at = list.scrollLeft;
+    }
+    onFit(hidden);
   };
+  list.addEventListener("scroll", () => { if ("oneLine" in row.dataset) tilesAt.set(name, at = list.scrollLeft); }, { passive: true });
+  // A press gives focus too: a line that moved under it would lose the click.
+  list.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) showTile(list, e.target.closest('[role="tab"]')); });
   var size = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
   size?.observe(row);
   var changes = new MutationObserver(fit);
