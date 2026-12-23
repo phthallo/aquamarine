@@ -1,6 +1,6 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { Check, ChevronDown, ChevronRight, X } from "lucide-solid";
-import { useStore } from "../solid";
+import { useNow, useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -11,6 +11,7 @@ import type { AiAction, Task } from "../types";
 import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, summaryText, targetOf, type BulkVerb } from "../ai_session";
 import { fmtDay, fmtMinutes, isoDate, noteTitle, parseTime } from "../format";
 import { PRIORITIES } from "../task_choices";
+import { TIME_PASSED, timePassed } from "../event_times";
 import { todayOf } from "../needs";
 import { compose, diffText, hunks, type Part } from "../text_diff";
 import { marks } from "./ai_marks";
@@ -107,6 +108,11 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
 // change's day and time, shown after its name in the list.
 export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; earlier?: AiAction[]; when?: (action: AiAction) => string; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
   const store = useStore(props.store);
+  const now = useNow();
+  const current = createMemo(() => props.actions.filter((a) => !timePassed(store(), a, now())));
+  const passed = () => props.actions.length > 0 && !current().length;
+  // Accepting leaves out the changes whose time has passed, unless all have.
+  const accepts = () => (current().length ? current() : props.actions);
   const running = () => !!store().ai.bulks.get(props.bulkKey)?.running;
   const failed = () => !!store().ai.bulks.get(props.bulkKey)?.failed.length;
   const [listed, setListed] = createSignal(false);
@@ -122,6 +128,10 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   const earlier = () => props.earlier ?? [];
   // "Add 2" says how many where "Add all" could take in the earlier ones.
   const all = (verb: string) => (earlier().length && props.actions.length > 1 ? verb.replace(/ all$/, ` ${props.actions.length}`) : verb);
+  const acceptLabel = () => {
+    const verb = allVerb(accepts());
+    return accepts().length < props.actions.length ? `${verb.replace(/ all$/, "")} ${accepts().length}` : all(verb);
+  };
   const row = (action: AiAction) => (
     <ProposalRow as="li" store={props.store} action={action} icons {...marks(action)} name={
       <span class="summary">{summary(action)}<Show when={props.when?.(action)}>{(when) => <>{" "}<span class="when">{when()}</span></>}</Show></span>
@@ -136,6 +146,9 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   return (
     <Show when={props.actions.length || running() || failed()}>
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
+        {/* Above the label: the calendar's bar grows upwards, so its buttons
+            stay where they are when the time passes. */}
+        <Show when={passed() && !listed()}><span class="wait-reason passed">{TIME_PASSED}</span></Show>
         <Show when={props.actions.length}>
           <Show when={props.nav || props.list} fallback={<span class="label" title={props.label}>{text()}</span>}>
             <button type="button" class="link label ai-link" data-tone="quiet" title={props.actions.map(summary).join("\n")} aria-expanded={listed() ? "true" : "false"} onClick={showNext}>{text()}<Show when={props.list}>{" "}{listed() ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}</Show><Show when={earlier().length}><span class="earlier">{earlier().length} more from earlier</span></Show></button>
@@ -152,9 +165,9 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
         </Show>
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
         <Show when={props.actions.length && !running() && !failed()}>
-          <span class="ai-decide">
-            <Button variant="outline" size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>{all(allVerb(props.actions))}</Button>
-            <Button variant="ghost" size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : all("Dismiss all")}</Button>
+          <span class="ai-decide" data-passed={passed() ? "" : undefined}>
+            <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, accepts(), "apply")}>{acceptLabel()}</Button>
+            <Button variant={passed() ? "outline" : "ghost"} size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : all("Dismiss all")}</Button>
           </span>
         </Show>
       </div>

@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Show, Suspense } from "solid-js";
+import { createSignal, createEffect, createMemo, createUniqueId, lazy, on, onCleanup, For, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -6,6 +6,8 @@ import { noteOpened } from "../recent";
 import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
+import { TIME_PASSED, timePassed } from "../event_times";
+import { TimePassed } from "~/ui/proposal-row";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -619,6 +621,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     else editEvent({ event: item.event });
   };
   const titleOf = (item: Item) => (item.kind === "task" ? item.task.title : item.kind === "proposed" ? item.placement.title : item.event.title) || "Untitled";
+  // Added to a proposed event's name where its block has no room to show it.
+  const passedText = (action: AiAction) => (timePassed(store(), action, now().getTime()) ? `. ${TIME_PASSED}` : "");
   // The blocks of a cluster with more overlaps than lanes, behind a "+N"
   // button at the first hidden block's start that opens them in the list the
   // all-day row uses. With no lane to show, it takes the column's width.
@@ -630,7 +634,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
         <PopoverContent class="allday-list" arrowKeys aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>
           <h3>{fmtDate(localDay(p.date))}</h3>
           <For each={p.more.hidden}>{(block) => block.item.kind === "event" && block.item.action ? (
-            <div class="block proposed ai-pending" {...marks(block.item.action)}>
+            <div class="block proposed ai-pending" title={`Proposed: ${titleOf(block.item)}${passedText(block.item.action)}`} {...marks(block.item.action)}>
               <span class="n">{titleOf(block.item)}</span>
               <span class="t">{timeOf(block.start)}</span>
               <Decide store={props.store} action={block.item.action} icons />
@@ -653,16 +657,26 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const ProposedEvent = (p: { block: Placed<Item>; event: CalendarEvent; action: AiAction }) => {
     const title = () => p.event.title || "Untitled";
     const key = () => `${p.action.id} ${p.event.starts_at}`;
+    const name = () => `Proposed: ${title()}, ${timeOf(p.block.start)}${passedText(p.action)}`;
+    const notice = createUniqueId();
+    // Once the time has passed, Enter pressed twice must not add the event.
+    const focusDismiss = (e: Event) => {
+      const dismiss = passedText(p.action) && (e.currentTarget as HTMLElement).querySelector<HTMLElement>(".ai-decide > :not(.accept)");
+      if (!dismiss) return;
+      e.preventDefault();
+      dismiss.focus({ preventScroll: true });
+    };
     return (
-      <div class={`block proposed ai-pending${short(p.block) ? " short" : ""}`} style={blockBox(p.block)} title={`Proposed: ${title()}, ${timeOf(p.block.start)}`} {...marks(p.action)}>
+      <div class={`block proposed ai-pending${short(p.block) ? " short" : ""}`} style={blockBox(p.block)} title={name()} {...marks(p.action)}>
         <Popover open={openBlock() === key()} onOpenChange={(on) => setOpenBlock(on ? key() : null)} placement="bottom-start">
-          <PopoverTrigger as="button" type="button" class="open" aria-label={`Proposed: ${title()}, ${timeOf(p.block.start)}`}>
+          <PopoverTrigger as="button" type="button" class="open" aria-label={name()}>
             <span class="n">{title()}</span>
             <span class="t">{timeOf(p.block.start)}</span>
           </PopoverTrigger>
-          <PopoverContent class="proposed-event" arrowKeys aria-label={title()}>
+          <PopoverContent class="proposed-event" arrowKeys aria-label={title()} aria-describedby={passedText(p.action) ? notice : undefined} onOpenAutoFocus={focusDismiss}>
             <p class="n">{title()}</p>
             <p class="t">{timeOf(p.block.start)} – {timeOf(p.block.end)}</p>
+            <TimePassed id={notice} store={props.store} action={p.action} />
             <Decide store={props.store} action={p.action} />
           </PopoverContent>
         </Popover>
@@ -1032,7 +1046,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   </button>
                 )}</For>
                 <For each={list.proposals}>{(p) => (
-                  <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}`} {...marks(p.action)}>
+                  <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}${passedText(p.action)}`} {...marks(p.action)}>
                     <span class="n">{p.event.title}</span>
                     <Decide store={props.store} action={p.action} icons />
                   </div>

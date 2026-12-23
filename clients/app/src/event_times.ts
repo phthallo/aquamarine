@@ -1,0 +1,59 @@
+// The times a proposed event has once accepted, read as the server reads them.
+import type { Store } from "./store";
+import type { AiAction, CalendarEvent } from "./types";
+import { parseTime } from "./format";
+import { instant, validTimezone } from "./zone";
+
+export const TIME_PASSED = "This time has passed.";
+
+// The event a change is for, if this device has it.
+const eventOf = (store: Store, action: AiAction): CalendarEvent | undefined => store.cachedEvents().find((e) => e.id === action.arguments.id);
+
+// The zone the server reads the change's times in when they name no offset:
+// the event's own, else the workspace's, which is UTC until one is set.
+function eventZone(store: Store, action: AiAction, before = eventOf(store, action)): string {
+  const { timezone } = action.arguments;
+  const own = timezone === undefined ? before?.timezone : timezone;
+  return validTimezone(typeof own === "string" ? own : null) ?? store.timezone ?? "UTC";
+}
+
+const WITHOUT_OFFSET = /^\s*(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::[\d.]+)?)?\s*$/;
+
+// A time as the server's `parse_time` reads it: without an offset it is on
+// the clock of `zone`, and a day alone is that day's midnight there.
+function serverTime(value: unknown, zone: string): Date | null {
+  const local = typeof value === "string" ? WITHOUT_OFFSET.exec(value) : null;
+  return local ? instant(local[1], Number(local[2] ?? 0), Number(local[3] ?? 0), zone) : parseTime(value);
+}
+
+// The start and end an event has once the change is accepted. A move keeps
+// what it doesn't name.
+export function eventTimes(store: Store, action: AiAction): { start: Date | null; end: Date | null; allDay: boolean; zone: string } {
+  const args = action.arguments;
+  const before = eventOf(store, action);
+  const zone = eventZone(store, action, before);
+  const start = serverTime(args.starts_at ?? before?.series_starts_at ?? before?.starts_at, zone);
+  let end = serverTime(args.ends_at ?? before?.series_ends_at ?? before?.ends_at, zone);
+  const allDay = (args.all_day ?? before?.all_day) === true;
+  // An all-day event may name its one day as both start and end.
+  if (allDay && start && (!end || end.getTime() === start.getTime())) end = new Date(start.getTime() + 86_400_000);
+  return { start, end, allDay, zone };
+}
+
+// Whether the time a proposed event is for went by while it waited. An
+// event that was already over when proposed is a record of the past, and a
+// repeating one still has times to come. A move needs the event itself, for
+// the times it doesn't name.
+export function timePassed(store: Store, action: AiAction, now: number): boolean {
+  if (action.status !== "proposed") return false;
+  const args = action.arguments;
+  const move = action.tool === "events_update";
+  if (!move && action.tool !== "events_create") return false;
+  const before = move ? eventOf(store, action) : undefined;
+  if (move && (!before || (!args.starts_at && !args.ends_at))) return false;
+  if (args.recurrence === undefined ? before?.recurrence : args.recurrence) return false;
+  const { start, end } = eventTimes(store, action);
+  if (!start) return false;
+  const over = Math.max(start.getTime(), end?.getTime() ?? 0);
+  return over <= now && !(new Date(action.created_at).getTime() >= over);
+}

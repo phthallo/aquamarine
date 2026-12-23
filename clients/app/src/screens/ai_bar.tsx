@@ -6,6 +6,7 @@ import { answerCardText } from "../canvas/ai";
 import type { Store } from "../store";
 import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
 import type { Nav } from "./shell";
+import { timePassed } from "../event_times";
 import { useStore } from "../solid";
 import { plainText } from "../markdown";
 import { render } from "../markdown_render";
@@ -16,7 +17,7 @@ import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
-import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
+import { Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
 import { useBox } from "~/ui/responsive";
 import { todayOf } from "../needs";
@@ -141,8 +142,9 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                   </>
                 }>{(store) => (
                   <>
-                    <Show when={outcome(action())}><span class="muted">{outcome(action())}</span></Show>
+                    <Show when={outcome(action())}>{(text) => <span class="muted">{text()}</span>}</Show>
                     <Decide store={store()} action={action()} />
+                    <TimePassed store={store()} action={action()} />
                   </>
                 )}</Show>
               </li>
@@ -367,6 +369,7 @@ function GroupRow(props: GroupProps) {
           status={<BulkStatus store={props.store} bulkKey={props.group.key} />}
           decide={bulk}
           item={item}
+          passed={(a, at) => timePassed(store(), a, at)}
         />
       </Show>
       <Show when={!inPlace() && props.group.actions.length === 1}>

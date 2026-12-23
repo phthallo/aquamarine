@@ -28,6 +28,8 @@
 .needs-change-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* A booking visitor's message: outside text, quiet, two lines until More. */
 .needs-message { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; color: var(--ink-2); }
+.needs-change-text > .wait-reason { display: block; }
+.wait-reason + .needs-message { margin-top: 8px; }
 .needs-message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .needs-message-text[data-open] { display: block; }
 /* A change set reads as what changes, the rows, one row of actions. */

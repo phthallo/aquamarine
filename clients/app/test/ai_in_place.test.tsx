@@ -28,7 +28,10 @@ const task = (id: string, args: Record<string, unknown>) => ({ id, tool: "tasks_
 async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown>; blocks?: unknown[] } = {}) {
   location.hash = `#/${route}`;
   const server = fakeServer(options.server);
-  const ai = fakeAi(server, actions, { fail: options.fail, blocks: options.blocks });
+  // Proposed just now unless it says otherwise, so that no event of today
+  // ended while it waited, whatever time the suite runs at.
+  const created_at = new Date().toISOString();
+  const ai = fakeAi(server, actions.map((a) => ({ created_at, ...a })), { fail: options.fail, blocks: options.blocks });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
@@ -139,6 +142,15 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("says a proposed event's time has passed on its row in the answer, and leaves its buttons in their places", async () => {
+    const event = { title: "Dentist", starts_at: "2026-11-02T10:00:00Z", ends_at: "2026-11-02T11:00:00Z" };
+    const { store } = await ask("inbox", [{ id: "a1", tool: "events_create", created_at: "2026-11-01T10:00:00Z", summary: "Add event “Dentist”", arguments: event }]);
+    const row = document.querySelector<HTMLElement>(".ai-item[data-ai-action='a1']")!;
+    expect(row.querySelector(".wait-reason")!.textContent).toBe("This time has passed.");
+    expect([...row.querySelectorAll(".ai-decide button")].map((b) => b.textContent)).toEqual(["Add event", "Dismiss"]);
+    store.stop();
+  });
+
   it("decides one of two proposed events from a press on it, and a sync leaves its popover open", async () => {
     const day = isoDate(new Date());
     const event = (id: string, title: string, hour: string) => ({ id, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T${hour}:00:00`, ends_at: `${day}T${hour}:15:00` } });
@@ -157,6 +169,18 @@ describe("AI changes in place", () => {
     expect(ai.requests.at(-1)!.path).toBe("/ai/actions/a1/reject");
     expect(applied()).toEqual([]);
     expect(popover()).toBeNull();
+    store.stop();
+  });
+
+  it("says in the popover of a proposed event that its time has passed, and opens it with the focus on Dismiss", async () => {
+    // Midnight to 00:01 today: over at any minute the suite is likely to run.
+    const day = isoDate(new Date());
+    const event = { title: "Dentist", starts_at: `${day}T00:00:00`, ends_at: `${day}T00:01:00` };
+    const { store } = await ask("calendar", [{ id: "a1", tool: "events_create", created_at: "2026-11-01T10:00:00Z", summary: "Add event “Dentist”", arguments: event }], { server: { today: day } });
+    fireEvent.click(await waitFor(() => button(content(), "Proposed: Dentist, 00:00. This time has passed.") ?? Promise.reject(new Error("no block"))));
+    const popover = await waitFor(() => document.querySelector<HTMLElement>("[role=dialog][aria-label='Dentist']") ?? Promise.reject(new Error("no popover")));
+    expect(popover.textContent).toContain("This time has passed.");
+    await waitFor(() => expect(document.activeElement).toBe(button(popover, "Dismiss")));
     store.stop();
   });
 
@@ -180,10 +204,13 @@ describe("AI changes in place", () => {
   it("adds only the newest answer's events from the calendar's bar, and names the earlier ones", async () => {
     const day = isoDate(new Date());
     const event = (id: string, title: string, hour: string, run_id: string, created_at: string, recurrence?: string) => ({ id, run_id, created_at, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T${hour}:00:00`, ends_at: `${day}T${hour}:15:00`, recurrence } });
+    // Proposed just now, so that no event ended while it waited, whatever
+    // time the suite runs at.
+    const now = Date.now(), earlier = new Date(now - 1000).toISOString(), newest = new Date(now).toISOString();
     const { server, store } = await ask("calendar", [
-      event("a1", "Dentist", "10", "old", "2026-11-01T08:00:00Z"),
-      event("a2", "Reading", "12", "new", "2026-11-02T08:00:00Z", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4"),
-      event("a3", "Stand-up", "14", "new", "2026-11-02T08:00:00Z")
+      event("a1", "Dentist", "10", "old", earlier),
+      event("a2", "Reading", "12", "new", newest, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4"),
+      event("a3", "Stand-up", "14", "new", newest)
     ], { server: { today: day } });
     const bar = () => content().querySelector<HTMLElement>(".ai-proposal-bar")!;
     expect(bar().querySelector(".label")!.textContent).toBe("Add 2 events 1 more from earlier");
@@ -198,6 +225,16 @@ describe("AI changes in place", () => {
     fireEvent.click(button(bar(), "Add 2"));
     await waitFor(() => expect(server.state.events.map((e: any) => e.title).sort()).toEqual(["Reading", "Stand-up"]));
     await waitFor(() => expect([...content().querySelectorAll(".block.ai-pending .n")].map((n) => n.textContent)).toEqual(["Dentist"]));
+    store.stop();
+  });
+
+  it("leaves an event whose time has passed out of the calendar bar's Add, which says how many it adds", async () => {
+    const day = isoDate(new Date());
+    const event = (id: string, title: string, on: string) => ({ id, run_id: "new", created_at: "2026-11-01T10:00:00Z", tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${on}T10:00:00Z`, ends_at: `${on}T11:00:00Z` } });
+    const { server, store } = await ask("calendar", [event("a1", "Dentist", "2026-11-02"), event("a2", "Reading", "2099-11-02")], { server: { today: day } });
+    fireEvent.click(button(content().querySelector(".ai-proposal-bar")!, "Add 1"));
+    await waitFor(() => expect(server.state.events.map((e: any) => e.title)).toEqual(["Reading"]));
+    await waitFor(() => expect(store.ai.proposals.map((a) => a.id)).toEqual(["a1"]));
     store.stop();
   });
 

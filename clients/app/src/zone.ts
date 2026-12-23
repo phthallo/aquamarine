@@ -43,13 +43,19 @@ export function dayOf(d: Date, tz?: string) {
 }
 
 // The instant whose wall clock in tz is the given day and time. Minutes past
-// 59 roll into the next hours.
+// 59 roll into the next hours. As on the server, a time that a clock change
+// repeats is its first, and one it skips is read on the clock before it.
 export function instant(day: string, hour: number, minute: number, tz?: string) {
   const [y, m, d] = day.split("-").map(Number);
-  const guess = Date.UTC(y, m - 1, d, hour, minute);
-  const w = wallClock(new Date(guess), tz);
-  const seen = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
-  return new Date(guess - (seen - guess));
+  const wall = Date.UTC(y, m - 1, d, hour, minute);
+  const offset = (at: number) => {
+    const w = wallClock(new Date(at), tz);
+    return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute) - at;
+  };
+  // A day earlier is before any clock change near the wanted time.
+  const before = wall - offset(wall - 86_400_000);
+  const after = wall - offset(before);
+  return new Date(after === before || offset(after) !== offset(before) ? before : after);
 }
 
 // An all-day event is stored as iCalendar stores it: from midnight on its

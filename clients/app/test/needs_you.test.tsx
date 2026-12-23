@@ -7,9 +7,10 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
 import { changeLine, countLabel, needsCount } from "../src/needs";
 import { needsWords } from "../src/needs_words";
-import { setDateFormat } from "../src/format";
+import { fmtTime, setDateFormat } from "../src/format";
+import { timePassed } from "../src/event_times";
 import type { Nav } from "../src/screens/shell";
-import type { AiAction } from "../src/types";
+import type { AiAction, CalendarEvent } from "../src/types";
 
 const task = (id: string, title: string, run_id?: string) => ({ id, run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
 const question = { kind: "question", id: "r9", at: "2026-11-03T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home", "Work"] }, conversation_id: "c9" };
@@ -264,6 +265,67 @@ describe("Needs you", () => {
     expect(nav.ai).not.toHaveBeenCalled();
   });
 
+  it("says when a request's time went by while it waited, and fills Dismiss without moving it", async () => {
+    const day = 86_400_000, at = (days: number) => new Date(Date.now() + days * day).toISOString();
+    const booking = (id: string, name: string, starts: number) => ({
+      id, run_id: `run-${id}`, created_at: at(-3), booking: `Booking request from ${name}`, tool: "events_create", summary: `Create event “Call with ${name}”`,
+      arguments: { title: `Call with ${name}`, starts_at: at(starts), ends_at: at(starts + 0.02) }
+    });
+    const { cards, el, store } = await open([booking("b1", "Sam Lee", -1), booking("b2", "Ana Ruiz", 1)]);
+    await vi.waitFor(() => expect(cards()).toHaveLength(5));
+    const card = (name: string) => cards().find((c) => c.textContent!.includes(name))!;
+    const buttons = (name: string) => [...card(name).querySelectorAll(".uc-decide button")].map((b) => b.textContent);
+    expect(buttons("Sam Lee")).toEqual(["Add", "Dismiss"]);
+    expect(text(card("Sam Lee"))).toContain("This time has passed.");
+    expect(buttons("Ana Ruiz")).toEqual(["Add", "Dismiss"]);
+    expect(card("Ana Ruiz").textContent).not.toContain("This time has passed.");
+    card("Sam Lee").focus();
+    await vi.waitFor(() => expect(filled(el)).toEqual([buttonIn(card("Sam Lee"), "Dismiss")]));
+    fireEvent.keyDown(card("Sam Lee"), { key: "d" });
+    await vi.waitFor(() => expect(store.ai.proposals.some((a) => a.id === "b1")).toBe(false));
+    expect(text(el)).toContain("Dismissed “Create event “Call with Sam Lee””");
+  });
+
+  it("counts a proposed event's time as passed only once it is over and was still to come when proposed", () => {
+    const store = { timezone: "UTC", cachedEvents: () => [{ id: "e1", starts_at: "2026-12-24T10:00:00Z", ends_at: "2026-12-24T11:00:00Z" }] } as unknown as Store;
+    const passed = (args: Record<string, unknown>, more: object = {}) =>
+      timePassed(store, { id: "e", tool: "events_create", status: "proposed", created_at: "2026-12-20T00:00:00Z", arguments: args, ...more } as unknown as AiAction, Date.parse("2026-12-22T12:00:00Z"));
+    const over = { starts_at: "2026-12-22T10:00:00Z", ends_at: "2026-12-22T11:00:00Z" };
+    const table: [string, boolean, boolean][] = [
+      ["over", true, passed(over)],
+      ["under way", false, passed({ ...over, ends_at: "2026-12-22T13:00:00Z" })],
+      ["a change with no time", false, passed({ id: "e1", title: "Call" }, { tool: "events_update" })],
+      ["over before it was proposed", false, passed(over, { created_at: "2026-12-22T11:30:00Z" })],
+      ["repeating", false, passed({ ...over, recurrence: "FREQ=WEEKLY" })],
+      ["an all-day event that names its one day twice", false, passed({ starts_at: "2026-12-22T00:00:00Z", ends_at: "2026-12-22T00:00:00Z", all_day: true })],
+      ["already added", false, passed(over, { status: "applied" })],
+      ["a task", false, passed({ starts_at: over.starts_at }, { tool: "tasks_create" })]
+    ];
+    for (const [name, expected, got] of table) expect(got, name).toBe(expected);
+  });
+
+  // The server reads a time without an offset in the event's zone, else the
+  // workspace's, and a move keeps the times it leaves out.
+  it("reads a proposed event's times as the server does", () => {
+    const store = (events: object[] = []) => ({ timezone: "Asia/Tokyo", cachedEvents: () => events as CalendarEvent[] }) as unknown as Store;
+    const long = { id: "e1", starts_at: "2026-12-22T14:00:00Z", ends_at: "2026-12-22T18:00:00Z" };
+    const passed = (args: object, events?: object[]) =>
+      timePassed(store(events), { id: "a", tool: events ? "events_update" : "events_create", status: "proposed", created_at: "2026-12-20T00:00:00Z", arguments: args } as unknown as AiAction, Date.parse("2026-12-22T12:00:00Z"));
+    const table: [string, boolean, boolean][] = [
+      // 20:30 in Tokyo is 11:30 UTC.
+      ["a time in the workspace's zone", true, passed({ starts_at: "2026-12-22T20:00:00", ends_at: "2026-12-22T20:30:00" })],
+      ["the same time in the event's own zone", false, passed({ starts_at: "2026-12-22T20:00:00", ends_at: "2026-12-22T20:30:00", timezone: "UTC" })],
+      // Midnight in Tokyo is 15:00 UTC the day before.
+      ["a day alone that is still to come in the workspace's zone", false, passed({ starts_at: "2026-12-22", ends_at: "2026-12-23", all_day: true })],
+      ["a day alone that is over there", true, passed({ starts_at: "2026-12-21", ends_at: "2026-12-22", all_day: true })],
+      ["a move to an earlier start that keeps a later end", false, passed({ id: "e1", starts_at: "2026-12-22T10:00:00Z" }, [long])],
+      ["a move of both times", true, passed({ id: "e1", starts_at: "2026-12-22T10:00:00Z", ends_at: "2026-12-22T11:00:00Z" }, [long])],
+      ["a move of a repeating event", false, passed({ id: "e1", starts_at: "2026-12-22T10:00:00Z", ends_at: "2026-12-22T11:00:00Z" }, [{ ...long, recurrence: "FREQ=WEEKLY" }])],
+      ["a move of an event this device doesn't have", false, passed({ id: "e1", starts_at: "2026-12-22T10:00:00Z", ends_at: "2026-12-22T11:00:00Z" }, [])]
+    ];
+    for (const [name, expected, got] of table) expect(got, name).toBe(expected);
+  });
+
   it("shows a quiet line for each watched page that can't be read, whose Stop watching stops it", async () => {
     const watch = (id: string, site: string, failing: boolean) => ({ id, url: `https://${site}/news`, site, page_id: null, every_hours: 24, checked_at: null, changed_at: null, failures: failing ? 3 : 0, failing });
     const { server, el } = await open([], { needs: [], webWatches: [watch("w1", "gone.example", true), watch("w2", "fine.example", false)] });
@@ -291,11 +353,11 @@ describe("Needs you with agents and the Reviewer", () => {
   it("says a task, not “unknown task”, on a folded heading and its change line when the change names no task", async () => {
     const watcher = { id: "ag4", name: "Deadline watcher" };
     const nameless = { id: "d1", run_id: "rd", agent: watcher, tool: "tasks_update", summary: "Change task “unknown task”: priority", arguments: { priority: 3 } };
-    const { el } = await open([...["s1", "s2"].map((run, i) => agentTask(`x${i}`, `Follow up ${i + 1}`, run, stuck)), nameless], { needs: [] });
+    const { el, store } = await open([...["s1", "s2"].map((run, i) => agentTask(`x${i}`, `Follow up ${i + 1}`, run, stuck)), nameless], { needs: [] });
     const head = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Deadline watcher'] .needs-agent");
     await vi.waitFor(() => expect(head()?.getAttribute("aria-expanded")).toBe("false"));
     expect(head()!.querySelector(".needs-agent-summary")!.textContent).toBe("Change a task: priority");
-    expect(changeLine({ ...nameless, summary: "Merge task “Book venue” into “unknown task”" } as unknown as AiAction)).toBe("Merge task “Book venue” into a task");
+    expect(changeLine(store, { ...nameless, summary: "Merge task “Book venue” into “unknown task”" } as unknown as AiAction)).toBe("Merge task “Book venue” into a task");
     expect(el.textContent).not.toContain("unknown");
   });
 
@@ -560,12 +622,13 @@ describe("changeLine", () => {
     ["iso", update("Change task “Plan”: due on", { due_on: "2026-12-21" }), "Change task “Plan”: due Mon 2026-12-21"],
     ["day_month", update("Change task “Plan”: due on, title to “Plan: v2”", { title: "Plan: v2", due_on: null }), "Change task “Plan”: no due date, title to “Plan: v2”"],
     ["day_month", update("Change event “Standup”: location, notes", { location: "Room 4", notes: "Bring the slides, and the budget sheet." }, "events_update"), "Change event “Standup”: location, notes"],
+    ["day_month", update("Change event “Standup”: ends at, starts at", { starts_at: "2026-12-22T10:00:00", ends_at: "2026-12-22T11:00:00" }, "events_update"), "Change event “Standup”: starts Tue 22 Dec 10:00, ends Tue 22 Dec 11:00"],
     // A sealed change keeps its id only, so the server's words stay.
     ["day_month", update("Change task “Plan”: due on", {}), "Change task “Plan”: due on"],
     ["day_month", { ...update("Add task “Plan”", { title: "Plan" }), tool: "tasks_create" } as AiAction, "Add task “Plan”"]
   ])("in %s reads %#", (format, action, line) => {
     setDateFormat(format);
-    expect(changeLine(action)).toBe(line);
+    expect(changeLine({ timezone: "Asia/Tokyo", cachedEvents: () => [], clock: (at: string) => fmtTime(at, "24h", "Asia/Tokyo") } as unknown as Store, action)).toBe(line);
   });
 });
 

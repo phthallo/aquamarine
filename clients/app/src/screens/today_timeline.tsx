@@ -9,7 +9,7 @@ import type { Nav } from "./shell";
 import type { AiAction, CalendarEvent, Task } from "../types";
 import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { marks } from "./ai_marks";
-import { Decide } from "../ui/proposal-row";
+import { Decide, TimePassed } from "../ui/proposal-row";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
 import { dayOf, instant } from "../zone";
 import { draggable } from "../dnd";
@@ -498,6 +498,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         ) : row.kind === "ai" ? (
           <li class="tl-row ai-pending" data-band={bandOf().get(row)} {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
             <span class="tl-title">{row.title}</span>
+            <TimePassed store={props.store} action={row.action} />
             <Decide store={props.store} action={row.action} icons />
           </li>
         ) : (
