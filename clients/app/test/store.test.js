@@ -1052,6 +1052,24 @@ describe("outbox", () => {
     expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum"]);
   });
 
+  it("drops a note whose create was never kept, also when the list of phone entries names it", async () => {
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    const page = store.createPage("2026-11-03", "");
+    await store.saveNow();
+    const place = { id: "c-1", sent: "2026-11-03T08:00:00Z", pageId: page.id, anchor: "08:00", length: 4 };
+    await store.writeKept(store.keptKey("capture_to_run"), JSON.stringify({ waiting: [place], running: [], asked: [] }));
+    const outboxes = [...Array(store.storage.length).keys()].map((i) => store.storage.key(i)).filter((k) => store.storage.getItem(k).includes('"outbox"'));
+    expect(outboxes).toHaveLength(1);
+    store.storage.removeItem(outboxes[0]);
+    const again = new Store(store.storage, { fetch: server.fetch, session });
+    again.restore();
+    expect(again.pages.has(page.id)).toBe(true);
+    await again.loadOutbox();
+    expect(again.pages.has(page.id)).toBe(false);
+  });
+
   it("shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is", async () => {
     const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

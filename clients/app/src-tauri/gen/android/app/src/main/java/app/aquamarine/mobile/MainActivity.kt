@@ -20,8 +20,6 @@ import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   companion object {
-    // The widget's write button: opens the composer with nothing in it.
-    const val ACTION_COMPOSE = "app.aquamarine.mobile.COMPOSE"
     // Opens the AI's box, with a question in it when there is one, unsent.
     private const val ACTION_ASK = "app.aquamarine.mobile.ASK"
     // Opens a row's "open" route, "calendar/<date>" or a notification's path: src/android_entry.ts.
@@ -62,7 +60,6 @@ class MainActivity : TauriActivity() {
         val joined = if (subject.isNotEmpty() && !text.contains(subject)) "$subject\n$text".trim() else text
         if (joined.isNotEmpty()) shared = joined.take(SHARED_MAX)
       }
-      ACTION_COMPOSE -> shared = ""
     }
   }
 
@@ -107,6 +104,9 @@ class MainActivity : TauriActivity() {
       WebViewCompat.addWebMessageListener(webView, "aquamarinePush", setOf("http://tauri.localhost")) { _, message, _, isMainFrame, reply ->
         if (isMainFrame) DevicePush.take(this, message.data.orEmpty(), reply)
       }
+      WebViewCompat.addWebMessageListener(webView, "aquamarineCapture", setOf("http://tauri.localhost")) { _, message, _, isMainFrame, reply ->
+        if (isMainFrame) Captures.take(applicationContext, message.data.orEmpty(), reply)
+      }
     }
   }
 
@@ -133,6 +133,11 @@ class MainActivity : TauriActivity() {
   override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
     notePen(ev)
     return super.dispatchGenericMotionEvent(ev)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    Captures.look(applicationContext)
   }
 
   override fun onPause() {

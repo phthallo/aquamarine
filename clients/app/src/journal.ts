@@ -65,6 +65,23 @@ export function journalEntries(body: string): { anchor: string; text: string }[]
   return out.map((e) => ({ anchor: e.anchor, text: e.lines.join("\n").trim() })).filter((e) => e.text);
 }
 
+// The entry stamped `anchor`, with its stamp: `length` characters of words, or
+// its first paragraph when it was edited since it had that many.
+export function entryAt(body: string, anchor: string, length: number): string | null {
+  let at = 0;
+  let inJournal = false;
+  for (const line of body.split("\n")) {
+    if (HEADING.test(line)) inJournal = SECTION.test(line);
+    else if (inJournal && entryAnchor(line) === anchor) {
+      const rest = body.slice(at);
+      const end = stampLength(line) + length;
+      return rest.length === end || rest[end] === "\n" ? rest.slice(0, end) : rest.split(/\n(?=\s*(?:\n|$)|>|#{1,2}\s)/, 1)[0];
+    }
+    at += line.length + 1;
+  }
+  return null;
+}
+
 // Written lines outside the Journal section, such as a list a workflow
 // added; headings and blank lines don't count.
 export function linesOutsideJournal(body: string): number {
@@ -84,8 +101,9 @@ export function aiNote(text: string): string {
 }
 
 // The body with the entry at the end of its Journal section, which is added
-// at the end of the note when it has none.
-export function withJournalEntry(body: string, entry: string): string {
+// at the end of the note when it has none. `byStamp`: before the first entry
+// with a later stamp, for one written before it is put in.
+export function withJournalEntry(body: string, entry: string, { byStamp = false } = {}): string {
   const lines = body.split("\n");
   const start = lines.findIndex((line) => SECTION.test(line));
   if (start < 0) {
@@ -94,6 +112,9 @@ export function withJournalEntry(body: string, entry: string): string {
   }
   let end = lines.findIndex((line, i) => i > start && HEADING.test(line));
   if (end < 0) end = lines.length;
+  const anchor = entryAnchor(entry);
+  const later = byStamp && anchor ? lines.findIndex((line, i) => i > start && i < end && (entryAnchor(line) ?? "") > anchor) : -1;
+  if (later >= 0) return [...lines.slice(0, later), ...(lines[later - 1].trim() ? [""] : []), entry, "", ...lines.slice(later)].join("\n");
   let last = end;
   while (last > start + 1 && !lines[last - 1].trim()) last--;
   const after = lines.slice(end);

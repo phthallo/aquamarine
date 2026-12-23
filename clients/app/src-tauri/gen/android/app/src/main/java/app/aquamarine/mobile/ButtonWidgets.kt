@@ -2,6 +2,7 @@ package app.aquamarine.mobile
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -12,10 +13,9 @@ import android.widget.RemoteViews
 // Below this width in dp a button is its icon alone.
 private const val LABELLED = 200f
 
-fun writeIntent(context: Context) = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_COMPOSE)
+fun writeIntent(context: Context) = Intent(context, CaptureActivity::class.java)
 
-// The widgets that only open the app's boxes. They show no data, so they
-// are drawn when placed or resized.
+// The widgets that only open a box. They are drawn when placed or resized.
 abstract class ButtonWidget : AppWidgetProvider() {
   abstract fun views(context: Context, size: SizeF): RemoteViews
 
@@ -26,20 +26,37 @@ abstract class ButtonWidget : AppWidgetProvider() {
   override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) =
     onUpdate(context, manager, intArrayOf(id))
 
-  protected fun one(context: Context, size: SizeF, icon: Int, label: Int, intent: Intent): RemoteViews {
+  protected fun one(context: Context, size: SizeF, icon: Int, label: Int, intent: Intent, note: String? = null): RemoteViews {
     val labelled = size.width >= LABELLED
     val views = RemoteViews(context.packageName, if (labelled) R.layout.widget_action else R.layout.widget_action_icon)
     views.setImageViewResource(R.id.widget_icon, icon)
-    if (labelled) views.setTextViewText(R.id.widget_text, context.getString(label))
-    else views.setContentDescription(R.id.widget_root, context.getString(label))
+    if (labelled) {
+      views.setTextViewText(R.id.widget_text, context.getString(label))
+      // One cell can be too low for two lines of large text.
+      val fits = size.height >= lineHeight(context, 16f) + lineHeight(context, 14f)
+      views.show(R.id.widget_note, note.takeIf { fits })
+      views.setInt(R.id.widget_text, "setMaxLines", if (size.height < 2 * lineHeight(context, 16f) || (note != null && fits)) 1 else 2)
+    }
+    views.setContentDescription(R.id.widget_root, listOfNotNull(context.getString(label), note).joinToString(", "))
     views.opens(context, R.id.widget_root, intent)
     return views
   }
 }
 
+// Says how many captures wait, so Captures redraws it too.
 class WriteWidget : ButtonWidget() {
-  override fun views(context: Context, size: SizeF) =
-    one(context, size, R.drawable.widget_pencil, R.string.widget_add_note, writeIntent(context))
+  override fun views(context: Context, size: SizeF): RemoteViews {
+    val waiting = Captures.store(context).waiting()
+    val note = if (waiting > 0) context.getString(R.string.widget_waiting, waiting) else null
+    return one(context, size, R.drawable.widget_pencil, R.string.widget_add_note, writeIntent(context), note)
+  }
+
+  companion object {
+    fun redraw(context: Context) {
+      val manager = AppWidgetManager.getInstance(context) ?: return
+      WriteWidget().onUpdate(context, manager, manager.getAppWidgetIds(ComponentName(context, WriteWidget::class.java)))
+    }
+  }
 }
 
 class AskWidget : ButtonWidget() {

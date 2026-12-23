@@ -23,4 +23,10 @@
     <color name="widget_amber">#FFA35F07</color>
     <color name="widget_rose">#FFBF3A5A</color>
     <color name="widget_violet">#FF6243C9</color>
+    <!-- The capture box: its ground, its ground once saved, and its cursor. -->
+    <color name="capture_box">#FFF7F7F5</color>
+    <color name="capture_saved">#FFF7F7F5</color>
+    <color name="capture_live">#FFC4520F</color>
+    <color name="capture_eink_hint">#FF595959</color>
+    <color name="capture_eink_highlight">#FFCCCCCC</color>
 </resources>

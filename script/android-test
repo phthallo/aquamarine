@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Runs the Android app's Kotlin unit tests, without building an APK.
+# Needs ANDROID_HOME, NDK_HOME, a JDK and the Rust target aarch64-linux-android.
+set -euo pipefail
+
+app=$(cd "$(dirname "$0")/../clients/app/src-tauri" && pwd)
+android=$app/gen/android
+kotlin=$android/app/src/main/java/app/aquamarine/mobile/generated
+clang=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+mkdir -p "$kotlin"
+
+# The Gradle project includes Kotlin and Gradle files that Tauri's build
+# scripts write. The variables are the ones `tauri android build` sets.
+export WRY_ANDROID_PACKAGE=app.aquamarine.mobile
+export WRY_ANDROID_LIBRARY=aquamarine_lib
+export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$kotlin
+export TAURI_ANDROID_PROJECT_PATH=$android
+export TAURI_ANDROID_PACKAGE_UNESCAPED=app.aquamarine.mobile
+export CC_aarch64_linux_android=$clang/aarch64-linux-android24-clang
+export AR_aarch64_linux_android=$clang/llvm-ar
+cargo check --locked --lib --target aarch64-linux-android --manifest-path "$app/Cargo.toml"
+
+"$android/gradlew" -p "$android" :app:testUniversalDebugUnitTest

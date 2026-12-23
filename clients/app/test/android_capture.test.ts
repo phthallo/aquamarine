@@ -1,0 +1,390 @@
+// @vitest-environment jsdom
+// Text from the phone's capture box (src/android_capture.ts, takeIn in src/capture.ts).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { watchCapture } from "../src/android_capture";
+import { ApiError } from "../src/api";
+import { keysFor } from "../src/collection_keys";
+import { Store } from "../src/store";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+
+const UUID = "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7d01";
+const OTHER = "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7d02";
+const TODAY = { id: "today", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" };
+const YESTERDAY = { id: "yesterday", title: "2026-11-02", body: "", updated_at: "2026-11-02T10:00:00Z" };
+const MEETING = { id: "m1", kind: "page", title: "Design review", body: "", updated_at: "2026-11-01T10:00:00Z" };
+
+interface Waiting { id: string; at: string; text: string; again?: boolean; account?: string }
+
+describe("text from the phone's capture box", () => {
+  let store: Store;
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:15:00Z"));
+  });
+  afterEach(() => {
+    store.stop();
+    vi.useRealTimers();
+    delete window.aquamarineCapture;
+  });
+
+  // `phone.waiting` is what the phone still holds, and `phone.sent` what the
+  // page told it. CaptureStore.kt `answer` is what it plays.
+  async function open(waiting: Waiting[], { blocks = [] as unknown[], events = [] as unknown[], timezone = "UTC" } = {}) {
+    const server = fakeServer({ today: "2026-11-03", pages: [TODAY, YESTERDAY, MEETING].map((p) => ({ ...p })), events, preferences: { timezone } });
+    server.me.user.ai_enabled = true;
+    server.me.accounts.push({ id: "a2", name: "Club" });
+    const ai = fakeAi(server, [], { blocks });
+    // Each note's text when a run started.
+    const atRuns: string[] = [];
+    const phone = { waiting: [...waiting], sent: [] as any[], nudge: () => window.aquamarineCapture!.onmessage!({ data: JSON.stringify({ look: true }) }) };
+    window.aquamarineCapture = {
+      onmessage: null,
+      postMessage(json) {
+        const message = JSON.parse(json);
+        phone.sent.push(message);
+        if (message.do === "taken") phone.waiting = phone.waiting.filter((e) => e.id !== message.id);
+        if (message.ask == null) return;
+        const entries = phone.waiting.filter((e) => (e.account ?? "a1") === message.account)
+          .map(({ id, at, text, again = false }) => ({ id, text, again, written_at: Date.parse(at) }));
+        const answer: Record<string, unknown> = message.do === "take" ? { entries, lost: 0 } : {};
+        if (message.do === "drop") {
+          const gone = phone.waiting.filter((e) => !message.accounts.includes(e.account ?? "a1"));
+          phone.waiting = phone.waiting.filter((e) => !gone.includes(e));
+          for (const { account = "a1" } of gone) answer[account] = Number(answer[account] ?? 0) + 1;
+        }
+        queueMicrotask(() => window.aquamarineCapture?.onmessage?.({ data: JSON.stringify({ ask: message.ask, answer }) }));
+      }
+    };
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const prompts: string[] = [];
+    // As opening the app again on the same device.
+    const start = () => {
+      store?.stop();
+      const opened = new Store(storage, {
+        fetch: (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+          if (String(input).endsWith("/ai/runs") && init.method === "POST") {
+            atRuns.push([...opened.pages.values()].map((p) => p.body).join("\n"));
+            prompts.push(JSON.parse(String(init.body)).prompt);
+          }
+          return ai.fetch(input, init);
+        }) as typeof fetch
+      });
+      store = opened;
+    };
+    start();
+    const body = (id: string) => server.state.pages.find((p: any) => p.id === id).body as string;
+    return { server, phone, atRuns, prompts, storage, start, body };
+  }
+
+  const keptLists = (storage: ReturnType<typeof memoryStorage>) =>
+    [...Array(storage.length).keys()].map((i) => storage.key(i)!).filter((k) => k.endsWith("|capture_to_run"));
+  const settled = (phone: { waiting: Waiting[] }) => vi.waitFor(() => expect(phone.waiting).toEqual([]));
+
+  it("goes into the note of the day it was written, at that time, in the workspace's time zone", async () => {
+    const { phone, body } = await open([
+      // Still 2 November in Auckland, then already the 3rd.
+      { id: OTHER, at: "2026-11-02T10:30:00Z", text: "called the bank" },
+      { id: UUID, at: "2026-11-02T12:05:00Z", text: "couldn't sleep" }
+    ], { timezone: "Pacific/Auckland" });
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+    expect(body("yesterday")).toContain("**23:30** called the bank");
+    expect(body("today")).toContain("**01:05** couldn't sleep");
+    expect(store.captureChat.messages.map((m) => m.id)).toEqual([`c-${OTHER}`, `c-${UUID}`]);
+  });
+
+  it("is in the notes in full before the AI reads any of it, and a request is taken out again", async () => {
+    const { phone, atRuns, body } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "start the weekly review workflow" },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "find my lease" }
+    ], { blocks: [{ type: "not_journal" }] });
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(store.captureChat.messages.filter((m) => m.leftOut)).toHaveLength(2));
+    await store.flush();
+    expect(atRuns).toHaveLength(2);
+    expect(atRuns[0]).toContain("start the weekly review workflow");
+    expect(atRuns[0]).toContain("find my lease");
+    expect(body("today")).not.toMatch(/weekly review|lease/);
+  });
+
+  it.each([
+    ["was written before the phone heard of it", "today", "## Journal\n\n**08:00** went for a run\n", 1],
+    ["was handed out but never written", "today", "", 1],
+    ["matches an entry of another minute", "today", "## Journal\n\n**07:00** went for a run\n", 2],
+    ["matches an entry of another day", "yesterday", "## Journal\n\n**08:00** went for a run\n", 1]
+  ])("is in the note the right number of times when it %s", async (_, note, kept, times) => {
+    const { server, phone, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run", again: true }]);
+    server.state.pages.find((p: any) => p.id === note).body = kept;
+    await store.refresh();
+    // Opened before, so its text is on this device.
+    await store.loadPage(note);
+    watchCapture(store);
+    await settled(phone);
+    await store.flush();
+    expect(body("today").match(/went for a run/g)).toHaveLength(times);
+  });
+
+  it("goes into a meeting's note only when it was written during the meeting", async () => {
+    const event = { id: "e1", title: "Design review", starts_at: "2026-11-03T10:00:00Z", ends_at: "2026-11-03T10:30:00Z", all_day: false, record_refs: ["aquamarine/note-m1"] };
+    const { phone, body } = await open([
+      { id: OTHER, at: "2026-11-02T10:10:00Z", text: "bought stamps" },
+      { id: UUID, at: "2026-11-03T10:10:00Z", text: "went with the blue logo" }
+    ], { events: [event] });
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+    expect(body("m1")).toContain("went with the blue logo");
+    expect(body("m1")).not.toContain("bought stamps");
+    expect(body("yesterday")).toContain("bought stamps");
+  });
+
+  it("stays on the phone while its note's change is not kept, and is written once when it is", async () => {
+    const { phone, prompts, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }]);
+    const kept = vi.spyOn(store, "writesKept").mockResolvedValue(false);
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(store.captureChat.messages).toHaveLength(1));
+    await vi.waitFor(() => expect(kept).toHaveBeenCalled());
+    await store.captureChat.retryWaiting();
+    expect(phone.waiting).toHaveLength(1);
+    // A run could change the entry, which would then be written again.
+    expect(prompts).toEqual([]);
+
+    kept.mockRestore();
+    phone.nudge();
+    await settled(phone);
+    await vi.waitFor(() => expect(prompts).toEqual(["went for a run"]));
+    await store.flush();
+    expect(body("today").match(/went for a run/g)).toHaveLength(1);
+  });
+
+  it("is read by the AI once, after a restart when the app closed before its turn", async () => {
+    const { phone, prompts, storage, start } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "start the weekly review workflow\n\nand - later - the lease" },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "find my lease" }
+    ], { blocks: [{ type: "not_journal" }] });
+    // The first run never answers, so the second entry never gets its turn.
+    vi.spyOn(store.api, "aiRunStatus").mockReturnValue(new Promise(() => {}));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(prompts).toEqual(["start the weekly review workflow\n\nand - later - the lease"]));
+    await store.flush();
+    expect(keptLists(storage)).toHaveLength(1);
+    expect(storage.getItem(keptLists(storage)[0])).not.toMatch(/lease|review/);
+
+    start();
+    watchCapture(store);
+    await store.refresh();
+    // The first run's result is fetched, and only the second entry is sent.
+    await vi.waitFor(() => expect(store.captureChat.messages.filter((m) => m.leftOut)).toHaveLength(2));
+    expect(prompts.slice(1)).toEqual(["find my lease"]);
+
+    start();
+    watchCapture(store);
+    await store.refresh();
+    await store.captureChat.retryWaiting();
+    expect(prompts).toHaveLength(2);
+  });
+
+  it("is read by the AI when it was already in its note but the phone never heard so", async () => {
+    const { server, phone, prompts } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run", again: true }]);
+    server.state.pages.find((p: any) => p.id === "today").body = "## Journal\n\n**08:00** went for a run\n";
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(prompts).toEqual(["went for a run"]));
+  });
+
+  it("is not read by the AI after signing out", async () => {
+    const { phone, storage } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }]);
+    vi.spyOn(store.api, "aiRunStatus").mockReturnValue(new Promise(() => {}));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.signOut();
+    expect(keptLists(storage)).toEqual([]);
+  });
+
+  it.each([
+    ["refused before a run was made", new ApiError(429, "Too many requests"), ["went for a run", "find my lease"]],
+    ["lost without an answer", new ApiError(0, "Couldn't reach the server"), ["find my lease"]]
+  ])("waits for the next sync, as do the entries after it, when its request is %s", async (_, error, later) => {
+    const { phone, prompts } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "find my lease" }
+    ]);
+    const asked = vi.spyOn(store.api, "aiRun").mockRejectedValueOnce(error);
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(prompts).toEqual([]);
+
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(prompts).toEqual(later));
+  });
+
+  it("doesn't keep the entries after it from the AI when the server never accepts it", async () => {
+    const { phone, prompts } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "find my lease" }
+    ]);
+    const ask = store.api.aiRun.bind(store.api);
+    const asked = vi.spyOn(store.api, "aiRun").mockImplementation(async (...request) => {
+      if (JSON.stringify(request).includes("went for a run")) throw new ApiError(422, "Prompt can't be read");
+      return ask(...request);
+    });
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(prompts).toEqual(["find my lease"]));
+  });
+
+  it("waits when an encrypted workspace's AI settings can't be fetched", async () => {
+    const { phone, prompts } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }]);
+    const refused = vi.spyOn(store.api, "aiRun").mockRejectedValue(new ApiError(429, "Too many requests"));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(refused).toHaveBeenCalled());
+    await store.captureChat.retryWaiting();
+    refused.mockRestore();
+
+    const keys = keysFor(store);
+    const encrypted = vi.spyOn(keys, "encrypted").mockReturnValue(true);
+    vi.spyOn(keys, "ready").mockResolvedValue(undefined as never);
+    const settings = vi.spyOn(store.api, "aiSettings").mockRejectedValue(new ApiError(0, "Couldn't reach the server"));
+    await store.captureChat.retryWaiting();
+    expect(settings).toHaveBeenCalled();
+    encrypted.mockReturnValue(false);
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(prompts).toEqual(["went for a run"]));
+  });
+
+  // Each kept list is one the app may have closed on.
+  it.each(["while the AI was reading", "before its note was listed as saved", "after it was filed"])("has the AI's note and its filing once when the app closed %s", async (closed) => {
+    const filing = { type: "filing", anchor: null, kind: "note", destination_id: null, title: "Dragon heist", confidence: 0.9, reason: "" };
+    const reading = closed === "while the AI was reading";
+    const noted = closed === "before its note was listed as saved";
+    const { server, phone, prompts, storage, start, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "the dragon steals the crown" }],
+      { blocks: [{ type: "journal", text: "A dragon theft.", links: [] }, ...(noted ? [] : [filing])] });
+    const lists: string[] = [];
+    const setItem = storage.setItem;
+    storage.setItem = (key: string, value: string) => {
+      if (key.endsWith("|capture_to_run")) lists.push(value);
+      return setItem(key, value);
+    };
+    if (reading) vi.spyOn(store.api, "aiRunStatus").mockReturnValue(new Promise(() => {}));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    const running = (filed: boolean) => lists.find((l) => JSON.parse(l).running.some((r: { filed?: true }) => !!r.filed === filed));
+    await vi.waitFor(() => expect(running(!reading && !noted)).toBeTruthy());
+    if (!reading) await vi.waitFor(() => expect(JSON.parse(lists.at(-1)!).running).toEqual([]));
+    await store.flush();
+    if (!reading) setItem(keptLists(storage)[0], running(!noted)!);
+
+    start();
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(JSON.parse(storage.getItem(keptLists(storage)[0])!).running).toEqual([]));
+    await store.flush();
+    expect(prompts).toHaveLength(1);
+    expect(body("today").match(/A dragon theft/g)).toHaveLength(1);
+    expect(server.state.pages.filter((p: any) => p.title === "Dragon heist")).toHaveLength(noted ? 0 : 1);
+  });
+
+  it("is written once when the phone hands it over again after it was edited in the note", async () => {
+    const entry = { id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" };
+    const { server, phone, start, body } = await open([entry]);
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.captureChat.retryWaiting();
+    await store.flush();
+    const note = server.state.pages.find((p: any) => p.id === "today");
+    note.body = note.body.replace("went for a run", "went for a long run");
+
+    phone.waiting = [{ ...entry, again: true }];
+    start();
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await store.flush();
+    expect(body("today").match(/went for a/g)).toHaveLength(1);
+  });
+
+  it("is taken only into the workspace it was written for", async () => {
+    const { phone, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "club dinner", account: "a2" }]);
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(phone.sent.some((m) => m.do === "take")).toBe(true));
+    await store.flush();
+    expect(phone.waiting).toHaveLength(1);
+    expect(body("today")).toBe("");
+  });
+
+  it("is not reported as written when the workspace changes while it is taken in", async () => {
+    const { phone } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }]);
+    const writesKept = store.writesKept.bind(store);
+    vi.spyOn(store, "writesKept").mockImplementationOnce(async () => {
+      await store.switchWorkspace("a2");
+      return writesKept();
+    });
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(phone.sent.some((m) => m.do === "take" && m.account === "a1")).toBe(true));
+    await vi.waitFor(() => expect(store.accountId).toBe("a2"));
+    await store.flush();
+    expect(phone.sent.some((m) => m.do === "taken")).toBe(false);
+  });
+
+  it("is deleted, and said to be, once the person can no longer open its workspace", async () => {
+    const { phone } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "club dinner", account: "a2" },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "old club dinner", account: "a3" }
+    ]);
+    const said: string[] = [];
+    store.addEventListener("refused", (e) => said.push((e as CustomEvent<string>).detail));
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(said).toEqual(["1 unsent change for a workspace was dropped because you no longer have access."]));
+    expect(phone.waiting.map((e) => e.id)).toEqual([UUID]);
+  });
+
+  it("is written for the workspace that is open, and for nobody after signing out", async () => {
+    const { phone } = await open([]);
+    const targets = () => phone.sent.filter((m) => m.do === "target");
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(targets()).toEqual([
+      { do: "target", eink: false, server: "https://s", account: "a1", user: "u1", name: "Personal", several: true, encrypted: false }
+    ]));
+    await store.signOut();
+    await vi.waitFor(() => expect(targets().at(-1)).toEqual({ do: "target", eink: false }));
+  });
+
+  it("is written for no workspace while none is open, and for the last one while the app loads", async () => {
+    const { phone, storage, start } = await open([]);
+    const targets = () => phone.sent.filter((m) => m.do === "target");
+    watchCapture(store);
+    expect(targets()).toEqual([]);
+
+    storage.removeItem("account");
+    start();
+    watchCapture(store);
+    await vi.waitFor(() => expect(targets()).toEqual([{ do: "target", eink: false, signed_in: true }]));
+  });
+});
