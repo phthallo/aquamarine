@@ -286,6 +286,7 @@ export class CaptureChat {
     this.removed.clear();
     this.writing.clear();
     this.writes.clear();
+    this.lastWrite = Promise.resolve();
     this.abandoned.clear();
     this.onDisk.clear();
     this.runningWaiting = false;
@@ -318,6 +319,7 @@ export class CaptureChat {
   // the kept list meanwhile.
   private writing = new Set<string>();
   private writes = new Map<string, Promise<void>>();
+  private lastWrite: Promise<void> = Promise.resolve();
   // Writes given up before a switch or sign-out: they write nothing.
   private abandoned = new Set<string>();
   // Uploads sent before today's note existed, by message: the journal write
@@ -1384,13 +1386,17 @@ export class CaptureChat {
   }
 
   // A message kept from an earlier day goes to that day's note. Nothing is
-  // written after a switch, or once the write was abandoned.
+  // written after a switch, or once the write was abandoned. One entry at a
+  // time: two written while the note loads would both start from its old text,
+  // and the second would remove the first.
   private journal(message: CaptureMessage, generation: number) {
     this.writing.add(message.id);
-    const run = this.write(message, generation).finally(() => {
+    const next = () => this.write(message, generation);
+    const run = this.lastWrite.then(next, next).finally(() => {
       this.writing.delete(message.id);
       this.writes.delete(message.id);
     });
+    this.lastWrite = run;
     this.writes.set(message.id, run);
     return run;
   }
