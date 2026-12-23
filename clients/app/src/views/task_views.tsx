@@ -1,5 +1,6 @@
 import { Index, Show, batch, createEffect, createMemo, createRenderEffect, createRoot, createSignal, on, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
+import { addDays } from "../calendar";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
 import { isClosed, isWontDo } from "../task_status";
@@ -844,12 +845,6 @@ export function planMove(task: Task, patch: Patch): MoveStep[] {
 function nextMonth(s: string) {
   const d = localDay(s);
   return isoDate(new Date(d.getFullYear(), d.getMonth() + 1, 1));
-}
-
-export function addDays(s: string, n: number) {
-  const d = localDay(s);
-  d.setDate(d.getDate() + n);
-  return isoDate(d);
 }
 
 export function endOfWeek(today: string, weekStart: string) {

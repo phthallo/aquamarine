@@ -5,7 +5,7 @@
 import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { acceptVerb } from "../ai_session";
-import { fmtDayLabel, fmtFullDate, isoDate } from "../format";
+import { fmtDayLabel, fmtFullDate, isoDate, localDay } from "../format";
 import { linkPill } from "../links";
 import { heldReason } from "~/ui/proposal-row";
 import type { StoredRecord } from "../collection_keys";
@@ -210,11 +210,6 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
 }
 
 const appliedAt = (a: AiAction) => Date.parse(a.applied_at ?? a.created_at) || 0;
-
-const localDay = (ymd: string) => {
-  const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(y!, m! - 1, d);
-};
 
 // "2 weeks ago", worded as `ui.date`'s `relative` (ui.js) words the page's
 // own entries. ui.js reaches the sandbox as text, so nothing here imports it.
