@@ -1,4 +1,5 @@
 import { Store } from "../store";
+import { memoryStorage } from "../store/shared";
 import { CalendarView } from "../screens/calendar";
 import { addDays } from "../calendar";
 import { isoDate } from "../format";
@@ -13,18 +14,6 @@ import { HOME_CSS, type Mount } from "./frame";
 
 const LECTURES: [number, string, string, number][] = [[0, "Lecture 7", "09:00", 50], [2, "Lecture 8", "09:00", 50], [2, "Tutorial", "14:00", 50], [4, "Lab", "11:00", 120]];
 const DUE: [number, string][] = [[1, "Read chapter 4.2"], [3, "Problem set 7"], [4, "Lab report"]];
-
-function memoryStorage(): Storage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => void map.set(k, String(v)),
-    removeItem: (k) => void map.delete(k),
-    clear: () => map.clear(),
-    key: (i) => [...map.keys()][i] ?? null,
-    get length() { return map.size; }
-  };
-}
 
 function sample(from: string, to: string, zone: string): Calendar {
   const today = isoDate(new Date());
