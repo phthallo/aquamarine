@@ -1,6 +1,7 @@
 import type { Calendar, CalendarDay, CalendarEvent, Page, Task, Today } from "../types";
 import { CORE, keysFor, loadedKeys, type Sealer } from "../collection_keys";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
+import { TO_RUN } from "../capture";
 import { inTauri } from "../platform";
 import { storageOutbox } from "../outbox_db";
 import { nextTask } from "../next_task";
@@ -376,7 +377,11 @@ export abstract class StoreSaved extends StoreViews {
     if (this._outboxUnread) return false;
     const queued = new Set<string>();
     const note = (text: string | null) => { for (const [id] of (text ?? "").matchAll(LOCAL_IDS)) queued.add(id); };
-    for (const key of await this._outboxDb.keys()) if (key === base || key.startsWith(`${base}|`)) note(await this._outboxDb.read(key));
+    for (const key of await this._outboxDb.keys()) {
+      // The capture chat's list names notes but holds no write.
+      if (key === `${base}|${TO_RUN}`) continue;
+      if (key === base || key.startsWith(`${base}|`)) note(await this._outboxDb.read(key));
+    }
     // After the reads, so a record made meanwhile counts as queued.
     note(JSON.stringify(this.outbox));
     for (const list of this._unkept.values()) note(JSON.stringify(list));
@@ -404,7 +409,16 @@ export abstract class StoreSaved extends StoreViews {
   // Writes queued with nowhere yet to keep them count too, as do writes
   // that could not be sealed for keeping, and capture messages held only in
   // memory (CaptureChat.unkept).
-  get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0 || this.captureChat.unkept; }
+  get unsaved() { return this.writesUnsaved || this.captureChat.unkept; }
+  private get writesUnsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0; }
+
+  // Whether every change made so far is kept on this device or sent, once
+  // the saves under way are done.
+  async writesKept() {
+    await this._outboxLoad;
+    await this.savesDone();
+    return !this.writesUnsaved && !this.outboxAtRisk;
+  }
 
   // Every save started so far has written. A save that a newer one replaces
   // while it seals writes nothing, so the newer one is waited for too, up to

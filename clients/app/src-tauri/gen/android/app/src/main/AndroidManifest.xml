@@ -38,6 +38,18 @@
             </intent-filter>
         </activity>
 
+        <!-- The widgets' write box, in a task of its own so that the app never opens behind it. -->
+        <activity
+            android:name=".CaptureActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/widget_add_note"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.aquamarine.mobile.capture"
+            android:theme="@style/Theme.capture"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
         <receiver
             android:name=".TodayWidget"
             android:exported="false"

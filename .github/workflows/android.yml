@@ -1,0 +1,45 @@
+name: Android
+
+# Not in ci.yml: Image's deploy job waits for every job there.
+on:
+  pull_request:
+    paths: [ 'clients/app/src-tauri/**', 'script/android-test', 'rust-toolchain.toml', '.github/actions/rust/**', '.github/workflows/android.yml' ]
+  push:
+    branches: [ main ]
+    paths: [ 'clients/app/src-tauri/**', 'script/android-test', 'rust-toolchain.toml', '.github/actions/rust/**', '.github/workflows/android.yml' ]
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Android unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: android
+
+      - name: Add the Android Rust target
+        run: rustup target add aarch64-linux-android
+
+      # The runner image has the Android SDK, an NDK and JDK 21.
+      - name: Run the Kotlin unit tests
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          script/android-test

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { aiNote, entryAnchor, entryAt, journalAuthor, journalEntries, journalEntry, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
@@ -51,6 +51,25 @@ describe("journal entries in the daily note", () => {
     ["a subheading inside the section", "## Journal\n### Morning\nrun\n## Tasks\n", `## Journal\n### Morning\nrun\n\n${E}\n\n## Tasks\n`],
   ])("appends to %s", (_, body, expected) => {
     expect(withJournalEntry(body, E)).toBe(expected);
+  });
+
+  it.each([
+    ["between two", "## Journal\n\n**08:00** coffee\n\n**14:00** lunch\n\n## Tasks\n", `## Journal\n\n**08:00** coffee\n\n${E}\n\n**14:00** lunch\n\n## Tasks\n`],
+    ["first, under a line without a stamp", "## Journal\n### Day\n**14:00** lunch\n", `## Journal\n### Day\n\n${E}\n\n**14:00** lunch\n`],
+    ["after one of the same minute", `## Journal\n\n**09:05** tea\n\n**09:06** rain\n`, `## Journal\n\n**09:05** tea\n\n${E}\n\n**09:06** rain\n`],
+    ["last", "## Journal\n\n**08:00** coffee\n", `## Journal\n\n**08:00** coffee\n\n${E}\n`],
+    ["with a later stamp outside the section", "## Plan\n**14:00** lunch\n\n## Journal\n", `## Plan\n**14:00** lunch\n\n## Journal\n\n${E}\n`],
+  ])("puts an entry by its stamp %s", (_, body, expected) => {
+    expect(withJournalEntry(body, E, { byStamp: true })).toBe(expected);
+  });
+
+  it.each([
+    ["every paragraph as written", `## Journal\n\n**09:05** one\n\ntwo\n\n**10:00** x\n`, 8, "**09:05** one\n\ntwo"],
+    ["at the end of the note", "## Journal\n\n**09:05** one", 3, "**09:05** one"],
+    ["the first paragraph after an edit", "## Journal\n\n**09:05 · Ben** one more\nline\n\n> [!ai] Added by AI\n", 3, "**09:05 · Ben** one more\nline"],
+    ["nothing once it is gone", "**09:05** one\n\n## Journal\n\n**10:00** x\n", 3, null],
+  ])("finds an entry by its stamp: %s", (_, body, length, expected) => {
+    expect(entryAt(body, "09:05", length)).toBe(expected);
   });
 
   it("puts the AI's note right under the entry, marked as the AI's", () => {

@@ -403,10 +403,16 @@ export function DayTray(props: {
           <Show when={e().message && replyOf(e().message)}
             fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} />}>
             {(run) => {
-              const f = fold(() => e().message!, run);
+              // Index can give this row a message with no reply before Show
+              // removes it, so what is drawn until then is the last reply.
+              const had = createMemo((was: { message: CaptureMessage; run: AiRun }) => {
+                const message = e().message, now = replyOf(message);
+                return message && now && (message !== was.message || now !== was.run) ? { message, run: now } : was;
+              }, { message: e().message!, run: run() });
+              const f = fold(() => had().message, () => had().run);
               return (
                 <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} fold={f}>
-                  <Show when={f.open()}>{replyFor(run, () => e().message === last())}</Show>
+                  <Show when={f.open()}>{replyFor(() => had().run, () => e().message === last())}</Show>
                 </Entry>
               );
             }}

@@ -17,5 +17,17 @@
         android:layout_marginEnd="14dp"
         android:tint="@color/widget_ink_2" />
 
-    <TextView android:id="@+id/widget_text" style="@style/WidgetText.Quiet.Action" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView android:id="@+id/widget_text" style="@style/WidgetText.Quiet.Action" />
+
+        <TextView
+            android:id="@+id/widget_note"
+            style="@style/WidgetText.Quiet"
+            android:textColor="@color/widget_ink_3"
+            android:visibility="gone" />
+    </LinearLayout>
 </LinearLayout>

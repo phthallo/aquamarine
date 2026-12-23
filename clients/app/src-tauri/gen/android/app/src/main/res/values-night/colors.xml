@@ -12,4 +12,7 @@
     <color name="widget_amber">#FFF0B85A</color>
     <color name="widget_rose">#FFF29AB0</color>
     <color name="widget_violet">#FFB4A3F5</color>
+    <color name="capture_box">#FF2E3035</color>
+    <color name="capture_saved">#FF3A3D42</color>
+    <color name="capture_live">#FFEF9F6A</color>
 </resources>

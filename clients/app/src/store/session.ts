@@ -1,6 +1,7 @@
 import { Api, ApiError, SERVER_ADDRESS_FORMAT, serverAddress, type SignInResult } from "../api";
 import type { Account, Me } from "../types";
 import type { WebSignInProvider } from "../types";
+import { TO_RUN } from "../capture";
 import { forgetKeyAnswers, forgetKeys } from "../collection_keys";
 import { forgetLinkIndex } from "../link_index";
 import { inTauri } from "../platform";
@@ -84,6 +85,9 @@ export abstract class StoreSession extends StoreSaved {
       }
     }).catch((e) => {
       console.warn("Unsent changes for a workspace you left could not be cleared", e);
+    });
+    void this.phone?.drop(server, user, [...mine]).then((lost) => {
+      for (const [account, count] of Object.entries(lost)) this.saidDropped(count, known.find((a) => a.id === account)?.name ?? "");
     });
   }
 
@@ -431,6 +435,7 @@ export abstract class StoreSession extends StoreSaved {
   async deleteAccount(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}) {
     await this.sendAllFirst();
     await this.api.deleteProfile(code, pending, confirm);
+    if (this.server && this.me) void this.phone?.drop(this.server, this.me.user.id, []);
     await this.signOut();
   }
 
@@ -515,6 +520,9 @@ export abstract class StoreSession extends StoreSaved {
       const api = this.api;
       const server = this.server;
       await this.leave("signout");
+      const listed = this._outboxDb.keys().then((keys) => Promise.all(keys
+        .filter((key) => key.startsWith(`${server}|`) && key.endsWith(`|${TO_RUN}`)).map((key) => this._outboxDb.write(key, null))));
+      await within(listed.catch((e) => console.warn("The list of entries the AI still has to read could not be cleared", e)), HOLD_WAIT);
       // Another tab's newer session keeps its own.
       const pushed = this.sessionCurrent && this.read(PUSH_ACCOUNT) != null;
       this.dropSession();
@@ -634,7 +642,10 @@ export abstract class StoreSession extends StoreSaved {
   protected forgetWorkspace(id: string) {
     const prefix = `${this.server}|${id}|`;
     this._forgotten.add(prefix);
-    if (this.server) this.write(lastPerson(this.server, id), null);
+    if (this.server) {
+      this.write(lastPerson(this.server, id), null);
+      this.phone?.forget(this.server, id);
+    }
     forgetKeyAnswers(this, (slot) => slot.startsWith(prefix));
     this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
       console.warn("Unsent changes for a removed workspace could not be cleared", e);

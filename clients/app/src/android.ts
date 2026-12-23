@@ -10,6 +10,7 @@ import { runEntry } from "./android_entry";
 import { watchWidgetDays } from "./android_widget";
 import { watchNeeds } from "./android_needs";
 import { watchDevicePush } from "./android_push";
+import { watchCapture } from "./android_capture";
 import type { Store } from "./store";
 
 // MainActivity.kt `SHARED_EVENT`.
@@ -29,8 +30,7 @@ declare global {
       setFirmwareInkAreas?(areas: string): void;
       // JSON for src/canvas/pen_check.tsx: MainActivity.kt `Host.penDiagnostics`.
       penDiagnostics?(): string;
-      // Text shared to the app from another app, once: "" for the
-      // widget's write button, null when nothing waits.
+      // Text shared to the app from another app, once; null when nothing waits.
       takeShared?(): string | null;
       // What a widget asked to open, once, as JSON: android_entry.ts.
       takeEntry?(): string | null;
@@ -44,6 +44,8 @@ declare global {
     aquamarineNeeds?: { postMessage(json: string): void };
     // DevicePush.kt: android_push.ts and platform.ts `systemNotify`.
     aquamarinePush?: { postMessage(json: string): void; onmessage: ((event: { data: string }) => void) | null };
+    // Captures.kt: android_capture.ts.
+    aquamarineCapture?: { postMessage(json: string): void; onmessage: ((event: { data: string }) => void) | null };
   }
 }
 
@@ -99,6 +101,7 @@ export function watchAndroid(startRoute: () => string, store: Store) {
   watchWidgetDays(store);
   watchNeeds(store);
   watchDevicePush(store);
+  watchCapture(store);
   // A reload drops the canvas that turned the firmware's ink on.
   window.aquamarineAndroid?.setFirmwareInk?.(false, 0, 0);
   const listener = onBackButtonPress(({ canGoBack }) => {
