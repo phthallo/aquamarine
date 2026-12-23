@@ -14,7 +14,7 @@ export const NAV: [string, string, Icon][] = [
 ];
 
 // One link for every extension view that a collection's listing names.
-export const COLLECTIONS: NavItem = { route: "collections", label: "Collections", icon: Library, heads: true };
+export const COLLECTIONS: NavItem & { icon: Icon } = { route: "collections", label: "Collections", icon: Library, heads: true };
 
 // The icons an extension may name for a view and for a collection's listing.
 export const VIEW_ICONS: Record<string, Icon> = {

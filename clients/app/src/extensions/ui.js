@@ -396,7 +396,7 @@ export function imageInput(name, { label = "Choose a photo", original = false } 
 export function tabs(items, current, { label = "Sections", panel = "" } = {}) {
   if (!Array.isArray(items)) throw new Error("ui.tabs needs a list of { label, go }");
   const chosen = items.findIndex((t) => (t.go ?? "") === (current ?? ""));
-  const tab = (t, i) => html`<button type="button" role="tab" data-go="${t.go ?? ""}" aria-selected="${String(i === chosen)}" tabindex="${i === Math.max(chosen, 0) ? 0 : -1}"${raw(attr("aria-controls", panel || null) +attr("disabled", !!t.disabled))}>${t.icon ? html`<span class="ext-icon tab-icon" data-icon="${t.icon}"></span>` : ""}<span class="tab-label">${t.label}</span>${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`;
+  const tab = (t, i) => html`<button type="button" role="tab" data-go="${t.go ?? ""}" aria-selected="${String(i === chosen)}" tabindex="${i === Math.max(chosen, 0) ? 0 : -1}"${raw(attr("aria-controls", panel || null) + attr("disabled", !!t.disabled))}>${t.icon ? html`<span class="ext-icon tab-icon" data-icon="${t.icon}"></span>` : ""}<span class="tab-label">${t.label}</span>${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`;
   return html`<div class="tab-row"><div role="tablist" aria-label="${label}">${items.map(tab)}</div><details class="ext-more tab-more" hidden><summary>More</summary><div class="ext-more-items"></div></details></div>`;
 }
 
