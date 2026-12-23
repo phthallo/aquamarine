@@ -3352,6 +3352,7 @@ describe("extension tabs", () => {
     expect(rows(found)).toEqual([["Themes 1", [["health", "Doctor in March."]]]]);
     expect(found.querySelector("header + .ext-toolbar input")!.getAttribute("aria-label")).toBe("Search personal notes");
     expect(found.querySelector(".personal-memory")).toBeNull();
+    expect(found.querySelector(".personal-side")).toBeNull();
     expect(texts(await search("groceries"), ".personal-main")).toEqual(["Nothing matchesClear"]);
   });
 
