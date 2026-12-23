@@ -252,8 +252,8 @@ function clearLine(shown: HTMLElement) {
 // or end an Undo window. `stay` keeps the line until one of its buttons is
 // pressed or another note takes its place, and `onDone` runs when a button
 // is pressed. Returns a function that hides this note if it is still shown.
-function show(text: string, kind = "", action?: Action, opts: { stay?: boolean | undefined; onDone?: (() => void) | undefined; primary?: boolean | undefined } = {}) {
-  announce(text);
+function show(text: string, kind = "", action?: Action, opts: { stay?: boolean | undefined; quiet?: boolean; onDone?: (() => void) | undefined; primary?: boolean | undefined } = {}) {
+  if (!opts.quiet) announce(text);
   const shown = noteElement();
   // New content gets no focusout or pointerleave for the old.
   pauseNote(false);
@@ -306,8 +306,26 @@ function startNoteTimer(over = true) {
   noteTimer = setTimeout(() => hideNote(el), noteLeft);
 }
 
+// A warning that stays until the function returned is called. Another note
+// takes its place for that note's time, then the warning shows again and is
+// not read out a second time.
+let standing: { text: string; hide: () => void } | null = null;
+export function standingWarning(text: string): () => void {
+  const mine = { text, hide: show(text, "warning", undefined, { stay: true }) };
+  standing = mine;
+  return () => {
+    if (standing !== mine) return;
+    standing = null;
+    mine.hide();
+  };
+}
+
 // A hidden note gets no pointerleave, so hiding it ends a pause.
 function hideNote(el: HTMLElement) {
+  if (standing) {
+    standing.hide = show(standing.text, "warning", undefined, { stay: true, quiet: true });
+    return;
+  }
   if (held?.parentNode === el) clearLine(el);
   else el.hidden = true;
   pauseNote(false);

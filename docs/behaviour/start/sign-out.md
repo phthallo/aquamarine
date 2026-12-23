@@ -76,7 +76,7 @@ The user is left on sign-in.
 
 **Encryption.** Keys held in memory are dropped; the user needs the key again after signing in ([account key](../encryption/account-key.md)).
 
-**Offline and sync.** Queued writes are kept and sent after the same person signs in again ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). If the outbox cannot be saved, the note "Couldn't save unsent changes on this device. Keep the app open until they sync." shows.
+**Offline and sync.** Queued writes are kept and sent after the same person signs in again ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). If the outbox cannot be saved, the warning "Some changes aren't saved on this device yet. Keep the app open until they sync." shows.
 
 **Other devices and members.** Other devices stay signed in.
 

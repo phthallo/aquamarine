@@ -82,7 +82,7 @@ The click after a drag is ignored so the dragged link does not also open.
 | Navigate away | The drawer closes. | A drag is not ended by navigation; it continues until release, Escape or pointer cancel. |
 | Switch workspace | The new workspace shows the member's own `sidebar` preference for it. | Not confirmed whether a drag survives the switch. |
 | Window hidden or closed | Nothing to keep. | An unfinished drag or resize is not saved. |
-| Server unreachable | No effect on the sidebar; the footer bar's sync status shows "Offline · N waiting". A change to the order waits in the outbox. | No effect. |
+| Server unreachable | No effect on the sidebar; the footer bar's sync status shows "Offline, N changes waiting". A change to the order waits in the outbox. | No effect. |
 | Signed out | Returns to sign-in; the saved order is on the server and comes back after the next sign-in. | Same. |
 | Key unavailable | Locked notes show in the tree as "Untitled". | No effect. |
 | Changed elsewhere | The tree updates; so do link order, hidden links and width when the member changed them on another device. A change made elsewhere takes effect after the next preference sync. | No effect. |
@@ -95,7 +95,7 @@ The click after a drag is ignored so the dragged link does not also open.
 
 **Encryption.** Locked notes appear in the tree as "Untitled" ([locked records](../encryption/locked-records.md)).
 
-**Offline and sync.** The sidebar shows no sync state. The [sync status](sync-status.md) in the footer bar does, for example "Synced 2 min ago · 3 waiting", "Offline · 3 waiting" ([records and sync](../foundations/records-and-sync.md)).
+**Offline and sync.** The sidebar shows no sync state. The [sync status](sync-status.md) in the footer bar does, for example "Synced 2 min ago, 3 changes waiting", "Offline, 3 changes waiting" ([records and sync](../foundations/records-and-sync.md)).
 
 **Other devices and members.** Order, hidden links and width sync across the member's devices. Other members of the workspace keep their own.
 
