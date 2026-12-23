@@ -178,7 +178,7 @@ export async function resetMyDay(store: Store) {
 }
 
 // A placement as a row of a change set, in the shape the AI's changes have.
-function placementRow(p: AutoplanPlacement, summary: string): AiAction {
+export function placementRow(p: AutoplanPlacement, summary: string): AiAction {
   return {
     id: p.id, tool: "tasks_schedule", summary, arguments: { scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes },
     status: "proposed", error: null, remote: false, server: null, undoable: true, client: null, created_at: new Date().toISOString()
