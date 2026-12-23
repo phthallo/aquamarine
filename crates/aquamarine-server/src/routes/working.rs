@@ -295,9 +295,11 @@ async fn index(
 /// them. A workflow's that left nothing are one row, those whose changes were
 /// all dismissed or undone two more, and those that failed with the same
 /// error and left nothing another. Left out are tries, booking requests,
-/// failed runs that a second run took over, and rows that only record changes
+/// failed runs that a second run took over, rows that only record changes
 /// (those of the Reviewer, tuning and task splits), which are made `done` and
-/// never ran.
+/// never ran, and captures that only started a workflow and are not in the
+/// daily note, once the workflow has a later run. Which run a capture started
+/// is not stored, so any later one counts.
 async fn finished(
     conn: &mut PgConnection,
     ctx: &Ctx<WorkingController>,
@@ -323,7 +325,16 @@ async fn finished(
            WHERE r.account_id = $1 AND r.user_id = $2 \
              AND r.status <> 'running' AND r.updated_at > $3 \
              AND NOT r.context ?| array['replay', 'retried', $4] \
-             AND NOT (r.status = 'done' AND r.updated_at = r.created_at)), \
+             AND NOT (r.status = 'done' AND r.updated_at = r.created_at) \
+             AND NOT (r.status = 'done' AND o.left_any IS NULL AND btrim(coalesce(r.reply, '')) = '' \
+               AND coalesce(r.question, 'null') = 'null' \
+               AND r.blocks @> '[{{\"type\": \"not_journal\"}}]' \
+               AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.blocks) b \
+                 WHERE b ->> 'type' NOT IN ('workflow', 'not_journal')) \
+               AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.blocks) b JOIN ai_runs s \
+                 ON s.workflow_id = CASE WHEN b ->> 'type' = 'workflow' THEN (b ->> 'id')::uuid END \
+                 WHERE s.user_id = r.user_id AND s.created_at >= r.created_at AND NOT s.context ? 'replay' \
+                   AND NOT (s.status = 'done' AND s.updated_at = s.created_at)))), \
          latest AS (SELECT DISTINCT ON (chain) *, bool_or(left_any) OVER of_chain AS chain_left, \
              bool_or(dismissed) OVER of_chain AS chain_dismissed, bool_or(undone) OVER of_chain AS chain_undone \
            FROM ended WINDOW of_chain AS (PARTITION BY chain) ORDER BY chain, at DESC, id DESC), \
