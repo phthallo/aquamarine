@@ -1155,8 +1155,9 @@ export type AiBlock =
   | { type: "filing"; anchor: string | null; kind: "note" | "append" | "project" | "recipe"; destination_id: string | null; title: string; confidence: number; reason: string };
 
 // A past conversation as its first run, with how many runs it holds.
-// `outcomes`: how many of its changes stand at each status.
-export type AiConversation = Omit<AiRun, "actions"> & { runs: number; outcomes?: Partial<Record<AiAction["status"], number>> };
+// `outcomes`: how many of its changes stand at each status, with sent
+// notifications under `sent` and not `applied`.
+export type AiConversation = Omit<AiRun, "actions"> & { runs: number; outcomes?: Partial<Record<AiAction["status"] | "sent", number>> };
 
 // "manual" is a workflow with no start.
 export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call" | "relative" | "presence";

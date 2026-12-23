@@ -528,15 +528,19 @@ async fn index(
     .await?
     .into_iter()
     .collect();
-    // How many of each conversation's changes stand at each status.
+    // How many of each conversation's changes stand at each status, and how
+    // many notifications it `sent`, which are no change.
     let statuses: Vec<(Uuid, String, i64)> = sqlx::query_as(
-        "SELECT r.conversation_id, a.status, COUNT(*) FROM ai_actions a \
+        "SELECT r.conversation_id, \
+           CASE WHEN a.status = 'applied' AND a.tool = $4 THEN 'sent' ELSE a.status END, \
+           COUNT(*) FROM ai_actions a \
          JOIN ai_runs r ON r.id = a.ai_run_id WHERE r.user_id = $1 AND r.account_id = $2 \
-         AND r.conversation_id = ANY($3) GROUP BY r.conversation_id, a.status",
+         AND r.conversation_id = ANY($3) GROUP BY 1, 2",
     )
     .bind(ctx.user.id)
     .bind(ctx.account.id)
     .bind(&ids)
+    .bind(super::workspace::NOTIFY_ME)
     .fetch_all(&mut *conn)
     .await?;
     let mut outcomes: HashMap<Uuid, serde_json::Map<String, Value>> = HashMap::new();

@@ -64,7 +64,8 @@ export function AiHistory(props: { store: Store }) {
       counts.proposed && `${counts.proposed} waiting`,
       counts.failed && `${counts.failed} failed`,
       counts.undone && `${counts.undone} undone`,
-      counts.rejected && `${counts.rejected} dismissed`
+      counts.rejected && `${counts.rejected} dismissed`,
+      counts.sent && `${counts.sent} ${counts.sent === 1 ? "notification" : "notifications"} sent`
     ].filter(Boolean).join(" · ");
   };
 

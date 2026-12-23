@@ -18,7 +18,7 @@ describe("AI history", () => {
     let action: unknown = null;
     const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const path = new URL(String(input)).pathname.replace(/^\/api\/v1/, "");
-      if (path === "/ai/runs" && (init.method || "GET") === "GET") return json([{ ...run, runs: 1, outcomes: { applied: 1 } }]);
+      if (path === "/ai/runs" && (init.method || "GET") === "GET") return json([{ ...run, runs: 1, outcomes: { applied: 1, sent: 2 } }]);
       if (path === "/ai/runs/r1/conversation") return json([{ ...run, actions: [action] }]);
       return ai.fetch(input, init);
     };
@@ -30,14 +30,14 @@ describe("AI history", () => {
     // The row says what came of the conversation, and opens it.
     const facts = () => container.querySelector(".history-open .hint")!.textContent!.replace(/^\d\d:\d\d( [ap]m)? · /i, "");
     await vi.waitFor(() => expect(container.querySelector(".history-open")).not.toBeNull());
-    expect(facts()).toBe("1 change made");
+    expect(facts()).toBe("1 change made · 2 notifications sent");
     container.querySelector<HTMLButtonElement>(".history-open")!.click();
     await vi.waitFor(() => expect(button(container, "Undo")).toBeDefined());
     button(container, "Undo")!.click();
 
     await vi.waitFor(() => expect(container.querySelector(".ai-actions li")?.getAttribute("data-status")).toBe("undone"));
     expect(button(container, "Undo")).toBeUndefined();
-    expect(facts()).toBe("1 undone");
+    expect(facts()).toBe("1 undone · 2 notifications sent");
     expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").title).toBe("Old title");
     store.stop();
   });

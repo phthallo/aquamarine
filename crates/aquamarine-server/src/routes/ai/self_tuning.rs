@@ -134,15 +134,15 @@ async fn dismissed(
     if tuned {
         return Ok(None);
     }
-    // A set counts as dismissed when the member took none of it. An answer
-    // to an ask in place, or an offer of Auto, says nothing about the
-    // workflow's own work.
+    // A set counts as dismissed when the member took none of it. The run
+    // sends its notification itself. An answer to an ask in place, or an
+    // offer of Auto, says nothing about the workflow's own work.
     let rows = sqlx::query(
         "SELECT a.ai_run_id, a.tool FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE r.workflow_id = $1 AND a.status = 'rejected' AND a.updated_at >= $2 \
          AND NOT r.context ?| array['in_place', 'tier_offer'] \
          AND NOT EXISTS (SELECT 1 FROM ai_actions b WHERE b.ai_run_id = a.ai_run_id \
-           AND b.status IN ('applied', 'undone')) \
+           AND b.status IN ('applied', 'undone') AND b.tool <> 'notify_me') \
          AND a.updated_at > COALESCE((SELECT max(t.created_at) FROM ai_actions t \
            WHERE t.tool = $3 AND t.arguments->>'id' = $1::text), '-infinity'::timestamp)",
     )
@@ -359,7 +359,7 @@ async fn sets_count(conn: &mut PgConnection, workflow: Uuid) -> Result<usize, sq
          WHERE r.workflow_id = $1 AND a.status = 'rejected' AND a.updated_at >= $2 \
          AND NOT r.context ?| array['in_place', 'tier_offer'] \
          AND NOT EXISTS (SELECT 1 FROM ai_actions b WHERE b.ai_run_id = a.ai_run_id \
-           AND b.status IN ('applied', 'undone'))",
+           AND b.status IN ('applied', 'undone') AND b.tool <> 'notify_me')",
     )
     .bind(workflow)
     .bind(since)
