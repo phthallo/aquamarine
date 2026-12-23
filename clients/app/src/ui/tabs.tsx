@@ -13,8 +13,9 @@ export interface TabItem<T extends string = string> {
   icon?: Component<LucideProps> | undefined
   // How many the page holds, beside the label. 0 shows nothing.
   count?: number | undefined
-  // How many wait there: a dot, with the number in the tooltip and the name.
-  dot?: number | undefined
+  // How many wait there: a dot, with the number, or the words for it, in the
+  // tooltip and the name. 0 or "" shows nothing.
+  dot?: number | string | undefined
   disabled?: boolean | undefined
 }
 

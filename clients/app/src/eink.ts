@@ -224,8 +224,7 @@ ${E} .ai-decide { gap: 8px; }
 ${E} .ai-item { padding-block: 4px; }
 ${E} .chip { background: none; border: 1px solid var(--line); color: #000; }
 ${E} button.chip { min-height: 48px; padding-inline: 12px; border-color: transparent; }
-${E} :is(.today-tabs, .settings-tabs) button, ${E} .settings .settings-list-row { min-height: 48px; }
-${E} .today-tabs button { align-items: center; }
+${E} .settings-tabs button, ${E} .settings .settings-list-row { min-height: 48px; }
 ${E} .page-tree .tree-menu { width: 48px; height: 48px; }
 ${E} .chip.tag::before { opacity: 1; }
 ${E} :is(.chip.proj, .chip[data-tone="accent"]) { background: none; color: #000; }
