@@ -6,7 +6,7 @@ import type { AiSuggestion } from "./types";
 import { journalEntries } from "./journal";
 import { LINK_LINE, linkWords } from "./journal_links";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "./ai_suggest";
-import { aiSuggestionsOn, savedAutonomy } from "./suggest_setting";
+import { aiSuggestionsOn, savedAiSuggestions, savedAutonomy } from "./suggest_setting";
 import { isDismissed, namesDiffer, planSubject } from "./suggest_subject";
 import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
@@ -74,6 +74,8 @@ export async function journalSweep(store: Store, day: string, after: string | nu
   const items: SweepItem[] = [];
   // The server takes at most MAX_PARAGRAPHS at a time.
   for (let start = 0; start < entries.length; start += MAX_PARAGRAPHS) {
+    // Turned off since the day was read, in this tab or another.
+    if (savedAiSuggestions(store) === "off") return null;
     const batch = entries.slice(start, start + MAX_PARAGRAPHS);
     const answer = await store.api.aiSuggestions({
       page_id: page.id,

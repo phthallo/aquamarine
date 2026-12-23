@@ -291,8 +291,7 @@ export class AiSuggester {
       if (at && at.hash !== failed.hash) { this.state = { ...failed, hash: at.hash }; this.deps.changed(); }
       return;
     }
-    const allowed = this.deps.allowed();
-    if (!allowed) return;
+    if (!this.deps.allowed()) return;
     const baseline = this.baseline ?? new Set<string>();
     const anchor = this.deps.anchor?.() ?? null;
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
@@ -303,6 +302,9 @@ export class AiSuggester {
       const restored = await this.kept(first.map((s) => s.hash)).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
       if (restored) this.deps.changed();
     }
+    // Asked again: it may have been turned off during the wait above.
+    const allowed = this.deps.allowed();
+    if (!allowed) return;
     const wanted = unanswered()
       .sort((a, b) => distance(a.block) - distance(b.block))
       .slice(0, MAX_PARAGRAPHS);
