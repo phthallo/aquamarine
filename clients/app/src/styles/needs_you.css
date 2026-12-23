@@ -74,11 +74,6 @@
 .needs-status-error { order: 1; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 .needs-status .needs-done { padding-inline: 0; }
 .needs-status-agent { display: flex; flex-direction: column; gap: 8px; }
-/* Quiet links get a 44px hit area on touch without moving the text. */
-@media (pointer: coarse) {
-  .needs-agent-status [data-variant="link"], .needs-status [data-variant="link"], .needs-review [data-variant="link"], .needs-open { position: relative; }
-  .needs-agent-status [data-variant="link"]::after, .needs-status [data-variant="link"]::after, .needs-review [data-variant="link"]::after, .needs-open::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
-}
 /* A stuck task (screens/stuck_tasks.tsx): its title opens it. */
 .stuck-title { align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: 600; color: var(--ink); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .stuck-title:hover { text-decoration: underline; } }
