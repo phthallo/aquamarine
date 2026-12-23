@@ -157,6 +157,65 @@ describe("the demo", () => {
     }
   });
 
+  // The hackathon's and the courses' own times on that Monday: tasks at
+  // 10:00, 13:30, 14:00 and 17:00, a lecture 09:00 to 10:30, office hours at 15:00.
+  it("plans open tasks into the free work hours, then replans what is overdue", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T08:00:00") });
+    try {
+      const backend = new DemoBackend(prefixedStorage(localStorage));
+      const plan = async (body: object) => (await call(backend, "POST", "/tasks/autoplan", body)).json();
+      const clock = (p: any) => [p.title, new Date(p.scheduled_at).toTimeString().slice(0, 5)];
+
+      const preview = await plan({ preview: true, next_work_day: true });
+      expect(preview.placements.slice(0, 3).map(clock)).toEqual([
+        ["Collect photo consent forms", "10:35"], ["Buy 10 more extension leads", "11:05"], ["Read the urchin grazing paper", "11:40"]
+      ]);
+      expect(preview.unplaced.length).toBeGreaterThan(0);
+      expect(backend.writes).toBe(0);
+      expect(backend.state.tasks.find((t) => t.id === preview.placements[0].id)?.scheduled_at).toBeNull();
+
+      const kept = preview.placements.slice(1, 3).map(({ id, scheduled_at }: any) => ({ id, scheduled_at }));
+      expect(await plan({ placements: kept })).toMatchObject({ planned: 2, moved: 0, placements: kept });
+      await call(backend, "POST", `/tasks/${kept[0].id}/unschedule`);
+      expect(backend.state.tasks.find((t) => t.id === kept[0].id)).toMatchObject({ scheduled_at: null, status: "inbox" });
+
+      vi.setSystemTime(new Date("2026-12-26T12:00:00"));
+      expect(await plan({ preview: true, next_work_day: true })).toMatchObject({ from: "2026-12-28", to: "2026-12-28" });
+      const slipped = kept[1].id;
+      const again = await plan({ from: "2026-12-26", to: "2027-01-01", task_ids: [slipped], replan: true, preview: true });
+      expect(again.placements.map(clock)).toEqual([["Read the urchin grazing paper", "10:35"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("plans a task before the ones that wait for it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T08:00:00") });
+    try {
+      const backend = new DemoBackend(prefixedStorage(localStorage));
+      const s = backend.state;
+      s.events = [];
+      s.tasks = s.tasks.slice(0, 2);
+      const [leads, booth] = s.tasks;
+      const open = { status: "inbox" as const, duration_minutes: 30, priority: 0, due_on: null, snoozed_until: null };
+      const plan = async (body: object) => (await call(backend, "POST", "/tasks/autoplan", { from: "2026-12-21", preview: true, ...body })).json();
+
+      Object.assign(leads, open, { scheduled_at: null });
+      Object.assign(booth, open, { scheduled_at: new Date("2026-12-21T09:20:00").toISOString(), blocked_by: [leads.id] });
+      expect(await plan({})).toMatchObject({ placements: [], unplaced: [{ id: leads.id, reason: "blocks" }] });
+      const late = { id: leads.id, scheduled_at: new Date("2026-12-21T11:00:00").toISOString() };
+      expect(await plan({ placements: [late] })).toMatchObject({ planned: 0, moved: 1 });
+
+      // Both overdue: the one that waits goes second, whatever its priority.
+      Object.assign(leads, { scheduled_at: new Date("2026-12-20T09:00:00").toISOString() });
+      Object.assign(booth, { scheduled_at: new Date("2026-12-20T10:00:00").toISOString(), priority: 3 });
+      const both = await plan({ replan: true, task_ids: [leads.id, booth.id] });
+      expect(both.placements.map((p: any) => p.id)).toEqual([leads.id, booth.id]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // What Today, a note, Needs you and the sidebar read on every visit. A
   // refusal here puts an error where the screen should be.
   it("answers what the app's screens read instead of refusing it", async () => {
@@ -236,5 +295,9 @@ describe("the demo", () => {
     await call(backend, "POST", "/tasks", { title: "Print name badges" });
     await call(backend, "POST", "/pages", { title: "Sponsor thank-yous", body: "" });
     expect(backend.writes).toBe(2);
+
+    // Undo after Autoplan sends one request for each task.
+    for (const task of backend.state.tasks.filter((t) => t.scheduled_at)) await call(backend, "POST", `/tasks/${task.id}/unschedule`);
+    expect(backend.writes).toBe(3);
   });
 });
