@@ -93,14 +93,13 @@ export const SuggestItem = (props: { label: string; active?: boolean; onHover?: 
   <button type="button" role="menuitem" class="sg-item" data-active={props.active ? "" : undefined} onMouseEnter={() => props.onHover?.()} onClick={() => props.onClick()}>{props.label}</button>
 )
 
-// The margin's stand-in for a suggestion, level with its line. `question`
-// marks one that needs an answer before anything can be made; `compact`
+// The margin's stand-in for a suggestion, level with its line. `compact`
 // shows only the dot where the margin is too narrow for the label.
-export function SuggestRow(props: { label: string; top: number; icon: Component<LucideProps>; question?: boolean; open?: boolean; compact?: boolean; quiet?: boolean; onPick: (el: HTMLElement) => void }) {
+export function SuggestRow(props: { label: string; top: number; icon: Component<LucideProps>; open?: boolean; compact?: boolean; quiet?: boolean; onPick: (el: HTMLElement) => void }) {
   return (
-    <button type="button" class="sg-row" style={{ top: `${props.top}px` }} data-question={props.question ? "" : undefined} data-open={props.open ? "" : undefined} data-quiet={props.quiet ? "" : undefined} data-compact={props.compact ? "" : undefined}
+    <button type="button" class="sg-row" style={{ top: `${props.top}px` }} data-open={props.open ? "" : undefined} data-quiet={props.quiet ? "" : undefined} data-compact={props.compact ? "" : undefined}
       aria-label={props.label} title={props.compact ? props.label : undefined} onMouseDown={(e) => e.preventDefault()} onClick={(e) => props.onPick(e.currentTarget)}>
-      <Show when={props.question} fallback={<props.icon class="sg-row-icon" aria-hidden="true" />}><span class="sg-dot" aria-hidden="true" /></Show>
+      <props.icon class="sg-row-icon" aria-hidden="true" />
       <Show when={!props.compact}><span class="sg-row-label">{props.label}</span></Show>
     </button>
   )

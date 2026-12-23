@@ -422,13 +422,8 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .doc .suggest-plan [data-plan] { pointer-events: auto; cursor: pointer; }
 .doc .suggest-plan [data-plan] .suggest-add { color: var(--accent-text); }
 @media (hover: hover) and (pointer: fine) { .doc .suggest-plan [data-plan]:hover { color: var(--accent-text); } }
-/* The AI's proposals: dashed and lighter than the device's dotted matches. */
-.doc .suggest-ai { text-decoration: underline dashed color-mix(in srgb, var(--accent) 45%, transparent); text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .doc .suggest-ai:hover { text-decoration-color: var(--accent); } }
 .doc .suggest-check { text-decoration: underline wavy color-mix(in srgb, var(--warn) 70%, transparent); text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .doc .suggest-check:hover { text-decoration-color: var(--warn); } }
-.doc .suggest-outdated { text-decoration: underline dashed var(--warn); text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; }
-.doc .suggest-outdated::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 3px; vertical-align: super; border-radius: 50%; background: var(--warn); }
 .doc .suggest-line { margin-left: 12px; color: var(--ink-3); font-size: var(--text-xs); font-style: normal; font-weight: 400; user-select: none; }
 .doc .suggest-line-fades { animation: suggest-line-fade 0.25s var(--ease-out) 2s forwards; }
 .doc :hover > .suggest-pills > .suggest-line-fades { animation: none; }
@@ -541,6 +536,8 @@ button.sg-chip { cursor: pointer; }
 .sg-more.sg-more { width: 28px; margin-left: auto; padding: 0; }
 .sg-more-list { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--sg-line); }
 .sg-group { display: grid; gap: 2px; }
+/* Over the e-ink look's border on menus (eink.ts): the card has its own. */
+:root:root .sg-group[role="menu"] { border: 0; }
 .sg-item { display: block; width: 100%; padding: 6px 8px; margin-left: -8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sg-item[data-active] { background: var(--surface-2); }
 @media (hover: hover) and (pointer: fine) { .sg-item:hover { background: var(--surface-2); } }
@@ -552,20 +549,20 @@ button.sg-chip { cursor: pointer; }
 .sg-batch input { margin: 0; accent-color: var(--accent); }
 .sg-batch-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sg-batch-when { color: var(--ink-3); white-space: nowrap; }
-/* Margin rows, placed by note_suggestions.tsx beside their lines. */
+/* Margin rows and the proposals' dots, placed by note_suggestions.tsx beside
+   their lines. */
 .doc:has(.sg-rows) { position: relative; }
-.sg-rows { position: absolute; top: 0; height: 0; }
+.sg-rows, .sg-dots { position: absolute; top: 0; height: 0; }
+.sg-dots { left: 0; }
 .sg-row { position: absolute; left: 0; display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--ink-2); font: inherit; font-size: var(--text-xs); text-align: left; cursor: pointer; }
 .sg-row[data-open] { border-color: var(--sg-line); background: var(--sg-surface); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .sg-row:hover { border-color: var(--sg-line); background: var(--sg-surface); color: var(--ink); } }
 .sg-row[data-quiet] { color: var(--ink-3); }
 .sg-row-icon { flex: none; width: 14px; height: 14px; }
 .sg-row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sg-dot { flex: none; width: 7px; height: 7px; margin: 0 3px; border-radius: 50%; background: var(--accent); }
 .sg-row[data-compact] { width: 16px; height: 16px; padding: 0; justify-content: center; border: 0; margin-top: 6px; }
 .sg-row[data-compact] .sg-row-icon { display: none; }
-.sg-row[data-compact]:not([data-question])::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
-.sg-row[data-compact] .sg-dot { margin: 0; }
+.sg-row[data-compact]::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
 .sg-connector { position: absolute; z-index: calc(var(--z-raised) + 3); height: 0; border-top: 1px dashed var(--accent); pointer-events: none; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
 .prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: var(--text-sm); color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }

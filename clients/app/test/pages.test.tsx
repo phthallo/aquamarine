@@ -30,6 +30,7 @@ const saveState = (root: Element) => root.querySelector(".note-status")?.getAttr
 // The open suggestion panel, the labels of the buttons it shows, and a
 // click on one by its label, opening More options first when it is there.
 const panel = () => q<HTMLElement>(document.body, ".suggest-menu");
+const dotNamed = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>(".sg-dots .mark-dot")].find((d) => d.ariaLabel === label)!;
 const shownButtons = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].map((b) => b.textContent || b.getAttribute("aria-label"));
 const choose = (label: string) => {
   const find = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
@@ -1223,7 +1224,7 @@ describe("page", () => {
     expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Prep slides for the weekly review."]]);
     expect(asked[0].candidates?.map((c) => c.id)).toContain("t9");
 
-    mark.click();
+    dotNamed(screen.el, "Link to Weekly review").click();
     const card = q<HTMLElement>(panel(), "[aria-label='New task']");
     expect(card.textContent).toContain("Same as Weekly review");
     // Link is the card's primary action.
@@ -1497,14 +1498,16 @@ describe("page", () => {
   }, 60000);
 
   it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
+    // jsdom lays nothing out, so each line is given its own height.
+    const laidOut = vi.spyOn(EditorView.prototype, "coordsAtPos").mockImplementation(function (this: EditorView, pos) {
+      const top = this.state.doc.lineAt(pos).number * 40;
+      return { left: 10, right: 11, top, bottom: top + 16 };
+    });
+    onTestFinished(() => laidOut.mockRestore());
     const { server, screen } = await writeLeadInList("suggest");
 
-    const marks = await vi.waitFor(() => {
-      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")];
-      expect(m).toHaveLength(3);
-      return m;
-    });
-    marks[0].click();
+    await vi.waitFor(() => expect(screen.el.querySelectorAll(".sg-dots .mark-dot")).toHaveLength(3));
+    dotNamed(screen.el, "Add task: pay rent").click();
     const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
     const rows = [...card.querySelectorAll("li")];
     expect(rows.map((r) => q(r, "span[title]").textContent)).toEqual(["pay rent", "call the landlord", "book flights"]);
@@ -1576,12 +1579,12 @@ describe("page", () => {
     const { server, screen, asked } = await autoTask();
     write(screen.el, "Call Sam about the new lease.\n");
     await vi.waitFor(() => expect(asked).toContain("Call Sam about the new lease."), { timeout: 6000 });
-    const mark = await vi.waitFor(() => {
-      const m = screen.el.querySelector<HTMLElement>(".source-host .suggest-outdated");
-      expect(m).not.toBeNull();
-      return m!;
+    const dot = await vi.waitFor(() => {
+      const d = screen.el.querySelector<HTMLElement>(".sg-dots .mark-dot[data-kind=outdated]");
+      expect(d?.ariaLabel).toMatch(/^Update task: /);
+      return d!;
     });
-    mark.click();
+    dot.click();
     expect(shownButtons()[0]).toBe("Update task");
     expect(server.state.tasks).toHaveLength(1);
     screen.dispose!();

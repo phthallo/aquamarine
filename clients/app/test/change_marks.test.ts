@@ -1,7 +1,7 @@
 // Which blocks of a note an agent's changes marked, and which words each
 // change added (G9 change marks).
 import { describe, it, expect } from "vitest";
-import { addedRuns, MARGIN, MARK_X, markBlocks, plain, suggestionLane, type Mark } from "../src/editor/marks";
+import { addedRuns, MARGIN, MARK_BESIDE, MARK_X, markBlocks, markPlace, plain, ROWS_AT, suggestionLane, type Mark } from "../src/editor/marks";
 
 const mark = (id: string, before: string | null, extra: Partial<Mark> = {}): Mark => ({
   id, run_id: null, kind: "change", status: "applied", tool: "notes_update", summary: `Change ${id}`,
@@ -58,10 +58,20 @@ describe("change marks", () => {
     expect(blocks.map((b) => [b.text, b.marks.map((m) => m.id)])).toEqual([["Groceries", ["c"]], ["Milk 2", ["s"]]]);
   });
 
+  it.each([
+    ["alone", 100, [], 200, { x: MARK_X, y: 100 }],
+    ["to the right of the nearest dot, a button's width away", 100, [89, 104], 200, { x: MARK_X + 24, y: 104 }],
+    ["alone when the dots are on other lines", 100, [78, 122], 200, { x: MARK_X, y: 100 }],
+    ["inside the least margin", 100, [100], MARGIN, { x: MARGIN - 12, y: 100 }]
+  ])("puts a mark %s", (_, y, dots, free, at) => {
+    expect(markPlace(y, dots, free)).toEqual(at);
+  });
+
   // The geometry drive.mjs's `marginfit` step measures in a real browser.
   it("keeps suggestion dots and rows off the change marks' lane at every margin that has marks", () => {
     // A mark is a 7px dot centred MARK_X past the text (marks.css).
     const dot = { from: MARK_X - 3.5, to: MARK_X + 3.5 };
+    expect(suggestionLane(ROWS_AT).left).toBeGreaterThan(MARK_BESIDE + 3.5);
     for (let free = MARGIN; free <= 400; free++) {
       const lane = suggestionLane(free);
       expect(lane.left + lane.width <= dot.from || lane.left >= dot.to, `${lane.mode} at ${lane.left}px with ${free}px of margin`).toBe(true);

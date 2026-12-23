@@ -1110,6 +1110,9 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .column-grip::before { content: ""; position: absolute; inset: 0 -8px; }
   /* Shifted left where the pane has less than 14px past the dot, or the area would make the pane scroll sideways. */
   :root .sg-row[data-compact]::after { content: ""; position: absolute; inset: calc(50% - 22px) max(-14px, -1 * var(--sg-room)) calc(50% - 22px) auto; width: 44px; }
+  /* From the text's edge (--sg-text) to the pane's, so a tap at the end of a line still places the caret. */
+  :root .sg-dots .mark-dot { pointer-events: none; }
+  :root .sg-dots .mark-dot::before { content: ""; position: absolute; inset: calc(50% - 22px) max(-20px - var(--sg-text), -1 * var(--sg-room)) calc(50% - 22px) var(--sg-text); pointer-events: auto; }
   /* A note's star shows once starred and on the open note; elsewhere it
      takes no room and no taps. */
   :root .page-tree .tree-star { opacity: 1; }
