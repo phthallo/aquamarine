@@ -88,7 +88,7 @@ p.workflows-fact > .hint { text-align: right; }
 
 .workflow-try { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .workflow-try-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.workflow-try-row select { flex: 1 1 10em; min-width: 0; }
+.workflow-try-row select { flex: 1 1 20em; min-width: 0; text-overflow: ellipsis; }
 .workflow-try .hint:empty { display: none; }
 /* Steps after the first (settings/workflow_steps.tsx) keep the form's spacing. */
 .workflow-step { display: flex; flex-direction: column; gap: inherit; }
