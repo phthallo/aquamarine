@@ -16,7 +16,10 @@ import { FilterMenu, runState, SearchBox, shortWhen, Table } from "./shared";
 
 // The server sends 30 at a time.
 const PAGE = 30;
+// How often it is read again while a run is in progress, and while one waits
+// for its retry or an answer.
 const POLL_MS = 3000;
+const WAIT_POLL_MS = 30_000;
 
 const RESULTS = [["review", "To review"], ["running", "Running"], ["done", "Done"], ["failed", "Failed"], ["cancelled", "Stopped"]] as const;
 const DATES = [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]] as const;
@@ -66,10 +69,19 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
     setRuns((had) => [...page, ...(page.length < PAGE ? [] : had.filter((r) => !seen.has(r.id) && r.created_at < oldest))]);
   };
   createEffect(on([q, workflow, result, days], () => void load()));
+  const every = createMemo(() => {
+    // `refresh` reads no older ones.
+    const newest = runs().slice(0, PAGE);
+    if (newest.some((r) => r.status === "running")) return POLL_MS;
+    return newest.some((r) => r.retrying || r.asks) ? WAIT_POLL_MS : null;
+  });
   createEffect(() => {
-    if (!runs().some((r) => r.status === "running")) return;
-    const poll = setInterval(() => void refresh(), POLL_MS);
-    onCleanup(() => clearInterval(poll));
+    const ms = every();
+    if (!ms) return;
+    const read = () => { if (document.visibilityState === "visible") void refresh(); };
+    const poll = setInterval(read, ms);
+    document.addEventListener("visibilitychange", read);
+    onCleanup(() => { clearInterval(poll); document.removeEventListener("visibilitychange", read); });
   });
   // A run that started or ended changes its workflow's row in the other tab.
   const states = createMemo(() => runs().map((r) => `${r.id} ${r.status}`).join());
