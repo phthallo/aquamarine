@@ -64,6 +64,7 @@ The first message starts the work. It is added to today's daily note on this dev
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Desktop app | Ctrl+N (Cmd+N on macOS). | No effect. |
+| Desktop launcher | `aquamarine --capture` or the "Quick capture key" opens the launcher on Write, from any app ([command palette](command-palette.md#modifiers)). | Pressed again, it closes the launcher. Text not sent is kept. |
 | Web app | Alt+N. Ctrl+N belongs to the browser. On a Mac, Option+N types a character, so it works only outside text fields. | No effect. |
 | AI off or offline | Messages are written to the note only; "- [ ]" lines become tasks. | No effect. |
 | Encrypted notes, host not allowed | The notice above; the AI does not read messages. | "Allow" lets later messages go to the AI. |

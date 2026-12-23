@@ -16,13 +16,38 @@ export abstract class StoreSession extends StoreSaved {
   // keeping its unsent writes for the same person's next sign-in. Another
   // tab's switch of workspace changes nothing here.
   protected tokenChanged(e: StorageEvent) {
-    if (e.storageArea !== this.storage || (e.key !== "token" && e.key !== null) || this._keychainToken !== undefined) return;
-    if (!this._token || this.read("token") === this._token) return;
+    if (e.storageArea !== this.storage) return;
+    if (this._keychainToken !== undefined) return void this.keychainChanged(e.key, e.newValue);
+    if ((e.key !== "token" && e.key !== null) || !this._token || this.read("token") === this._token) return;
     void this.leave("token", () => {
       this.dropSession();
       this.changed();
     });
   }
+
+  // Desktop: the main window and the launcher share the token in the
+  // keychain, which tells neither of a change. `session_ended` tells the
+  // other window of a sign-out, and `account` of the next sign-in. That
+  // sign-in may have cleared `session_ended` again before this window hears.
+  protected async keychainChanged(key: string | null, value: string | null) {
+    if (key === "session_ended" && value && this._keychainToken) {
+      // Nothing shared is this window's to clear: the next session may be there already.
+      this._keychainToken = null;
+      await this.leave("token", () => {
+        this.dropSession();
+        this.changed();
+      });
+    } else if (key === "account" && this.read(key) && !this.read("session_ended") && this._keychainToken === null && !this.keychainLocked) {
+      await this._leaving;
+      await this.takeKeychainToken(1);
+      const account = this.read(key);
+      if (this._keychainToken && account) this.chooseWorkspace(account);
+      else this.changed();
+    }
+  }
+
+  // The last session on this device ended with a sign-out, and not by itself.
+  get signedOut() { return this.read("session_ended") === "signout"; }
 
   protected begin() {
     this.restore();
@@ -295,10 +320,11 @@ export abstract class StoreSession extends StoreSaved {
     if (this._keychainToken === undefined) {
       this._token = token;
       this.write("token", token);
-      return;
+    } else {
+      this._keychainToken = token;
+      await keychain("session_token_set", { token }).catch(() => {});
     }
-    this._keychainToken = token;
-    await keychain("session_token_set", { token }).catch(() => {});
+    if (token != null) this.write("session_ended", null);
   }
 
   // Connection and sign-in -------------------------------------------------
@@ -525,7 +551,7 @@ export abstract class StoreSession extends StoreSaved {
       await within(listed.catch((e) => console.warn("The list of entries the AI still has to read could not be cleared", e)), HOLD_WAIT);
       // Another tab's newer session keeps its own.
       const pushed = this.sessionCurrent && this.read(PUSH_ACCOUNT) != null;
-      this.dropSession();
+      this.dropSession("signout");
       this.changed();
       if (pushed) await within(import("../push").then((m) => m.unsubscribe(this.store, api)), HOLD_WAIT);
       try {
@@ -563,8 +589,9 @@ export abstract class StoreSession extends StoreSaved {
   // Forgets the token and every workspace's copy on this device. The
   // outbox stays, for the same person's next sign-in. Storage that holds
   // another tab's newer session is left to it.
-  dropSession() {
+  dropSession(ended: "signout" | "lost" = "lost") {
     if (this.sessionCurrent) {
+      this.write("session_ended", ended);
       for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
       for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
       this.dispatchEvent(new CustomEvent<CopyForgotten>(COPY_FORGOTTEN, { detail: null }));

@@ -1,53 +1,99 @@
 // The launcher: a small window with search and the write box that a key,
-// the tray or `aquamarine --launcher` opens over whatever is on screen. It
-// runs the app's own files in a second webview, which shares the main
-// window's storage (one web context per data folder), and opens what is
-// picked in the main window.
+// the tray, `aquamarine --launcher` or `aquamarine --capture` (straight in the
+// write box) opens over whatever is on screen. It runs the app's own files in
+// a second webview, which shares the main window's storage (one web context
+// per data folder), and opens what is picked in the main window.
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Listener, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-pub const LAUNCHER_ARG: &str = "--launcher";
 const LABEL: &str = "launcher";
 // Window rules in a tiling compositor match this title.
 const TITLE: &str = "Aquamarine launcher";
 const WIDTH: f64 = 640.0;
 const HEIGHT: f64 = 420.0;
-const DEFAULT_KEY: &str = "Alt+Space";
-const KEY_FILE: &str = "launcher_key";
 // Longer text in the clipboard is not taken for a link.
 const MAX_URL: usize = 2048;
 
-// A debug build has no single-instance plugin (lib.rs), so only a release
-// build routes a second start.
-#[cfg(any(test, not(debug_assertions)))]
-#[derive(Debug, PartialEq, Eq)]
-pub enum Launch {
+// The ways to open the launcher that have an argument and a key of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Entry {
     Launcher,
-    ShowMain,
+    Capture,
 }
 
-// What a second start of the app does, from its arguments (the first is
-// the program).
-#[cfg(any(test, not(debug_assertions)))]
-pub fn second_launch(args: &[String]) -> Launch {
-    if args.iter().skip(1).any(|a| a == LAUNCHER_ARG) {
-        Launch::Launcher
-    } else {
-        Launch::ShowMain
+impl Entry {
+    const ALL: [Entry; 2] = [Entry::Launcher, Entry::Capture];
+
+    fn arg(self) -> &'static str {
+        match self {
+            Entry::Launcher => "--launcher",
+            Entry::Capture => "--capture",
+        }
+    }
+
+    // The file its key is saved in.
+    fn key_file(self) -> &'static str {
+        match self {
+            Entry::Launcher => "launcher_key",
+            Entry::Capture => "capture_key",
+        }
+    }
+
+    // Empty is no key.
+    fn default_key(self) -> &'static str {
+        match self {
+            Entry::Launcher => "Alt+Space",
+            Entry::Capture => "",
+        }
+    }
+
+    // As its row in Settings names it.
+    fn name(self) -> &'static str {
+        match self {
+            Entry::Launcher => "Quick search",
+            Entry::Capture => "Quick capture",
+        }
+    }
+
+    fn other(self) -> Entry {
+        match self {
+            Entry::Launcher => Entry::Capture,
+            Entry::Capture => Entry::Launcher,
+        }
+    }
+
+    fn open<R: Runtime>(self, app: &AppHandle<R>) {
+        match self {
+            Entry::Launcher => toggle(app),
+            Entry::Capture => capture(app),
+        }
     }
 }
 
-pub fn launched_with_launcher() -> bool {
-    std::env::args().skip(1).any(|a| a == LAUNCHER_ARG)
+// The entry a start of the app asks for, from its arguments (the first is
+// the program). The first one named wins.
+fn entry_asked(args: &[String]) -> Option<Entry> {
+    args.iter().skip(1).find_map(|a| Entry::ALL.into_iter().find(|e| a == e.arg()))
+}
+
+// Opens the launcher when the arguments of a first or second start ask for
+// it; false when they don't.
+pub fn open_if_asked<R: Runtime>(app: &AppHandle<R>, args: &[String]) -> bool {
+    let asked = entry_asked(args);
+    if let Some(entry) = asked {
+        entry.open(app);
+    }
+    asked.is_some()
 }
 
 // A Wayland compositor gives no app a key for the whole desktop, so the
-// person binds one to `aquamarine --launcher` in its settings instead.
+// person binds one to the entry's command in its settings instead.
 pub fn wayland() -> bool {
     cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
@@ -65,27 +111,79 @@ pub fn plugins<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 #[derive(Default)]
 struct Focus(Arc<AtomicBool>);
 
+type Message = (&'static str, Option<&'static str>);
+
+// An event sent before the launcher's page listens is lost, so the last one
+// waits until the page says it does.
+#[derive(Default)]
+struct Page {
+    ready: bool,
+    waiting: Option<Message>,
+}
+
+impl Page {
+    // The message to send now, if any.
+    fn send(&mut self, message: Message) -> Option<Message> {
+        if self.ready {
+            return Some(message);
+        }
+        self.waiting = Some(message);
+        None
+    }
+
+    fn ready(&mut self) -> Option<Message> {
+        self.ready = true;
+        self.waiting.take()
+    }
+}
+
+fn tell<R: Runtime>(app: &AppHandle<R>, next: impl FnOnce(&mut Page) -> Option<Message>) {
+    let message = app.state::<Mutex<Page>>().lock().ok().and_then(|mut page| next(&mut page));
+    if let Some((event, tab)) = message {
+        let _ = app.emit_to(LABEL, event, tab);
+    }
+}
+
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
     app.manage(Focus::default());
+    app.manage(Mutex::new(Page::default()));
+    let handle = app.clone();
+    app.listen("launcher-ready", move |_| tell(&handle, Page::ready));
     app.manage(KeyState::default());
     if !wayland() {
-        let keys = saved_key(app).unwrap_or_else(|| DEFAULT_KEY.to_string());
-        set_start_error(app, register_key(app, &keys).err());
+        for entry in Entry::ALL {
+            set_start_error(app, entry, register_key(app, entry, &chosen_key(app, entry)).err());
+        }
     }
 }
 
-pub fn toggle<R: Runtime>(app: &AppHandle<R>) {
-    match app.get_webview_window(LABEL) {
-        Some(window) if window.is_visible().unwrap_or(false) => hide(app),
-        _ => show(app, None),
+fn visible<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+fn toggle<R: Runtime>(app: &AppHandle<R>) {
+    if visible(app) {
+        hide(app);
+    } else {
+        show(app, None);
     }
 }
 
-// `tab` is "search" or "write"; none keeps the tab it was on.
-pub fn show<R: Runtime>(app: &AppHandle<R>, tab: Option<&str>) {
+// Only the open launcher's page knows its tab, so it goes to Write or, when
+// it is there, hides itself (launcher.tsx).
+fn capture<R: Runtime>(app: &AppHandle<R>) {
+    if visible(app) {
+        tell(app, |page| page.send(("launcher-capture", None)));
+    } else {
+        show(app, Some("write"));
+    }
+}
+
+// `tab` is "search" or "write"; none is the tab the person last picked.
+pub fn show<R: Runtime>(app: &AppHandle<R>, tab: Option<&'static str>) {
     let window = match app.get_webview_window(LABEL) {
         Some(window) => {
-            let _ = app.emit_to(LABEL, "launcher-show", tab);
+            tell(app, |page| page.send(("launcher-show", tab)));
             window
         }
         None => match create(app, tab) {
@@ -183,11 +281,11 @@ fn clipboard_url(text: &str) -> Option<String> {
     (matches!(url.scheme(), "http" | "https") && url.host_str().is_some()).then(|| text.to_string())
 }
 
-// The key the launcher has, or the way to bind one where the app can't.
+// The key an entry has, or the way to bind one where the app can't.
 #[derive(serde::Serialize)]
 pub struct LauncherKey {
     // "global": the app holds `keys`; "command": the desktop binds a key to
-    // `aquamarine --launcher`.
+    // the entry's command, such as `aquamarine --launcher`.
     mode: &'static str,
     keys: Option<String>,
     // Why `keys` was not taken when the app started.
@@ -196,35 +294,61 @@ pub struct LauncherKey {
 
 // The key held, and why the saved key could not be taken at start.
 #[derive(Default)]
-struct KeyState {
-    held: Mutex<Option<Shortcut>>,
+struct Held {
+    key: Mutex<Option<Shortcut>>,
     error: Mutex<Option<String>>,
 }
 
-fn set_start_error<R: Runtime>(app: &AppHandle<R>, error: Option<String>) {
-    if let Ok(mut held) = app.state::<KeyState>().error.lock() {
+#[derive(Default)]
+struct KeyState {
+    launcher: Held,
+    capture: Held,
+}
+
+impl KeyState {
+    fn of(&self, entry: Entry) -> &Held {
+        match entry {
+            Entry::Launcher => &self.launcher,
+            Entry::Capture => &self.capture,
+        }
+    }
+}
+
+fn set_start_error<R: Runtime>(app: &AppHandle<R>, entry: Entry, error: Option<String>) {
+    if let Ok(mut held) = app.state::<KeyState>().of(entry).error.lock() {
         *held = error;
     }
 }
 
-fn key_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|d| d.join(KEY_FILE))
+fn key_file<R: Runtime>(app: &AppHandle<R>, entry: Entry) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join(entry.key_file()))
 }
 
-// None when never set; an empty string when turned off.
-fn saved_key<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
-    std::fs::read_to_string(key_file(app)?).ok().map(|s| s.trim().to_string())
+// The saved key, or the default when never set; empty when turned off.
+fn chosen_key<R: Runtime>(app: &AppHandle<R>, entry: Entry) -> String {
+    key_file(app, entry)
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .map_or_else(|| entry.default_key().to_string(), |s| s.trim().to_string())
 }
 
-fn register_key<R: Runtime>(app: &AppHandle<R>, keys: &str) -> Result<(), String> {
-    let next = if keys.is_empty() {
-        None
-    } else {
-        Some(Shortcut::from_str(keys).map_err(|_| format!("“{keys}” isn't a key the app can use"))?)
-    };
+// `keys` as a shortcut, none when empty. Refused when it is `taken`, the key
+// chosen for the other entry, even while the app couldn't take that one.
+fn read_key(keys: &str, other: Entry, taken: &str) -> Result<Option<Shortcut>, String> {
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let next = Shortcut::from_str(keys).map_err(|_| format!("“{keys}” isn't a key the app can use"))?;
+    if Shortcut::from_str(taken).is_ok_and(|t| t == next) {
+        return Err(format!("{keys} is taken by {}", other.name()));
+    }
+    Ok(Some(next))
+}
+
+fn register_key<R: Runtime>(app: &AppHandle<R>, entry: Entry, keys: &str) -> Result<(), String> {
+    let next = read_key(keys, entry.other(), &chosen_key(app, entry.other()))?;
     let shortcuts = app.global_shortcut();
     let state = app.state::<KeyState>();
-    let mut held = state.held.lock().map_err(|e| e.to_string())?;
+    let mut held = state.of(entry).key.lock().map_err(|e| e.to_string())?;
     swap_key(
         &mut held,
         next,
@@ -233,9 +357,9 @@ fn register_key<R: Runtime>(app: &AppHandle<R>, keys: &str) -> Result<(), String
         },
         |shortcut| {
             shortcuts
-                .on_shortcut(*shortcut, |app, _, event| {
+                .on_shortcut(*shortcut, move |app, _, event| {
                     if event.state == ShortcutState::Pressed {
-                        toggle(app);
+                        entry.open(app);
                     }
                 })
                 .map_err(|_| format!("{keys} is taken by another app"))
@@ -270,22 +394,22 @@ fn swap_key<K, E>(
 
 // `keys` None reads the key; Some sets it, and an empty string turns it off.
 #[tauri::command]
-pub fn launcher_key<R: Runtime>(app: AppHandle<R>, keys: Option<String>) -> Result<LauncherKey, String> {
+pub fn launcher_key<R: Runtime>(app: AppHandle<R>, entry: Entry, keys: Option<String>) -> Result<LauncherKey, String> {
     if wayland() {
         return Ok(LauncherKey { mode: "command", keys: None, error: None });
     }
     if let Some(keys) = keys {
         let keys = keys.trim().to_string();
-        register_key(&app, &keys)?;
-        set_start_error(&app, None);
-        let file = key_file(&app).ok_or("the app's data folder is unknown")?;
+        register_key(&app, entry, &keys)?;
+        set_start_error(&app, entry, None);
+        let file = key_file(&app, entry).ok_or("the app's data folder is unknown")?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         std::fs::write(file, &keys).map_err(|e| e.to_string())?;
     }
-    let keys = saved_key(&app).unwrap_or_else(|| DEFAULT_KEY.to_string());
-    let error = app.state::<KeyState>().error.lock().ok().and_then(|e| e.clone());
+    let keys = chosen_key(&app, entry);
+    let error = app.state::<KeyState>().of(entry).error.lock().ok().and_then(|e| e.clone());
     Ok(LauncherKey { mode: "global", keys: (!keys.is_empty()).then_some(keys), error })
 }
 
@@ -298,13 +422,42 @@ mod tests {
     }
 
     #[test]
-    fn a_second_start_opens_the_launcher_only_when_asked_to() {
-        assert_eq!(second_launch(&args(&["aquamarine", "--launcher"])), Launch::Launcher);
-        assert_eq!(second_launch(&args(&["aquamarine", "--hidden", "--launcher"])), Launch::Launcher);
-        assert_eq!(second_launch(&args(&["aquamarine"])), Launch::ShowMain);
-        assert_eq!(second_launch(&args(&["aquamarine", "--hidden"])), Launch::ShowMain);
-        assert_eq!(second_launch(&args(&["--launcher"])), Launch::ShowMain, "the program's own path is not an argument");
-        assert_eq!(second_launch(&[]), Launch::ShowMain);
+    fn a_start_opens_the_launcher_only_when_asked_to() {
+        assert_eq!(entry_asked(&args(&["aquamarine", "--launcher"])), Some(Entry::Launcher));
+        assert_eq!(entry_asked(&args(&["aquamarine", "--hidden", "--launcher"])), Some(Entry::Launcher));
+        assert_eq!(entry_asked(&args(&["aquamarine", "--capture"])), Some(Entry::Capture));
+        assert_eq!(entry_asked(&args(&["aquamarine", "--hidden", "--capture"])), Some(Entry::Capture));
+        assert_eq!(entry_asked(&args(&["aquamarine", "--capture", "--launcher"])), Some(Entry::Capture));
+        assert_eq!(entry_asked(&args(&["aquamarine"])), None);
+        assert_eq!(entry_asked(&args(&["aquamarine", "--hidden"])), None);
+        assert_eq!(entry_asked(&args(&["--launcher"])), None, "the program's own path is not an argument");
+        assert_eq!(entry_asked(&[]), None);
+    }
+
+    #[test]
+    fn what_is_asked_before_the_page_listens_waits_for_it() {
+        let capture = ("launcher-capture", None);
+        let mut page = Page::default();
+        assert_eq!(page.send(("launcher-show", None)), None);
+        assert_eq!(page.send(capture), None);
+        assert_eq!(page.ready(), Some(capture), "only the last is sent");
+        assert_eq!(page.send(capture), Some(capture));
+        assert_eq!(page.ready(), None);
+    }
+
+    #[test]
+    fn a_key_the_other_entry_has_is_refused_however_it_is_written() {
+        let cases = [
+            ("Alt+Space", Entry::Launcher, "Alt+Space", Some("Alt+Space is taken by Quick search")),
+            ("Shift+Ctrl+K", Entry::Capture, "Ctrl+Shift+K", Some("Shift+Ctrl+K is taken by Quick capture")),
+            ("nonsense", Entry::Launcher, "Alt+Space", Some("“nonsense” isn't a key the app can use")),
+            ("Alt+C", Entry::Launcher, "Alt+Space", None),
+            ("Alt+Space", Entry::Capture, "", None),
+            ("", Entry::Launcher, "", None),
+        ];
+        for (keys, other, taken, refused) in cases {
+            assert_eq!(read_key(keys, other, taken).err().as_deref(), refused, "{keys:?} beside {taken:?}");
+        }
     }
 
     #[test]

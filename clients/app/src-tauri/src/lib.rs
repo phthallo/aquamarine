@@ -113,9 +113,10 @@ pub fn run() {
     // A phone has neither: Android runs one copy and has no login items.
     #[cfg(all(desktop, not(debug_assertions)))]
     let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| match launcher::second_launch(&args) {
-            launcher::Launch::Launcher => launcher::toggle(app),
-            launcher::Launch::ShowMain => tray::show_main(app),
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !launcher::open_if_asked(app, &args) {
+                tray::show_main(app);
+            }
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -159,9 +160,8 @@ pub fn run() {
                 tray::autostart_default(app.handle());
                 // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only,
                 // and a first start from the launcher's key opens only the launcher.
-                if launcher::launched_with_launcher() {
-                    launcher::show(app.handle(), None);
-                } else if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
+                let args: Vec<String> = std::env::args().collect();
+                if !launcher::open_if_asked(app.handle(), &args) && !args.iter().any(|a| a == tray::HIDDEN_ARG) {
                     tray::show_main(app.handle());
                 }
             }
