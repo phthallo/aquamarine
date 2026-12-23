@@ -33,7 +33,7 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="@android:color/transparent"
-            android:contentDescription="@string/widget_write"
+            android:contentDescription="@string/widget_add_note"
             android:src="@drawable/widget_write" />
     </LinearLayout>
 
