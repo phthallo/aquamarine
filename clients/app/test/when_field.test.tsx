@@ -1,7 +1,70 @@
 import { describe, expect, it } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "@solidjs/testing-library";
-import { WhenRange, parseClock } from "../src/screens/when_field";
+import { DateButton, WhenRange, parseClock } from "../src/screens/when_field";
+
+describe("DateButton", () => {
+  function mount(optional: boolean) {
+    const [day, setDay] = createSignal("2026-12-24");
+    // The date that the dialog around the field finds at each key press.
+    const seen: string[] = [];
+    const view = render(() => (
+      <div onKeyDown={() => seen.push(day())}>
+        <DateButton id="due" label="Due date" value={day()} onPick={setDay} {...(optional ? { onClear: () => setDay("") } : {})} />
+      </div>
+    ));
+    const input = view.container.querySelector<HTMLInputElement>("#due")!;
+    let partly = false;
+    Object.defineProperty(input, "validity", { get: () => ({ badInput: partly }) });
+    return {
+      day, seen, input,
+      type: (value: string) => { partly = !value; input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); },
+      // Browsers send no input event for the deletions after the first.
+      deleteRest: () => { partly = false; },
+      leave: () => input.dispatchEvent(new FocusEvent("blur")),
+      press: (key: string) => input.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: key === "Enter", bubbles: true }))
+    };
+  }
+
+  it.each([["half typed", ""], ["typed with a year of one digit", "0002-12-24"], ["typed with the year 20", "0020-12-24"]])("keeps the date when a new one is left %s", (_name, value) => {
+    const field = mount(true);
+    field.type(value);
+    expect(field.day()).toBe("2026-12-24");
+    field.leave();
+    expect([field.day(), field.input.value]).toEqual(["2026-12-24", "2026-12-24"]);
+  });
+
+  it("reads a year of two digits as one of this century when the field is left", () => {
+    const field = mount(true);
+    field.type("0027-02-05");
+    expect(field.day()).toBe("2026-12-24");
+    field.leave();
+    expect([field.day(), field.input.value]).toEqual(["2027-02-05", "2027-02-05"]);
+  });
+
+  it("clears an optional date deleted with the keyboard, before Enter saves, before Escape closes, or on leaving", () => {
+    for (const key of ["Enter", "Escape"]) {
+      const field = mount(true);
+      field.type("");
+      field.deleteRest();
+      field.press(key);
+      expect(field.seen).toEqual([""]);
+    }
+    const leaving = mount(true);
+    leaving.type("");
+    leaving.deleteRest();
+    leaving.leave();
+    expect(leaving.day()).toBe("");
+  });
+
+  it("puts a required date back when it is deleted with the keyboard", () => {
+    const field = mount(false);
+    field.type("");
+    field.deleteRest();
+    field.leave();
+    expect([field.day(), field.input.value]).toEqual(["2026-12-24", "2026-12-24"]);
+  });
+});
 
 describe("parseClock", () => {
   it.each([

@@ -602,13 +602,15 @@ button.sg-chip { cursor: pointer; }
 .doc .props-editor .date-shown .placeholder { color: var(--ink-3); }
 .doc .props-editor .pick ul { right: auto; width: max-content; min-width: 100%; max-width: 240px; }
 /* Wide enough for the focused input's digits, so focusing it never rewraps
-   the line. A click opens the picker, so the input drops its own button. */
-.doc .props-editor .date-shown { display: inline-grid; align-items: center; min-width: 12ch; border-radius: var(--radius); }
+   the line. A click opens the picker, so the input drops its own button.
+   Firefox has no way to hide the button, so the focused input is wider than
+   this box, which cuts the button off instead of the year. */
+.doc .props-editor .date-shown { display: inline-grid; align-items: center; min-width: 13ch; overflow: clip; border-radius: var(--radius); }
 .doc .props-editor .date-shown > * { grid-area: 1 / 1; }
 .doc .props-editor .date-shown > span { padding: 0 4px; white-space: nowrap; pointer-events: none; }
 .doc .props-editor .date-shown input { width: 0; min-width: 100%; opacity: 0; cursor: pointer; }
 .doc .props-editor .date-shown input::-webkit-calendar-picker-indicator { display: none; }
-.doc .props-editor .date-shown:focus-within input { opacity: 1; }
+.doc .props-editor .date-shown:focus-within input { min-width: calc(100% + 1.6em); margin-right: -1.6em; opacity: 1; outline: none; }
 .doc .props-editor .date-shown:focus-within > span { visibility: hidden; }
 /* With a mouse, a chip's remove button shows with the pointer or focus in
    its field. Touch screens always show it. */

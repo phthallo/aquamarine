@@ -413,8 +413,8 @@ input, select, textarea { font: inherit; }
 /* iOS zooms the page when a field under 16px takes focus. Titles are larger already. The query is NARROW from workspace.tsx. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not(.title-input, .sheet .field.title input) { font-size: 16px !important; }
-  /* The date's shown text sits over its hidden input, beside the tag and category fields. */
-  .doc .props-editor .date-shown > span { font-size: 16px; }
+  /* The date's shown text sits over its hidden input, and the box's width counts digits. */
+  .doc .props-editor .date-shown { font-size: 16px; }
 }
 /* The outline follows the element's own corners, so a circle stays a circle. */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
