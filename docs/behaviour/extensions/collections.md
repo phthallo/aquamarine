@@ -30,10 +30,12 @@ stateDiagram-v2
 The tabs are drawn at once, before the extensions have started, from the views this device kept from the last run. They are in the order the extensions were installed, after "All". They follow the setting "Tabs" in Settings, Appearance: as text, those that don't fit go under "More"; as tiles, all of them show in a grid.
 
 - **Choosing a tab** opens the view that its listing names, under the same heading and tabs. Each has its own address, so Back returns to the tab before. The path in the desktop header reads "Collections / People", and "Collections" leads back to All.
+- **Ctrl+click (⌘+click on a Mac) and middle-click** open a tab's collection in a new tab of the app. A right-click has the collection's "⋯" menu, described below; on "All" it has only "Open in new tab".
 - **The arrow keys, Home and End** choose a tab and keep the focus on the tabs. A tab opens once the keys have rested for 150 ms, and it takes the place of the one before in the history.
 - **A collection's heading** has the "⋯" button, named "People actions", with "Open in new tab", "Show in sidebar" (or "Hide from sidebar") and "Extension settings", and then "New person" when the collection has a form for a new record. The view's own title and its own button for that form are hidden; the button's key still works. The view's other buttons, such as "Export BibTeX" in References, are in the row with its search field. `/` moves the cursor to the view's search field.
 - **An open record or form** has no tabs above it. They are back with the list.
-- **A widget or a split pane** shows Collections and a collection's view without the tabs. A collection's view there keeps its own title and buttons.
+- **A widget or a split pane** shows Collections with the tabs, and choosing one opens that collection in the main view. The arrow keys there only move between the tabs, and Enter opens one. A collection's view in a widget or a split pane has no tabs and keeps its own title and buttons.
+- **A collection whose extension is off** still has the heading and tabs when its address is opened or reloaded, with none chosen, above "This tab's extension is off."
 
 On All, the first 50 rows are then read, newest change first across all collections. "Loading" shows when they take longer than 300 ms.
 

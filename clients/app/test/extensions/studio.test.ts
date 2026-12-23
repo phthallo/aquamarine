@@ -190,13 +190,16 @@ describe("studio extension", () => {
     expect(s.records("boards").map((r: any) => r.id)).toEqual([asked]);
   });
 
-  it("shows the parts as the one strip of tabs, with the part's Show as choice at its end", async () => {
+  it("shows every part under one heading and one strip of tabs, with the part's Show as choice at its end", async () => {
     const s = await studio();
+    s.add("references", { name: "Wave study" });
     const el = document.createElement("div");
     el.innerHTML = await s.view("library/as-table");
-    expect(el.querySelectorAll("[role=tablist]")).toHaveLength(1);
-    expect([...el.querySelectorAll(".studio-nav [role=tab]")].map((b) => b.textContent)).toEqual(["Library", "Moodboards", "Palettes", "Commissions", "Posts", "Characters"]);
-    expect([...el.querySelectorAll(".studio-nav .ext-toggle button")].map((b) => [b.textContent, b.getAttribute("data-go"), b.getAttribute("aria-pressed")])).toEqual([
+    expect([...el.children].slice(0, 2).map((e) => e.querySelector("h1, [role=tablist]")!.tagName)).toEqual(["H1", "DIV"]);
+    expect([el.querySelector("h1")!.textContent, el.querySelector("header [data-key=n]")!.textContent!.trim()]).toEqual(["Studio", "New reference"]);
+    expect([...el.querySelectorAll("[role=tab]")].map((b) => b.textContent)).toEqual(["Library", "Moodboards", "Palettes", "Commissions", "Posts", "Characters"]);
+    expect(el.querySelector(`#${el.querySelector("[aria-selected=true]")!.getAttribute("aria-controls")}`)!.textContent).toContain("Wave study");
+    expect([...el.querySelectorAll(".ext-toggle button")].map((b) => [b.textContent, b.getAttribute("data-go"), b.getAttribute("aria-pressed")])).toEqual([
       ["Gallery", "library", "false"], ["Table", "library/as-table", "true"]
     ]);
     el.innerHTML = await s.view("boards");

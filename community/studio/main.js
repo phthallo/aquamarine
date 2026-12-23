@@ -154,9 +154,6 @@ const BASE_CSS = `
 .studio-strip .studio-swatch:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .studio-strip .studio-swatch:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .studio-hex { color: var(--ink-2); }
-.studio-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 16px; }
-.studio-nav .tab-row { flex: 1 1 0; min-width: min(100%, 320px); margin: 0; }
-.studio-nav .ext-toggle { flex: none; margin-left: auto; }
 `;
 const shownHexes = new Set();
 let sheetSize = -1;
@@ -350,7 +347,7 @@ async function fillBoard(recordId) {
 
 const crud = (part, def) => aquamarine.ui.crud({
   id: part.id, name: part.label, icon: "star", collection: part.collection, singular: part.singular,
-  base: part.id, register: false, switcher: false, ...def
+  base: part.id, register: false, ...def
 });
 const parts = {
   library: crud(PARTS[0], {
@@ -433,11 +430,11 @@ async function render({ path, size }) {
   // The parts show as tabs over each list, not over a record or a form.
   const onList = !inner || inner.startsWith("as-");
   if (part === "posts" && onList) await reconcile().catch(() => {});
-  const body = await parts[part].render({ path: inner, size });
-  // One row: the parts as tabs, and the part's "Show as" choice at its end.
-  const nav = onList ? html`<div class="studio-nav">${aquamarine.ui.tabs(PARTS.map((p) => ({ label: p.label, icon: p.icon, go: p.id })), part, { label: "Studio", panel: "studio-part" })}${parts[part].showAs(inner)}</div>` : "";
+  const panel = "studio-part";
+  const tabs = aquamarine.ui.tabs(PARTS.map((p) => ({ label: p.label, icon: p.icon, go: p.id })), part, { label: "Studio", panel });
+  const page = await parts[part].render({ path: inner, size, under: { title: "Studio", tabs, panel } });
   flushSwatches();
-  return onList ? html`${nav}<div id="studio-part">${body}</div>` : body;
+  return page;
 }
 
 async function act(name, data, ctx) {

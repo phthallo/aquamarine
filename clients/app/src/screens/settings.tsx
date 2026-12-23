@@ -41,6 +41,7 @@ import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
 import { DeleteAccount } from "./settings/delete_account";
 import { Progress } from "~/ui/progress";
+import { tabForKey } from "~/ui/tab_row";
 
 import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type SettingsTab } from "./settings_tabs";
 
@@ -456,13 +457,11 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
   };
 
   function onKey(e: KeyboardEvent) {
-    const i = SETTINGS_TABS.indexOf(tab());
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") setTab(SETTINGS_TABS[(i + 1) % SETTINGS_TABS.length]);
-    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") setTab(SETTINGS_TABS[(i + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length]);
-    else return;
+    const to = tabForKey(e, e.currentTarget as Element) as HTMLElement | null;
+    if (!to) return;
     e.preventDefault();
-    followRoute(e.currentTarget as HTMLElement);
-    (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    to.click();
+    to.focus();
   }
   return (
     <>

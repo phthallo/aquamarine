@@ -2,7 +2,7 @@
 // collection the extensions here list. What a collection is called, what its
 // rows show and what it filters by all come from the `listing` in its
 // extension's manifest.
-import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { ChevronDown, LoaderCircle, Plus, Search, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -109,6 +109,7 @@ function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el:
   let field!: HTMLInputElement;
   let filters!: HTMLDivElement;
   let panel!: HTMLDivElement;
+  const tabsId = props.main ? "collections" : `collections-${createUniqueId()}`;
   const scroller = () => panel.closest(".main");
   // Where Back returns to, until the member asks for something else.
   let top = visit.top;
@@ -267,7 +268,7 @@ function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el:
 
   return (
     <>
-      <CollectionTabs store={props.store} nav={props.nav} current={COLLECTIONS.route} main={props.main}>
+      <CollectionTabs store={props.store} nav={props.nav} current={COLLECTIONS.route} main={props.main} id={tabsId}>
         <Show when={single()} fallback={
           <Show when={!starting() && making().length} fallback={
             // On a phone, as wide as the button that takes its place.
@@ -291,7 +292,7 @@ function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el:
           {(c) => <AdaptiveButton label={`New ${c().listing.singular}`} icon={Plus} variant="default" onClick={() => make(c())} />}
         </Show>
       </CollectionTabs>
-      <div ref={panel} {...(props.main && views().length ? collectionPanel(COLLECTIONS.route) : {})}>
+      <div ref={panel} {...(views().length ? collectionPanel(COLLECTIONS.route, tabsId) : {})}>
       <Show when={views().length || starting()} fallback={
         <EmptyState size="line" title="No collections yet" action={<Show when={store().manager && !startsNoExtensions(props.store)}><a class="link" href="#/settings/extensions">Add extensions</a></Show>} />
       }>

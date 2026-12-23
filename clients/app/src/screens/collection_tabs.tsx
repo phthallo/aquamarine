@@ -27,22 +27,24 @@ export type ListedView = ViewEntry & { listing: NonNullable<ViewEntry["listing"]
 export const listedViews = (store: Store) =>
   (hostFor(store)?.views() ?? keptViews(store)).filter((v): v is ListedView => !!v.listing);
 
-// What the tab panel of `route` carries.
-export const collectionPanel = (route: string) => ({ role: "tabpanel", id: "collections-panel", "aria-labelledby": `collections-${route}` }) as const;
+// What the tab panel of `route` carries, under the tabs with this `id`.
+export const collectionPanel = (route: string, id = "collections") => ({ role: "tabpanel", id: `${id}-panel`, "aria-labelledby": `${id}-${route}` }) as const;
 
 // Each collection starts a frame, so an arrow key held down opens only the
 // one it stops on.
 const ARROW_MS = 150;
 let opening: ReturnType<typeof setTimeout> | undefined;
-// The screen a tab opens has tabs of its own, and focus goes to the chosen one.
-let fromTab = false;
+// The route a tab is opening. Its screen has tabs of its own, and focus goes to
+// the chosen one, unless something else is opened first.
+let fromTab: string | null = null;
+addEventListener("hashchange", () => { if (location.hash !== `#/${fromTab}`) fromTab = null; });
 
 function open(nav: Nav, route: string, replace: boolean) {
   clearTimeout(opening);
   const from = location.hash;
   const go = () => {
     if (location.hash !== from || from === `#/${route}`) return;
-    fromTab = true;
+    fromTab = route;
     if (replace) replaceHash(route);
     else nav.go(route);
   };
@@ -50,16 +52,37 @@ function open(nav: Nav, route: string, replace: boolean) {
   else go();
 }
 
-// Without the tabs in a widget, where they would change the main view.
-export function CollectionTabs(props: { store: Store; nav: Nav; current: string; main: boolean; children: JSX.Element }) {
+// The right-click and ⋯ menu of a collection.
+function menuOf(store: Store, nav: Nav, view: ListedView): MenuEntry[] {
+  const route = viewRoute(view.extensionId, view.id);
+  return [
+    openInNewTab(nav, route),
+    isShown(store, route)
+      ? { label: "Hide from sidebar", glyph: EyeOff, run: () => setShown(store, route, false) }
+      : { label: "Show in sidebar", glyph: Eye, run: () => setShown(store, route, true) },
+    extensionSettings(view.extensionId, nav.go)
+  ];
+}
+const openInNewTab = (nav: Nav, route: string) => ({ label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(route) });
+
+// In a widget or a split pane a tab opens its collection in the main view, as
+// a link there does, so the chosen tab stays `current` and arrow keys only
+// move focus. Each needs an `id` of its own there.
+export function CollectionTabs(props: { store: Store; nav: Nav; current: string; main: boolean; id?: string; children?: JSX.Element }) {
   const store = useStore(props.store);
   const views = () => (store(), listedViews(props.store));
+  const viewOf = (route: string) => listedViews(props.store).find((v) => viewRoute(v.extensionId, v.id) === route);
   // Pressed at once, while the screen it opens is still on its way.
   const [chosen, setChosen] = createSignal(props.current);
+  function pick(route: string, { replace }: { replace: boolean }) {
+    if (props.main) setChosen(route);
+    else if (replace) return;
+    open(props.nav, route, replace);
+  }
   let heading!: HTMLElement;
   onMount(() => {
-    if (!fromTab) return;
-    fromTab = false;
+    if (!props.main || fromTab !== props.current) return;
+    fromTab = null;
     // focusScreen looks for this before the heading.
     const tab = heading.nextElementSibling?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     tab?.setAttribute("autofocus", "");
@@ -71,8 +94,10 @@ export function CollectionTabs(props: { store: Store; nav: Nav; current: string;
         <h1 class="repeats-bar">{COLLECTIONS.label}</h1>
         <div class="actions">{props.children}</div>
       </header>
-      <Show when={props.main && views().length}>
-        <Tabs id="collections" label={COLLECTIONS.label} value={chosen()} onChange={(route, { replace }) => { setChosen(route); open(props.nav, route, replace); }}
+      <Show when={views().length}>
+        <Tabs id={props.id ?? "collections"} label={COLLECTIONS.label} value={chosen()} onChange={pick}
+          onNewTab={(route) => props.nav.openTab(route)}
+          menu={(route) => { const view = viewOf(route); return view ? menuOf(props.store, props.nav, view) : [openInNewTab(props.nav, route)]; }}
           items={[{ id: COLLECTIONS.route, label: "All", icon: COLLECTIONS.icon }, ...views().map((v) => ({ id: viewRoute(v.extensionId, v.id), label: v.listing.name, icon: viewIcon(v.listing.icon) }))]} />
       </Show>
     </>
@@ -82,14 +107,7 @@ export function CollectionTabs(props: { store: Store; nav: Nav; current: string;
 // The menu and New of one collection, for its view.
 export function CollectionActions(props: { store: Store; nav: Nav; view: ListedView; onNew: (path: string) => void }) {
   const store = useStore(props.store);
-  const route = () => viewRoute(props.view.extensionId, props.view.id);
-  const entries = (): MenuEntry[] => [
-    { label: "Open in new tab", glyph: PanelTop, run: () => props.nav.openTab(route()) },
-    (store(), isShown(props.store, route()))
-      ? { label: "Hide from sidebar", glyph: EyeOff, run: () => setShown(props.store, route(), false) }
-      : { label: "Show in sidebar", glyph: Eye, run: () => setShown(props.store, route(), true) },
-    extensionSettings(props.view.extensionId, props.nav.go)
-  ];
+  const entries = () => (store(), menuOf(props.store, props.nav, props.view));
   return (
     <>
       <DropdownMenu placement="bottom-end">

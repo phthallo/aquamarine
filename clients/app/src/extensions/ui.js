@@ -396,7 +396,8 @@ export function imageInput(name, { label = "Choose a photo", original = false } 
 export function tabs(items, current, { label = "Sections", panel = "" } = {}) {
   if (!Array.isArray(items)) throw new Error("ui.tabs needs a list of { label, go }");
   const chosen = items.findIndex((t) => (t.go ?? "") === (current ?? ""));
-  const tab = (t, i) => html`<button type="button" role="tab" data-go="${t.go ?? ""}" aria-selected="${String(i === chosen)}" tabindex="${i === Math.max(chosen, 0) ? 0 : -1}"${raw(attr("aria-controls", panel || null) + attr("disabled", !!t.disabled))}>${t.icon ? html`<span class="ext-icon tab-icon" data-icon="${t.icon}"></span>` : ""}<span class="tab-label">${t.label}</span>${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`;
+  const stop = chosen < 0 ? items.findIndex((t) => !t.disabled) : chosen;
+  const tab = (t, i) => html`<button type="button" role="tab" data-go="${t.go ?? ""}" aria-selected="${String(i === chosen)}" tabindex="${i === stop ? 0 : -1}"${raw(attr("aria-controls", panel || null) + attr("disabled", !!t.disabled))}>${t.icon ? html`<span class="ext-icon tab-icon" data-icon="${t.icon}"></span>` : ""}<span class="tab-label">${t.label}</span>${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`;
   return html`<div class="tab-row"><div role="tablist" aria-label="${label}">${items.map(tab)}</div><details class="ext-more tab-more" hidden><summary>More</summary><div class="ext-more-items"></div></details></div>`;
 }
 
@@ -725,7 +726,7 @@ function createList(def) {
     const clear = filtered && total ? html`<button type="button" class="btn small" data-action="${action("clear")}">Clear</button>` : "";
     // Read out by the frame as the list changes.
     const results = state.search || filtered ? `${total || "No"} result${total === 1 ? "" : "s"}` : null;
-    return html`<div class="ext-toolbar"${raw(attr("data-results", results))}><form class="ext-search" data-action="${action("search")}" role="search"><input type="search" name="query" data-refresh="search" data-key="/" value="${state.search}" placeholder="${placeholder}" aria-label="${placeholder}"></form>${filterMenus}${sortMenu}${clear}</div>`;
+    return html`<div class="ext-toolbar"${raw(attr("data-results", results))}><form class="ext-search" data-action="${action("search")}" role="search"><span class="ext-icon" data-icon="search"></span><input type="search" name="query" data-refresh="search" data-key="/" value="${state.search}" placeholder="${placeholder}" aria-label="${placeholder}"></form>${filterMenus}${sortMenu}${clear}</div>`;
   }
 
   const api = Object.freeze({
@@ -940,19 +941,20 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       return html`<ul class="ext-rows">${items.map(row)}</ul>`;
     }
 
-    async function renderList(kind = kinds[0]) {
+    // `under` is the holding view's heading and tabs: { title, tabs, panel }.
+    async function renderList(kind = kinds[0], under = null) {
       const records = await allRecords();
       const { items, total, active, toolbar, more } = control.apply(records);
-      const head = html`<header><h1>${def.name}</h1><div class="actions">${overflowMenu([
+      const head = html`<header><h1>${under ? under.title : def.name}</h1><div class="actions">${overflowMenu([
         ...(records.length ? [{ label: "Export as CSV", icon: "download", export: collection, collapse: "always" }] : []),
         { label: `New ${one}`, go: at("new"), key: "n", primary: true }
       ])}</div></header>`;
-      if (!records.length) return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`)}`;
-      const switcher = def.switcher !== false ? kindToggle(kind) : "";
-      if (!total) {
-        return html`${head}${switcher}${toolbar}${emptyState("Nothing matches", { label: "Clear", action: control.clearAction })}`;
-      }
-      return html`${head}${switcher}${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body(kind, items)}${more}`;
+      const switcher = kindToggle(kind);
+      const page = !records.length ? emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`)
+        : !total ? html`${toolbar}${emptyState("Nothing matches", { label: "Clear", action: control.clearAction })}`
+        : html`${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body(kind, items)}${more}`;
+      if (under) return html`${head}<div class="ext-tabs">${under.tabs}${switcher}</div><div id="${under.panel}">${page}</div>`;
+      return html`${head}${records.length ? switcher : ""}${page}`;
     }
 
     function renderForm(path, values, heading, back) {
@@ -1043,10 +1045,11 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       id,
       name: def.name,
       icon: def.icon,
-      // `path` is the crud's own part of the route, after `base`.
-      render({ path }) {
-        if (!path) return renderList();
-        if (path.startsWith("as-") && kinds.includes(path.slice(3))) return renderList(path.slice(3));
+      // `path` is the crud's own part of the route, after `base`. `under` puts
+      // the list under the tabs of the view that holds the crud.
+      render({ path, under }) {
+        if (!path) return renderList(undefined, under);
+        if (path.startsWith("as-") && kinds.includes(path.slice(3))) return renderList(path.slice(3), under);
         if (path === "new") return renderForm("new", def.defaults || {}, `New ${one}`, { label: def.name, go: at("") });
         const [recordId, sub] = path.split("/");
         return renderRecord(recordId, sub);
@@ -1058,10 +1061,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     // `register: false` leaves the tab to the extension, which shows the
     // crud inside one of its own views through `render` and `action`.
     if (def.register !== false) registerView(view);
-    // With `switcher: false` the list shows no "Show as" control; the view that
-    // holds the crud puts it in its own row.
-    const showAs = (path) => kindToggle(typeof path === "string" && path.startsWith("as-") && kinds.includes(path.slice(3)) ? path.slice(3) : kinds[0]);
-    return { render: view.render, action: view.action, showAs };
+    return { render: view.render, action: view.action };
   }
 
   const form = (ref, values, opts) => buildForm(schemaOf(ref), values, opts);

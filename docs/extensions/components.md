@@ -280,12 +280,14 @@ record again with the same id.
 | `actions(record)` | | More buttons for the record page's header, after Edit, as for [ui.recordHeader](#uirecordheader) |
 | `register` | `true` | `false` adds no tab: `ui.crud` returns `{ render, action }` for one of the extension's own views to call |
 | `base` | `""` | The part of the route the crud's paths go under, such as `"palettes"`, when another view shows it |
-| `switcher` | `true` | `false` leaves out the "Show as" control over the list; `showAs(path)` from the returned object draws it for the holding view's own row |
 | `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#extension-records), coloured chips on its page |
 
 An extension with several collections can keep them in one tab: each
 `ui.crud` gets `register: false` and a `base`, and the tab's view passes
-it the rest of the path.
+it the rest of the path. `under` puts each list below the view's own
+`title` and `tabs`, with the list's "⋯" and New beside the title and its
+"Show as" choice at the end of the tabs. `panel` is the id for the element
+that holds the list. A record or a form shows without the tabs.
 
 ```js
 const parts = {
@@ -296,8 +298,9 @@ aquamarine.views.register({
   id: "studio", name: "Studio", icon: "palette",
   async render({ path, size }) {
     const [part = "palettes", ...rest] = path.split("/");
-    const nav = aquamarine.ui.tabs([{ label: "Palettes", go: "palettes" }, { label: "Characters", go: "characters" }], part);
-    return aquamarine.ui.html`${nav}${await parts[part].render({ path: rest.join("/"), size })}`;
+    const panel = "studio-part";
+    const tabs = aquamarine.ui.tabs([{ label: "Palettes", go: "palettes" }, { label: "Characters", go: "characters" }], part, { label: "Studio", panel });
+    return parts[part].render({ path: rest.join("/"), size, under: { title: "Studio", tabs, panel } });
   },
   action: (name, data, ctx) => parts[ctx.path.split("/")[0] || "palettes"].action(name, data, ctx)
 });
