@@ -1,6 +1,6 @@
 // Speaking into the write box with the browser's own SpeechRecognition. The
-// app never gets the audio, only the words. The states and their words match
-// Speech.kt, the Android capture box.
+// app never gets the audio, only the words. The states match Speech.kt, the
+// Android capture box.
 import { createSignal } from "solid-js"
 
 type Pack = "available" | "downloadable" | "downloading" | "unavailable"
@@ -33,13 +33,17 @@ interface Service { id: "google" | "apple"; name: string }
 interface Way { lang: string; service?: Service; pack?: Pack }
 
 export type SpeechState =
-  | "idle" | "consent" | "missing" | "downloading" | "downloaded"
+  | "idle" | "consent" | "missing" | "downloading" | "downloaded" | "not-downloaded"
   | "starting" | "listening" | "stopping"
   | "paused" | "silent" | "refused" | "stopped" | "offline" | "no-service"
 
 // The write box, as speech needs it.
 export interface SpeechBox {
+  // Whose answers about the browser's service count here.
+  account: () => string
   text: () => string
+  // Where the words go.
+  caret: () => number
   // Puts `text` in the box. What followed `to` in the old text now follows
   // the new words.
   write: (text: string, to: number) => void
@@ -60,10 +64,17 @@ function variants(lang: string) {
   return [...new Set([lang, `${base}-${new Intl.Locale(base).maximize().region}`])]
 }
 
-async function onDevice(Type: RecognitionType): Promise<Way | undefined> {
+// Missing in Safari and Firefox.
+const brands = () => (navigator as { userAgentData?: { brands: { brand: string }[] } }).userAgentData?.brands.map((b) => b.brand)
+
+async function onDevice(): Promise<Way | undefined> {
+  const Type = recognition()
   // A browser that doesn't know processLocally ignores it and sends the audio
   // to its service.
-  if (!Type.available || !Type.install || !("processLocally" in Type.prototype)) return
+  if (!Type?.available || !Type.install || !("processLocally" in Type.prototype)) return
+  // Other browsers made from Chromium can have available() without the speech
+  // service behind it, and then the call crashes the page.
+  if (brands()?.every((b) => b !== "Google Chrome" && b !== "Microsoft Edge")) return
   const ways: Way[] = []
   for (const lang of variants(navigator.language)) {
     ways.push({ lang, pack: await Type.available({ langs: [lang], processLocally: true }).catch(() => "unavailable" as const) })
@@ -74,23 +85,26 @@ async function onDevice(Type: RecognitionType): Promise<Way | undefined> {
 // Only the browsers whose service has a name we know. Edge, Opera and
 // Chromium also say "Chrome" in their user agent, but not in their brands.
 function online(): Service | undefined {
-  const brands = (navigator as { userAgentData?: { brands: { brand: string }[] } }).userAgentData?.brands
-  if (brands?.some((b) => b.brand === "Google Chrome")) return { id: "google", name: "Google" }
+  if (brands()?.includes("Google Chrome")) return { id: "google", name: "Google" }
   if (navigator.vendor.startsWith("Apple")) return { id: "apple", name: "Apple" }
 }
 
-// "agreed", then "worked" once the service has returned words.
-const answerKey = (service: Service) => `speech:${service.id}`
-// Holds the browser version whose service refused, so an update tries again.
-const refusedKey = (service: Service) => `speech_refused:${service.id}`
+// Set once the person agreed to the service, on this device and for this
+// account.
+const answerKey = (service: Service, account: string) => `aquamarine.voice.${service.id}.${account}`
+// "worked" once the service has returned words, or the browser version whose
+// service refused, so that an update tries again. The same for every account.
+const serviceKey = (service: Service) => `aquamarine.voice-service.${service.id}`
 
 async function findWays(): Promise<Way[]> {
-  const Type = recognition()
-  if (!Type || window.isSecureContext === false) return []
+  if (!recognition() || window.isSecureContext === false) return []
   const service = online()
-  const usable = service && localStorage.getItem(refusedKey(service)) !== navigator.userAgent
-  return [await onDevice(Type), usable ? { lang: navigator.language, service } : undefined].filter((w) => w !== undefined)
+  const usable = service && localStorage.getItem(serviceKey(service)) !== navigator.userAgent
+  return [await onDevice(), usable ? { lang: navigator.language, service } : undefined].filter((w) => w !== undefined)
 }
+
+// Downloads still running, by language. One outlasts the box it began in.
+const downloads = new Map<string, Promise<boolean>>()
 
 const languageName = (lang: string) => new Intl.DisplayNames(["en"], { type: "language" }).of(new Intl.Locale(lang).language)
 
@@ -107,25 +121,45 @@ export function createSpeech(box: SpeechBox) {
   let said = { from: 0, text: "" }
   let timer: ReturnType<typeof setTimeout> | undefined
   let ended: (() => void)[] = []
+  let attempts = 0
 
   const active = () => ["starting", "listening", "stopping"].includes(state())
+  const running = () => downloads.get(ways()[0]?.lang ?? "")
 
   function begin() {
     const way = ways()[0]
     if (!way) return
-    if (way.service) {
-      if (!localStorage.getItem(answerKey(way.service))) return setState("consent")
-      if (!navigator.onLine) return setState("offline")
-    } else if (way.pack !== "available") {
-      return setState(way.pack === "downloading" ? "downloading" : "missing")
-    }
+    said = { from: 0, text: "" }
+    if (!way.service) return void beginOnDevice()
+    if (!localStorage.getItem(answerKey(way.service, box.account()))) return setState("consent")
+    if (!navigator.onLine) return setState("offline")
     listen(way)
+  }
+
+  // Asks about the pack each time, because it can be downloaded or removed
+  // while the box is open.
+  async function beginOnDevice() {
+    const download = running()
+    if (download) return follow(download)
+    const attempt = ++attempts
+    setState("starting")
+    const way = await onDevice()
+    if (attempt !== attempts || state() !== "starting") return
+    setWays((all) => [way, ...all.filter((w) => w.service)].filter((w) => w !== undefined))
+    if (way?.pack === "available") return listen(way)
+    end(!way ? "stopped" : way.pack === "downloading" ? "downloading" : "missing")
+    if (!way) begin()
+  }
+
+  async function follow(download: Promise<boolean>) {
+    setState("downloading")
+    const ok = await download
+    if (state() === "downloading") setState(ok ? "downloaded" : "not-downloaded")
   }
 
   function listen(way: Way) {
     const one = new (recognition()!)()
     session = one
-    said = { from: box.text().length, text: "" }
     one.lang = way.lang
     one.interimResults = true
     // Chrome on Android repeats earlier words in a continuous session.
@@ -141,21 +175,22 @@ export function createSpeech(box: SpeechBox) {
 
   function hear(results: Heard[], way: Way) {
     const text = box.text()
-    const to = said.from + said.text.length
+    const from = said.text ? said.from : box.caret()
+    const to = from + said.text.length
     // Something else emptied or replaced the text.
-    if (text.slice(said.from, to) !== said.text) return end("paused")
+    if (text.slice(from, to) !== said.text) return end("paused")
     const gap = /^(zh|ja|th)\b/.test(way.lang) ? "" : " "
     const join = (part: Heard[]) => part.map((r) => r[0].transcript.trim()).filter(Boolean).join(gap)
     const sure = join(results.filter((r) => r.isFinal))
     const all = join(results)
     if (!all) return
-    if (way.service) localStorage.setItem(answerKey(way.service), "worked")
-    const [before, after] = [text.slice(0, said.from), text.slice(to)]
-    const lead = before && !/\s$/.test(before) ? " " : ""
-    said = { from: before.length, text: lead + all + (/^[\p{L}\p{N}]/u.test(after) ? " " : "") }
+    if (way.service) localStorage.setItem(serviceKey(way.service), "worked")
+    const [before, after] = [text.slice(0, from), text.slice(to)]
+    const lead = before && !/\s$/.test(before) ? gap : ""
+    said = { from, text: lead + all + (/^[\p{L}\p{N}]/u.test(after) ? gap : "") }
     box.write(before + said.text + after, to)
-    const from = before.length + lead.length
-    setUnsure(all.length > sure.length ? { from: from + sure.length, to: from + all.length } : null)
+    const start = from + lead.length
+    setUnsure(all.length > sure.length ? { from: start + sure.length, to: start + all.length } : null)
   }
 
   function fail(error: string, way: Way) {
@@ -168,11 +203,12 @@ export function createSpeech(box: SpeechBox) {
       setWays((all) => all.slice(1))
       return begin()
     }
-    if (!way.service) return end("stopped")
+    // On the device this can mean that the pack was removed or is damaged.
+    if (!way.service) return end(error === "service-not-allowed" ? "missing" : "stopped")
     if (error === "service-not-allowed") return end("no-service")
     if (error !== "network") return end("stopped")
-    if (!navigator.onLine || localStorage.getItem(answerKey(way.service)) === "worked") return end("offline")
-    localStorage.setItem(refusedKey(way.service), navigator.userAgent)
+    if (!navigator.onLine || localStorage.getItem(serviceKey(way.service)) === "worked") return end("offline")
+    localStorage.setItem(serviceKey(way.service), navigator.userAgent)
     setWays((all) => all.filter((w) => w !== way))
     end("no-service")
   }
@@ -196,10 +232,11 @@ export function createSpeech(box: SpeechBox) {
     timer = setTimeout(() => end("paused"), LAST_WORDS)
   }
 
-  // Clears the line. Speak may have been pressed again while a send waited for
-  // the last words, and that session goes on.
+  // Clears the line, except for a download that still runs. Speak may have
+  // been pressed again while a send waited for the last words, and that
+  // session goes on.
   function dismiss() {
-    if (!active()) setState("idle")
+    if (!active() && !(state() === "downloading" && running())) setState("idle")
   }
 
   return {
@@ -215,25 +252,24 @@ export function createSpeech(box: SpeechBox) {
     agree: () => {
       const service = ways()[0]?.service
       if (!service) return
-      localStorage.setItem(answerKey(service), "agreed")
+      localStorage.setItem(answerKey(service, box.account()), "agreed")
       begin()
     },
     // Runs from the press itself: a browser refuses a download without one.
     download: async () => {
-      const way = ways()[0]
+      const lang = ways()[0]?.lang
       const install = recognition()?.install
-      if (!way || !install) return
-      setState("downloading")
-      const ok = await install.call(recognition(), { langs: [way.lang], processLocally: true }).catch(() => false)
-      if (ok) setWays((all) => all.map((w) => (w === way ? { ...w, pack: "available" } : w)))
-      if (state() === "downloading") setState(ok ? "downloaded" : "missing")
+      if (!lang || !install) return
+      const download = running() ?? install.call(recognition(), { langs: [lang], processLocally: true }).catch(() => false).finally(() => downloads.delete(lang))
+      downloads.set(lang, download)
+      await follow(download)
     },
     // The person changed the text from `old` to `next`. Each result repeats
     // all of the session's words, so after an edit inside them there is no
     // telling which are new, and listening pauses.
     typed: (old: string, next: string) => {
       if (!active()) return dismiss()
-      if (!said.text) return void (said.from = next.length)
+      if (!said.text) return
       let from = 0
       while (from < old.length && old[from] === next[from]) from++
       let same = 0
@@ -268,6 +304,7 @@ export function createSpeech(box: SpeechBox) {
         case "missing": return `${language} is not downloaded`
         case "downloading": return `Downloading ${language}`
         case "downloaded": return `${language} is downloaded`
+        case "not-downloaded": return "Download failed"
         case "starting": return "Starting"
         case "listening": return "Listening"
         case "stopping":
@@ -276,7 +313,7 @@ export function createSpeech(box: SpeechBox) {
         case "refused": return "Microphone access is off"
         case "stopped": return "Voice stopped"
         case "offline": return "Voice needs a connection"
-        case "no-service": return "No speech service"
+        case "no-service": return "No voice service"
       }
     }
   }

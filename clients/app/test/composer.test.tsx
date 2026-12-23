@@ -65,17 +65,21 @@ describe("the microphone", () => {
       abort() { this.aborted = true; }
     });
     vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
-    localStorage.setItem("speech:apple", "agreed");
+    localStorage.setItem("aquamarine.voice.apple.a1", "agreed");
     startVoice();
   }
   const button = (c: { root: Element }, name: string) => c.root.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
   const say = (transcript: string, isFinal = false) => session.onresult({ results: [{ isFinal, 0: { transcript } }] });
-  async function speaking(props: Partial<Parameters<typeof Composer>[0]> = {}) {
+  async function speaking(props: Partial<Parameters<typeof Composer>[0]> = {}, { touch = false, draft = "" } = {}) {
     safari();
-    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    vi.stubGlobal("matchMedia", () => ({ matches: touch }));
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    const c = mount(mergeProps({ voice: true }, props));
+    const c = mount(mergeProps({ voice: "a1" }, props));
     await vi.waitFor(() => expect(button(c, "Speak")).not.toBeNull());
+    if (draft) {
+      c.type(draft.replace("|", ""));
+      c.box.setSelectionRange(draft.indexOf("|"), draft.indexOf("|"));
+    }
     button(c, "Speak")!.click();
     session.onstart();
     return c;
@@ -83,8 +87,8 @@ describe("the microphone", () => {
 
   it("shows only in a box that offers it, in a browser that has recognition", async () => {
     startVoice();
-    const [without, plain] = [mount({ voice: true }), (safari(), mount())];
-    const c = mount({ voice: true });
+    const [without, plain] = [mount({ voice: "a1" }), (safari(), mount())];
+    const c = mount({ voice: "a1" });
     await vi.waitFor(() => expect(button(c, "Speak")).not.toBeNull());
     expect(button(without, "Speak")).toBeNull();
     expect(button(plain, "Speak")).toBeNull();
@@ -136,8 +140,54 @@ describe("the microphone", () => {
     c.dispose();
   });
 
+  // On a touch screen Speak keeps the focus, so the field can't hold the caret.
+  it.each([false, true])("goes on from the caret in a second session (touch: %s)", async (touch) => {
+    const c = await speaking({}, { touch, draft: "Buy | for Noor" });
+    say("milk", true);
+    session.onend();
+    button(c, "Speak")!.click();
+    session.onstart();
+    say("and eggs", true);
+    expect(c.box.value).toBe("Buy milk and eggs for Noor");
+    c.dispose();
+  });
+
+  it.each<[string, boolean, boolean]>([
+    ["back in the box", false, false],
+    ["on another field that the person moved to", false, true],
+    ["out of the box on a touch screen, which would open the keyboard", true, false]
+  ])("a send of spoken words leaves the focus %s", async (_, touch, moves) => {
+    const c = await speaking({}, { touch });
+    const other = document.body.appendChild(document.createElement("input"));
+    say("call mum");
+    c.action().focus();
+    c.action().click();
+    if (moves) other.focus();
+    else session.onend();
+    await vi.waitFor(() => expect(c.onSend).toHaveBeenCalledWith("call mum"));
+    expect(document.activeElement).toBe(moves ? other : touch ? c.action() : c.box);
+    c.dispose();
+  });
+
+  it("listens on through the browser's question, and removes its line after a click elsewhere", async () => {
+    const c = await speaking();
+    session.onend();
+    button(c, "Speak")!.click();
+    window.dispatchEvent(new Event("blur"));
+    expect(session.aborted).toBe(false);
+    session.onstart();
+    say("call");
+    const line = () => c.root.querySelector("[role=status]")!.textContent;
+    window.dispatchEvent(new Event("blur"));
+    expect(line()).toBe("Paused");
+    document.body.click();
+    expect(line()).toBe("");
+    c.dispose();
+  });
+
   it.each<[string, (c: Awaited<ReturnType<typeof speaking>>) => void]>([
     ["a click outside the box", () => document.body.click()],
+    ["a click in an extension's frame or another window", () => window.dispatchEvent(new Event("blur"))],
     ["an input method composing", (c) => c.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))],
     ["the box going away", (c) => c.dispose()]
   ])("stops listening on %s", async (_, act) => {

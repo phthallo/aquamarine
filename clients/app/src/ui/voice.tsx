@@ -4,11 +4,13 @@ import { createEffect, createMemo, on, onCleanup, onMount, Show } from "solid-js
 import { Mic, MicOff, Pause } from "lucide-solid"
 
 import { Button } from "~/ui/button"
+import { COARSE } from "~/ui/responsive"
 import { einkOn } from "../eink"
 import { createSpeech, type Speech } from "../speech"
 import "../styles/voice.css"
 
 interface Box {
+  account: string
   input: HTMLTextAreaElement
   text: string
   write: (text: string) => void
@@ -19,33 +21,57 @@ interface Box {
 }
 
 function createVoice(box: Box): Speech {
+  const el = box.input
+  // Setting a field's value moves its caret to the end, and Safari may focus a
+  // field whose caret is set. So while the field has no focus, its caret is
+  // kept here.
+  let kept: number | undefined
+  const caret = () => Math.min(kept ?? el.selectionEnd, box.text.length)
+  const focused = () => { kept = undefined }
+  el.addEventListener("focus", focused)
+  onCleanup(() => el.removeEventListener("focus", focused))
   const speech = createSpeech({
+    account: () => box.account,
     text: () => box.text,
-    // Setting a field's value moves its caret to the end.
+    // Asked before the first words. A selection would grow to hold them, and
+    // the next key would then replace them.
+    caret: () => {
+      if (document.activeElement === el) el.setSelectionRange(el.selectionEnd, el.selectionEnd)
+      return caret()
+    },
     write: (text, to) => {
-      const el = box.input
-      const [start, end] = [el.selectionStart, el.selectionEnd]
+      const [start, end] = [el.selectionStart, caret()]
       const added = text.length - box.text.length
       const move = (at: number) => (at < to ? at : at + added)
       box.write(text)
       if (document.activeElement === el) el.setSelectionRange(move(start), move(end))
+      else kept = move(end)
       if (move(end) === text.length) el.scrollTop = el.scrollHeight
       box.changed()
     }
   })
-  createEffect(on(() => box.holds, () => { speech.leave(); speech.dismiss() }, { defer: true }))
-  const active = createMemo(speech.active)
+  createEffect(on(() => box.holds, () => { kept = undefined; speech.leave(); speech.dismiss() }, { defer: true }))
+  const shown = createMemo(() => speech.state() !== "idle")
   createEffect(() => {
-    if (!active()) return
-    const outside = (e: Event) => { if (!box.input.form?.contains(e.target as Node)) speech.leave() }
+    if (!shown()) return
+    const outside = (e: Event) => {
+      if (el.form?.contains(e.target as Node)) return
+      speech.leave()
+      if (["paused", "silent"].includes(speech.state())) speech.dismiss()
+    }
     const hidden = () => { if (document.hidden) speech.leave() }
+    // The only event for a click in an extension's frame or another window.
+    // The browser's question about the microphone can cause it too.
+    const blurred = () => { if (speech.state() !== "starting") speech.leave() }
     document.addEventListener("focusin", outside)
     document.addEventListener("click", outside, true)
     document.addEventListener("visibilitychange", hidden)
+    window.addEventListener("blur", blurred)
     onCleanup(() => {
       document.removeEventListener("focusin", outside)
       document.removeEventListener("click", outside, true)
       document.removeEventListener("visibilitychange", hidden)
+      window.removeEventListener("blur", blurred)
     })
   })
   onCleanup(speech.leave)
@@ -63,7 +89,7 @@ export function Voice(props: Box & { ref: (speech: Speech) => void }) {
   // touch screen that would open the keyboard.
   const press = (act: () => void) => {
     act()
-    if (matchMedia("(pointer: coarse)").matches) button?.focus()
+    if (matchMedia(COARSE).matches) button?.focus()
     else props.input.focus()
   }
   const choice = (label: string, act: () => void, quiet = false) => (
@@ -92,7 +118,7 @@ export function Voice(props: Box & { ref: (speech: Speech) => void }) {
           <Show when={speech.state() === "consent"}>
             <span class="voice-choices">{choice("Not now", speech.dismiss, true)}{choice("Use voice", speech.agree)}</span>
           </Show>
-          <Show when={speech.state() === "missing"}>
+          <Show when={["missing", "not-downloaded"].includes(speech.state())}>
             <span class="voice-choices">{choice("Not now", speech.dismiss, true)}{choice("Download", () => void speech.download())}</span>
           </Show>
           <Show when={speech.state() === "refused"}>{choice("Try again", speech.toggle)}</Show>

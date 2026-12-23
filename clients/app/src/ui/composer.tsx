@@ -3,6 +3,7 @@ import { ArrowUp } from "lucide-solid"
 
 import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
+import { COARSE } from "~/ui/responsive"
 import { entryPoint } from "../entry_point"
 import type { Speech } from "../speech"
 import { voiceOn } from "../voice_on"
@@ -33,8 +34,8 @@ export function Composer(props: {
   // meanwhile.
   onSend: (text: string) => void | Promise<boolean>
   // Offers a microphone before Send where the browser can turn speech into
-  // text.
-  voice?: boolean
+  // text. Holds the account whose answer about the browser's service counts.
+  voice?: string
   onEscape?: (() => void) | undefined
   // Sending now queues behind work already running.
   busy?: boolean | undefined
@@ -72,8 +73,13 @@ export function Composer(props: {
   let speech: Speech | undefined
   // Not `lazy`, which would hide the whole screen while the file loads.
   const [voice, setVoice] = createSignal<typeof import("./voice")>()
-  if (props.voice && voiceOn()) import("./voice").then(setVoice).catch(() => {})
+  if (props.voice !== undefined && voiceOn()) import("./voice").then(setVoice).catch(() => {})
   let finishing = false
+  // After spoken words: on a touch screen, focus would open the keyboard, and
+  // the person may have gone to another field during the wait. Safari focuses
+  // nothing on a click on Send.
+  const keepsFocus = () => !matchMedia(COARSE).matches
+    && (document.activeElement === document.body || !!input.form?.contains(document.activeElement))
   // The box empties at once, so a message typed while the last one is still
   // going out is sent too (the AI queues it).
   async function send() {
@@ -81,6 +87,7 @@ export function Composer(props: {
     // or turned to another text.
     const [words, put] = signal()
     if (finishing) return
+    const spoken = speech?.active() || speech?.state() === "paused"
     if (speech?.active()) {
       finishing = true
       await speech.finish()
@@ -93,7 +100,7 @@ export function Composer(props: {
     speech?.dismiss()
     props.onChange?.("", 0)
     put("")
-    input.focus()
+    if (!spoken || keepsFocus()) input.focus()
     if ((await props.onSend(value)) === false) {
       const back = put((typed) => (typed.trim() ? `${value}\n${typed}` : value))
       props.onChange?.(back, back.length)
@@ -157,7 +164,7 @@ export function Composer(props: {
           }}
         />
         {props.end}
-        <Show when={voice()} keyed>{({ Voice }) => <Voice ref={(s) => { speech = s }} input={input} text={text()} write={setText} changed={changed} holds={signal()} />}</Show>
+        <Show when={voice()} keyed>{({ Voice }) => <Voice ref={(s) => { speech = s }} input={input} text={text()} write={setText} changed={changed} holds={signal()} account={props.voice ?? ""} />}</Show>
         <button type="submit" class="composer-send" aria-label="Send" title="Send (Enter)" disabled={empty()}><ArrowUp size={18} aria-hidden="true" /></button>
       </div>
       {props.reading}
