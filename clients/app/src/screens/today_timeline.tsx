@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
-import { SETTLE_MS } from "../views/task_views";
+import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { SETTLE_MS, taskDay } from "../views/task_views";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { CalendarPlus, Flag } from "lucide-solid";
@@ -11,10 +11,10 @@ import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
-import { dayOf, instant } from "../zone";
+import { dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
 import { desktopKeys } from "../platform";
-import { attempt, deleteNote, finishTask, undoNote, updateWithUndo } from "../notify";
+import { attempt, deleteNote, finishTask, type Step, undoable, undoNote, updateWithUndo } from "../notify";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
@@ -114,7 +114,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
       <header class="tl-head">
         <h1 classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
         <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
-        <Show when={isToday() && store().today}>{(d) => <QuestionLink store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} />}</Show>
+        <Show when={isToday() && store().today}>{(d) => <QuestionLink store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} restore={(id) => setDismissed(new Set([...dismissed()].filter((d) => d !== id)))} />}</Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />
           {/* Last: the actions differ between today and other days. */}
@@ -183,10 +183,11 @@ function tookAsked(store: Store, today: () => string) {
 // The questions as a link beside the date: overdue tasks, finished tasks
 // to ask the time taken of, then one task with no date that has waited too
 // long, paged one at a time.
-function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: ReadonlySet<string>; dismiss: (id: string) => void }) {
+function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: ReadonlySet<string>; dismiss: (id: string) => void; restore: (id: string) => void }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
-  const [index, setIndex] = createSignal(0);
+  // The question shown, and its place, which the next one takes when it goes.
+  const [shown, setShown] = createSignal({ id: "", place: 0 });
   const today = () => store().today!.date;
   const asked = tookAsked(props.store, today);
   const took = createMemo(() => {
@@ -198,55 +199,79 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
     const tz = store().pref("timezone") || undefined;
     return tookTasks(dayTasks(store()), focus, instant(today(), 0, 0, tz).getTime(), asked.ids());
   });
-  const list = createMemo(() => questions(props.overdue, unscheduledTasks(store(), today()), Date.now(), props.dismissed, took()));
-  // Two or more slipped tasks are offered Replan as one, above the questions.
-  const slipped = createMemo(() => (store(), slippedTasks(props.store).length));
-  const replan = () => slipped() >= 2;
-  const at = () => Math.min(index(), list().length - 1);
+  const zone = () => validTimezone(store().pref("timezone"));
+  // The server's list, less the tasks finished, moved, deleted, snoozed or
+  // given to someone else on this device since.
+  const overdue = createMemo(() => props.overdue.flatMap((t) => store().tasks.get(t.id) ?? [])
+    .filter((t) => !isClosed(t) && store().mine(t) && !isSnoozed(t) && t.due_on != null && t.due_on < today() && taskDay(t, zone())! < today()));
+  const list = createMemo(() => questions(overdue(), unscheduledTasks(store(), today()), Date.now(), props.dismissed, took()));
+  // The tasks that Replan plans again. Two or more are offered it as one,
+  // above the questions.
+  const slipped = createMemo(() => (store(), new Set(slippedTasks(props.store).map((t) => t.id))));
+  const replan = () => slipped().size >= 2;
+  const at = () => {
+    const place = list().findIndex((q) => q.task.id === shown().id);
+    return place < 0 ? Math.min(shown().place, list().length - 1) : place;
+  };
   const current = () => list()[at()];
+  const show = (place: number) => setShown({ id: list()[place]?.task.id ?? "", place });
+  createEffect(on(list, () => show(Math.max(at(), 0))));
+  createEffect(() => { if (!list().length && !replan()) setOpen(false); });
   const tomorrow = () => addDays(today(), 1);
 
-  // Each answer changes one field, so Undo puts back that field.
-  async function setDue(task: Task, due: string, label: string) {
-    await updateWithUndo(props.store, task, { due_on: due }, label);
-  }
-  async function someday(task: Task) {
-    if (await attempt(() => props.store.pauseTask(task.id))) undoNote("Moved to Someday", () => props.store.resumeTask(task.id), () => props.store.pauseTask(task.id));
-  }
-  // The answered question leaves the list, so the next one takes its place;
-  // the last answer closes the popover.
-  function answer(act: (t: Task) => Promise<void>) {
+  // The answered question leaves the list, so the next one takes its place. It
+  // comes back when the change fails or is undone.
+  async function answer(label: string, change: (t: Task) => Promise<Step>) {
     const task = current()!.task;
     props.dismiss(task.id);
-    if (list().length === 0) setOpen(false);
-    void act(task);
+    const saved = await attempt(async () => {
+      const { undo, redo } = await change(task);
+      props.dismiss(task.id);
+      undoNote(label, async () => { await undo(); props.restore(task.id); }, async () => { await redo(); props.dismiss(task.id); });
+    });
+    if (!saved) props.restore(task.id);
+  }
+  async function someday(task: Task): Promise<Step> {
+    const redo = () => props.store.pauseTask(props.store.serverId(task.id));
+    await redo();
+    return { undo: () => props.store.resumeTask(props.store.serverId(task.id)), redo };
+  }
+  // An old time goes too, because a task sits on the day of its time before
+  // the day it is due. A repeating task keeps its clock time, which the
+  // server gives to the next occurrence.
+  function due(day: string, label: string) {
+    const time = (t: Task) => {
+      if (!t.scheduled_at) return {};
+      if (!t.recurrence) return { scheduled_at: null };
+      const { hour, minute } = wallClock(new Date(t.scheduled_at), zone());
+      return { scheduled_at: instant(day, hour, minute, zone()).toISOString() };
+    };
+    void answer(label, (t) => undoable(props.store, t, { due_on: day, ...time(t) }, (fields) => props.store.updateTask(props.store.serverId(t.id), fields)));
   }
   function remove() {
     const task = current()!.task;
     props.dismiss(task.id);
-    if (list().length === 0) setOpen(false);
-    deleteNote(`Deleted ${task.title || "task"}`, props.store.holdDelete("task", task.id));
+    const held = props.store.holdDelete("task", task.id);
+    deleteNote(`Deleted ${task.title || "task"}`, { undo: () => { held.undo(); props.restore(task.id); }, settled: held.settled });
   }
   // A time-taken answer or Skip is kept for the day and counts toward its
   // limit; Undo of a saved time does not ask again.
   function tookAnswer(minutes: number | null) {
     const task = current()!.task;
     asked.add(task.id);
-    if (list().length === 0) setOpen(false);
     if (minutes != null) void updateWithUndo(props.store, task, { actual_minutes: minutes }, `Took ${fmtMinutes(minutes)}`);
   }
   const meta = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today())}`
     : q.kind === "took" ? `How long did it take? You planned ${fmtMinutes(q.planned)}.` : `has had no date for ${q.weeks} weeks`;
-  const late = () => list().filter((q) => q.kind === "overdue").length;
+  const others = () => list().filter((q) => q.kind !== "overdue").length;
+  // Replan leaves out tasks that wait on another one, and the questions leave
+  // out blocks missed earlier today, which count only while Replan is offered.
+  const late = () => new Set([...(replan() ? slipped() : []), ...list().filter((q) => q.kind === "overdue").map((q) => q.task.id)]).size;
   const onlyTook = () => list().length > 0 && list().every((q) => q.kind === "took");
   const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
-  // The number shows in the tooltip, the name and the popover's pager.
   const words = () => {
-    const n = late();
-    if (!list().length) return `Overdue, ${slipped()} tasks slipped`;
-    if (onlyTook()) return `How long, ${tasks(list().length)}`;
-    if (!n) return `To decide, ${tasks(list().length)}`;
-    return `Overdue, ${tasks(n)}${list().length > n ? ` and ${list().length - n} to decide` : ""}`;
+    if (late()) return `Overdue, ${tasks(late())}${others() ? ` and ${others()} to decide` : ""}`;
+    return `${onlyTook() ? "How long" : "To decide"}, ${tasks(others())}`;
   };
   function startReplan() {
     setOpen(false);
@@ -255,22 +280,22 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
 
   return (
     <Show when={list().length || replan()}>
-      <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
-        <PopoverTrigger as={Button} variant="link" size="sm" tone={onlyTook() && !replan() ? "quiet" : "warn"} class="q-link" aria-label={words()} ref={(el: HTMLElement) => tip(el, words, "bottom-start")}>
-          <Show when={!onlyTook() || replan()}><span class="presence-dot" aria-hidden="true" /></Show>
-          {late() || !list().length || replan() ? "Overdue" : onlyTook() ? "How long?" : "To decide"}
+      <Popover open={open()} onOpenChange={(o) => { if (o) show(0); setOpen(o); }} placement="bottom-start">
+        <PopoverTrigger as={Button} variant="link" size="sm" tone={onlyTook() && !late() ? "quiet" : "warn"} class="q-link" aria-label={words()} ref={(el: HTMLElement) => tip(el, words, "bottom-start")}>
+          <Show when={!onlyTook() || late()}><span class="presence-dot" aria-hidden="true" /></Show>
+          {late() ? "Overdue" : onlyTook() ? "How long?" : "To decide"}
         </PopoverTrigger>
         <PopoverContent class="q-pop w-[340px]" trapFocus>
           <Show when={replan()}>
             <div class="q-replan">
-              <span>{slipped()} tasks slipped</span>
+              <span>Overdue tasks</span>
               <Button size="sm" disabled={store().offline} title={store().offline ? "Needs a connection" : undefined} onClick={startReplan}>Replan</Button>
             </div>
           </Show>
           <Show when={current()}>{(q) => (
             <>
               <Show when={list().length > 1}>
-                <Stepper class="q-pager" unit="question" atStart={at() === 0} atEnd={at() === list().length - 1} onStep={(d) => setIndex(at() + d)}>
+                <Stepper class="q-pager" unit="question" atStart={at() === 0} atEnd={at() === list().length - 1} onStep={(d) => show(at() + d)}>
                   <span>{at() + 1} of {list().length}</span>
                 </Stepper>
               </Show>
@@ -278,11 +303,11 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
               <span class="tl-meta">{meta(q())}</span>
               <Show when={q().kind === "took" ? q() as Extract<Question, { kind: "took" }> : null} fallback={<span class="tl-actions">
                 <Show when={q().kind === "overdue"} fallback={<>
-                  <Button variant="outline" size="sm" onClick={() => answer((t) => setDue(t, endOfWeek(today()), "Due this week"))}>This week</Button>
-                  <Button variant="outline" size="sm" onClick={() => answer(someday)}>Someday</Button>
+                  <Button variant="outline" size="sm" onClick={() => due(endOfWeek(today()), "Due this week")}>This week</Button>
+                  <Button variant="outline" size="sm" onClick={() => void answer("Moved to Someday", someday)}>Someday</Button>
                 </>}>
-                  <Button variant="outline" size="sm" onClick={() => answer((t) => setDue(t, today(), "Due today"))}>Do today</Button>
-                  <Button variant="outline" size="sm" onClick={() => answer((t) => setDue(t, tomorrow(), "Due tomorrow"))}>Tomorrow</Button>
+                  <Button variant="outline" size="sm" onClick={() => due(today(), "Due today")}>Do today</Button>
+                  <Button variant="outline" size="sm" onClick={() => due(tomorrow(), "Due tomorrow")}>Tomorrow</Button>
                 </Show>
                 <Button variant="danger-quiet" size="sm" onClick={remove}>Delete</Button>
               </span>}>{(t) => (
