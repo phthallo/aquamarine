@@ -127,9 +127,30 @@ fn merge_notes(env: &Env) -> Outcome {
 
 /// "Book venue" and "book venue." are one task: the older stays and takes
 /// the newer one's notes, tag and subtask, and the newer one is deleted.
-/// Undo brings it back with its id, tag and subtask.
+/// Undo brings it back with its id, tag and subtask, and lists its unread
+/// reminder again, without an alert since its start has passed.
 fn merge_tasks(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    let started = (chrono::Utc::now() - chrono::Duration::minutes(20))
+        .format("%Y-%m-%dT%H:%M:00Z")
+        .to_string();
+    // Whether each reminder in the list is quiet.
+    let reminded = |step: &str, want: &[bool]| -> Outcome {
+        super::run_job(env, "RemindersDueJob", json!({}))?;
+        let list = ws.get("/notifications")?;
+        let got: Vec<bool> = list
+            .body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["kind"] == json!("task_reminder"))
+            .map(|n| n["data"]["quiet"] == json!(true))
+            .collect();
+        if got != want {
+            return Err(format!("{step}: reminders {got:?}, not {want:?}"));
+        }
+        Ok(())
+    };
     let older = ws.create(
         "/tasks",
         json!({ "title": "Book venue", "notes": "Town hall" }),
@@ -142,12 +163,14 @@ fn merge_tasks(env: &Env) -> Outcome {
     )?;
     let newer = ws.create(
         "/tasks",
-        json!({ "title": "book venue.", "notes": "Ask about parking", "tags": ["errands"] }),
+        json!({ "title": "book venue.", "notes": "Ask about parking", "tags": ["errands"],
+            "scheduled_at": started, "reminder_minutes": 30 }),
     )?;
     let child = ws.create(
         "/tasks",
         json!({ "title": "Call the hall", "parent_id": newer }),
     )?;
+    reminded("sent", &[false])?;
     age_edits(env, &ws)?;
     let finder = workflow(&ws, "notes_find_merges", false)?;
     let done = run(&ws, &finder, 1)?;
@@ -173,6 +196,7 @@ fn merge_tasks(env: &Env) -> Outcome {
     ws.get(&format!("/tasks/{newer}"))?.status(404)?;
     ws.get(&format!("/tasks/{child}"))?
         .same("/parent_id", json!(older))?;
+    reminded("merged", &[])?;
     // A merge accepted before `tasks` had this column stored a row without it.
     let stripped = env.exec(
         sqlx::query(
@@ -185,6 +209,7 @@ fn merge_tasks(env: &Env) -> Outcome {
         return Err("the stored task has no reminded_for".into());
     }
     undo(&ws, &id)?;
+    reminded("undone", &[true])?;
     let back = ws.get(&format!("/tasks/{newer}"))?;
     back.ok()?;
     back.same("/title", json!("book venue."))?;

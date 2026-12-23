@@ -19,6 +19,18 @@ pub const CASES: &[Case] = &[
         event_reminder_follows,
     ),
     case(
+        "notifications/task-reminder-follows-its-task",
+        task_reminder_follows,
+    ),
+    case(
+        "notifications/held-task-reminder-alerts-after-reopening",
+        held_task_reminder,
+    ),
+    case(
+        "notifications/task-reopened-after-its-start-is-listed-quietly",
+        reopened_late,
+    ),
+    case(
         "notifications/interruption-budget-quiets-the-rest",
         interruption_budget,
     ),
@@ -481,9 +493,165 @@ fn digest(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// A reminder goes once its event is moved or deleted, and the event is
-/// reminded of again at its new time, or at its old one when moved back. An
-/// event left alone keeps its reminder.
+/// A task's reminder takes its new title, and goes with the change that
+/// moves, finishes or deletes the task, or changes its lead. One nobody read
+/// is sent again when the task is moved back, and only listed again when it
+/// is reopened.
+fn task_reminder_follows(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let start = now();
+    let at = |minutes: i64| start + TimeDelta::minutes(minutes);
+    let starts = |minutes: i64| at(minutes).format("%Y-%m-%dT%H:%M:00Z").to_string();
+    let moved = |minutes: i64| json!({ "scheduled_at": starts(minutes) });
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "reminder_minutes": 30, "scheduled_at": starts(10) }),
+    )?;
+    let path = format!("/tasks/{id}");
+    let expect = |step: &str, left: Option<(&str, i64)>| -> Outcome {
+        let want: Vec<Value> = left
+            .map(|(title, minutes)| {
+                let day = if at(minutes).date() == start.date() {
+                    String::new()
+                } else {
+                    at(minutes).format(" on %a %-d %b").to_string()
+                };
+                json!([
+                    title,
+                    format!("Starts at {}{day}", clock(at(minutes))),
+                    false
+                ])
+            })
+            .into_iter()
+            .collect();
+        let got = listed(&ws, "task_reminder")?;
+        if got != want {
+            return Err(format!("{step}: {got:?}, not {want:?}"));
+        }
+        Ok(())
+    };
+    let run = || run_job(env, REMINDERS, json!({}));
+    let (old, new) = ("Fix the gate", "Fix the front gate");
+    run()?;
+    expect("sent", Some((old, 10)))?;
+    ws.patch(&path, json!({ "title": new }))?.ok()?;
+    expect("renamed", Some((new, 10)))?;
+    ws.patch(&path, moved(90))?.ok()?;
+    expect("moved", None)?;
+    ws.patch(&path, moved(10))?.ok()?;
+    run()?;
+    expect("moved back", Some((new, 10)))?;
+    ws.post(&format!("{path}/complete"), json!({}))?.ok()?;
+    expect("completed", None)?;
+    ws.post(&format!("{path}/reopen"), json!({}))?.ok()?;
+    expect("reopened", Some((new, 10)))?;
+    if ws.get("/notifications")?.pluck("", "data")[0]["quiet"] != json!(true) {
+        return Err("the reopened task's reminder alerts again".into());
+    }
+    run()?;
+    expect("reopened, a minute later", Some((new, 10)))?;
+    ws.patch(&path, moved(12))?.ok()?;
+    run()?;
+    expect("moved within the lead", Some((new, 12)))?;
+    ws.patch(&path, json!({ "reminder_minutes": 15 }))?.ok()?;
+    expect("a shorter lead", None)?;
+    run()?;
+    expect("a shorter lead, sent", Some((new, 12)))?;
+    ws.patch(&path, json!({ "reminder_minutes": null }))?.ok()?;
+    expect("no reminder", None)?;
+    ws.patch(&path, json!({ "reminder_minutes": 30 }))?.ok()?;
+    run()?;
+    expect("a reminder again", Some((new, 12)))?;
+    ws.delete(&path)?.ok()?;
+    expect("deleted", None)
+}
+
+/// Each task reminder's title and whether it is quiet, by title.
+fn quietness(ws: &Workspace) -> Result<Vec<Value>, String> {
+    let list = ws.get("/notifications")?;
+    list.status(200)?;
+    let mut got: Vec<Value> = list
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["kind"] == json!("task_reminder"))
+        .map(|n| json!([n["title"], n["data"]["quiet"] == json!(true)]))
+        .collect();
+    got.sort_by_key(|n| n[0].to_string());
+    Ok(got)
+}
+
+/// Finishing a task in quiet hours and reopening it keeps its held reminder
+/// held, and it still alerts at their end, before the start or after it.
+fn held_task_reminder(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let start = now();
+    let quiet = |on: bool| -> Outcome {
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "quiet_hours": on,
+                "quiet_start": clock(start - TimeDelta::hours(1)),
+                "quiet_end": clock(start + TimeDelta::hours(2)) } }),
+        )?
+        .ok()?;
+        Ok(())
+    };
+    quiet(true)?;
+    let mut paths = Vec::new();
+    for (title, minutes) in [("Fix the gate", 10), ("Water the plants", -20)] {
+        let starts = (start + TimeDelta::minutes(minutes)).format("%Y-%m-%dT%H:%M:00Z");
+        let id = ws.create(
+            "/tasks",
+            json!({ "title": title, "reminder_minutes": 15,
+                "scheduled_at": starts.to_string() }),
+        )?;
+        paths.push(format!("/tasks/{id}"));
+    }
+    run_job(env, REMINDERS, json!({}))?;
+    for path in &paths {
+        ws.post(&format!("{path}/complete"), json!({}))?.ok()?;
+        ws.post(&format!("{path}/reopen"), json!({}))?.ok()?;
+    }
+    run_job(env, REMINDERS, json!({}))?;
+    if !quietness(&ws)?.is_empty() {
+        return Err(format!("listed in quiet hours: {:?}", quietness(&ws)?));
+    }
+    quiet(false)?;
+    run_job(env, REMINDERS, json!({}))?;
+    let want = vec![
+        json!(["Fix the gate", false]),
+        json!(["Water the plants", false]),
+    ];
+    if quietness(&ws)? != want {
+        return Err(format!("after quiet hours: {:?}", quietness(&ws)?));
+    }
+    Ok(())
+}
+
+/// A task finished before its reminder came, and reopened once its start
+/// has passed, gets the reminder in the list without an alert.
+fn reopened_late(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let starts = (now() - TimeDelta::minutes(20)).format("%Y-%m-%dT%H:%M:00Z");
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "reminder_minutes": 15,
+            "scheduled_at": starts.to_string() }),
+    )?;
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+    run_job(env, REMINDERS, json!({}))?;
+    ws.post(&format!("/tasks/{id}/reopen"), json!({}))?.ok()?;
+    run_job(env, REMINDERS, json!({}))?;
+    if quietness(&ws)? != vec![json!(["Fix the gate", true])] {
+        return Err(format!("after reopening: {:?}", quietness(&ws)?));
+    }
+    Ok(())
+}
+
+/// A reminder takes its event's new title, and goes once the event is moved
+/// or deleted. The event is reminded of again at its new time, or at its old
+/// one when moved back. An event left alone keeps its reminder.
 fn event_reminder_follows(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let start = now();
@@ -500,12 +668,12 @@ fn event_reminder_follows(env: &Env) -> Outcome {
         ("moved back", Some(5), Some(5)),
         ("moved within the lead", Some(8), Some(8)),
     ];
-    let expect = |step: &str, dentist: Option<i64>| -> Outcome {
+    let expect = |step: &str, dentist: Option<(&str, i64)>| -> Outcome {
         run_job(env, REMINDERS, json!({}))?;
         let mut got = listed(&ws, "event_reminder")?;
         got.sort_by_key(|n| n[0].to_string());
         let mut want: Vec<Value> = dentist
-            .map(|minutes| json!(["Dentist", says(minutes), false]))
+            .map(|(title, minutes)| json!([title, says(minutes), false]))
             .into_iter()
             .collect();
         want.push(json!(["Walk", says(4), false]));
@@ -525,8 +693,10 @@ fn event_reminder_follows(env: &Env) -> Outcome {
             )?
             .ok()?;
         }
-        expect(step, left)?;
+        expect(step, left.map(|minutes| ("Dentist", minutes)))?;
     }
+    ws.patch(&path, json!({ "title": "Orthodontist" }))?.ok()?;
+    expect("renamed", Some(("Orthodontist", 8)))?;
     ws.delete(&path)?.ok()?;
     expect("deleted", None)
 }

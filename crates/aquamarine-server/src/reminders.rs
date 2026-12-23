@@ -11,9 +11,11 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use crate::changes::Changes;
 use crate::queue::Failure;
 use crate::routes::calendar;
 use crate::routes::notifications::{self, ForMember};
+use crate::routes::tasks::Stored;
 use crate::{preferences, time};
 
 /// The time a task with a due date and no scheduled time is reminded at
@@ -146,25 +148,11 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
         if now - at <= LATE {
             let title: String = row.try_get("title")?;
             let body = when(scheduled_at, due_on, now, zone, &stored);
-            let path = format!("/{account}/tasks/{id}");
-            // The assignee is reminded, else the member who set the
-            // reminder. A member who left the workspace gets nothing; with
-            // no member named, every member is reminded.
-            let user: Option<Uuid> = row.try_get("reminded_user")?;
-            let member = match user {
-                Some(user) => sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS (SELECT 1 FROM memberships WHERE account_id = $1 AND user_id = $2)",
-                )
-                .bind(account)
-                .bind(user)
-                .fetch_one(&mut *tx)
-                .await?
-                .then_some(user),
-                None => None,
-            };
-            sent = user.is_none() || member.is_some();
-            let notification = match (user, member) {
-                (Some(_), Some(user)) => {
+            let path = task_path(account, id);
+            let to = recipient(&mut tx, account, row.try_get("reminded_user")?).await?;
+            sent = to.is_some();
+            let notification = match to {
+                Some(Some(user)) => {
                     let id = notifications::notify_member(
                         &mut tx,
                         ForMember {
@@ -179,8 +167,8 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
                     .await?;
                     Some(id)
                 }
-                (Some(_), None) => None,
-                (None, _) => {
+                None => None,
+                Some(None) => {
                     let id = notifications::notify_all(
                         &mut tx,
                         account,
@@ -211,6 +199,282 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Keeps a sent reminder true to its task, about to be saved as `task` over
+/// `before`: it takes a new title, and goes once the task is closed, its time
+/// or lead changes, or another member is to be reminded.
+pub(crate) async fn follow_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    before: &Stored,
+    task: &mut Stored,
+) -> Result<(), sqlx::Error> {
+    let time = |t: &Stored| {
+        let day = t.f.due_on.filter(|_| t.f.scheduled_at.is_none());
+        (t.f.scheduled_at, day, t.f.reminder_minutes)
+    };
+    let person = |t: &Stored| t.f.assignee_id.or(t.f.reminder_user_id);
+    let reminds = |t: &Stored| t.f.reminder_minutes.is_some();
+    let moved = time(before) != time(task);
+    let handed = reminds(before) && reminds(task) && person(before) != person(task);
+    let closed = task.closed() && !before.closed();
+    let reopened = before.closed() && !task.closed();
+    let renamed = before.f.title != task.f.title;
+    if handed {
+        withdraw_task(conn, changes, task.id).await?;
+        // The times sent for were the other member's.
+        sqlx::query("UPDATE tasks SET reminded_for = '{}' WHERE id = $1")
+            .bind(task.id)
+            .execute(&mut *conn)
+            .await?;
+        task.f.reminded_at = None;
+    } else if moved || closed {
+        let gone = withdraw_task(conn, changes, task.id).await?;
+        if gone.unread {
+            forget_time(conn, task.id).await?;
+            // A closed task keeps `reminded_at`, which `list_again` looks
+            // for, unless nobody was alerted yet: then it is sent again.
+            if moved || gone.held {
+                task.f.reminded_at = None;
+            }
+        }
+        return Ok(());
+    }
+    if reopened && !handed {
+        list_again(conn, changes, account, task.id).await?;
+    }
+    if renamed {
+        lock(conn, task.id).await?;
+        let sent: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM notifications WHERE account_id = $1 AND kind = 'task_reminder' \
+             AND path = $2",
+        )
+        .bind(account)
+        .bind(task_path(account, task.id))
+        .fetch_all(&mut *conn)
+        .await?;
+        let title = task.f.title.as_deref().unwrap_or_default();
+        for id in sent {
+            notifications::reword_in(conn, changes, id, title, None, None).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Waits for [`send_tasks`], which holds the task while it sends the
+/// reminder, so the caller sees that one too.
+async fn lock(conn: &mut PgConnection, task: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(task)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// What [`withdraw_task`] deleted.
+pub(crate) struct Withdrawn {
+    /// Nobody had read one of the reminders.
+    unread: bool,
+    /// One was still held back from a member.
+    held: bool,
+}
+
+/// Deletes a task's reminders from the list.
+pub(crate) async fn withdraw_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    task: Uuid,
+) -> Result<Withdrawn, sqlx::Error> {
+    lock(conn, task).await?;
+    let gone: Vec<(Uuid, bool, bool)> = sqlx::query_as(
+        "DELETE FROM notifications n USING tasks t \
+         WHERE t.id = $1 AND n.account_id = t.account_id AND n.kind = 'task_reminder' \
+         AND n.path = '/' || t.account_id || '/tasks/' || t.id \
+         RETURNING n.id, \
+           NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id), \
+           EXISTS (SELECT 1 FROM notification_holds h \
+             WHERE h.notification_id = n.id AND h.released_at IS NULL)",
+    )
+    .bind(task)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, ..) in &gone {
+        changes.deleted("Notification", *id);
+    }
+    Ok(Withdrawn {
+        unread: gone.iter().any(|(_, unread, _)| *unread),
+        held: gone.iter().any(|(.., held)| *held),
+    })
+}
+
+/// Before a merge stores and deletes a task: withdraws its reminder, and
+/// forgets one that nobody read, so an undone merge sends it again, or lists
+/// it ([`list_restored`]).
+pub(crate) async fn withdraw_merged(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    task: Uuid,
+) -> Result<(), sqlx::Error> {
+    if withdraw_task(conn, changes, task).await?.unread {
+        forget_time(conn, task).await?;
+        sqlx::query("UPDATE tasks SET reminded_at = NULL WHERE id = $1")
+            .bind(task)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Takes the task's stored time out of `reminded_for`.
+async fn forget_time(conn: &mut PgConnection, task: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE tasks t SET reminded_for = array_remove(t.reminded_for, {REMINDS_FOR}) \
+         WHERE t.id = $1"
+    ))
+    .bind(task)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// After an undone merge made a task again: lists its reminder when its
+/// start has passed ([`list_again`]).
+pub(crate) async fn list_restored(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    task: Uuid,
+) -> Result<(), sqlx::Error> {
+    // With `reminded_at` set, the reminder was read before the merge.
+    let waits: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND reminded_at IS NULL \
+         AND status NOT IN ('done', 'wont_do'))",
+    )
+    .bind(task)
+    .fetch_one(&mut *conn)
+    .await?;
+    if waits {
+        list_again(conn, changes, account, task).await?;
+    }
+    Ok(())
+}
+
+/// Lists the reminder of a task that is open again, without another alert:
+/// the unread one that closing it withdrew (the task has `reminded_at`, but
+/// its time is not in `reminded_for`), or one never sent whose start has
+/// passed. One not sent yet for a start to come is left to [`send_tasks`].
+/// One never sent that came due in quiet hours that still last is held, and
+/// alerts at their end.
+async fn list_again(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    task: Uuid,
+) -> Result<(), sqlx::Error> {
+    let row = sqlx::query(&format!(
+        "SELECT t.title, t.scheduled_at, t.due_on, t.reminder_minutes, t.reminded_at, \
+           COALESCE(t.assignee_id, t.reminder_user_id) AS reminded_user \
+         FROM tasks t WHERE t.id = $1 AND t.reminder_minutes IS NOT NULL \
+           AND {REMINDS_FOR} <> ALL (t.reminded_for) FOR UPDATE"
+    ))
+    .bind(task)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let now = time::now();
+    let stored = preferences::of_account(conn, account).await?;
+    let zone = time::zone_of(&stored);
+    let scheduled_at: Option<NaiveDateTime> = row.try_get("scheduled_at")?;
+    let due_on: Option<NaiveDate> = row.try_get("due_on")?;
+    let minutes = i64::from(row.try_get::<i32, _>("reminder_minutes")?);
+    let Some(due) = due_at(scheduled_at, due_on, minutes, zone, work_start(&stored)) else {
+        return Ok(());
+    };
+    let sent_at: Option<NaiveDateTime> = row.try_get("reminded_at")?;
+    // As for an event, a few minutes past the start still alert.
+    let started = now > due + TimeDelta::minutes(minutes) + EVENT_LATE;
+    if now - due > LATE || (sent_at.is_none() && !started) {
+        return Ok(());
+    }
+    let Some(user) = recipient(conn, account, row.try_get("reminded_user")?).await? else {
+        return Ok(());
+    };
+    let title: String = row.try_get("title")?;
+    let id = notifications::insert_row(
+        conn,
+        account,
+        user,
+        notifications::TASK_REMINDER,
+        &title,
+        Some(&when(scheduled_at, due_on, now, zone, &stored)),
+        &task_path(account, task),
+    )
+    .await?;
+    sqlx::query("UPDATE notifications SET created_at = $2 WHERE id = $1")
+        .bind(id)
+        .bind(sent_at.unwrap_or(due))
+        .execute(&mut *conn)
+        .await?;
+    let mut held = false;
+    if sent_at.is_none() {
+        // Reads `created_at`, so a hold may be over already.
+        notifications::hold(conn, account, id).await?;
+        sqlx::query(
+            "DELETE FROM notification_holds WHERE notification_id = $1 AND release_at <= $2",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+        held = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM notification_holds WHERE notification_id = $1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    }
+    let mut data = json!({ "quiet": !held });
+    if let Some(at) = scheduled_at {
+        data["starts_at"] = json!(time::json(at, zone));
+    }
+    set_data(conn, id, data).await?;
+    changes.created("Notification", id);
+    sqlx::query(&format!(
+        "UPDATE tasks t SET reminded_for = t.reminded_for || {REMINDS_FOR} WHERE t.id = $1"
+    ))
+    .bind(task)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Who gets a task's reminder: `person`, the assignee or else the member who
+/// set it, or every member (`Some(None)`) when nobody is named. `None` when
+/// `person` is not a member of the workspace.
+async fn recipient(
+    conn: &mut PgConnection,
+    account: Uuid,
+    person: Option<Uuid>,
+) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+    let Some(user) = person else {
+        return Ok(Some(None));
+    };
+    let member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM memberships WHERE account_id = $1 AND user_id = $2)",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(member.then_some(Some(user)))
+}
+
+fn task_path(account: Uuid, task: Uuid) -> String {
+    format!("/{account}/tasks/{task}")
 }
 
 /// The longest `event_reminder` lead, in minutes.
@@ -250,9 +514,9 @@ fn soon(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
 }
 
 /// Deletes the reminders of occurrences that no longer start when they say,
-/// because the event was moved, deleted or made all-day. One for a start more
-/// than [`EVENT_LATE`] ago stays. The claim goes too, so an event moved back
-/// is reminded of again.
+/// because the event was moved, deleted or made all-day, and gives the others
+/// their event's title. One for a start more than [`EVENT_LATE`] ago stays as
+/// it is. The claim goes too, so an event moved back is reminded of again.
 async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
     let now = time::now();
     let (from, to) = soon(now);
@@ -278,7 +542,7 @@ async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
         .bind(since)
         .fetch_all(&mut *tx)
         .await?;
-        let mut moved = Vec::new();
+        let mut changes = Changes::new(account);
         for (id, user, data) in sent {
             let text = |key: &str| data[key].as_str().unwrap_or_default();
             let (Ok(event), Ok(starts)) = (
@@ -290,10 +554,15 @@ async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
             // `data` keeps the start to the millisecond.
             let starts = starts.naive_utc();
             let next = starts + TimeDelta::milliseconds(1);
+            if starts < from {
+                continue;
+            }
             let stands = events
                 .iter()
-                .any(|e| e.id == event && !e.all_day && (starts..next).contains(&e.starts_at));
-            if starts < from || stands {
+                .find(|e| e.id == event && !e.all_day && (starts..next).contains(&e.starts_at));
+            if let Some(event) = stands {
+                let title = event_title(event);
+                notifications::reword_in(&mut tx, &mut changes, id, title, None, None).await?;
                 continue;
             }
             sqlx::query(
@@ -306,14 +575,17 @@ async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
             .bind(next)
             .execute(&mut *tx)
             .await?;
-            moved.push(id);
+            let deleted = sqlx::query("DELETE FROM notifications WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            if deleted > 0 {
+                changes.deleted("Notification", id);
+            }
         }
-        let deleted: Vec<(Uuid, Uuid)> =
-            sqlx::query_as("DELETE FROM notifications WHERE id = ANY($1) RETURNING account_id, id")
-                .bind(&moved)
-                .fetch_all(&mut *tx)
-                .await?;
-        notifications::log_deleted(&mut tx, deleted).await?;
+        // Notifications reach no webhook.
+        let _ = changes.save(&mut tx).await?;
         tx.commit().await?;
     }
     Ok(())

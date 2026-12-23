@@ -26,7 +26,7 @@ use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
-use crate::{ApiError, AppState, preferences, recurrence, tags, time};
+use crate::{ApiError, AppState, preferences, recurrence, reminders, tags, time};
 
 pub struct TasksController;
 
@@ -1162,6 +1162,8 @@ pub(crate) async fn save(
     if task.f == before.f {
         return Ok(task);
     }
+    // Before the update: it reads the old time from the row.
+    reminders::follow_task(conn, changes, ws.account_id, before, &mut task).await?;
     let f = &task.f;
     let row = sqlx::query(&format!(
         "UPDATE tasks SET project_id = $2, parent_id = $3, page_id = $4, title = $5, notes = $6, \
@@ -1501,6 +1503,7 @@ pub(crate) async fn destroy_task(
             .bind(task)
             .execute(&mut *conn)
             .await?;
+        reminders::withdraw_task(conn, changes, task).await?;
         sqlx::query("DELETE FROM tasks WHERE id = $1")
             .bind(task)
             .execute(&mut *conn)

@@ -18,6 +18,14 @@ pub const CASES: &[Case] = &[
     case("tasks/reminder-goes-to-the-assignee", reminder_assignee),
     case("tasks/reminder-once-for-each-time", reminder_once),
     case("tasks/reminder-unsent-is-sent-later", reminder_unsent),
+    case(
+        "tasks/reminder-sent-during-a-delete-goes",
+        reminder_sent_meanwhile,
+    ),
+    case(
+        "tasks/reminder-withdrawn-takes-the-feed-lock-last",
+        reminder_feed_lock_last,
+    ),
     case("tasks/index-by-assignee", index_assignee),
     case("tasks/unschedule", unschedule),
     case("tasks/reorder", reorder),
@@ -453,7 +461,7 @@ fn reminder_assignee(env: &Env) -> Outcome {
     let soon = (chrono::Utc::now() + chrono::Duration::minutes(10))
         .format("%Y-%m-%dT%H:%M:00Z")
         .to_string();
-    kim.create(
+    let gate = kim.create(
         "/tasks",
         json!({ "title": "Fix the gate", "scheduled_at": soon, "reminder_minutes": 30,
             "assignee_id": ben.user_id.to_string() }),
@@ -482,12 +490,98 @@ fn reminder_assignee(env: &Env) -> Outcome {
     if read(starts).is_none() || read(starts) != read(&soon) {
         return Err(format!("the reminder's start is {starts:?}, not {soon}"));
     }
+    // Reassigned, it goes from Ben's list and Kim is reminded, though Ben
+    // had read it.
+    ben.post("/notifications/read_all", json!({}))?.ok()?;
+    kim.patch(
+        &format!("/tasks/{gate}"),
+        json!({ "assignee_id": kim.user_id.to_string() }),
+    )?
+    .ok()?;
+    super::run_job(env, "RemindersDueJob", json!({}))?;
+    if !titles(&ben)?.is_empty() {
+        return Err(format!("Ben still has {:?}", titles(&ben)?));
+    }
+    if titles(&kim)? != vec![json!("Buy milk"), json!("Fix the gate")] {
+        return Err(format!("Kim's after reassigning: {:?}", titles(&kim)?));
+    }
     Ok(())
 }
 
-/// A task moved away and back is not reminded of the same time again,
-/// whatever it was reminded of in between; a time it never had is, unless
-/// that is more than 12 hours ago.
+/// A task deleted while the job sends its reminder leaves none behind.
+fn reminder_sent_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/tasks", json!({ "title": "Fix the gate" }))?;
+    meanwhile(
+        env,
+        "tasks",
+        &id,
+        "INSERT INTO notifications (account_id, kind, title, path, created_at, updated_at) \
+         SELECT account_id, 'task_reminder', title, '/' || account_id || '/tasks/' || id, \
+         now(), now() FROM tasks WHERE id = $1",
+        || ws.delete(&format!("/tasks/{id}")),
+    )?
+    .status(204)?;
+    let left = ws.get("/notifications")?.pluck("", "title");
+    if !left.is_empty() {
+        return Err(format!("left after the delete: {left:?}"));
+    }
+    Ok(())
+}
+
+/// Deleting a task with a reminded subtask waits for the change feed only
+/// once it holds both rows. Two devices that change linked tasks would
+/// otherwise each wait for the other.
+fn reminder_feed_lock_last(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let soon = (chrono::Utc::now() + chrono::Duration::minutes(10))
+        .format("%Y-%m-%dT%H:%M:00Z")
+        .to_string();
+    let parent = ws.create("/tasks", json!({ "title": "Fix the fence" }))?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "parent_id": parent, "scheduled_at": soon,
+            "reminder_minutes": 30 }),
+    )?;
+    super::run_job(env, "RemindersDueJob", json!({}))?;
+    if ws.get("/notifications")?.pluck("", "title") != vec![json!("Fix the gate")] {
+        return Err("the subtask was not reminded of".into());
+    }
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1::text))").bind(ws.account_id),
+    )?;
+    let free = std::thread::scope(|scope| {
+        let request = scope.spawn(|| ws.delete(&format!("/tasks/{parent}")));
+        // Dropping the transaction on a failure lets the request go on.
+        let free = (move || {
+            env.wait_for_lock("SELECT pg_advisory_xact_lock")?;
+            let free: i64 = env.scalar(
+                sqlx::query_scalar(
+                    "SELECT count(*) FROM (SELECT 1 FROM tasks WHERE title = 'Fix the fence' \
+                     AND account_id = $1 FOR UPDATE SKIP LOCKED) free",
+                )
+                .bind(ws.account_id),
+            )?;
+            env.commit(tx)?;
+            Ok::<_, String>(free)
+        })();
+        request
+            .join()
+            .map_err(|_| "the request panicked".to_string())??
+            .status(204)?;
+        free
+    })?;
+    if free != 0 {
+        return Err("the delete took the change feed before the parent task".into());
+    }
+    Ok(())
+}
+
+/// A task moved away and back is not reminded again of a time whose reminder
+/// was read, whatever it was reminded of in between; a time it never had is,
+/// unless that is more than 12 hours ago.
 fn reminder_once(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let at = |minutes: i64| {
@@ -501,12 +595,12 @@ fn reminder_once(env: &Env) -> Outcome {
     )?;
     let moves = [
         ("first time", first.clone(), 1),
-        ("tomorrow", at(24 * 60), 1),
-        ("first time again", first.clone(), 1),
-        ("second time", second, 2),
-        ("first time once more", first, 2),
-        ("yesterday", at(-24 * 60), 2),
-        ("third time", third, 3),
+        ("tomorrow", at(24 * 60), 0),
+        ("first time again", first.clone(), 0),
+        ("second time", second, 1),
+        ("first time once more", first, 0),
+        ("yesterday", at(-24 * 60), 0),
+        ("third time", third, 1),
     ];
     for (name, scheduled_at, sent) in moves {
         ws.patch(
@@ -519,6 +613,7 @@ fn reminder_once(env: &Env) -> Outcome {
         if got != sent {
             return Err(format!("{name}: {got} reminders, not {sent}"));
         }
+        ws.post("/notifications/read_all", json!({}))?.ok()?;
     }
     Ok(())
 }
