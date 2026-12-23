@@ -1781,8 +1781,10 @@ pub(super) async fn summary(
             format!("Create {kind} {}{parent}", quoted(&arg("title")))
         }
         "notes_update" => {
+            // An empty body is an edit too: it takes out every line.
+            let new_body = args.get("body").filter(|body| !body.is_null());
             let before = match Uuid::parse_str(&arg("id")) {
-                Ok(id) if has("body") => sqlx::query_scalar::<_, String>(
+                Ok(id) if new_body.is_some() => sqlx::query_scalar::<_, String>(
                     "SELECT body FROM pages WHERE account_id = $1 AND id = $2",
                 )
                 .bind(account)
@@ -1796,8 +1798,8 @@ pub(super) async fn summary(
             if has("title") {
                 parts.push(format!("rename to {}", quoted(&arg("title"))));
             }
-            if has("body") {
-                parts.push(body_change(&before, &arg("body")));
+            if let Some(body) = new_body {
+                parts.push(body_change(&before, &params::to_s(body)));
             }
             if has("parent_id") {
                 parts.push("move".into());

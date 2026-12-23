@@ -3299,6 +3299,18 @@ fn action_edit(env: &Env) -> Outcome {
     {
         return Err(format!("summary: {}", edited.at("/summary")));
     }
+
+    // An edit that takes out a note's only line sends an empty body.
+    let note = ws.create("/pages", json!({ "title": "Climbing", "body": "- Moved" }))?;
+    let empty = proposal(&ws, Some(second), "Empty")?;
+    env.exec(sqlx::query("UPDATE ai_actions SET tool = 'notes_update' WHERE id = $1").bind(empty))?;
+    let empty = format!("/ai/actions/{empty}");
+    ws.patch(&empty, json!({ "arguments": { "id": note, "body": "" } }))?
+        .same("/summary", json!("Edit “Climbing”: − 1 line"))?;
+    ws.post(&format!("{empty}/apply"), json!({}))?.ok()?;
+    ws.get(&format!("/pages/{note}"))?
+        .same("/body", json!(""))?;
+
     ws.patch(&path, json!({ "arguments": {} }))?
         .refused(422, "Missing required arguments: title")?;
     let wrong = ws.patch(&path, json!({ "arguments": { "title": 5 } }))?;
