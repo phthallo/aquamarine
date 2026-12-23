@@ -52,9 +52,10 @@ fn intent_settings(today: &str, projects: &str) -> Option<(NaiveDate, Vec<intent
 }
 
 /// What `text` could be for, as the JSON array of readings the server's
-/// `/parse` answers as `readings`.
+/// `/parse` answers as `readings`. `on` is the day of the page the text was
+/// typed on, or empty for today's.
 #[wasm_bindgen]
-pub fn intent_readings(text: &str, today: &str, order: &str, projects: &str) -> String {
+pub fn intent_readings(text: &str, today: &str, order: &str, projects: &str, on: &str) -> String {
     let Some((today, projects)) = intent_settings(today, projects) else {
         return bad_day();
     };
@@ -63,7 +64,11 @@ pub fn intent_readings(text: &str, today: &str, order: &str, projects: &str) -> 
         order: DateOrder::of_format(order),
         projects: &projects,
     };
-    json!(intent::readings(text, &s)).to_string()
+    let readings = match day(on) {
+        Some(on) => intent::readings_on(text, &s, on),
+        None => intent::readings(text, &s),
+    };
+    json!(readings).to_string()
 }
 
 /// One line read as a task, or with `kind` "event" as an event's title

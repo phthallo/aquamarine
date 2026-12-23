@@ -183,6 +183,13 @@ fn names_today(words: &[(Range<usize>, String)]) -> bool {
     })
 }
 
+/// Whether the line is on today: not for "print today's slides".
+pub(super) fn says_today(text: &str) -> bool {
+    let mut words = words(text);
+    words.retain(|(at, _)| !possessive(text, at.end));
+    names_today(&words)
+}
+
 /// The past day that is the line's own: none when the line names another
 /// day, and with a clock time only the one the time goes with. `found` is
 /// the line's dates and times.
