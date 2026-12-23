@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -430,6 +430,8 @@ pub(super) async fn named(
 async fn resolve_dependencies(
     conn: &mut PgConnection,
     action: &Action,
+    preferences: &Value,
+    zone: Tz,
 ) -> Result<Option<String>, ApiError> {
     if action.depends_on.is_empty() {
         return Ok(None);
@@ -452,13 +454,13 @@ async fn resolve_dependencies(
             (ActionStatus::Proposed, _) => {
                 return Ok(Some(format!(
                     "Accept {} first: this change uses what it makes.",
-                    named_in(&earlier.summary)
+                    named_in(&earlier.summary, preferences, time::today(zone))
                 )));
             }
             (status, _) => {
                 return Ok(Some(format!(
                     "This change uses {}, which was {}.",
-                    named_in(&earlier.summary),
+                    named_in(&earlier.summary, preferences, time::today(zone)),
                     status.as_str()
                 )));
             }
@@ -870,7 +872,10 @@ async fn decide_in<C: Controller>(
     }
     let outcome = match step {
         Step::Apply(sealed) => {
-            if proposed && let Some(refusal) = resolve_dependencies(conn, action).await? {
+            if proposed
+                && let Some(refusal) =
+                    resolve_dependencies(conn, action, &ctx.account.preferences, ctx.zone).await?
+            {
                 return Ok(Outcome::Refused(refusal));
             }
             let action = &reload(conn, action.id).await?;
@@ -898,7 +903,7 @@ async fn decide_in<C: Controller>(
         Step::Undo => match applied_dependent(conn, action.id).await? {
             Some(summary) => Err(Failure::Refused(format!(
                 "Undo {} first: it uses what this change made.",
-                named_in(&summary)
+                named_in(&summary, &ctx.account.preferences, time::today(ctx.zone))
             ))),
             None => {
                 let undone = executor::undo(conn, action, &ws).await;
@@ -925,19 +930,44 @@ async fn decide_in<C: Controller>(
     }
 }
 
-/// The summary of an applied change that uses what `action` made.
-/// A change as a refusal names it: the title its summary quotes, “Trip”,
-/// or the whole summary.
-fn named_in(summary: &str) -> String {
-    summary
-        .find('“')
-        .and_then(|start| {
-            let end = summary[start..].find('”')? + start;
-            Some(summary[start..end + '”'.len_utf8()].to_string())
-        })
-        .unwrap_or_else(|| summary.to_string())
+/// Changes' summaries with each quoted daily note's title, an ISO day, in
+/// the `date_format` of the workspace's preferences. As in the app, the year
+/// shows only where it isn't `today`'s or the format is numeric.
+pub(crate) fn with_day_labels(summaries: &str, preferences: &Value, today: NaiveDate) -> String {
+    static QUOTED_DAY: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"“(\d{4}-\d{2}-\d{2})”").unwrap());
+    let format = crate::preferences::get(preferences, "date_format");
+    let format = format.as_str().unwrap_or("day_month");
+    let this_year = format!(" {}", today.year());
+    let label = |found: &regex::Captures| {
+        let day = aquamarine_core::markdown::day_label(&found[1], format);
+        let day = day.as_deref().unwrap_or(&found[1]);
+        format!("“{}”", day.strip_suffix(&this_year).unwrap_or(day))
+    };
+    QUOTED_DAY.replace_all(summaries, label).into_owned()
 }
 
+/// A change as a refusal names it: the title its summary quotes, “Trip”.
+/// A daily note's title is only its day, so its change is the whole
+/// summary, “Add to 18 Dec”.
+fn named_in(summary: &str, preferences: &Value, today: NaiveDate) -> String {
+    let title = summary
+        .split_once('“')
+        .and_then(|(_, rest)| rest.split_once('”'))
+        .map(|(title, _)| title);
+    match title {
+        None => summary.into(),
+        Some(title) if aquamarine_core::markdown::day_label(title, "iso").is_none() => {
+            format!("“{title}”")
+        }
+        Some(_) => {
+            let change = with_day_labels(summary, preferences, today).replace(['“', '”'], "");
+            format!("“{change}”")
+        }
+    }
+}
+
+/// The summary of an applied change that uses what `action` made.
 async fn applied_dependent(
     conn: &mut PgConnection,
     action: Uuid,
@@ -1812,5 +1842,19 @@ mod tests {
         ));
         assert!(edits_body("notes_replace_section", &json!({ "id": "p" })));
         assert!(!edits_body("notes_append", &json!({ "id": "p" })));
+    }
+
+    #[test]
+    fn summaries_name_a_daily_note_in_the_workspaces_date_format() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let sent = "Add to “2026-12-18” · Add task “Ring 2026-12-18” · Add to “2026-02-31” · Add to “2025-12-18”";
+        assert_eq!(
+            with_day_labels(sent, &json!({ "date_format": "month_day" }), today),
+            "Add to “Dec 18” · Add task “Ring 2026-12-18” · Add to “2026-02-31” · Add to “Dec 18 2025”"
+        );
+        assert_eq!(
+            with_day_labels("“2026-12-18”", &json!({ "date_format": "dmy" }), today),
+            "“18/12/2026”"
+        );
     }
 }

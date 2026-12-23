@@ -6864,18 +6864,6 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Changes' summaries with each quoted daily note's title, an ISO day, in
-/// the workspace's `date_format`.
-fn with_day_labels(summaries: &str, date_format: &str) -> String {
-    static QUOTED_DAY: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"“(\d{4}-\d{2}-\d{2})”").unwrap());
-    let label = |found: &regex::Captures| {
-        let day = aquamarine_core::markdown::day_label(&found[1], date_format);
-        format!("“{}”", day.as_deref().unwrap_or(&found[1]))
-    };
-    QUOTED_DAY.replace_all(summaries, label).into_owned()
-}
-
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     // A change the app applies without asking is not one to review, and
     // neither is one of a workflow on Suggest, which waits where it applies.
@@ -6923,11 +6911,9 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
                     .bind(account)
                     .fetch_one(&mut *conn)
                     .await?;
-            let format = crate::preferences::get(&preferences, "date_format");
-            let body = with_day_labels(
-                &summaries.join(" · "),
-                format.as_str().unwrap_or("day_month"),
-            );
+            let today = time::today(time::zone_of(&preferences));
+            let body =
+                super::ai::actions::with_day_labels(&summaries.join(" · "), &preferences, today);
             ("workflow_review", title, Some(body))
         }
         // The monthly token limit and the daily run limit are the member's
@@ -7014,15 +7000,6 @@ mod tests {
                 .unwrap();
         assert_eq!(minute(started), utc("2026-12-07 21:00"));
         assert_eq!(minute(utc("2026-12-07 21:00")), utc("2026-12-07 21:00"));
-    }
-
-    #[test]
-    fn a_review_notice_names_a_daily_note_in_the_workspaces_date_format() {
-        let sent = "Add to “2026-12-18” · Add task “Ring 2026-12-18” · Add to “2026-02-31”";
-        assert_eq!(
-            with_day_labels(sent, "month_day"),
-            "Add to “Dec 18 2026” · Add task “Ring 2026-12-18” · Add to “2026-02-31”"
-        );
     }
 
     fn record(n: u128) -> Uuid {
