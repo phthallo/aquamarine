@@ -69,7 +69,8 @@ describe("IndexedDB after the browser closes the connection", () => {
 });
 
 describe("database", () => {
-  beforeEach(() => { kept.close(false); kept.state.opened = 0; });
+  // Still at work during each test, as what an earlier test left can be.
+  beforeEach(() => { void names(database("another", "rows")); });
   const names = (db: ReturnType<typeof database>) => db.transaction("readonly", (store) => request(store.getAllKeys()));
 
   it("opens one new connection for transactions that start together, also after a close without an event", async () => {
@@ -77,7 +78,7 @@ describe("database", () => {
     await Promise.all([names(db), names(db)]);
     kept.close(false);
     await Promise.all([names(db), names(db), names(db)]);
-    expect(kept.state.opened).toBe(2);
+    expect(kept.opened("together")).toBe(2);
   });
 
   it("keeps the new connection when the old one's close event comes late", async () => {
@@ -87,15 +88,15 @@ describe("database", () => {
     await names(db);
     for (const event of late) event();
     await names(db);
-    expect(kept.state.opened).toBe(2);
+    expect(kept.opened("late")).toBe(2);
   });
 
   it("closes its connection for a newer version in another tab", async () => {
     const db = database("newer", "rows");
     await names(db);
     kept.upgrade();
-    expect(kept.connected).toBe(0);
+    expect(kept.connected("newer")).toBe(0);
     await names(db);
-    expect(kept.connected).toBe(1);
+    expect(kept.connected("newer")).toBe(1);
   });
 });

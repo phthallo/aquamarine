@@ -9,16 +9,18 @@ export const withoutInk = (fetch: typeof globalThis.fetch): typeof globalThis.fe
 };
 
 type Rows = Map<string, unknown>;
-interface Connection { closed: boolean; onclose: (() => void) | null; onversionchange: (() => void) | null }
+interface Connection { database: string; closed: boolean; onclose: (() => void) | null; onversionchange: (() => void) | null }
 
 export function memoryIdb() {
   const databases = new Map<string, Map<string, Rows>>();
   const connections = new Set<Connection>();
+  // The database of each connection opened so far.
+  const opens: string[] = [];
   // `silent`: the database whose requests are never answered.
-  const state = { opened: 0, unreadable: false, silent: "" };
+  const state = { unreadable: false, silent: "" };
 
   function connect(database: string, stores: Map<string, Rows>) {
-    const connection: Connection = { closed: false, onclose: null, onversionchange: null };
+    const connection: Connection = { database, closed: false, onclose: null, onversionchange: null };
     connections.add(connection);
     return Object.assign(connection, {
       close() { connection.closed = true; connections.delete(connection); },
@@ -63,7 +65,7 @@ export function memoryIdb() {
     state,
     indexedDB: {
       open(name: string) {
-        state.opened++;
+        opens.push(name);
         const req: { result?: unknown; onsuccess?: () => void; onupgradeneeded?: () => void } = {};
         setTimeout(() => {
           const made = databases.has(name);
@@ -88,6 +90,8 @@ export function memoryIdb() {
     },
     // Asks every connection to make way for a newer version of its database.
     upgrade() { for (const connection of [...connections]) connection.onversionchange?.(); },
-    get connected() { return connections.size; }
+    // By database: what an earlier test started can still open one of its own.
+    opened: (database: string) => opens.filter((name) => name === database).length,
+    connected: (database: string) => [...connections].filter((c) => c.database === database).length
   };
 }
