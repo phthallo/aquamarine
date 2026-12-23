@@ -1416,7 +1416,7 @@ export function runFrame(root, port, keys, own) {
   });
   root.addEventListener("click", (e) => {
     var target = e.target;
-    var ask =target.closest("[data-ask]");
+    var ask = target.closest("[data-ask]");
     if (ask) {
       e.preventDefault();
       ask.closest("details")?.removeAttribute("open");

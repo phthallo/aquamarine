@@ -230,7 +230,8 @@ async function screenWidths(browser, url, seeded) {
     await page.reload();
     const handle = await page.waitForSelector(".main .page.ext-view iframe", { timeout: 30000 }).catch(() => null);
     const frame = await handle?.contentFrame();
-    const drawn = frame && await frame.waitForSelector(".ext-html > *", { timeout: 30000 }).then(() => true, () => false);
+    // Under the tabs of Collections, a view's own header is hidden.
+    const drawn = frame && await frame.waitForSelector(".ext-html > :not([hidden])", { timeout: 30000 }).then(() => true, () => false);
     if (!drawn) { fail(`extension width: ${ext.name} drew nothing at #/ext/${ext.id}`); continue; }
     await page.waitForTimeout(500);
     const at = await handle.boundingBox();
