@@ -158,7 +158,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     if (stopEditing) onCleanup(stopEditing);
     props.ref?.(() => view?.focus());
   });
-  createEffect(on(() => props.body, (body) => { if (view) syncSource(view, body); }, { defer: true }));
+  createEffect(on(() => props.body, (body) => { if (view) suggestions.outside(() => syncSource(view!, body)); }, { defer: true }));
   onCleanup(() => { view?.destroy(); view = undefined; });
   return <><div class="source-host" ref={host} />{picker.view}{suggestions.view}</>;
 }

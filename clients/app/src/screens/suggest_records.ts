@@ -160,8 +160,9 @@ export async function takeBack(store: Store, made: Made, written: Fields | null)
 
 // A task or event made from a suggestion, kept so a later edit of its
 // words can offer to update it. `written` is what the record held when it
-// was made.
-export interface Accepted { quote: string; made: Made; written: Fields }
+// was made; `day` the day the words named, which a person may have changed
+// on the card.
+export interface Accepted { quote: string; made: Made; written: Fields; day?: string }
 
 const ACCEPTED_KEY = "aquamarine.suggest-accepted";
 // Encrypted notes' words stay out of storage; these last until reload.

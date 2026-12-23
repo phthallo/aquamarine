@@ -12,6 +12,7 @@ import { redo, undo } from "@codemirror/commands";
 import { encryptPages } from "./account_key_fixture";
 import * as cc from "../src/collection_crypto";
 import { CORE } from "../src/collection_keys";
+import { saveAccepted } from "../src/screens/suggest_records";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { askLater, dismissAskLater } from "../src/ask_later";
 import { needsCount } from "../src/needs";
@@ -1334,7 +1335,7 @@ describe("page", () => {
     await wait(20);
     await showMode(screen, "Source");
     typeSource(screen.el, list);
-    return { server, screen };
+    return { server, store, screen };
   }
 
   it("on Auto makes a task of every checklist item under a lead-in, titled and linked by the words as typed", async () => {
@@ -1521,6 +1522,22 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("leaves out of the grouped card's Add a task made elsewhere since it opened, and says so", async () => {
+    const { server, store, screen } = await writeLeadInList("suggest");
+    await vi.waitFor(() => expect(screen.el.querySelectorAll(".source-host .suggest-ai")).toHaveLength(3));
+    q<HTMLButtonElement>(screen.el, ".sg-dots .mark-dot").click();
+    if (!shownButtons().includes("Add 3")) choose("Create 3 tasks for next week…");
+    await store.createTask({ title: "pay rent" });
+    choose("Add 3");
+    const titles = () => server.state.tasks.map((t: { title: string }) => t.title.toLowerCase());
+    await vi.waitFor(() => expect(titles()).toContain("book flights"));
+    expect(titles()).toEqual(["pay rent", "call the landlord", "book flights"]);
+    expect(document.body.textContent).toContain("Added 2 of 3. The rest were already added.");
+    clearNote();
+    screen.dispose!();
+    localStorage.clear();
+  });
+
   // Auto only applies away from the paragraph being written, so the caret
   // ends on the empty line after it.
   const write = (el: Element, text: string) => {
@@ -1614,6 +1631,38 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("leaves the words of an open card to the person, so Add makes the only task", async () => {
+    const { server, screen } = await autoWrite();
+    const view = source(screen.el);
+    view.focus();
+    view.dispatch({ selection: { anchor: 5 } });
+    const dot = await vi.waitFor(() => dotNamed(screen.el, "Add task: Call Sam about the lease") ?? Promise.reject(new Error("no dot")), { timeout: 6000 });
+    dot.click();
+    // With the focus in the card, the caret has left the line, which is when Auto acts.
+    const add = [...panel().querySelectorAll("button")].find((b) => b.textContent === "Add task")!;
+    add.focus();
+    await wait(100);
+    add.click();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("](aquamarine:aquamarine/task-"));
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Call Sam about the lease"]);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  // A second window with the same note open gets the line this way.
+  it.each(["Edit", "Source"] as const)("adds nothing on Auto from a line written elsewhere: %s", async (mode) => {
+    const { screen, store } = await writeTodo(undefined, "");
+    await showMode(screen, mode);
+    await store.flush();
+    // The caret is on the first line.
+    await store.updatePage("p1", { body: "This week\n\ncall the landlord on friday\n" });
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".suggest")].map((s) => s.textContent)).toContain("on friday"));
+    await wait(50);
+    expect(store.tasks.size).toBe(0);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
   async function writeTodo(tasks?: Autonomy, line = "call the landlord on friday") {
     const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -1624,8 +1673,143 @@ describe("page", () => {
     await wait(20);
     await showMode(screen, "Source");
     write(screen.el, `${line}\n`);
-    return { server, screen };
+    return { server, store, screen };
   }
+
+  // Opens the task card of the `n`th day underlined "on friday".
+  async function openFriday(el: Element, n = 0) {
+    const day = await vi.waitFor(() => [...el.querySelectorAll<HTMLElement>(".source-host .suggest")].filter((s) => s.textContent === "on friday")[n] ?? Promise.reject(new Error("no underline")));
+    day.click();
+    if (!shownButtons().includes("Add task")) choose("Create task…");
+  }
+
+  it("adds a task under the title typed on the card, though one of that title is open", async () => {
+    const { server, store, screen } = await writeTodo("suggest");
+    await store.createTask({ title: "ring the agent" });
+    await openFriday(screen.el);
+    type(q(panel(), ".sg-title"), "ring the agent");
+    choose("Add task");
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["ring the agent", "ring the agent"]));
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  // Another window with the note open links the words of the card here.
+  it.each([
+    ["before Add", ["Call the landlord"]],
+    ["while Add waits for the server", ["Call the landlord", "ring the agent"]]
+  ])("never puts a link inside a link written elsewhere %s", async (when, tasks) => {
+    const { server, store, screen } = await writeTodo("suggest");
+    await openFriday(screen.el);
+    type(q(panel(), ".sg-title"), "ring the agent");
+    const first = await store.createTask({ title: "Call the landlord" });
+    await store.flush();
+    // The note takes no text from elsewhere until its own is saved.
+    await vi.waitFor(() => expect(server.state.pages[0].body).toBe("call the landlord on friday\n"));
+    const linked =`[call the landlord on friday](aquamarine:aquamarine/task-${store.serverId(first.id)})\n`;
+    let release = () => {};
+    if (when !== "before Add") {
+      server.state.hold = new Promise<void>((done) => { release = done; });
+      choose("Add task");
+    }
+    void store.updatePage("p1", { body: linked });
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(linked));
+    if (when === "before Add") {
+      choose("Add task");
+      expect(document.body.textContent).toContain("Already in Lists");
+    }
+    server.state.hold = null;
+    release();
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(tasks));
+    await store.flush();
+    await wait(50);
+    expect(server.state.tasks).toHaveLength(tasks.length);
+    expect(source(screen.el).state.doc.toString()).toBe(linked);
+    clearNote();
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it.each([
+    ["was finished", ""],
+    ["was for an earlier Friday", "2026-01-02"]
+  ])("adds a task from words written again after their first task %s", async (_, due_on) => {
+    const { server, store, screen } = await writeTodo("suggest", "");
+    const first = await store.createTask({ title: "Ring the landlord", ...(due_on ? { due_on } : {}) });
+    // Saved by another window, which made the first task.
+    saveAccepted(store, "p1", false, [{ quote: "call the landlord on friday", made: { type: "task", id: first.id }, written: { title: "Ring the landlord", due_on } }]);
+    window.dispatchEvent(new Event("storage"));
+    if (!due_on) await store.completeTask(first.id);
+    await store.flush();
+    write(screen.el, "call the landlord on friday\n");
+    await openFriday(screen.el);
+    choose("Add task");
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(2));
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("adds a task the AI finds in words written again after their first task was finished", async () => {
+    const { server, store, screen } = await autoTask();
+    await store.flush();
+    screen.dispose!();
+    await store.completeTask(server.state.tasks[0].id);
+    const again = pageScreen(store, nav, "p1");
+    document.body.append(again.el);
+    await wait(20);
+    await showMode(again, "Source");
+    write(again.el, "Call Sam about the lease.\n");
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(2), { timeout: 6000 });
+    again.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it("keeps Auto off a line whose card was opened, when the same day is written above it", async () => {
+    const { server, screen } = await writeTodo(undefined, "");
+    const view = source(screen.el);
+    view.focus();
+    // With the caret in its line, Auto waits.
+    view.dispatch({ changes: { from: 0, insert: "call the landlord on friday\n" }, selection: { anchor: 4 } });
+    await openFriday(screen.el);
+    panel().querySelector("[role=dialog]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const text = "pay rent on friday\n\ncall the landlord on friday\n";
+    view.dispatch({ changes: { from: 0, insert: text.slice(0, 20) }, selection: { anchor: text.length } });
+    await vi.waitFor(() => expect(server.state.tasks).not.toHaveLength(0));
+    await wait(100);
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["pay rent"]);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it.each([
+    ["under another title", () => type(q(panel(), ".sg-title"), "ring the agent")],
+    ["due on another day", () => {
+      q<HTMLButtonElement>(panel(), "[aria-label^='Change due date']").click();
+      const due = q<HTMLInputElement>(panel(), ".sg-chip-input");
+      due.value = "2030-01-01";
+      due.dispatchEvent(new Event("change", { bubbles: true }));
+    }]
+  ])("offers nothing more from a day whose task, %s, waits to be sent", async (_, change) => {
+    const { server, store, screen } = await writeTodo("suggest", "call the landlord on friday\n\npay rent on monday");
+    await openFriday(screen.el);
+    change();
+    await store.flush();
+    let release!: () => void;
+    server.state.hold = new Promise<void>((done) => { release = done; });
+    choose("Add task");
+    screen.dispose!();
+    const again = pageScreen(store, nav, "p1");
+    document.body.append(again.el);
+    await wait(20);
+    await showMode(again, "Source");
+    const days = () => [...again.el.querySelectorAll(".source-host .suggest")].map((s) => s.textContent);
+    await vi.waitFor(() => expect(days()).toContain("on monday"));
+    expect(days()).toEqual(["on monday"]);
+    server.state.hold = null;
+    release();
+    again.dispose!();
+    localStorage.clear();
+  });
 
   // 17 Dec 2026 is a Thursday.
   it.each([
@@ -1706,6 +1890,8 @@ describe("page", () => {
     server.state.hold = new Promise<void>((done) => { release = done; });
     write(screen.el, "call the landlord on friday\n");
     await vi.waitFor(() => expect(server.state.requests.some((r: any) => r.method === "POST" && r.path === "/tasks")).toBe(true));
+    // Its words offer no second task meanwhile.
+    expect(screen.el.querySelector(".source-host .suggest")).toBeNull();
     screen.dispose!();
     server.state.hold = null;
     release();
