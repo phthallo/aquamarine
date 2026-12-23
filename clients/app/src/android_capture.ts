@@ -2,6 +2,8 @@
 // stores text while the app is closed. The page tells it which workspace the
 // text is for, takes what waits for the open workspace into its notes, and
 // deletes what belongs to a workspace the person can no longer open.
+import { ApiError } from "./api";
+import { embedMarkdown, uploadError } from "./attachments";
 import type { PhoneEntry } from "./capture";
 import { einkOn, onDisplayChange } from "./eink";
 import { notice } from "./notify";
@@ -14,6 +16,8 @@ export interface PhoneCaptures {
   drop(server: string, user: string, accounts: string[]): Promise<Record<string, number>>;
   // Deletes everyone's text for a workspace.
   forget(server: string, account: string): void;
+  // Text and files are being taken in. The AI starts when they are.
+  readonly taking: boolean;
 }
 
 // CaptureStore.kt `answer`. `ask` numbers a message that wants an answer.
@@ -21,10 +25,18 @@ type Message =
   // Without `account` nobody is signed in, or with `signed_in` no workspace is open.
   | { do: "target"; eink: boolean; signed_in?: true; server?: string; account?: string; user?: string; name?: string; several?: boolean; encrypted?: boolean }
   | { do: "take"; server: string; account: string; user: string }
+  | { do: "file"; server: string; account: string; user: string; id: string; file: string; at: number }
   | { do: "taken"; id: string }
   | { do: "drop"; server: string; user: string; accounts: string[] }
   | { do: "forget"; server: string; account: string };
-type Taken = { entries?: PhoneEntry[]; lost?: number };
+interface PhoneFile { id: string; name: string; type: string; size: number }
+type Waiting = PhoneEntry & { files?: PhoneFile[] };
+type Taken = { entries?: Waiting[]; lost?: number };
+// One piece of a file, base64. `gone`: the phone can never read it.
+type Piece = { data?: string; last?: boolean; gone?: boolean };
+
+// The phone didn't answer: the entry waits for the next look.
+class NoAnswer extends Error {}
 
 // The first use of the phone's Keystore after a start can take seconds.
 const ANSWER_WAIT = 20_000;
@@ -50,7 +62,8 @@ export function watchCapture(store: Store) {
 
   store.phone = {
     drop: (server, user, accounts) => ask({ do: "drop", server, user, accounts }),
-    forget: (server, account) => send({ do: "forget", server, account })
+    forget: (server, account) => send({ do: "forget", server, account }),
+    get taking() { return looking; }
   };
 
   // The box opens for the workspace that was open here last.
@@ -82,6 +95,33 @@ export function watchCapture(store: Store) {
   // written is tried again after the next sync, not at every change.
   let tried: Date | "offline" | null = null;
   const said = new Set<string>();
+  const sayOnce = (text: string) => {
+    if (said.has(text)) return;
+    said.add(text);
+    notice({ kind: "failed", text });
+  };
+
+  // Uploads an entry's files. Its text is then their links and the words
+  // written with them, and `lost` names the files that can never be added.
+  const withFiles = async ({ files = [], ...entry }: Waiting, owner: { server: string; account: string; user: string }) => {
+    const links: string[] = [];
+    const lost: string[] = [];
+    for (const { id, name, type } of files) {
+      const added = await store.attachments.receive(id, async () => {
+        const pieces: Uint8Array<ArrayBuffer>[] = [];
+        for (;;) {
+          const { data, last, gone } = await ask<Piece>({ do: "file", ...owner, id: entry.id, file: id, at: pieces.length });
+          if (gone) return null;
+          if (data == null) throw new NoAnswer("The phone didn't answer");
+          pieces.push(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+          if (last) return new File(pieces, name, { type });
+        }
+      });
+      if (added == null) lost.push(name);
+      else links.push(embedMarkdown(added));
+    }
+    return { entry: { ...entry, text: [...links, entry.text.trim()].filter(Boolean).join("\n"), links: links.length }, lost };
+  };
 
   const look = async () => {
     const { server, me, accountId } = store;
@@ -94,29 +134,54 @@ export function watchCapture(store: Store) {
     tried = moment;
     const started = store.generation;
     try {
-      const { entries, lost } = await ask<Taken>({ do: "take", server, account: me.account.id, user: me.user.id });
+      const owner = { server, account: me.account.id, user: me.user.id };
+      const { entries, lost } = await ask<Taken>({ do: "take", ...owner });
       if (!entries) {
         wanted = true;
         return;
       }
       if (lost) notice({ kind: "failed", text: lost === 1 ? "A note written in the phone's box couldn't be read and is lost" : `${lost} notes written in the phone's box couldn't be read and are lost` });
       if (!entries.length || store.stale(started)) return;
-      let stored = 0;
-      const refused = await store.captureChat.takeIn(entries, (id) => {
-        stored++;
-        send({ do: "taken", id });
-      });
-      if (store.stale(started)) return;
-      if (stored < entries.length) wanted = true;
-      if (refused && !said.has(refused)) {
-        said.add(refused);
-        notice({ kind: "failed", text: `Text from the phone's box is not in your notes yet. ${refused}` });
+      // Answers whether all of them are in the notes.
+      const takeIn = async (some: PhoneEntry[]) => {
+        let stored = 0;
+        const refused = await store.captureChat.takeIn(some, (id) => {
+          stored++;
+          send({ do: "taken", id });
+        });
+        if (store.stale(started)) return false;
+        if (stored < some.length) wanted = true;
+        if (refused) sayOnce(`Text from the phone's box is not in your notes yet. ${refused}`);
+        return stored === some.length;
+      };
+      // Text first: it doesn't wait for the files of others to go up.
+      await takeIn(entries.filter((e) => !e.files?.length));
+      for (const waiting of entries.filter((e) => e.files?.length)) {
+        if (store.stale(started)) return;
+        if (store.offline) {
+          wanted = true;
+          return;
+        }
+        try {
+          const { entry, lost } = await withFiles(waiting, owner);
+          if (store.stale(started)) return;
+          if (!entry.text) send({ do: "taken", id: entry.id });
+          else if (!(await takeIn([entry]))) continue;
+          if (lost.length) notice({ kind: "failed", text: `Not added from the phone's box: ${lost.join(", ")}. Too large, or it can't be read.` });
+        } catch (e) {
+          if (store.stale(started)) return;
+          // Another refusal is tried again when the app next comes to the
+          // front, not at every sync: each try sends the files again.
+          if (e instanceof NoAnswer || (e instanceof ApiError && e.unreachable)) wanted = true;
+          else sayOnce(`Files from the phone's box are not in your notes yet: ${uploadError(e)}`);
+        }
       }
     } catch (e) {
       console.warn("Text from the phone's box could not be taken in", e);
       wanted = true;
     } finally {
       looking = false;
+      if (!store.stale(started)) store.captureChat.runWaiting();
       // A switch or a nudge while this one ran.
       check();
     }

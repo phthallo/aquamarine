@@ -10,6 +10,9 @@
     <attr name="captureGround" format="reference" />
     <attr name="captureSavedGround" format="reference" />
     <attr name="captureSavedElevation" format="dimension" />
+    <attr name="captureProblem" format="color" />
+    <attr name="capturePiece" format="reference" />
+    <attr name="captureRemove" format="dimension" />
 
     <style name="Theme.capture" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
@@ -30,6 +33,9 @@
         <item name="captureGround">@drawable/capture_box</item>
         <item name="captureSavedGround">@drawable/capture_saved</item>
         <item name="captureSavedElevation">8dp</item>
+        <item name="captureProblem">@color/capture_problem</item>
+        <item name="capturePiece">@drawable/capture_piece</item>
+        <item name="captureRemove">44dp</item>
     </style>
     <style name="Theme.capture.Eink">
         <item name="android:backgroundDimEnabled">false</item>
@@ -44,6 +50,9 @@
         <item name="captureGround">@drawable/capture_eink</item>
         <item name="captureSavedGround">@drawable/capture_eink</item>
         <item name="captureSavedElevation">0dp</item>
+        <item name="captureProblem">@color/black</item>
+        <item name="capturePiece">@drawable/capture_eink_piece</item>
+        <item name="captureRemove">48dp</item>
     </style>
 
     <style name="CaptureText">

@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// The Android home-screen widgets' days (src/android_widget.ts) and the way
-// shared text reaches the composer (src/ui/composer.tsx).
+// The Android home-screen widgets' days (src/android_widget.ts).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchWidgetDays, widgetDays, WIDGET_ROWS, type WidgetDays } from "../src/android_widget";
-import { compose, setComposeEntry } from "../src/ui/composer";
 import { addDays } from "../src/calendar";
 import { Store } from "../src/store";
 import type { Calendar, CalendarDay, CalendarEvent, Task, Today } from "../src/types";
@@ -166,22 +164,5 @@ describe("widget updates", () => {
 
   it("clears what is stored when the app starts signed out", () => {
     expect(watch({ signedOut: true }).sent).toEqual([null]);
-  });
-});
-
-describe("shared text", () => {
-  it("waits for the composer when it arrives first, and is put in the box once", () => {
-    compose("https://example.com/recipe");
-    const open = vi.fn();
-    const stop = setComposeEntry(open);
-    expect(open).toHaveBeenCalledWith("https://example.com/recipe");
-    compose("later");
-    expect(open).toHaveBeenLastCalledWith("later");
-    expect(open).toHaveBeenCalledTimes(2);
-    stop();
-    compose("after the shell left");
-    const next = vi.fn();
-    setComposeEntry(next);
-    expect(next).toHaveBeenCalledWith("after the shell left");
   });
 });

@@ -5,7 +5,6 @@ import { activeScheme } from "./theme";
 import { startEink } from "./eink_auto";
 import { canGoBack, replaceHash } from "./history_nav";
 import { closeLayer, holdUnsaved } from "./ui/history-buttons";
-import { compose } from "./ui/composer";
 import { runEntry } from "./android_entry";
 import { watchWidgetDays } from "./android_widget";
 import { watchNeeds } from "./android_needs";
@@ -13,8 +12,8 @@ import { watchDevicePush } from "./android_push";
 import { watchCapture } from "./android_capture";
 import type { Store } from "./store";
 
-// MainActivity.kt `SHARED_EVENT`.
-export const SHARED_EVENT = "aquamarine-shared";
+// MainActivity.kt `ENTRY_EVENT`.
+const ENTRY_EVENT = "aquamarine-entry";
 
 declare global {
   interface Window {
@@ -32,8 +31,6 @@ declare global {
       setFirmwareInkAreas?(areas: string): void;
       // JSON for src/canvas/pen_check.tsx: MainActivity.kt `Host.penDiagnostics`.
       penDiagnostics?(): string;
-      // Text shared to the app from another app, once; null when nothing waits.
-      takeShared?(): string | null;
       // What a widget asked to open, once, as JSON: android_entry.ts.
       takeEntry?(): string | null;
       // The home-screen widgets' days: android_widget.ts.
@@ -92,16 +89,14 @@ export function einkReader(deviceInfo: string | undefined): boolean {
 // interface the listener steps aside, so the next Back closes the app.
 export function watchAndroid(startRoute: () => string, store: Store) {
   startEink(einkReader(window.aquamarineAndroid?.deviceInfo?.()));
-  // Shared text waits in the activity until the page asks: at start, and on
-  // the event the activity sends when a share reaches the running app.
-  const shared = () => {
-    const text = window.aquamarineAndroid?.takeShared?.();
-    if (text != null) compose(text);
+  // What a widget asked for waits in the activity until the page asks: at
+  // start, and on the event the activity sends to the running app.
+  const enter = () => {
     const entry = window.aquamarineAndroid?.takeEntry?.();
     if (entry != null) runEntry(store, entry);
   };
-  shared();
-  window.addEventListener(SHARED_EVENT, shared);
+  enter();
+  window.addEventListener(ENTRY_EVENT, enter);
   watchWidgetDays(store);
   watchNeeds(store);
   watchDevicePush(store);

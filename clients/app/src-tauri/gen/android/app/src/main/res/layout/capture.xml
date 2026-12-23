@@ -26,6 +26,16 @@
             android:orientation="vertical"
             android:padding="2dp">
 
+            <!-- Its end margin keeps it clear of the close button. -->
+            <app.aquamarine.mobile.FilesView
+                android:id="@+id/capture_files"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginEnd="48dp"
+                android:visibility="gone" />
+
             <!-- The weight makes long text give up its height, and not the buttons below it. -->
             <EditText
                 android:id="@+id/capture_text"
@@ -225,16 +235,24 @@
                 android:layout_weight="1"
                 android:accessibilityLiveRegion="polite" />
 
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/capture_undo"
-                style="@style/CaptureButton"
-                android:text="@string/capture_undo" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:orientation="horizontal">
 
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/capture_go"
-                style="@style/CaptureButton.Filled" />
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/capture_undo"
+                    style="@style/CaptureButton"
+                    android:text="@string/capture_undo" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/capture_go"
+                    style="@style/CaptureButton.Filled" />
+            </LinearLayout>
 
             <Space
+                android:id="@+id/capture_row_end"
                 android:layout_width="52dp"
                 android:layout_height="48dp" />
         </LinearLayout>

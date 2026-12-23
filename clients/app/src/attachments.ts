@@ -590,13 +590,39 @@ export class Attachments {
     } catch (e) {
       upload.error = uploadError(e);
       // A full workspace takes it again once files are deleted.
-      upload.refused = e instanceof ApiError && e.status === 413 && !workspaceFull(e);
+      upload.refused = tooLarge(e);
       this.uploads = [...this.uploads];
     }
     this.changed();
   }
 
-  private async store(upload: Upload): Promise<Attachment> {
+  // Uploads a file from the phone's capture box (android_capture.ts) and
+  // answers its name. `id` is the phone's, so a file sent again after a lost
+  // answer isn't added twice, and `read` runs only for one not here yet. Null
+  // when it can never be added: `read` found nothing, or it is too large.
+  async receive(id: string, read: () => Promise<File | null>): Promise<string | null> {
+    const generation = this.host.generation();
+    const switched = () => { if (this.host.generation() !== generation) throw new Error("the workspace changed"); };
+    if (!this.loaded) await this.load();
+    switched();
+    const known = this.byId.get(id);
+    if (known) return known.name;
+    const file = await read();
+    switched();
+    if (!file) return null;
+    try {
+      const made = await this.store({ id, file, name: freeName(uploadName(file), (n) => this.taken(n)) });
+      switched();
+      this.put(made);
+      this.changed();
+      return made.name;
+    } catch (e) {
+      if (tooLarge(e)) return null;
+      throw e;
+    }
+  }
+
+  private async store(upload: Pick<Upload, "id" | "file" | "name">): Promise<Attachment> {
     const { file, id } = upload;
     const api = this.host.api();
     const keys = this.host.keys();
@@ -704,10 +730,11 @@ export function storageSize(bytes: number) {
 // The 413 for a workspace whose files would pass its limit, unlike the
 // per-file one, names `used` and `limit`.
 const workspaceFull = (e: unknown) => e instanceof ApiError && e.status === 413 && typeof e.data?.limit === "number";
+const tooLarge = (e: unknown) => e instanceof ApiError && e.status === 413 && !workspaceFull(e);
 
 // Without the server's address, which the person cannot act on. Shown after
 // "Not uploaded: ".
-function uploadError(e: unknown): string {
+export function uploadError(e: unknown): string {
   if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) return "Can't reach the server. Try again when you're online.";
   if (workspaceFull(e)) return `the workspace's files are at their ${storageSize((e as ApiError).data.limit)} limit. Delete attachments to make room.`;
   return e instanceof Error ? e.message : String(e);

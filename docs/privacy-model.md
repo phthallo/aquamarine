@@ -245,6 +245,17 @@ changes, unencrypted and without the entry's words. The app also keeps the ids
 of the last 500 entries the AI was asked about. Signing out deletes that list
 (`clients/app/src/capture.ts`, `TO_RUN`).
 
+Photos and files shared to that box are copied into the same private storage,
+each encrypted with AES-256-GCM under a random key of its own (`SealedFile.kt`).
+That key, the file's name and its type are kept with the text, under the
+Keystore key. The app uploads a file as an attachment when it takes the entry,
+and deletes the copy once the note's change is kept. The AI gets the text
+written with the files, not their names or contents. What is shared while no
+workspace is open is kept in the same way, belongs to no person, and moves to
+the draft of the next workspace that is opened on the phone
+(`CaptureStore.kt`, `adopt`). After one day without that it is deleted, the
+next time the box or the app opens (`expire`).
+
 Text can be spoken into that box. The phone's own recogniser turns the speech
 into text, and the app neither receives nor stores the audio. On Android 12 and
 later the box first uses the recogniser that Android runs on the device. If

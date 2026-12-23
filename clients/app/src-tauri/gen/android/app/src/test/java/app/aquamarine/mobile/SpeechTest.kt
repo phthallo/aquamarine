@@ -87,9 +87,10 @@ class SpeechTest {
   @Before
   fun signIn() {
     store.answer(JSONObject(mapOf("do" to "target", "server" to "https://a.example", "account" to "acc-1", "user" to "user-1")))
-    box = CaptureBox(store, { clock }, Work()) {}
-    box.open()
+    box = box(store)
   }
+
+  private fun box(store: CaptureStore) = CaptureBoxes(store, { clock }, Work(), Work(), { _, _ -> }, {}).current().apply { open {} }
 
   private fun speech(vararg recognisers: Recogniser, redraw: Long = 0) =
     Speech(box, recognisers.toList(), host, { clock }, redraw) {}
@@ -343,7 +344,7 @@ class SpeechTest {
     phone.hearing!!.done("call the bank")
     assertEquals(listOf("call the bank"), saved())
 
-    box.open()
+    box.open {}
     listening().finish { box.save() }
     val late = phone.hearing!!
     late.words("buy milk")
@@ -433,7 +434,7 @@ class SpeechTest {
     box.type("half a thought")
     box.keep()
     slow = true
-    box.open()
+    box.open {}
     listening()
     phone.hearing!!.words("and")
     slow = false
@@ -448,15 +449,14 @@ class SpeechTest {
     val sealed = CaptureStore(folder.root, { it }, { if (locked) error("locked") else it }) { clock }
     box.type("half a thought")
     box.keep()
-    box = CaptureBox(sealed, { clock }, Work()) {}
-    box.open()
+    box = box(sealed)
     val speech = listening()
     phone.hearing!!.words("call the bank")
     speech.leave()
     assertEquals(CaptureBox.Offer.NONE, box.offer)
     locked = false
-    box.open()
-    assertEquals("half a thought", box.text)
+    box.open {}
+    assertEquals("half a thought\ncall the bank", box.text)
   }
 
   @Test

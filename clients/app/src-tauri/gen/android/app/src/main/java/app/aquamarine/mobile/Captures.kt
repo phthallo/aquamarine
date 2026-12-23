@@ -1,10 +1,12 @@
 package app.aquamarine.mobile
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import androidx.webkit.JavaScriptReplyProxy
 import java.io.File
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import javax.crypto.AEADBadTagException
 import org.json.JSONException
@@ -20,14 +22,32 @@ object Captures : CaptureWork {
 
   // Main thread only.
   private var page: JavaScriptReplyProxy? = null
-  // The open box, told which captures the page took.
-  var onTaken: ((Set<String>) -> Unit)? = null
+  private var boxes: CaptureBoxes? = null
+
+  // `context` is the application's.
+  fun boxes(context: Context) = boxes ?: CaptureBoxes(
+    store(context), System::currentTimeMillis, this, Copies, { time, task -> main.postDelayed(task, time) }, { WriteWidget.redraw(context) }
+  ).also { boxes = it }
 
   @Synchronized
   fun store(context: Context): CaptureStore = store
     ?: CaptureStore(File(context.noBackupFilesDir, "captures"), ::seal, ::open, System::currentTimeMillis).also { store = it }
 
-  override fun <T> run(task: () -> T, then: (T) -> Unit) = worker.execute {
+  override fun <T> run(task: () -> T, then: (T) -> Unit) = worker.run(task, then)
+
+  // Reading another app's file can wait for its download, or for ever.
+  private object Copies : CaptureWork {
+    private val workers = Executors.newCachedThreadPool()
+    override fun <T> run(task: () -> T, then: (T) -> Unit) = workers.run(task, then)
+  }
+
+  // Thumbnails. One at a time, because each holds a whole file in memory.
+  object Looks : CaptureWork {
+    private val worker = Executors.newSingleThreadExecutor()
+    override fun <T> run(task: () -> T, then: (T) -> Unit) = worker.run(task, then)
+  }
+
+  private fun <T> Executor.run(task: () -> T, then: (T) -> Unit) = execute {
     val result = task()
     main.post { then(result) }
   }
@@ -48,10 +68,12 @@ object Captures : CaptureWork {
         null
       }
     }) { answer ->
-      WriteWidget.redraw(context)
+      if (message.optString("do") != "file") WriteWidget.redraw(context)
       answer?.optJSONArray("entries")?.let { entries ->
-        onTaken?.invoke((0 until entries.length()).map { entries.getJSONObject(it).getString("id") }.toSet())
+        boxes(context).taken((0 until entries.length()).map { entries.getJSONObject(it).getString("id") }.toSet())
       }
+      // Android ignores it when the app isn't in front. The next box has it then.
+      if (message.optString("do") == "target") boxes(context).claim { context.startActivity(writeIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
       if (message.has("ask")) reply.postMessage(JSONObject().put("ask", message.get("ask")).put("answer", answer ?: JSONObject()).toString())
     }
   }

@@ -24,11 +24,10 @@ class MainActivity : TauriActivity() {
     private const val ACTION_ASK = "app.aquamarine.mobile.ASK"
     // Opens a row's "open" route, "calendar/<date>" or a notification's path: src/android_entry.ts.
     private const val ACTION_OPEN = "app.aquamarine.mobile.OPEN"
-    // src/android.ts `SHARED_EVENT`: tells a running page to ask for the text.
-    private const val SHARED_EVENT = "aquamarine-shared"
+    // src/android.ts `ENTRY_EVENT`: tells a running page to ask for the entry.
+    private const val ENTRY_EVENT = "aquamarine-entry"
     // src/android_insets.ts: the system bars moved.
     private const val INSETS_EVENT = "aquamarine-insets"
-    private const val SHARED_MAX = 20_000
     private const val ASK_MAX = 500
     private const val ROUTE_MAX = 100
 
@@ -42,10 +41,8 @@ class MainActivity : TauriActivity() {
       Intent(context, MainActivity::class.java).setAction(action).setData(Uri.fromParts("aquamarine", text, null))
   }
 
-  // Text shared from another app, held until the page asks for it (a cold
-  // start shares before the page has loaded). Never put into script source.
-  @Volatile private var shared: String? = null
-  // What a widget asked to open, held the same way, as JSON.
+  // What a widget asked to open, as JSON, held until the page asks for it: at
+  // a cold start the page has not loaded yet. Never put into script source.
   @Volatile private var entry: String? = null
   // What the system's bars and a display cutout cover of the page's edges, in CSS pixels, as JSON.
   @Volatile private var pageInsets = "{}"
@@ -56,14 +53,6 @@ class MainActivity : TauriActivity() {
     when (intent?.action) {
       ACTION_ASK -> entry = JSONObject().put("ask", dataOf(intent).take(ASK_MAX)).toString()
       ACTION_OPEN -> entry = JSONObject().put("open", dataOf(intent).take(ROUTE_MAX)).toString()
-      Intent.ACTION_SEND -> {
-        if (intent.type?.startsWith("text/") != true) return
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-        // A browser sends a page's title as the subject and its address as the text.
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
-        val joined = if (subject.isNotEmpty() && !text.contains(subject)) "$subject\n$text".trim() else text
-        if (joined.isNotEmpty()) shared = joined.take(SHARED_MAX)
-      }
     }
   }
 
@@ -73,14 +62,14 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
     if (SignInTab.ended(intent)) return signInTab.closed()
     take(intent)
-    web?.get()?.let { view -> view.post { view.evaluateJavascript("window.dispatchEvent(new Event('$SHARED_EVENT'))", null) } }
+    web?.get()?.let { view -> view.post { view.evaluateJavascript("window.dispatchEvent(new Event('$ENTRY_EVENT'))", null) } }
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // An activity that is restored, or opened from Recents, carries the
-    // intent it was first opened with, whose text was already taken.
+    // intent it was first opened with, which was already handled.
     val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
     if (savedInstanceState == null && !fromRecents) take(intent)
     // Edge to edge, Android no longer resizes the window for the keyboard
@@ -177,14 +166,6 @@ class MainActivity : TauriActivity() {
 
   // What src/android.ts asks of the activity.
   inner class Host {
-    // The shared text, once; null when none waits.
-    @JavascriptInterface
-    fun takeShared(): String? {
-      val text = shared
-      shared = null
-      return text
-    }
-
     // What a widget asked to open, once; null when nothing waits.
     @JavascriptInterface
     fun takeEntry(): String? {
