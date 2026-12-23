@@ -521,14 +521,16 @@ describe("today timeline", () => {
     const words = "Dinner with Shurui at the noodle place, she's moving to Melbourne in March and wants a hand packing";
     const ai = fakeAi(server, [
       { id: "x1", tool: "tasks_create", summary: "Create task “Help Shurui pack”", arguments: { title: "Help Shurui pack" }, auto_apply: true },
-      { id: "x2", tool: "people_log_interaction", summary: "People: log interaction “2026-12-18”", arguments: { date: "2026-12-18", kind: "meal" }, auto_apply: true, undoable: false }
+      { id: "x2", tool: "people_log_interaction", summary: "People: log interaction “2026-12-18”", arguments: { date: "2026-12-18", kind: "meal" }, auto_apply: true, undoable: false },
+      // Sent, not a change: left out of the count.
+      { id: "x3", tool: "notify_me", summary: "Notify you: “Shurui moves in March”", arguments: { title: "Shurui moves in March" }, auto_apply: true, undoable: false }
     ], { blocks: [
       { type: "text", text: "Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack." },
       { type: "journal", text: "Dinner with [[Shurui]] at the noodle place", links: [{ words: "noodle place", record: "aquamarine/note-noodles" }] }
     ] });
     server.state.pages.push({ id: "noodles", kind: "page", title: "Noodle House", body: "", updated_at: "2026-11-01T10:00:00Z" });
-    // The server saved both before the run ended.
-    for (const id of ["x1", "x2"]) await ai.fetch(`https://s/api/v1/ai/actions/${id}/apply`, { method: "POST" });
+    // The server saved all of them before the run ended.
+    for (const id of ["x1", "x2", "x3"]) await ai.fetch(`https://s/api/v1/ai/actions/${id}/apply`, { method: "POST" });
     server.me.user.ai_enabled = true;
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
     await store.refresh();
@@ -553,7 +555,7 @@ describe("today timeline", () => {
 
     fold().click();
     const reply = () => screen.el.querySelector(".tray-reply")!;
-    await vi.waitFor(() => expect(reply().querySelectorAll(".ai-item")).toHaveLength(2));
+    await vi.waitFor(() => expect(reply().querySelectorAll(".ai-item")).toHaveLength(3));
     // Opened, the reply shows whole, the note's addition without link marks, and each change by what it is.
     expect([reply().querySelector(".ai-reply")!.textContent, reply().querySelector(".ai-journal")!.textContent]).toEqual([
       "Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack.",
@@ -563,12 +565,38 @@ describe("today timeline", () => {
     expect(rows[0]).toEqual(["Help Shurui pack", "Added"]);
     expect(rows[1][0]).toMatch(/^Interaction on 18 Dec/);
     expect(rows[1][1]).toBe("Logged");
+    // The notification is listed, and the set's title counts what the folded line counted.
+    expect(rows[2][1]).toBe("Sent");
+    expect(reply().querySelector(".uc-label")!.textContent).toBe("2 changes");
 
     // Folded again, Undo takes back what can be undone without opening it.
     fold().click();
     button(screen.el, "Undo change").click();
     await vi.waitFor(() => expect(fold().textContent).toBe(`Reply to ${time()}: 1 change`));
     expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), screen.el.querySelector(".tray-reply"), button(screen.el, "Undo change")]).toEqual([false, null, undefined]);
+    screen.dispose!();
+    store.stop();
+  });
+
+  const told = { id: "x1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, auto_apply: true, undoable: false };
+  it.each([
+    { came: "only a notification sent", actions: [told], line: /: Notification sent$/ },
+    { came: "a failed change beside one", actions: [told, { id: "x2", tool: "notes_append", summary: "Add to “Badges”", arguments: { id: "gone", text: "Printed" }, auto_apply: true }], line: /: Failed$/ }
+  ])("says in a folded reply's line what came of a run with $came", async ({ actions, line }) => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const ai = fakeAi(server, actions, { beforeApply: (a, stored) => { if (a.id === "x2") stored.set(a.id, { ...a, status: "failed", error: "not found" }); } });
+    for (const { id } of actions) await ai.fetch(`https://s/api/v1/ai/actions/${id}/apply`, { method: "POST" });
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = "tell me when the badges are printed";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(screen.el.querySelector(".tray-ai-toggle")?.textContent).toMatch(line));
     screen.dispose!();
     store.stop();
   });

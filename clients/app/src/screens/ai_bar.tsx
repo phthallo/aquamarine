@@ -11,7 +11,7 @@ import { plainText } from "../markdown";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, isDraftAction, mergeContext, pastOf, pastOfAll, pendingTask, rowLabel, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, mergeContext, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
@@ -349,7 +349,7 @@ function GroupRow(props: GroupProps) {
     props.store.ai.bulk(props.group.key, list, verb);
   };
   const item = (a: AiAction, tick: JSX.Element | null = null) => (
-    <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()} tick={tick} />
+    <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()?.endsWith(pastOf(a))} tick={tick} />
   );
   return (
     <div class="ai-group" ref={setGroupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
@@ -545,7 +545,10 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
     const ended = !first && run?.status === "done";
     seen = key;
     first = false;
-    if (ended) setText(run.question?.text || run.reply || (run.actions.length ? `${run.actions.length} ${run.actions.length === 1 ? "change" : "changes"} proposed` : "Answered"));
+    if (!ended) return;
+    const changes = run.actions.filter((a) => !isSentNotification(a)).length;
+    const sent = run.actions.length - changes;
+    setText(run.question?.text || run.reply || (changes ? `${changes} ${changes === 1 ? "change" : "changes"} proposed` : sent ? sentText(sent) : "Answered"));
   });
   return <p class="sr-only" aria-live="polite">{text()}</p>;
 }

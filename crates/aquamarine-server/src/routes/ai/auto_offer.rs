@@ -198,15 +198,18 @@ async fn due(conn: &mut PgConnection, workflow: Uuid, now: NaiveDateTime) -> Res
         return Ok(Due::No);
     }
     // When each set every change of which was accepted had its last one
-    // accepted, oldest first.
+    // accepted, oldest first. A notification, sent or failed, is no change: a
+    // run on Ask sends it without the member's accept.
     let accepted: Vec<NaiveDateTime> = sqlx::query_scalar(&format!(
         "SELECT max(a.applied_at) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE r.workflow_id = $1 AND NOT ({NOT_COUNTED}) \
+         AND NOT (a.tool = $3 AND a.status IN ('applied', 'failed')) \
          GROUP BY r.id HAVING bool_and(a.status = 'applied') AND min(a.applied_at) >= $2 \
          ORDER BY 1"
     ))
     .bind(workflow)
     .bind(since)
+    .bind(super::workspace::NOTIFY_ME)
     .fetch_all(&mut *conn)
     .await?;
     let Some(when) = when_due(&accepted, now) else {

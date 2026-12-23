@@ -471,6 +471,16 @@ describe("the answer card", () => {
     store.stop();
   });
 
+  it("reads out that a run only sent a notification", async () => {
+    const { store, ai } = await open("inbox", {}, [], { actions: [{ id: "a1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, undoable: false }] });
+    await ai.fetch("https://s/api/v1/ai/actions/a1/apply", { method: "POST" });
+    ctrlJ();
+    await wait();
+    type(box(), "tell me when the badges are printed");
+    await vi.waitFor(() => expect(card()?.querySelector('[aria-live="polite"]')?.textContent).toBe("Notification sent"));
+    store.stop();
+  });
+
   it("opens the whole conversation from Open in AI, and Ctrl+J there closes it", async () => {
     const { store } = await open();
     ctrlJ();

@@ -78,11 +78,28 @@ fn run_change(
     )
 }
 
-/// The member dismisses 5 change sets of Sorter's workflow: Self-tuning,
-/// on Auto, proposes new instructions that wait for the member. Its model
-/// can't be reached here, so the proposal is the rule line. Accepting it
-/// saves the instructions and keeps the old ones as a version; Undo puts
-/// them back. Another dismissal doesn't propose a second tuning.
+/// A notification from the run that made `change`, with `status`.
+fn notification(ws: &Workspace, change: Uuid, status: &str) -> Outcome {
+    ws.env.exec(
+        sqlx::query(
+            "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, \
+             status, applied_at, created_at, updated_at) \
+             SELECT ai_run_id, user_id, account_id, 'notify_me', '{\"title\": \"Done\"}'::jsonb, \
+             'Notify you', $2, CASE $2 WHEN 'applied' THEN now() END, now(), now() \
+             FROM ai_actions WHERE id = $1",
+        )
+        .bind(change)
+        .bind(status),
+    )?;
+    Ok(())
+}
+
+/// The member dismisses 5 change sets of Sorter's workflow, whose runs also
+/// sent a notification: Self-tuning, on Auto, proposes new instructions
+/// that wait for the member. Its model can't be reached here, so the
+/// proposal is the rule line. Accepting it saves the instructions and keeps
+/// the old ones as a version; Undo puts them back. Another dismissal
+/// doesn't propose a second tuning.
 fn self_tuning(env: &Env) -> Outcome {
     let (ws, _) = with_model(env)?;
     let tuner = add_agent(&ws, json!({ "name": "Self-tuning", "slug": "self-tuning" }))?;
@@ -105,6 +122,7 @@ fn self_tuning(env: &Env) -> Outcome {
             "tasks_create",
             json!({ "title": format!("Idea {n}") }),
         )?;
+        notification(&ws, change, "applied")?;
         ws.post(&format!("/ai/actions/{change}/reject"), json!({}))?
             .ok()?;
         Ok(())
@@ -273,11 +291,30 @@ fn auto_offer(env: &Env) -> Outcome {
     )?
     .ok()?;
     for n in 0..4 {
-        accept(closer, &format!("Close {n}"), true)?;
+        let change = accept(closer, &format!("Close {n}"), true)?;
+        // One that couldn't be sent leaves the set accepted.
+        if n == 0 {
+            notification(&ws, change, "failed")?;
+        }
     }
+    // A run that only sent a notification is not a set.
+    let told = run_change(
+        &ws,
+        closer,
+        json!({ "unattended": true, "saves": false }),
+        "notify_me",
+        json!({ "title": "All closed" }),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET status = 'applied', applied_at = now() - interval '2 days' \
+             WHERE id = $1",
+        )
+        .bind(told),
+    )?;
     offer(closer)?;
     if !offers(closer)?.is_empty() {
-        return Err("offered Auto after 4 sets".into());
+        return Err("offered Auto after 4 sets and a notification".into());
     }
     // The fifth can still be undone for a day, so the offer waits for it.
     accept(closer, "Close 4", false)?;
@@ -983,6 +1020,8 @@ fn workflow_levels(env: &Env) -> Outcome {
         .ok()?;
     ws.post(&format!("/ai/actions/{saved}/undo"), json!({}))?
         .ok()?;
+    // A sent notification is not a change the member kept.
+    notification(&ws, saved, "applied")?;
     let lowered = listed_workflow(&ws, uuid(&suggests)?)?;
     if lowered["level"] != json!("ask") || !lowered["auto_since"].is_null() {
         return Err(format!("the undone change's workflow: {lowered}"));
@@ -994,6 +1033,7 @@ fn workflow_levels(env: &Env) -> Outcome {
         return Err("the Undo lowered the agent's other workflow".into());
     }
     let after = ws.get(&format!("/agents/{scout}"))?;
+    after.same("/week/done", json!(1))?;
     after.same("/week/undone", json!(1))?;
     after.same("/week/waiting", json!(2))?;
 

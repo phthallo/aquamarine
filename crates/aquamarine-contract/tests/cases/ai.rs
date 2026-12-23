@@ -2452,9 +2452,21 @@ fn repeating_event_delete(env: &Env) -> Outcome {
 fn runs(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let (first, second) = conversation(&ws)?;
-    proposal(&ws, Some(second), "Water beds")?;
+    let made = proposal(&ws, Some(second), "Water beds")?;
     let index = ws.get("/ai/runs")?;
     env.expect_free(&index, "ai_runs_index", FREE)?;
+    // A sent notification is counted apart from the changes.
+    let told = proposal(&ws, Some(second), "Badges are printed")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET status = 'applied', \
+             tool = CASE WHEN id = $2 THEN 'notify_me' ELSE tool END WHERE id IN ($1, $2)",
+        )
+        .bind(made)
+        .bind(told),
+    )?;
+    ws.get("/ai/runs")?
+        .same("/0/outcomes", json!({ "applied": 1, "sent": 1 }))?;
     let shown = ws.get(&format!("/ai/runs/{second}"))?;
     env.expect_free(&shown, "ai_runs_show", FREE)?;
     shown.same("/question/options", json!(["Mon", "Thu"]))?;

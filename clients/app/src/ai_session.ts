@@ -872,6 +872,11 @@ export interface Group { key: string; label: string; actions: AiAction[] }
 // discards it, so it is left out of the run's changes.
 export const isDraftAction = (action: AiAction) => action.tool === "notes_create" && action.arguments.draft === true;
 
+// A sent notification isn't a change, and can't be undone with the rest of
+// its run.
+export const isSentNotification = (action: AiAction) => action.tool === "notify_me" && action.status === "applied";
+export const sentText = (n: number) => (n === 1 ? "Notification sent" : `${n} notifications sent`);
+
 export function groupActions(run: AiRun): Group[] {
   const groups = new Map<string, Group>();
   for (const action of run.actions) {
@@ -916,11 +921,14 @@ function verbOf(action: Named): [string, string, string] | null {
   return [verb, /\sand\s/.test(named) ? "record" : one, /\sand\s/.test(named) ? "records" : plural(one)];
 }
 
-export function groupLabel(actions: AiAction[]) {
+export function groupLabel(all: AiAction[]) {
+  if (all.length === 1) return summaryText(all[0]);
+  const changes = all.filter((a) => !isSentNotification(a));
+  const actions = changes.length ? changes : all;
   const first = actions[0];
   const n = actions.length;
   if (!first) return "";
-  if (n === 1) return summaryText(first);
+  if (n === 1) return "1 change";
   if (first.remote) return `${n} changes in ${first.server || "another service"}`;
   const verb = verbOf(first);
   if (!verb || actions.some((a) => a.tool !== first.tool)) return `${n} changes`;

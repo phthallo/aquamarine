@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
 import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { keyLabel } from "./palette";
-import { groupActions } from "../ai_session";
+import { groupActions, isSentNotification, sentText } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -166,15 +166,17 @@ export function DayTray(props: {
   const summaryOf = (run: AiRun): { text: string; error?: boolean } => {
     if (run.status === "running") return { text: "Working…" };
     if (run.status === "failed") return { text: "Not finished", error: true };
-    const actions = run.actions.map((a) => store().ai.latest(a));
+    const latest = run.actions.map((a) => store().ai.latest(a));
+    const actions = latest.filter((a) => !isSentNotification(a));
     const count = (status: string) => actions.filter((a) => a.status === status).length;
     const proposed = count("proposed"), applied = count("applied");
     if (proposed) return { text: `${proposed} to review` };
     if (applied) return { text: applied === 1 ? "1 change" : `${applied} changes` };
     if (actions.length && count("undone") === actions.length) return { text: "Undone" };
     if (actions.length && count("rejected") === actions.length) return { text: "Dismissed" };
+    if (count("failed")) return { text: "Failed", error: true };
     if (run.question) return { text: "Question" };
-    return { text: "Reply" };
+    return { text: latest.length && !actions.length ? sentText(latest.length) : "Reply" };
   };
   const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(noon(props.date))} note`;
   const placeholder = () => props.offset === 0 ? "Add to today's note"

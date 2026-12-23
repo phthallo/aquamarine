@@ -3,7 +3,7 @@
 // notifications popover's "Not by you" list, never at startup.
 import type { Api } from "./api";
 import type { AiAction } from "./types";
-import { itemLabel, kindSummary } from "./ai_session";
+import { isSentNotification, itemLabel, kindSummary } from "./ai_session";
 
 export type WriterKind = "you" | "member" | "ai" | "workflow" | "agent" | "mcp" | "client" | "extension" | "sync" | "server";
 
@@ -145,7 +145,7 @@ export function sourceLine(r: Receipt): string {
   if (r.saves && r.saves > 1) parts.push(`${r.saves} saves`);
   const statuses = new Set(r.actions.map((a) => a.status));
   // A sent notification stays sent when the rest of its run is undone.
-  const kept = r.actions.some((a) => a.status !== "undone" && !(a.tool === "notify_me" && a.status === "applied"));
+  const kept = r.actions.some((a) => a.status !== "undone" && !isSentNotification(a));
   if (statuses.has("undone") && !kept) parts.push("undone");
   else if (statuses.has("failed")) parts.push(statuses.size === 1 ? "failed" : "some failed");
   return parts.join(", ");
