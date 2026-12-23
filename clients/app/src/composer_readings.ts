@@ -1,7 +1,8 @@
 import type { Store } from "./store";
-import type { CalendarEvent, Parsed, Task } from "./types";
+import type { CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./types";
 import { fmtDay } from "./format";
-import { describeParsed, readContext, readingsOf, takeMember, TASK_LINE, type IntentTask, type Reading } from "./quick_parse";
+import { cut } from "./point_context";
+import { describeParsed, readContext, readingsOf, takeMember, TASK_LINE, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
 import { instant } from "./zone";
 import { parseRule, shiftDay, withRule } from "./recurrence";
 
@@ -9,13 +10,16 @@ import { parseRule, shiftDay, withRule } from "./recurrence";
 // the core's readings (quick_parse.ts); Journal and Ask AI are the app's
 // own. The chips show them in this order whatever their scores.
 // `ext:<extension>:<keyword>` is an extension's reading. Workflow opens a
-// new workflow's form filled from the core's reading (plan W2).
-export type ReadingId = "task" | "event" | "journal" | "ask" | "workflow" | `ext:${string}`;
+// new workflow's form filled from the core's reading (plan W2), and
+// `run:<id>` starts the workflow the line names.
+export type ReadingId = "task" | "event" | "journal" | "ask" | "workflow" | `ext:${string}` | `run:${string}`;
 
 export interface ComposerReading {
   id: ReadingId;
   // The chip: "Task · Fri 15:00".
   label: string;
+  // The whole name, when the chip cuts it short.
+  title?: string | undefined;
   // The line above the chips naming what will be made, and its fields.
   preview: { head: string; parts: string[] } | null;
 }
@@ -31,6 +35,10 @@ export interface Readings {
   task: TaskReading | null;
   event: EventReading | null;
   workflow: WorkflowReading | null;
+  // The workflows the line names.
+  run: Workflow[];
+  // The line says more than the workflow to start, so the note keeps it too.
+  runMore: boolean;
   // The member an "@name" on a single task line names, by user id.
   assignee: string | null;
 }
@@ -39,9 +47,9 @@ export interface Readings {
 // it, a plain line such as "buy milk" scores 60 as a task and stays prose.
 const SURE = 70;
 
-// Extension readings go between Event and Journal.
-const ORDER = ["task", "event", "ext", "journal", "ask", "workflow"];
-const rank = (id: ReadingId) => ORDER.indexOf(id.startsWith("ext:") ? "ext" : id);
+// Workflows to start and extension readings go between Event and Journal.
+const ORDER = ["task", "event", "run", "ext", "journal", "ask", "workflow"];
+const rank = (id: ReadingId) => ORDER.indexOf(id.split(":")[0]);
 
 export interface ReadOptions {
   // Ask AI is offered (the person turned the AI on).
@@ -54,13 +62,19 @@ export interface ReadOptions {
   // Extension readings whose keyword starts the text, with the line under
   // the chips each one's preview gave in time.
   extensions?: { id: `ext:${string}`; label: string; preview: ComposerReading["preview"] }[];
+  // The member's workflows, for a line that names one.
+  workflows?: Workflow[];
+  // They arrived after the words were typed: offer them, but pick none, so
+  // that the pick never changes without a keystroke.
+  workflowsLate?: boolean;
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // The readings of `text` for the chips, and the one picked when the person
 // picks none: a single line the core is sure is a task or an event becomes
-// one; a question, or a line the core reads as a search, a bulk move, a
+// one; a line that only asks to start one of the member's workflows starts
+// it; a question, or a line the core reads as a search, a bulk move, a
 // routine or a workflow, goes to the AI; the rest, and any text of several
 // lines that are not all task boxes, is journal. So is a line that names no
 // day on the page of a day already gone. Task boxes ("- [ ] ") are
@@ -68,7 +82,7 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // to them, as /parse does.
 export function composerReadings(store: Store, text: string, opts: ReadOptions): Readings {
   const trimmed = text.trim();
-  if (!trimmed) return { list: [], fallback: "journal", task: null, event: null, workflow: null, assignee: null };
+  if (!trimmed) return { list: [], fallback: "journal", task: null, event: null, workflow: null, run: [], runMore: false, assignee: null };
   const lines = trimmed.split("\n").filter((l) => l.trim());
   const boxes = lines.every((l) => TASK_LINE.test(l));
   const body = boxes ? lines.map((l) => l.match(TASK_LINE)![1].trim()).join("\n") : trimmed;
@@ -83,10 +97,16 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   // still offers it, after the others.
   const read = core.find((r) => r.kind === "workflow") as WorkflowReading | undefined;
   const workflow = opts.ai && lines.length === 1 && !boxes && read ? read : null;
+  // A paused workflow, or one waiting for the member's review, can't start.
+  // Its name is still matched, so the line doesn't go to one spelt like it.
+  const known = opts.ai && lines.length === 1 && !boxes ? opts.workflows ?? [] : [];
+  const asked = workflowsNamed(trimmed, known.map((w) => w.name));
+  const run = asked.found.map((at) => known[at]).filter((w) => w.enabled !== false && !w.proposed_by);
 
   let fallback: ReadingId = "journal";
   if (opts.asking && opts.ai) fallback = "ask";
   else if (boxes) fallback = "task";
+  else if (asked.command && run.length && !opts.workflowsLate) fallback = `run:${run[0].id}`;
   else if (lines.length === 1) {
     const best = [task, event, workflow].filter((r): r is TaskReading | EventReading | WorkflowReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
     if (best) fallback = best.kind;
@@ -97,6 +117,12 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   const today = store.today?.date || undefined;
   if (task?.tasks.length) list.push({ id: "task", label: taskLabel(store, task, today), preview: taskPreview(store, task, opts.day, assignee) });
   if (event && lines.length === 1) list.push({ id: "event", label: eventLabel(store, event, today), preview: eventPreview(store, event) });
+  const short = (w: Workflow) => cut(w.name, 36);
+  for (const w of run) {
+    // Two that read the same are told apart by when they start.
+    const when = run.some((other) => other !== w && short(other) === short(w)) && w.starts?.[0] ? startText(store, w.starts[0]) : "";
+    list.push({ id: `run:${w.id}`, label: `Run ${short(w)}${when && ` · ${when}`}`, title: short(w) === w.name ? undefined : w.name, preview: null });
+  }
   list.push({ id: "journal", label: "Journal", preview: null });
   if (opts.ai) list.push({ id: "ask", label: "Ask AI", preview: null });
   if (workflow) list.push({ id: "workflow", label: "Workflow", preview: { head: `New workflow: ${capital(workflow.instructions)}`, parts: [startText(store, workflow.start)] } });
@@ -108,7 +134,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   if (sure && !(opts.asking && opts.ai)) fallback = sure.id;
   list.sort((a, b) => rank(a.id) - rank(b.id));
   if (!list.some((r) => r.id === fallback)) fallback = "journal";
-  return { list, fallback, task, event, workflow, assignee };
+  return { list, fallback, task, event, workflow, run, runMore: asked.more, assignee };
 }
 
 const DAY_NAMES: Record<string, string> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
@@ -117,9 +143,13 @@ const ACTION_NAMES = { created: "added", updated: "changed", deleted: "deleted",
 
 // A start as the Workflows list names it (startPhrase in
 // settings/workflow_blocks.tsx, kept out of the startup bundle): "Fri at 16:00".
-function startText(store: Store, s: WorkflowReading["start"]) {
+function startText(store: Store, s: WorkflowReading["start"] | WorkflowStart) {
   if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
-  if (s.kind === "change") return `When ${RECORD_NAMES[s.on_record]} is ${ACTION_NAMES[s.on_action]}`;
+  if (s.kind === "change") {
+    const record = RECORD_NAMES[s.on_record as keyof typeof RECORD_NAMES];
+    return record ? `When ${record} is ${ACTION_NAMES[s.on_action as keyof typeof ACTION_NAMES]}` : "";
+  }
+  if (s.kind !== "schedule" || !s.days) return "";
   const days = s.days === "daily" ? "Every day" : s.days === "weekdays" ? "Weekdays" : s.days.split(",").map((d) => DAY_NAMES[d] ?? d).join(", ");
   return s.run_at ? `${days} at ${store.clock(instant(store.today?.date ?? "2000-01-01", ...(s.run_at.split(":").map(Number) as [number, number]), store.timezone).toISOString())}` : days;
 }

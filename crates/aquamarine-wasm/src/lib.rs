@@ -11,7 +11,7 @@ mod export;
 
 use aquamarine_core::api::crash;
 use aquamarine_core::dates::{
-    DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases,
+    DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases, run_line,
 };
 use aquamarine_core::estimate;
 use aquamarine_core::ink;
@@ -92,6 +92,14 @@ pub fn intent_line(text: &str, today: &str, order: &str, projects: &str, kind: &
     } else {
         json!(intent::task(text, &s)).to_string()
     }
+}
+
+/// The workflows of `names`, a JSON array of strings, that `text` names, as
+/// the JSON of `run_line::Named`.
+#[wasm_bindgen]
+pub fn workflows_named(text: &str, names: &str) -> String {
+    let names: Vec<String> = serde_json::from_str(names).unwrap_or_default();
+    json!(run_line::named(text, &names)).to_string()
 }
 
 /// The reading context of `note_write::log` for the note titled `title`:

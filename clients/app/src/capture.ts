@@ -1343,6 +1343,20 @@ export class CaptureChat {
     this.show(message);
   }
 
+  // Starts a workflow picked in the write box. Nothing goes to the note and
+  // no model reads the line. Today's tray shows how the start went; `notify`
+  // says it in a notice, for a box on another day.
+  async startWorkflow({ id, name }: { id: string; name: string }, notify: boolean) {
+    const runId = crypto.randomUUID();
+    const message: CaptureMessage = { ...this.fromPhone(`w-${runId}`, "", new Date()), chip: true, workflow: { id, name, runId, state: "ask" } };
+    delete message.phone;
+    this.show(message);
+    await this.runWorkflow(message.id);
+    if (!notify) return;
+    if (message.workflow?.state === "started") notice({ text: `Started: ${message.workflow.name}` });
+    else this.offerRun(message);
+  }
+
   // Waits for the end of a run, or the run with this id, and saves what it
   // found. Throws for an entry from the phone whose run can't be asked about
   // now: it stays listed.

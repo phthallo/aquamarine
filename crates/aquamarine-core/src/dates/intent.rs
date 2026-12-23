@@ -170,6 +170,10 @@ pub struct BulkMove {
     pub shift_days: Option<i64>,
 }
 
+/// The most a line scores that tells what happened: no reading of it is
+/// picked over the journal.
+const PROSE: u8 = 60;
+
 /// The readings of `text`, highest score first. Blank text has none.
 pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     let text = strip(text);
@@ -243,6 +247,16 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         task_score -= 10;
     }
     let task_score = score(task_score);
+    // "Completed tasks" is a search.
+    let told = lines.len() == 1 && filter.is_none() && {
+        let task = &tasks[0];
+        // "Moved all my errands to saturday" does not ask for a move.
+        let gone = bulk.is_some() || task.due_on.as_ref().is_some_and(|due| *due < ymd(s.today));
+        let day = task.due_on.is_some() && !gone;
+        let time = task.scheduled_at.is_some() && !gone;
+        past::told(text, s.today, day, time)
+            && (gone || !past::then_plans(text, s.today, &phrases(text, s.today, s.order)))
+    };
     if lines.len() == 1 {
         out.extend(alternatives(text, &tasks[0], task_score, s));
     }
@@ -258,6 +272,11 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
             .into_iter()
             .flatten(),
     );
+    if told {
+        for reading in &mut out {
+            reading.score = reading.score.min(PROSE);
+        }
+    }
     out.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
@@ -278,7 +297,6 @@ fn first_meeting(repeat: Option<&str>, today: NaiveDate) -> Option<NaiveDate> {
 /// the first of them from today on. On a day already gone such a line most
 /// likely tells what happened, so it scores as plain prose at most.
 pub fn readings_on(text: &str, s: &Settings, day: NaiveDate) -> Vec<Reading> {
-    const PROSE: u8 = 60;
     let text = strip(text);
     let mut out = readings(text, s);
     let lines = candidates(text);
@@ -650,7 +668,7 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     let noun = words.iter().any(|w| {
         EVENT_WORDS.contains(&w.lower.as_str())
             || (w.lower.len() >= 6 && near_any(&w.lower, EVENT_WORDS))
-    });
+    }) || event.time.is_some() && past::arranged_plan(&event.title);
     let range = super::time_range(text).is_some();
     let when = event.date.is_some() || event.time.is_some() || event.repeat.is_some();
     // "Dinner last night was so good" is more likely a diary line, so the
@@ -1999,5 +2017,115 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Whether any reading of `text` is sure enough for the composer to pick
+    /// it over the journal.
+    fn is_picked(text: &str) -> bool {
+        readings(text, &december())[0].score >= 70
+    }
+
+    fn december() -> Settings<'static> {
+        Settings {
+            today: NaiveDate::from_ymd_opt(2026, 12, 19).expect("a date"),
+            order: DateOrder::of_format(""),
+            projects: &[],
+        }
+    }
+
+    #[test]
+    fn a_line_that_tells_what_was_done_is_not_read_as_a_plan() {
+        let told = [
+            "finished my weekly review, felt good",
+            "Finished the report at 5pm",
+            "finishd the report at 5pm",
+            "finsihed the report 45m",
+            "just finished my daily run 5k in 30 min",
+            "I finally booked the dentist",
+            "moved house, so tired",
+            "texted sam at 5pm",
+            "had lunch with sam at 1pm",
+            "we had a meeting at 3pm",
+            "went to the gym at 6",
+            "met sam at 10am #work",
+            "did 30 min of yoga",
+            "didn't sleep, up at 3am",
+            "submited the grant application 2pm",
+            "cancelled gym on monday",
+            "moved all my errands to saturday",
+            "I've paid rent monthly since may",
+            "sat through a long talk",
+            "sat down with a coffee",
+            "I sat with mum at 5pm",
+            "finished the report, sent it at 5pm",
+        ];
+        let plans = [
+            "finish my report at 5pm",
+            "book dentist friday 3pm",
+            "lunch with sam friday 1pm",
+            "feed the cat 5pm",
+            "need milk tomorrow",
+            "read chapter 3 tomorrow",
+            "put bins out tomorrow 7pm",
+            "cut the grass saturday",
+            "meet sam at 10am",
+            "planned maintenance friday 2pm",
+            "wed 5pm dentist",
+            "send the finished report tomorrow",
+            "visit gran sunday",
+            "forgot milk, buy tomorrow",
+            "did sam reply? chase friday",
+            "had to cancel dentist, rebook monday 9am",
+        ];
+        for text in told {
+            assert!(!is_picked(text), "{text}");
+        }
+        for text in plans {
+            assert!(is_picked(text), "{text}");
+        }
+        // Arranged already, and still ahead.
+        let arranged = [
+            ("booked dentist friday 3pm", "event"),
+            ("bookd dentist fri 3pm", "event"),
+            ("I finally booked the dentist friday 3pm", "event"),
+            ("dentist booked for friday 3pm", "event"),
+            ("friday 3pm booked dentist", "event"),
+            ("booked dentist 3pm", "event"),
+            ("booked plumber friday 3pm", "event"),
+            ("plumber booked for friday 3pm", "event"),
+            ("plumber friday 3pm booked", "event"),
+            ("friday 3pm plumber booked", "event"),
+            ("moved standup to monday 10am", "event"),
+            ("standup moved to monday 10am", "event"),
+            ("moved the plumber to monday 10am", "event"),
+            ("rescheduled the plumber for monday 10am", "event"),
+            ("plumber rescheduled to monday 10am", "event"),
+            ("scheduled the boiler check tomorrow 9am", "event"),
+            ("invited sam over saturday 7pm", "event"),
+            ("told sam lunch friday 1pm", "event"),
+            ("booked plumber friday", "task"),
+            ("plumber booked for friday", "task"),
+            ("moved the errands to saturday", "task"),
+            ("sat 5pm dentist", "event"),
+            ("sat lunch with sam 1pm", "event"),
+            ("sun 5pm dentist", "event"),
+            ("check the hotel is booked tomorrow 5pm", "task"),
+            ("pay for the van sam booked friday 5pm", "task"),
+        ];
+        for (text, kind) in arranged {
+            assert!(is_picked(text), "{text}");
+            let first = &readings(text, &december())[0].intent;
+            let read = match first {
+                Intent::Event(_) => "event",
+                Intent::Task { .. } => "task",
+                _ => "other",
+            };
+            assert_eq!(read, kind, "{text}");
+        }
+        // A search for what was done stays one.
+        assert!(matches!(
+            readings("completed tasks", &december())[0].intent,
+            Intent::Filter(_)
+        ));
     }
 }

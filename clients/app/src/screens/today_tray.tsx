@@ -5,7 +5,7 @@ import { groupActions, isSentNotification, sentText } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiBlock, AiRun, Page, Task } from "../types";
+import type { AiBlock, AiRun, Page, Task, Workflow } from "../types";
 import { waitsForServer, type AskedWorkflow, type CaptureMessage } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
@@ -227,11 +227,25 @@ export function DayTray(props: {
     const host = hostFor(props.store);
     return new Map(await Promise.all(list.map(async (r) => [readingId(r), await host?.previewReading(r, text) ?? null] as const)));
   });
+  // The member's workflows, for a line that names one. Read when the box
+  // takes focus or has words; a failed request keeps the last list.
+  const [focused, setFocused] = createSignal(false);
+  const [workflows, setWorkflows] = createSignal<{ account: string; list: Workflow[] } | null>(null);
+  const account = createMemo(() => store().accountId ?? "");
+  const wanted = createMemo(() => (aiOn() && !answering() && (focused() || !!draft().trim()) ? account() : null));
+  createEffect(on(wanted, (account) => {
+    if (account === null) return;
+    const generation = props.store.generation;
+    void props.store.api.workflows().then((list) => { if (!props.store.stale(generation)) setWorkflows({ account, list }); }, () => {});
+  }));
+  const ours = () => { const w = workflows(); return w?.account === account() ? w.list : null; };
+  // As they were at the last keystroke, so an answer changes no pick.
+  const typedWith = createMemo(on([draft, account], ours));
   const read = createMemo((): Readings | null => {
     if (answering() || !draft().trim()) return null;
     wasm();
     const extensions = named().map((r) => ({ id: readingId(r), label: r.name, preview: previews.latest?.get(readingId(r)) ?? null }));
-    return composerReadings(props.store, draft(), { ai: aiOn(), day: isToday() ? null : props.date, extensions, asking: asking() });
+    return composerReadings(props.store, draft(), { ai: aiOn(), day: isToday() ? null : props.date, extensions, workflows: typedWith() ?? ours() ?? [], workflowsLate: !typedWith(), asking: asking() });
   });
   const reading = (): ReadingId => {
     const r = read();
@@ -349,6 +363,13 @@ export function DayTray(props: {
     // The form opens filled in a tab of its own, as from "Automate…";
     // nothing is saved until the person saves it.
     if (id === "workflow" && r?.workflow) { (props.nav.open ?? props.nav.go)(workflowDraftQuery(r.workflow)); return true; }
+    const start = r?.run.find((w) => id === `run:${w.id}`);
+    if (start) {
+      // An empty prompt keeps the AI from reading the line as well.
+      if (r!.runMore) void (isToday() ? props.store.captureChat.send(text, { prompt: "" }) : writeTo(text));
+      void props.store.captureChat.startWorkflow(start, !isToday());
+      return true;
+    }
     if (id.startsWith("ext:")) return runReading(id, text);
     send(text);
     return true;
@@ -473,7 +494,7 @@ export function DayTray(props: {
           <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => props.nav.aiThread?.(id)} focusBox={() => input?.focus()} />
         </Show>
         <Composer voice={props.store.accountId ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
-          ref={(el) => { input = el; watchHeight(el); }} onSend={(text) => answering()?.send(text) ?? run(text)} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
+          ref={(el) => { input = el; watchHeight(el); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }} onSend={(text) => answering()?.send(text) ?? run(text)} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
           reading={<Show when={read()}>{(r) => (
             <div class="tray-reading" ref={(el) => { keepHeight(el, picked); watchHeight(el); }}>
               <div class="composer-chips">

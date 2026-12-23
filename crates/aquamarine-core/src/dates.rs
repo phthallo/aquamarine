@@ -9,11 +9,13 @@ use std::sync::LazyLock;
 use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, NaiveTime};
 use regex::{Captures, Regex};
 
+use crate::recurrence;
 use crate::typo::WEEKDAYS;
 
 pub mod intent;
 mod past;
 mod phrases;
+pub mod run_line;
 mod search;
 
 pub use phrases::{DateOrder, DatePhrase, DayKind, phrases};
@@ -137,6 +139,17 @@ pub fn parse_line(
     order: Option<DateOrder>,
     projects: &[Project],
 ) -> Parsed {
+    parse_rest(line, today, order, projects, false)
+}
+
+/// `parse_line` of a line whose repeat may be read, and taken out, already.
+fn parse_rest(
+    line: &str,
+    today: NaiveDate,
+    order: Option<DateOrder>,
+    projects: &[Project],
+    repeated: bool,
+) -> Parsed {
     let p = &*PATTERNS;
     let mut r = Parsed {
         due_on: None,
@@ -164,7 +177,12 @@ pub fn parse_line(
     });
     let source = title.clone();
     let title = remove(&title, &p.repeat, |c| {
-        if possessive(&source, c.get(0).expect("group 0").end()) {
+        // "Weekly review every friday 4pm" has its repeat already.
+        if repeated || r.recurrence.is_some() {
+            return false;
+        }
+        let whole = c.get(0).expect("group 0");
+        if possessive(&source, whole.end()) || recurrence::part_of_name(&source, &whole.range()) {
             return false;
         }
         let word = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
@@ -254,6 +272,8 @@ pub fn parse_line(
     };
     let squeezed = squeeze_spaces(&title);
     let trimmed = strip(&squeezed);
+    let asked = without_reminder(trimmed);
+    let trimmed = asked.as_deref().unwrap_or(trimmed);
     r.title = if blank(trimmed) {
         strip(line).to_string()
     } else {
@@ -262,8 +282,33 @@ pub fn parse_line(
     r
 }
 
+/// `title` without the words that ask for a reminder, once its day and time
+/// are out: "remind me to call the venue" is "call the venue". None when it
+/// starts with no such words, or has nothing after them.
+fn without_reminder(title: &str) -> Option<String> {
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)^(?:(?:please|pls|plz|hey|ok|okay)[\ ,]+)?
+            (?:(?:can|could|will|would)\ (?:you|u)\ |(?:i\ )?(?:need\ to|have\ to|must|gotta|should)\ )?
+            (?:(?:please|pls|plz)\ )?
+            (?:(?:remind|rmind|remnd|remid|reming|remimd|remined|reminf)\ (?:me|myself|us)(?:\ (?:to|2|too)\ |\ ?[:,–—-]\ ?(?:to\ )?)
+            |(?:reminder|remindr|remider)(?:\ to\ |\ ?[:–—-]\ ?(?:to\ )?)
+            |(?:remember|rember|remeber|remmeber|remembr|rememer)\ (?:to|2)\x20
+            |(?:do\ not|don['’]?t|dnt)\ (?:forget|forgt|froget|foget)\ (?:to|2)\ )",
+        )
+        .expect("a valid pattern")
+    });
+    let rest = title[ASKS.find(title)?.end()..].trim_start();
+    let first = rest.chars().next()?;
+    Some(if title.starts_with(char::is_uppercase) {
+        first.to_uppercase().chain(rest.chars().skip(1)).collect()
+    } else {
+        rest.to_string()
+    })
+}
+
 /// A line typed as a calendar event's title: `parse_line`, and also the
-/// repeat it names (see `recurrence::phrase`) as an RRULE, and a time range
+/// repeat it names (see `recurrence::title_phrase`) as an RRULE, and a time range
 /// ("10-11:30am") as the start and the length.
 pub fn event_line(
     line: &str,
@@ -275,7 +320,7 @@ pub fn event_line(
     let mut repeat = None;
     // Whether `text` holds a date or time written here, not by the person.
     let mut dated = false;
-    if let Some(phrase) = crate::recurrence::phrase(line, today) {
+    if let Some(phrase) = recurrence::title_phrase(line, today) {
         text = phrase.rest;
         // Read below as the event's day.
         if let Some(start) = phrase.start {
@@ -318,7 +363,7 @@ pub fn event_line(
     for (span, read) in spoken {
         text.replace_range(span, &read);
     }
-    let mut parsed = parse_line(&text, today, order, projects);
+    let mut parsed = parse_rest(&text, today, order, projects, repeat.is_some());
     if let Some((date, part, _)) = own {
         if let (true, Some(at)) = (part != past::Part::Day, parsed.scheduled_at) {
             let at = past::evening_time(date, part, &typed, at.time());
@@ -1065,6 +1110,145 @@ mod tests {
         );
         assert_eq!(texts("  - one thing  "), ["one thing"]);
         assert_eq!(texts("a\nb\nc\nd\ne\nf"), ["a", "b", "c", "d", "e", "f"]);
+    }
+
+    /// "Weekly" before the thing it describes is part of its name, in a task
+    /// and in an event; anywhere else it is the repeat.
+    #[test]
+    fn a_repeat_word_that_describes_a_noun_stays_in_the_title() {
+        let names = [
+            "run my weekly review",
+            "write the weekly report",
+            "wriet teh weekly reprot",
+            "weekly review",
+            "Monthly invoice to Sam",
+            "prep for the monthly all hands",
+            "daily standup notes",
+            "daily check in",
+            "daily call with sam",
+            "add a line to my daily note",
+            "book the bi-weekly sync",
+            "fix the daily-digest email",
+            "yearly checkup",
+            "daily walk",
+            "daily morning walk",
+            "daily run 5k",
+        ];
+        for line in names {
+            let task = parsed(line);
+            let (event, repeat) = event_line(line, TUESDAY, None, &projects());
+            assert_eq!(
+                (
+                    task.title.as_str(),
+                    task.recurrence,
+                    event.title.as_str(),
+                    repeat
+                ),
+                (line, None, line, None)
+            );
+        }
+        let repeats = [
+            ("rent monthly", "rent", "monthly"),
+            ("rent monthly on the 1st", "rent on the 1st", "monthly"),
+            ("weekly: water the plants", ": water the plants", "weekly"),
+            ("take pills daily at 8am", "take pills", "daily"),
+            ("daily take vitamins 8am", "take vitamins", "daily"),
+            ("weekly clean the bathroom", "clean the bathroom", "weekly"),
+            ("weekly water plants", "water plants", "weekly"),
+            (
+                "water plants weekly please",
+                "water plants please",
+                "weekly",
+            ),
+            ("take meds daily morning", "take meds morning", "daily"),
+            ("yoga daily evening", "yoga evening", "daily"),
+            ("pay rent monthly online", "pay rent online", "monthly"),
+            ("daily meds 8am", "meds", "daily"),
+            ("8am daily meds", "meds", "daily"),
+            ("daily walk 7am", "walk", "daily"),
+            ("weekly review every week", "weekly review", "weekly"),
+            ("weekly review every friday", "weekly review", "weekly"),
+            ("weekly review every friday 4pm", "weekly review", "weekly"),
+            ("weekly review every week 4pm", "weekly review", "weekly"),
+        ];
+        for (line, title, repeat) in repeats {
+            let r = parsed(line);
+            assert_eq!(
+                (r.title.as_str(), r.recurrence),
+                (title, Some(repeat)),
+                "{line}"
+            );
+        }
+        let once = [
+            ("weekly review friday 4pm", "weekly review"),
+            ("weekly therapy 4pm thursday", "weekly therapy"),
+            ("weekly review 12 dec 4pm", "weekly review"),
+            ("weekly review tomorow 4pm", "weekly review"),
+            ("monthly report friday", "monthly report"),
+            ("monthly rent due 1st", "monthly rent"),
+            ("daily mail article friday", "daily mail article"),
+            ("friday 4pm weekly review", "weekly review"),
+        ];
+        for (line, title) in once {
+            let r = parsed(line);
+            assert_eq!(
+                (r.title.as_str(), r.recurrence, r.due_on.is_some()),
+                (title, None, true),
+                "{line}"
+            );
+        }
+        let (event, repeat) = event_line("weekly review fridays 4pm", TUESDAY, None, &projects());
+        assert_eq!(event.title, "weekly review");
+        assert_eq!(repeat.as_deref(), Some("FREQ=WEEKLY;BYDAY=FR"));
+    }
+
+    #[test]
+    fn words_that_ask_for_a_reminder_are_not_in_the_title() {
+        let cases = [
+            ("remind me to call the venue", "call the venue"),
+            ("remind me tomorrow to call the venue", "call the venue"),
+            ("Remind me to call the venue tomorrow", "Call the venue"),
+            ("tomorrow remind me to call the venue", "call the venue"),
+            (
+                "remind me on friday at 3pm to call the venue",
+                "call the venue",
+            ),
+            ("pls remind me to call the venue", "call the venue"),
+            ("can you remind me to call the venue", "call the venue"),
+            ("remind me 2 call the venue", "call the venue"),
+            ("remnd me to call the venue", "call the venue"),
+            ("remind me: call the venue", "call the venue"),
+            ("reminder to call the venue", "call the venue"),
+            ("Reminder: call the venue", "Call the venue"),
+            ("remember to call the venue", "call the venue"),
+            ("i need to remember to call the venue", "call the venue"),
+            ("remeber to call the venue", "call the venue"),
+            ("don't forget to call the venue", "call the venue"),
+            ("dont forget to call the venue", "call the venue"),
+            ("Don’t forget to call the venue", "Call the venue"),
+            ("do not forget tomorrow to call the venue", "call the venue"),
+            ("remind me to call mum sundays", "call mum sundays"),
+            // What to do is not said, or is the remembering.
+            ("remind me to", "remind me to"),
+            ("remember the milk", "remember the milk"),
+            ("don't forget the milk", "don't forget the milk"),
+            ("remind me that sam is away", "remind me that sam is away"),
+            (
+                "remind sam to call the venue",
+                "remind sam to call the venue",
+            ),
+            (
+                "set a reminder to call the venue",
+                "set a reminder to call the venue",
+            ),
+        ];
+        for (line, title) in cases {
+            assert_eq!(parsed(line).title, title, "{line}");
+        }
+        assert_eq!(
+            parsed("remind me tomorrow to call the venue").due_on,
+            Some(date(2026, 11, 4))
+        );
     }
 
     #[test]
