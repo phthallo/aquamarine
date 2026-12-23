@@ -40,10 +40,10 @@ const browser = {
     for (const shown of (await registration?.getNotifications()) ?? []) shown.close();
     await (await registration?.pushManager?.getSubscription())?.unsubscribe();
   },
-  async closeRead(store: Store) {
+  async close(ids: string[]) {
     const registration = await navigator.serviceWorker.getRegistration();
     for (const shown of (await registration?.getNotifications()) ?? []) {
-      if (store.notifications.get(shown.tag)?.read_at) shown.close();
+      if (ids.includes(shown.tag)) shown.close();
     }
   }
 };
@@ -133,16 +133,18 @@ export async function unsubscribe(store: Store, api: Api) {
 
 const watched = new WeakSet<Store>();
 
-// Closes a shown notification once its record is read, here or elsewhere.
+// Closes a shown notification once its record is read, here or elsewhere, or
+// deleted.
 export function closeRead(store: Store) {
   if (watched.has(store)) return;
   watched.add(store);
   let last = -1;
   const check = () => {
-    const read = [...store.notifications.values()].filter((n) => n.read_at).length;
-    if (read === last) return;
-    last = read;
-    void device().then((d) => d.closeRead(store)).catch(() => {});
+    const read = [...store.notifications.values()].filter((n) => n.read_at).map((n) => n.id);
+    const ids = [...read, ...store.deletedNotifications];
+    if (ids.length === last) return;
+    last = ids.length;
+    void device().then((d) => d.close(ids)).catch(() => {});
   };
   store.subscribe(check);
   check();

@@ -37,14 +37,15 @@ export const CRASH_NOTICE_KEY = "aquamarine.crash-notice";
 // Notifications that only inform, which the bell's count leaves out. Every
 // other kind, including ones the server adds later, counts.
 export const isRoutineNotification = (n: Notification) => n.kind === "extension_updated";
-// The server's longest `event_reminder` lead. A reminder made before the
-// server sent `starts_at` counts as started once this has passed.
-const EVENT_LEAD_MAX = 60 * 60_000;
-export function eventStarted(n: Notification) {
-  if (n.kind !== "event_reminder") return false;
-  const starts = parseTime(n.data?.starts_at)?.getTime() ?? (parseTime(n.created_at)?.getTime() ?? NaN) + EVENT_LEAD_MAX;
-  return clockNow() >= starts;
-}
+// The server's longest leads, in milliseconds. A reminder made before the
+// server sent `starts_at` counts as started once its lead has passed.
+const LEAD_MAX: Record<string, number> = { event_reminder: 60 * 60_000, task_reminder: 7 * 24 * 60 * 60_000 };
+// A task with only a due day is "Due …" and never starts.
+const legacyStart = (n: Notification) => (n.body?.startsWith("Starts at ") ? (parseTime(n.created_at)?.getTime() ?? NaN) + (LEAD_MAX[n.kind] ?? NaN) : NaN);
+// Whether the time a reminder gives has passed.
+export const startPassed = (n: Notification) => clockNow() >= (parseTime(n.data?.starts_at)?.getTime() ?? legacyStart(n));
+// An event that has started needs nothing more, unlike a task.
+export const eventStarted = (n: Notification) => n.kind === "event_reminder" && startPassed(n);
 export const needsAttention = (n: Notification, started = eventStarted(n)) => n.read_at == null && !isRoutineNotification(n) && !started;
 // Kinds whose notifications of one workflow share a row, and count as one.
 const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];

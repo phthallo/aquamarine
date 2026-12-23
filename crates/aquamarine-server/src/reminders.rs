@@ -5,10 +5,10 @@
 //! is also reminded of every event that starts at a time, the member's
 //! `event_reminder` minutes before it. The same job releases notifications
 //! held for quiet hours and digests.
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::queue::Failure;
@@ -64,18 +64,34 @@ fn starts_at(at: NaiveDateTime, zone: Tz, workspace: &Value) -> String {
     format!("Starts at {}", local.format(clock))
 }
 
-/// What a reminder says under the task's title: when the task is.
+/// What a reminder sent at `now` says under the task's title: when the task
+/// is. A time on another day names the day.
 fn when(
     scheduled_at: Option<NaiveDateTime>,
     due_on: Option<NaiveDate>,
+    now: NaiveDateTime,
     zone: Tz,
     workspace: &Value,
 ) -> String {
+    let named = |day: NaiveDate| day.format("%a %-d %b");
+    let local = |at: NaiveDateTime| zone.from_utc_datetime(&at).date_naive();
     match (scheduled_at, due_on) {
-        (Some(at), _) => starts_at(at, zone, workspace),
-        (None, Some(day)) => format!("Due {}", day.format("%a %-d %b")),
+        (Some(at), _) if local(at) == local(now) => starts_at(at, zone, workspace),
+        (Some(at), _) => format!("{} on {}", starts_at(at, zone, workspace), named(local(at))),
+        (None, Some(day)) => format!("Due {}", named(day)),
         (None, None) => String::new(),
     }
+}
+
+/// Clients word a reminder by the start in its `data`, as past once that
+/// has passed.
+async fn set_data(conn: &mut PgConnection, id: Uuid, data: Value) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE notifications SET data = $2 WHERE id = $1")
+        .bind(id)
+        .bind(data)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// The `REMINDERS_DUE` job, once a minute.
@@ -84,6 +100,7 @@ pub(crate) async fn send_due(pool: &PgPool) -> Result<(), Failure> {
     // held notifications waiting.
     notifications::release_due(pool).await?;
     send_tasks(pool).await?;
+    withdraw_moved(pool).await?;
     send_events(pool).await?;
     Ok(())
 }
@@ -128,7 +145,7 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
         let mut sent = false;
         if now - at <= LATE {
             let title: String = row.try_get("title")?;
-            let body = when(scheduled_at, due_on, zone, &stored);
+            let body = when(scheduled_at, due_on, now, zone, &stored);
             let path = format!("/{account}/tasks/{id}");
             // The assignee is reminded, else the member who set the
             // reminder. A member who left the workspace gets nothing; with
@@ -146,9 +163,9 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
                 None => None,
             };
             sent = user.is_none() || member.is_some();
-            match (user, member) {
+            let notification = match (user, member) {
                 (Some(_), Some(user)) => {
-                    notifications::notify_member(
+                    let id = notifications::notify_member(
                         &mut tx,
                         ForMember {
                             account,
@@ -160,10 +177,11 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
                         },
                     )
                     .await?;
+                    Some(id)
                 }
-                (Some(_), None) => {}
+                (Some(_), None) => None,
                 (None, _) => {
-                    notifications::notify_all(
+                    let id = notifications::notify_all(
                         &mut tx,
                         account,
                         notifications::TASK_REMINDER,
@@ -172,7 +190,12 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
                         &path,
                     )
                     .await?;
+                    Some(id)
                 }
+            };
+            if let (Some(id), Some(at)) = (notification, scheduled_at) {
+                let data = json!({ "starts_at": time::json(at, zone) });
+                set_data(&mut tx, id, data).await?;
             }
         }
         sqlx::query(&format!(
@@ -221,13 +244,88 @@ fn event_title(event: &calendar::Starting) -> &str {
     }
 }
 
+/// The occurrences that a member may be reminded of at `now`.
+fn soon(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
+    (now - EVENT_LATE, now + TimeDelta::minutes(EVENT_LEAD_MAX))
+}
+
+/// Deletes the reminders of occurrences that no longer start when they say,
+/// because the event was moved, deleted or made all-day. One for a start more
+/// than [`EVENT_LATE`] ago stays. The claim goes too, so an event moved back
+/// is reminded of again.
+async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
+    let now = time::now();
+    let (from, to) = soon(now);
+    // No reminder of a start after `from` was made before this.
+    let since = from - TimeDelta::minutes(EVENT_LEAD_MAX);
+    let accounts: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT account_id FROM notifications \
+         WHERE kind = 'event_reminder' AND created_at >= $1",
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    for account in accounts {
+        let mut tx = pool.begin().await?;
+        let zone = time::zone_of(&preferences::of_account(&mut tx, account).await?);
+        let events = calendar::starting(&mut tx, account, (from, to), zone).await?;
+        let sent: Vec<(Uuid, Option<Uuid>, Value)> = sqlx::query_as(
+            "SELECT id, user_id, data FROM notifications \
+             WHERE account_id = $1 AND kind = 'event_reminder' AND created_at >= $2 \
+             AND data ? 'event_id'",
+        )
+        .bind(account)
+        .bind(since)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut moved = Vec::new();
+        for (id, user, data) in sent {
+            let text = |key: &str| data[key].as_str().unwrap_or_default();
+            let (Ok(event), Ok(starts)) = (
+                Uuid::parse_str(text("event_id")),
+                DateTime::parse_from_rfc3339(text("starts_at")),
+            ) else {
+                continue;
+            };
+            // `data` keeps the start to the millisecond.
+            let starts = starts.naive_utc();
+            let next = starts + TimeDelta::milliseconds(1);
+            let stands = events
+                .iter()
+                .any(|e| e.id == event && !e.all_day && (starts..next).contains(&e.starts_at));
+            if starts < from || stands {
+                continue;
+            }
+            sqlx::query(
+                "DELETE FROM event_reminders WHERE event_id = $1 AND user_id = $2 \
+                 AND starts_at >= $3 AND starts_at < $4",
+            )
+            .bind(event)
+            .bind(user)
+            .bind(starts)
+            .bind(next)
+            .execute(&mut *tx)
+            .await?;
+            moved.push(id);
+        }
+        let deleted: Vec<(Uuid, Uuid)> =
+            sqlx::query_as("DELETE FROM notifications WHERE id = ANY($1) RETURNING account_id, id")
+                .bind(&moved)
+                .fetch_all(&mut *tx)
+                .await?;
+        notifications::log_deleted(&mut tx, deleted).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 /// Reminds each member of the events starting soon. All-day events get
 /// none, nor does an event made for a task that has a reminder of its own.
 /// A repeating event's occurrences are each reminded once: the
 /// `event_reminders` row is claimed in the transaction that sends it.
 async fn send_events(pool: &PgPool) -> Result<(), Failure> {
     let now = time::now();
-    let (from, to) = (now - EVENT_LATE, now + TimeDelta::minutes(EVENT_LEAD_MAX));
+    let (from, to) = soon(now);
     sqlx::query("DELETE FROM event_reminders WHERE starts_at < $1")
         .bind(now - TimeDelta::days(1))
         .execute(pool)
@@ -304,12 +402,9 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
                     },
                 )
                 .await?;
-                // Clients word the reminder as past once this has passed.
-                sqlx::query("UPDATE notifications SET data = $2 WHERE id = $1")
-                    .bind(id)
-                    .bind(json!({ "starts_at": time::json(event.starts_at, zone) }))
-                    .execute(&mut *tx)
-                    .await?;
+                let starts = time::json(event.starts_at, zone);
+                let data = json!({ "starts_at": starts, "event_id": event.id });
+                set_data(&mut tx, id, data).await?;
             }
         }
         tx.commit().await?;
@@ -349,6 +444,22 @@ mod tests {
             Some(at("2026-12-10 20:30"))
         );
         assert_eq!(work_start(&serde_json::json!({})), DAY_START);
+    }
+
+    #[test]
+    fn a_tasks_reminder_names_the_day_when_the_task_starts_on_another_one() {
+        let zone = time::zone("Australia/Sydney");
+        let now = at("2026-12-16 05:00");
+        let cases = [
+            ("2026-12-16 12:30", "Starts at 23:30"),
+            // The same day in UTC, the next one in Sydney.
+            ("2026-12-16 13:30", "Starts at 00:30 on Thu 17 Dec"),
+            ("2026-12-18 05:00", "Starts at 16:00 on Fri 18 Dec"),
+        ];
+        for (starts, body) in cases {
+            let said = when(Some(at(starts)), None, now, zone, &json!({}));
+            assert_eq!(said, body, "{starts}");
+        }
     }
 
     #[test]

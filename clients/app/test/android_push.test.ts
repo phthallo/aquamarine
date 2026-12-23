@@ -164,12 +164,16 @@ describe("push on Android", () => {
     expect(did("register")).toEqual([]);
   });
 
-  it("takes a read notification off the phone", async () => {
+  it("takes a read or deleted notification off the phone", async () => {
     const { store, did } = await phone();
     await settle();
     remind(store, "n1", { read_at: new Date().toISOString() });
     remind(store, "n2");
+    remind(store, "n3");
     await vi.waitFor(() => expect(did("read").at(-1)).toEqual({ do: "read", ids: ["n1"] }));
+    store.apply({ id: 1, type: "Notification", record_id: "n3", action: "deleted", record: null });
+    store.changed();
+    await vi.waitFor(() => expect(did("read").at(-1)).toEqual({ do: "read", ids: ["n1", "n3"] }));
   });
 
   it("follows a permission changed in Android's settings", async () => {

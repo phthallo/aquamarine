@@ -42,9 +42,7 @@ export async function unregister() {
   answer?.(null);
 }
 
-export function closeRead(store: Store) {
-  send({ do: "read", ids: [...store.notifications.values()].filter((n) => n.read_at).map((n) => n.id) });
-}
+export const close = (ids: string[]) => send({ do: "read", ids });
 
 export function watchDevicePush(store: Store) {
   const push = window.aquamarinePush;

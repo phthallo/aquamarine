@@ -117,6 +117,7 @@ export abstract class StoreState extends EventTarget {
   notifications = new Map<string, Notification>();
   // Made on this device since it started, with `actions`; never synced.
   protected notices = new Map<string, Notification>();
+  protected _crashNotice: Notification | null = null;
   // The server's last answer per "from:to" range, oldest first.
   calendars = new Map<string, Calendar>();
   // GET /calendar requests in flight, shared by the views asking for the
@@ -131,6 +132,8 @@ export abstract class StoreState extends EventTarget {
   syncedAt: Date | null = null;
   // Notes deleted on this device since the app started.
   readonly deletedPages = new Set<string>();
+  // Notifications that the server deleted since the app started.
+  readonly deletedNotifications = new Set<string>();
   // Counts extension record changes from the feed, so an open extension tab
   // knows to render again.
   extensionRecordsVersion = 0;

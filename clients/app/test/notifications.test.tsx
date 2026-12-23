@@ -296,6 +296,37 @@ describe("notifications popover", () => {
     expect(store.attentionCount).toBe(1);
   });
 
+  it("names the day of a reminder's start when it isn't today, and keeps counting a task whose start has passed", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-15T14:31:00Z"));
+    onTestFinished(() => now.mockRestore());
+    // The server's words are in the member's time format when it was sent.
+    const reminder = (id: string, minute: number, starts_at?: string) => ({ id, kind: "task_reminder", title: id, body: starts_at ? "Starts at 09:00" : "Due today", path: `/a1/tasks/${id}`, read_at: null, created_at: `2026-12-15T14:${minute}:00Z`, ...(starts_at ? { data: { starts_at } } : {}) });
+    const server = fakeServer({ preferences: { timezone: "Australia/Sydney", time_format: "24h" }, notifications: [
+      reminder("Later today", 30, "2026-12-15T22:00:00Z"),
+      reminder("Tomorrow", 29, "2026-12-16T22:00:00Z"),
+      reminder("Friday", 28, "2026-12-18T05:00:00Z"),
+      reminder("Passed", 27, "2026-12-15T14:30:00Z"),
+      reminder("Passed yesterday", 26, "2026-12-15T12:00:00Z"),
+      reminder("Untimed", 25),
+      // Stored before reminders carried `starts_at`: at most 7 days ahead.
+      { ...reminder("Old", 24), body: "Starts at 02:43", created_at: "2026-12-08T14:32:00Z" },
+      { ...reminder("Older", 23), body: "Starts at 02:43", created_at: "2026-12-08T14:30:00Z" },
+      { id: "f1", kind: "workflow_failed", title: "Inbox sort failed", body: null, path: "/a1/settings/ai?workflow=w1", read_at: null, created_at: "2026-12-15T14:00:00Z" }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = document.createElement("div");
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); store.stop(); });
+    expect([...el.querySelectorAll(".notif")].map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".text")?.textContent])).toEqual([
+      ["Later today", "Starts at 09:00"], ["Tomorrow", "Starts at 09:00 tomorrow"], ["Friday", "Starts at 16:00 on Fri 18"],
+      ["Passed", "Was due to start at 01:30"], ["Passed yesterday", "Was due to start at 23:00 yesterday"],
+      ["Untimed", "Due today"], ["Inbox sort failed", undefined],
+      ["Old", "Starts at 02:43"], ["Older", "Was due to start at 02:43"]
+    ]);
+    expect(store.attentionCount).toBe(9);
+  });
+
   it("leaves sent notifications out of Not by you, and gives its times as the list does", async () => {
     const at = new Date(Date.now() - 4 * 3_600_000).toISOString();
     const action = (id: string, tool: string, summary: string, title: string) => ({ id, tool, summary, arguments: { title }, status: "applied", error: null, remote: false, server: null, undoable: false, client: null });
@@ -494,6 +525,14 @@ describe("the crash report question", () => {
     await vi.waitFor(() => expect(row()).toBeUndefined());
     expect(server.state.requests.some((r: { method: string; path: string; body?: { diagnostics_consent?: string } }) => r.method === "PATCH" && r.path === "/me" && r.body?.diagnostics_consent === "granted")).toBe(true);
     expect(store.unreadCount).toBe(0);
+  });
+
+  it("keeps the focus on its button when something else in the list changes", async () => {
+    const { store, button } = await show({ notifications });
+    const settings = button("Settings");
+    settings.focus();
+    await store.markNotification("n2");
+    expect(document.activeElement).toBe(settings);
   });
 
   it("waits through a joining member's steps, and Settings marks it read without answering", async () => {
