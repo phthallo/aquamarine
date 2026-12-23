@@ -5,6 +5,7 @@
 import type { AiAction, AiRun, CalendarEvent, Change, FocusSession, Me, Page, Project, Task } from "../types";
 import { STARTER_SETS, SET_NAMES, addDays, at, eventDay, noteBody, ymd, type StarterSet } from "./starter";
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
+import { planTasks } from "./plan";
 import { CLIENT_VERSION } from "../diagnostics";
 import { isClosed } from "../task_status";
 
@@ -151,6 +152,7 @@ export class DemoBackend extends EventTarget {
   private storage: Storage & { written?(): Promise<void> };
   // Runs of this page load; a reload starts the conversation over, as the app does.
   private runs = new Map<string, Started>();
+  private counted = { kind: "", at: 0 };
 
   constructor(storage: Storage & { written?(): Promise<void> }, today = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
     super();
@@ -330,6 +332,13 @@ export class DemoBackend extends EventTarget {
     return { ...action, status: "undone" };
   }
 
+  // One action can send a request for each task, as Undo does after Autoplan,
+  // so requests of one kind less than a second apart count once.
+  private count(kind: string) {
+    if (kind !== this.counted.kind || Date.now() - this.counted.at > 1000) this.state.writes++;
+    this.counted = { kind, at: Date.now() };
+  }
+
   // The fetch stand-in.
   fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
@@ -342,7 +351,7 @@ export class DemoBackend extends EventTarget {
     }
     const answer = this.answer(method, path, url.searchParams, body ?? {});
     if (method !== "GET" && answer.status < 400) {
-      if (/^\/(tasks|pages|projects|calendar_events|captures)\b/.test(path) && !/\/suggestion_decisions\b/.test(path)) this.state.writes++;
+      if (/^\/(tasks|pages|projects|calendar_events|captures)\b/.test(path) && !/\/suggestion_decisions\b/.test(path) && !body?.preview) this.count(`${method} ${path.replace(/^(\/\w+\/)[^/]+/, "$1")}`);
       this.save();
       this.dispatchEvent(new Event("write"));
     }
@@ -488,6 +497,13 @@ export class DemoBackend extends EventTarget {
       for (const t of s.tasks) if (body.ids?.includes(t.id)) this.changeTask(t, { position: body.ids.indexOf(t.id), ...(body.board_column != null ? { board_column: body.board_column } : {}) });
       return json(null, 204);
     }
+    if (path === "/tasks/autoplan") {
+      const plan = planTasks(s.tasks, s.events, s.preferences, body);
+      if (!plan.preview) {
+        for (const p of plan.placements) this.changeTask(s.tasks.find((t) => t.id === p.id)!, { scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes });
+      }
+      return json(plan);
+    }
     if (path === "/captures") {
       const bullet = /^\s*(?:[-*•]|\d+[.)]|\[ \]|\[x\])\s+/i;
       const lines = String(body.text || "").split("\n").map((l) => l.trim()).filter(Boolean);
@@ -503,10 +519,10 @@ export class DemoBackend extends EventTarget {
       const task = s.tasks.find((t) => t.id === taskAction[1]);
       if (!task) return refuse(404, "Not found");
       const attrs: Record<string, Partial<Task>> = {
-        complete: { status: "done", completed_at: now() },
-        wont_do: { status: "wont_do", completed_at: null },
+        complete: { status: "done", completed_at: now(), paused_at: null },
+        wont_do: { status: "wont_do", completed_at: null, paused_at: null },
         reopen: { status: "inbox", completed_at: null },
-        pause: {}, resume: {},
+        pause: { paused_at: now() }, resume: { paused_at: null },
         unschedule: { scheduled_at: null }
       };
       return json(this.changeTask(task, attrs[taskAction[2]]));
