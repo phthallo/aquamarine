@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -15,13 +15,13 @@ const items: NavItem[] = [
   { route: "focus", label: "Focus", icon, optional: true }
 ];
 
-async function mount(sidebar: object = {}, editing = false, role = "owner") {
+async function mount(sidebar: object = {}, editing = false, role = "owner", over: { items?: NavItem[]; route?: string; collapsed?: boolean } = {}) {
   const server = fakeServer({ preferences: { sidebar }, role });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const root = document.createElement("div");
   document.body.append(root);
-  const dispose = render(() => <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} editing={editing} />, root);
+  const dispose = render(() => <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} editing={editing} {...over} />, root);
   const links = () => [...root.querySelectorAll("nav a:not(.nav-add)")].map((a) => a.textContent);
   return { server, store, root, links, dispose };
 }
@@ -109,6 +109,33 @@ describe("icons that don't fit the column", () => {
       [0, 5, 3, [3]]
     ];
     for (const [slots, count, current, kept] of cases) expect(keptIcons(slots, count, current)).toEqual(kept);
+  });
+});
+
+describe("the More button", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it("shows and names what waits in it, and lists its screens as links", async () => {
+    // A column with room for two of its three 44px icons.
+    vi.stubGlobal("ResizeObserver", class { constructor(private measure: (entries: unknown[]) => void) {} observe() { this.measure([]); } disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.tagName === "NAV" ? 132 : 44; });
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(88);
+    const [waiting, setWaiting] = createSignal("2 need you");
+    const { root, links, dispose } = await mount({}, false, "owner", { route: "tasks", collapsed: true, items: [{ ...items[0]!, waiting }, ...items.slice(1)] });
+    expect(links()).toEqual(["Tasks"]);
+    const button = root.querySelector<HTMLElement>("button.nav")!;
+    expect(button.getAttribute("aria-label")).toBe("More, Today, 2 need you");
+    expect(button.querySelector(".presence-dot")).not.toBeNull();
+
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector("[role=menu]")).not.toBeNull());
+    expect([...document.querySelectorAll("[role=menuitem]")].map((i) => [i.textContent, i.getAttribute("href")]))
+      .toEqual([["Today, 2 need you", "#/today"], ["Add extensions", "#/settings/extensions"]]);
+
+    setWaiting("");
+    expect(button.getAttribute("aria-label")).toBe("More");
+    expect(button.querySelector(".presence-dot")).toBeNull();
+    dispose();
   });
 });
 
