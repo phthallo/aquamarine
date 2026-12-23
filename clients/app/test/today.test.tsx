@@ -128,6 +128,128 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  describe("the Overdue chip", () => {
+    const late = (id: string, title: string, more = {}) => ({ id, title, status: "planned", due_on: "2026-11-01", tags: [], ...more });
+    // `overdue` is what /today lists; it stays the same for the whole test.
+    async function chipFor(overdue: ReturnType<typeof late>[], others: object[] = []) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 10, 3, 15, 0));
+      const server = fakeServer({ preferences: { work_start: "09:00", work_end: "17:00" }, tasks: [...overdue, ...others] });
+      const answer = server.fetch;
+      server.fetch = async (url: string, init?: RequestInit) => {
+        const response = await answer(url, init);
+        return new URL(url).pathname.endsWith("/today") ? new Response(JSON.stringify({ ...await response.json(), overdue }), { status: 200, headers: { "Content-Type": "application/json" } }) : response;
+      };
+      const { screen, store } = await mount({}, signedIn(), server);
+      const chip = () => screen.el.querySelector<HTMLButtonElement>(".q-link");
+      const reads = (words: string | undefined) => vi.waitFor(() => expect(chip()?.getAttribute("aria-label")).toBe(words));
+      return { server, screen, store, chip, reads };
+    }
+
+    it("counts each late task once, whether Replan plans it, it waits on another or its time ended today", async () => {
+      const missed = { id: "t3", title: "Tidy desk", status: "planned", scheduled_at: new Date(2026, 10, 3, 9).toISOString(), duration_minutes: 30, tags: [] };
+      const { screen, chip, reads } = await chipFor([late("t1", "Send invoice"), late("t2", "Post the parcel", { blocked_by: ["t1"] })], [missed]);
+      await reads("Overdue, 3 tasks");
+      chip()!.click();
+      await vi.waitFor(() => expect(document.querySelector(".q-replan span")?.textContent).toBe("Overdue tasks"));
+      expect(document.querySelector(".q-pager")?.textContent).toContain("1 of 2");
+      screen.dispose!();
+    });
+
+    it("calls a late task that waits on another one overdue", async () => {
+      const { screen, chip, reads } = await chipFor([late("t2", "Post the parcel", { blocked_by: ["t1"] })], [{ id: "t1", title: "Buy a box", status: "inbox", tags: [] }]);
+      await reads("Overdue, 1 task");
+      expect(chip()!.textContent).toBe("Overdue");
+      screen.dispose!();
+    });
+
+    it("clears a time that has passed with Do today, and puts both back with Undo", async () => {
+      const timed = new Date(2026, 10, 2, 9).toISOString();
+      const { screen, store, chip, reads } = await chipFor([late("t1", "Send invoice", { scheduled_at: timed }), late("t2", "Call the bank")]);
+      await reads("Overdue, 2 tasks");
+      chip()!.click();
+      await vi.waitFor(() => expect(document.querySelector(".q-pop .q-title")?.textContent).toBe("Send invoice"));
+      button(document.querySelector(".q-pop")!, "Do today").click();
+      await reads("Overdue, 1 task");
+      expect(store.tasks.get("t1")).toMatchObject({ due_on: "2026-11-03", scheduled_at: null });
+      await vi.waitFor(() => button(document.getElementById("note")!, "Undo").click());
+      await reads("Overdue, 2 tasks");
+      expect(store.tasks.get("t1")).toMatchObject({ due_on: "2026-11-01", scheduled_at: timed });
+      screen.dispose!();
+    });
+
+    it("refuses to undo an answer once the task has a newer due date, and does not ask again", async () => {
+      const { screen, store, chip, reads } = await chipFor([late("t1", "Send invoice"), late("t2", "Call the bank")]);
+      await reads("Overdue, 2 tasks");
+      chip()!.click();
+      await vi.waitFor(() => button(document.querySelector(".q-pop")!, "Do today").click());
+      await reads("Overdue, 1 task");
+      const undo = await vi.waitFor(() => button(document.getElementById("note")!, "Undo"));
+      await store.updateTask("t1", { due_on: "2026-11-09" });
+      undo.click();
+      await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toMatch(/edited|changed/i));
+      expect(store.tasks.get("t1")!.due_on).toBe("2026-11-09");
+      expect(chip()!.getAttribute("aria-label")).toBe("Overdue, 1 task");
+      screen.dispose!();
+    });
+
+    // The server copies the time of a finished task to its next occurrence.
+    it("keeps the clock time of a repeating task with Do today, and asks again after Undo", async () => {
+      const at = (day: number) => new Date(2026, 10, day, 8).toISOString();
+      const { screen, store, chip, reads } = await chipFor([late("t1", "Water plants", { scheduled_at: at(2), recurrence: "daily" })]);
+      await reads("Overdue, 1 task");
+      chip()!.click();
+      await vi.waitFor(() => button(document.querySelector(".q-pop")!, "Do today").click());
+      await vi.waitFor(() => expect(chip()).toBeNull());
+      expect(store.tasks.get("t1")).toMatchObject({ due_on: "2026-11-03", scheduled_at: at(3) });
+      await vi.waitFor(() => button(document.getElementById("note")!, "Undo").click());
+      await reads("Overdue, 1 task");
+      expect(store.tasks.get("t1")).toMatchObject({ due_on: "2026-11-01", scheduled_at: at(2) });
+      expect(document.querySelector(".q-pop")).toBeNull();
+      screen.dispose!();
+    });
+
+    it("says nothing is overdue for one missed block beside a How long question", async () => {
+      const missed = { id: "t1", title: "Tidy desk", status: "planned", scheduled_at: new Date(2026, 10, 3, 9).toISOString(), duration_minutes: 30, tags: [] };
+      const finished = { id: "t2", title: "Call the bank", status: "done", completed_at: new Date(2026, 10, 3, 12).toISOString(), estimated_minutes: 60, duration_minutes: 60, tags: [] };
+      const { screen, chip, reads } = await chipFor([], [missed, finished]);
+      await reads("How long, 1 task");
+      expect(chip()!.textContent).toBe("How long?");
+      screen.dispose!();
+    });
+
+    it.each<[string, (store: Store) => unknown]>([
+      ["finished", (store) => store.completeTask("t1")],
+      ["deleted", (store) => store.holdDelete("task", "t1")],
+      ["snoozed", (store) => store.updateTask("t1", { snoozed_until: new Date(2026, 10, 4).toISOString() })]
+    ])("drops a task %s while the card is open, and stays on the task shown", async (_, leave) => {
+      const { screen, store, chip, reads } = await chipFor([late("t1", "Send invoice"), late("t2", "Call the bank"), late("t3", "Post the parcel")]);
+      await reads("Overdue, 3 tasks");
+      chip()!.click();
+      const title = () => document.querySelector(".q-pop .q-title")?.textContent;
+      await vi.waitFor(() => expect(title()).toBe("Send invoice"));
+      button(document.querySelector(".q-pop")!, "Next question").click();
+      await vi.waitFor(() => expect(title()).toBe("Call the bank"));
+      await leave(store);
+      await vi.waitFor(() => expect(document.querySelector(".q-pager")?.textContent).toContain("1 of 2"));
+      expect(title()).toBe("Call the bank");
+      screen.dispose!();
+    });
+
+    it("closes the card when its only task is finished elsewhere", async () => {
+      const { screen, store, chip, reads } = await chipFor([late("t1", "Send invoice")]);
+      await reads("Overdue, 1 task");
+      chip()!.click();
+      await vi.waitFor(() => expect(document.querySelector(".q-pop")).not.toBeNull());
+      await store.completeTask("t1");
+      await vi.waitFor(() => expect(chip()).toBeNull());
+      await store.reopenTask("t1");
+      await reads("Overdue, 1 task");
+      expect(chip()!.getAttribute("aria-expanded")).toBe("false");
+      screen.dispose!();
+    });
+  });
+
   it("asks how long a finished task took, saves one tap with Undo, skips, and stays quiet with the preference off", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 15, 0));
