@@ -36,9 +36,11 @@ or run to write this update.
   `it(` and `test(` calls in 167 files under `clients/app/test`.
 - Deploy: `.github/workflows/image.yml` builds the web app, the server and
   the runner, and pushes the server image (with the web app inside) and the
-  runner image to ghcr. Its deploy job waits for CI to pass on the commit,
-  moves the `latest` tag and posts to the Coolify deploy endpoint. The
-  `latest` tag follows `main`. `.github/workflows/release.yml` builds the
+  runner image to ghcr. Once CI passes on the commit, its deploy job moves the
+  `latest` tag, posts to the Coolify deploy endpoint and waits until
+  production runs the commit. Deploys run one at a time, and a commit older
+  than the one in production isn't deployed. The `latest` tag follows `main`.
+  `.github/workflows/release.yml` builds the
   desktop app (deb, rpm and AppImage), a signed Android APK, the server, the
   runner and the web app for a release tag. When the repository has the
   `TAURI_SIGNING_PRIVATE_KEY` secret and `tauri.conf.json` has the matching
