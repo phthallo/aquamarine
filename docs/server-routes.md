@@ -70,6 +70,8 @@ in `.github/workflows/ci.yml` does. The Gmail cases need
 values there.
 
 - Without `CONTRACT_BASE_URL` the suite skips.
+- `CONTRACT_SHARD=2/3` runs the second of three parts. CI runs each part
+  against its own server and database.
 - It refuses a database whose name does not contain "contract".
 - Each case seeds its own users and workspace by SQL, so the database never
   needs truncating and cases are independent.
