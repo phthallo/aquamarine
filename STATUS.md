@@ -40,7 +40,11 @@ or run to write this update.
   moves the `latest` tag and posts to the Coolify deploy endpoint. The
   `latest` tag follows `main`. `.github/workflows/release.yml` builds the
   desktop app (deb, rpm and AppImage), a signed Android APK, the server, the
-  runner and the web app for a release tag. The steps for the switch from
+  runner and the web app for a release tag. When the repository has the
+  `TAURI_SIGNING_PRIVATE_KEY` secret and `tauri.conf.json` has the matching
+  public key, it also signs the desktop bundles and publishes `latest.json`
+  (`script/update-manifest.mjs`), which `/download/latest.json` redirects to
+  for in-app updates. The apps don't read it yet. The steps for the switch from
   Rails are in `docs/rewrite/cutover.md`.
 - Client: one SolidJS and TypeScript app in `clients/app` (Kobalte and
   Tailwind 4 components in `src/ui`), built by Vite for the Tauri 2 desktop
