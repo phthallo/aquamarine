@@ -1795,8 +1795,8 @@ fn suggestion_decisions(env: &Env) -> Outcome {
     let counts = ws.get("/suggestion_decisions/counts")?;
     counts.status(200)?;
     if counts.body
-        != json!({ "task": { "accepted": 1, "skipped": 1, "streak": 1 },
-                   "link": { "accepted": 1, "skipped": 0, "streak": 1 } })
+        != json!({ "task": { "accepted": 1, "skipped": 1, "streak": 1, "last": [false, true] },
+                   "link": { "accepted": 1, "skipped": 0, "streak": 1, "last": [true] } })
     {
         return Err(format!("counts: {}", counts.body));
     }
@@ -1806,8 +1806,10 @@ fn suggestion_decisions(env: &Env) -> Outcome {
     if ids.contains(&json!(dismissed)) || ids.len() != 4 {
         return Err(format!("after the delete the page lists {ids:?}"));
     }
-    ws.get("/suggestion_decisions/counts")?
-        .same("/task", json!({ "accepted": 1, "skipped": 0, "streak": 1 }))?;
+    ws.get("/suggestion_decisions/counts")?.same(
+        "/task",
+        json!({ "accepted": 1, "skipped": 0, "streak": 1, "last": [true] }),
+    )?;
 
     // An Undo ends the streak; the next accept starts a new one.
     ws.patch(&format!("{path}/{chosen}"), json!({ "decision": "undone" }))?
@@ -1816,8 +1818,22 @@ fn suggestion_decisions(env: &Env) -> Outcome {
         &path,
         json!({ "kind": "task", "decision": "accepted", "data": { "text": "Sow peas" } }),
     )?;
-    ws.get("/suggestion_decisions/counts")?
-        .same("/task", json!({ "accepted": 1, "skipped": 1, "streak": 1 }))?;
+    ws.get("/suggestion_decisions/counts")?.same(
+        "/task",
+        json!({ "accepted": 1, "skipped": 1, "streak": 1, "last": [false, true] }),
+    )?;
+
+    // Only the last 30 of a kind count, but the streak goes on past them.
+    for n in 0..30 {
+        ws.create(
+            &path,
+            json!({ "kind": "task", "decision": "accepted", "data": { "text": format!("Bed {n}") } }),
+        )?;
+    }
+    ws.get("/suggestion_decisions/counts")?.same(
+        "/task",
+        json!({ "accepted": 30, "skipped": 0, "streak": 31, "last": vec![true; 30] }),
+    )?;
 
     // People dismissed on any page, for hiding them in every note.
     let other = ws.create("/pages", json!({ "title": "Band", "body": "" }))?;

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { askLater, keepAskLater } from "../src/ask_later";
-import type { Store } from "../src/store";
+import { Store } from "../src/store";
+import { countSuggestion, suggestionCounts } from "../src/suggest_setting";
+import { memoryStorage } from "./fake_server.js";
 import { decide, linkWins } from "../src/suggest_policy";
 import { linkBeside, linkBounds, localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
 import { datePhrases } from "../src/date_phrases";
@@ -31,10 +33,32 @@ describe("suggestion policy", () => {
     expect(auto("person", 0.9)).toBe("auto");
   });
 
-  it("moves p toward what was accepted and skipped on this device", () => {
-    const p = 0.3;
-    expect(decide({ kind: "link", p, autonomy: "suggest", moment: "settle" })).toBe("show");
-    expect(decide({ kind: "link", p, autonomy: "suggest", moment: "settle", counts: { accepted: 0, skipped: 20 } })).toBe("hide");
+  // What was skipped decides what shows mid-sentence and what Auto applies,
+  // and takes only weak guesses off a finished line.
+  it.each([
+    ["link", 0.9, { accepted: 0, skipped: 30 }, ["show", "hide", "show"]],
+    ["event", 0.5, { accepted: 0, skipped: 30 }, ["show", "hide", "show"]],
+    ["event", 0.35, { accepted: 0, skipped: 30 }, ["hide", "hide", "hide"]],
+    ["event", 0.35, { accepted: 0, skipped: 0 }, ["show", "hide", "show"]],
+    ["event", 0.9, { accepted: 30, skipped: 0 }, ["show", "show", "auto"]],
+    ["link", 0.2, { accepted: 30, skipped: 0 }, ["show", "show", "auto"]]
+  ] as const)("%s at %d with %o: on a finished line, mid-sentence, on Auto", (kind, p, counts, shown) => {
+    const at = (autonomy: "suggest" | "auto", moment: "settle" | "typing") => decide({ kind, p, autonomy, moment, counts });
+    expect([at("suggest", "settle"), at("suggest", "typing"), at("auto", "settle")]).toEqual(shown);
+  });
+
+  it("counts only the last 30 of a kind on this device, and a run of accepts past them", () => {
+    localStorage.clear();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }));
+    const count = (times: number, accepted: boolean) => { for (let i = 0; i < times; i++) countSuggestion(store, "event", accepted); };
+    count(200, false);
+    count(5, true);
+    expect(suggestionCounts(store).event).toMatchObject({ accepted: 5, skipped: 25, streak: 5 });
+    count(30, true);
+    expect(suggestionCounts(store).event).toMatchObject({ accepted: 30, skipped: 0, streak: 35 });
+    // An Undo turns the accept it follows into a skip.
+    countSuggestion(store, "event", false, { instead: true });
+    expect(suggestionCounts(store).event).toMatchObject({ accepted: 29, skipped: 1, streak: 0 });
   });
 
   it("prefers linking to an existing record once it is likely the same thing", () => {
