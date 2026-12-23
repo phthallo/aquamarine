@@ -48,8 +48,9 @@ pub fn day(word: &str) -> Option<&'static str> {
     match word {
         "2moro" | "2morro" | "2morrow" | "2mrw" | "tmrrw" | "tomoz" => return Some("tomorrow"),
         "wensday" | "wendsday" | "wenesday" => return Some("wednesday"),
-        "sundae" | "sundry" | "sunray" | "sunway" | "sunay" | "sunda" | "monda" | "munday"
-        | "frida" | "thursby" | "thurstan" | "saturnal" | "saturity" | "tomorrower" => {
+        "sundae" | "sundry" | "sunray" | "sunway" | "sunay" | "sunda" | "sundar" | "monda"
+        | "munday" | "manday" | "frida" | "thursby" | "thurstan" | "saturnal" | "saturity"
+        | "tomorrower" => {
             return None;
         }
         _ => {}
