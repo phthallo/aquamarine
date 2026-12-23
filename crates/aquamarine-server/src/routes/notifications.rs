@@ -216,7 +216,23 @@ async fn insert(
     body: Option<&str>,
     path: &str,
 ) -> Result<Uuid, sqlx::Error> {
-    let id: Uuid = sqlx::query_scalar(
+    let id = insert_row(conn, account, user, kind, title, body, path).await?;
+    logged(conn, account, id).await?;
+    Ok(id)
+}
+
+/// Saves a notification without holding, logging or pushing it. The caller
+/// logs it in its own [`Changes`].
+pub(crate) async fn insert_row(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Option<Uuid>,
+    kind: &str,
+    title: &str,
+    body: Option<&str>,
+    path: &str,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
         "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
          updated_at, waits) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING id",
     )
@@ -229,9 +245,7 @@ async fn insert(
     .bind(time::now())
     .bind(kind == workflow_notices::REVIEW)
     .fetch_one(&mut *conn)
-    .await?;
-    logged(conn, account, id).await?;
-    Ok(id)
+    .await
 }
 
 /// Gives a notification a new title, and a new body unless it is `None`
@@ -241,6 +255,21 @@ async fn insert(
 pub(crate) async fn reword(
     conn: &mut PgConnection,
     account: Uuid,
+    id: Uuid,
+    title: &str,
+    body: Option<&str>,
+    waits: Option<bool>,
+) -> Result<(), sqlx::Error> {
+    let mut changes = Changes::new(account);
+    reword_in(conn, &mut changes, id, title, body, waits).await?;
+    let _ = changes.save(conn).await?;
+    Ok(())
+}
+
+/// [`reword`], logged in the caller's `changes`.
+pub(crate) async fn reword_in(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
     id: Uuid,
     title: &str,
     body: Option<&str>,
@@ -261,9 +290,7 @@ pub(crate) async fn reword(
     .await?
     .rows_affected();
     if changed > 0 {
-        let mut changes = Changes::new(account);
         changes.updated("Notification", id);
-        let _ = changes.save(conn).await?;
     }
     Ok(())
 }
@@ -753,7 +780,11 @@ const BUSY_ESTIMATE: TimeDelta = TimeDelta::minutes(30);
 /// or in a meeting, or whose quiet hours or digest it falls in. Reminders,
 /// which are tied to a time, are not held for focus or a meeting.
 /// [`release_due`] releases it.
-async fn hold(conn: &mut PgConnection, account: Uuid, id: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn hold(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
     let row = sqlx::query("SELECT user_id, kind, created_at FROM notifications WHERE id = $1")
         .bind(id)
         .fetch_one(&mut *conn)
@@ -974,6 +1005,7 @@ pub(crate) async fn held_since(
            UNION ALL \
            SELECT 'budget', COUNT(*) FROM notifications n \
            WHERE n.account_id = $1 AND n.user_id = $2 AND n.created_at >= $3 \
+           AND n.kind <> 'task_reminder' \
            AND n.data @> '{\"quiet\": true}'::jsonb) held WHERE count > 0",
     )
     .bind(account)

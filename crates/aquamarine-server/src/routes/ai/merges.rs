@@ -17,7 +17,7 @@ use crate::params::{self, Params};
 use crate::routes::pages::{archive_page, save_page};
 use crate::routes::settings_tags::retag_logged;
 use crate::routes::tasks::{self, Ws};
-use crate::{ApiError, tags, time};
+use crate::{ApiError, reminders, tags, time};
 
 pub(crate) const NOTES_MERGE: &str = "notes_merge";
 pub(crate) const TASKS_MERGE: &str = "tasks_merge";
@@ -379,6 +379,7 @@ async fn merge_tasks(
         changes.updated("Task", *id);
         blocked.push(json!({ "id": id.to_string(), "replaced": !had_into }));
     }
+    reminders::withdraw_merged(conn, changes, from.id).await?;
     let row: Value = sqlx::query_scalar("SELECT to_jsonb(t) FROM tasks t WHERE id = $1")
         .bind(from.id)
         .fetch_one(&mut *conn)
@@ -581,6 +582,7 @@ async fn recreate_task(
     .execute(&mut *conn)
     .await?;
     changes.created("Task", id);
+    reminders::list_restored(conn, changes, account, id).await?;
     let now = time::now();
     sqlx::query(
         "INSERT INTO taggings (account_id, tag_id, taggable_type, taggable_id, created_at, updated_at) \
