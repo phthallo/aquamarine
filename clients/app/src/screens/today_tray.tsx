@@ -124,7 +124,7 @@ export function DayTray(props: {
   const replyOf = (m: CaptureMessage | undefined) => {
     const run = m?.run;
     if (!run) return null;
-    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && b.type !== "workflow" && !(b.type === "text" && !b.text.trim()) && !(b.type === "journal" && !b.text);
+    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && b.type !== "workflow" && b.type !== "journal" && !(b.type === "text" && !b.text.trim());
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };

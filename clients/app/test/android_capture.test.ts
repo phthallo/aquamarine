@@ -274,12 +274,12 @@ describe("text from the phone's capture box", () => {
   });
 
   // Each kept list is one the app may have closed on.
-  it.each(["while the AI was reading", "before its note was listed as saved", "after it was filed"])("has the AI's note and its filing once when the app closed %s", async (closed) => {
+  it.each(["while the AI was reading", "before its links were listed as saved", "after it was filed"])("has the AI's links and its filing once when the app closed %s", async (closed) => {
     const filing = { type: "filing", anchor: null, kind: "note", destination_id: null, title: "Dragon heist", confidence: 0.9, reason: "" };
     const reading = closed === "while the AI was reading";
-    const noted = closed === "before its note was listed as saved";
+    const noted = closed === "before its links were listed as saved";
     const { server, phone, prompts, storage, start, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "the dragon steals the crown" }],
-      { blocks: [{ type: "journal", text: "A dragon theft.", links: [] }, ...(noted ? [] : [filing])] });
+      { blocks: [{ type: "journal", links: [{ words: "dragon", record: "aquamarine/note-m1" }] }, ...(noted ? [] : [filing])] });
     const lists: string[] = [];
     const setItem = storage.setItem;
     storage.setItem = (key: string, value: string) => {
@@ -302,7 +302,7 @@ describe("text from the phone's capture box", () => {
     await vi.waitFor(() => expect(JSON.parse(storage.getItem(keptLists(storage)[0])!).running).toEqual([]));
     await store.flush();
     expect(prompts).toHaveLength(1);
-    expect(body("today").match(/A dragon theft/g)).toHaveLength(1);
+    expect(body("today")).toMatch(/^## Journal\n\n\*\*08:00\*\* the \[\[Design review\|dragon\]\] steals the crown\n$/);
     expect(server.state.pages.filter((p: any) => p.title === "Dragon heist")).toHaveLength(noted ? 0 : 1);
   });
 

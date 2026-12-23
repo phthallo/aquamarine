@@ -130,8 +130,8 @@ describe("capture chat entries whose words the AI links", () => {
   const standup = { id: "e1", title: "Daily standup", starts_at: "2026-11-02T10:00:00Z", ends_at: "2026-11-02T10:30:00Z", all_day: false };
   const link = (words: string, record: string) => ({ words, record });
 
-  it("turns the words into links, and Undo restores them as typed and keeps the AI's note", async () => {
-    const { store, body } = await chat([{ type: "journal", text: "The residency ends on Friday.", links: [
+  it("turns the words into links and adds nothing else, and Undo restores them as typed", async () => {
+    const { store, body } = await chat([{ type: "journal", links: [
       link("aquamarine", "aquamarine/note-aq"), link("standup", "aquamarine/event-e1"),
       // Its title opens another note, this is the entry's own note, and this one is gone.
       link("ideas", "aquamarine/note-n2"), link("more", "aquamarine/note-p1"), link("bit", "aquamarine/note-gone")
@@ -139,15 +139,14 @@ describe("capture chat entries whose words the AI links", () => {
     await store.captureChat.send("worked on aquamarine ideas a bit more after standup");
     await store.flush();
     const [message] = store.captureChat.messages;
-    const box = "\n\n> [!ai] Added by AI\n> The residency ends on Friday.";
     const stamp = `**${stampOf(message.sent)}** `;
-    const linked = `${stamp}worked on [[Aquamarine (Arrayah residency)|aquamarine]] ideas a bit more after [standup](aquamarine:aquamarine/event-e1)${box}`;
+    const linked = `${stamp}worked on [[Aquamarine (Arrayah residency)|aquamarine]] ideas a bit more after [standup](aquamarine:aquamarine/event-e1)`;
     expect(body()).toBe(`## Journal\n\n${linked}\n`);
     expect(message).toMatchObject({ written: linked, linked: { names: ["Aquamarine (Arrayah residency)", "Daily standup"] } });
 
     await store.captureChat.unlink(message.id);
     await store.flush();
-    expect(body()).toBe(`## Journal\n\n${stamp}worked on aquamarine ideas a bit more after standup${box}\n`);
+    expect(body()).toBe(`## Journal\n\n${stamp}worked on aquamarine ideas a bit more after standup\n`);
     await store.captureChat.unjournal(message.id);
     await store.flush();
     expect(body()).toBe("## Journal\n");
@@ -157,8 +156,8 @@ describe("capture chat entries whose words the AI links", () => {
   it.each([
     ["a request", "find my aquamarine notes", [{ type: "not_journal" }]],
     ["a lone checkbox line", "- [ ] email the aquamarine team", []]
-  ])("still takes %s out of the note when the AI only linked it", async (_, text, blocks) => {
-    const { store, body } = await chat([...blocks, { type: "journal", links: [link("aquamarine", "aquamarine/note-aq")] }], [], { pages: [AQ] });
+  ])("still takes %s out of the note when the AI linked it or sent text for it", async (_, text, blocks) => {
+    const { store, body } = await chat([...blocks, { type: "journal", text: "The aquamarine notes are in Projects.", links: [link("aquamarine", "aquamarine/note-aq")] }], [], { pages: [AQ] });
     await store.captureChat.send(text);
     await store.flush();
     expect(body()).not.toContain("aquamarine");

@@ -4,7 +4,7 @@ import { isoDate } from "./format";
 import { dayOf } from "./zone";
 import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
-import { aiNote, entryAnchor, entryAt, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
+import { entryAnchor, entryAt, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
 import { entryLinks, linkEntry } from "./journal_links";
 import { errorText, notice } from "./notify";
 import { parseCoreRef } from "./references";
@@ -84,8 +84,8 @@ export interface CaptureMessage {
   // Where the AI filed the entry besides the daily note, until undone.
   filed?: Filed | null;
   // The links the AI put on the entry's words, until undone: the names of
-  // their records, and the entry before and after.
-  linked?: { names: string[]; typed: string; entry: string } | null;
+  // their records, and the entry before.
+  linked?: { names: string[]; typed: string } | null;
   // What the AI reads in place of `text`, which holds file links; with no
   // caption the AI doesn't run.
   prompt?: string;
@@ -141,7 +141,7 @@ const ASKED_MAX = 500;
 const PROMPT_MAX = 8000;
 interface EntryPlace { pageId: string; anchor: string }
 interface ToRun extends EntryPlace { id: string; sent: string; length: number }
-// `run` is the AI run's id. `filed`: its note is saved and its filing began.
+// `run` is the AI run's id. `filed`: its links are saved and its filing began.
 interface Running extends ToRun { run: string; quick: string[]; filed?: true }
 // What an earlier `settle` of the same run did.
 interface SettledBefore { noted?: boolean; filed?: boolean }
@@ -1249,7 +1249,7 @@ export class CaptureChat {
     await this.changeToRun((list) => { list.running = list.running.filter((r) => r.id !== message.id); });
   }
 
-  // Lists that the phone's entry has its note and that its filing starts,
+  // Lists that the phone's entry has its links and that its filing starts,
   // which nothing may do twice. Throws when that can't be kept.
   private async startFiling(message: CaptureMessage) {
     if (!message.phone) return;
@@ -1257,7 +1257,7 @@ export class CaptureChat {
       const item = list.running.find((r) => r.id === message.id);
       if (item) item.filed = true;
     });
-    if (!kept) throw new Error("What the AI added to the note could not be kept on this device.");
+    if (!kept) throw new Error("The AI's links could not be kept on this device.");
   }
 
   // With the AI on, checkbox lines become tasks before the AI reads the
@@ -1325,21 +1325,19 @@ export class CaptureChat {
     this.update(message);
   }
 
-  // Takes the AI's links back off the entry's words. What the AI added
-  // under the entry stays.
+  // Takes the AI's links back off the entry's words.
   async unlink(id: string, openNote?: (pageId: string) => void) {
     const message = this.live.get(id);
     const linked = message?.linked;
     if (!message?.pageId || !message.written || !linked) return;
     const pageId = this.store.serverId(message.pageId);
     const body = await this.body(pageId);
-    const typed = linked.typed + message.written.slice(linked.entry.length);
-    const next = body == null ? null : withEntryReplaced(body, message.written, typed);
+    const next = body == null ? null : withEntryReplaced(body, message.written, linked.typed);
     if (next == null) {
       notice({ kind: "failed", text: "Couldn't remove the links because the entry was edited.", action: openNote && { label: "Open note", run: () => openNote(pageId) } });
       return;
     }
-    message.written = typed;
+    message.written = linked.typed;
     message.linked = null;
     await this.store.updatePage(pageId, { body: next });
     this.update(message);
@@ -1423,9 +1421,9 @@ export class CaptureChat {
 
   // After the run, done or failed: saves the events the server left to
   // this device (an encrypted calendar) and fetches what the run changed.
-  // A finished run then links the entry's words and adds its note under it.
-  // A message that made a task keeps its words in the journal; a request, or
-  // a lone checkbox line, leaves it unless the AI added a note.
+  // A finished run then links the entry's words. A message that made a task
+  // keeps its words in the journal; a request, or a lone checkbox line,
+  // leaves it.
   private async settle(message: CaptureMessage, generation: number, before?: SettledBefore) {
     const { noted, filed } = before ?? {};
     const store = this.store;
@@ -1444,12 +1442,11 @@ export class CaptureChat {
     const filings = await this.filings(message, run);
     if (store.stale(generation)) return;
     const journal = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
-    const addition = journal?.text;
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
     const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
     if (noted) {
-      // The entry has what this run adds, or was edited since.
-    } else if ((oneCheckbox || request) && !addition) {
+      // The entry has this run's links, or was edited since.
+    } else if (oneCheckbox || request) {
       const held = !!message.written;
       await this.unjournal(message.id);
       // An entry edited in the note stays there, so there's nothing to keep.
@@ -1462,14 +1459,10 @@ export class CaptureChat {
       // Undo may have taken the entry out meanwhile.
       const typed = message.written ?? "";
       const { entry, names } = linkEntry(typed, links);
-      const written = addition ? `${entry}\n\n${aiNote(addition)}` : entry;
-      // Added before the app closed.
-      const there = body != null && written !== typed && withEntryReplaced(body, written, written) != null;
-      const next = body == null || !typed || written === typed || there ? null : withEntryReplaced(body, typed, written);
-      if (there) message.written = written;
+      const next = body == null || !typed || entry === typed ? null : withEntryReplaced(body, typed, entry);
       if (next != null) {
-        message.written = written;
-        if (names.length) message.linked = { names, typed, entry };
+        message.written = entry;
+        message.linked = { names, typed };
         await store.updatePage(pageId, { body: next });
       }
     }
