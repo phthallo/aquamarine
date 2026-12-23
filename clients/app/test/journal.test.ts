@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, withEntriesOf, withEntryReplaced,withJournalEntry, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
@@ -100,6 +100,20 @@ describe("journal entries in the daily note", () => {
   ])("refuses when the entry was %s", (_, body) => {
     expect(withoutJournalEntry(body, E)).toBeNull();
     expect(withEntryReplaced(body, E, "x")).toBeNull();
+  });
+
+  it.each([
+    ["both started the section", "Rain\n", "Rain\n\n## Journal\n\n**10:00** desk\n", "Rain\n\n## Journal\n\n**09:05** walk\n",
+      "Rain\n\n## Journal\n\n**09:05** walk\n\n**10:00** desk\n"],
+    ["both wrote after the same entry", "## Journal\n\n**08:00** tea\n", "## Journal\n\n**08:00** tea\n\n**10:00** desk\n", "## Journal\n\n**08:00** tea\n\n**09:05** walk\n\nin the rain\n",
+      "## Journal\n\n**08:00** tea\n\n**09:05** walk\n\nin the rain\n\n**10:00** desk\n"],
+    ["this one has the entry already", "", "## Journal\n\n**09:05** walk\n\n**10:00** desk\n", "## Journal\n\n**09:05** walk\n",
+      "## Journal\n\n**09:05** walk\n\n**10:00** desk\n"],
+    ["the other also changed an entry", "## Journal\n\n**08:00** tea\n", "## Journal\n\n**08:00** tea\n", "## Journal\n\n**08:00** green tea\n\n**09:05** walk\n", null],
+    ["the other also wrote outside the section", "Rain\n", "Rain\n", "Rain, then sun\n\n## Journal\n\n**09:05** walk\n", null],
+    ["the other added no entry", "Rain\n", "Rain\n\n## Journal\n\n**10:00** desk\n", "Rain, then sun\n", null],
+  ])("merges the entries of two devices by their times when %s", (_, base, mine, theirs, merged) => {
+    expect(withEntriesOf(base, mine, theirs)).toBe(merged);
   });
 
   it.each([

@@ -99,7 +99,8 @@ export const laterKey = {
   found: (f: { key: string }) => `found:${f.key}`,
   file: (f: { key: string }) => `file:${f.key}`,
   ask: (a: { pageId: string; key: string }) => `ask:${a.pageId}:${a.key}`,
-  offer: (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`
+  offer: (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`,
+  start: (w: { id: string }) => `start:${w.id}`
 };
 export function hideUntilSent(ids: string[], hidden: boolean) {
   const next = new Set(laterDismissed());
@@ -197,10 +198,15 @@ export interface PausedWorkflow { id: string; at: string; workflow_name: string;
 // A task in the member's own browser that waits for them; `id` is its run's.
 export interface BrowserNeed { id: string; at: string; browser: BrowserTask }
 
+// A workflow that a journal entry the server wrote asked for and that waits
+// for the member's Run; `id` is the entry's, and its run's once it starts.
+// `page_id`: the note that still has the entry's line.
+export interface ToStart { id: string; at: string; workflow_id: string; workflow_name: string; page_id: string | null }
+
 // With the store generation they were fetched in, so another workspace's
 // questions never show. `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[] }>({ generation: -1, items: [], paused: [], capped: [], browser: [] });
+const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[] }>({ generation: -1, items: [], paused: [], capped: [], browser: [], toStart: [] });
 
 export function pausedWorkflows(store: Store): PausedWorkflow[] {
   const { generation, paused } = remote();
@@ -210,6 +216,15 @@ export function pausedWorkflows(store: Store): PausedWorkflow[] {
 export function cappedWorkflows(store: Store): PausedWorkflow[] {
   const { generation, capped } = remote();
   return store.stale(generation) ? [] : capped;
+}
+
+export function workflowsToStart(store: Store): ToStart[] {
+  const { generation, toStart } = remote();
+  return store.stale(generation) ? [] : toStart;
+}
+
+export function dropToStart(id: string) {
+  setRemote((all) => ({ ...all, toStart: all.toStart.filter((w) => w.id !== id) }));
 }
 
 export function dropPaused(id: string) {
@@ -233,11 +248,12 @@ export function browserNeeds(store: Store): BrowserNeed[] {
 export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   try {
-    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "changes" })[] }>("/needs", { limit: "50" });
+    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[] }>("/needs", { limit: "50" });
     if (store.stale(generation)) return;
     setRemote({
       generation,
       browser: page.items.filter((i): i is { kind: "browser" } & BrowserNeed => i.kind === "browser"),
+      toStart: page.items.filter((i): i is { kind: "to_start" } & ToStart => i.kind === "to_start"),
       items: page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind === "question"),
       paused: page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused"),
       capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
@@ -267,6 +283,7 @@ export function needsCount(store: Store): number {
     + pausedWorkflows(store).length
     + cappedWorkflows(store).length
     + browserNeeds(store).length
+    + workflowsToStart(store).filter((w) => !hidden.has(laterKey.start(w))).length
     + (host?.trayRows(today).filter((o) => !hidden.has(laterKey.offer(o))).length ?? 0)
     + (host?.peopleProposals(today).length ? 1 : 0)
     + chat.found.filter((f) => !f.added && !hidden.has(laterKey.found(f))).length

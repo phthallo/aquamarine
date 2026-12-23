@@ -2,6 +2,7 @@ import { Api, ApiError, Superseded } from "../api";
 import type { Page, Task } from "../types";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
+import { withEntriesOf } from "../journal";
 import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry } from "./shared";
 import { StoreSync } from "./sync";
 
@@ -768,9 +769,11 @@ export abstract class StoreOutbox extends StoreSync {
       // Loaded here, not at startup: canvases are the rare case.
       const mergeCanvas = canvas && !entry.copy_uid ? (await import("../canvas/merge")).mergeCanvas : null;
       const base = entry.base_body ?? "", mine = entry.attrs.body ?? "", theirs = current.body;
+      // A daily note's entries go in by their time; other notes' stamps have no date.
+      const daily = /^\d{4}-\d{2}-\d{2}$/.test(current.title ?? "");
       const merged = entry.copy_uid ? null
         : mergeCanvas ? mergeCanvas(base, mine, theirs)
-          : withAddedLines(base, theirs, mine) ?? mergeLines(base, mine, theirs)
+          : (daily ? withEntriesOf(base, mine, theirs) : null) ?? withAddedLines(base, theirs, mine) ?? mergeLines(base, mine, theirs)
             // A deploy can remove the file this app would load; the copy still keeps both texts.
             ?? await import("../word_merge").then((m) => m.mergeWords(base, mine, theirs)).catch(() => null);
       if (this.stale(generation)) throw new Superseded();

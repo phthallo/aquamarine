@@ -580,10 +580,10 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
   );
 }
 
-// The workflow a message asked to run: started, or waiting for Run, with the
-// reason when it was refused.
+// The workflow a message asked to run: started, waiting to start by itself, or
+// waiting for Run, with the reason when it was refused.
 function WorkflowLine(props: { store: Store; nav: Pick<Nav, "go">; id: string; asked: AskedWorkflow }) {
-  const said = () => ({ ask: "Not started", starting: "Starting", started: "Started" })[props.asked.state];
+  const said = () => ({ ask: "Not started", queued: "Waiting to start", starting: "Starting", started: "Started" })[props.asked.state];
   return (
     <p class="tray-asked">
       <span class="tray-asked-name" title={props.asked.name}>{said()}: {props.asked.name}</span>
@@ -627,6 +627,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   const madeLabel = () => (made() === 1 ? "Task added" : `${made()} tasks added`);
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
+  const notIn = () => `Not in ${earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}`;
   // One sent during a meeting goes to the meeting's note.
   const writtenTo = () => {
     const page = m()?.pageId;
@@ -656,7 +657,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
         <Show when={m()?.failed}>{(failed) => <>
-          <span class={waitsForServer(m()!) ? undefined : "error"}>Not in {earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}: {failed()}</span>
+          <span class={waitsForServer(m()!) ? undefined : "error"}>{notIn()}: {failed()}</span>
           <Show when={m()!.unkept}><span class="error">Not kept on this device: too many newer messages.</span></Show>
           <Button variant="link" size="sm" class="h-auto p-0" disabled={m()!.retrying} onClick={() => props.store.captureChat.retry(m()!.id)}>Try again</Button>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
@@ -667,7 +668,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
           <Show when={!u.refused}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.attachments.retry(u.id)}>Try again</Button></Show>
         </>}</For>
         <Show when={m()?.leftOut}>
-          <span>Not in today's note</span>
+          <span>{notIn()}</span>
           <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
         <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>

@@ -14,7 +14,7 @@ const TODAY = { id: "today", title: "2026-11-03", body: "", updated_at: "2026-11
 const YESTERDAY = { id: "yesterday", title: "2026-11-02", body: "", updated_at: "2026-11-02T10:00:00Z" };
 const MEETING = { id: "m1", kind: "page", title: "Design review", body: "", updated_at: "2026-11-01T10:00:00Z" };
 
-interface Waiting { id: string; at: string; text: string; again?: boolean; account?: string; files?: Shared[] }
+interface Waiting { id: string; at: string; text: string; again?: boolean; sent?: true; account?: string; files?: Shared[] }
 // Without `words` the phone can no longer read the file.
 interface Shared { id: string; name: string; type: string; words?: string }
 const PHOTO: Shared = { id: "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7da1", name: "Lease page 1.jpg", type: "image/jpeg", words: "a photo of the lease" };
@@ -38,8 +38,9 @@ describe("text from the phone's capture box", () => {
   });
 
   // `phone.waiting` is what the phone still holds, and `phone.sent` what the
-  // page told it. CaptureStore.kt `answer` is what it plays.
-  async function open(waiting: Waiting[], { blocks = [] as unknown[], events = [] as unknown[], timezone = "UTC" } = {}) {
+  // page told it. CaptureStore.kt `answer` is what it plays. `taken`: what the
+  // server did with an entry the phone may have sent; null loses the answer.
+  async function open(waiting: Waiting[], { blocks = [] as unknown[], events = [] as unknown[], timezone = "UTC", taken = (): object | null => null } = {}) {
     const server = fakeServer({ today: "2026-11-03", pages: [TODAY, YESTERDAY, MEETING].map((p) => ({ ...p })), events, preferences: { timezone } });
     server.me.user.ai_enabled = true;
     server.me.accounts.push({ id: "a2", name: "Club" });
@@ -55,8 +56,9 @@ describe("text from the phone's capture box", () => {
         if (message.do === "taken") phone.waiting = phone.waiting.filter((e) => e.id !== message.id);
         if (message.ask == null) return;
         const entries = phone.waiting.filter((e) => (e.account ?? "a1") === message.account)
-          .map(({ id, at, text, again = false, files }) => ({
-            id, text, again, written_at: Date.parse(at), ...(files && { files: files.map(({ words = "", ...file }) => ({ ...file, size: words.length })) })
+          .map(({ id, at, text, again = false, sent, files }) => ({
+            id, text, again, written_at: Date.parse(at), ...(sent && { sent }),
+            ...(files && { files: files.map(({ words = "", ...file }) => ({ ...file, size: words.length })) })
           }));
         const answer: Record<string, unknown> = message.do === "take" ? { entries, lost: 0 } : {};
         if (message.do === "file") {
@@ -82,6 +84,11 @@ describe("text from the phone's capture box", () => {
           if (String(input).endsWith("/ai/runs") && init.method === "POST") {
             atRuns.push([...opened.pages.values()].map((p) => p.body).join("\n"));
             prompts.push(JSON.parse(String(init.body)).prompt);
+          }
+          if (String(input).endsWith(`/journal/${UUID}/taken`) && init.method === "PUT") {
+            const answer = taken();
+            if (!answer) throw new TypeError("Failed to fetch");
+            return Response.json({ id: UUID, written: false, page_id: null, anchor: null, left_note: false, ai_run_id: null, workflow: null, workflow_run_id: UUID, ...answer });
           }
           return ai.fetch(input, init);
         }) as typeof fetch
@@ -438,6 +445,110 @@ describe("text from the phone's capture box", () => {
     await store.flush();
     expect(body("today")).toContain(written);
     expect(document.body.textContent).toContain("Not added from the phone's box: Lease page 1.jpg.");
+  });
+
+  describe("that the phone may have sent to the server", () => {
+    const entry: Waiting = { id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run", sent: true };
+    const written = { written: true, page_id: "today", anchor: "08:00" };
+    const note = "## Journal\n\n**08:00** went for a run\n";
+
+    // The server's half is the contract case journal/taken-by-the-app.
+    it("is written once by the app when the answer that it writes it was lost", async () => {
+      let lost = true;
+      const { phone, start, body } = await open([entry], { taken: () => (lost ? null : {}) });
+      watchCapture(store);
+      await store.refresh();
+      await vi.waitFor(() => expect(phone.sent.filter((m) => m.do === "take")).toHaveLength(1));
+      await store.captureChat.retryWaiting();
+      await store.flush();
+      expect(phone.waiting).toHaveLength(1);
+      expect(body("today")).toBe("");
+
+      lost = false;
+      phone.waiting = [{ ...entry, again: true }];
+      start();
+      watchCapture(store);
+      await store.refresh();
+      await settled(phone);
+      await store.flush();
+      expect(body("today")).toBe(note);
+    });
+
+    it("is read by the AI once when the server wrote it and no run read it", async () => {
+      const { server, phone, prompts, body } = await open([entry], { taken: () => written });
+      await store.refresh();
+      // The copy on this device is from before the entry.
+      await store.loadPage("today");
+      server.state.pages.find((p: any) => p.id === "today").body = note;
+      watchCapture(store);
+      await settled(phone);
+      await vi.waitFor(() => expect(prompts).toEqual(["went for a run"]));
+      await store.flush();
+      expect(body("today")).toBe(note);
+    });
+
+    // The server took the request out of the note, so only the run has its
+    // words, and an entry sent later in the same minute has its time.
+    const coffee = "## Journal\n\n**08:00** had coffee with Sam\n";
+    async function requested(answer: () => object) {
+      const opened = await open([entry], {
+        blocks: [{ type: "not_journal" }, { type: "workflow", id: "w1", name: "Weekly review" }],
+        taken: () => ({ ...written, left_note: true, ai_run_id: "r1", workflow_run_id: OTHER, ...answer() })
+      });
+      opened.server.state.pages.find((p: any) => p.id === "today").body = coffee;
+      const openApp = async () => {
+        const status = store.api.aiRunStatus.bind(store.api);
+        vi.spyOn(store.api, "aiRunStatus").mockImplementation(async (id) => ({ ...await status(id), prompt: entry.text }));
+        watchCapture(store);
+        await store.refresh();
+      };
+      await openApp();
+      await settled(opened.phone);
+      await vi.waitFor(() => expect(JSON.parse(opened.storage.getItem(keptLists(opened.storage)[0])!).running).toEqual([]));
+      await store.flush();
+      const shown = () => store.captureChat.messages.map((m) => [m.text, m.leftOut, m.workflow?.state]);
+      return { ...opened, openApp, shown };
+    }
+
+    it.each([
+      ["started", "started", "started"],
+      ["starts by itself", "queued", "queued"],
+      ["waits for Run", "asks", "ask"],
+      ["was not saved", null, "ask"],
+      ["was dismissed", "answered", undefined]
+    ])("shows its words with the workflow it asked for when that %s, and Keep it there writes them back", async (_, workflow, state) => {
+      const { prompts, body, shown } = await requested(() => ({ workflow }));
+      expect(shown()).toEqual([[entry.text, true, state]]);
+      expect(prompts).toEqual([]);
+      expect(body("today")).toBe(coffee);
+
+      store.captureChat.workflowAnswered(OTHER, true);
+      expect(shown()).toEqual([[entry.text, true, state && "started"]]);
+      await store.captureChat.keep(`c-${UUID}`);
+      await store.flush();
+      expect(body("today")).toContain("had coffee with Sam");
+      expect(body("today")).toContain("went for a run");
+    });
+
+    it("stays in the tray after a reload until Keep it there, and says when its workflow no longer waits to start", async () => {
+      let workflow = "queued";
+      const { start, openApp, shown } = await requested(() => ({ workflow }));
+      expect(shown()).toEqual([[entry.text, true, "queued"]]);
+      workflow = "asks";
+      await store.captureChat.retryWaiting();
+      await vi.waitFor(() => expect(shown()).toEqual([[entry.text, true, "ask"]]));
+
+      start();
+      await openApp();
+      await vi.waitFor(() => expect(shown()).toEqual([[entry.text, true, "ask"]]));
+      await store.captureChat.keep(`c-${UUID}`);
+      await store.flush();
+
+      start();
+      await openApp();
+      await store.captureChat.retryWaiting();
+      expect(shown()).toEqual([]);
+    });
   });
 
   it("is taken only into the workspace it was written for", async () => {
