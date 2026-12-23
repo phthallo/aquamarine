@@ -479,9 +479,12 @@ fn digest(env: &Env) -> Outcome {
 
 /// Each occurrence of a repeating event is reminded once, however often
 /// the job runs. A sealed event's reminder carries none of its text, and a
-/// member with reminders off gets none.
+/// member with reminders off gets none. The start is worded in the
+/// workspace's time format.
 fn event_reminders(env: &Env) -> Outcome {
     let kim = env.workspace()?;
+    kim.patch("/me", json!({ "preferences": { "time_format": "12h" } }))?
+        .ok()?;
     let lee = second_member(env, &kim)?;
     lee.patch("/me", json!({ "preferences": { "event_reminder": "off" } }))?
         .ok()?;
@@ -497,12 +500,24 @@ fn event_reminders(env: &Env) -> Outcome {
     event(env, kim.account_id, "Therapy", starts, true, None)?;
     run_job(env, REMINDERS, json!({}))?;
     run_job(env, REMINDERS, json!({}))?;
-    let body = json!(format!("Starts at {}", clock(starts)));
+    let body = json!(format!("Starts at {}", starts.format("%-I:%M %P")));
     let mut got = listed(&kim, "event_reminder")?;
     got.sort_by_key(|n| n[0].to_string());
     let expected = vec![json!(["Event", body, false]), json!(["Walk", body, false])];
     if got != expected {
         return Err(format!("Kim got {got:?}"));
+    }
+    // Each names its occurrence's start, not the first one's.
+    let list = kim.get("/notifications")?;
+    for at in 0..expected.len() {
+        let sent = list.at(&format!("/{at}/data/starts_at"));
+        let sent = sent.as_str().unwrap_or_default();
+        let sent = chrono::DateTime::parse_from_rfc3339(sent)
+            .map_err(|e| format!("starts_at {sent:?}: {e}"))?
+            .naive_utc();
+        if (sent - starts).abs() >= TimeDelta::seconds(1) {
+            return Err(format!("starts_at is {sent}, not {starts}"));
+        }
     }
     if !listed(&lee, "event_reminder")?.is_empty() {
         return Err("Lee turned event reminders off but got one".into());
