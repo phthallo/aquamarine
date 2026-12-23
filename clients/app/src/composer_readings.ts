@@ -46,8 +46,8 @@ const rank = (id: ReadingId) => ORDER.indexOf(id.startsWith("ext:") ? "ext" : id
 export interface ReadOptions {
   // Ask AI is offered (the person turned the AI on).
   ai: boolean;
-  // The day a journal line goes to, and a task without a day is due on;
-  // null for today.
+  // The day a journal line goes to, and a task or an event without a day is
+  // on; null for today.
   day: string | null;
   // The AI answer is open, so a follow-up goes to it.
   asking?: boolean;
@@ -62,7 +62,8 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // picks none: a single line the core is sure is a task or an event becomes
 // one; a question, or a line the core reads as a search, a bulk move, a
 // routine or a workflow, goes to the AI; the rest, and any text of several
-// lines that are not all task boxes, is journal. Task boxes ("- [ ] ") are
+// lines that are not all task boxes, is journal. So is a line that names no
+// day on the page of a day already gone. Task boxes ("- [ ] ") are
 // read without the box, and a member's "@name" on one line assigns the task
 // to them, as /parse does.
 export function composerReadings(store: Store, text: string, opts: ReadOptions): Readings {
@@ -72,7 +73,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   const boxes = lines.every((l) => TASK_LINE.test(l));
   const body = boxes ? lines.map((l) => l.match(TASK_LINE)![1].trim()).join("\n") : trimmed;
   const named = lines.length === 1 ? takeMember(body, store.members) : null;
-  const core = readingsOf(named?.title ?? body, readContext(store));
+  const core = readingsOf(named?.title ?? body, readContext(store), opts.day);
   const task = (core.find((r) => r.kind === "task") as TaskReading | undefined) ?? null;
   const event = (core.find((r) => r.kind === "event") as EventReading | undefined) ?? null;
   const assignee = named?.member.user_id ?? null;
@@ -213,5 +214,6 @@ function eventTimes(store: Store, e: EventReading) {
 
 export function eventAttrs(store: Store, e: EventReading): Partial<CalendarEvent> {
   const attrs: Partial<CalendarEvent> = { title: e.title, tags: e.tags, location: e.location, ...eventTimes(store, e) };
-  return e.repeat ? withRule(attrs, parseRule(e.repeat)) : attrs;
+  // Its weekdays are the workspace's, not this device's.
+  return e.repeat ? withRule({ ...attrs, ...(store.timezone && { timezone: store.timezone }) }, parseRule(e.repeat)) : attrs;
 }

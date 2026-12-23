@@ -67,10 +67,12 @@ export function readContext(store: Store): ReadContext {
   return { today: dayOf(new Date(), zone), order: dateOrder(store.pref("date_format")), projects, zone };
 }
 
-// The readings of `text`, or none until the WebAssembly has loaded.
-export function readingsOf(text: string, cx: ReadContext): Reading[] {
+// The readings of `text`, or none until the WebAssembly has loaded. `on` is
+// the day of the page it was typed on, null for today's: a task or an event
+// that names no day is on that day.
+export function readingsOf(text: string, cx: ReadContext, on: string | null = null): Reading[] {
   if (!wasmLoaded()) return [];
-  return JSON.parse(intent_readings(text, cx.today, cx.order ?? "", JSON.stringify(cx.projects)));
+  return JSON.parse(intent_readings(text, cx.today, cx.order ?? "", JSON.stringify(cx.projects), on ?? ""));
 }
 
 // The readings `/parse` answers for a line: a member's "@name" is taken out

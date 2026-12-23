@@ -266,6 +266,81 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     out
 }
 
+/// The first day from today on that a repeat with named weekdays meets on,
+/// or none for any other repeat.
+fn first_meeting(repeat: Option<&str>, today: NaiveDate) -> Option<NaiveDate> {
+    let rule = recurrence::Rule::parse(repeat?)?;
+    (!rule.days.is_empty()).then(|| rule.aligned_day(today))
+}
+
+/// `readings` of words typed on the page of `day`: a task or an event that
+/// names no day is on that day, and one that repeats on named weekdays is on
+/// the first of them from today on. On a day already gone such a line most
+/// likely tells what happened, so it scores as plain prose at most.
+pub fn readings_on(text: &str, s: &Settings, day: NaiveDate) -> Vec<Reading> {
+    const PROSE: u8 = 60;
+    let text = strip(text);
+    let mut out = readings(text, s);
+    let lines = candidates(text);
+    let (line, repeat) = event_line(text, s.today, s.order, &core(s));
+    let event_has_day =
+        line.due_on.is_some() || first_meeting(repeat.as_deref(), s.today).is_some();
+    let names_day = event_has_day
+        || past::says_today(text)
+        || out.iter().any(|r| match &r.intent {
+            Intent::Task { tasks } => tasks.iter().any(|t| t.due_on.is_some()),
+            _ => false,
+        });
+    // "Tonight" and "this evening" name today, though no rule reads them.
+    let day_of = |line: &str| if past::says_today(line) { s.today } else { day };
+    // The time alone was put on today, or at 24:00 on the day after.
+    let moved = |date: &str, to: NaiveDate| {
+        NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .ok()
+            .and_then(|read| to.checked_add_signed(read - s.today))
+            .map_or_else(|| date.to_string(), ymd)
+    };
+    for reading in &mut out {
+        match &mut reading.intent {
+            Intent::Task { tasks } => {
+                for (task, line) in tasks.iter_mut().zip(&lines) {
+                    if task.due_on.is_some() {
+                        continue;
+                    }
+                    let (_, repeat) = event_line(&line.text, s.today, s.order, &core(s));
+                    let to = first_meeting(repeat.as_deref(), s.today)
+                        .unwrap_or_else(|| day_of(&line.text));
+                    let due = match &mut task.scheduled_at {
+                        Some(at) => {
+                            let due = moved(&at[..10], to);
+                            *at = format!("{due}{}", &at[10..]);
+                            due
+                        }
+                        None => ymd(to),
+                    };
+                    task.due_on = Some(due);
+                }
+            }
+            Intent::Event(event) if !event_has_day => {
+                let to = day_of(text);
+                event.date = Some(match &event.date {
+                    Some(date) => moved(date, to),
+                    None => ymd(to),
+                });
+            }
+            _ => {}
+        }
+        if day < s.today
+            && !names_day
+            && matches!(reading.intent, Intent::Task { .. } | Intent::Event(_))
+        {
+            reading.score = reading.score.min(PROSE);
+        }
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r.score));
+    out
+}
+
 /// The task reading of one line, as quick add reads it.
 pub fn task(line: &str, s: &Settings) -> Task {
     task_of(&parse_line(line, s.today, s.order, &core(s)), s)
@@ -567,7 +642,10 @@ const EVENT_WORDS: &[&str] = &[
 ];
 
 fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
-    let (parsed, repeat) = event_line(text, s.today, s.order, &core(s));
+    let (mut parsed, repeat) = event_line(text, s.today, s.order, &core(s));
+    parsed.due_on = parsed
+        .due_on
+        .or_else(|| first_meeting(repeat.as_deref(), s.today));
     let event = event_of(parsed, repeat, s);
     let noun = words.iter().any(|w| {
         EVENT_WORDS.contains(&w.lower.as_str())
@@ -1724,6 +1802,140 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Words typed on another day's page. Today is Tuesday 3 November.
+    #[test]
+    fn a_line_that_names_no_day_is_on_the_day_of_its_page() {
+        let date = |day| NaiveDate::from_ymd_opt(2026, 11, day).expect("a date");
+        let s = Settings {
+            today: date(3),
+            order: None,
+            projects: &[],
+        };
+        // The line, the page's day, and the due day and time of the task.
+        let tasks = [
+            ("gym at 5pm", 4, 4, Some("2026-11-04T17:00")),
+            ("5pm gym", 4, 4, Some("2026-11-04T17:00")),
+            ("gym 17:30", 2, 2, Some("2026-11-02T17:30")),
+            ("gym", 4, 4, None),
+            ("gym at 24:00", 4, 5, Some("2026-11-05T00:00")),
+            (
+                "take pills every day at 8am",
+                4,
+                4,
+                Some("2026-11-04T08:00"),
+            ),
+            ("gym today at 5pm", 4, 3, Some("2026-11-03T17:00")),
+            ("gym tdy 5pm", 4, 3, Some("2026-11-03T17:00")),
+            ("gym tomorrow at 5pm", 6, 4, Some("2026-11-04T17:00")),
+            ("gym tomorow 5pm", 2, 4, Some("2026-11-04T17:00")),
+            ("gym friday 5pm", 4, 6, Some("2026-11-06T17:00")),
+            ("gym tonight 7pm", 4, 3, Some("2026-11-03T19:00")),
+            ("gym tonite 7pm", 4, 3, Some("2026-11-03T19:00")),
+            ("gym this evening 7pm", 4, 3, Some("2026-11-03T19:00")),
+            ("gym tonight", 4, 3, None),
+            ("print today's slides", 4, 4, None),
+            ("print todays slides", 4, 4, None),
+            (
+                "review today’s notes at 5pm",
+                4,
+                4,
+                Some("2026-11-04T17:00"),
+            ),
+            ("watch tonight's game 7pm", 4, 4, Some("2026-11-04T19:00")),
+            (
+                "submit this morning's worksheet at 5pm",
+                4,
+                4,
+                Some("2026-11-04T17:00"),
+            ),
+            ("print today's slides tonight", 4, 3, None),
+            ("gym every friday 5pm", 10, 6, Some("2026-11-06T17:00")),
+            // A past page and a Saturday's.
+            ("gym every weekday 9am", 2, 3, Some("2026-11-03T09:00")),
+            ("gym every weekday 9am", 7, 3, Some("2026-11-03T09:00")),
+            ("gym weekdays", 7, 3, None),
+            ("gym every mon and wed 5pm", 2, 4, Some("2026-11-04T17:00")),
+            ("gym every mon and wed 5pm", 7, 4, Some("2026-11-04T17:00")),
+        ];
+        for (line, page, due, at) in tasks {
+            let read = readings_on(line, &s, date(page));
+            let task = read.iter().find_map(|r| match &r.intent {
+                Intent::Task { tasks } => tasks.first(),
+                _ => None,
+            });
+            let task = task.expect("a task reading");
+            let want = (Some(ymd(date(due))), at.map(str::to_string));
+            assert_eq!(
+                (task.due_on.clone(), task.scheduled_at.clone()),
+                want,
+                "{line}"
+            );
+        }
+        let events = [
+            ("dinner with sam 7pm", 4, 4, Some("19:00")),
+            ("dinner with sam 7-9pm", 2, 2, Some("19:00")),
+            ("dinner with sam", 4, 4, None),
+            ("dinner with sam at 24:00", 4, 5, Some("00:00")),
+            ("dinner with sam today 7pm", 4, 3, Some("19:00")),
+            ("dinner with sam tonight", 4, 3, None),
+            ("dinner with sam last night 7pm", 4, 2, Some("19:00")),
+            ("dinner with sam friday 7pm", 4, 6, Some("19:00")),
+            ("watch tonight's game 7pm", 4, 4, Some("19:00")),
+            ("gym every friday 5pm", 10, 6, Some("17:00")),
+            ("gym every friday", 10, 6, None),
+            ("gym every weekday 9am", 2, 3, Some("09:00")),
+            ("gym every weekday 9am", 7, 3, Some("09:00")),
+            ("gym every mon and wed 5pm", 7, 4, Some("17:00")),
+            ("gym every day 5pm", 10, 10, Some("17:00")),
+        ];
+        for (line, page, day, time) in events {
+            let read = readings_on(line, &s, date(page));
+            let event = read.iter().find_map(|r| match &r.intent {
+                Intent::Event(event) => Some(event),
+                _ => None,
+            });
+            let event = event.expect("an event reading");
+            let want = (Some(ymd(date(day))), time.map(str::to_string));
+            assert_eq!((event.date.clone(), event.time.clone()), want, "{line}");
+        }
+        // On a day already gone, only a line that names a day is as sure to
+        // be a task or an event as on today's page.
+        let best = |line, day| {
+            let read = readings_on(line, &s, date(day));
+            read.iter().map(|r| r.score).max()
+        };
+        for line in [
+            "gym at 5pm",
+            "dinner with sam 7pm",
+            "read 30m #study",
+            "print today's slides at 5pm",
+        ] {
+            assert_eq!(best(line, 2), Some(60), "{line}");
+            assert!(best(line, 4) >= Some(70), "{line}");
+        }
+        for line in [
+            "gym tomorrow at 5pm",
+            "gym tonight 7pm",
+            "gym every friday 5pm",
+            "dinner with sam last night 7pm",
+        ] {
+            assert!(best(line, 2) >= Some(70), "{line}");
+        }
+        // Each line of a list on its own, and no chip picked that today's
+        // page would not pick.
+        let list = "gym at 5pm\ncall mum tonight 7pm\nbuy milk";
+        let read = readings_on(list, &s, date(4));
+        let Intent::Task { tasks } = &read[0].intent else {
+            panic!("a list reads as tasks");
+        };
+        let due: Vec<_> = tasks.iter().map(|t| t.due_on.as_deref()).collect();
+        assert_eq!(
+            due,
+            [Some("2026-11-04"), Some("2026-11-03"), Some("2026-11-04")]
+        );
+        assert_eq!(readings_on("buy milk", &s, date(4))[0].score, 60);
     }
 
     /// A repeated chore stays a task or a routine, and a workflow is at most

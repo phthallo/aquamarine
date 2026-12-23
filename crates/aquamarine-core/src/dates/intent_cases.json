@@ -271,7 +271,7 @@
       "text": "Gym every monday",
       "readings": [
         {"score": 70, "kind": "task", "tasks": [{"title": "Gym", "due_on": "2026-11-09", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekly", "location": null}]},
-        {"score": 35, "kind": "event", "title": "Gym", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=MO", "location": null, "tags": [], "project_id": null},
+        {"score": 35, "kind": "event", "title": "Gym", "date": "2026-11-09", "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=MO", "location": null, "tags": [], "project_id": null},
         {"score": 30, "kind": "workflow", "instructions": "Gym", "start": {"kind": "schedule", "days": "MO", "run_at": null}}
       ]
     },
@@ -286,7 +286,7 @@
       "text": "CS101 every mon and wed",
       "readings": [
         {"score": 60, "kind": "task", "tasks": [{"title": "CS101 every mon and wed", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
-        {"score": 35, "kind": "event", "title": "CS101", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": null, "tags": [], "project_id": null},
+        {"score": 35, "kind": "event", "title": "CS101", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": null, "tags": [], "project_id": null},
         {"score": 30, "kind": "workflow", "instructions": "CS101", "start": {"kind": "schedule", "days": "MO,WE", "run_at": null}}
       ]
     },
@@ -294,7 +294,7 @@
       "text": "Lab every tue until dec 12",
       "readings": [
         {"score": 70, "kind": "task", "tasks": [{"title": "Lab every until dec 12", "due_on": "2026-11-10", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
-        {"score": 35, "kind": "event", "title": "Lab", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=TU;UNTIL=20261212", "location": null, "tags": [], "project_id": null},
+        {"score": 35, "kind": "event", "title": "Lab", "date": "2026-11-03", "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=TU;UNTIL=20261212", "location": null, "tags": [], "project_id": null},
         {"score": 30, "kind": "workflow", "instructions": "Lab", "start": {"kind": "schedule", "days": "TU", "run_at": null}}
       ]
     },
@@ -309,7 +309,7 @@
       "text": "Run 5k every monday 7am 30m !2 #health",
       "readings": [
         {"score": 70, "kind": "task", "tasks": [{"title": "Run 5k !2", "due_on": "2026-11-09", "scheduled_at": "2026-11-09T07:00", "duration_minutes": 30, "priority": 0, "tags": ["health"], "project_id": null, "recurrence": "weekly", "location": null}]},
-        {"score": 55, "kind": "event", "title": "Run 5k !2", "date": "2026-11-03", "time": "07:00", "duration_minutes": 30, "repeat": "FREQ=WEEKLY;BYDAY=MO", "location": null, "tags": ["health"], "project_id": null},
+        {"score": 55, "kind": "event", "title": "Run 5k !2", "date": "2026-11-09", "time": "07:00", "duration_minutes": 30, "repeat": "FREQ=WEEKLY;BYDAY=MO", "location": null, "tags": ["health"], "project_id": null},
         {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "MO", "run_at": "07:00"}, "instructions": "Run 5k 30m !2 #health"}
       ]
     },
@@ -401,7 +401,7 @@
       "text": "CS101 every mon and wed 10-11:30am @ Room 204",
       "readings": [
         {"score": 70, "kind": "task", "tasks": [{"title": "CS101 every mon and wed", "due_on": null, "scheduled_at": "2026-11-03T10:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": "Room 204"}]},
-        {"score": 65, "kind": "event", "title": "CS101", "date": "2026-11-03", "time": "10:00", "duration_minutes": 90, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": "Room 204", "tags": [], "project_id": null},
+        {"score": 65, "kind": "event", "title": "CS101", "date": "2026-11-04", "time": "10:00", "duration_minutes": 90, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": "Room 204", "tags": [], "project_id": null},
         {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "MO,WE", "run_at": "10:00"}, "instructions": "CS101 @ Room 204"}
       ]
     },
@@ -466,7 +466,7 @@
       "readings": [
         {"score": 80, "kind": "workflow", "start": {"kind": "schedule", "days": "FR", "run_at": "16:00"}, "instructions": "summarise my week"},
         {"score": 35, "kind": "task", "tasks": [{"title": "summarise my week", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T16:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekly", "location": null}]},
-        {"score": 35, "kind": "event", "title": "summarise my week", "date": "2026-11-03", "time": "16:00", "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=FR", "location": null, "tags": [], "project_id": null}
+        {"score": 35, "kind": "event", "title": "summarise my week", "date": "2026-11-06", "time": "16:00", "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=FR", "location": null, "tags": [], "project_id": null}
       ]
     },
     {
