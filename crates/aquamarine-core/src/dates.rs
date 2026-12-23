@@ -12,6 +12,7 @@ use regex::{Captures, Regex};
 use crate::typo::WEEKDAYS;
 
 pub mod intent;
+mod past;
 mod phrases;
 mod search;
 
@@ -272,25 +273,82 @@ pub fn event_line(
 ) -> (Parsed, Option<String>) {
     let mut text = line.to_string();
     let mut repeat = None;
+    // Whether `text` holds a date or time written here, not by the person.
+    let mut dated = false;
     if let Some(phrase) = crate::recurrence::phrase(line, today) {
         text = phrase.rest;
         // Read below as the event's day.
         if let Some(start) = phrase.start {
             text.push_str(&format!(" {start}"));
+            dated = true;
         }
         repeat = Some(phrase.rule.to_string());
     }
-    let length = time_range(&text).map(|(spoken, (hour, minute), minutes)| {
-        // Read below as the event's start.
-        text.replace_range(spoken, &format!(" at {hour:02}:{minute:02} "));
-        minutes
-    });
+    let found = phrases::adjacent(&text, today, order);
+    let time = found.iter().find(|p| p.time.is_some());
+    let own = past::own_day(&text, today, &found);
+    // "The other night" names no day, so its time stays in the title.
+    let unnamed = own.as_ref().is_some_and(|day| day.date.is_none());
+    let own = own.and_then(|day| Some((day.date?, day.part, day.span)));
+    let range = time_range(&text).filter(|_| !unnamed);
+    let length = range.as_ref().map(|(_, _, minutes)| *minutes);
+    // Where the start is written, and the start when `parse_line` would not
+    // read it there.
+    let (clock, start) = match range {
+        Some((spoken, start, _)) => (Some(spoken), Some(start)),
+        None => match (time, &own) {
+            (Some(time), _) => (Some(time.from..time.to), None),
+            (None, Some((_, _, day))) => hour_before(&text[..day.start])
+                .filter(|(at, _)| past::plain_plan(&text[..at.start], &text[day.end..]))
+                .unzip(),
+            (None, None) => (None, None),
+        },
+    };
+    let typed = clock.clone().map_or("", |at| &text[at]).to_string();
+    // Read below as the event's start and its day.
+    let mut spoken = Vec::new();
+    if let (Some(clock), Some((hour, minute))) = (clock, start) {
+        spoken.push((clock, format!(" at {hour:02}:{minute:02} ")));
+    }
+    if let Some((date, _, span)) = &own {
+        spoken.push((span.clone(), format!(" {date} ")));
+    }
+    dated |= !spoken.is_empty();
+    spoken.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    for (span, read) in spoken {
+        text.replace_range(span, &read);
+    }
     let mut parsed = parse_line(&text, today, order, projects);
+    if let Some((date, part, _)) = own {
+        if let (true, Some(at)) = (part != past::Part::Day, parsed.scheduled_at) {
+            let at = past::evening_time(date, part, &typed, at.time());
+            parsed.due_on = Some(at.date());
+            parsed.scheduled_at = Some(at);
+        }
+        // "Last night: dinner with sam".
+        let title = parsed.title.trim_matches([':', ',', '-', '–', '—', ' ']);
+        parsed.title = title.to_string();
+    }
+    // Nothing but the day was typed.
+    if parsed.title.is_empty() || dated && parsed.title == strip(&text) {
+        parsed.title = strip(line).to_string();
+    }
     if length.is_some() {
         parsed.duration_minutes = length;
     }
     parsed.recurrence = None;
     (parsed, repeat)
+}
+
+/// "at 7" at the end of `text`, before a past day: "dinner at 7 last night".
+/// The phrase rules read it only before a day they know.
+fn hour_before(text: &str) -> Option<(Range<usize>, (u32, u32))> {
+    static AT_HOUR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bat[\t ]+([0-9]{1,2})[\t ]*$").expect("a valid pattern")
+    });
+    let c = AT_HOUR.captures(text)?;
+    let hour = c[1].parse().ok().filter(|h| (1..=12).contains(h))?;
+    Some((c.get(0)?.range(), (phrases::plan_hour(hour), 0)))
 }
 
 /// A capture's line parsed, then given its heading's project when it names
@@ -406,6 +464,11 @@ fn day_and_time(
         .iter()
         .filter(|f| f.date.is_some())
         .min_by_key(|f| f.typo);
+    // "dinner last night 7pm": the time is not today's, and a task is not
+    // planned for a day already gone.
+    if day.is_none() && past::own_day(text, today, &found).is_some() {
+        return (text.to_string(), None, None);
+    }
     let time = day
         .filter(|d| d.time.is_some())
         .or_else(|| found.iter().find(|f| f.time.is_some()));
@@ -638,6 +701,124 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    /// Typed on Tuesday 3 November; the evening before is the 2nd.
+    #[test]
+    fn an_event_last_night_is_dated_the_evening_before() {
+        let monday = date(2026, 11, 2);
+        let cases = [
+            ("dinner with sam last night 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam last nite at 7", at(2026, 11, 2, 19, 0)),
+            ("last night: dinner with sam 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam lst night 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam last nigth 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam last night 9:30", at(2026, 11, 2, 21, 30)),
+            ("dinner with sam last night 1am", at(2026, 11, 3, 1, 0)),
+            ("dinner with sam last night 2:30", at(2026, 11, 3, 2, 30)),
+            ("dinner with sam last night at 12", at(2026, 11, 3, 0, 0)),
+            ("dinner with sam last night 5am", at(2026, 11, 3, 5, 0)),
+            (
+                "dinner with sam last night at midnight",
+                at(2026, 11, 3, 0, 0),
+            ),
+            ("dinner with sam at 7 last night", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam at 2 last night", at(2026, 11, 3, 2, 0)),
+            ("dinner with sam yesterday at 2", at(2026, 11, 2, 14, 0)),
+            ("dinner with sam, last night 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam – last night – 7pm", at(2026, 11, 2, 19, 0)),
+            ("last night dinner with sam 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner last night with sam 7pm", at(2026, 11, 2, 19, 0)),
+            ("7pm dinner with sam last night", at(2026, 11, 2, 19, 0)),
+            ("dinner 7pm with sam last night", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam lastnite 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam yest 7pm", at(2026, 11, 2, 19, 0)),
+            (
+                "dinner with sam yesterday evening 7pm",
+                at(2026, 11, 2, 19, 0),
+            ),
+            (
+                "dinner with sam yesteday evning 7pm",
+                at(2026, 11, 2, 19, 0),
+            ),
+            ("dinner with sam yday 7pm", at(2026, 11, 2, 19, 0)),
+            ("dinner with sam 7pm yesterday", at(2026, 11, 2, 19, 0)),
+            (
+                "dinner with sam yesterday morning 9am",
+                at(2026, 11, 2, 9, 0),
+            ),
+        ];
+        for (line, start) in cases {
+            let (r, _) = event_line(line, TUESDAY, None, &[]);
+            assert_eq!(r.scheduled_at, start, "{line}");
+            assert_eq!(r.title, "dinner with sam", "{line}");
+        }
+        for line in ["dinner with sam last night", "dinner with sam yesterday"] {
+            let (r, _) = event_line(line, TUESDAY, None, &[]);
+            assert_eq!((r.due_on, r.scheduled_at), (Some(monday), None), "{line}");
+        }
+        let (r, _) = event_line("dinner with sam last night 7-9:30pm", TUESDAY, None, &[]);
+        assert_eq!(
+            (r.scheduled_at, r.duration_minutes),
+            (at(2026, 11, 2, 19, 0), Some(150))
+        );
+        assert_eq!(
+            event_line("last night", TUESDAY, None, &[]).0.title,
+            "last night"
+        );
+    }
+
+    /// "The other night" names no day, so none is guessed, and a task is
+    /// never due on a day already gone. The words stay in the title.
+    #[test]
+    fn a_time_that_goes_with_a_past_day_is_not_put_today() {
+        let event = |line: &str| event_line(line, TUESDAY, None, &[]).0;
+        let task = |line: &str| parsed(line);
+        let kept = [
+            event("dinner with sam the other night 7pm"),
+            event("dinner with sam teh othr nite 7-9pm"),
+            task("dinner with sam the other night 7pm"),
+            task("dinner with sam last night 7pm"),
+            task("dinner with sam yesteday evening at 7pm"),
+            task("dinner with sam last night from 7 to 9pm"),
+        ];
+        for r in kept {
+            assert_eq!((r.due_on, r.scheduled_at), (None, None), "{}", r.title);
+            assert!(r.title.contains('7'), "{}", r.title);
+        }
+    }
+
+    /// Words that look like a past day, a past day that only describes
+    /// something, or one in another part of the line than the time: the
+    /// time stays today's.
+    #[test]
+    fn a_time_beside_words_that_name_no_past_day_stays_today() {
+        let lines = [
+            "send the photos from last night 7pm",
+            "answer yesterday's email 7pm",
+            "plan the last night of the trip 7pm",
+            "late night gym 7pm",
+            "read the lost night 7pm",
+            "take the pill every other night 7pm",
+            "email sam re yesterday 7pm",
+            "apologise to ana for last night 7pm",
+            "write up the day before yesterday 7pm",
+            "call mum 7pm missed her yesterday",
+            "call mum 7pm with ana i missed yesterday",
+            "7pm meeting to discuss yesterday",
+            "skipped the gym yesterday, 7pm gym",
+            "gym 7pm, yesterday was a mess",
+            "slept badly last night gym 7pm",
+            "yesterday was bad gym 7pm",
+            "gym this evening 7pm, missed last night",
+        ];
+        for line in lines {
+            let (event, _) = event_line(line, TUESDAY, None, &[]);
+            assert_eq!(parsed(line).scheduled_at, at(2026, 11, 3, 19, 0), "{line}");
+            assert_eq!(event.scheduled_at, at(2026, 11, 3, 19, 0), "{line}");
+        }
+        let r = parsed("pay sam tomorrow for dinner last night");
+        assert_eq!(r.due_on, Some(date(2026, 11, 4)));
     }
 
     #[test]

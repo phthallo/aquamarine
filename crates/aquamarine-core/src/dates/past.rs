@@ -1,0 +1,346 @@
+//! Days already gone that a line names: "last night", "yesterday evening",
+//! and "the other night", which names no day.
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
+use regex::Regex;
+
+use super::phrases::{DatePhrase, possessive};
+use crate::typo;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Part {
+    Day,
+    Evening,
+    Night,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Past {
+    pub span: Range<usize>,
+    /// None for "the other night".
+    pub date: Option<NaiveDate>,
+    pub part: Part,
+}
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a valid pattern")
+}
+
+/// `word` is `target` or one edit from it. A plural is another word.
+fn near(word: &str, target: &str) -> bool {
+    !word.ends_with('s') && word.starts_with(&target[..1]) && typo::distance(word, target, 1) <= 1
+}
+
+fn part_of_day(word: &str) -> Option<Part> {
+    if matches!(word, "nite" | "nght" | "nigth") || near(word, "night") {
+        Some(Part::Night)
+    } else if word == "eve" || near(word, "evening") {
+        Some(Part::Evening)
+    } else if word == "arvo" || near(word, "morning") || near(word, "afternoon") {
+        Some(Part::Day)
+    } else {
+        None
+    }
+}
+
+/// "last night", also misspelt. "lost", "list" and "late" are other words.
+fn last(word: &str, next: &str) -> Option<Part> {
+    matches!(
+        word,
+        "last" | "lst" | "lat" | "lsat" | "lats" | "lastt" | "laast"
+    )
+    .then(|| part_of_day(next))
+    .flatten()
+    .filter(|part| *part != Part::Day)
+}
+
+pub(super) fn last_night(word: &str, next: &str) -> bool {
+    last(word, next).is_some()
+}
+
+/// "lastnight", "last-night".
+fn last_night_joined(word: &str) -> Option<Part> {
+    word.strip_prefix("last")
+        .and_then(|rest| last("last", rest.trim_start_matches('-')))
+}
+
+fn shortened(word: &str) -> bool {
+    matches!(word, "yday" | "ystd" | "yest")
+}
+
+fn yesterday(word: &str) -> bool {
+    shortened(word)
+        || !word.ends_with('s')
+            && word.starts_with('y')
+            && typo::distance(word, "yesterday", 2) <= 2
+}
+
+/// One word for the day before: "yest", "lastnight".
+pub(super) fn day_before(word: &str) -> bool {
+    yesterday(word) || last_night_joined(word).is_some()
+}
+
+/// The words of `text` outside quotes: a quoted day is a name ("watch
+/// "Yesterday" 7pm").
+fn words(text: &str) -> Vec<(Range<usize>, String)> {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{N}]+"));
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| re(r#""[^"]*"|“[^”]*”|(?:^|[\s(])['‘][^'’]+['’](?:$|[\s),.:;!?])"#));
+    let quoted: Vec<Range<usize>> = QUOTED.find_iter(text).map(|m| m.range()).collect();
+    WORD.find_iter(text)
+        .filter(|m| !quoted.iter().any(|q| q.contains(&m.start())))
+        .map(|m| (m.range(), m.as_str().to_lowercase()))
+        .collect()
+}
+
+/// Every past day in `text`. One that only describes something else ("the
+/// photos from last night", "timesheet for yesterday") is left out.
+fn past_days(text: &str, words: &[(Range<usize>, String)], today: NaiveDate) -> Vec<Past> {
+    // The word `n` places after `i`, with only spaces or a hyphen between.
+    let after = |i: usize, n: usize| -> &str {
+        let joined = (i..i + n).all(|k| {
+            words.get(k + 1).is_some_and(|w| {
+                let gap = &text[words[k].0.end..w.0.start];
+                gap == "-" || gap.trim_matches([' ', '\t']).is_empty()
+            })
+        });
+        if joined { &words[i + n].1 } else { "" }
+    };
+    let day_before = today.checked_sub_days(Days::new(1));
+    (0..words.len())
+        .filter_map(|i| {
+            let word = words[i].1.as_str();
+            let (end, date, part) = if let Some(part) = last(word, after(i, 1)) {
+                (i + 1, day_before, part)
+            } else if let Some(part) = last_night_joined(word) {
+                (i, day_before, part)
+            } else if yesterday(word) {
+                let part = part_of_day(after(i, 1));
+                (
+                    i + usize::from(part.is_some()),
+                    day_before,
+                    part.unwrap_or(Part::Day),
+                )
+            } else if matches!(word, "the" | "teh")
+                && near(after(i, 1), "other")
+                && (part_of_day(after(i, 2)).is_some() || after(i, 2) == "day")
+            {
+                (i + 2, None, Part::Day)
+            } else {
+                return None;
+            };
+            let before = i.checked_sub(1).map_or("", |k| words[k].1.as_str());
+            let describes = matches!(
+                before,
+                "from"
+                    | "about"
+                    | "of"
+                    | "for"
+                    | "re"
+                    | "regarding"
+                    | "on"
+                    | "before"
+                    | "after"
+                    | "since"
+                    | "until"
+                    | "till"
+                    | "like"
+                    | "than"
+                    | "as"
+                    | "the"
+                    | "our"
+                    | "my"
+            ) || after(end, 1) == "of"
+                || possessive(text, words[end].0.end);
+            // "(yesterday)" and "yest." are cut out whole.
+            let (mut start, mut stop) = (words[i].0.start, words[end].0.end);
+            if text[..start].ends_with('(') && text[stop..].starts_with(')') {
+                (start, stop) = (start - 1, stop + 1);
+            } else if shortened(word) && text[stop..].starts_with('.') {
+                stop += 1;
+            }
+            (!describes).then_some(Past {
+                span: start..stop,
+                date,
+                part,
+            })
+        })
+        .collect()
+}
+
+/// "tonight" and "this evening", which no date rule reads.
+fn names_today(words: &[(Range<usize>, String)]) -> bool {
+    words.iter().enumerate().any(|(i, (_, word))| {
+        matches!(word.as_str(), "tonite" | "2nite" | "2night")
+            || near(word, "tonight")
+            || near(word, "today")
+            || word == "this"
+                && words
+                    .get(i + 1)
+                    .is_some_and(|next| part_of_day(&next.1).is_some())
+    })
+}
+
+/// The past day that is the line's own: none when the line names another
+/// day, and with a clock time only the one the time goes with. `found` is
+/// the line's dates and times.
+pub(super) fn own_day(text: &str, today: NaiveDate, found: &[DatePhrase]) -> Option<Past> {
+    if found.iter().any(|p| p.date.is_some()) {
+        return None;
+    }
+    let words = words(text);
+    if names_today(&words) {
+        return None;
+    }
+    let mut days = past_days(text, &words, today).into_iter();
+    match found.iter().find(|p| p.time.is_some()) {
+        Some(time) => {
+            // "7 to 9pm", of which the phrase is only "9pm".
+            let time = super::time_range(text)
+                .map(|(range, ..)| range)
+                .filter(|range| range.start < time.to && time.from < range.end)
+                .unwrap_or(time.from..time.to);
+            days.find(|day| goes_with(text, &day.span, &time))
+        }
+        None => days.next(),
+    }
+}
+
+static WHO_OR_WHERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^[\t ]*(?:(?:with|w|at|in)\b|@)"));
+
+/// Whether `text` says that something was arranged or told: "booked dentist",
+/// "sam said lunch". The day may then be when that was done.
+fn arranged(text: &str) -> bool {
+    static VERB: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)\b(?:re)?(?:bookd|boked|booked|moved|shifted|pushed|changed|planned|agreed|decided|invited|asked|said|says|told|texted|messaged|emailed|wrote)\b",
+        )
+    });
+    // Long enough that one edit does not make another word.
+    const LONG: &[&str] = &[
+        "scheduled",
+        "rescheduled",
+        "cancelled",
+        "canceled",
+        "confirmed",
+        "arranged",
+        "organised",
+        "organized",
+        "postponed",
+        "mentioned",
+        "reminded",
+        "suggested",
+        "promised",
+    ];
+    VERB.is_match(text)
+        || words(text)
+            .iter()
+            .any(|(_, word)| LONG.iter().any(|verb| near(word, verb)))
+}
+
+/// Whether "at 7" between `before` and `after`, with the day, is when the
+/// plan was: not in "dinner at 7 last night was amazing".
+pub(super) fn plain_plan(before: &str, after: &str) -> bool {
+    !arranged(before) && (!after.contains(char::is_alphanumeric) || WHO_OR_WHERE.is_match(after))
+}
+
+/// Whether a past day and a clock time are one plan: side by side, one of
+/// them starting a plain line ("yesterday: lunch with sam 1pm", "7pm dinner
+/// with sam last night"), or only who or where between them ("dinner last
+/// night with sam 7pm"). They are not in "call mum 5pm, missed her
+/// yesterday" or "yesterday booked dentist 3pm". An unclear line is no.
+fn goes_with(text: &str, day: &Range<usize>, time: &Range<usize>) -> bool {
+    static TOGETHER: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)^[\t ]*(?:[,:–—-][\t ]*)?(?:(?:was|were)[\t ]+)?(?:at|on|around|about|from|@)?[\t ]*$",
+        )
+    });
+    // A second statement starts here.
+    static BREAK: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)[.!?;,\n]|\b(?:then|or|but|so|since|because|cause|cos|cuz|coz|bc|as|after|before|if|was|were|is)\b",
+        )
+    });
+    // What did not happen that day.
+    static MISSED: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)\b(?:miss|missed|forgot|forget|skip|skipped|(?:did|could|was)n['’]?t|can['’]?t)\b")
+    });
+    // After the time, a day in one of these belongs to what is said there
+    // ("3pm meeting to discuss yesterday", "3pm return jacket bought
+    // yesterday").
+    static ABOUT_THEN: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)\b(?:to|i|we|he|she|they|you|that|what|who|which|saw|met|spoke|talked|called|rang|bought|ordered|got|made|sent|left|found|lost|broke)\b",
+        )
+    });
+    let day_first = day.start < time.start;
+    let (first, second) = if day_first { (day, time) } else { (time, day) };
+    let Some(gap) = text.get(first.end..second.start) else {
+        return false;
+    };
+    if arranged(&text[..second.start]) {
+        return false;
+    }
+    let leads = !text[..first.start].contains(char::is_alphanumeric);
+    let more = text[second.end..]
+        .trim_start_matches([' ', '\t', ',', ':', '-', '–', '—'])
+        .starts_with(char::is_alphanumeric);
+    if TOGETHER.is_match(gap) {
+        // "gym 7pm, yesterday was a mess", "was sick yesterday, 3pm doctor".
+        let parted = gap.contains([',', ':', '-', '–', '—']) || text[..first.end].ends_with('.');
+        let apart = if day_first {
+            !leads && more || MISSED.is_match(&text[..day.start])
+        } else {
+            more
+        };
+        return !(parted && apart);
+    }
+    // "Yesterday, dinner with sam 7pm", "last night dinner with sam, 7pm".
+    let gap = if day_first && leads && !more {
+        gap.trim_matches([' ', '\t', ','])
+    } else {
+        gap
+    };
+    if BREAK.is_match(gap) || MISSED.is_match(gap) || !day_first && ABOUT_THEN.is_match(gap) {
+        return false;
+    }
+    let between = gap
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .count();
+    between <= 6 && (leads || WHO_OR_WHERE.is_match(gap))
+}
+
+/// A clock time after "last night" or "yesterday evening", from the time as
+/// it was `typed`: a plan's guess at am or pm is no use there. "At 9" is
+/// 21:00, and "2:30" and "5am" are after midnight.
+pub(super) fn evening_time(
+    day: NaiveDate,
+    part: Part,
+    typed: &str,
+    time: NaiveTime,
+) -> NaiveDateTime {
+    static HOUR: LazyLock<Regex> = LazyLock::new(|| re(r"[0-9]{1,2}"));
+    static MERIDIEM: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)[0-9][\t ]?[ap]m?\b"));
+    let at = day.and_time(time);
+    let next = TimeDelta::days(1);
+    let half = TimeDelta::hours(12);
+    let hour = HOUR
+        .find(typed)
+        .and_then(|m| m.as_str().parse::<u32>().ok())
+        .filter(|_| !MERIDIEM.is_match(typed));
+    let Some(hour) = hour else {
+        // Midnight and "1am" come after the evening; "12pm" is as written.
+        return if time.hour() < 12 { at + next } else { at };
+    };
+    let written = at - TimeDelta::hours(i64::from(time.hour())) + TimeDelta::hours(i64::from(hour));
+    match hour {
+        0 => written + next,
+        1..=4 if part == Part::Night => written + next,
+        // "At 12" is midnight.
+        1..=12 => written + half,
+        _ => written,
+    }
+}

@@ -1,6 +1,7 @@
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { composerReadings, eventAttrs } from "../src/composer_readings";
 import { parseLine, readingsOf } from "../src/quick_parse";
 import type { Store } from "../src/store";
 import { wasmReady } from "../src/wasm";
@@ -19,6 +20,29 @@ describe("intent readings on the device", () => {
     await wasmReady;
     const got = readingsOf(c.text, { today: c.today ?? table.today, order: dateOrder(c.order), projects: table.projects });
     expect(got).toEqual(c.readings);
+  });
+});
+
+describe("the Event chip", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["dinner with sam", "Event · Today", "today", "2026-11-03T00:00:00.000Z"],
+    ["dinner with sam the other night 7pm", "Event · Today", "today", "2026-11-03T00:00:00.000Z"],
+    ["dinner with sam friday 7pm", "Event · Fri 6 19:00–20:00", "Fri 6 19:00–20:00", "2026-11-06T19:00:00.000Z"]
+  ])("names the day %j is saved on", async (text, chip, line, starts_at) => {
+    await wasmReady;
+    const store = {
+      timezone: "UTC", pref: () => undefined, projects: new Map(), members: [], today: { date: "2026-11-03" },
+      memberName: () => null, clock: (iso: string) => iso.slice(11, 16)
+    } as unknown as Store;
+    const read = composerReadings(store, text, { ai: false, day: null });
+    const event = read.list.find((r) => r.id === "event")!;
+    expect([event.label, event.preview!.parts[0], eventAttrs(store, read.event!).starts_at]).toEqual([chip, line, starts_at]);
   });
 });
 

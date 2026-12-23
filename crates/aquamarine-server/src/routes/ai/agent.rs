@@ -4086,6 +4086,11 @@ take it out of the wrong place, with no line about the move. When it was true an
 it is and put the new fact, with its date, on the record it is about, or in the note titled \"Memory\" when it is about the
 user. Do one or the other, never both. When nothing is wrong as written and the record already says it, change nothing
 for it and say so.
+Date a record by the day it happened, which may not be the day the message was written. Count back from when the message
+was written, or from the current time when that is not given: \"last night\" and \"yesterday evening\" are the evening of the
+day before, but a time after midnight, such as \"last night at 2am\", is on the day of the message. \"The other night\" or \"a
+while ago\" names no day, so never guess one: leave the date out, or ask for the day when the record needs one. Never give a
+task a due date on a day already gone because its words name one.
 Never invent a reason for a change. Question another record only when something the user said, or something you were
 given or looked up, supports it.
 {extensions}{services}

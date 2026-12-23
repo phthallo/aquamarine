@@ -6,6 +6,306 @@
   ],
   "cases": [
     {
+      "text": "dinner with sam last nite 7pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "dinner with sam last nite 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "show tasks done last night",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "done", "tag": null, "project_id": null, "from": "2026-11-02", "to": "2026-11-02", "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "show tasks done last night", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "show tasks done", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "show tasks done lastnight",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "done", "tag": null, "project_id": null, "from": "2026-11-02", "to": "2026-11-02", "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "show tasks done lastnight", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "show tasks done", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "dinner with sam last night was so good",
+      "readings": [
+        {"score": 65, "kind": "event", "title": "dinner with sam was so good", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dinner with sam last night was so good", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "the meeting yesterday went badly",
+      "readings": [
+        {"score": 65, "kind": "event", "title": "the meeting went badly", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "the meeting yesterday went badly", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "had coffee with ana yesterday and we talked about the trip",
+      "readings": [
+        {"score": 65, "kind": "event", "title": "had coffee with ana and we talked about the trip", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "had coffee with ana yesterday and we talked about the trip", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "meeting with sam 3pm to discuss what happened yesterday",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "meeting with sam to discuss what happened yesterday", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "meeting with sam to discuss what happened yesterday", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "movie tonight 8pm, couldn't make it last night",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "movie tonight , couldn't make it last night", "date": "2026-11-03", "time": "20:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "movie tonight , couldn't make it last night", "due_on": null, "scheduled_at": "2026-11-03T20:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "call mum at 5pm, missed her call yesterday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "call mum , missed her call yesterday", "due_on": null, "scheduled_at": "2026-11-03T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "call mum , missed her call yesterday", "date": "2026-11-03", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "gym tonight 7pm since i skipped yesterday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "gym tonight since i skipped yesterday", "due_on": null, "scheduled_at": "2026-11-03T19:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "gym tonight since i skipped yesterday", "date": "2026-11-03", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "take pills every day at 8am, forgot yesterday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "take pills , forgot yesterday", "due_on": null, "scheduled_at": "2026-11-03T08:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "daily", "location": null}]},
+        {"score": 55, "kind": "event", "title": "take pills , forgot yesterday", "date": "2026-11-03", "time": "08:00", "duration_minutes": null, "repeat": "FREQ=DAILY", "location": null, "tags": [], "project_id": null},
+        {"score": 30, "kind": "workflow", "instructions": "take pills , forgot yesterday", "start": {"kind": "schedule", "days": "daily", "run_at": "08:00"}}
+      ]
+    },
+    {
+      "text": "party last night at 2",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "party", "date": "2026-11-03", "time": "02:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "party last night at 2", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dinner with sam the other night 7pm",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "dinner with sam the other night 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 45, "kind": "event", "title": "dinner with sam the other night 7pm", "date": null, "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "timesheet for yesterday 5pm",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "timesheet for yesterday", "due_on": null, "scheduled_at": "2026-11-03T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "timesheet for yesterday", "date": "2026-11-03", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "last-night: dinner with sam 7pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "last-night: dinner with sam 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "yesterday booked dentist 3pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "yesterday booked dentist", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "yesterday booked dentist", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "last nite sam said lunch 1pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "last nite sam said lunch", "date": "2026-11-03", "time": "13:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "last nite sam said lunch", "due_on": null, "scheduled_at": "2026-11-03T13:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "yesterday sam moved our meeting to 3pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "yesterday sam moved our meeting to", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "yesterday sam moved our meeting to", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "3pm dentist booked yesterday",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dentist booked yesterday", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist booked yesterday", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "meeting 3pm with sam rescheduled yesterday",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "meeting with sam rescheduled yesterday", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "meeting with sam rescheduled yesterday", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "lunch 1pm with ana saw her last night",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "lunch with ana saw her last night", "date": "2026-11-03", "time": "13:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "lunch with ana saw her last night", "due_on": null, "scheduled_at": "2026-11-03T13:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "was sick yesterday, 3pm doctor",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "was sick yesterday, doctor", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "was sick yesterday, doctor", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "sick yest. 3pm doctor",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "sick yest. doctor", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "sick yest. doctor", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "sam cancelled yesterday, 3pm lunch with ana instead",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "sam cancelled yesterday, lunch with ana instead", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "sam cancelled yesterday, lunch with ana instead", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "mum rang yesterday, 5pm call back",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "mum rang yesterday, call back", "due_on": null, "scheduled_at": "2026-11-03T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "mum rang yesterday, call back", "date": "2026-11-03", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "slept badly last night, 7pm gym",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "slept badly last night, gym", "due_on": null, "scheduled_at": "2026-11-03T19:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "slept badly last night, gym", "date": "2026-11-03", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "3pm return jacket bought yesterday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "return jacket bought yesterday", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "return jacket bought yesterday", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "yesterday had lunch with sam 1pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "had lunch with sam", "date": "2026-11-02", "time": "13:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "yesterday had lunch with sam 1pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "yesterday cooked dinner with sam 7pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "cooked dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "yesterday cooked dinner with sam 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "yesterday, dinner with sam 7pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "yesterday, dinner with sam 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "last night dinner with sam, 7pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "last night dinner with sam, 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dinner with sam (yesterday) 7pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "dinner with sam (yesterday) 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dinner with sam yest. 7pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 50, "kind": "task", "tasks": [{"title": "dinner with sam yest. 7pm", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dinner at 7 last night was amazing",
+      "readings": [
+        {"score": 65, "kind": "event", "title": "dinner at 7 was amazing", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dinner at 7 last night was amazing", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "meeting at 3 yesterday went badly",
+      "readings": [
+        {"score": 65, "kind": "event", "title": "meeting at 3 went badly", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "meeting at 3 yesterday went badly", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "class at 9 yesterday was cancelled",
+      "readings": [
+        {"score": 65, "kind": "event", "title": "class at 9 was cancelled", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "class at 9 yesterday was cancelled", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "booked dinner at 7 last night",
+      "readings": [
+        {"score": 65, "kind": "event", "title": "booked dinner at 7", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "booked dinner at 7 last night", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "Gym every monday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "Gym", "due_on": "2026-11-09", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekly", "location": null}]},
+        {"score": 35, "kind": "event", "title": "Gym", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=MO", "location": null, "tags": [], "project_id": null},
+        {"score": 30, "kind": "workflow", "instructions": "Gym", "start": {"kind": "schedule", "days": "MO", "run_at": null}}
+      ]
+    },
+    {
+      "text": "Rent monthly",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "Rent", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "monthly", "location": null}]},
+        {"score": 35, "kind": "event", "title": "Rent", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=MONTHLY", "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "CS101 every mon and wed",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "CS101 every mon and wed", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "CS101", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": null, "tags": [], "project_id": null},
+        {"score": 30, "kind": "workflow", "instructions": "CS101", "start": {"kind": "schedule", "days": "MO,WE", "run_at": null}}
+      ]
+    },
+    {
+      "text": "Lab every tue until dec 12",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "Lab every until dec 12", "due_on": "2026-11-10", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "Lab", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=TU;UNTIL=20261212", "location": null, "tags": [], "project_id": null},
+        {"score": 30, "kind": "workflow", "instructions": "Lab", "start": {"kind": "schedule", "days": "TU", "run_at": null}}
+      ]
+    },
+    {
+      "text": "watch \"Yesterday\" 7pm",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "watch \"Yesterday\"", "due_on": null, "scheduled_at": "2026-11-03T19:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "watch \"Yesterday\"", "date": "2026-11-03", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
       "text": "Run 5k every monday 7am 30m !2 #health",
       "readings": [
         {"score": 70, "kind": "task", "tasks": [{"title": "Run 5k !2", "due_on": "2026-11-09", "scheduled_at": "2026-11-09T07:00", "duration_minutes": 30, "priority": 0, "tags": ["health"], "project_id": null, "recurrence": "weekly", "location": null}]},
