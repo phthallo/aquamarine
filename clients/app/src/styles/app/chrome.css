@@ -328,8 +328,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* Something waits there, such as in Today's Needs you: at the row's end in
    the drawer, at the glyph's top right in the icon column. */
 .side nav a .presence-dot { margin-left: auto; }
-.side.rail nav a { position: relative; }
-.side.rail nav a .presence-dot { position: absolute; top: 4px; right: 6px; margin: 0; }
+.side.rail nav :is(a, button.nav) { position: relative; }
+.side.rail nav :is(a, button.nav) .presence-dot { position: absolute; top: 4px; right: 6px; margin: 0; }
 .side.rail nav[aria-labelledby="side-extensions"] { margin-top: 4px; padding-top: 0; }
 .side.rail nav[aria-labelledby="side-extensions"]::before { content: ""; display: block; height: 1px; margin: 0 10px 4px; background: var(--case-fill); }
 .side-rail .tree-head { display: none; }

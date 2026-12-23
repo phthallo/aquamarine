@@ -311,24 +311,34 @@ export function SidebarNav(props: {
   // Only managers can install, so members get no entry that leads nowhere.
   function canAdd() { return store().manager && !props.editing && !startsNoExtensions(props.store); }
   // The icons with no room, in a menu at the column's end.
-  const moreMenu = () => (
-    <Show when={folds()}>
-      <DropdownMenu placement="right-end">
-        <DropdownMenuTrigger as="button" type="button" class="nav" aria-label="More" ref={(el: HTMLElement) => tip(el, () => "More", "right")}>
-          <Glyph of={Ellipsis} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent sheet="More">
-          <For each={more()}>{(item) => (
-            <DropdownMenuItem onSelect={() => props.go(item.route)}><Dynamic component={item.icon as Icon} size={14} aria-hidden="true" />{nameOf(item)}</DropdownMenuItem>
-          )}</For>
-          <Show when={canAdd() && !kept().has(ADD)}>
-            <Show when={more().length}><DropdownMenuSeparator /></Show>
-            <DropdownMenuItem onSelect={() => props.go("settings/extensions")}><Plus size={14} aria-hidden="true" />Add extensions</DropdownMenuItem>
-          </Show>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </Show>
-  );
+  const moreMenu = () => {
+    const [open, setOpen] = createSignal(false);
+    const waiting = () => more().filter((item) => item.waiting?.());
+    const name = () => ["More", ...waiting().map(nameOf)].join(", ");
+    // The click follows the link, so it closes the menu: Kobalte would close it
+    // on the press before. Kobalte takes Space, which follows no link, itself.
+    const link = (path: string, children: JSX.Element) => (
+      <DropdownMenuItem as="a" class="text-inherit hover:no-underline" href={`#/${path}`} closeOnSelect={false} onClick={() => setOpen(false)}
+        onKeyDown={(e: KeyboardEvent & { currentTarget: HTMLElement }) => { if (e.key === " ") e.currentTarget.click(); }}>{children}</DropdownMenuItem>
+    );
+    return (
+      <Show when={folds()}>
+        <DropdownMenu placement="right-end" open={open()} onOpenChange={setOpen}>
+          <DropdownMenuTrigger as="button" type="button" class="nav" aria-label={name()} ref={(el: HTMLElement) => tip(el, name, "right")}>
+            <Glyph of={Ellipsis} />
+            <Show when={waiting().length}><span class="presence-dot" aria-hidden="true" /></Show>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent sheet="More">
+            <For each={more()}>{(item) => link(item.route, <><Dynamic component={item.icon as Icon} size={14} aria-hidden="true" />{nameOf(item)}</>)}</For>
+            <Show when={canAdd() && !kept().has(ADD)}>
+              <Show when={more().length}><DropdownMenuSeparator /></Show>
+              {link("settings/extensions", <><Plus size={14} aria-hidden="true" />Add extensions</>)}
+            </Show>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </Show>
+    );
+  };
   const hasExtensions = () => extensionRows().length > 0 || canAdd();
   return (
     <>
