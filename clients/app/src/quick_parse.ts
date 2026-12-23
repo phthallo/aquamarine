@@ -2,7 +2,7 @@ import type { Store } from "./store";
 import type { Member, Parsed } from "./types";
 import { fmtDay, fmtMinutes } from "./format";
 import { PRIORITIES, REPEATS } from "./task_choices";
-import { intent_line, intent_readings } from "./wasm/aquamarine_wasm.js";
+import { intent_line, intent_readings, workflows_named } from "./wasm/aquamarine_wasm.js";
 import { wasmLoaded, wasmReady } from "./wasm";
 import { dateOrder, type DateOrder } from "./date_phrases";
 import { dayOf, instant } from "./zone";
@@ -73,6 +73,13 @@ export function readContext(store: Store): ReadContext {
 export function readingsOf(text: string, cx: ReadContext, on: string | null = null): Reading[] {
   if (!wasmLoaded()) return [];
   return JSON.parse(intent_readings(text, cx.today, cx.order ?? "", JSON.stringify(cx.projects), on ?? ""));
+}
+
+// The workflows a line names, as places in `names` (dates/run_line.rs), and
+// whether the line only asks to start the one it names, or says more.
+export function workflowsNamed(line: string, names: string[]): { command: boolean; more: boolean; found: number[] } {
+  if (!names.length || !wasmLoaded()) return { command: false, more: false, found: [] };
+  return JSON.parse(workflows_named(line, JSON.stringify(names)));
 }
 
 // The readings `/parse` answers for a line: a member's "@name" is taken out

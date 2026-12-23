@@ -8,6 +8,7 @@
 //! only), and `UNTIL` or `COUNT`. The words "daily", "weekdays", "weekly",
 //! "monthly" and "yearly" are rules too.
 use std::fmt;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
@@ -371,6 +372,9 @@ pub struct Phrase {
 
 struct Patterns {
     day: Regex,
+    /// One day: a weekday, a date, a day of the month or "tomorrow".
+    date: Regex,
+    clock: Regex,
     every_days: Regex,
     plural_days: Regex,
     on_days: Regex,
@@ -404,6 +408,13 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
     let re = |pattern: String| Regex::new(&pattern).expect("a valid pattern");
     Patterns {
         day: re(format!(r"(?i)\b{day}\b")),
+        date: re(format!(
+            r"(?i)\b(?:{day}|{date}|\d{{1,2}}(?:st|nd|rd|th)|\d{{1,2}}/\d{{1,2}}|next\s+(?:week|month)|today|tonight|tomm?orr?ow|tmrw?)\b"
+        )),
+        clock: re(
+            r"(?i)\b(?:\d{1,2}(?::\d{2})?[\t ]?[ap]m|\d{1,2}:\d{2}|at[\t ]+\d{1,2}|noon|midday|midnight)\b"
+                .to_string(),
+        ),
         every_days: re(format!(
             r"(?i)\b(?:every|each)\s+(?:(other|second|2nd)\s+)?({list})\b"
         )),
@@ -442,8 +453,18 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
 /// dec", "for 10 weeks" or "8 times" as its end and "starting 12 jan" as
 /// its first day.
 pub fn phrase(line: &str, today: NaiveDate) -> Option<Phrase> {
+    read(line, today, |_| true)
+}
+
+/// `phrase` for a line that becomes a title: "weekly" in "weekly review" is
+/// part of the name and no repeat.
+pub fn title_phrase(line: &str, today: NaiveDate) -> Option<Phrase> {
+    read(line, today, |word| !part_of_name(line, word))
+}
+
+fn read(line: &str, today: NaiveDate, repeats: impl Fn(&Range<usize>) -> bool) -> Option<Phrase> {
     let p = &*PATTERNS;
-    let (mut rule, mut rest) = repeat(line)?;
+    let (mut rule, mut rest) = repeat(line, repeats)?;
     if rule.freq == Freq::Weekly
         && rule.days.is_empty()
         && let Some((days, without)) = [&p.on_days, &p.plural_days]
@@ -469,9 +490,196 @@ pub fn phrase(line: &str, today: NaiveDate) -> Option<Phrase> {
     Some(Phrase { rule, start, rest })
 }
 
+/// Whether the "daily", "weekly" or "monthly" at `word` describes the noun
+/// after it ("weekly review", "my daily note"). Unclear lines count as names:
+/// a repeat nobody asked for is worse than one left out.
+pub(crate) fn part_of_name(line: &str, word: &Range<usize>) -> bool {
+    // Words that go on after a repeat: "rent monthly on the 1st".
+    const AFTER_REPEAT: &[&str] = &[
+        "a",
+        "about",
+        "after",
+        "again",
+        "ahead",
+        "all",
+        "also",
+        "an",
+        "and",
+        "around",
+        "as",
+        "asap",
+        "at",
+        "because",
+        "before",
+        "beginning",
+        "both",
+        "but",
+        "by",
+        "due",
+        "during",
+        "each",
+        "ending",
+        "ends",
+        "evenings",
+        "every",
+        "except",
+        "first",
+        "for",
+        "from",
+        "if",
+        "in",
+        "into",
+        "is",
+        "just",
+        "last",
+        "maybe",
+        "midday",
+        "midnight",
+        "mornings",
+        "my",
+        "next",
+        "nights",
+        "noon",
+        "now",
+        "of",
+        "on",
+        "once",
+        "one",
+        "only",
+        "or",
+        "our",
+        "over",
+        "per",
+        "please",
+        "pls",
+        "plz",
+        "since",
+        "so",
+        "start",
+        "starting",
+        "starts",
+        "that",
+        "the",
+        "then",
+        "this",
+        "three",
+        "through",
+        "thru",
+        "til",
+        "till",
+        "to",
+        "today",
+        "tomorrow",
+        "tonight",
+        "twice",
+        "two",
+        "unless",
+        "until",
+        "up",
+        "using",
+        "via",
+        "when",
+        "while",
+        "with",
+        "without",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+    ];
+    // Verbs of a chore whose repeat comes first: "daily take vitamins".
+    const CHORES: &[&str] = &[
+        "backup", "brush", "buy", "call", "change", "check", "clean", "cook", "do", "drink",
+        "email", "empty", "feed", "go", "make", "message", "pay", "practice", "practise", "put",
+        "read", "send", "study", "sweep", "take", "text", "tidy", "vacuum", "walk", "wash",
+        "water", "wipe", "write",
+    ];
+    if !matches!(
+        line[word.clone()].to_lowercase().as_str(),
+        "daily" | "weekly" | "monthly" | "yearly" | "fortnightly" | "biweekly" | "bi-weekly"
+    ) {
+        return false;
+    }
+    let before = line[..word.start].trim_end().to_lowercase();
+    if [
+        "my", "the", "teh", "our", "a", "your", "his", "her", "their", "this",
+    ]
+    .iter()
+    .any(|owner| before.split_whitespace().next_back() == Some(owner))
+    {
+        return true;
+    }
+    let rest = &line[word.end..];
+    if let Some(joined) = rest.strip_prefix('-') {
+        return joined.starts_with(char::is_alphabetic);
+    }
+    // The word a space away, or "" for the end, punctuation or a number.
+    let next = |text: &str| -> (String, usize) {
+        let start = text.trim_start_matches([' ', '\t']);
+        let end = start
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(start.len());
+        if start.len() == text.len() || !start.starts_with(char::is_alphabetic) {
+            return (String::new(), 0);
+        }
+        (start[..end].to_lowercase(), text.len() - start.len() + end)
+    };
+    let weekday = |word: &str| {
+        PATTERNS
+            .day
+            .find(word)
+            .is_some_and(|day| day.len() == word.len())
+    };
+    let goes_on = |word: &str| word.is_empty() || AFTER_REPEAT.contains(&word) || weekday(word);
+    let (noun, end) = next(rest);
+    let (object, _) = next(&rest[end..]);
+    // "Take meds daily morning", "pay rent monthly online".
+    let ends = matches!(
+        noun.as_str(),
+        "morning" | "afternoon" | "evening" | "night" | "online"
+    ) && goes_on(&object);
+    if goes_on(&noun) || ends {
+        return false;
+    }
+    // "Weekly clean the bathroom" and "daily walk 7am" repeat. "Daily walk"
+    // and "weekly review friday 4pm" are names.
+    let p = &*PATTERNS;
+    let leads = !line[..word.start].split_whitespace().any(|word| {
+        word.contains(char::is_alphanumeric) && !p.date.is_match(word) && !p.clock.is_match(word)
+    });
+    let chore = matches!(object.as_str(), "the" | "my" | "a" | "an" | "our" | "all")
+        || CHORES.contains(&noun.as_str()) && !goes_on(&object);
+    // "Weekly review fridays 4pm" repeats by "fridays".
+    let other_repeat = [&p.every_days, &p.plural_days, &p.weekdays, &p.every_unit]
+        .iter()
+        .any(|re| re.is_match(line));
+    let at_a_time = p.clock.is_match(line) && !p.date.is_match(line) && !other_repeat;
+    !(leads && (chore || at_a_time))
+}
+
 /// The frequency, interval and weekdays `line` names, and the line without
-/// them.
-fn repeat(line: &str) -> Option<(Rule, String)> {
+/// them. `repeats` says whether the "daily" or "weekly" at a place is one.
+fn repeat(line: &str, repeats: impl Fn(&Range<usize>) -> bool) -> Option<(Rule, String)> {
     let p = &*PATTERNS;
     if let Some((caps, rest)) = cut(line, &p.every_days) {
         let rule = Rule {
@@ -515,7 +723,7 @@ fn repeat(line: &str) -> Option<(Rule, String)> {
             rest,
         ));
     }
-    if let Some((caps, rest)) = cut(line, &p.word) {
+    if let Some((caps, rest)) = cut_where(line, &p.word, repeats) {
         let rule = match caps[1].to_lowercase().as_str() {
             "daily" | "everyday" => Rule::every(Freq::Daily),
             "weekly" => Rule::every(Freq::Weekly),
@@ -539,10 +747,21 @@ fn repeat(line: &str) -> Option<(Rule, String)> {
 /// The first match of `re` in `text` that is not the start of a longer
 /// word ("every Friday's"), and the text without it.
 fn cut<'t>(text: &'t str, re: &Regex) -> Option<(regex::Captures<'t>, String)> {
+    cut_where(text, re, |_| true)
+}
+
+/// `cut`, passing over a match that `keep` answers false for.
+fn cut_where<'t>(
+    text: &'t str,
+    re: &Regex,
+    keep: impl Fn(&Range<usize>) -> bool,
+) -> Option<(regex::Captures<'t>, String)> {
     re.captures_iter(text).find_map(|caps| {
         let whole = caps.get(0)?;
         let mut after = text[whole.end()..].chars();
-        if matches!(after.next(), Some('\'' | '’')) && after.next().is_some_and(char::is_alphabetic)
+        if !keep(&whole.range())
+            || matches!(after.next(), Some('\'' | '’'))
+                && after.next().is_some_and(char::is_alphabetic)
         {
             return None;
         }
@@ -551,7 +770,7 @@ fn cut<'t>(text: &'t str, re: &Regex) -> Option<(regex::Captures<'t>, String)> {
 }
 
 /// `text` without `range`, and without a comma that led into it.
-fn without(text: &str, range: std::ops::Range<usize>) -> String {
+fn without(text: &str, range: Range<usize>) -> String {
     let before = text[..range.start].trim_end();
     let before = before.strip_suffix(',').unwrap_or(before);
     format!("{before} {}", &text[range.end..])

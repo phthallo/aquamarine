@@ -4,7 +4,7 @@ import { cn } from "~/lib/utils"
 
 import "../styles/reading-chips.css"
 
-export type ReadingChip<T extends string> = { id: T; label: string }
+export type ReadingChip<T extends string> = { id: T; label: string; title?: string | undefined }
 
 // How the words in a composer will be read, as a radio group of chips: one
 // tab stop, the arrow keys move and pick, Home and End go to the ends.
@@ -45,7 +45,7 @@ export function ReadingChips<T extends string>(props: {
   return (
     <div ref={group} role="radiogroup" aria-label={props.label ?? "Read as"} class={cn("reading-chips", props.class)} onKeyDown={keydown}>
       <For each={props.readings}>{(r, i) => (
-        <button type="button" role="radio" class="chip reading-chip" data-size="md" data-reading={r.id}
+        <button type="button" role="radio" class="chip reading-chip" data-size="md" data-reading={r.id} title={r.title}
           aria-checked={props.value === r.id}
           tabIndex={props.value === r.id || (i() === 0 && !props.readings.some((x) => x.id === props.value)) ? 0 : -1}
           onClick={() => pick(r.id, false)}>{r.label}</button>

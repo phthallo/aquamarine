@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { composerReadings, eventAttrs, readTasks, taskAttrs } from "../src/composer_readings";
-import { parseLine, readingsOf } from "../src/quick_parse";
+import { parseLine, readingsOf, workflowsNamed } from "../src/quick_parse";
 import type { Store } from "../src/store";
 import { wasmReady } from "../src/wasm";
 import { dateOrder } from "../src/date_phrases";
@@ -20,6 +20,17 @@ describe("intent readings on the device", () => {
     await wasmReady;
     const got = readingsOf(c.text, { today: c.today ?? table.today, order: dateOrder(c.order), projects: table.projects });
     expect(got).toEqual(c.readings);
+  });
+});
+
+// Shared with crates/aquamarine-core/src/dates/run_line.rs.
+const runs: { names: string[]; cases: { text: string; command: boolean; more: boolean; found: string[] }[] }[] = JSON.parse(readFileSync(resolve(__dirname, "../../../crates/aquamarine-core/src/dates/run_line_cases.json"), "utf8"));
+
+describe("lines that name a workflow, on the device", () => {
+  it.each(runs)("with $names", async ({ names, cases }) => {
+    await wasmReady;
+    const got = cases.map(({ text }) => { const r = workflowsNamed(text, names); return { text, ...r, found: r.found.map((at) => names[at]) }; });
+    expect(got).toEqual(cases);
   });
 });
 

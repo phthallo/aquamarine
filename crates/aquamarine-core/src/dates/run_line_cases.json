@@ -1,0 +1,150 @@
+[
+  {
+    "names": ["Weekly review", "Daily stand-up notes", "Start my day", "Inbox triage workflow", "Plan week 1", "Plan week 2", "Résumé 週報", "Launch checklist", "Run monthly report", "Gym", "Budget", "Laundry", "Book review"],
+    "cases": [
+      {"text": "run my weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "Run Weekly Review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "run weekly review now", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "runn my weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "start the weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "strat teh weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "do my weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "let's do the weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "kick off my weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "kickoff weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "kick-off the weekly review pls", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "launch weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "trigger the weekly review workflow", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "triger weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "can you run my weekly review for me?", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "please start my weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "run workflow: weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "run weeklyreview", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "rerun the weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "re-run my weekly review", "command": true, "more": false, "found": ["Weekly review"]},
+      {"text": "run daily standup notes", "command": true, "more": false, "found": ["Daily stand-up notes"]},
+      {"text": "run my daily stand up notes", "command": true, "more": false, "found": ["Daily stand-up notes"]},
+      {"text": "start my day", "command": true, "more": false, "found": ["Start my day"]},
+      {"text": "run start my day", "command": true, "more": false, "found": ["Start my day"]},
+      {"text": "run inbox triage", "command": true, "more": false, "found": ["Inbox triage workflow"]},
+      {"text": "run plan week 2", "command": true, "more": false, "found": ["Plan week 2"]},
+      {"text": "run résumé 週報", "command": true, "more": false, "found": ["Résumé 週報"]},
+      {"text": "run launch checklist", "command": true, "more": false, "found": ["Launch checklist"]},
+      {"text": "launch checklist", "command": true, "more": false, "found": ["Launch checklist"]},
+      {"text": "run monthly report", "command": true, "more": false, "found": ["Run monthly report"]},
+      {"text": "run my monthly report", "command": true, "more": false, "found": ["Run monthly report"]},
+      {"text": "run gym", "command": true, "more": false, "found": ["Gym"]},
+      {"text": "trigger the budget", "command": true, "more": false, "found": ["Budget"]},
+      {"text": "kick off laundry", "command": true, "more": false, "found": ["Laundry"]},
+      {"text": "start the gym workflow", "command": true, "more": false, "found": ["Gym"]},
+      {"text": "weekly review", "command": false, "more": false, "found": ["Weekly review"]},
+      {"text": "strat teh weekly reveiw", "command": false, "more": false, "found": ["Weekly review"]},
+      {"text": "do my weekly reviews", "command": false, "more": false, "found": ["Weekly review"]},
+      {"text": "kick-off the weeky review pls", "command": false, "more": false, "found": ["Weekly review"]},
+      {"text": "run my weekly review?", "command": false, "more": false, "found": ["Weekly review"]},
+      {"text": "do the weekly review friday 3pm", "command": false, "more": true, "found": ["Weekly review"]},
+      {"text": "run my weekly review and add milk", "command": false, "more": true, "found": ["Weekly review"]},
+      {"text": "run weekly review then book flights", "command": false, "more": true, "found": ["Weekly review"]},
+      {"text": "do laundry", "command": false, "more": false, "found": ["Laundry"]},
+      {"text": "start gym", "command": false, "more": false, "found": ["Gym"]},
+      {"text": "begin gym", "command": false, "more": false, "found": ["Gym"]},
+      {"text": "strat gym", "command": false, "more": false, "found": ["Gym"]},
+      {"text": "do the budget", "command": false, "more": false, "found": ["Budget"]},
+      {"text": "do a review", "command": false, "more": false, "found": ["Weekly review", "Book review"]},
+      {"text": "do my day", "command": false, "more": false, "found": ["Start my day"]},
+      {"text": "run my day", "command": false, "more": false, "found": ["Start my day"]},
+      {"text": "start monthly report", "command": false, "more": false, "found": ["Run monthly report"]},
+      {"text": "run my review", "command": false, "more": false, "found": ["Weekly review", "Book review"]},
+      {"text": "run plan week", "command": false, "more": false, "found": ["Plan week 1", "Plan week 2"]},
+      {"text": "run the plan workflow", "command": false, "more": false, "found": ["Plan week 1", "Plan week 2"]},
+      {"text": "run the triage workflow", "command": false, "more": false, "found": ["Inbox triage workflow"]},
+      {"text": "start a stand-up workflow", "command": false, "more": false, "found": ["Daily stand-up notes"]},
+      {"text": "- run my weekly review", "command": false, "more": false, "found": ["Weekly review"]},
+      {"text": "", "command": false, "more": false, "found": []},
+      {"text": "run", "command": false, "more": false, "found": []},
+      {"text": "run 5k friday", "command": false, "more": false, "found": []},
+      {"text": "run to the shop", "command": false, "more": false, "found": []},
+      {"text": "run workflow", "command": false, "more": false, "found": []},
+      {"text": "run my workflow", "command": false, "more": false, "found": []},
+      {"text": "run the automation", "command": false, "more": false, "found": []},
+      {"text": "do the dishes", "command": false, "more": false, "found": []},
+      {"text": "start the car", "command": false, "more": false, "found": []},
+      {"text": "finished my weekly review, felt good", "command": false, "more": false, "found": []},
+      {"text": "did my weekly review", "command": false, "more": false, "found": []},
+      {"text": "ran my weekly review", "command": false, "more": false, "found": []},
+      {"text": "reran my weekly review", "command": false, "more": false, "found": []},
+      {"text": "executed the weekly review", "command": false, "more": false, "found": []},
+      {"text": "executes the weekly review", "command": false, "more": false, "found": []},
+      {"text": "begins the weekly review", "command": false, "more": false, "found": []},
+      {"text": "began the weekly review", "command": false, "more": false, "found": []},
+      {"text": "starts weekly review", "command": false, "more": false, "found": []},
+      {"text": "launched weekly review", "command": false, "more": false, "found": []},
+      {"text": "triggers weekly review", "command": false, "more": false, "found": []},
+      {"text": "restarted weekly review", "command": false, "more": false, "found": []},
+      {"text": "running weekly review", "command": false, "more": false, "found": []},
+      {"text": "weekly review every friday 4pm", "command": false, "more": false, "found": []},
+      {"text": "write the weekly review", "command": false, "more": false, "found": []},
+      {"text": "don't run my weekly review", "command": false, "more": false, "found": []},
+      {"text": "should i run my weekly review?", "command": false, "more": false, "found": []},
+      {"text": "set up my weekly review", "command": false, "more": false, "found": []},
+      {"text": "lunch weekly review", "command": false, "more": false, "found": []},
+      {"text": "run plan week 3", "command": false, "more": false, "found": []},
+      {"text": "run my weekly review\nbuy milk", "command": false, "more": false, "found": []},
+      {"text": "купить молоко", "command": false, "more": false, "found": []}
+    ]
+  },
+  {
+    "names": ["Booking", "Parking"],
+    "cases": [
+      {"text": "start cooking", "command": false, "more": false, "found": ["Booking"]},
+      {"text": "start packing", "command": false, "more": false, "found": ["Parking"]},
+      {"text": "run booking", "command": true, "more": false, "found": ["Booking"]}
+    ]
+  },
+  {
+    "names": ["Weekly review", "First draft"],
+    "cases": [
+      {"text": "start a review workflow", "command": false, "more": false, "found": ["Weekly review"]},
+      {"text": "run the first workflow", "command": false, "more": false, "found": ["First draft"]}
+    ]
+  },
+  {
+    "names": ["Booking", "Cooking"],
+    "cases": [
+      {"text": "start cooking", "command": false, "more": false, "found": ["Cooking"]},
+      {"text": "run cooking", "command": true, "more": false, "found": ["Cooking"]}
+    ]
+  },
+  {
+    "names": ["Dairy review", "Daily review"],
+    "cases": [
+      {"text": "run my daily review", "command": true, "more": false, "found": ["Daily review"]}
+    ]
+  },
+  {
+    "names": ["Weekly review", "Weekly review for work"],
+    "cases": [
+      {"text": "run weekly review for work", "command": true, "more": false, "found": ["Weekly review for work"]}
+    ]
+  },
+  {
+    "names": ["Weekly report", "Run weekly report"],
+    "cases": [
+      {"text": "run weekly report", "command": true, "more": false, "found": ["Run weekly report"]},
+      {"text": "start weekly report", "command": true, "more": false, "found": ["Weekly report"]}
+    ]
+  },
+  {
+    "names": ["Book review", "Code review", "Team review", "Year review"],
+    "cases": [
+      {"text": "run my review", "command": false, "more": false, "found": []}
+    ]
+  },
+  {
+    "names": ["My workflow"],
+    "cases": [
+      {"text": "run my workflow", "command": true, "more": false, "found": ["My workflow"]},
+      {"text": "run workflow", "command": false, "more": false, "found": []}
+    ]
+  }
+]

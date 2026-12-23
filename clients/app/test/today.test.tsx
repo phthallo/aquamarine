@@ -933,6 +933,119 @@ describe("today tray readings", () => {
     store.stop();
   });
 
+  const runChips = (root: ParentNode) => [...root.querySelectorAll(".reading-chips [role=radio]")].map((c) => c.textContent!).filter((label) => label.startsWith("Run "));
+  const mine = [
+    { id: "w1", name: "Weekly review", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "FR", run_at: "16:00" }] },
+    { id: "w2", name: "Inbox triage", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "MO", run_at: null }] },
+    { id: "w3", name: "Inbox triage", runs_on: "server", enabled: true, starts: [{ kind: "interval", every_hours: 6 }] },
+    { id: "w4", name: "Expense report", runs_on: "server", enabled: false, starts: [] },
+    { id: "w5", name: "Travel plan", runs_on: "server", enabled: true, proposed_by: "Codex", starts: [] },
+    { id: "w6", name: "Travel plans", runs_on: "server", enabled: true, starts: [] },
+    { id: "w7", name: "Summarise the client meetings for Alpha", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "TU", run_at: null }] },
+    { id: "w8", name: "Summarise the client meetings for Alpine", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "TH", run_at: null }] }
+  ];
+
+  // The shared table (dates/run_line_cases.json) holds the wider set of
+  // phrasings. "Travel plan" is not accepted yet, so its line starts nothing,
+  // not even "Travel plans".
+  it.each([
+    ["run my weekly review", "Run Weekly review", ["Run Weekly review"]],
+    ["strat teh weekly reveiw pls", "Journal", ["Run Weekly review"]],
+    ["run summarise the client meetings", "Journal", ["Run Summarise the client meetings for A… · Tue", "Run Summarise the client meetings for A… · Thu"]],
+    ["finished my weekly review, felt good", "Journal", []],
+    ["weekly review every friday 4pm", "Task", []],
+    ["do the weekly review friday 3pm", "Task", ["Run Weekly review"]],
+    ["run inbox triage", "Journal", ["Run Inbox triage · Mon", "Run Inbox triage · Every 6 hours"]],
+    ["run the expense report", "Journal", []],
+    ["run my travel plan", "Journal", []],
+    ["- [ ] run my weekly review", "Task", []]
+  ])("picks %j as %s and offers the workflows it names", async (typed, checked, offered) => {
+    const server = fakeServer({ preferences: { timezone: "UTC" }, workflows: mine });
+    server.me.user.ai_enabled = true;
+    const store = new Store(signedIn(), { fetch: server.fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), ai: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    box(screen.el).focus();
+    await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/workflows")).toBe(true));
+    await wait();
+    type(screen.el, typed);
+    await vi.waitFor(() => expect((reading(screen.el)[0] as string | null)?.split(" · ")[0]).toBe(checked));
+    expect(runChips(screen.el)).toEqual(offered);
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("offers a workflow whose list arrives after the words, and picks it only at the next keystroke", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" }, workflows: mine });
+    server.me.user.ai_enabled = true;
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    const store = new Store(signedIn(), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => { if (String(url).endsWith("/workflows")) await held; return server.fetch(url, init); } });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), ai: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    type(screen.el, "run my weekly review");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Journal"));
+    answer();
+    await vi.waitFor(() => expect(runChips(screen.el)).toEqual(["Run Weekly review"]));
+    expect(reading(screen.el)[0]).toBe("Journal");
+    type(screen.el, "run my weekly review ");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Run Weekly review"));
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("keeps a line that says more than the workflow to start in the note, and sends it to no model", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" }, workflows: mine });
+    server.me.user.ai_enabled = true;
+    const store = new Store(signedIn(), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => (String(url).endsWith("/workflows/w1/run") ? new Response(JSON.stringify({ run_id: "r7" }), { status: 201 }) : server.fetch(url, init)) });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), ai: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    type(screen.el, "run my weekly review and add milk");
+    await vi.waitFor(() => expect(runChips(screen.el)).toEqual(["Run Weekly review"]));
+    button(screen.el, "Run Weekly review").click();
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+    const log = screen.el.querySelector(".tray-log")!;
+    await vi.waitFor(() => expect(log.textContent).toContain("Started: Weekly review"));
+    await vi.waitFor(() => expect(log.querySelector(".tray-entry")?.textContent).toContain("run my weekly review and add milk"));
+    await vi.waitFor(() => expect(server.state.pages.some((p: { body?: string }) => p.body?.includes("run my weekly review and add milk"))).toBe(true));
+    expect(server.state.requests.some((r: { method: string; path: string }) => r.method !== "GET" && r.path.startsWith("/ai"))).toBe(false);
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("starts the workflow a line names on Enter, shows why one did not start, and writes nothing to the journal", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" }, workflows: mine });
+    server.me.user.ai_enabled = true;
+    const answers = [new Response(JSON.stringify({ error: "This workflow is already running." }), { status: 422 }), new Response(JSON.stringify({ run_id: "r7" }), { status: 201 })];
+    const store = new Store(signedIn(), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => (String(url).endsWith("/workflows/w1/run") ? answers.shift()! : server.fetch(url, init)) });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), ai: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    const tasks = server.state.tasks.length;
+    box(screen.el).focus();
+    await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/workflows")).toBe(true));
+    await wait();
+    type(screen.el, "run my weekly review");
+    await vi.waitFor(() => expect(reading(screen.el)).toEqual(["Run Weekly review", null]));
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+    const log = screen.el.querySelector(".tray-log")!;
+    await vi.waitFor(() => expect(log.textContent).toContain("Not started: Weekly review"));
+    expect(log.textContent).toContain("This workflow is already running.");
+    expect(box(screen.el).value).toBe("");
+    button(log, "Run Weekly review").click();
+    await vi.waitFor(() => expect(log.textContent).toContain("Started: Weekly review"));
+    expect(log.querySelectorAll(".tray-entry")).toHaveLength(0);
+    expect(server.state.tasks).toHaveLength(tasks);
+    expect(server.state.requests.some((r: { method: string; path: string }) => r.method !== "GET" && /^\/(ai|pages|captures)/.test(r.path))).toBe(false);
+    screen.dispose!();
+    store.stop();
+  });
+
   it("offers no Workflow reading with the AI off", async () => {
     const { store, screen } = await mount({ preferences: { timezone: "UTC" } });
     type(screen.el, "every Friday 4pm summarise my week");

@@ -215,6 +215,236 @@ pub(super) fn own_day(text: &str, today: NaiveDate, found: &[DatePhrase]) -> Opt
     }
 }
 
+/// Whether the line starts by telling what was done, with no past day in it:
+/// "finished my weekly review", "I finally booked the dentist". With a past
+/// day, `own_day` says more. `day` and `time` are whether the line names a
+/// day still ahead and a clock time, which make "booked the dentist" a plan.
+/// Left out are past forms that also start a plan ("read", "put", "cut",
+/// "left luggage", "got to call mum", "planned maintenance").
+pub(super) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
+    const VERBS: &[&str] = &[
+        "argued",
+        "asked",
+        "ate",
+        "attended",
+        "bought",
+        "called",
+        "came",
+        "caught",
+        "chatted",
+        "checked",
+        "cooked",
+        "cried",
+        "cycled",
+        "did",
+        "discussed",
+        "drank",
+        "drove",
+        "ended",
+        "enjoyed",
+        "felt",
+        "fixed",
+        "flew",
+        "forgot",
+        "found",
+        "gave",
+        "had",
+        "hated",
+        "heard",
+        "helped",
+        "hiked",
+        "learned",
+        "learnt",
+        "loved",
+        "made",
+        "managed",
+        "merged",
+        "messaged",
+        "met",
+        "missed",
+        "moved",
+        "ordered",
+        "paid",
+        "picked",
+        "played",
+        "ran",
+        "realised",
+        "realized",
+        "received",
+        "returned",
+        "reviewed",
+        "rode",
+        "said",
+        "saw",
+        "sent",
+        "shipped",
+        "skipped",
+        "slept",
+        "sold",
+        "spent",
+        "spoke",
+        "started",
+        "stayed",
+        "studied",
+        "swam",
+        "talked",
+        "taught",
+        "texted",
+        "told",
+        "took",
+        "tried",
+        "visited",
+        "walked",
+        "was",
+        "washed",
+        "watched",
+        "went",
+        "were",
+        "woke",
+        "won",
+        "worked",
+        "wrote",
+        // The first part of "didn't", and the whole of "didnt".
+        "couldn",
+        "couldnt",
+        "didn",
+        "didnt",
+        "hadn",
+        "hadnt",
+        "wasn",
+        "wasnt",
+        "weren",
+        "werent",
+    ];
+    // Long enough that one edit does not make another word.
+    const LONG: &[&str] = &[
+        "attended",
+        "booked",
+        "cancelled",
+        "canceled",
+        "cleaned",
+        "completed",
+        "decided",
+        "delivered",
+        "deployed",
+        "dropped",
+        "emailed",
+        "finished",
+        "messaged",
+        "noticed",
+        "practiced",
+        "practised",
+        "presented",
+        "published",
+        "received",
+        "released",
+        "remembered",
+        "reviewed",
+        "shipped",
+        "skipped",
+        "started",
+        "submitted",
+        "updated",
+        "visited",
+        "watched",
+        "wrapped",
+    ];
+    // What was said may be a plan: "told sam lunch friday 1pm".
+    const SAID: &[&str] = &[
+        "asked", "decided", "emailed", "messaged", "said", "texted", "told", "wrote",
+    ];
+    let words = words(text);
+    let Some(verb) = first_verb(&words) else {
+        return false;
+    };
+    let done = VERBS.contains(&verb)
+        || verb == "sat" && was_seated(&words, time)
+        // "Finish" is a plan.
+        || verb.ends_with(['d', 't']) && LONG.iter().any(|long| near(verb, long));
+    let planned = arranges(verb) && (day || time) || SAID.contains(&verb) && day && time;
+    done && !planned && past_days(text, &words, today).is_empty()
+}
+
+/// Whether "sat" is what someone did ("I sat", "sat through a talk") and
+/// not Saturday ("sat 5pm dentist", "sat lunch with sam").
+fn was_seated(words: &[(Range<usize>, String)], time: bool) -> bool {
+    let next = words
+        .iter()
+        .position(|(_, word)| word == "sat")
+        .and_then(|at| words.get(at + 1))
+        .map_or("", |(_, word)| word.as_str());
+    matches!(words[0].1.as_str(), "i" | "we")
+        || !time
+            && matches!(
+                next,
+                "down" | "through" | "around" | "outside" | "beside" | "next" | "there" | "in"
+            )
+}
+
+/// Whether a day still ahead comes in a second statement, after a comma or
+/// the like: "forgot milk, buy tomorrow", "had to cancel dentist, rebook
+/// monday 9am". The line is then a plan too. `found` is the line's dates.
+pub(super) fn then_plans(text: &str, today: NaiveDate, found: &[DatePhrase]) -> bool {
+    let Some(second) = text.find([',', ';', '.', '!', '?', '–', '—']) else {
+        return false;
+    };
+    found
+        .iter()
+        .any(|phrase| phrase.from > second && phrase.date.is_some_and(|date| date > today))
+}
+
+/// The first word that is not a lead-in such as "I finally".
+fn first_verb(words: &[(Range<usize>, String)]) -> Option<&str> {
+    const LEADS: &[&str] = &[
+        "i", "we", "ive", "weve", "ve", "have", "just", "finally", "already", "also", "so", "and",
+        "ok", "okay", "yay", "actually", "only",
+    ];
+    words
+        .iter()
+        .map(|(_, word)| word.as_str())
+        .find(|word| !LEADS.contains(word))
+}
+
+/// "booked", "rescheduled": what it arranges can still be ahead.
+fn arranges(word: &str) -> bool {
+    const LONG: &[&str] = &[
+        "arranged",
+        "booked",
+        "confirmed",
+        "organised",
+        "organized",
+        "postponed",
+        "rebooked",
+        "rescheduled",
+        "reserved",
+        "scheduled",
+    ];
+    matches!(word, "agreed" | "invited" | "moved" | "planned")
+        || word.ends_with('d') && LONG.iter().any(|long| near(word, long))
+}
+
+/// Whether a line, given without its day and time, starts or ends with what
+/// was arranged: "booked plumber", "plumber booked for". A line that starts
+/// with something to do is a task about it: "check the hotel is booked".
+pub(super) fn arranged_plan(title: &str) -> bool {
+    const TO_DO: &[&str] = &[
+        "ask", "bring", "buy", "call", "cancel", "change", "chase", "check", "clean", "collect",
+        "confirm", "email", "ensure", "find", "fix", "get", "give", "make", "message", "pack",
+        "pay", "pick", "prepare", "print", "remind", "ring", "see", "send", "show", "sort", "tell",
+        "text", "tidy", "verify", "write",
+    ];
+    let words = words(title);
+    if first_verb(&words).is_some_and(|verb| TO_DO.contains(&verb)) {
+        return false;
+    }
+    let last = words
+        .iter()
+        .rev()
+        .map(|(_, word)| word.as_str())
+        .find(|word| !matches!(*word, "for" | "at" | "on" | "to"));
+    first_verb(&words).is_some_and(arranges) || last.is_some_and(arranges)
+}
+
 static WHO_OR_WHERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^[\t ]*(?:(?:with|w|at|in)\b|@)"));
 
 /// Whether `text` says that something was arranged or told: "booked dentist",
