@@ -14,9 +14,11 @@ on:
     paths: [ 'docker/**', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   workflow_dispatch:
 
+# A pull request's new push cancels its older build. Commits on main build at
+# the same time, and only their deploys take turns.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -182,7 +184,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha,scope=runner
-          cache-to: type=gha,mode=max,scope=runner
+          # Other branches can't read a pull request's cache.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=min,scope=runner' || '' }}
 
   image:
     name: Build and push the server image
@@ -236,22 +239,19 @@ jobs:
           # The deploy job moves `latest` once CI passes on this commit.
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=min' || '' }}
 
-  # Coolify's app runs this image and has no git source, so nothing deploys
-  # until this job pins the tag to the commit just pushed. The image builds
-  # alongside CI; `latest` and the deploy wait for this commit's CI run to pass.
-  deploy:
-    name: Deploy to Coolify
+  # The image builds alongside CI; `latest` and the deploy wait for this
+  # commit's CI run to pass. The wait is outside the deploy job, so a commit
+  # whose CI is still running doesn't hold up one whose CI has passed.
+  tested:
+    name: Wait for CI
     needs: [ image, runner-image ]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       actions: read
-      packages: write
-    env:
-      IMAGE: ghcr.io/phthallo/aquamarine
     steps:
       - name: Wait for CI to pass on this commit
         env:
@@ -271,7 +271,55 @@ jobs:
           done
           echo "::error::CI did not finish in time"; exit 1
 
+  # Coolify's app runs this image and has no git source, so nothing deploys
+  # until this job pins the tag to the commit just pushed.
+  deploy:
+    name: Deploy to Coolify
+    needs: [ tested ]
+    # The default keeps one waiting job and cancels the others, which could
+    # drop the newest commit.
+    concurrency:
+      group: deploy-production
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/phthallo/aquamarine
+      PRODUCTION: https://is.underwhelm.ing
+      SHA: ${{ github.sha }}
+    steps:
+      # A newer commit's CI can pass first. With production down there is
+      # nothing to compare with, and the deploy may be the fix.
+      - name: Compare with the commit in production
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          live=$(curl -fsS --retry 3 -m 10 "$PRODUCTION/version" | jq -r '.commit // empty') || live=
+          if [ -z "$live" ]; then
+            echo "::warning::production didn't say which commit it runs, so $SHA deploys without the comparison"
+          else
+            for _ in 1 2 3; do
+              status=$(gh api "repos/$REPO/compare/$live...$SHA" -q .status) && break
+              status=
+              sleep 5
+            done
+            if [ -z "$status" ]; then
+              echo "::error::GitHub couldn't compare $SHA with production's $live; not deploying"
+              exit 1
+            elif [ "$status" = behind ]; then
+              echo "::notice::production already runs $live, which is newer than $SHA; not deploying"
+              exit 0
+            fi
+          fi
+          echo "deploy=true" >>"$GITHUB_OUTPUT"
+
       - name: Log in to ghcr.io
+        if: steps.compare.outputs.deploy
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -279,11 +327,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Tag the tested images as latest
+        if: steps.compare.outputs.deploy
         run: |
           docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:${{ github.sha }}"
           docker buildx imagetools create -t "$IMAGE-runner:latest" "$IMAGE-runner:${{ github.sha }}"
 
       - name: Deploy
+        if: steps.compare.outputs.deploy
         env:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
           COOLIFY_API: https://coolify.phthallo.com/api/v1
@@ -292,3 +342,18 @@ jobs:
           curl -fsS --retry 3 -X PATCH -H "Authorization: Bearer $COOLIFY_TOKEN" -H 'Content-Type: application/json' \
             -d "{\"docker_registry_image_tag\":\"${{ github.sha }}\"}" "$COOLIFY_API/applications/$APP"
           curl -fsS --retry 3 -X POST -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_API/deploy?uuid=$APP"
+
+      # The next deploy compares itself with what production answers, so this
+      # one keeps its turn until then. The old container still answers some
+      # requests during the switch, so one answer isn't enough.
+      - name: Wait until production runs this commit
+        if: steps.compare.outputs.deploy
+        run: |
+          same=0
+          for _ in $(seq 120); do
+            live=$(curl -fsS -m 10 "$PRODUCTION/version" | jq -r '.commit // empty') || live=
+            if [ -n "$live" ] && [[ "$SHA" == "$live"* ]]; then same=$((same + 1)); else same=0; fi
+            [ "$same" -ge 3 ] && { echo "production runs $live"; exit 0; }
+            sleep 5
+          done
+          echo "::error::production runs '${live:-nothing}' ten minutes after the deploy of $SHA started"; exit 1

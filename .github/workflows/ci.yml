@@ -20,6 +20,12 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
 
+# A pull request's new push cancels its older run. Each commit on main runs on
+# its own, because Image deploys a commit only after its own CI run passes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -27,9 +33,6 @@ jobs:
   rust:
     name: Rust
     runs-on: ubuntu-24.04
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-rust
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,9 +70,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [ 1, 2, 3 ]
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-contract-${{ matrix.shard }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
     services:
       postgres:
@@ -222,9 +222,6 @@ jobs:
   deny:
     name: Dependencies
     runs-on: ubuntu-24.04
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-deny
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -273,9 +270,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [ 1, 2 ]
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-client-${{ matrix.shard }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -337,9 +331,6 @@ jobs:
     name: Click walk
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-click-walk
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
     services:
       postgres:
