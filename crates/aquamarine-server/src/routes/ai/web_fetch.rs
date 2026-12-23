@@ -15,8 +15,13 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 3;
 /// Bytes read from a page after decompression. The rest is left unread.
 const MAX_BYTES: u64 = 1_000_000;
+/// For a page's picture, which the client waits for with the page.
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(5);
+const PICTURE_BYTES: u64 = 5_000_000;
 const URL_LIMIT: usize = 2_000;
 const ACCEPT: &str = "text/html, text/plain, text/calendar, application/json, text/*;q=0.8";
+/// The kinds this server can decode.
+const PICTURE_ACCEPT: &str = "image/jpeg, image/png, image/webp";
 const UNREACHABLE: &str = "Could not reach the page.";
 const CUT_NOTE: &str = "\n\n[The page is longer. This is the first part.]";
 
@@ -32,6 +37,8 @@ pub(super) fn run(url: &str, limit: usize) -> Result<String, String> {
     Ok(answer(&page.url, &text, limit))
 }
 
+type Response = ureq::http::Response<ureq::Body>;
+
 /// A page as it was answered, after any redirect.
 pub(crate) struct Page {
     pub(crate) url: String,
@@ -42,12 +49,46 @@ pub(crate) struct Page {
 /// The page at `url`, or the sentence that says why there is none. Blocks
 /// on DNS and HTTP.
 pub(crate) fn fetch(url: &str) -> Result<Page, String> {
+    let (url, mut response) = answered(url, ACCEPT, TIMEOUT)?;
+    let kind = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| kind(value.to_str().ok()?))
+        .ok_or("This is not a text page.")?;
+    let bytes = body(&mut response, MAX_BYTES).ok_or(UNREACHABLE)?;
+    let body = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(Page { url, kind, body })
+}
+
+/// The file at `url`, an address a page gave for its picture. `None` when it
+/// can't be fetched or is larger than `PICTURE_BYTES`. Blocks on DNS and HTTP.
+pub(crate) fn picture(url: &str) -> Option<Vec<u8>> {
+    let (_, mut response) = answered(url, PICTURE_ACCEPT, PICTURE_TIMEOUT).ok()?;
+    let bytes = body(&mut response, PICTURE_BYTES + 1)?;
+    (bytes.len() as u64 <= PICTURE_BYTES).then_some(bytes)
+}
+
+/// The first `limit` bytes of an answer, after decompression.
+fn body(response: &mut Response, limit: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+/// What `url` answers after its redirects, with the address of that answer.
+/// Each address is checked before it is requested.
+fn answered(url: &str, accept: &str, timeout: Duration) -> Result<(String, Response), String> {
     if url.chars().count() > URL_LIMIT {
         return Err("The URL is too long.".into());
     }
     // The contract suite serves its pages from 127.0.0.1.
     let loopback = crate::site::test();
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let left = || {
         deadline
             .checked_duration_since(Instant::now())
@@ -66,39 +107,26 @@ pub(crate) fn fetch(url: &str) -> Result<Page, String> {
         // it connects only to the addresses checked for this URL.
         let left = left()?;
         let agent = outbound::pinned(http_config(left, left), addresses);
-        let mut response = agent
+        let response = agent
             .get(&url)
-            .header("Accept", ACCEPT)
+            .header("Accept", accept)
             .call()
             .map_err(|_| UNREACHABLE)?;
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_string)
-        };
         let status = response.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
-            url = redirect(&url, header("location").as_deref(), followed)?;
+            let location = response.headers().get("location");
+            url = redirect(
+                &url,
+                location.and_then(|value| value.to_str().ok()),
+                followed,
+            )?;
             followed += 1;
             continue;
         }
         if !(200..300).contains(&status) {
             return Err(format!("The page answered an error ({status})."));
         }
-        let kind = header("content-type")
-            .and_then(|value| kind(&value))
-            .ok_or("This is not a text page.")?;
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(MAX_BYTES)
-            .read_to_end(&mut bytes)
-            .map_err(|_| UNREACHABLE)?;
-        let body = String::from_utf8_lossy(&bytes).into_owned();
-        return Ok(Page { url, kind, body });
+        return Ok((url, response));
     }
 }
 

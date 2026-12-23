@@ -44,7 +44,8 @@ import { parseRule } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
 import { cleanSaved, LOOK_KEYS } from "../theme";
-import { notice, undoNote } from "../notify";
+import { uploadError } from "../attachments";
+import { attempt, notice, undoNote, undoWindow } from "../notify";
 import { noteTitle } from "../format";
 import { wordCount } from "../markdown";
 import { isNoteOrCanvas } from "../page_kind";
@@ -99,6 +100,10 @@ export interface ViewResult { go?: string; toast?: string | { text?: string; kin
 export interface ViewToast { text: string; failed?: boolean; undo: { action: string; value: string; label: string } | null }
 export interface ViewOutcome { path: string; toast: ViewToast | null }
 const TOAST_LIMIT = 200;
+// A toast of `views.toast` may name each of ten files.
+const LATE_TOAST_LIMIT = 1000;
+const LATE_TOASTS = 3;
+const LATE_TOAST_MS = 5 * 60_000;
 
 export interface ExtensionState {
   id: string;
@@ -172,6 +177,9 @@ interface Running {
   // Commands the person started that have not finished; workspace.open
   // only works while one runs.
   commandsRunning: number;
+  // The calls of `views.toast` it has left: one for each command and action,
+  // of the last few, and the time each ends.
+  lateToasts: { until: number }[];
   // The tray row whose answer is running; people.propose only works then.
   answering: string | null;
   // Tab renders that have not finished.
@@ -344,6 +352,8 @@ export class ExtensionHost extends EventTarget {
     this.loaded = false;
   }
 
+  // The last sync that saved_sync.ts was told of.
+  private savedSyncedAt: Date | null = null;
   private storeChanged() {
     if (!this.store.signedIn) { this.signedOut(); return; }
     if (this.unread) { this.unread = false; this.revokeAll(); }
@@ -365,6 +375,10 @@ export class ExtensionHost extends EventTarget {
     }
     if (this.syncWaiters.length && this.syncedState()) {
       for (const resolve of this.syncWaiters.splice(0)) resolve();
+    }
+    if (this.store.syncedAt !== this.savedSyncedAt && this.running.has("saved")) {
+      this.savedSyncedAt = this.store.syncedAt;
+      void import("../saved_sync").then((m) => m.afterSync(this.store)).catch(() => {});
     }
     if (this.changeQueued) return;
     this.changeQueued = true;
@@ -1219,7 +1233,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])), readings: manifest.readings },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, readings: new Set(), style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0, answering: null };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, readings: new Set(), style: "", seq: 0, pending: new Map(), commandsRunning: 0, lateToasts: [], viewsRendering: 0, answering: null };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     // Its writes kept while it was not running here go now.
@@ -1364,6 +1378,7 @@ export class ExtensionHost extends EventTarget {
   private register(ext: Running, what: unknown, def: unknown) {
     try {
       if (what === "tray") return this.offerTray(ext, def);
+      if (what === "toast") return this.lateToast(ext, def as ViewResult["toast"]);
       const d = obj(def, "registration");
       if (what === "reading") {
         const id = str(d.id, "reading id");
@@ -1404,6 +1419,25 @@ export class ExtensionHost extends EventTarget {
       this.errors.set(ext.manifest.id, (e as Error).message);
       this.changed();
     }
+  }
+
+  private lateToast(ext: Running, def: ViewResult["toast"]) {
+    const left = ext.lateToasts.findIndex(({ until }) => until > Date.now());
+    if (left < 0) throw new Error("views.toast shows one toast for each command or action the person started, within five minutes");
+    const toast = viewToast(def, LATE_TOAST_LIMIT);
+    if (!toast) throw new Error("a toast needs text");
+    ext.lateToasts.splice(left, 1);
+    const { failed, undo } = toast;
+    // The person may be on another screen by now.
+    const text = `${ext.manifest.name}: ${toast.text}`;
+    const [view] = ext.views.keys();
+    if (!undo || !view) return void notice({ kind: failed ? "failed" : "done", text });
+    const run = async () => {
+      if (this.running.get(ext.manifest.id) !== ext) throw new Error(NOT_RUNNING);
+      await this.viewAction(ext.manifest.id, view, undo.action, { value: undo.value }, "");
+    };
+    if (failed || undo.label !== "Undo") notice({ kind: failed ? "failed" : "done", text, action: { label: undo.label, run: () => void attempt(run) } });
+    else notice({ text, undo: { run, until: undoWindow() } });
   }
 
   // `null` withdraws the row. With `solo`, the row only shows in a workspace
@@ -1671,6 +1705,7 @@ export class ExtensionHost extends EventTarget {
   // for all the records it wrote.
   private started(ext: Running) {
     ext.commandsRunning++;
+    ext.lateToasts = [...ext.lateToasts, { until: Date.now() + LATE_TOAST_MS }].slice(-LATE_TOASTS);
     this.store.holdRecords();
   }
 
@@ -1896,10 +1931,10 @@ export class ExtensionHost extends EventTarget {
 
   // A record made as the extension, so an encrypted collection is sealed on
   // the device. Null while the extension isn't running. `id`: a UUID.
-  async createRecord(extensionId: string, collection: string, data: Record<string, unknown>, id?: string): Promise<string | null> {
+  async createRecord(extensionId: string, collection: string, data: Record<string, unknown>, id?: string, tags?: string[]): Promise<string | null> {
     const ext = this.running.get(extensionId);
     if (!ext) return null;
-    const row = await HANDLERS["records.create"].call(this, ext, [collection, data, id && { id }]) as StoredRecord;
+    const row = await HANDLERS["records.create"].call(this, ext, [collection, data, id || tags ? { ...(id && { id }), ...(tags && { tags }) } : undefined]) as StoredRecord;
     this.store.extensionRecordsVersion++;
     this.changed();
     return row.id;
@@ -1969,10 +2004,10 @@ export class ExtensionHost extends EventTarget {
 
   // Changes some of a record's fields as its extension, so an encrypted
   // collection is sealed on the device.
-  async updateRecord(extensionId: string, collection: string, recordId: string, data: Record<string, unknown>) {
+  async updateRecord(extensionId: string, collection: string, recordId: string, data: Record<string, unknown>, tags?: string[]) {
     const ext = this.running.get(extensionId);
     if (!ext) throw new Error("Turn the extension on to change its records.");
-    await HANDLERS["records.update"].call(this, ext, [collection, recordId, data, undefined]);
+    await HANDLERS["records.update"].call(this, ext, [collection, recordId, data, tags && { tags }]);
     this.store.extensionRecordsVersion++;
     this.changed();
   }
@@ -2122,6 +2157,11 @@ export class ExtensionHost extends EventTarget {
     const given = args[2] as { id?: unknown; title?: unknown } | null | undefined;
     if (savedItem && (method === "records.create" ? !given?.id : method === "records.update" && given?.title)) await (await import("../saved")).sealItems(this.store);
     const result = await HANDLERS[method].call(this, running, args);
+    // The text of a saved page is in a note, which the extension can't read.
+    if (running.manifest.id === "saved" && method === "records.list") {
+      const { query } = (args[1] ?? {}) as { query?: unknown };
+      if (typeof query === "string" && query.trim()) return (await import("../saved_search")).withTextMatches(this.store, query, result as StoredRecord[]);
+    }
     if (RECORD_WRITES.has(method)) this.store.recordsWritten();
     if (savedItem) {
       const [itemId, data] = method === "records.create" ? [(result as StoredRecord).id, args[1]] : [String(args[1]), args[2]];
@@ -3041,6 +3081,42 @@ const HANDLERS: Record<string, Handler> = {
     const { saveFile } = await import("../platform");
     return saveFile(filename, bytes, m[1] || "application/octet-stream");
   },
+  // The app's own picker, opened by a press; the extension hears only of the
+  // files that were chosen in it.
+  async "files.choose"(ext) {
+    if (!ext.commandsRunning || !activated()) throw new Error("files.choose only works right after a click, while one of the extension's commands or a view's action runs");
+    const { generation } = this.store;
+    const late = ext.lateToasts.at(-1);
+    const chosen = await new Promise<File[]>((done) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      input.addEventListener("change", () => done([...(input.files ?? [])]));
+      input.addEventListener("cancel", () => done([]));
+      input.click();
+    });
+    if (!chosen.length || this.store.stale(generation)) return { files: [], refused: [] };
+    const { newPiece, overLimit } = await import("../capture_kinds");
+    const pieces = chosen.map(newPiece);
+    const over = overLimit(pieces);
+    const refused = pieces.filter((p) => over.has(p.id)).map((p) => {
+      const limit = over.get(p.id)!;
+      return { name: p.name, reason: limit === "Too large to send" ? "Over 25 MB" as string : limit };
+    });
+    const files = this.store.attachments;
+    const kept: { handle: string; name: string; kind: string; size: number }[] = [];
+    for (const { id, name, file, kind } of pieces) {
+      if (over.has(id)) continue;
+      const { placed, failed } = await files.importFiles([{ name, file }])
+        .catch((e: unknown) => ({ placed: new Map<string, string>(), failed: [{ name, reason: uploadError(e) }] }));
+      refused.push(...failed);
+      const made = files.find([...placed.values()][0] ?? "");
+      if (made) kept.push({ handle: `attachment:${made.id}`, name: made.name, kind, size: made.size });
+    }
+    // Choosing and uploading may have taken longer than a late toast may wait.
+    if (late) late.until = Date.now() + LATE_TOAST_MS;
+    return { files: kept, refused };
+  },
   async "files.delete"(ext, [handle]) {
     if (ATTACHMENT_HANDLE.test(String(handle))) throw new Error("files.delete keeps workspace files, since a note may show them");
     await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
@@ -3114,12 +3190,12 @@ function workflowStatus(w: Workflow, aiOff: boolean): ExtensionWorkflowStatus {
 
 // A toast is plain text the app shows itself; its button can only run one
 // of the view's actions.
-function viewToast(toast: ViewResult["toast"]): ViewToast | null {
+function viewToast(toast: ViewResult["toast"], limit = TOAST_LIMIT): ViewToast | null {
   const t = typeof toast === "string" ? { text: toast } : toast && typeof toast === "object" ? toast : null;
   if (!t || typeof t.text !== "string" || !t.text.trim()) return null;
   const u = t.undo && typeof t.undo === "object" && typeof t.undo.action === "string" && t.undo.action ? t.undo : null;
   return {
-    text: t.text.slice(0, TOAST_LIMIT),
+    text: t.text.slice(0, limit),
     ...(t.kind === "failed" ? { failed: true } : {}),
     undo: u ? { action: u.action!, value: u.value == null ? "" : String(u.value), label: typeof u.label === "string" && u.label ? u.label.slice(0, 30) : "Undo" } : null
   };

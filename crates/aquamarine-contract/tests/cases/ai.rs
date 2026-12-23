@@ -3741,12 +3741,12 @@ fn listen_with(
 }
 
 /// [`listen_with`], where `answer` gives the whole response: status line,
-/// headers and body.
-pub(super) fn listen_raw(
+/// headers and body, as text or as bytes.
+pub(super) fn listen_raw<A: Into<Vec<u8>>>(
     port: u16,
     requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    answer: impl Fn(&super::settings::Delivery, usize) -> String + Send + 'static,
+    answer: impl Fn(&super::settings::Delivery, usize) -> A + Send + 'static,
 ) -> Result<std::thread::JoinHandle<()>, String> {
     use std::io::Write;
     use std::sync::atomic::Ordering;
@@ -3767,7 +3767,7 @@ pub(super) fn listen_raw(
                 body: String::new(),
             };
             let response = answer(request.as_ref().unwrap_or(&unread), requests.len());
-            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.write_all(&response.into());
             if let Some(request) = request {
                 requests.push(request);
             }

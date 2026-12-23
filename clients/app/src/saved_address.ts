@@ -19,6 +19,31 @@ export function keyOf(address: string): string {
   return `${url.host}${url.pathname.replace(/\/$/, "")}${url.search}${HASH_PAGE.test(url.hash) ? url.hash : ""}`;
 }
 
+const partsOf = (url: URL) => url.pathname.split("/").map((p) => p.replace(/\.\w+$/, "")).filter((p) => p && !/^(amp|index|default|home)$/i.test(p));
+// A part that tells one page of a site from another, not a word such as "view".
+const TELLING = /[-_\d]/;
+
+// Whether `one` has a number in its query, such as that of a page or an item,
+// that `two` has nowhere.
+const numbered = (one: URL, two: URL) => [...one.searchParams.values()].some((value) =>
+  /\d/.test(value) && ![...two.searchParams.values(), ...partsOf(two)].includes(value));
+
+// Whether a page can also be known by another address (both from keyOf) that it
+// names or was redirected to. A site may name its front page for every page, or
+// send old links to a page for errors, so the part that tells the page from the
+// others must be in both.
+export function samePlace(key: string, other: string): boolean {
+  if (key === other) return true;
+  const [one, two] = [new URL(`https://${key}`), new URL(`https://${other}`)];
+  if (one.pathname === two.pathname && one.search === two.search) return true;
+  if (numbered(one, two) || numbered(two, one)) return false;
+  const parts = partsOf(two);
+  const last = partsOf(one).at(-1);
+  if (last && (!one.search || TELLING.test(last)) && parts.includes(last)) return true;
+  return [...one.searchParams].some(([name, value]) => TELLING.test(value)
+    && (parts.includes(value) || (one.pathname === two.pathname && two.searchParams.get(name) === value)));
+}
+
 export const siteOf = (address: string) => new URL(address).hostname.replace(/^www\./, "");
 
 // The address without its scheme, for reading: the site, then the path.

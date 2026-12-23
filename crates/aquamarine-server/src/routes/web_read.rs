@@ -7,7 +7,8 @@
 //!
 //! Every page is fetched by `web_fetch::fetch`, so each request, redirects
 //! included, goes through `outbound::chosen`: https only, no private or
-//! local address, at most 1 MB in 10 seconds. What a page says is outside
+//! local address, at most 1 MB in 10 seconds. A page's picture is fetched the
+//! same way, at most 5 MB in 5 seconds. What a page says is outside
 //! text: every string answered is cleaned with `untrusted::clean`, answers
 //! say `"untrusted": true`, and a clipped note says `untrusted: true` in its
 //! frontmatter. Only a clip is stored.
@@ -32,7 +33,9 @@ use crate::routes::{client_ids, pages};
 use crate::{ApiError, AppState, time};
 
 mod markdown;
+mod picture;
 pub(crate) use markdown::link_address;
+pub(crate) use picture::decoded;
 
 pub struct WebReadController;
 
@@ -151,16 +154,19 @@ struct ReadParams {
     url: String,
     #[serde(rename = "as")]
     mode: String,
+    /// With `save`: also fetch the page's picture. The device asks only
+    /// when the person's consent covers it.
+    picture: bool,
 }
 
 /// The request's `url`, refused with `blank` when there is none.
-fn address(params: &Params, blank: &str) -> Result<(String, String), ApiError> {
+fn address(params: &Params, blank: &str) -> Result<(String, ReadParams), ApiError> {
     let p: ReadParams = params.parse()?;
     let url = p.url.trim().to_string();
     if url.is_empty() {
         return Err(ApiError::unprocessable(blank));
     }
-    Ok((url, p.mode))
+    Ok((url, p))
 }
 
 /// Counts a page read against the workspace's `PER_WINDOW`.
@@ -190,18 +196,27 @@ async fn fetched<T: Send + 'static>(
 }
 
 /// `POST /web/read`: `{url, as}` answered as `{as, url, untrusted, …}`,
-/// where `url` is the page after redirects.
+/// where `url` is the page after redirects. `{as: "save", picture: true}`
+/// also answers `picture`, null when the page has none that can be read.
 async fn read(
     ctx: Ctx<WebReadController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    let (url, mode) = address(&params, "Paste the address of a page.")?;
-    let mode = As::parse(&mode).ok_or_else(|| {
+    let (url, asked) = address(&params, "Paste the address of a page.")?;
+    let mode = As::parse(&asked.mode).ok_or_else(|| {
         ApiError::unprocessable("As must be article, metadata, jsonld, json or save.")
     })?;
     limit(&state, ctx.account.id)?;
-    Ok(Json(fetched(url, move |page| reading(&page, mode)).await?))
+    let read = fetched(url, move |page| {
+        let mut read = reading(&page, mode)?;
+        if mode == As::Save && asked.picture {
+            let picture = read["image"].as_str().and_then(picture::small);
+            read["picture"] = json!(picture);
+        }
+        Ok(read)
+    });
+    Ok(Json(read.await?))
 }
 
 /// What `web_fetch` with `as` other than `article` gives the model: that

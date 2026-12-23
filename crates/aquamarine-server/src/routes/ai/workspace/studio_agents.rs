@@ -6,7 +6,6 @@
 //! proposed before is never proposed again. Sealed references, files and
 //! canvases are skipped and counted; their bytes are never read.
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
 
 use chrono::TimeDelta;
 use serde_json::{Map, Value, json};
@@ -20,6 +19,7 @@ use crate::files::Files;
 use crate::routes::extension_records::TAG_NAMES;
 use crate::routes::pages::canvas;
 use crate::routes::tasks::Ws;
+use crate::routes::web_read::decoded;
 use crate::{ApiError, encryption, tags, time};
 
 pub(crate) const IMAGE_PALETTES: &str = "image_palettes";
@@ -285,22 +285,8 @@ pub(crate) fn colour_name(rgb: [u8; 3]) -> String {
 /// The main colours of an image file, or None when it can't be read or is
 /// larger than `MAX_PIXELS` once decoded.
 fn image_colours(bytes: &[u8]) -> Option<Vec<Swatch>> {
-    let reader = || {
-        image::ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()
-            .ok()
-    };
-    let (width, height) = reader()?.into_dimensions().ok()?;
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return None;
-    }
-    let mut decoder = reader()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(width);
-    limits.max_image_height = Some(height);
-    decoder.limits(limits);
-    let decoded = decoder.decode().ok()?;
-    let small = if width > SAMPLE_SIDE || height > SAMPLE_SIDE {
+    let decoded = decoded(bytes, MAX_PIXELS)?;
+    let small = if decoded.width() > SAMPLE_SIDE || decoded.height() > SAMPLE_SIDE {
         decoded.thumbnail(SAMPLE_SIDE, SAMPLE_SIDE).to_rgba8()
     } else {
         decoded.to_rgba8()
@@ -842,7 +828,7 @@ mod tests {
             }
         });
         image::DynamicImage::ImageRgba8(image)
-            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let got: Vec<[u8; 3]> = image_colours(&png)
             .unwrap()

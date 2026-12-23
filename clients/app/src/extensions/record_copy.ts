@@ -72,6 +72,8 @@ export class RecordCopy {
       const key = gone ? `${gone.server}|${gone.account}` : null;
       if (key == null || key === this.key) this.loading = null;
       this.saving = this.saving.then(() => this.kept.remove(key)).catch((err) => console.warn("The offline copy of extension records could not be removed", err));
+      store.textsKept = new Map();
+      void import("../saved_offline").then((m) => m.forgetTexts(gone)).catch((err) => console.warn("The offline copy of saved pages could not be removed", err));
     });
   }
 

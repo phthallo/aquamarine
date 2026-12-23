@@ -3,21 +3,21 @@
   "name": "Saved",
   "version": "0.1.0",
   "minAppVersion": "0.1.11",
-  "description": "A Saved tab for the links you send from a capture box: the text of each page as a note, what you have and haven't read, tags, and an archive.",
+  "description": "A Saved tab for the links you send from a capture box, and for photos, videos and files: the text of each page as a note, what you have and haven't read, tags, and an archive.",
   "author": "Aquamarine",
   "scopes": [],
   "main": "main.js",
   "collections": {
     "items": {
-      "description": "One saved page. Its readable text is the note named by `note`; an item without one is a link only.",
-      "listing": { "name": "Saved", "singular": "saved page", "icon": "book", "view": "saved", "title": "title", "subtitle": "site", "filters": ["status", "kind"], "new": "new" },
+      "description": "One saved page, or a photo, video or file, which `attachment` names. The page's readable text, or the file, is in the note named by `note`; a page without one is a link only.",
+      "listing": { "name": "Saved", "singular": "saved item", "icon": "book", "view": "saved", "title": "title", "subtitle": "site", "filters": ["status", "kind"], "new": "new" },
       "schema": {
         "type": "object",
-        "required": ["url", "title"],
+        "required": ["title"],
         "properties": {
           "url": { "type": "string", "maxLength": 2000, "pattern": "^https?://", "title": "Address" },
           "canonical": { "type": "string", "maxLength": 2000, "pattern": "^https?://", "description": "The address the page gives for itself, when it is on the same site" },
-          "keys": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 2000 }, "readOnly": true, "description": "Kept by the app: the addresses in the form that finds an item saved twice" },
+          "keys": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 2000 }, "readOnly": true, "description": "Kept by the app: the addresses in the form that finds an item saved twice" },
           "title": { "type": "string", "minLength": 1, "maxLength": 300, "title": "Title" },
           "site": { "type": "string", "maxLength": 200, "title": "Site" },
           "author": { "type": "string", "maxLength": 200, "title": "Author" },
@@ -29,8 +29,8 @@
           "status": { "enum": ["unread", "read"], "title": "Status", "x-labels": { "unread": "Unread", "read": "Read" } },
           "archived": { "type": "boolean", "title": "Archived" },
           "saved_at": { "type": "string", "maxLength": 40, "title": "Saved" },
-          "note": { "type": "string", "maxLength": 80, "readOnly": true, "description": "Kept by the app: the note with the page's text" },
-          "attachment": { "type": "string", "maxLength": 80, "readOnly": true },
+          "note": { "type": "string", "maxLength": 80, "readOnly": true, "description": "Kept by the app: the note with the page's text or the file" },
+          "attachment": { "type": "string", "maxLength": 80, "readOnly": true, "description": "Kept by the app: the id of the photo, video or file, in place of `url`" },
           "problem": { "enum": ["sign-in", "not found", "no text", "not sent", "permission", "error"], "readOnly": true, "description": "Kept by the app: why there is no text. `not sent`: an address the app never sends to the server. `permission`: waits for the person to let the server open links" },
           "wanted": { "type": "boolean", "readOnly": true, "description": "Kept by the app: the page is still to be read" }
         }

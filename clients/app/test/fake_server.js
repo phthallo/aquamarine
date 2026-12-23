@@ -1648,7 +1648,8 @@ export function fakeServer(options = {}) {
         if (method === "GET" && (u.searchParams.get("query") || u.searchParams.get("filter"))) return json({ error: "an end-to-end encrypted collection is searched on the device" }, 422);
         if ((method === "POST" || method === "PATCH") && !("ciphertext" in body)) return json({ error: "end-to-end encrypted" }, 403);
         if (method === "POST") {
-          const record = tagged({ id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
+          const at = stamp();
+          const record = tagged({ id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, created_at: at, updated_at: at });
           state.records.push(record);
           return json(record, 201);
         }
@@ -1681,7 +1682,7 @@ export function fakeServer(options = {}) {
       }
       if (!recordId && method === "POST") {
         if (body.id && state.records.some((r) => r.id === body.id)) return json({ error: "a record with that id already exists" }, 409);
-        const record = tagged({ id: body.id || crypto.randomUUID(), extension_id: extensionId, collection, data: body.data });
+        const record = tagged({ id: body.id || crypto.randomUUID(), extension_id: extensionId, collection, data: body.data, created_at: stamp() });
         state.records.push(record);
         return json(record, 201);
       }

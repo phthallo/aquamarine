@@ -9,7 +9,7 @@ import type { ExtensionHost } from "./extensions/host";
 import { ARRIVING_MS, hostFor, startsNoExtensions, whenHost } from "./extensions/hosts";
 import { properties } from "./markdown";
 import { errorText, notice } from "./notify";
-import { SAVED, addressLine, editedLine, keyOf, mayRead, pathOf, recordLine, sentOf, siteOf } from "./saved_address";
+import { SAVED, addressLine, editedLine, keyOf, mayRead, pathOf, recordLine, samePlace, sentOf, siteOf } from "./saved_address";
 import { answerLinks, askLinks, linksAnswer, stopAskingLinks } from "./saved_consent";
 import { SAVED_FOLDER, inSaved } from "./saved_folder";
 import { durationSeconds, ruleFor, type RuleRecord } from "./saved_rules";
@@ -18,16 +18,22 @@ import { notesSealed } from "./suggest_setting";
 import type { Page } from "./types";
 import { dayOf } from "./zone";
 
-const ITEMS = "items";
+export const ITEMS = "items";
+const PAGE = 500;
 // As the server cuts a note's title (web_read.rs TITLE_CHARS).
-const TITLE_MAX = 200;
+export const TITLE_MAX = 200;
 
-type Reading = WebReading["save"];
+// `picture`: the page's picture made small, as a JPEG `data:` URL.
+type Reading = WebReading["save"] & { picture?: string | null };
 // "not sent": an address the server is never asked to read. "permission": the
 // person hasn't let the server open links, and the item stays `wanted`.
 type Problem = "sign-in" | "not found" | "no text" | "not sent" | "permission" | "error";
 export interface ItemData extends Record<string, unknown> {
-  url: string;
+  // Left out for a photo, video or other file, which `attachment` names.
+  url?: string;
+  attachment?: string;
+  kind?: string;
+  picture?: string;
   title: string;
   keys?: string[];
   site?: string;
@@ -41,7 +47,7 @@ export interface ItemData extends Record<string, unknown> {
   problem?: Problem;
   wanted?: boolean;
 }
-type Changes = { [K in keyof ItemData]?: ItemData[K] | null };
+export type Changes = { [K in keyof ItemData]?: ItemData[K] | null };
 
 // Where a link was sent from. `page`: the note the entry was written to, or
 // null until it is. `day`: the day whose note it goes to. `repoint` puts `next` in place of the link's line, and answers
@@ -62,13 +68,13 @@ export interface Filing { undo: () => Promise<void> }
 // waits for "Try again". `sent`: no item yet, but a link from the launcher,
 // which runs no extensions, for the main window to file; its address is sealed
 // while notes are encrypted.
-interface Wait { item: string; page?: string | null; day?: string | null | undefined; fresh?: true; note?: string; stopped?: true; sent?: { at: number; url?: string; sealed?: { ciphertext: string; key_version: number } } }
+export interface Wait { item: string; page?: string | null; day?: string | null | undefined; fresh?: true; note?: string; stopped?: true; sent?: { at: number; url?: string; sealed?: { ciphertext: string; key_version: number } } }
 // How long the main window waits for the launcher's entry to sync, so it can
 // link the item there, before it files the link without.
 const ENTRY_WAIT_MS = 10 * 60_000;
 
 // One link sent in this session, until undone.
-interface Open {
+export interface Open {
   item: string;
   url: string;
   line: string;
@@ -81,7 +87,7 @@ interface Open {
   moved: { extension: string; collection: string; id: string; made: boolean } | null;
 }
 const OPEN = new WeakMap<Store, Open[]>();
-const opens = (store: Store) => {
+export const opens = (store: Store) => {
   const list = OPEN.get(store) ?? [];
   OPEN.set(store, list);
   return list;
@@ -90,7 +96,7 @@ const opens = (store: Store) => {
 // Changes to items, one at a time: two links of one page sent together would
 // otherwise make two.
 const ORDER = new WeakMap<Store, Promise<unknown>>();
-function inOrder<T>(store: Store, work: () => Promise<T>): Promise<T> {
+export function inOrder<T>(store: Store, work: () => Promise<T>): Promise<T> {
   const { generation } = store;
   const next = () => {
     if (store.stale(generation)) throw new Superseded();
@@ -103,7 +109,7 @@ function inOrder<T>(store: Store, work: () => Promise<T>): Promise<T> {
 
 // The host with Saved running, turned on first when `start`; null when the
 // person turned it off, or it can't be installed now.
-async function savedHost(store: Store, start: boolean): Promise<ExtensionHost | null> {
+export async function savedHost(store: Store, start: boolean): Promise<ExtensionHost | null> {
   if (startsNoExtensions(store)) return null;
   const host = await new Promise<ExtensionHost>((done) => { whenHost(store, done); });
   for (let waited = 0; host.arriving(SAVED) && waited < ARRIVING_MS; waited += 250) await new Promise((done) => { setTimeout(done, 250); });
@@ -118,7 +124,7 @@ async function savedHost(store: Store, start: boolean): Promise<ExtensionHost | 
 export const sealedAsNotes = async (store: Store, extension: string, collection: string) => !(await notesSealed(store)) || keysFor(store).encrypted(extension, collection);
 
 // Encrypts the items while notes are encrypted and they are not yet.
-async function sealIfNeeded(store: Store) {
+export async function sealIfNeeded(store: Store) {
   const keys = keysFor(store);
   await keys.ready();
   if (!keys.encrypted(CORE, "pages") || keys.encrypted(SAVED, ITEMS)) return;
@@ -128,24 +134,50 @@ async function sealIfNeeded(store: Store) {
 }
 export const sealItems = (store: Store) => inOrder(store, () => sealIfNeeded(store));
 
-const dataOf = (row: StoredRecord) => row.data as unknown as ItemData;
-const change = (host: ExtensionHost, id: string, data: Changes) => host.updateRecord(SAVED, ITEMS, id, data);
+export const dataOf = (row: StoredRecord) => row.data as unknown as ItemData;
+export const change = (host: ExtensionHost, id: string, data: Changes) => host.updateRecord(SAVED, ITEMS, id, data);
+const ownKeyOf = ({ url, attachment }: ItemData) => (url ? keyOf(url) : attachment ? `attachment:${attachment}` : null);
+// What an item is known by. An Undo that parted it from the others took the
+// keys they shared, which can include its own (saved_join.ts).
+export function keysOf(data: ItemData): string[] {
+  const own = ownKeyOf(data);
+  return (data.keys ?? (own ? [own] : [])).filter((key) => key === own || (!!data.url && samePlace(own!, key)));
+}
+// Its own address, while the item goes by it.
+export function ownKey(data: ItemData): string | null {
+  const own = ownKeyOf(data);
+  return own != null && keysOf(data).includes(own) ? own : null;
+}
 
-async function find(host: ExtensionHost, filter: Record<string, unknown>, orNull = false): Promise<StoredRecord | null> {
-  try {
-    return (await host.collectionRecords(SAVED, ITEMS, { filter, limit: 1 }))[0] ?? null;
-  } catch (e) {
-    if (orNull && e instanceof ApiError && e.unreachable) return null;
-    throw e;
+export async function savedItems(host: ExtensionHost): Promise<StoredRecord[]> {
+  const rows: StoredRecord[] = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const part = await host.collectionRecords(SAVED, ITEMS, { limit: PAGE, offset });
+    rows.push(...part);
+    if (part.length < PAGE) return rows;
   }
 }
 
-const noteOf = (store: Store, id: unknown): Page | undefined => (typeof id === "string" ? store.pages.get(store.serverId(id)) : undefined);
+const nullWhenAway = (e: unknown) => {
+  if (e instanceof ApiError && e.unreachable) return null;
+  throw e;
+};
+export const find = async (host: ExtensionHost, filter: Record<string, unknown>): Promise<StoredRecord | null> =>
+  (await host.collectionRecords(SAVED, ITEMS, { filter, limit: 1 }))[0] ?? null;
+
+// The item for an address, first the one saved under it.
+async function findPage(host: ExtensionHost, url: string): Promise<StoredRecord | null> {
+  const key = keyOf(url);
+  const rows = (await host.collectionRecords(SAVED, ITEMS, { filter: { keys: [key] } })).filter((row) => keysOf(dataOf(row)).includes(key));
+  return rows.find((row) => ownKey(dataOf(row)) === key) ?? rows[0] ?? null;
+}
+
+export const noteOf = (store: Store, id: unknown): Page | undefined => (typeof id === "string" ? store.pages.get(store.serverId(id)) : undefined);
 // The note a waiting link's entry is in. The day finds one that was made only
 // after the link was sent, or by the launcher.
 const entryNote = (store: Store, { page, day }: Wait) => noteOf(store, page) ?? (day ? store.pageByTitle(day) : null);
 // The server's answer to an earlier change is kept while a later one waits.
-function noteArchived(store: Store, note: Page): boolean {
+export function noteArchived(store: Store, note: Page): boolean {
   const queued = store.outbox.filter((e) => (e.kind === "page.archive" || e.kind === "page.restore") && e.id === note.id).at(-1);
   return queued ? queued.kind === "page.archive" : !!note.archived_at;
 }
@@ -159,18 +191,18 @@ function samePage(address: unknown, url: string): boolean {
 }
 const addressTitle = (url: string) => flat(siteOf(url) + pathOf(url), 300);
 // The item's title, or null while it is only the address.
-const titled = ({ title, url }: ItemData) => (title === addressTitle(url) ? null : title);
+export const titled = ({ title, url }: Pick<ItemData, "title" | "url">) => (url && title === addressTitle(url) ? null : title);
 
 // When the page was saved before, for the box; null when it wasn't, or this
 // device can't tell. Never starts Saved.
 export async function savedBefore(store: Store, url: string): Promise<string | null> {
   const host = hostFor(store);
   if (!host?.running.has(SAVED) || !(await sealedAsNotes(store, SAVED, ITEMS))) return null;
-  const row = await find(host, { keys: [keyOf(url)] }).catch(() => null);
+  const row = await findPage(host, url).catch(() => null);
   return row ? dataOf(row).saved_at ?? row.created_at : null;
 }
 
-async function retitle(open: Open, next: string): Promise<boolean> {
+export async function retitle(open: Open, next: string): Promise<boolean> {
   if (next === open.line) return true;
   if (!(await open.entry.repoint(open.line, next))) return false;
   open.line = next;
@@ -198,7 +230,7 @@ export async function saveLink(store: Store, url: string, entry: LinkEntry): Pro
   const { open, wait } = await inOrder(store, async () => {
     let wait: Wait | null = null;
     await sealIfNeeded(store);
-    const known = await find(host, { keys: [keyOf(url)] }, true);
+    const known = await findPage(host, url).catch(nullWhenAway);
     const saved_at = new Date().toISOString();
     const open: Open = { item: known?.id ?? crypto.randomUUID(), url, line: addressLine(url), entry, before: null, changed: new Set(), note: null, moved: null };
     if (known) {
@@ -250,13 +282,31 @@ export async function saveWritten(store: Store, urls: string[], pageId: string) 
   notice({ text: `Filed to ${[...new Set(places.filter(Boolean))].join(", ")}`, undo: { run: () => undoAll(filings) } });
 }
 
-async function undo(store: Store, open: Open) {
+export async function dropPicture(host: ExtensionHost, picture: string | null | undefined) {
+  if (picture) await host.call(SAVED, "files.delete", [picture]).catch(() => {});
+}
+
+// The pictures of items that don't name theirs yet, so that a read tried again
+// stores no second one. In memory only, as a handle holds the picture's key.
+const UNNAMED = new Map<string, string>();
+// Null when it can't be stored now: the item then has no picture.
+export async function putPicture(host: ExtensionHost, item: string, dataUrl: string): Promise<string | null> {
+  const picture = UNNAMED.get(item) ?? await host.call(SAVED, "files.put", [dataUrl]).then((handle) => handle as string, () => null);
+  if (picture) UNNAMED.set(item, picture);
+  return picture;
+}
+export async function finishRead(host: ExtensionHost, item: string, data: Changes) {
+  await change(host, item, data);
+  UNNAMED.delete(item);
+}
+
+export async function undo(store: Store, open: Open) {
   const host = await savedHost(store, false);
   if (!host) throw new Error("Turn on Saved in Settings to undo this.");
   await inOrder(store, async () => {
     const list = opens(store);
     if (!list.includes(open)) return;
-    await backToAddress(store, open);
+    if (open.url) await backToAddress(store, open);
     // Another entry of this session has the same item. A later one's Undo then
     // puts back what was there before this one.
     const others = list.filter((o) => o !== open && o.item === open.item);
@@ -268,13 +318,17 @@ async function undo(store: Store, open: Open) {
       Object.assign(later, { before: open.before, changed: new Set([...open.changed, ...later.changed]), note: open.note ?? later.note });
     } else if (open.before) {
       const { before } = open;
+      const row = open.changed.has("picture") ? await host.record(SAVED, ITEMS, open.item) : null;
       await change(host, open.item, Object.fromEntries([...open.changed].map((key) => [key, before[key] ?? null])));
       if (open.note) await store.archivePage(open.note);
+      const picture = row && dataOf(row).picture;
+      if (picture && picture !== before.picture) await dropPicture(host, picture);
     } else {
       const row = await host.record(SAVED, ITEMS, open.item);
       const note = row && noteOf(store, dataOf(row).note);
       await host.deleteRecord(SAVED, ITEMS, open.item);
       if (note && !noteArchived(store, note)) await store.archivePage(note.id);
+      if (row) await dropPicture(host, dataOf(row).picture);
     }
     list.splice(list.indexOf(open), 1);
     open.entry.changed(null);
@@ -285,12 +339,19 @@ async function undo(store: Store, open: Open) {
 
 const listed = async (store: Store, key: string): Promise<Wait[]> => JSON.parse(await store.readKept(key) ?? "[]");
 
-const changeList = (store: Store, key: string, next: (list: Wait[]) => Wait[]) => underLock(key, async () => {
-  const list = next(await listed(store, key));
-  await store.writeKept(key, list.length ? JSON.stringify(list) : null);
-});
+// One change at a time here too: a page served over plain HTTP has no
+// navigator.locks for underLock.
+let changing: Promise<unknown> = Promise.resolve();
+function changeList(store: Store, key: string, next: (list: Wait[]) => Wait[]): Promise<void> {
+  const done = changing.then(() => underLock(key, async () => {
+    const list = next(await listed(store, key));
+    await store.writeKept(key, list.length ? JSON.stringify(list) : null);
+  }));
+  changing = done.catch(() => {});
+  return done;
+}
 
-async function toRead(store: Store, wait: Wait) {
+export async function toRead(store: Store, wait: Wait) {
   const key = store.keptKey(TO_READ);
   if (key == null) return;
   await changeList(store, key, (list) => {
@@ -396,12 +457,16 @@ export function answerForLinks(store: Store, allowed: boolean) {
 }
 
 // Asks when the person wants one page read, whatever they answered before.
-async function askToRead(store: Store, url: string) {
-  if (!mayRead(url) || await serverMayRead(store)) return;
+async function askToRead(store: Store, url: string | undefined) {
+  const { generation } = store;
+  if (!url || !mayRead(url) || await serverMayRead(store)) return;
   const { confirm } = await import("./screens/confirm");
-  answerForLinks(store, await confirm("Let the server open links you save?", {
-    body: "It sees each address and the page's text, and keeps neither.", action: "Allow", cancel: "Not now"
-  }));
+  const allowed = await confirm("Let the server open links you save?", {
+    body: "It sees each address, the page's text and its picture, and keeps none of them.", action: "Allow", cancel: "Not now"
+  });
+  // Another person may have signed in while the question was open.
+  if (store.stale(generation)) throw new Superseded();
+  answerForLinks(store, allowed);
 }
 
 const SIGN_IN = /(^|[/.])(log-?in|sign-?in|sso)([/.?]|$)/i;
@@ -420,11 +485,14 @@ function problemOf(e: unknown): Problem {
 // "permission" and "stopped": the item goes on waiting for the person to allow
 // the reading, or to try again.
 async function readItem(store: Store, host: ExtensionHost, wait: Wait): Promise<"done" | "permission" | "stopped"> {
+  const { generation } = store;
   const row = await host.record(SAVED, ITEMS, wait.item);
   if (!row) {
     // Undone after its text was kept but before the item could name the note.
     const note = noteOf(store, wait.note);
     if (note && !noteArchived(store, note)) await store.archivePage(note.id);
+    await dropPicture(host, UNNAMED.get(wait.item));
+    UNNAMED.delete(wait.item);
     return "done";
   }
   if (!dataOf(row).wanted) return "done";
@@ -432,19 +500,27 @@ async function readItem(store: Store, host: ExtensionHost, wait: Wait): Promise<
   // Its title and author are as private as the note.
   if (!(await sealedAsNotes(store, SAVED, ITEMS))) await sealItems(store);
   const { url } = dataOf(row);
+  if (!url) {
+    await (await import("./saved_files")).keepFile(store, host, wait);
+    return "done";
+  }
   let read: Reading | null = null;
   let problem: Problem | null = null;
+  const allowed = mayRead(url) && await serverMayRead(store);
+  // The answer may be another person's who signed in meanwhile.
+  if (store.stale(generation)) throw new Superseded();
   if (!mayRead(url)) problem = "not sent";
-  else if (!(await serverMayRead(store))) problem = "permission";
+  else if (!allowed) problem = "permission";
   else {
     try {
-      read = await store.api.webRead(sentOf(url), "save");
+      read = await store.api.post<Reading>("/web/read", { url: sentOf(url), as: "save", picture: true });
       if (askedToSignIn(url, read.url)) [read, problem] = [null, "sign-in"];
       else if (!read.markdown.trim()) problem = "no text";
     } catch (e) {
       if (!(e instanceof ApiError) || e.unreachable || e.status === 429) throw e;
       problem = problemOf(e);
     }
+    if (store.stale(generation)) throw new Superseded();
   }
   const done = await inOrder(store, () => keepReading(store, host, wait, read, problem));
   if (done) return "done";
@@ -458,7 +534,7 @@ async function keepReading(store: Store, host: ExtensionHost, wait: Wait, read: 
   const row = await host.record(SAVED, ITEMS, wait.item);
   if (!row || !dataOf(row).wanted) return true;
   const was = dataOf(row);
-  const { url } = was;
+  const url = was.url!;
   if (noteOf(store, was.note)) {
     await change(host, row.id, { wanted: null, problem: null });
     return true;
@@ -480,14 +556,10 @@ async function keepReading(store: Store, host: ExtensionHost, wait: Wait, read: 
   }
 
   const title = (was.title === addressTitle(url) && flat(read?.title, TITLE_MAX)) || was.title;
-  const data: Changes = { wanted: null, problem, title, ...(read && factsOf(read, url)) };
-  if (read && !problem) {
-    const id = wait.note ?? crypto.randomUUID();
-    if (!wait.note) await changeList(store, store.keptKey(TO_READ)!, (list) => list.map((w) => (w.item === wait.item ? { ...w, note: id } : w)));
-    if (store.stale(generation)) throw new Superseded();
-    data.note = noteOf(store, id)?.id ?? keepText(store, url, title, read.markdown, id);
-  }
-  await change(host, row.id, data);
+  const picture = read?.picture && !was.picture ? await putPicture(host, row.id, read.picture) : null;
+  const data: Changes = { wanted: null, problem, title, ...(read && factsOf(read, url)), ...(picture && { picture }) };
+  if (read && !problem) data.note = await savedNote(store, wait, title, textOf(store, url, read.markdown));
+  await finishRead(host, row.id, data);
   for (const [i, open] of mine.entries()) {
     // The first entry's Undo takes the reading back, the others' leave it.
     if (i > 0) Object.assign(open.before ?? {}, data);
@@ -525,17 +597,28 @@ function factsOf(read: Reading, url: string): Changes {
     kind,
     length,
     canonical,
-    keys: [...new Set([url, ...(ownSite(read.url) ? [read.url] : []), ...(canonical ? [canonical] : [])].map(keyOf))]
+    keys: keysOf({ url, title: "", keys: [...new Set([url, ...(ownSite(read.url) ? [read.url] : []), ...(canonical ? [canonical] : [])].map(keyOf))] })
   };
 }
 
-// The page's text as a note in "Saved", made there first when missing. The
-// server knows a copy of a web page by these properties (web_read.rs clip_body).
-function keepText(store: Store, url: string, title: string, markdown: string, id: string): string {
-  const folder = store.topFolder(SAVED_FOLDER) ?? store.createPage(SAVED_FOLDER, "", null, "folder", crypto.randomUUID());
+// The page's text as the body of its note. The server knows a copy of a web page
+// by these properties (web_read.rs clip_body).
+function textOf(store: Store, url: string, markdown: string): string {
   const source = url.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const clipped = dayOf(new Date(), store.pref("timezone") || undefined);
-  const body = `---\nsource: "${source}"\nclipped: ${clipped}\nuntrusted: true\n---\n\n${markdown}\n`;
+  return `---\nsource: "${source}"\nclipped: ${clipped}\nuntrusted: true\n---\n\n${markdown}\n`;
+}
+
+// The note of a waiting item, made in "Saved" unless an earlier try made it.
+// Answers with its id.
+export async function savedNote(store: Store, wait: Wait, title: string, body: string): Promise<string> {
+  const { generation } = store;
+  const id = wait.note ?? crypto.randomUUID();
+  if (!wait.note) await changeList(store, store.keptKey(TO_READ)!, (list) => list.map((w) => (w.item === wait.item ? { ...w, note: id } : w)));
+  if (store.stale(generation)) throw new Superseded();
+  const made = noteOf(store, id);
+  if (made) return made.id;
+  const folder = store.topFolder(SAVED_FOLDER) ?? store.createPage(SAVED_FOLDER, "", null, "folder", crypto.randomUUID());
   return store.createPage(title.slice(0, TITLE_MAX), body, folder.id, "page", id).id;
 }
 
@@ -612,7 +695,7 @@ export async function noteChanged(store: Store, pageId: string) {
     if (!row) {
       if (!kept || !sealed || noteArchived(store, page)) return;
       const source = properties(page.body ?? (await store.loadPage(page.id)).body ?? "").source?.replace(/^"|"$/g, "") ?? "";
-      const again = /^https?:\/\//.test(source) ? await find(host, { keys: [keyOf(source)] }) : null;
+      const again = /^https?:\/\//.test(source) ? await findPage(host, source) : null;
       if (again && !noteOf(store, dataOf(again).note)) await change(host, again.id, { note: page.id, problem: null });
       return;
     }
@@ -632,7 +715,7 @@ export async function noteChanged(store: Store, pageId: string) {
 export async function itemOf(store: Store, pageId: string): Promise<{ id: string; data: ItemData } | null> {
   const host = hostFor(store);
   if (!host?.running.has(SAVED)) return null;
-  const row = await find(host, { note: pageId }, true);
+  const row = await find(host, { note: pageId }).catch(nullWhenAway);
   return row && { id: row.id, data: dataOf(row) };
 }
 

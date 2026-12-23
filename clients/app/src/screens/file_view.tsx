@@ -6,7 +6,7 @@
 // stores, sealed as the file is.
 import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { observeTile } from "~/ui/responsive";
-import { Download, History, Highlighter, PenLine, Upload, ZoomIn, ZoomOut } from "lucide-solid";
+import { Bookmark, Download, History, Highlighter, PenLine, Upload, ZoomIn, ZoomOut } from "lucide-solid";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { OverflowMenu, type Action } from "~/ui/overflow-menu";
 import { EmptyState } from "~/ui/empty-state";
@@ -14,6 +14,7 @@ import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
 import type { Attachment } from "../attachments";
 import { namesImage } from "../markdown";
+import { savesFiles } from "../extensions/hosts";
 import { attempt, notice, undoNote } from "../notify";
 import "../styles/files.css";
 
@@ -83,7 +84,8 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
         : { label: "Annotate", icon: PenLine, collapse: "never" as const, run: () => void annotate() },
       { label: "History", icon: History, run: () => void import("./attachment_history").then((m) => m.openAttachmentHistory(props.store, a.id)) },
       { label: "New version", icon: Upload, collapse: "full" as const, run: () => picker.click() },
-      { label: "Download", icon: Download, collapse: "full" as const, run: () => void attachments.download(a.name) }
+      { label: "Download", icon: Download, collapse: "full" as const, run: () => void attachments.download(a.name) },
+      ...(savesFiles(props.store) ? [{ label: "Add to Saved", icon: Bookmark, collapse: "full" as const, run: () => void attempt(async () => (await import("../saved_files")).saveFile(props.store, a.name)) }] : [])
     ];
   };
   const step = (by: number) => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(zoom()) + by))]!);

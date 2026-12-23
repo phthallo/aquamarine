@@ -47,7 +47,7 @@ export function LinksConsent(props: { store: Store; focusBox: () => void }) {
   return (
     <Show when={asked()}>
       <Question focusBox={props.focusBox} onAnswer={(allowed) => void import("../saved").then((m) => m.answerForLinks(props.store, allowed))}>
-        The link isn't read yet. To save a page's text, the server has to open the link. It sees the address and the text, and keeps neither.
+        The link isn't read yet. To save a page's text and picture, the server has to open the link. It sees the address, the text and the picture, and keeps none of them.
       </Question>
     </Show>
   );

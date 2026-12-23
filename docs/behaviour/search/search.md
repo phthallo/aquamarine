@@ -93,7 +93,7 @@ A result opens as any navigation does: a plain click waits out the double-click 
 
 **Encryption.** See Edge cases and the [privacy model](../../privacy-model.md).
 
-**Offline and sync.** Offline, search runs over this device's copy of notes (archived ones too, with the "Archived" filter), tasks, projects, routines and the events of the days it last fetched, and matches the same fields in the same order. Extension records are not searched offline.
+**Offline and sync.** Offline, search runs over this device's copy of notes (archived ones too, with the "Archived" filter), tasks, projects, routines and the events of the days it last fetched, and matches the same fields in the same order. Extension records are not searched offline, except the text of unread saved pages, which this device keeps ([Saved](../extensions/saved.md#offline)).
 
 **Other devices and members.** Everyone in the workspace searches the same records.
 
@@ -107,7 +107,7 @@ A result opens as any navigation does: a plain click waits out the double-click 
 
 **Publishing.** No interaction.
 
-**Extensions.** Records of enabled extensions are searched by their title field. A token sees an extension's records only with its read scope.
+**Extensions.** Records of enabled extensions are searched by their title field. A token sees an extension's records only with its read scope. A saved page and the note with its text are one result, under "Saved", which opens the note, also when only the text matches (`clients/app/src/saved_search.ts`). The palette shows it once too, as "Saved".
 
 **AI and MCP.** Ask uses the same screen ([ask](ask.md)). The assistant's and MCP clients' `search` tool returns the same sections in the same order, without filters. MCP clients also have a `notes_list` tool with a text query.
 

@@ -20,7 +20,7 @@ A week later the author sends a corrected paper. The user opens `paper.pdf`, cho
 - A PDF (by type `application/pdf` or a `.pdf` name) or an image opens in the viewer; any other file downloads (`clients/app/src/screens/file_view.tsx`, `openFile`).
 - The viewer and pdf.js load only when a file opens, so they add nothing to the app's start.
 
-The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom in" as icon buttons around the zoom level (such as "100%"), then "Highlights" (shows or hides the list) and "History". For an image: "Annotate" and "History". "New version" and "Download" are in the "More file actions" menu. In a narrow window, "History" moves into that menu when it stops fitting. Escape, a click outside or the close button shuts the viewer.
+The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom in" as icon buttons around the zoom level (such as "100%"), then "Highlights" (shows or hides the list) and "History". For an image: "Annotate" and "History". "New version", "Download" and "Add to Saved" ([Saved](../extensions/saved.md)) are in the "More file actions" menu; the last is left out where the person turned Saved off. In a narrow window, "History" moves into that menu when it stops fitting. Escape, a click outside or the close button shuts the viewer.
 
 ## Reading a PDF
 

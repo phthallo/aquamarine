@@ -430,6 +430,8 @@ export interface SearchRecord {
   title: string;
   view: string | null;
   updated_at: string;
+  // Set by saved_search.ts: the note with a saved page's text.
+  note?: Page & { snippet?: string };
 }
 
 export interface ReportDay {

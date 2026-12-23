@@ -5,7 +5,7 @@ import type { Nav, Screen } from "./shell";
 import type { Answer, SearchRecord, SearchResults } from "../types";
 import { ApiError } from "../api";
 import { errorText } from "../notify";
-import { CalendarDays, FileText, History, Plus, Repeat, Shapes } from "lucide-solid";
+import { BookOpen, CalendarDays, FileText, History, Plus, Repeat, Shapes } from "lucide-solid";
 import { taskGlyph } from "./palette";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
@@ -22,6 +22,7 @@ import { editedAt, fmtDate, fmtRelative, noteTitle } from "../format";
 import { render } from "../markdown_render";
 import { noteSearched, recentRecords, searchedRecently } from "../recent";
 import { openEvent, openFoundRecord } from "./open_reference";
+import { oneForSaved } from "../saved_search";
 
 const DEBOUNCE = 250;
 
@@ -89,13 +90,16 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     setSearching(true);
     timer = setTimeout(async () => {
       try {
-        const next = await props.store.search(q.trim(), f);
+        const next = await oneForSaved(props.store, await props.store.search(q.trim(), f));
         if (mine === generation) { setResults(next); setError(""); }
       } catch (e) {
         if (mine !== generation) return;
         // The records on this device answer while the server is unreachable.
-        if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q, f)); setError(""); }
-        else { setResults(null); retry = () => setFilters((x) => ({ ...x })); setError(errorText(e)); entered = false; }
+        if (e instanceof ApiError && e.unreachable) {
+          await import("../saved_offline").then((m) => m.openTexts(props.store)).catch(() => {});
+          const next = await oneForSaved(props.store, props.store.localSearch(q, f));
+          if (mine === generation) { setResults(next); setError(""); }
+        } else { setResults(null); retry = () => setFilters((x) => ({ ...x })); setError(errorText(e)); entered = false; }
       } finally {
         if (mine === generation) {
           setSearching(false);
@@ -319,8 +323,11 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
             </Show>
             <For each={recordGroups()}>{(group) => (
               <section class="section">
-                <h2>{collectionWords(group[0]!.collection)} <span class="count">{group.length}</span></h2>
-                <For each={group}>{(rec) => <RecordRow onClick={() => openFound(rec)} icon={Shapes} title={rec.title} when={fmtRelative(rec.updated_at)} />}</For>
+                <h2>{group[0]!.extension_id === "saved" ? "Saved" : collectionWords(group[0]!.collection)} <span class="count">{group.length}</span></h2>
+                <For each={group}>{(rec) => (
+                  <RecordRow onClick={() => openFound(rec)} icon={rec.extension_id === "saved" ? BookOpen : Shapes} when={fmtRelative(rec.updated_at)}
+                    title={<Show when={rec.note && snippetOf(rec.note, r().query)} fallback={rec.title}>{(line) => <><span class="name">{rec.title}</span><Snippet text={line()} query={r().query} /></>}</Show>} />
+                )}</For>
               </section>
             )}</For>
           </div>
