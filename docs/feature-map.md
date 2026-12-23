@@ -364,6 +364,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [composer](behaviour/shell/composer.md).
 - **Proof:** `today.test.tsx` "today tray readings"; `undo.test.ts` (merged done notices).
 
+### Workflows asked for in the capture box
+- **Reach:** a message in Today's tray, wherever it shows, that asks for a workflow by name ("run my weekly review"), with the AI on. The line under the message says "Started <workflow>" with "Open run", or "<workflow> not started" with "Run".
+- **Behaviour:** [quick capture](behaviour/shell/quick-capture.md), "Asking for a workflow".
+- **Proof:** contract cases `capture_requests/`; `capture.test.ts` "capture chat messages that ask for a workflow"; `today.test.tsx` "shows under a message why the workflow…"; `needs_you.test.tsx` "sends an answer to the capture box's question…".
+
 ### Extension readings
 - **Reach:** the composer, when the text starts with a keyword an extension declares in its manifest `readings` and registers with `aquamarine.readings.register`. The chip is named by the manifest; it is picked only when the extension's preview answers within 50 ms; Enter runs it. Recipes adds `recipe <address>`.
 - **Behaviour:** [composer](behaviour/shell/composer.md); [extension API](extensions/api.md).

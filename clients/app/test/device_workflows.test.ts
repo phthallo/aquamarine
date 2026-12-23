@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { notesSince, runDueWorkflows, watchDeviceWorkflows } from "../src/device_workflows";
+import { notesSince, runDueWorkflows, startRunOnce, watchDeviceWorkflows } from "../src/device_workflows";
+import type { Workflow } from "../src/types";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import * as cc from "../src/collection_crypto";
@@ -312,6 +313,42 @@ describe("device workflows", () => {
 
     const later = await notesSince(store, at(50), now);
     expect(later.notes.map((n) => n.id)).toEqual(["n1"]);
+  });
+
+  it("gives a start sent again after a lost answer the notes read for the first one, though the workflow now shows as running", async () => {
+    const workflow = { ...due, id: "d1", name: "Brief", instructions: "Summarise", last_run: { status: "done", at: "2026-11-02T00:00:00Z" } };
+    const server = fakeServer({
+      workflows: [workflow],
+      pages: [{ id: "n1", title: "Diary", body: "Lunch with Anna", updated_at: "2026-11-01T10:00:00Z" }],
+      providerKey: { kind: "anthropic", base_url: "https://api.anthropic.com", model: "m", api_key: "sk-test-secret" }
+    });
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("anthropic", "https://api.anthropic.com")] });
+    const asked: string[] = [];
+    let lost = false;
+    const fetch: typeof ai.fetch = async (input: unknown, init?: any) => {
+      const url = String(input);
+      if (!url.startsWith("https://s/")) {
+        asked.push(formats[0].userText(JSON.parse(init.body)));
+        return Response.json(formats[0].answers[1]);
+      }
+      // The fake server refuses to give a run again, so the first start isn't sent to it.
+      if (url.endsWith("/workflows/d1/run") && !lost) {
+        lost = true;
+        throw new TypeError("Failed to fetch");
+      }
+      return ai.fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const start = (last_run: object) => startRunOnce(store, { ...workflow, last_run } as unknown as Workflow, "run-1");
+
+    await expect(start(workflow.last_run)).rejects.toThrow();
+    await start({ status: "running", at: "2026-11-03T00:00:00Z" });
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toContain("the notes changed since 2026-11-02T00:00:00Z");
+    expect(asked[0]).not.toContain("Lunch with Anna");
+    store.stop();
   });
 
   it("sends the provider the encrypted records of the collections the server names, newest first and leaving out one too long to send whole, and the server their ids only", async () => {

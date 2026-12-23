@@ -2017,6 +2017,27 @@ Both apply the same rules, over MCP for a full token too:
 A full session's `POST /workflows/:id/run` stays "Run now" and refuses
 `input` with 422 "Only an outside client's ask takes input".
 
+A workflow asked for in the capture box (`start_workflow` in
+`routes/ai/blocks.rs`, `startable` and `started_before` in
+`routes/workflows.rs`; cases `capture_requests/`).
+
+- `POST /ai/runs` with `context.capture` takes `context.written_at`, when the
+  message was written. One that is not an ISO 8601 time is a 422, and one
+  ahead of the server's clock is read as now. Other runs drop it.
+- A capture run with `written_at` is given the member's reviewed workflows by
+  id and name in `<workflows>`, and the tool `start_workflow`. The tool starts
+  nothing: it adds `{ type: "workflow", id, name }` to the run's `blocks`,
+  with `confirm: true` once the conversation has read text from outside, which
+  for a capture run includes an event from Google or a calendar feed. The app
+  then starts the workflow with the member's session.
+- `POST /workflows/:id/run` takes `id`, the run's id. The same `id` again
+  starts nothing: it answers 200 `{ run_id, workflow_id, repeated: true }`
+  with the first run's workflow, or 422 with its `error` as well when that run
+  failed. With `loop: "device"` and the first start's `driver` (a UUID its
+  window made up), it answers 201 with the first offer again until the run has
+  made a tool call. The id of a run that is not one of the member's workflow
+  runs is a 409. A start with an `id` never counts as a claimed workflow's due start.
+
 Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
 `clients`, `client_access` in `routes/workflows.rs`; cases
 `ai/workflows-change-limited` and `ai/workflows-change-mixed`).
@@ -2370,7 +2391,7 @@ logged with origin `agent`, so it starts no workflow.
 - [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also on "Auto"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
 - [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
-- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context, driver }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/workflows/runs (new in Rust: the runs of all the member's workflows; `result=failed` also finds a run that ended well with a change that failed; case `agents/runs-of-every-workflow`)
 - [x] GET /api/v1/workflows/:id/runs (tries are left out; here and in `GET /workflows/runs`, `asks` is true for a run that ended with a question that is in Needs you)
 - [x] POST /api/v1/workflows/:id/try (`{ on: "last_week" }` or `{ on: "record", record: "Task" | "Page" | "CalendarEvent", id }`; answers 201 `{ run_id }`; see "Workflow tries" below; case `ai/workflows-try`)
@@ -2640,7 +2661,7 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered, workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)
 

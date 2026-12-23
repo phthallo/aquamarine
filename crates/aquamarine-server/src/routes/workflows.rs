@@ -25,6 +25,7 @@ use super::ai::workspace::in_place::InPlace;
 use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, providers, require_ai_enabled, runs,
 };
+use super::client_ids;
 use super::extensions;
 use super::notifications::{self, ForMember};
 use super::workflow_conditions::{self, Conditions};
@@ -2275,6 +2276,13 @@ pub(crate) async fn delete_of_agent(
 /// instead: see [`ask`]. It takes `input` and answers `{ run_id }` only. A
 /// self-hosted runner, which holds no scopes, is never an outside client: it
 /// runs only a device workflow it claimed, with `loop: "device"`.
+///
+/// `id` names the run, so that a start sent twice makes one run: the repeat
+/// answers `{ run_id, workflow_id, repeated: true }` with the first one's
+/// workflow, whichever workflow it names itself. A device whose first answer
+/// was lost sends the same `driver` and is given that answer again, until the
+/// run has made a tool call. A start with an `id` is always the member's own,
+/// never the due start of a claim.
 async fn run_now(
     ctx: Ctx<WorkflowCallsController>,
     State(state): State<AppState>,
@@ -2312,7 +2320,21 @@ async fn run_now(
             "A run its device drives is sent no notes".to_string(),
         ]));
     }
+    let run_id = client_ids::requested(&params)?;
     let mut tx = state.pool.begin().await?;
+    // Before every other check: a repeat would otherwise be told that the
+    // workflow is already running, or that it asks too often.
+    if let Some(run) = run_id {
+        let driver = driven.as_ref().and_then(|d| d.driver.as_deref());
+        match started_before(&mut tx, ctx.account.id, ctx.user.id, run, driver).await? {
+            Some(Repeat::Undriven) => {
+                tx.commit().await?;
+                return offered(&state.pool, run).await;
+            }
+            Some(Repeat::Answer(answer)) => return Ok(answer),
+            None => {}
+        }
+    }
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
     // A device walks the steps itself, with no notes for the server's loop.
     if (workflow.steps.is_some() || workflow.tool.is_some()) && notes.is_some() {
@@ -2334,7 +2356,7 @@ async fn run_now(
         .fetch_optional(&mut *tx)
         .await?;
         match place {
-            Some((true, claimed)) => claimed,
+            Some((true, claimed)) => claimed && run_id.is_none(),
             _ if driven.is_some() => {
                 return Err(params::invalid(&[
                     "Only a workflow that runs on a device can be run by one".to_string(),
@@ -2408,16 +2430,12 @@ async fn run_now(
             .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "This workflow is no longer due."))?
     } else {
         runs::rate_limited(&state, ctx.user.id)?;
-        start(&mut tx, workflow.id, now, sent).await?
+        start(&mut tx, workflow.id, now, sent, run_id).await?
     };
     tx.commit().await?;
     let unprocessable = |body: Value| (StatusCode::UNPROCESSABLE_ENTITY, Json(body));
     Ok(match started {
-        Started::Run(run) if driven.is_some() => {
-            let mut offer = agent::device_offer(&state.pool, run).await?;
-            offer["run_id"] = json!(run.to_string());
-            (StatusCode::CREATED, Json(offer)).into_response()
-        }
+        Started::Run(run) if driven.is_some() => offered(&state.pool, run).await?,
         Started::Run(run) => (
             StatusCode::CREATED,
             Json(json!({ "run_id": run.to_string() })),
@@ -2430,6 +2448,93 @@ async fn run_now(
             unprocessable(json!({ "error": error, "run_id": run.to_string() })).into_response()
         }
     })
+}
+
+/// What a device that drives the run `run` is answered.
+async fn offered(pool: &PgPool, run: Uuid) -> Result<Response, ApiError> {
+    let mut offer = agent::device_offer(pool, run).await?;
+    offer["run_id"] = json!(run.to_string());
+    Ok((StatusCode::CREATED, Json(offer)).into_response())
+}
+
+/// What a start sent again with its run id gets.
+enum Repeat {
+    /// The window that made the device run asks again, and the run has made no
+    /// tool call: it is given the run to drive.
+    Undriven,
+    Answer(Response),
+}
+
+/// The answer to a start sent again with the run id `run`: the run that the
+/// first one made, or the error it was saved with. `None` when no run has
+/// the id. The id of anything but a workflow run of this member is a 409.
+/// Holds the id's lock until the transaction ends, so that two starts at
+/// once make one run.
+async fn started_before(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    run: Uuid,
+    driver: Option<&str>,
+) -> Result<Option<Repeat>, ApiError> {
+    if !client_ids::made(conn, "ai_runs", account, run).await? {
+        return Ok(None);
+    }
+    let made: Option<(Uuid, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT workflow_id, status, error, \
+         COALESCE(context->>'driver' = $3 AND NOT context ? 'device_turns', false) \
+         FROM ai_runs WHERE id = $1 AND user_id = $2 AND workflow_id IS NOT NULL",
+    )
+    .bind(run)
+    .bind(user)
+    .bind(driver)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((workflow, status, error, undriven)) = made else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "a record with that id already exists",
+        ));
+    };
+    if undriven && status == RunStatus::Running.as_str() {
+        return Ok(Some(Repeat::Undriven));
+    }
+    let mut body = json!({
+        "run_id": run.to_string(),
+        "workflow_id": workflow.to_string(),
+        "repeated": true,
+    });
+    let mut code = StatusCode::OK;
+    if status == RunStatus::Failed.as_str() {
+        body["error"] = json!(error);
+        code = StatusCode::UNPROCESSABLE_ENTITY;
+    }
+    Ok(Some(Repeat::Answer((code, Json(body)).into_response())))
+}
+
+/// The workflows of member `user` that "Run now" starts, by id and name:
+/// all but the proposals nobody reviewed yet. Those that share a name also
+/// say when they run, to be told apart.
+pub(crate) async fn startable(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, CASE WHEN count(*) OVER (PARTITION BY lower(name)) = 1 THEN name \
+         ELSE left(name, 60) || ' (' || COALESCE((SELECT string_agg(CASE kind \
+           WHEN 'schedule' THEN days || ' at ' || to_char(run_at, 'HH24:MI') \
+           WHEN 'interval' THEN 'every ' || every_hours || ' hours' \
+           ELSE 'after changes' END, ', ' ORDER BY position) \
+           FROM workflow_starts WHERE workflow_id = workflows.id), 'only when started') || ')' END \
+         FROM workflows \
+         WHERE account_id = $1 AND user_id = $2 AND proposed_by IS NULL \
+         ORDER BY name, id LIMIT 200",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_all(conn)
+    .await
 }
 
 /// What a device, by its session, sends with a run it starts.
@@ -2456,6 +2561,9 @@ pub(crate) struct DeviceLoop {
     /// `updated_at` only, so that the run is offered the tools that change
     /// them and a change to one saved since is refused.
     context: Option<DeviceContext>,
+    /// A key the window that starts the run made up, by which it is known when
+    /// it sends the start again.
+    driver: Option<String>,
 }
 
 /// What `POST /workflows/:id/run` sends, as sent: each reader answers its
@@ -2471,6 +2579,7 @@ struct RunSent {
     through: Option<Value>,
     more: Option<Value>,
     context: Option<Value>,
+    driver: Option<Value>,
 }
 
 impl RunSent {
@@ -2516,11 +2625,17 @@ impl DeviceLoop {
                 )));
             }
         };
+        let driver = match &sent.driver {
+            None | Some(Value::Null) => None,
+            Some(Value::String(key)) if Uuid::parse_str(key).is_ok() => Some(key.clone()),
+            Some(_) => return Err(refused("Driver must be a UUID")),
+        };
         Ok(Some(Self {
             memory_notes,
             through: stamp(sent.through.as_ref(), zone)?,
             more: sent.more(),
             context: DeviceContext::parse_ids(sent.context.as_ref(), zone)?,
+            driver,
         }))
     }
 }
@@ -3497,14 +3612,16 @@ pub(crate) enum Started {
 
 /// Starts a run of a workflow now, for its owner. The caller commits the
 /// transaction whatever the answer. A paused workflow starts too: only the
-/// scheduler leaves those out. Answers 404 when the workflow is gone.
-pub(crate) async fn start(
+/// scheduler leaves those out. Answers 404 when the workflow is gone. `run`
+/// is the id the client picked for the run.
+async fn start(
     conn: &mut PgConnection,
     workflow_id: Uuid,
     now: NaiveDateTime,
     sent: FromDevice<'_>,
+    run: Option<Uuid>,
 ) -> Result<Started, ApiError> {
-    begin(conn, workflow_id, now, Trigger::Asked, sent)
+    begin(conn, workflow_id, now, Trigger::Asked(run), sent)
         .await?
         .ok_or_else(ApiError::not_found)
 }
@@ -3574,8 +3691,9 @@ pub(crate) async fn replayed(
 /// What starts a run.
 #[derive(Clone, Copy, PartialEq)]
 enum Trigger<'a> {
-    /// The owner pressed "Run now".
-    Asked,
+    /// The owner pressed "Run now", or asked for the run in the capture box,
+    /// whose client picks the run's id.
+    Asked(Option<Uuid>),
     /// The scheduler found the workflow's time had come.
     Due,
     /// The scheduler found changes the workflow watches for.
@@ -3976,7 +4094,7 @@ async fn begin(
             | Trigger::Reached(_)
             | Trigger::Presence(_)
             | Trigger::HandedOff(_) => Ok(None),
-            Trigger::Asked | Trigger::Tried(_) | Trigger::AskedInPlace(_) => {
+            Trigger::Asked(_) | Trigger::Tried(_) | Trigger::AskedInPlace(_) => {
                 Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
             }
             Trigger::Called(_) => Err(not_callable()),
@@ -4004,7 +4122,10 @@ async fn begin(
             Trigger::Reached(_) | Trigger::Presence(_) | Trigger::HandedOff(_) => {
                 return Ok(None);
             }
-            Trigger::Asked | Trigger::Tried(_) | Trigger::Called(_) | Trigger::AskedInPlace(_) => {}
+            Trigger::Asked(_)
+            | Trigger::Tried(_)
+            | Trigger::Called(_)
+            | Trigger::AskedInPlace(_) => {}
         }
     }
     if timed && due_at.is_empty() {
@@ -4038,12 +4159,13 @@ async fn begin(
             | Trigger::Reached(_)
             | Trigger::Presence(_)
             | Trigger::HandedOff(_) => Ok(None),
-            Trigger::Asked | Trigger::Called(_) | Trigger::Tried(_) | Trigger::AskedInPlace(_) => {
-                Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    workflow_conditions::UNREADABLE,
-                ))
-            }
+            Trigger::Asked(_)
+            | Trigger::Called(_)
+            | Trigger::Tried(_)
+            | Trigger::AskedInPlace(_) => Err(ApiError::new(
+                StatusCode::CONFLICT,
+                workflow_conditions::UNREADABLE,
+            )),
         };
     };
     let zone = time::zone_of(&row.try_get("preferences")?);
@@ -4361,7 +4483,7 @@ async fn begin(
         });
     }
     // The member's own "Run now", which the daily run limit leaves out.
-    if matches!(trigger, Trigger::Asked) {
+    if matches!(trigger, Trigger::Asked(_)) {
         context["asked"] = json!(true);
     }
     // `agent::propose` saves a try's changes as `tried`, and with `saves`
@@ -4437,6 +4559,9 @@ async fn begin(
     }
     if let Some(driven) = driven {
         context["device_loop"] = json!(true);
+        if let Some(driver) = &driven.driver {
+            context["driver"] = json!(driver);
+        }
         // The device reads and sends decrypted text to the provider itself,
         // so the run's changes are cleaned up as a device run's are.
         context["device_read"] = json!(true);
@@ -4641,7 +4766,7 @@ async fn begin(
     // are held to it.
     let by_hand = matches!(
         trigger,
-        Trigger::Asked | Trigger::Tried(_) | Trigger::AskedInPlace(_)
+        Trigger::Asked(_) | Trigger::Tried(_) | Trigger::AskedInPlace(_)
     );
     let run_capped = !model_free
         && !by_hand
@@ -4652,7 +4777,10 @@ async fn begin(
         .and_then(|p| if run_capped { Err(RUN_CAP) } else { Ok(p) })
         .map_err(String::from)
         .and_then(|p| keyed.map(|()| p));
-    let run = Uuid::new_v4();
+    let run = match trigger {
+        Trigger::Asked(Some(run)) => run,
+        _ => Uuid::new_v4(),
+    };
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, error, transcript, created_at, updated_at, \

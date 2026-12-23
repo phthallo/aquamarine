@@ -1143,6 +1143,9 @@ export type AiBlock =
   | { type: "journal"; text?: string; links?: { words: string; record: string }[] }
   // A capture run's ask to take the user's message back out of the note.
   | { type: "not_journal" }
+  // The workflow a capture message asks to run, which the app starts.
+  // `confirm`: the member starts it, because the run read text from outside.
+  | { type: "workflow"; id: string; name: string; confirm?: boolean }
   // A page a capture run read from a link in the message.
   | { type: "link"; url: string; title: string; site: string }
   // Where a search-first answer came from: the notes it showed, and the
@@ -1350,6 +1353,10 @@ export interface DeviceTool { name: string; description: string; input_schema: R
 // `preamble` leads each AI step's text, as on the server.
 export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string; steps?: WorkflowStep[]; preamble?: string }
 
+// The answer to a start sent again with the same run id: the run the first
+// one made, and the workflow it was of.
+export interface RepeatedRun { run_id: string; workflow_id: string; repeated: true }
+
 // `step` and `outputs`: a tool step's index and the outputs it was filled
 // with, which the server checks the call against.
 export interface DeviceToolCall { id: string; name: string; arguments: unknown; step?: number; outputs?: string[] }
@@ -1503,6 +1510,8 @@ export interface AiContext {
   timezone?: string;
   // The capture chat: changes save as the AI makes them.
   capture?: boolean;
+  // When a capture message was written, as an ISO 8601 time.
+  written_at?: string;
   // The daily note and HH:MM stamp of the journal entry this message was
   // written as. Sent with every message; tasks the run makes link to it.
   journal_page_id?: string;

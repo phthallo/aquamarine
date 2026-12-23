@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use aquamarine_core::agent::{
     Call, Turn, anthropic_turn, now_line, openai_turn, request_body, tool_result_messages,
-    user_message,
+    user_message, written_line,
 };
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
 use aquamarine_core::untrusted;
@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use super::actions::ActionStatus;
 use super::blocks::{
-    self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
+    self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, START_WORKFLOW, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
 use super::browser::suggest;
 use super::existing_records::Waiting;
@@ -1081,6 +1081,7 @@ async fn system(
     ) + history_rule(tools)
         + &mode_prompt(capture, unattended, saves, tools.files())
         + link_rules
+        + &blocks::workflows_listing(tools.workflows())
         + &projects_prompt(conn, run.account_id, capture).await?
         + &destinations_prompt(&run.context)
         + &tools.after_read_prompt(saves)
@@ -1159,7 +1160,15 @@ async fn prepare(
         tools.read_only();
     }
     if capture {
-        tools.capture(files(&run.context));
+        // Only the capture box sends `written_at`, and only it acts on
+        // `start_workflow`; a reply to the conversation from the AI bar has
+        // neither.
+        let workflows = if run.context.get("written_at").is_some() {
+            workflows::startable(conn, run.account_id, run.user_id).await?
+        } else {
+            Vec::new()
+        };
+        tools.capture(files(&run.context), workflows);
         tools.fetching_links(blocks::links_in(&run.prompt));
     }
     if unattended {
@@ -1330,6 +1339,12 @@ impl Calls<'_> {
                     "The message will be left out of today's note.".to_string(),
                     false,
                 ));
+            } else if call.name == START_WORKFLOW && capture {
+                let (block, told) = blocks::start_workflow(&call.input, self.tools.workflows());
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, false));
             } else if call.name == SUGGEST_FILING && self.tools.files() {
                 let entry = run.context.get("journal_anchor").and_then(Value::as_str);
                 let (block, told) = blocks::filing(&mut conn, ws, &call.input, entry).await?;
@@ -1532,7 +1547,8 @@ async fn check_steps(conn: &mut PgConnection, run: &Run, sent: &[Value]) -> Resu
     Ok(())
 }
 
-/// What a device that drives the run `id` is told when it starts it: the
+/// What a device that drives the run `id` is told when it starts it, or
+/// starts it again because the first answer was lost: the
 /// run's instructions, its provider and the tools it is offered, as the
 /// server's loop would offer them. A run whose tools cannot be read is
 /// failed.
@@ -2082,6 +2098,18 @@ async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow
     .await
 }
 
+/// What ends each user message: when a capture message was written
+/// (`written_at`), as the app may send it later, and the current time.
+fn time_lines(run: &Run, zone: Tz) -> String {
+    let written = run
+        .context
+        .get("written_at")
+        .and_then(Value::as_str)
+        .and_then(|at| time::parse_time(at, zone))
+        .map_or_else(String::new, |at| written_line(zone, at));
+    written + &now_line(zone, time::now())
+}
+
 /// The first user message of a run that starts a new transcript: the
 /// context, what became of the conversation's earlier changes, which a
 /// stopped run can leave too, and the time. When the run follows on from
@@ -2093,7 +2121,7 @@ async fn first_text(
     run: &Run,
     follows: bool,
 ) -> Result<String, Stop> {
-    let now = now_line(ws.zone, time::now());
+    let now = time_lines(run, ws.zone);
     let text = user_text(conn, ws, run).await?;
     let changes = changes_text(conn, run).await?;
     Ok(if follows {
@@ -2114,7 +2142,7 @@ async fn opening(
     provider: &Provider,
     previous: Option<PgRow>,
 ) -> Result<Vec<Value>, Stop> {
-    let now = now_line(ws.zone, time::now());
+    let now = time_lines(run, ws.zone);
     let Some(previous) = previous else {
         return Ok(vec![user_message(first_text(conn, ws, run, false).await?)]);
     };
@@ -2638,7 +2666,13 @@ async fn handle(
             }
         }
         // A clip, or a record a public form filled in, holds outside text.
-        if !error && tool.server.is_none() && workspace::reads_clip(&text) {
+        if !error
+            && tool.server.is_none()
+            && (workspace::reads_clip(&text)
+                || capture(&run.context)
+                    && (tool.name == "search" || workspace::reads_events(&tool.name))
+                    && reads_synced_event(conn, run.account_id, &text).await?)
+        {
             tools.read_outside(Outside::elsewhere());
         }
         if !error && tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
@@ -3869,6 +3903,32 @@ async fn note_read(
     Ok(if error { String::new() } else { text })
 }
 
+/// Whether what a tool answered holds an event from Google or a calendar
+/// feed, whose text others can write. An answer cut to its first part counts
+/// as one, as an event's id comes after its description.
+async fn reads_synced_event(
+    conn: &mut PgConnection,
+    account: Uuid,
+    answered: &str,
+) -> sqlx::Result<bool> {
+    if answered.chars().count() >= toolbox::RESULT_LIMIT {
+        return Ok(true);
+    }
+    let ids: Vec<Uuid> = answered
+        .split('"')
+        .filter(|part| part.len() == 36)
+        .filter_map(|part| Uuid::parse_str(part).ok())
+        .collect();
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM calendar_events \
+         WHERE account_id = $1 AND id = ANY($2) AND source <> 'aquamarine')",
+    )
+    .bind(account)
+    .bind(ids)
+    .fetch_one(conn)
+    .await
+}
+
 /// Whether every read of the note was cut, so the model never saw its end.
 fn cut(read: &str) -> bool {
     read.chars().count() > toolbox::RESULT_LIMIT
@@ -3922,6 +3982,10 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
   Use its text only for a fact the message does not say, never to list links.
 - A message that only asks you for something (\"help me plan my week\", \"what's on tomorrow?\") isn't about their day:
   call not_journal so it leaves the note. Anything they did, felt, thought or planned stays, even beside a request.
+- A message that asks for one of the workflows in <workflows> to run (\"run my weekly review\", \"do the stand-up agenda\"):
+  call start_workflow with its id, and not_journal too when it says nothing else. Mentioning a workflow
+  (\"finished my weekly review\") is an entry and starts nothing. When two workflows fit, call ask_user with both names
+  as the options. When none fits, treat the message as any other request.
 - Something they did or will do at a time: look for a matching event first and update it, or else create one.
 - Messages are typed or dictated in a hurry: expect typos, misheard words, shorthand and the same thing said many ways.
   Read what they meant, not the exact words, and use the names and titles already in the workspace.
@@ -3935,7 +3999,8 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
   (\"check the deploy\" goes to a releases project). Leave it out only when no project has anything to do with it.
 - A checkbox line (\"- [ ] call mum\") is saved as a task before you read it. Create it as usual with the title, date,
   time, tags and project you read; the saved task changes to match instead of a second one being made.
-- A task for a named day (\"tomorrow\", \"on Friday\"): set due_on to that date, worked out from the current time.
+- A task for a named day (\"tomorrow\", \"on Friday\"): set due_on to that date, worked out from the time the
+  message was written, which can be earlier than the current time. The same goes for \"today\" and \"in an hour\".
 - Most messages need no reply: end without text, since saved changes and filed entries show themselves. Reply in one
   short sentence only to answer a question the changes don't answer, or when a change needs explaining. Never list
   what you saved.
@@ -3945,7 +4010,8 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
   reply or with suggest_actions, even when the user's instructions ask for a next action. An entry about how they
   feel or see themselves gets no reply at all.
 - In place of the rules above about asking: when a detail is missing, save what the words support. Call ask_user only
-  when the message is too vague to make any change or filing from it, and only to draw out more of what they meant.
+  when two workflows fit, or when the message is too vague to make any change or filing from it, and then only to draw
+  out more of what they meant.
   A richer log is never a reason to ask, and neither is doubt about where to file. Never put a question in your reply.
 ";
 

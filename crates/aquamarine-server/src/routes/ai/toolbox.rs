@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::actions::reply;
 use super::blocks::{
-    self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
+    self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, START_WORKFLOW, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
 use super::browser::suggest::{self, SUGGEST_BROWSER_TASK};
 use super::catalog::Service;
@@ -47,6 +47,7 @@ const RESERVED: &[&str] = &[
     JOURNAL_NOTE,
     NOT_JOURNAL,
     SUGGEST_FILING,
+    START_WORKFLOW,
     SUGGEST_BROWSER_TASK,
 ];
 const NAME_LIMIT: usize = 64;
@@ -534,6 +535,9 @@ pub(super) struct Toolbox {
     journal: bool,
     /// With `suggest_filing`, for a capture run whose filing is not off.
     files: bool,
+    /// The workflows, by id and name, that a capture run's `start_workflow`
+    /// may name. Without any the tool is not offered.
+    workflows: Vec<(Uuid, String)>,
     /// With `suggest_browser_task`, where the member could start one.
     browser: bool,
     /// The workflow whose key copies reads open, for a keyed run.
@@ -843,6 +847,7 @@ impl Toolbox {
             bare: false,
             journal: false,
             files: false,
+            workflows: Vec::new(),
             browser: false,
             reads: None,
             read: AtomicBool::new(false),
@@ -1096,6 +1101,9 @@ impl Toolbox {
             if self.journal {
                 out.push(blocks::journal_definition());
                 out.push(blocks::not_journal_definition());
+                if !self.workflows.is_empty() {
+                    out.push(blocks::start_workflow_definition());
+                }
             }
             if self.files {
                 out.push(blocks::filing_definition());
@@ -1240,9 +1248,14 @@ impl Toolbox {
             .filter_map(|name| self.remote.iter().find(|t| &t.name == name))
     }
 
-    pub(super) fn capture(&mut self, files: bool) {
+    pub(super) fn capture(&mut self, files: bool, workflows: Vec<(Uuid, String)>) {
         self.journal = true;
         self.files = files;
+        self.workflows = workflows;
+    }
+
+    pub(super) fn workflows(&self) -> &[(Uuid, String)] {
+        &self.workflows
     }
 
     pub(super) fn files(&self) -> bool {

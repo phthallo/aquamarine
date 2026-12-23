@@ -1134,7 +1134,8 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root :is(button.link, a.link, .tl-fold, .suggest-line-action) { position: relative; }
   :root :is(button.link, a.link, .tl-fold, .suggest-line-action)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   /* The tray's status line sits right under its words: room for the area. */
-  :root .tray-entry > .tray-meta:has(> *) { min-height: 44px; }
+  :root :is(.tray-entry > .tray-meta:has(> *), .tray-meta > .tray-filed, .tray-asked, .tray-asked + .tray-ai) { min-height: 44px; }
+  :root .tray-asked + .tray-ai { align-items: center; }
   :root .tl-fold { margin-block: 4px; }
   /* Records an answer lists sit one under another, too close for an area. */
   :root .ai-records .ai-ref { min-height: 44px; }

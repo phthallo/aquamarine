@@ -142,8 +142,9 @@ export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
 // hosts the person agreed to send journal text to.
 const CAPTURE_KEY = "aquamarine.capture-ai";
 // The wording the hosts were agreed under. Version 2 added folder and note
-// titles; a host agreed under an older one is asked again.
-const CAPTURE_TERMS = 2;
+// titles, version 3 workflow names; a host agreed under an older one is
+// asked again.
+const CAPTURE_TERMS = 3;
 
 function captureHosts(store: Store): string[] {
   const saved = readJson<{ hosts?: unknown; terms?: unknown }>(CAPTURE_KEY, store, {});

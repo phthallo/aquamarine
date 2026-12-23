@@ -67,8 +67,16 @@ pub fn user_message(text: String) -> Value {
 /// The current time, which ends each user message so that the system
 /// prompt stays the same from one request to the next.
 pub fn now_line(zone: Tz, at: NaiveDateTime) -> String {
-    let now = zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M");
-    format!("\n\nNow is {now}.")
+    format!("\n\nNow is {}.", spoken(zone, at))
+}
+
+/// When a message was written, for one that can be sent later than that.
+pub fn written_line(zone: Tz, at: NaiveDateTime) -> String {
+    format!("\n\nThis message was written on {}.", spoken(zone, at))
+}
+
+fn spoken(zone: Tz, at: NaiveDateTime) -> impl std::fmt::Display {
+    zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M")
 }
 
 /// The request body for the provider's kind. Anthropic's has three

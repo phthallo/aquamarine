@@ -18,6 +18,7 @@ use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::agent::{self, SELECTION_LIMIT};
+use super::toolbox::Outside;
 use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -71,9 +72,11 @@ const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // `journal_page_id` and `journal_anchor`: the daily note and `HH:MM` stamp
 // of the journal entry this message was written as, which tasks the run
 // makes link to. `memory`: the text of the workspace's memory note, which the
-// app sends when the note is end-to-end encrypted.
+// app sends when the note is end-to-end encrypted. `written_at`: when a
+// capture message was written, which `written_at` checks.
 const CONTEXT_SCALARS: &[&str] = &[
     "memory",
+    "written_at",
     "selection",
     "page_id",
     "screen",
@@ -174,16 +177,23 @@ impl AiRun {
         out.insert("status".into(), json!(self.status.as_str()));
         out.insert("error".into(), json!(self.error));
         out.insert("question".into(), json!(question));
-        out.insert(
-            "blocks".into(),
-            blocks::answer(
-                self.reply.as_deref(),
-                &self.blocks,
-                proposed,
-                question.as_ref(),
-                self.status == RunStatus::Done && self.searched_first(),
-            ),
+        let mut answer = blocks::answer(
+            self.reply.as_deref(),
+            &self.blocks,
+            proposed,
+            question.as_ref(),
+            self.status == RunStatus::Done && self.searched_first(),
         );
+        // Text from outside can have asked for the workflow, so the member
+        // starts it themselves.
+        if self
+            .context
+            .as_object()
+            .is_some_and(|context| Outside::of_context(context).any())
+        {
+            blocks::ask_before_start(&mut answer);
+        }
+        out.insert("blocks".into(), answer);
         out.insert(
             "created_at".into(),
             json!(time::json(self.created_at, zone)),
@@ -1007,6 +1017,25 @@ async fn quick_tasks(
     Ok(())
 }
 
+/// Keeps `written_at` as the API answers times, and as `now` when the
+/// device's clock is ahead. One that is not a time is a 422.
+fn written_at(
+    context: &mut Map<String, Value>,
+    now: NaiveDateTime,
+    zone: Tz,
+) -> Result<(), ApiError> {
+    let Some(sent) = context.remove("written_at").filter(|at| !at.is_null()) else {
+        return Ok(());
+    };
+    let at = sent
+        .as_str()
+        .and_then(|at| time::parse_time(at, zone))
+        .ok_or_else(|| params::invalid(&["Written at must be an ISO 8601 time".to_string()]))?
+        .min(now);
+    context.insert("written_at".into(), json!(time::json(at, zone)));
+    Ok(())
+}
+
 fn refused(message: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({ "error": message }))).into_response()
 }
@@ -1087,7 +1116,9 @@ async fn create(
     quick_tasks(&mut tx, ctx.account.id, &mut context).await?;
     if context.get("capture").and_then(params::boolean) != Some(true) {
         context.remove("destinations");
+        context.remove("written_at");
     }
+    written_at(&mut context, time::now(), ctx.zone)?;
     if let Some(selection) = context.get("selection") {
         let cut: String = params::to_s(selection)
             .chars()

@@ -204,6 +204,12 @@ function memoryNotes(store: Store, batch: NotesBatch, context: DeviceContext | u
 // that is most often a provider that refuses requests from web pages.
 const unreachable = new WeakMap<Store, Set<string>>();
 const reporters = new WeakMap<Store, () => void>();
+// Known to the server as the window that made a run: when its first answer
+// was lost, only this window is given the run again to drive.
+const DRIVER = crypto.randomUUID();
+// What was read for each start whose answer was lost, by run id. That run may
+// exist with this reading's `through`, so a repeated start uses it again.
+const unanswered = new Map<string, { batch: NotesBatch; context: DeviceContext | undefined }>();
 const endpointOf = (url: string | null | undefined) => (url ?? "").replace(/\/+$/, "");
 
 const loopback = (url: URL) => ["localhost", "[::1]"].includes(url.hostname) || /^127\./.test(url.hostname);
@@ -263,12 +269,19 @@ const modelFree = (w: Workflow) => (w.steps?.length ? w.steps.every((s) => s.kin
 // next run then starts from this one's start. Answers once the run has
 // started; `done` settles when it has ended and what it wrote to encrypted
 // notes is sealed. With the workflow claimed, the run is its due start.
-async function startDeviceRun(store: Store, id: string, since: string | null, reach?: DeviceContextReach | null) {
-  const batch: NotesBatch = reach && !reach.changed_notes
-    ? { notes: [], since, through: null, more: false }
-    : await notesSince(store, since);
-  const context = await deviceContext(store, reach);
-  const offer = await store.api.startDeviceLoop(id, { memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) });
+async function startDeviceRun(store: Store, id: string, since: string | null, reach?: DeviceContextReach | null, runId?: string) {
+  const { batch, context } = (runId && unanswered.get(runId)) || {
+    batch: reach && !reach.changed_notes ? { notes: [], since, through: null, more: false } : await notesSince(store, since),
+    context: await deviceContext(store, reach)
+  };
+  if (runId) unanswered.set(runId, { batch, context });
+  const offer = await store.api.startDeviceLoop(id, { ...(runId && { id: runId, driver: DRIVER }), memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) }).catch((e) => {
+    if (runId && e instanceof ApiError && !e.unreachable) unanswered.delete(runId);
+    throw e;
+  });
+  if (runId) unanswered.delete(runId);
+  // Another window started it, or it is already going.
+  if ("repeated" in offer) return { run_id: offer.run_id, workflow_id: offer.workflow_id, done: Promise.resolve() };
   const memory = await store.sealedMemory().catch(() => undefined);
   // A run of steps tells each AI step its own text.
   const text = (instructions: string) => deviceRunText(instructions, batch, context, memory, store.timezone);
@@ -281,7 +294,7 @@ async function startDeviceRun(store: Store, id: string, since: string | null, re
     }
     await store.ai.applyWaiting();
   });
-  return { run_id: offer.run_id, done };
+  return { run_id: offer.run_id, workflow_id: id, done };
 }
 
 // Whether a run starts on one of the member's devices.
@@ -293,14 +306,20 @@ export const onDevice = (w: Workflow) => w.runs_on === "device";
 // A device that can't decrypt the notes, or can't reach the provider, has
 // the server start the run, which reads only what it can open itself.
 export async function startWorkflowRun(store: Store, w: Workflow) {
+  return (await startRunOnce(store, w)).run_id;
+}
+
+// The same with a `runId` picked here: sent again, it starts nothing and
+// answers the first start's run and the workflow that one was of.
+export async function startRunOnce(store: Store, w: Workflow, runId?: string): Promise<{ run_id: string; workflow_id: string }> {
   const sealed = await notesSealed(store);
   const onServer = !onDevice(w) || (sealed && !store.holdsNotesKey) || !(modelFree(w) || (await providerUsable(store)));
-  const { run_id } = onServer
-    ? await store.api.runWorkflow(w.id)
-    : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, w.device_context);
+  const started = onServer
+    ? await store.api.runWorkflow(w.id, runId)
+    : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, w.device_context, runId);
   // For when no stream is open to tell of it.
   store.workWatch?.changed();
-  return run_id;
+  return { workflow_id: w.id, ...started };
 }
 
 let checking = false;

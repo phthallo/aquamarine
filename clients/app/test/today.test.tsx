@@ -484,6 +484,55 @@ describe("today timeline", () => {
     store.stop();
   });
 
+  it("shows under a message why the workflow it asked for didn't start, with Run, then a link to the workflow", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" }, workflows: [{ id: "w1", name: "Weekly review", runs_on: "server" }] });
+    const ai = fakeAi(server, [], { blocks: [{ type: "not_journal" }, { type: "workflow", id: "w1", name: "Weekly review" }] });
+    server.me.user.ai_enabled = true;
+    const answers = [new Response(JSON.stringify({ error: "This workflow is already running." }), { status: 422 }), new Response(JSON.stringify({ run_id: "r7" }), { status: 201 })];
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => (String(url).endsWith("/workflows/w1/run") ? answers.shift()! : ai.fetch(url, init)) });
+    await store.refresh();
+    const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav;
+    const screen = todayScreen(store, nav);
+    document.body.append(screen.el);
+    await wait();
+
+    void store.captureChat.send("run my weekly review");
+    const entry = () => [...screen.el.querySelectorAll(".tray-entry")].find((e) => e.textContent?.includes("run my weekly review"));
+    await vi.waitFor(() => expect(entry()?.textContent).toContain("Not started: Weekly review"));
+    expect(entry()!.textContent).toContain("This workflow is already running.");
+
+    button(entry()!, "Run Weekly review").click();
+    await vi.waitFor(() => expect(entry()!.textContent).toContain("Started: Weekly review"));
+    expect(entry()!.textContent).not.toContain("already running");
+    button(entry()!, "Open workflow").click();
+    expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w1");
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("keeps the line of a workflow asked for from Needs you after a newer message, and says Started once Run starts it", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" }, workflows: [{ id: "w1", name: "Weekly review", runs_on: "server" }] });
+    const blocks: unknown[] = [{ type: "workflow", id: "w1", name: "Weekly review" }];
+    const ai = fakeAi(server, [], { blocks });
+    server.me.user.ai_enabled = true;
+    const answers = [new Response(JSON.stringify({ error: "This workflow is already running." }), { status: 422 }), new Response(JSON.stringify({ run_id: "r7" }), { status: 201 })];
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => (String(url).endsWith("/workflows/w1/run") ? answers.shift()! : ai.fetch(url, init)) });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    await store.captureChat.answer("Weekly review", "c9");
+    blocks.length = 0;
+    await store.captureChat.send("had lunch");
+    const log = screen.el.querySelector(".tray-log")!;
+    await vi.waitFor(() => expect(log.textContent).toContain("Not started: Weekly review"));
+    button(log, "Run Weekly review").click();
+    await vi.waitFor(() => expect(log.textContent).toContain("Started: Weekly review"));
+    screen.dispose!();
+    store.stop();
+  });
+
   it("opens a reply that waits for a decision, and keeps it folded for the session once folded", async () => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
     const ai = fakeAi(server, [{ id: "x1", tool: "tasks_create", summary: "Create task “Call the plumber”", arguments: { title: "Call the plumber" }, auto_apply: false }]);
