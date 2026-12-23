@@ -491,6 +491,31 @@ function remember(change: Change) {
   redos.length = 0;
 }
 
+// Why an undo or redo that would overwrite a newer edit is refused, in the
+// words of the server's undo of an AI change (`EDITED_SINCE` in executor.rs).
+export class EditedSince extends Error {
+  constructor(verb: "undo" | "redo") {
+    super(verb === "undo" ? "This was edited after the change, so undo would lose that edit." : "This was edited after the undo, so redo would lose that edit.");
+  }
+}
+
+// `attempt` for an undo or redo. A change that failed goes back on `list` to
+// be tried again. One refused for a newer edit doesn't: it would be refused
+// each time, and Ctrl+Z would never reach the changes before it.
+async function turn(run: () => unknown, list: Change[], at: number, change: Change) {
+  let refused = false;
+  const done = await attempt(async () => {
+    try {
+      await run();
+    } catch (e) {
+      refused = e instanceof EditedSince;
+      throw e;
+    }
+  });
+  if (!done && !refused) list.splice(Math.min(at, list.length), 0, change);
+  return done;
+}
+
 // Records a change and shows it with an Undo button. A failed undo shows as
 // an error note and leaves the change on the list. Once `until` settles the
 // change can no longer be undone: it leaves the list, and its note goes if
@@ -603,7 +628,7 @@ async function undoChange(change: Change) {
   if (at < 0) { notice({ text: change.gone }); return false; }
   undos.splice(at, 1);
   if (merging?.change === change) merging = null;
-  if (!(await attempt(change.undo))) { undos.splice(Math.min(at, undos.length), 0, change); return false; }
+  if (!(await turn(change.undo, undos, at, change))) return false;
   if (change.redo) redos.push(change);
   notice({ text: `Undone: ${change.text}`, action: change.redo ? { label: "Redo", run: () => { void redoLast(); } } : undefined });
   return true;
@@ -612,7 +637,7 @@ async function undoChange(change: Change) {
 export async function redoLast() {
   const change = redos.pop();
   if (!change?.redo) { notice({ text: "Nothing to redo" }); return false; }
-  if (!(await attempt(change.redo))) { redos.push(change); return false; }
+  if (!(await turn(change.redo, redos, redos.length, change))) return false;
   undos.push(change);
   offerUndo(`Redone: ${change.text}`, change);
   return true;

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { calendarScreen } from "../src/screens/calendar";
-import { autoplanSheet } from "../src/screens/autoplan";
+import { applyPlan, autoplanSheet } from "../src/screens/autoplan";
 import type { Nav, Screen } from "../src/screens/shell";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
@@ -97,6 +97,24 @@ describe("autoplan preview", () => {
     await wait();
     expect(status(server, "a")).toBe("inbox");
     expect(store.tasks.get("a")!.scheduled_at).toBeNull();
+  });
+
+  it("keeps a time or length set after the plan, and Undo takes back the rest", async () => {
+    const { store, server } = await storeWith();
+    const yesterday = new Date(2026, 10, 2, 9).toISOString();
+    Object.assign(server.state.tasks[2], { status: "planned", scheduled_at: yesterday, duration_minutes: 30 });
+    await store.refresh();
+    const at = (hour: number, minute = 0) => new Date(2026, 10, 3, hour, minute).toISOString();
+    const kept = [["a", at(9)], ["b", at(9, 35)], ["c", at(10, 10)]].map(([id, scheduled_at]) => ({ id, title: "", scheduled_at, duration_minutes: 30 }));
+    await applyPlan(store, "2026-11-03", "2026-11-03", kept, { replan: true });
+    await store.updateTask("a", { scheduled_at: at(15) });
+    await store.updateTask("c", { duration_minutes: 60 });
+
+    button(document.getElementById("note")!, "Undo")!.click();
+    await wait();
+    const { a, b, c } = Object.fromEntries(store.tasks);
+    expect([a.scheduled_at, b.scheduled_at]).toEqual([at(15), null]);
+    expect([c.scheduled_at, c.duration_minutes]).toEqual([yesterday, 60]);
   });
 
   it("lists every block in the dialog past 10, with Plan all as the one filled button", async () => {

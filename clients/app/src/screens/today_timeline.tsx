@@ -15,6 +15,7 @@ import { dayOf, instant } from "../zone";
 import { draggable } from "../dnd";
 import { desktopKeys } from "../platform";
 import { attempt, deleteNote, finishTask, undoNote } from "../notify";
+import { updateWithUndo } from "../task_undo";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
@@ -208,8 +209,7 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
 
   // Each answer changes one field, so Undo puts back that field.
   async function setDue(task: Task, due: string, label: string) {
-    const before = task.due_on ?? null;
-    if (await attempt(() => props.store.updateTask(task.id, { due_on: due }))) undoNote(label, () => props.store.updateTask(task.id, { due_on: before }), () => props.store.updateTask(task.id, { due_on: due }));
+    await updateWithUndo(props.store, task, { due_on: due }, label);
   }
   async function someday(task: Task) {
     if (await attempt(() => props.store.pauseTask(task.id))) undoNote("Moved to Someday", () => props.store.resumeTask(task.id), () => props.store.pauseTask(task.id));
@@ -234,12 +234,7 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
     const task = current()!.task;
     asked.add(task.id);
     if (list().length === 0) setOpen(false);
-    if (minutes == null) return;
-    void (async () => {
-      if (await attempt(() => props.store.updateTask(task.id, { actual_minutes: minutes }))) {
-        undoNote(`Took ${fmtMinutes(minutes)}`, () => props.store.updateTask(task.id, { actual_minutes: null }), () => props.store.updateTask(task.id, { actual_minutes: minutes }));
-      }
-    })();
+    if (minutes != null) void updateWithUndo(props.store, task, { actual_minutes: minutes }, `Took ${fmtMinutes(minutes)}`);
   }
   const meta = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today())}`
     : q.kind === "took" ? `How long did it take? You planned ${fmtMinutes(q.planned)}.` : `has had no date for ${q.weeks} weeks`;
@@ -713,8 +708,7 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { a
   const fits = () => props.gaps.filter((g) => g.minutes >= minutesOf(props.task, store()));
   async function schedule(at: Date) {
     props.setOpen(false);
-    const id = props.task.id, before = props.task.scheduled_at ?? null;
-    if (await attempt(() => props.store.updateTask(id, { scheduled_at: at.toISOString() }))) undoNote(props.done, () => props.store.updateTask(id, { scheduled_at: before }), () => props.store.updateTask(id, { scheduled_at: at.toISOString() }));
+    await updateWithUndo(props.store, props.task, { scheduled_at: at.toISOString() }, props.done);
   }
   function scheduleAt() {
     const [h, m] = time().split(":").map(Number);

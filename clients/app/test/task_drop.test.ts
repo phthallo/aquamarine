@@ -92,6 +92,47 @@ it("undoes the drop of a task that the server only then took", async () => {
   expect(sent().scheduled_at).toBeNull();
 });
 
+const noteText = () => document.getElementById("note")!.firstChild!.textContent;
+
+// A drop of "b" that has reached the server, then `fields` set on another device.
+async function editedElsewhere(to: TaskDestination, fields: Partial<Task>) {
+  const made = await twoTasks({ due_on: "2026-11-08" });
+  await moveTask(made.store, "a", { kind: "project", project_id: "p2" });
+  await moveTask(made.store, "b", to);
+  made.server.state.down = false;
+  await made.store.flush();
+  Object.assign(made.server.state.tasks.find((t: Task) => t.id === "b"), fields);
+  await made.store.refresh();
+  return made;
+}
+
+it("keeps a newer edit of the field a drop changed, and undoes the change before it next", async () => {
+  const { store, places } = await editedElsewhere({ kind: "project", project_id: "p1" }, { project_id: "p2" });
+  await undoLast();
+  expect(places()[1].project_id).toBe("p2");
+  expect(noteText()).toBe("This was edited after the change, so undo would lose that edit.");
+  await undoLast();
+  expect(places().map((p) => p.project_id)).toEqual([null, "p2"]);
+  expect(store.tasks.get("b")!.due_on).toBe("2026-11-08");
+});
+
+it("undoes a drop when only another field was edited since", async () => {
+  // The same time, in the form the server writes it.
+  const { places } = await editedElsewhere(slot, { due_on: "2026-11-20", scheduled_at: "2026-11-04T10:15:00Z" });
+  await undoLast();
+  expect(places()[1]).toEqual(expect.objectContaining({ due_on: "2026-11-20", scheduled_at: null }));
+});
+
+it("keeps an edit made after an undo when that is redone", async () => {
+  const { store, places } = await twoTasks({});
+  await moveTask(store, "b", { kind: "project", project_id: "p1" });
+  await undoLast();
+  await store.updateTask("b", { project_id: "p2" });
+  await redoLast();
+  expect(places()[1].project_id).toBe("p2");
+  expect(noteText()).toBe("This was edited after the undo, so redo would lose that edit.");
+});
+
 it("takes a task dropped on Today to the workspace's day before the day has loaded", () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-03T10:30:00Z"));

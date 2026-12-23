@@ -7,7 +7,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
 import { attempt, finishTask } from "../notify";
-import { moveWithUndo } from "../task_drop";
+import { saveWithUndo } from "../task_undo";
 import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet, resetMyDay } from "./autoplan";
@@ -121,7 +121,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   // A drag between columns completes or reopens the task as its column says,
   // and so does undoing it.
   const move = (task: Task, patch: Patch) =>
-    moveWithUndo(task, patch, (fields) => applyMove(props.store, props.store.tasks.get(props.store.serverId(task.id)) ?? task, fields));
+    saveWithUndo(props.store, task, patch, (fields) => applyMove(props.store, props.store.tasks.get(props.store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
 
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 

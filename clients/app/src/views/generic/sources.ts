@@ -5,6 +5,7 @@ import type { CalendarEvent, Page, Task } from "../../types";
 import { useStore } from "../../solid";
 import { attempt, finishTask, skipTask, undoNote } from "../../notify";
 import { isClosed } from "../../task_status";
+import { saveWithUndo } from "../../task_undo";
 import { hostFor } from "../../extensions/hosts";
 import { openEvent, openRecord } from "../../screens/open_reference";
 import { filterTasks, ownedTasks } from "../task_filters";
@@ -127,11 +128,7 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
       const patch: Patch = field.id === "priority" ? { priority: Number(key) || 0 }
         : field.id === "column" ? { board_column: Number(key) || 0 }
         : { project_id: key || null };
-      const before = Object.fromEntries(Object.keys(patch).map((k) => [k, task[k as keyof Task] ?? null])) as Patch;
-      void attempt(async () => {
-        await applyMove(store, task, patch);
-        undoNote(`Moved ${task.title}`, () => applyMove(store, live(task.id) ?? task, field.id === "column" && isClosed(task) ? { board_column: 3 } : before), () => applyMove(store, live(task.id) ?? task, patch));
-      });
+      void attempt(() => saveWithUndo(store, task, patch, (fields) => applyMove(store, live(store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`));
     }
   };
 }
