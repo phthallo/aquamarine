@@ -12,7 +12,8 @@
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use serde::{Deserialize, Serialize};
 
-use super::phrases::{day_name, weekday_from};
+use super::past;
+use super::phrases::{adjacent, day_name, weekday_from};
 use super::{
     Candidate, DateOrder, Parsed, candidates, event_line, parse_candidate, parse_line, phrases,
     strip,
@@ -574,7 +575,12 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     });
     let range = super::time_range(text).is_some();
     let when = event.date.is_some() || event.time.is_some() || event.repeat.is_some();
+    // "Dinner last night was so good" is more likely a diary line, so the
+    // event is offered and not picked.
+    let told = event.time.is_none()
+        && past::own_day(text, s.today, &adjacent(text, s.today, s.order)).is_some();
     let value = match (noun, when) {
+        (true, true) if told => 65,
         (true, true) => 75,
         (true, false) => 45,
         (false, true) if event.time.is_some() => 55,
@@ -1369,7 +1375,11 @@ fn selector(text: &str, words: &[Word], s: &Settings) -> Selector {
         } else if typo::day(w) == Some("tomorrow") || near(w, "tomorrow") || w == "tomorrow's" {
             let t = s.today + Days::new(1);
             set(&mut sel, t, t);
-        } else if near(w, "yesterday") {
+        } else if past::last_night(w, next) {
+            let y = s.today - Days::new(1);
+            set(&mut sel, y, y);
+            used[i + 1] = true;
+        } else if near(w, "yesterday") || past::day_before(w) {
             let y = s.today - Days::new(1);
             set(&mut sel, y, y);
         } else if near(w, "overdue") || w == "late" || w == "missed" {

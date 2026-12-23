@@ -141,10 +141,12 @@ function taskLabel(store: Store, reading: TaskReading, today?: string) {
 }
 
 function eventLabel(store: Store, e: EventReading, today?: string) {
-  if (!e.date) return "Event";
   const span = e.time ? ` ${eventSpan(store, e)}` : "";
-  return `Event · ${capital(fmtDay(e.date, today))}${span}`;
+  return `Event · ${capital(fmtDay(eventDay(store, e), today))}${span}`;
 }
+
+// An event with no day in its words is made today.
+const eventDay = (store: Store, e: EventReading) => e.date ?? store.today?.date ?? new Date().toISOString().slice(0, 10);
 
 function eventSpan(store: Store, e: EventReading) {
   const { starts_at, ends_at } = eventTimes(store, e);
@@ -171,7 +173,8 @@ function taskPreview(store: Store, reading: TaskReading, day: string | null, ass
 function eventPreview(store: Store, e: EventReading) {
   const parts: string[] = [];
   const today = store.today?.date || undefined;
-  if (e.date) parts.push(e.time ? `${fmtDay(e.date, today)} ${eventSpan(store, e)}` : fmtDay(e.date, today));
+  const day = fmtDay(eventDay(store, e), today);
+  parts.push(e.time ? `${day} ${eventSpan(store, e)}` : day);
   if (e.location) parts.push(`@ ${e.location}`);
   parts.push(...e.tags.map((t) => `#${t}`));
   return { head: `Adds an event: ${e.title}`, parts };
@@ -200,7 +203,7 @@ export function taskAttrs(parsed: Parsed): Partial<Task> {
 
 function eventTimes(store: Store, e: EventReading) {
   const zone = store.timezone;
-  const day = e.date ?? store.today?.date ?? new Date().toISOString().slice(0, 10);
+  const day = eventDay(store, e);
   if (!e.time) return { all_day: true, starts_at: instant(day, 0, 0, zone).toISOString(), ends_at: instant(shiftDay(day, 1), 0, 0, zone).toISOString() };
   const [hour, minute] = e.time.split(":").map(Number);
   const start = instant(day, hour, minute, zone);

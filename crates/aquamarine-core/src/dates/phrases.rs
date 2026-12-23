@@ -503,7 +503,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
 });
 
 /// 1 to 7 is afternoon or evening, as people mean an hour in a plan.
-fn plan_hour(hour: u32) -> u32 {
+pub(super) fn plan_hour(hour: u32) -> u32 {
     if hour <= 7 { hour + 12 } else { hour }
 }
 
