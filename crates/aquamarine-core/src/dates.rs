@@ -13,6 +13,7 @@ use crate::recurrence;
 use crate::typo::WEEKDAYS;
 
 pub mod intent;
+mod lead;
 mod past;
 mod phrases;
 pub mod run_line;
@@ -517,13 +518,17 @@ fn day_and_time(
     let time = day
         .filter(|d| d.time.is_some())
         .or_else(|| found.iter().find(|f| f.time.is_some()));
-    let mut spans: Vec<Range<usize>> = day.iter().chain(&time).map(|f| f.from..f.to).collect();
+    let mut spans: Vec<Range<usize>> = day
+        .iter()
+        .chain(&time)
+        .map(|f| lead::span(text, f))
+        .collect();
     spans.sort_by_key(|span| span.start);
     spans.dedup();
     let mut rest = String::with_capacity(text.len());
     let mut kept = 0;
     for span in spans {
-        rest.push_str(&text[kept..span.start]);
+        rest.push_str(&text[kept..span.start.max(kept)]);
         kept = span.end;
     }
     rest.push_str(&text[kept..]);
@@ -864,6 +869,115 @@ mod tests {
         }
         let r = parsed("pay sam tomorrow for dinner last night");
         assert_eq!(r.due_on, Some(date(2026, 11, 4)));
+    }
+
+    /// Lines people write, and the title without the words that led to the
+    /// date.
+    #[test]
+    fn the_words_that_lead_to_a_date_leave_the_title_with_it() {
+        let cases = [
+            ("library books back by monday", "library books back"),
+            ("library books back by mondy", "library books back"),
+            ("library books back by mon", "library books back"),
+            ("library books back by tomorrow", "library books back"),
+            ("library books back by next friday", "library books back"),
+            ("library books back by this friday", "library books back"),
+            (
+                "library books by monday to the desk",
+                "library books to the desk",
+            ),
+            ("library books due friday", "library books"),
+            ("library books due by friday 5pm", "library books"),
+            ("library books due on the 5th of december", "library books"),
+            ("library books due: friday", "library books"),
+            ("library books, due friday", "library books"),
+            ("library books - due friday", "library books"),
+            ("library books (due friday)", "library books"),
+            ("library books (friday)", "library books"),
+            ("Library books DUE Friday", "Library books"),
+            ("dentist on 12 may", "dentist"),
+            ("dentist on 2026-12-01", "dentist"),
+            ("dentist on tomorrow", "dentist"),
+            ("dentist 12 May at 9", "dentist"),
+            ("essay due friday!", "essay!"),
+            ("fix the till tomorrow", "fix the till"),
+            // What stays would not be complete without the word.
+            ("turn the heating on tomorrow", "turn the heating on"),
+            ("lights on tomorrow", "lights on"),
+            ("put the bins out on monday", "put the bins out"),
+            ("leave for perth on friday", "leave for perth"),
+            ("what to look for tomorrow", "what to look for"),
+            ("something to work on tomorrow", "something to work on"),
+            ("look for the keys tomorrow", "look for the keys"),
+            ("who to talk to tomorrow", "who to talk to"),
+            ("moved the plumber to friday 3pm", "moved the plumber"),
+            ("essay by 5pm", "essay"),
+            ("essay by 5pm friday", "essay"),
+            ("timesheet for friday", "timesheet"),
+            ("by monday library books", "library books"),
+            ("library books back bye monday", "library books back"),
+            ("essay by friday, call mum", "essay, call mum"),
+            ("due tomorrow: essay", "essay"),
+            // The word belongs to the title.
+            ("stand by friday", "stand by"),
+            ("stand by by friday", "stand by"),
+            ("stand by tomorrow", "stand by"),
+            ("stand-by tomorrow", "stand-by"),
+            ("drop by monday 5pm", "drop by"),
+            ("say bye friday", "say bye"),
+            ("log on friday", "log on"),
+            ("log on tomorrow 5pm", "log on"),
+            ("lights on 5pm", "lights on"),
+            ("lights on 5pm friday", "lights on"),
+            ("rent is due friday", "rent is due"),
+            ("rent is due by friday", "rent is due"),
+            ("is the rent due friday", "is the rent due"),
+            ("is the rent due by friday?", "is the rent due?"),
+            ("when is the essay due friday", "when is the essay due"),
+            ("nip by tomorrow", "nip by"),
+            ("monthly report due friday", "monthly report"),
+            ("rent's due mon", "rent's due"),
+            ("sort hobby tomorrow", "sort hobby"),
+            ("pack salmon tomorrow", "pack salmon"),
+            // Nothing else was typed.
+            ("due friday", "due friday"),
+        ];
+        for (line, title) in cases {
+            assert_eq!(parsed(line).title, title, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_date_stays_in_the_title_after_a_word_that_needs_it() {
+        let friday = date(2026, 11, 6);
+        let tomorrow = date(2026, 11, 4);
+        let cases = [
+            ("don't pay the invoice until friday", friday),
+            ("don't pay the invoice untill fridy", friday),
+            ("don't call until friday at 3pm", friday),
+            ("don't call until 3pm friday", friday),
+            ("until friday no coffee", friday),
+            ("sam away till friday", friday),
+            ("sam away until this friday", friday),
+            ("essay before friday", friday),
+            ("essay befor friday", friday),
+            ("before friday call mum", friday),
+            ("hand in form no later than friday", friday),
+            ("start diet from monday", date(2026, 11, 9)),
+            ("away from monday to friday", date(2026, 11, 9)),
+            ("call the venue after friday", friday),
+            ("move milk to tomorrow", tomorrow),
+            ("move the plumber to friday 3pm", friday),
+            ("postpone gym to friday", friday),
+            ("bring forward the meeting to friday", friday),
+            ("wait for friday", friday),
+            ("what to finish by friday", friday),
+            ("cakes for friday party", friday),
+        ];
+        for (line, due) in cases {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.due_on), (line, Some(due)));
+        }
     }
 
     #[test]

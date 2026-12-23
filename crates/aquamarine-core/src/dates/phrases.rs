@@ -521,14 +521,19 @@ fn hour_of(hour: u32, meridiem: Option<&str>) -> Option<u32> {
 }
 
 /// "may" and "march" are also words ("act 3 may be", "march 3 miles"): as
-/// months they need an ordinal, "of", a year, or "on", "by" or "due" before.
+/// months they need an ordinal, "of", a year, a capital after the day ("12
+/// May"), "on", "by" or "due" before, or a clock time after.
 fn word_month(m: &Match) -> bool {
     static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:may|march|mar)\b"));
-    static SURE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\d(?:st|nd|rd|th)\b|\bof\b|\d{4}"));
+    static SURE: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)\d(?:st|nd|rd|th)\b|\bof\b|\d{4}|(?-i:\d[\t ]+M)"));
     static LEAD: LazyLock<Regex> =
         LazyLock::new(|| re(r"(?i)\b(?:on|by|due|until|till|before)[\t ]+$"));
     let text = m.whole().as_str();
-    WORD.is_match(text) && !SURE.is_match(text) && !LEAD.is_match(m.before())
+    WORD.is_match(text)
+        && !SURE.is_match(text)
+        && !LEAD.is_match(m.before())
+        && !TIME_AFTER.is_match(m.after())
 }
 
 /// A day of a named month, the next one from today unless a year is given.
@@ -558,13 +563,15 @@ pub(super) fn weekday_from(today: NaiveDate, name: &str, or_today: bool) -> Opti
     Some(today + Days::new(ahead))
 }
 
+/// A clock time at the start of the text.
+static TIME_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)^[\t ]*(?:,[\t ]*)?(?:(?:at[\t ]+|@[\t ]*)\d{1,2}(?:[\t ]?(?:am|pm|a|p))?\b|\d{1,2}:\d{2}\b|\d{1,2}(?::\d{2})?[\t ]?(?:am|pm|a|p)\b)",
+    )
+});
+
 /// Whether a word that is also an ordinary word reads as a date where it is.
 fn date_context(m: &Match) -> bool {
-    static TIME_AFTER: LazyLock<Regex> = LazyLock::new(|| {
-        re(
-            r"(?i)^[\t ]*(?:,[\t ]*)?(?:(?:at[\t ]+|@[\t ]*)\d{1,2}\b|\d{1,2}:\d{2}\b|\d{1,2}(?::\d{2})?[\t ]?(?:am|pm|a|p)\b)",
-        )
-    });
     static LABEL_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:[-*+]\s+)?$"));
     // "sat 19 dec", "sun, dec 21", "sat 19/12", "sat 2026-12-19".
     static DATE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
@@ -784,6 +791,27 @@ mod tests {
             ("Rent due 1st", "due 1st", Some("2026-12-01"), None),
             ("Rent by 31", "by 31", Some("2026-11-28"), None),
             ("Plan next week", "next week", Some("2026-11-09"), None),
+            // "May" and "March" with a clear sign that they are months.
+            (
+                "Dentist 12 may 9am",
+                "12 may 9am",
+                Some("2027-05-12"),
+                Some("09:00"),
+            ),
+            (
+                "Dentist march 3 at 2pm",
+                "march 3 at 2pm",
+                Some("2027-03-03"),
+                Some("14:00"),
+            ),
+            (
+                "12 May at 9",
+                "12 May at 9",
+                Some("2027-05-12"),
+                Some("09:00"),
+            ),
+            ("12 May dentist", "12 May", Some("2027-05-12"), None),
+            ("Flight 3 March", "3 March", Some("2027-03-03"), None),
             (
                 "Review next Tuesday",
                 "next Tuesday",
