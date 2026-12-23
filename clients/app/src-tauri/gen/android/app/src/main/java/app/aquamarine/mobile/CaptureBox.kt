@@ -8,6 +8,14 @@ interface CaptureWork {
   fun <T> run(task: () -> T, then: (T) -> Unit = {})
 }
 
+// The part of `old`, `from` to `to`, that `with` replaces to give `next`.
+class TextChange(old: String, next: String) {
+  val from = old.commonPrefixWith(next).length
+  private val same = minOf(old.commonSuffixWith(next).length, minOf(old.length, next.length) - from)
+  val to = old.length - same
+  val with = next.substring(from, next.length - same)
+}
+
 // What the capture box holds and offers, without its views. Main thread only.
 class CaptureBox(
   private val store: CaptureStore,
@@ -17,9 +25,17 @@ class CaptureBox(
 ) {
   enum class Offer { NONE, CLEAR, UNDO_CLEAR }
 
+  // Where in `text` the words are that the recogniser may still change.
+  data class Heard(val from: Int, val to: Int) {
+    fun moved(by: Int) = Heard(from + by, to + by)
+  }
+
   var target: CaptureTarget? = null
     private set
   var text = ""
+    private set
+  // Null when nobody is speaking.
+  var heard: Heard? = null
     private set
   var offer = Offer.NONE
     private set
@@ -51,6 +67,7 @@ class CaptureBox(
   fun open() {
     target = store.target()
     text = ""
+    heard = null
     offer = Offer.NONE
     failed = false
     saved = null
@@ -77,10 +94,12 @@ class CaptureBox(
       cleared = before
       if (text.isEmpty()) {
         text = draft
-        offer = if (draft.isNotEmpty()) Offer.CLEAR else if (before != null) Offer.UNDO_CLEAR else Offer.NONE
+        offer = if (heard != null) Offer.NONE else if (draft.isNotEmpty()) Offer.CLEAR else if (before != null) Offer.UNDO_CLEAR else Offer.NONE
+        heard = heard?.moved(draft.length)
       } else if (draft.isNotEmpty()) {
-        // Typed before the draft was read.
+        // Typed or spoken before the draft was read.
         text = "$draft\n$text"
+        heard = heard?.moved(draft.length + 1)
       }
       keep()
       draw()
@@ -89,10 +108,47 @@ class CaptureBox(
 
   fun type(next: String) {
     if (next == text || !takesText) return
+    val change = TextChange(text, next)
+    heard = heard?.let {
+      when {
+        change.from >= it.to -> it
+        change.to <= it.from -> it.moved(next.length - text.length)
+        // The words themselves were edited, so they are the person's now.
+        else -> null
+      }
+    }
     text = next
     offer = Offer.NONE
     failed = false
     draw()
+  }
+
+  // From here `hear` puts what is said at the end of the text.
+  fun listen() {
+    heard = Heard(text.length, text.length)
+    offer = Offer.NONE
+    failed = false
+  }
+
+  // Replaces the words heard so far.
+  fun hear(words: String) {
+    val at = heard ?: return
+    val before = text.substring(0, at.from)
+    val after = text.substring(at.to)
+    var said = words.trim().ifEmpty { return }
+    if (before.isNotEmpty() && !before.last().isWhitespace()) said = " $said"
+    if (after.isNotEmpty() && after.first().isLetterOrDigit()) said += " "
+    said = said.take(maxOf(0, TEXT_MAX - before.length - after.length))
+    text = before + said + after
+    heard = Heard(at.from, at.from + said.length)
+    draw()
+  }
+
+  // The words heard are ordinary text now.
+  fun settle(paused: Boolean) {
+    heard = null
+    // Clear would also delete a draft that couldn't be read.
+    if (paused && loaded && text.isNotEmpty()) offer = Offer.CLEAR
   }
 
   // Stores the draft: soon after typing stops, and whenever the box closes.
@@ -189,5 +245,6 @@ class CaptureBox(
 
   companion object {
     const val SETTLE = 500L
+    const val TEXT_MAX = 20_000
   }
 }

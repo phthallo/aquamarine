@@ -8,7 +8,10 @@
 
     <TextView
         style="@style/WidgetPrompt"
-        android:drawableStart="@drawable/widget_pencil"
+        android:drawableStart="@null"
+        android:drawableEnd="@drawable/widget_mic"
+        android:paddingStart="20dp"
+        android:paddingEnd="24dp"
         android:text="@string/widget_add_note"
         android:textSize="16sp" />
 </LinearLayout>

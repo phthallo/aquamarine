@@ -60,6 +60,24 @@ private fun px(context: Context, sp: Float) = TypedValue.applyDimension(TypedVal
 // The height in dp of one line of text at the phone's font size.
 fun lineHeight(context: Context, sp: Float) = px(context, sp) * 1.35f / context.resources.displayMetrics.density
 
+// How many lines the text needs in `width` dp, or null if a word is wider than that.
+fun linesOf(context: Context, text: String, sp: Float, width: Float): Int? {
+  val paint = Paint().apply { textSize = px(context, sp) }
+  val room = width * context.resources.displayMetrics.density
+  var lines = 0
+  var line = ""
+  for (word in text.split(' ')) {
+    if (paint.measureText(word) > room) return null
+    val longer = "$line $word"
+    if (lines > 0 && paint.measureText(longer) <= room) line = longer
+    else {
+      lines++
+      line = word
+    }
+  }
+  return lines
+}
+
 // A title with a line under it, and room for a list (widget_message.xml).
 class Message(private val context: Context, private val size: SizeF, title: String, note: String?) {
   val views = RemoteViews(context.packageName, R.layout.widget_message).apply {

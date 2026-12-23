@@ -60,7 +60,69 @@
                 android:paddingEnd="14dp"
                 android:paddingBottom="4dp" />
 
+            <!-- A message with a button of its own. -->
             <LinearLayout
+                android:id="@+id/capture_help"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="4dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/capture_problem"
+                    style="@style/CaptureText"
+                    android:layout_width="0dp"
+                    android:layout_marginEnd="24dp"
+                    android:layout_weight="1" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/capture_fix"
+                    style="@style/CaptureButton"
+                    android:layout_marginStart="-10dp" />
+            </LinearLayout>
+
+            <!-- Asked before a speech service gets any audio. -->
+            <LinearLayout
+                android:id="@+id/capture_consent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="4dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/capture_question"
+                    style="@style/CaptureText"
+                    android:layout_marginBottom="10dp"
+                    android:accessibilityLiveRegion="polite" />
+
+                <LinearLayout
+                    android:id="@+id/capture_answers"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/capture_use"
+                        style="@style/CaptureButton.Filled"
+                        android:layout_marginEnd="8dp"
+                        android:filterTouchesWhenObscured="true"
+                        android:text="@string/capture_use_voice" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/capture_not_now"
+                        style="@style/CaptureButton"
+                        android:text="@string/capture_not_now" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/capture_bottom"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
@@ -77,13 +139,35 @@
                     android:paddingStart="14dp"
                     android:paddingEnd="0dp">
 
-                    <TextView
-                        android:id="@+id/capture_status"
-                        style="@style/CaptureText"
+                    <LinearLayout
+                        android:id="@+id/capture_state"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="14dp"
-                        android:accessibilityLiveRegion="polite"
-                        android:fontFamily="sans-serif-medium"
-                        android:textColor="?attr/captureInk" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <app.aquamarine.mobile.LevelView
+                            android:id="@+id/capture_level"
+                            android:layout_width="33dp"
+                            android:layout_height="18dp"
+                            android:layout_marginEnd="8dp"
+                            android:importantForAccessibility="no" />
+
+                        <!-- In place of the level on e-ink, which would redraw all the time. -->
+                        <ImageView
+                            android:id="@+id/capture_still"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_marginEnd="8dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/widget_mic"
+                            app:tint="?attr/captureInk" />
+
+                        <TextView
+                            android:id="@+id/capture_status"
+                            style="@style/CaptureText" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/capture_act"
@@ -99,10 +183,15 @@
                         android:textSize="14sp" />
                 </LinearLayout>
 
-                <!-- The microphone's place, so that Save doesn't move when it arrives. -->
-                <Space
+                <ImageButton
+                    android:id="@+id/capture_mic"
                     android:layout_width="48dp"
-                    android:layout_height="48dp" />
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/capture_speak"
+                    android:filterTouchesWhenObscured="true"
+                    android:src="@drawable/widget_mic"
+                    app:tint="?attr/captureInk2" />
 
                 <ImageButton
                     android:id="@+id/capture_save"
@@ -143,11 +232,7 @@
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/capture_go"
-                style="@style/CaptureButton"
-                android:background="@drawable/capture_filled"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
-                android:textColor="@color/white" />
+                style="@style/CaptureButton.Filled" />
 
             <Space
                 android:layout_width="52dp"

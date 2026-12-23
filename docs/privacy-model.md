@@ -244,6 +244,14 @@ changes, unencrypted and without the entry's words. The app also keeps the ids
 of the last 500 entries the AI was asked about. Signing out deletes that list
 (`clients/app/src/capture.ts`, `TO_RUN`).
 
+Text can be spoken into that box. The phone's own recogniser turns the speech
+into text, and the app neither receives nor stores the audio. On Android 12 and
+later the box first uses the recogniser that Android runs on the device. If
+the phone has none, or none for the language, the box names the phone's speech
+service and records nothing until the person agrees to it. That service gets
+the audio and may send it to its own servers. The answer is stored on the phone
+for that service (`Speech.kt`, `PhoneRecogniser.kt`).
+
 Operations on the keys happen only on a desktop with the whole account key:
 making or rotating the account key, turning encryption on, re-keying, passing
 keys on, and making a key token. The server refuses them from other sessions
