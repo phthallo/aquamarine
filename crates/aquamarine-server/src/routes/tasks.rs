@@ -21,6 +21,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::extensions::routable;
 use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -699,17 +700,7 @@ pub(crate) fn clean_refs(sent: &[String]) -> Vec<String> {
 /// `RecordRefs::FORMAT`: `<extension>/<record id>`.
 pub(crate) fn valid_ref(text: &str) -> bool {
     text.split_once('/')
-        .is_some_and(|(extension, id)| valid_extension_id(extension) && valid_record_id(id))
-}
-
-/// `/\A[a-z0-9][a-z0-9-]{1,63}\z/`.
-pub(crate) fn valid_extension_id(text: &str) -> bool {
-    let ext = text.as_bytes();
-    (2..=64).contains(&ext.len())
-        && (ext[0].is_ascii_lowercase() || ext[0].is_ascii_digit())
-        && ext[1..]
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        .is_some_and(|(extension, id)| routable(extension) && valid_record_id(id))
 }
 
 /// `/\A[\w-]{1,64}\z/`.

@@ -611,7 +611,7 @@ async fn start(
     // would refuse is dropped, so only an id reaches the redirect.
     let route = query
         .get("install")
-        .filter(|id| super::community::valid_id(id))
+        .filter(|id| super::extensions::routable(id))
         .map_or_else(String::new, |id| {
             format!("/settings/extensions/{id}?install={id}")
         });
