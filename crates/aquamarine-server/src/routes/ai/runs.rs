@@ -17,10 +17,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
-use super::agent::{self, SELECTION_LIMIT};
+use super::agent::{self, AGREED_HOST, SELECTION_LIMIT};
 use super::toolbox::Outside;
 use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled};
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
 use crate::routes::{needs, tasks, workflows};
 use crate::{ApiError, AppState, preferences, time};
@@ -73,8 +73,10 @@ const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // of the journal entry this message was written as, which tasks the run
 // makes link to. `memory`: the text of the workspace's memory note, which the
 // app sends when the note is end-to-end encrypted. `written_at`: when a
-// capture message was written, which `written_at` checks.
+// capture message was written, which `written_at` checks. `agreed_host`: the
+// only provider host that may get the message.
 const CONTEXT_SCALARS: &[&str] = &[
+    AGREED_HOST,
     "memory",
     "written_at",
     "selection",
@@ -931,7 +933,8 @@ fn labels(sent: &Value) -> Option<Value> {
 }
 
 /// A reply's context: what the user has selected or open now, with the
-/// kind of run and its time zone from the conversation's first message.
+/// kind of run and its time zone from the conversation's first message. The
+/// host agreed to is the first message's too, unless the reply names its own.
 fn follow_up_context(first: &Value, sent: Map<String, Value>) -> Map<String, Value> {
     let mut context: Map<String, Value> = sent
         .into_iter()
@@ -941,6 +944,9 @@ fn follow_up_context(first: &Value, sent: Map<String, Value>) -> Map<String, Val
         if let Some(value) = first.get(*key) {
             context.insert((*key).into(), value.clone());
         }
+    }
+    if let Some(host) = first.get(AGREED_HOST) {
+        context.entry(AGREED_HOST).or_insert_with(|| host.clone());
     }
     context
 }
@@ -1058,9 +1064,8 @@ async fn create(
     };
     // A local model is called by the device that asked, which drives the
     // run through `tool_calls` and `finish`; the server never calls it.
-    let local = providers::load(&mut tx, provider)
-        .await?
-        .is_some_and(|p| p.local);
+    let stored = providers::load(&mut tx, provider).await?;
+    let local = stored.as_ref().is_some_and(|p| p.local);
     if local && !ctx.session.app() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1111,6 +1116,9 @@ async fn create(
             ));
         }
         context = follow_up_context(&conversation.context, context);
+    }
+    if let Some(why) = stored.and_then(|p| agent::not_allowed(&context, &p.host())) {
+        return Ok(refused(why));
     }
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
     quick_tasks(&mut tx, ctx.account.id, &mut context).await?;
@@ -1192,12 +1200,13 @@ async fn insert(
     .await
 }
 
-/// An entry that `POST /journal` wrote, for the AI to read.
+/// An entry sent to `POST /journal`, for the AI to read.
 pub(crate) struct WrittenEntry<'a> {
     pub(crate) text: &'a str,
     pub(crate) at: NaiveDateTime,
-    pub(crate) page: Uuid,
-    pub(crate) anchor: &'a str,
+    /// The note that has its line, and the line's stamp. `None` when the app
+    /// writes the line.
+    pub(crate) line: Option<(Uuid, &'a str)>,
     /// Its text came from another app.
     pub(crate) shared: bool,
 }
@@ -1210,20 +1219,88 @@ pub(crate) async fn of_entry<C: Controller>(
     ctx: &Ctx<C>,
     entry: WrittenEntry<'_>,
 ) -> Result<Option<Uuid>, ApiError> {
-    let prompt = params::strip(entry.text);
-    if !ctx.user.ai_enabled || prompt.chars().count() > PROMPT_LIMIT {
+    if params::strip(entry.text).chars().count() > PROMPT_LIMIT {
         return Ok(None);
     }
-    let Some(provider) = providers::chosen(conn, ctx.user.id).await? else {
+    let Some(provider) = reader(conn, &ctx.user).await? else {
         return Ok(None);
     };
-    let local = providers::load(conn, provider)
-        .await?
-        .is_some_and(|p| p.local);
-    if local || rate_limited(state, ctx.user.id).is_err() {
+    if rate_limited(state, ctx.user.id).is_err() {
         return Ok(None);
     }
+    let run = read_entry(conn, ctx, provider.id, entry, Map::new()).await?;
+    Ok(Some(run))
+}
+
+/// The provider this server can ask to read an entry of `user`'s.
+async fn reader(
+    conn: &mut PgConnection,
+    user: &User,
+) -> Result<Option<providers::Stored>, ApiError> {
+    if !user.ai_enabled {
+        return Ok(None);
+    }
+    let Some(id) = providers::chosen(conn, user.id).await? else {
+        return Ok(None);
+    };
+    Ok(providers::load(conn, id).await?.filter(|p| !p.local))
+}
+
+/// The version of the wording that asks to send an encrypted workspace's
+/// entries to a provider: `CAPTURE_TERMS` in `clients/app/src/suggest_setting.ts`.
+const ENTRY_TERMS: i64 = 3;
+
+/// What a member agreed to on the device that sends an encrypted workspace's
+/// entry: the host that gets the text, and the wording's version.
+pub(crate) struct Consent {
+    pub(crate) host: String,
+    pub(crate) terms: i64,
+}
+
+/// The provider that reads `user`'s entries, when `consent` is for it.
+pub(crate) async fn agreed(
+    conn: &mut PgConnection,
+    user: &User,
+    consent: &Consent,
+) -> Result<Option<providers::Stored>, ApiError> {
+    let provider = reader(conn, user).await?;
+    Ok(provider.filter(|p| consent.terms == ENTRY_TERMS && p.host() == consent.host))
+}
+
+/// Starts the run that reads `entry` in a workspace whose notes are
+/// encrypted. No refusal here may be a 401 or 403, for which the phone deletes
+/// its token.
+pub(crate) async fn of_sealed_entry<C: Controller>(
+    conn: &mut PgConnection,
+    state: &AppState,
+    ctx: &Ctx<C>,
+    entry: WrittenEntry<'_>,
+    consent: &Consent,
+) -> Result<Uuid, ApiError> {
+    if params::strip(entry.text).chars().count() > PROMPT_LIMIT {
+        return Err(params::invalid(&[format!(
+            "Text is too long for the AI (maximum is {PROMPT_LIMIT} characters)"
+        )]));
+    }
+    let Some(provider) = agreed(conn, &ctx.user, consent).await? else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "The AI provider is not the one that was agreed to.",
+        ));
+    };
+    rate_limited(state, ctx.user.id)?;
     let mut context = Map::new();
+    context.insert(AGREED_HOST.into(), json!(consent.host));
+    read_entry(conn, ctx, provider.id, entry, context).await
+}
+
+async fn read_entry<C: Controller>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+    provider: Uuid,
+    entry: WrittenEntry<'_>,
+    mut context: Map<String, Value>,
+) -> Result<Uuid, ApiError> {
     if entry.shared
         && let Value::Object(outside) = Outside::elsewhere().to_context()
     {
@@ -1236,15 +1313,18 @@ pub(crate) async fn of_entry<C: Controller>(
         ("written_at", json!(time::json(entry.at, ctx.zone))),
         ("timezone", json!(ctx.zone.name())),
         ("file_autonomy", tiers["file"].clone()),
-        ("journal_page_id", json!(entry.page.to_string())),
-        ("journal_anchor", json!(entry.anchor)),
     ] {
         context.insert(key.into(), value);
     }
+    if let Some((page, anchor)) = entry.line {
+        context.insert("journal_page_id".into(), json!(page.to_string()));
+        context.insert("journal_anchor".into(), json!(anchor));
+    }
     let owner = (ctx.account.id, ctx.user.id);
+    let prompt = params::strip(entry.text);
     let run = insert(conn, owner, provider, prompt, context, None).await?;
     agent::enqueue(conn, run.id).await?;
-    Ok(Some(run.id))
+    Ok(run.id)
 }
 
 /// What an ended capture run asks of whoever follows it.

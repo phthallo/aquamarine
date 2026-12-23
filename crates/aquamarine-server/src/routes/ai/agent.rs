@@ -979,13 +979,31 @@ async fn made_changes(pool: &PgPool, run: Uuid) -> Result<bool, sqlx::Error> {
         .await
 }
 
+/// The context key with the only host that may get the run's text, set for
+/// what is written in an encrypted workspace: by the app, or by
+/// `runs::of_sealed_entry`.
+pub(super) const AGREED_HOST: &str = "agreed_host";
+
+/// Why a run is refused when `context` allows another host than `host`.
+pub(super) fn not_allowed(context: &Map<String, Value>, host: &str) -> Option<&'static str> {
+    context
+        .get(AGREED_HOST)
+        .is_some_and(|agreed| agreed != host)
+        .then_some("The AI provider changed since you allowed it.")
+}
+
 /// The model a run asks.
 pub(super) async fn provider_of(conn: &mut PgConnection, run: &Run) -> Result<Provider, Stop> {
-    match run.ai_provider_id {
+    let provider = match run.ai_provider_id {
         Some(id) => providers::load(conn, id).await?,
         None => None,
     }
-    .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))
+    .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
+    // The provider's address can have been edited since.
+    match not_allowed(&run.context, &provider.host()) {
+        Some(why) => Err(Stop::Provider(why.into())),
+        None => Ok(provider),
+    }
 }
 
 /// Who a run acts as, and where.

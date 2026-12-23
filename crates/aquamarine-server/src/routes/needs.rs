@@ -62,14 +62,15 @@ pub(super) fn waiting_sql() -> String {
     )
 }
 
-/// The AI's questions to the member nobody answered, by `ai_runs` row `r`.
+/// The AI's questions to the member nobody answered, by `ai_runs` row `r`. An
+/// answer whose run failed was not read.
 pub(super) fn question_sql() -> String {
     format!(
         "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
          AND r.question IS NOT NULL AND r.question <> 'null'::jsonb AND NOT r.context ? 'replay' \
          AND r.created_at > now() - interval '{QUESTION_DAYS} days' \
          AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
-           AND later.created_at > r.created_at)"
+           AND later.created_at > r.created_at AND later.status <> 'failed')"
     )
 }
 

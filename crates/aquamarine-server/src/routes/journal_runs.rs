@@ -43,8 +43,10 @@ fn entry_id(id: &str) -> Result<Uuid, ApiError> {
 /// phone may have sent as well. `written` says whether the server wrote it.
 /// When it did not, a later `POST /journal` with the id writes nothing, so
 /// the app writes the line. The same lock as that route's decides which of
-/// the two came first. `left_note` says that the server took its line out of
-/// the note again, as a request; another entry may have its `anchor` since.
+/// the two came first. An `ai_run_id` without `written` is the run that reads
+/// an encrypted workspace's entry. `left_note` says that the entry is only a
+/// request: the server took its line out of the note again, where another entry
+/// may have its `anchor` since, or the app leaves its line out.
 /// `workflow` says what became of the workflow that the entry asked for: it has
 /// a run (`started`), waits to start by itself (`queued`) or for the member's
 /// Run (`asks`), or was dismissed or replaced by a newer entry's (`answered`).
@@ -143,7 +145,8 @@ struct Entry {
     user_id: Uuid,
     id: Uuid,
     page_id: Option<Uuid>,
-    anchor: String,
+    /// Null when the app writes the line.
+    anchor: Option<String>,
     written_at: NaiveDateTime,
 }
 
@@ -163,8 +166,8 @@ impl Followed {
     }
 }
 
-/// Does what the finished run `run` asked for, when it read an entry that the
-/// server wrote. Part of the transaction that ends the run, so that it is
+/// Does what the finished run `run` asked for, when it read an entry sent to
+/// `POST /journal`. Part of the transaction that ends the run, so that it is
 /// done exactly once; what fails is undone alone and leaves the run ended.
 pub(super) async fn ended(
     conn: &mut PgConnection,
@@ -172,7 +175,7 @@ pub(super) async fn ended(
 ) -> Result<Option<Followed>, sqlx::Error> {
     let entry: Option<Entry> = sqlx::query_as(
         "SELECT account_id, user_id, id, page_id, anchor, written_at FROM journal_entries \
-         WHERE ai_run_id = $1 AND anchor IS NOT NULL",
+         WHERE ai_run_id = $1",
     )
     .bind(run)
     .fetch_optional(&mut *conn)
@@ -319,18 +322,26 @@ pub(super) async fn wait_for_member(
 }
 
 /// Takes an entry that is only a request back out of its note, as `unjournal`
-/// in `clients/app/src/capture.ts` does. One edited since stays.
+/// in `clients/app/src/capture.ts` does. One edited since stays. An entry whose
+/// line the app writes is only marked.
 async fn leave_note(
     conn: &mut PgConnection,
     entry: &Entry,
     asked: &Asked,
 ) -> Result<Option<Events>, ApiError> {
-    let (true, Some(page)) = (asked.leaves_note, entry.page_id) else {
+    if !asked.leaves_note {
+        return Ok(None);
+    }
+    let Some(anchor) = &entry.anchor else {
+        mark_left(conn, entry).await?;
+        return Ok(None);
+    };
+    let Some(page) = entry.page_id else {
         return Ok(None);
     };
     let mut tx = conn.begin().await?;
     let author = journal::author(&mut tx, entry.account_id, entry.user_id).await?;
-    let line = line(&entry.anchor, &asked.prompt, author.as_deref());
+    let line = line(anchor, &asked.prompt, author.as_deref());
     let mut changes = Changes::new(entry.account_id);
     changes.by_agent();
     let mut left = false;
@@ -350,13 +361,20 @@ async fn leave_note(
     )
     .bind(entry.account_id)
     .bind(page)
-    .bind(&entry.anchor)
+    .bind(anchor)
     .bind(time::now())
     .fetch_all(&mut *tx)
     .await?;
     for task in tasks {
         changes.updated("Task", task);
     }
+    mark_left(&mut tx, entry).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    Ok(Some(events))
+}
+
+async fn mark_left(conn: &mut PgConnection, entry: &Entry) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE journal_entries SET left_note = true \
          WHERE account_id = $1 AND user_id = $2 AND id = $3",
@@ -364,9 +382,7 @@ async fn leave_note(
     .bind(entry.account_id)
     .bind(entry.user_id)
     .bind(entry.id)
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
-    let events = changes.save(&mut tx).await?;
-    tx.commit().await?;
-    Ok(Some(events))
+    Ok(())
 }

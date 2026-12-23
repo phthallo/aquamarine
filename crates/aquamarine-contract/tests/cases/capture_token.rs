@@ -36,11 +36,16 @@ fn send(env: &Env, token: &str, account: Option<&str>) -> Result<Resp, String> {
 }
 
 /// The entry goes to the token's workspace, may be read by the AI and counts
-/// as the member's own: a workflow it starts isn't a limited one.
+/// as the member's own: a workflow it starts isn't a limited one. The token
+/// also asks whether the AI would read an entry.
 fn sends_entries(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let second = env.account("Second", ws.user_id)?;
     let token = made(&ws, &ws.token, second)?;
+    let asked = json!({ "host": "api.anthropic.com", "terms": 3 });
+    let asked = Body::Json(&asked);
+    env.call("POST", "/journal/check", Some(&token), None, asked)?
+        .same("/reads", json!(false))?;
     send(env, &token, None)?.status(201)?;
     send(env, &token, Some(&ws.account()))?.status(404)?;
     let own: Option<bool> = env.scalar(
