@@ -66,7 +66,7 @@ export function App(props: { store: Store }) {
   onCleanup(onDisplayChange(() => setDisplay((n) => n + 1)));
   const look = createMemo(() => {
     const prefs = store().preferences;
-    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.theme_style, prefs.custom_css, prefs.custom_css_in_extensions, display()]);
+    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.tabs, prefs.theme_tokens, prefs.theme_style, prefs.custom_css, prefs.custom_css_in_extensions, display()]);
   });
   createEffect(on(look, () => {
     applyTheme(document, props.store.preferences);

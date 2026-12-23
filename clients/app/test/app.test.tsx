@@ -1334,4 +1334,16 @@ describe("app", () => {
     expect(item("Move up").hasAttribute("data-disabled")).toBe(true);
     expect(item("Move down").hasAttribute("data-disabled")).toBe(false);
   });
+
+  it("changes the look of the open page's tabs as soon as the Tabs setting changes", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    render(() => <App store={store} />);
+    const look = () => document.documentElement.dataset.tabLook;
+    await vi.waitFor(() => expect(look()).toBe("text"));
+    await store.updatePreferences({ tabs: "tiles" });
+    await vi.waitFor(() => expect(look()).toBe("tiles"));
+    store.stop();
+  });
 });

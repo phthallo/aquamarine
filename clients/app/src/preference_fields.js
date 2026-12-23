@@ -21,6 +21,7 @@ export const PREFERENCE_GROUPS = [
       { key: "font", label: "Font", type: "segment", options: [["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]] },
       { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
       { key: "panels", label: "Panels", type: "segment", options: [["rounded", "Separate"], ["flush", "Joined"]] },
+      { key: "tabs", label: "Tabs", type: "segment", options: [["text", "Text"], ["tiles", "Tiles"]] },
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["calendar", "Calendar"], ["tasks", "Lists"], ["pages", "Notes"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
       { key: "custom_css", label: "Custom CSS", type: "css", hint: "Tokens: --bg, --surface, --ink, --accent, --radius, --font." },

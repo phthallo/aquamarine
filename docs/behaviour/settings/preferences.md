@@ -15,7 +15,7 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
-- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails, the model that answers on the Search page (`ask_model`), the "Notifications" group: event reminders, quiet hours and the daily digest, and the workflow limits and "Pause all".
+- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, tabs, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails, the model that answers on the Search page (`ask_model`), the "Notifications" group: event reminders, quiet hours and the daily digest, and the workflow limits and "Pause all".
 - **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Link style, Focus length, Default task length), "Tasks from the journal" and the integration sync interval.
 
 Every member can change their own. Only the owner and admins can change the workspace's; a plain member sees those controls greyed out under "Only the workspace owner and admins can change these." ([members](members.md) for roles).
@@ -117,13 +117,14 @@ The two keys are kept on this device. Pressing keys in a field sets them. A key 
 
 The "Time zone" control is a button that opens a list with a search field. The user types part of a city or region name, or an offset such as "sydney", "new york" or "gmt+10", and the list narrows. Up and Down move through the list and Enter picks the highlighted zone. Zones that Chromium lists by an old name (for example Asia/Calcutta) also match their current name ("Kolkata").
 
-**"Appearance" tab.** Three rows, then the theme presets, then four subpage rows. On a phone (a touch screen at most 720 px wide) "Panels" is hidden.
+**"Appearance" tab.** Four rows, then the theme presets, then four subpage rows. On a phone (a touch screen at most 720 px wide) "Panels" is hidden.
 
 | Label | Control | Choices | Default | What it changes |
 |---|---|---|---|---|
 | Font | Segments | Sans, Serif, Mono | Sans | The app's font family. |
 | Density | Segments | Comfortable, Compact | Comfortable | Row and control spacing. |
 | Panels | Segments | Separate, Joined | Separate | Separate draws each pane as a rounded panel with a gap between them. Joined draws the panes as one panel with 1 px lines between them. The panes, dividers, dragging and saved layout are the same in both. Below 768px the panes are shown one at a time either way. Stored as `rounded` and `flush`. |
+| Tabs | Segments | Text, Tiles | Text | How the tabs of a page look, in the app and in extensions. Text is one row of names; names that don't fit go into a "More" menu, and the chosen tab stays in the row. Tiles is a grid of equal columns, at least two, with an icon beside each name. The launcher's tabs are always Text. |
 
 Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no control for the "theme" and "accent" preferences themselves: the preset sets the theme and the accent, and the "Accent" colour override, on the "Colours and shape" subpage, changes the accent. A last group headed "Customise" has four subpage rows: "Colours and shape", "Saved themes", "Custom CSS" and "E-ink display". The first two hold the rest of the theme editor. "Custom CSS" holds a field labelled "CSS" (hint "Loads after the theme's colours.") and the switch "Apply it to extension views and widgets"; all of these are described in [theme](theme.md). Custom CSS is each member's own, and any member can change it.
 
@@ -215,7 +216,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **Publishing.** No interaction. A page's publisher's theme is copied when the page is published ([publishing](../notes/publishing.md)).
 
-**Extensions.** Extensions can read the workspace's time zone. Font, density, panels and the theme apply to extension views and widgets; custom CSS applies only if the switch "Apply it to extension views and widgets" is on ([theme](theme.md)).
+**Extensions.** Extensions can read the workspace's time zone. Font, density, panels, tabs and the theme apply to extension views and widgets; custom CSS applies only if the switch "Apply it to extension views and widgets" is on ([theme](theme.md)).
 
 **AI and MCP.** The member's "Use AI" switch and `ask_model` decide which model Ask uses. An MCP client with `write:settings` can change any preference its user may change.
 

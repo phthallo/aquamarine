@@ -34,6 +34,7 @@
         "font": "sans",
         "density": "comfortable",
         "panels": "rounded",
+        "tabs": "text",
         "start_page": "today",
         "task_view": "list",
         "timezone": "UTC",

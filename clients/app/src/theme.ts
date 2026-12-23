@@ -397,7 +397,7 @@ function setSheets(doc: Document, css: [id: string, text: string][]) {
 export function themeLook(prefs: Record<string, unknown>, custom = true) {
   const device = einkLook();
   const eink = device.dataset.eink === "on";
-  const dataset: Record<string, string> = { ...Object.fromEntries(LOOK_KEYS.map((key) => [key, String(prefs[key] || LOOK_DEFAULTS[key])])), ...(eink && { theme: "light" }), ...device.dataset, motion: motionOff() ? "off" : "on" };
+  const dataset: Record<string, string> = { ...Object.fromEntries(LOOK_KEYS.map((key) => [key, String(prefs[key] || LOOK_DEFAULTS[key])])), ...(eink && { theme: "light" }), ...device.dataset, tabLook: prefs.tabs === "tiles" ? "tiles" : "text", motion: motionOff() ? "off" : "on" };
   const sheets: [id: string, text: string][] = [
     ["theme-tokens", eink ? "" : tokenCss(cleanSchemeTokens(prefs.theme_tokens))],
     ["preset-css", eink ? "" : presetCss(prefs.theme_style)],
