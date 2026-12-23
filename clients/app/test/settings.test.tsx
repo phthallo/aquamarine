@@ -80,7 +80,7 @@ describe("settings", () => {
     onTestFinished(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
     vi.stubGlobal("webkitSpeechRecognition", class { start() {} abort() {} });
     vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
-    const LABEL = "Voice typing through Apple";
+    const LABEL = "Use Apple for voice";
     const speech = createSpeech({ account: () => "a1", text: () => "", caret: () => 0, write: () => {} });
     await tick();
     const before = await open({}, "general");

@@ -259,8 +259,8 @@ there. Otherwise the browser sends the audio to its maker's service: Google's in
 Chrome, Apple's in Safari. The box then names the company and starts nothing
 until the person agrees, in encrypted workspaces too. The answer is kept in the
 browser's local storage for each account and service, so another account or
-device asks again. The person takes it back with "Voice typing through Google"
-(or "Apple") in Settings, General. In a browser with neither, the box has no
+device asks again. The person takes it back with "Use Google for voice" (or
+"Apple") in Settings, General. In a browser with neither, the box has no
 microphone (`clients/app/src/speech.ts`).
 
 Operations on the keys happen only on a desktop with the whole account key:

@@ -251,7 +251,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### General
 - **Route:** `go settings/general`
-- **Contains:** start page, task view, time zone, time and date formats, week start, double-click behaviour, start on login, quick search key, quick capture key, voice typing through the browser's service (web app, once agreed).
+- **Contains:** start page, task view, time zone, time and date formats, week start, double-click behaviour, start on login, quick search key, quick capture key, use of the browser's service for voice (web app, once agreed).
 - **Proof:** `settings.test.tsx`, `launcher.test.tsx`; `node script/drive.mjs go settings/general screenshot /tmp/x.png`
 
 ### Appearance
