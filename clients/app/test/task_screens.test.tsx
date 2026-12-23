@@ -71,8 +71,8 @@ describe("the unscheduled and project addresses", () => {
     const el = show(screenFor(store, nav, "project/pr1"));
     await wait();
     button(el, "Autoplan").click();
-    await wait(30);
-    const sent = server.state.requests.find((r: { path: string }) => r.path === "/tasks/autoplan")!;
+    // The sheet's modules load on the first click, before the request.
+    const sent = await vi.waitFor(() => server.state.requests.find((r: { path: string }) => r.path === "/tasks/autoplan") ?? Promise.reject(new Error("no request")));
     expect(sent.body).toMatchObject({ preview: true, task_ids: ["c"] });
     const sheet = await vi.waitFor(() => document.querySelector(".autoplan-sheet") ?? Promise.reject(new Error("no sheet")));
     button(sheet, "Dismiss").click();
