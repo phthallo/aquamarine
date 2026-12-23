@@ -4,7 +4,7 @@ import { fmtDay } from "./format";
 import { cut } from "./point_context";
 import { describeParsed, readContext, readingsOf, takeMember, TASK_LINE, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
 import { instant, toInput } from "./zone";
-import { occurrenceDate, occurrencesIn, parseRule, shiftDay, withRule } from "./recurrence";
+import { firstDay, parseRule, shiftDay, withRule } from "./recurrence";
 
 // What the composer can do with the words in it. Task and Event come from
 // the core's readings (quick_parse.ts); Journal and Ask AI are the app's
@@ -182,17 +182,6 @@ function eventMinutes(e: EventReading, time: string) {
   return [hour * 60 + minute, e.duration_minutes && e.duration_minutes > 0 ? e.duration_minutes : 60];
 }
 
-// The first day from `day` on that a repeat meets on and that fits, or `day`
-// when none does.
-function firstDay(store: Store, repeat: string, day: string, fits: (on: string) => boolean) {
-  if (fits(day)) return day;
-  const noon = instant(day, 12, 0, store.timezone).toISOString();
-  const series = { starts_at: noon, ends_at: noon, recurrence: repeat, timezone: store.timezone } as CalendarEvent;
-  // Two weeks nearly always hold it, and a year of days is slow to list.
-  const within = (days: number) => occurrencesIn(series, day, shiftDay(day, days)).map(occurrenceDate).find((on) => on > day && fits(on));
-  return within(14) ?? within(400) ?? day;
-}
-
 // Today's time has gone by, so what repeats starts on a later day.
 const isOver = (store: Store, day: string, at: Date) => day === store.today?.date && at.getTime() <= Date.now();
 
@@ -204,7 +193,7 @@ function eventDay(store: Store, e: EventReading) {
   if (!e.repeat || !e.time) return day;
   const zone = store.timezone;
   const [start, length] = eventMinutes(e, e.time);
-  return firstDay(store, e.repeat, day, (on) => !isOver(store, on, instant(on, 0, start, zone)) && [start, start + length].every((at) =>
+  return firstDay(parseRule(e.repeat)!, day, (on) => !isOver(store, on, instant(on, 0, start, zone)) && [start, start + length].every((at) =>
     toInput(instant(on, 0, at, zone), zone) === toInput(instant(on, 0, at, "UTC"), "UTC")));
 }
 
@@ -213,7 +202,7 @@ function eventDay(store: Store, e: EventReading) {
 function nextDue(store: Store, t: IntentTask): IntentTask {
   if (!t.recurrence || !t.scheduled_at) return t;
   const [day, time] = t.scheduled_at.split("T");
-  const on = firstDay(store, t.recurrence, day, (at) => !isOver(store, at, new Date(wallInstant(store, `${at}T${time}`))));
+  const on = firstDay(parseRule(t.recurrence)!, day, (at) => !isOver(store, at, new Date(wallInstant(store, `${at}T${time}`))));
   return on === day ? t : { ...t, due_on: on, scheduled_at: `${on}T${time}` };
 }
 

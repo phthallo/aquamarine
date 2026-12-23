@@ -1,5 +1,5 @@
 import type { CalendarEvent } from "./types";
-import { dayOf, instant, validTimezone, wallClock } from "./zone";
+import { dayOf, instant, onClock, validTimezone, wallClock } from "./zone";
 import {
   recurrence_aligned_day, recurrence_count_before, recurrence_dates, recurrence_ended_before,
   recurrence_format, recurrence_parse, recurrence_shifted
@@ -83,8 +83,7 @@ export function occurrencesIn(event: CalendarEvent, from: string, to: string): C
     .filter((date) => !skipped.has(date))
     .map((date) => ({
       ...event,
-      starts_at: instant(date, clock.hour, clock.minute, tz).toISOString(),
-      ends_at: instant(date, clock.hour, clock.minute + length, tz).toISOString(),
+      ...spanOn(date, clock.hour * 60 + clock.minute, length, tz),
       series_starts_at: starts.toISOString(),
       series_ends_at: ends.toISOString()
     }));
@@ -108,6 +107,40 @@ export function occursAfter(event: CalendarEvent, time: number): boolean {
     const day = ruleDays(rule, first, from, to).filter((date) => !skipped.has(date)).at(-1);
     return !!day && occurrencesIn(event, day, day).some((one) => Date.parse(one.ends_at) > time);
   });
+}
+
+// An event of `length` minutes on the clock that starts `minutes` into `day`.
+// A start that a clock change skips is moved on, and the end with it.
+function spanOn(day: string, minutes: number, length: number, tz?: string) {
+  const start = instant(day, 0, minutes, tz);
+  const w = wallClock(start, tz);
+  return { starts_at: start.toISOString(), ends_at: instant(dayOf(start, tz), w.hour, w.minute + length, tz).toISOString() };
+}
+
+// The first day from `day` on that the rule meets on and that fits. `day`
+// itself when it fits, or when no day does.
+export function firstDay(rule: Rule, day: string, fits: (on: string) => boolean): string {
+  if (fits(day)) return day;
+  // Two weeks nearly always hold it, and a year of days is slow to list.
+  const within = (days: number) => ruleDays(rule, day, day, shiftDay(day, days)).find((on) => on > day && fits(on));
+  return within(14) ?? within(400) ?? day;
+}
+
+// The datetime-local values `from` and `to` moved together to start on `day`.
+export function startingOn(day: string, from: string, to: string): [string, string] {
+  const by = dayNumber(day) - dayNumber(from.slice(0, 10));
+  const moved = (value: string) => shiftDay(value.slice(0, 10), by) + value.slice(10);
+  return [moved(from), moved(to)];
+}
+
+// `from` and `to` as they are when a clock change skips neither, there or on
+// the first day the rule meets on; else on the first such day that has both.
+// A repeating event takes its times from its first meeting.
+export function firstMeeting(rule: Rule, from: string, to: string, tz?: string): [string, string] {
+  const day = from.slice(0, 10);
+  const fits = (date: string) => startingOn(date, from, to).every((value) => onClock(value, tz));
+  const first = alignedDay(rule, day);
+  return fits(day) && fits(first) ? [from, to] : startingOn(firstDay(rule, first, fits), from, to);
 }
 
 // What an event known on this device becomes with `attrs` written to it.
@@ -134,10 +167,7 @@ function aligned(rule: Rule | null, start: Date, end: Date, tz?: string): { star
   if (to === day) return { starts_at: start.toISOString(), ends_at: end.toISOString() };
   const clock = wallClock(start, tz);
   const length = wallMinutes(end, tz) - wallMinutes(start, tz);
-  return {
-    starts_at: instant(to, clock.hour, clock.minute, tz).toISOString(),
-    ends_at: instant(to, clock.hour, clock.minute + length, tz).toISOString()
-  };
+  return spanOn(to, clock.hour * 60 + clock.minute, length, tz);
 }
 
 // The attributes a new or single event is saved with: its start moved to

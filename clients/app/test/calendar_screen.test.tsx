@@ -838,6 +838,101 @@ describe("repeating events", () => {
   });
 });
 
+describe("event sheet in an hour the clocks skip", () => {
+  // Sydney's clocks go from 02:00 to 03:00 on Sunday 4 October 2026.
+  const open = async () => {
+    const server = fakeServer({ preferences: { timezone: "Australia/Sydney" } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { title: "Gym", start: new Date("2026-10-03T14:00:00Z"), end: new Date("2026-10-03T15:00:00Z"), zone: "Australia/Sydney", parseTitle: false });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    return { server, store, closed };
+  };
+  const type = (id: string, value: string) => {
+    const input = document.querySelector<HTMLInputElement>(`.event-editor #${id}`)!;
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  const day = () => document.querySelector<HTMLInputElement>("#event-start-date")!.value;
+  const said = () => document.querySelector(".event-editor .erow [role=status]")!.textContent;
+
+  // `moved` is the day a Save stops at once to show, before the next one saves.
+  it.each([
+    { name: "an event moves an hour on and keeps its length", more: [], moved: null, starts_at: "2026-10-03T16:30:00.000Z", ends_at: "2026-10-03T17:00:00.000Z" },
+    { name: "a repeating event starts a week later", more: [["event-repeat", "WEEKLY"]],moved: "Sun 11 Oct", starts_at: "2026-10-10T15:30:00.000Z", ends_at: "2026-10-10T16:00:00.000Z" },
+    { name: "an event that repeats on Mondays has its first at the typed time", more: [["event-title", "Gym every monday"]], moved: "Mon 5 Oct", starts_at: "2026-10-04T15:30:00.000Z", ends_at: "2026-10-04T16:00:00.000Z" }
+  ])("$name", async ({ more, moved, starts_at, ends_at }) => {
+    const { server, store, closed } = await open();
+    const made = () => server.state.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events");
+    const save = () => document.querySelector<HTMLFormElement>(".event-editor form")!.requestSubmit();
+    for (const [id, value] of more) type(id, value);
+    type("event-start-time", "02:30");
+    type("event-end-time", "03:00");
+    if (moved) {
+      // A press on Save from the time field.
+      window.dispatchEvent(new Event("pointerdown"));
+      document.querySelector("#event-end-time")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      save();
+      await vi.waitFor(() => expect(said()).toBe(`Moved to ${moved} because of a clock change`));
+      await store.flush();
+      expect(made()).toBeUndefined();
+    }
+    save();
+    expect(await closed).toBe(true);
+    await store.flush();
+    expect(made()!.body).toMatchObject({ starts_at, ends_at });
+    store.stop();
+  });
+
+  it("moves a repeat's date once its skipped time is typed in full, and back when the repeat goes", async () => {
+    const { store } = await open();
+    const typeTime = (value: string) => {
+      const input = document.querySelector<HTMLInputElement>("#event-start-time")!;
+      input.focus();
+      type("event-start-time", value);
+      return input;
+    };
+    type("event-repeat", "WEEKLY");
+    typeTime("2");
+    expect(day()).toBe("2026-10-04");
+    typeTime("2pm").blur();
+    expect([day(), said()]).toEqual(["2026-10-04", ""]);
+    typeTime("2:30am").blur();
+    expect([day(), said()]).toEqual(["2026-10-11", "Moved to Sun 11 Oct because of a clock change"]);
+    type("event-repeat", "");
+    expect([day(), said()]).toEqual(["2026-10-04", ""]);
+    document.querySelector(".event-editor")?.remove();
+    store.stop();
+  });
+
+  it("keeps a day picked by hand after the move", async () => {
+    const { store } = await open();
+    const leave = () => document.querySelector("#event-start-time")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    type("event-start-time", "02:30");
+    type("event-repeat", "WEEKLY");
+    expect(day()).toBe("2026-10-11");
+    type("event-start-date", "2026-10-18");
+    expect(said()).toBe("");
+    type("event-start-date", "2026-10-11");
+    type("event-start-time", "09:00");
+    leave();
+    expect([day(), said()]).toEqual(["2026-10-11", ""]);
+    document.querySelector(".event-editor")?.remove();
+    store.stop();
+  });
+
+  it("starts a repeat typed in the title on the first day that has its time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-01T00:00:00Z") });
+    const { store } = await open();
+    type("event-title", "Gym every sunday 2:30am");
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("#event-start-time")!.value).toBe("02:30"));
+    expect([day(), said()]).toEqual(["2026-10-11", "Moved to Sun 11 Oct because of a clock change"]);
+    document.querySelector(".event-editor")?.remove();
+    store.stop();
+  });
+});
+
 describe("event sheet title", () => {
   it.each([false, true])("events encrypted: %s; the typed title is read on the device and never sent to be parsed", async (encrypted) => {
     // The title's clock time is read in the workspace's zone, the editor's too.

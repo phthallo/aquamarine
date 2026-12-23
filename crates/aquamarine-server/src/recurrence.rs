@@ -48,9 +48,9 @@ pub(crate) fn occurrences(
         if skipped.contains(&date) {
             continue;
         }
-        let local = date.and_time(first.time());
-        let start = time::local(zone, local);
-        let end = time::local(zone, local + length);
+        let start = time::local(zone, date.and_time(first.time()));
+        // A start that a clock change skips is moved on, and the end with it.
+        let end = time::local(zone, time::wall(start, zone) + length);
         if start < to && end > from {
             out.push((start, end));
             if out.len() >= MAX_OCCURRENCES {
@@ -116,6 +116,40 @@ mod tests {
                 zone
             ),
             ["09-28 10:00", "09-30 10:00", "10-05 10:00", "10-07 10:00"]
+        );
+    }
+
+    /// `clients/app/test/recurrence.test.ts` has the same meetings.
+    #[test]
+    fn a_meeting_in_an_hour_the_clocks_skip_or_repeat_ends_after_it_starts() {
+        let zone: Tz = "Australia/Sydney".parse().expect("a zone");
+        let sundays = |first: NaiveDate, range: (NaiveDateTime, NaiveDateTime)| {
+            let utc = |h, m| time::local(zone, first.and_hms_opt(h, m, 0).expect("a time"));
+            let event = (utc(2, 30), utc(3, 0));
+            occurrences(Some("weekly"), "", event, range, zone)
+        };
+        // The clocks go from 02:00 to 03:00 on 4 October.
+        assert_eq!(
+            sundays(
+                date(2026, 9, 27),
+                (at(2026, 9, 26, 0, 0), at(2026, 10, 12, 0, 0))
+            ),
+            [
+                (at(2026, 9, 26, 16, 30), at(2026, 9, 26, 17, 0)),
+                (at(2026, 10, 3, 16, 30), at(2026, 10, 3, 17, 0)),
+                (at(2026, 10, 10, 15, 30), at(2026, 10, 10, 16, 0)),
+            ]
+        );
+        // They go from 03:00 back to 02:00 on 5 April.
+        assert_eq!(
+            sundays(
+                date(2026, 3, 29),
+                (at(2026, 4, 4, 0, 0), at(2026, 4, 12, 0, 0))
+            ),
+            [
+                (at(2026, 4, 4, 15, 30), at(2026, 4, 4, 17, 0)),
+                (at(2026, 4, 11, 16, 30), at(2026, 4, 11, 17, 0)),
+            ]
         );
     }
 
