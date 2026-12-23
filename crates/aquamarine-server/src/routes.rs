@@ -86,6 +86,7 @@ pub mod web_watches;
 pub mod workflow_conditions;
 pub mod workflow_keys;
 pub mod workflow_levels;
+pub mod workflow_notices;
 pub mod workflow_sessions;
 pub mod workflow_starts;
 pub mod workflow_tries;

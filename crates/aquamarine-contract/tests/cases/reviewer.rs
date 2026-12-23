@@ -9,7 +9,7 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[case("reviewer/holds-repeated-and-stale-sets", holds)];
 
 /// Kim, with AI on and a model, in a workspace of her own.
-fn with_model(env: &Env) -> Result<Workspace<'_>, String> {
+pub(super) fn with_model(env: &Env) -> Result<Workspace<'_>, String> {
     let ws = env.workspace()?;
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
     ws.create(

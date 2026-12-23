@@ -2219,8 +2219,13 @@ the queue could not save how that job ended.
 
 `ended` in `routes/workflows.rs` runs once when a workflow run becomes `done`
 or `failed`. A finished run sets `failures` to 0 and, if it left proposed
-changes, saves a `workflow_review` notification. `last_run.waiting` in a
-workflow's answer counts the same changes: those of its last run that wait
+changes, saves a `workflow_review` notification with the number that waits
+over all the workflow's runs. `routes/workflow_notices.rs` marks the
+workflow's older ones read once the newest is no longer held, and rewords the
+newest or marks it read when a change is decided: triggers on `ai_actions`,
+`review_holds`, `ai_runs` and `workflows` queue its `WorkflowNoticesJob`, as
+does the release of a held one. It pushes nothing and takes no interruption. Cases `workflow-notices/*`. `last_run.waiting` in a
+workflow's answer counts the changes of its last run that wait
 for the member, without the ones the app applies by itself (`auto_apply`).
 `waiting_for_device` counts those, across all its runs: deleting the
 workflow deletes them before a device saves them. A failed run adds 1 to

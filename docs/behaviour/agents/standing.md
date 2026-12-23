@@ -48,7 +48,7 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 - **Dismiss** leaves the line "You can turn on Auto in Workflows" with a link that opens the workflow, and "Undo". A dismissed offer, or an accepted one that was undone, isn't made again for 60 days. Sets before the last offer never count again.
 - An Undo of one of the workflow's changes while the offer waits takes the offer away.
 
-**After switching.** The workflow's form reads "Auto since 21 Dec". The first run after the workflow went to Auto that saves changes sends a notification, "Tidy the day saved 3 changes without asking", "Each has Undo in Activity.", with "Back to Ask". "Back to Ask" sets the workflow to Ask, with a notice "Tidy the day set to Ask" and Undo, and marks the notification read; a read notification has no button. Later runs send nothing, as Auto changes never notify.
+**After switching.** The workflow's form reads "Auto since 21 Dec". The first run after the workflow went to Auto that saves changes sends a notification, "Tidy the day saved 3 changes without asking", "Each has Undo in Activity.", with "Back to Ask". After an undo it says so instead, for example "1 of 3 undone.". "Back to Ask" sets the workflow to Ask, with a notice "Tidy the day set to Ask" and Undo, and marks the notification read; a read notification has no button. Later runs send nothing, as Auto changes never notify.
 
 ## Kept tests
 

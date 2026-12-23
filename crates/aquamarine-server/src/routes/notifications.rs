@@ -3,7 +3,7 @@
 //! member when `user_id` is null; each member marks it read for themselves
 //! in `notification_reads`. A member's quiet hours and digest hold a new one
 //! back from them in `notification_holds` until it is released.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use aquamarine_core::api::notifications::Notification;
 use axum::extract::{Path, State};
@@ -17,6 +17,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::workflow_notices;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
@@ -231,22 +232,91 @@ async fn insert(
     Ok(id)
 }
 
-/// Gives a notification a new title, logged as `logged` logs a new one.
-pub(crate) async fn retitle(
+/// Gives a notification a new title, and a new body unless it is `None`
+/// (an empty one removes it), logged as an update when either differs.
+/// Nothing is pushed.
+pub(crate) async fn reword(
     conn: &mut PgConnection,
     account: Uuid,
     id: Uuid,
     title: &str,
+    body: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE notifications SET title = $2, updated_at = $3 WHERE id = $1")
-        .bind(id)
-        .bind(cut(title))
-        .bind(time::now())
-        .execute(&mut *conn)
-        .await?;
+    let changed = sqlx::query(
+        "UPDATE notifications SET title = $2, body = NULLIF(COALESCE($3, body), ''), \
+         updated_at = $4 WHERE id = $1 \
+         AND (title, body) IS DISTINCT FROM ($2, NULLIF(COALESCE($3, body), ''))",
+    )
+    .bind(id)
+    .bind(cut(title))
+    .bind(body.map(cut))
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if changed > 0 {
+        let mut changes = Changes::new(account);
+        changes.updated("Notification", id);
+        let _ = changes.save(conn).await?;
+    }
+    Ok(())
+}
+
+/// Marks `user`'s notifications `ids` read because what they are about is
+/// dealt with. One still held loses its hold, so [`release_due`] never
+/// pushes it, counts it as an interruption or names it in a digest.
+pub(crate) async fn retire(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    ids: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "DELETE FROM notification_holds WHERE notification_id = ANY($1) AND user_id = $2 \
+         AND released_at IS NULL",
+    )
+    .bind(ids)
+    .bind(user)
+    .execute(&mut *conn)
+    .await?;
+    let read: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO notification_reads (notification_id, user_id, read_at) \
+         SELECT id, $2, $3 FROM notifications WHERE id = ANY($1) ORDER BY id \
+         ON CONFLICT DO NOTHING RETURNING notification_id",
+    )
+    .bind(ids)
+    .bind(user)
+    .bind(time::now())
+    .fetch_all(&mut *conn)
+    .await?;
     let mut changes = Changes::new(account);
-    changes.updated("Notification", id);
+    for id in read {
+        changes.updated("Notification", id);
+    }
     let _ = changes.save(conn).await?;
+    Ok(())
+}
+
+/// Logs deleted notifications, each with its workspace, in the change feed.
+pub(crate) async fn log_deleted(
+    conn: &mut PgConnection,
+    deleted: Vec<(Uuid, Uuid)>,
+) -> Result<(), sqlx::Error> {
+    let mut by_account: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+    for (account, id) in deleted {
+        by_account.entry(account).or_default().push(id);
+    }
+    for (account, ids) in by_account {
+        let mut changes = Changes::new(account);
+        for id in ids {
+            changes.deleted("Notification", id);
+        }
+        // As in `logged`: notifications reach no webhook.
+        let _ = changes.save(&mut *conn).await?;
+    }
     Ok(())
 }
 
@@ -784,6 +854,8 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
         }
         let _ = changes.save(&mut tx).await?;
     }
+    let released: Vec<Uuid> = due.iter().map(|d| d.id).collect();
+    workflow_notices::released(&mut tx, &released).await?;
     sqlx::query("DELETE FROM interruptions WHERE created_at < $1")
         .bind(now - TimeDelta::days(INTERRUPTIONS_KEPT_DAYS))
         .execute(&mut *tx)

@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 
 use super::notifications::{REMINDERS, clock, event, held, now, second_member};
+use super::reviewer::with_model;
+use super::workflow_notices::{asking, decide, proposes, quiet};
 use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
@@ -30,6 +32,7 @@ pub const CASES: &[Case] = &[
     case("push/held-one-is-sent-at-its-release", held_back),
     case("push/digest-sends-one", digest),
     case("push/quietened-and-other-kinds-send-none", quietened),
+    case("push/decided-changes-send-none", decided),
     case("push/ends-with-the-session-or-the-device", ends),
     case("push/moves-with-the-device", moves),
     case("push/refused", refused),
@@ -398,6 +401,27 @@ fn quietened(env: &Env) -> Outcome {
     )?;
     run_job(env, REMINDERS, json!({}))?;
     expect_titles(&device.messages(&kim)?, &["Garden"])
+}
+
+/// A review pushes when its run ends and not again when its number changes.
+/// One held for quiet hours whose changes were decided meanwhile is never
+/// pushed.
+fn decided(env: &Env) -> Outcome {
+    let kim = with_model(env)?;
+    let device = Device::new()?;
+    device.subscribe(&kim)?;
+    let garden = asking(&kim, "Garden")?;
+    let ids = proposes(&kim, &garden, &["Water", "Weed"])?;
+    let once = ["Garden has 2 changes to review"];
+    expect_titles(&device.messages(&kim)?, &once)?;
+    decide(&kim, &garden, &ids[..1], "accept")?;
+    quiet(&kim, true)?;
+    let mail = asking(&kim, "Mail")?;
+    let ids = proposes(&kim, &mail, &["Reply to Maya"])?;
+    decide(&kim, &mail, &ids, "accept")?;
+    quiet(&kim, false)?;
+    run_job(env, REMINDERS, json!({}))?;
+    expect_titles(&device.messages(&kim)?, &once)
 }
 
 /// Signing out ends the subscription, and so does a push service that says

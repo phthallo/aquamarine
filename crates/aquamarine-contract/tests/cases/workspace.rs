@@ -1669,7 +1669,7 @@ fn daily_plan_retried(env: &Env) -> Outcome {
 
 /// Waits up to 20 seconds until no queued job matches `condition`, with
 /// `$1` bound to `value` as text.
-fn wait_for_jobs(env: &Env, condition: &str, value: &str) -> Outcome {
+pub(super) fn wait_for_jobs(env: &Env, condition: &str, value: &str) -> Outcome {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let left: i64 = env.scalar(

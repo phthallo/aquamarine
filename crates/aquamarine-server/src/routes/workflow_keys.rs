@@ -832,7 +832,7 @@ pub(crate) async fn saved_after_read(
     let mut tx = sqlx::Connection::begin(&mut *conn).await?;
     let id = match notice {
         Some(id) => {
-            notifications::retitle(&mut tx, account, id, &title).await?;
+            notifications::reword(&mut tx, account, id, &title, None).await?;
             id
         }
         None => {

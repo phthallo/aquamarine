@@ -117,7 +117,7 @@ Six kinds show as system notifications. Every other kind is in the list only.
 | Task reminder (`task_reminder`) | The task's title. "Starts at HH:MM" or "Due <day>". | The task. |
 | Event reminder (`event_reminder`) | The event's title. "Starts at HH:MM", and "Was due to start at HH:MM" in the list once that time has passed. | Today. |
 | Digest (`digest`) | "Digest · N notifications". Their titles, joined by " · ". | No link. |
-| Changes to review (`workflow_review`), when a workflow run ends with changes waiting in Needs you | "<workflow> has 2 changes to review", with up to three of the changes under it. | The workflow. |
+| Changes to review (`workflow_review`), when a workflow run ends with changes waiting | "<workflow> has 2 changes to review", counting all its runs, with up to three of the changes under it. | The workflow. |
 | Notify me (`workflow_notice`), when a workflow's "Notify me" step runs | The step's title, and its line when it has one. | Activity. |
 | Workflow paused (`workflow_paused`), when a third failure in a row pauses a workflow | "<workflow> was paused after 3 failures". How to resume it, then the last error. | The workflow's runs. |
 
@@ -138,7 +138,8 @@ The server checks for due reminders once a minute.
 ### Push
 
 - *One workspace.* A browser or phone gets pushes for the workspace it subscribed for last. In a browser, a tab on another workspace shows that one's notifications from its sync.
-- *Held notifications.* A notification held for quiet hours or a digest is pushed when it is released.
+- *Held notifications.* A notification held for quiet hours or a digest is pushed when it is released. A held "changes to review" whose changes were all accepted or dismissed meanwhile is marked read instead, and of a workflow's several held ones only the newest is released. One that is already in the list stays unread, with the new number, until the held one is released.
+- *Changes dealt with.* The number in a workflow's newest "changes to review" follows each change that is accepted or dismissed. When none waits for the member any more, the notification is marked read. It then says "<workflow> has nothing left to review", unless the workflow still has undecided changes that the number leaves out, such as those of a workflow on Suggest. In that case it keeps its words. The notification of a workflow's first changes on Auto is marked read when one of them is undone or the workflow leaves Auto, and after an undo it says how many were undone. A notification that was already read gets the new words too and stays read. Neither kind pushes again or takes an interruption ([workflows](../workflows.md)).
 - *Time limit.* The push service keeps a push until 10 minutes after the notification became visible to the member. A device that is unreachable for longer gets no system notification, and the record stays in the list.
 - *Reading one* in the app, on any device, closes its system notification at the next sync here.
 - *Android push service.* Pushes come through the phone's UnifiedPush app when it has one, and otherwise through Google Play services. With several UnifiedPush apps, Android can ask which one to use when the switch is turned on or a reminder is first picked.
