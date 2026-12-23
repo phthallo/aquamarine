@@ -949,22 +949,24 @@ pub(crate) fn with_day_labels(summaries: &str, preferences: &Value, today: Naive
 
 /// A change as a refusal names it: the title its summary quotes, “Trip”.
 /// A daily note's title is only its day, so its change is the whole
-/// summary, “Add to 18 Dec”.
+/// summary, “Add to 18 Dec”. An extension's, "People: log interaction
+/// “2026-12-18”", reads as on its card, “Interaction on 18 Dec”.
 fn named_in(summary: &str, preferences: &Value, today: NaiveDate) -> String {
-    let title = summary
+    let quoted = summary
         .split_once('“')
-        .and_then(|(_, rest)| rest.split_once('”'))
-        .map(|(title, _)| title);
-    match title {
-        None => summary.into(),
-        Some(title) if aquamarine_core::markdown::day_label(title, "iso").is_none() => {
-            format!("“{title}”")
-        }
-        Some(_) => {
-            let change = with_day_labels(summary, preferences, today).replace(['“', '”'], "");
-            format!("“{change}”")
-        }
+        .and_then(|(before, rest)| Some((before, rest.split_once('”')?.0)));
+    let Some((before, title)) = quoted else {
+        return summary.into();
+    };
+    if aquamarine_core::markdown::day_label(title, "iso").is_none() {
+        return format!("“{title}”");
     }
+    let record = before
+        .split_once(": ")
+        .and_then(|(_, act)| act.trim().split_once(' '))
+        .map(|(_, noun)| format!("{} on “{title}”", toolbox::capitalize(noun)));
+    let change = with_day_labels(record.as_deref().unwrap_or(summary), preferences, today);
+    format!("“{}”", change.replace(['“', '”'], ""))
 }
 
 /// The summary of an applied change that uses what `action` made.
@@ -1856,5 +1858,16 @@ mod tests {
             with_day_labels("“2026-12-18”", &json!({ "date_format": "dmy" }), today),
             "“18/12/2026”"
         );
+        for (summary, named) in [
+            ("Edit “2026-12-18”: − 1 line", "“Edit 18 Dec: − 1 line”"),
+            (
+                "People: log interaction “2026-12-18”",
+                "“Interaction on 18 Dec”",
+            ),
+            ("Code: open PR “2026-12-18”", "“PR on 18 Dec”"),
+            ("People: add “Mira”", "“Mira”"),
+        ] {
+            assert_eq!(named_in(summary, &json!({}), today), named);
+        }
     }
 }

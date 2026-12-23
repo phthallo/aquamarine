@@ -2052,14 +2052,11 @@ pub(super) fn quoted(text: &str) -> String {
     format!("“{shown}”")
 }
 
-/// `String#capitalize`.
-fn capitalize(text: &str) -> String {
+/// `text` with its first letter in upper case and the rest as it was.
+pub(super) fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
-        Some(first) => first
-            .to_uppercase()
-            .chain(chars.flat_map(char::to_lowercase))
-            .collect(),
+        Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
     }
 }
