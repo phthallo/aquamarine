@@ -110,7 +110,7 @@ The member selects text in a note, types `@` and picks one of their agents. The 
 
 ### The simple case
 
-Kim selects the paragraph "We need a **hall** for 60." and types `@`. The selection stays, and a list of her agents opens at it. She types "wr" and presses Enter on Writer. The list becomes one line, "Ask Writer (optional)". She types "plainer" and presses Enter. Writer's run shows in [Working now](../today/working-now.md), on the note. When it ends, a ring sits by the paragraph. Its popover shows the line as Writer would write it, with "Update line" and "Ignore".
+Kim selects the paragraph "We need a **hall** for 60." and types `@`. The selection stays, and a list of her agents opens at it. She types "wr" and presses Enter on Writer. The list becomes one line, "Ask Writer (optional)". She types "plainer" and presses Enter. Writer's run shows in [Working now](../today/working-now.md), on the note. When it ends, a hollow diamond sits by the paragraph. Its popover shows the line as Writer would write it, with "Update line" and "Ignore".
 
 ### The interaction, event by event
 
@@ -133,8 +133,8 @@ Whatever the workflow's level, every change the run makes waits as a proposal, a
 
 The app waits for the run and then reloads the note's marks.
 
-- **An edit** shows as a ring on the block. The popover shows the new line, with "Update line" and "Ignore".
-- **New text** shows as a ring on the block of the line it goes below. The popover shows it as a draft card with "Insert below" (filled) and "Discard". Insert below adds the text after the end of that paragraph or list, set apart by blank lines.
+- **An edit** shows as a hollow diamond on the block. The popover shows the new line, with "Update line" and "Ignore".
+- **New text** shows as a hollow diamond on the block of the line it goes below. The popover shows it as a draft card with "Insert below" (filled) and "Discard". Insert below adds the text after the end of that paragraph or list, set apart by blank lines.
 - **On a phone,** or a note too narrow for the margin, the changes button lists them, each with the same two buttons.
 
 When the run fails, a notice gives its reason. When it ends with no change, the notice reads "<Name> suggested no changes".

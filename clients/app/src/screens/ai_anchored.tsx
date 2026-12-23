@@ -402,7 +402,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
     let d = "", dashed = "", dots = "";
     // A line to a block with a change mark ends at the mark.
-    const markDots = [...document.querySelectorAll(".mark-dot")].map((e) => e.getBoundingClientRect());
+    const markDots = [...document.querySelectorAll(".marks-layer .mark-dot")].map((e) => e.getBoundingClientRect());
     const byId = new Map<string, Box>();
     for (const m of measured) {
       const { t, w, x, y } = m;

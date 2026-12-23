@@ -195,7 +195,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         const c = view!.coordsAtPos(pos);
         return new DOMRect(c.left, c.top, 0, c.bottom - c.top);
       } catch {
-        return view!.dom.getBoundingClientRect();
+        return null;
       }
     },
     focus: () => view?.focus(),

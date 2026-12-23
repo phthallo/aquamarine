@@ -33,7 +33,7 @@ stateDiagram-v2
 
 Marks need the note's own right margin, beside the text, to be at least 48 px wide. Below that, the note is narrow (tiles, phones, narrow windows) and uses the sheet instead.
 
-On a wide note there is one 7 px mark for each changed block, in the writer's hue: violet for agents and the AI, teal for workflows, blue for MCP clients. A filled dot is a change made. A hollow ring is a suggestion. A ring for a suggestion the member has seen is fainter. Each mark is a 24 px button.
+On a wide note there is one 7 px mark for each changed block, in the writer's hue: violet for agents and the AI, teal for workflows, blue for MCP clients. A filled dot is a change made. A hollow diamond is a suggestion. The diamond of a suggestion the member has seen is fainter. Each mark is a 24 px button. A line with a [suggestion made while writing](note-suggestions.md) has that suggestion's dot nearest the text, and the mark stands to the right of it.
 
 Nothing shows in the text at rest. Hovering a block, or putting the cursor in it, tints the block lightly in the writer's hue and draws a dotted underline under the words the changes added. The document is never changed by the marks: the underlines use the browser's CSS highlights, and they behave the same in the rich editor, the source editor and reading view.
 
@@ -77,7 +77,7 @@ A note with unseen changes from the last 30 days shows a 7 px dot in the writer'
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Writer | Hue: violet (agent, AI), teal (workflow), blue (MCP client). | No effect. |
-| Change or suggestion | Filled dot or hollow ring; "Undo" or "Add" and "Dismiss". | A seen suggestion's ring turns fainter. |
+| Change or suggestion | Filled dot or hollow diamond; "Undo" or "Add" and "Dismiss". | A seen suggestion's diamond turns fainter. |
 | Wide or narrow note | Margin of 48 px or more: marks and popover. Less: the button opens the sheet. | Resizing the window switches between them. |
 | Sheet width | Bottom sheet below 1100 px wide. | No effect. |
 | Reduced motion, motion off | No flash. | No effect. |
@@ -125,7 +125,7 @@ The member is left with the note as it was before the action, or, after "Undo", 
 
 **Extensions.** No interaction.
 
-**AI and MCP.** This document. Agents, the AI, workflows and MCP clients are the writers. Waiting writes under edit etiquette are saved later and then get a mark like any other change ([proposed actions](proposed-actions.md#edit-etiquette)). A suggestion is the hollow-ring form of a [proposed action](proposed-actions.md). An open change-mark popover keeps its place on a wide window. [Anchored AI cards](ai-bar.md) step down past it, and a card's line to a block that has a mark ends at the mark instead of the block's edge.
+**AI and MCP.** This document. Agents, the AI, workflows and MCP clients are the writers. Waiting writes under edit etiquette are saved later and then get a mark like any other change ([proposed actions](proposed-actions.md#edit-etiquette)). A suggestion is the hollow-diamond form of a [proposed action](proposed-actions.md). An open change-mark popover keeps its place on a wide window. [Anchored AI cards](ai-bar.md) step down past it, and a card's line to a block that has a mark ends at the mark instead of the block's edge.
 
 **Notifications and webhooks.** The Notes tree dot and the toolbar count are the notice. No separate notification is sent.
 
@@ -134,8 +134,8 @@ The member is left with the note as it was before the action, or, after "Undo", 
 ## Edge cases
 
 - A change whose block the member deleted afterwards has no block to sit on, so its mark goes on the note's first block.
-- A seen suggestion keeps a fainter ring until it is added or dismissed.
-- On a wide note, the button disappears when only a seen suggestion is left, though the ring stays in the margin. A narrow note has no margin, so its button stays while a suggestion waits.
+- A seen suggestion keeps a fainter diamond until it is added or dismissed.
+- On a wide note, the button disappears when only a seen suggestion is left, though the diamond stays in the margin. A narrow note has no margin, so its button stays while a suggestion waits.
 - A narrow note has no marks, tint or underline. The sheet is the only view.
 - The tree dot counts only changes from the last 30 days.
 - A note with no wide margin, no unseen changes and no waiting suggestion has no button.
