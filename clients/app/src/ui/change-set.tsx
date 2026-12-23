@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
 
-import { allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, type Verb } from "~/ai_session"
+import { allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, summaryText, type Verb } from "~/ai_session"
 import type { AiAction } from "~/types"
 import { cn } from "~/lib/utils"
 import { Check, Undo2, X } from "lucide-solid"
@@ -99,7 +99,7 @@ export function ChangeSet(props: ChangeSetProps) {
         type="checkbox"
         class="uc-tick"
         checked={!unticked().has(action.id)}
-        aria-label={`Include ${action.summary}`}
+        aria-label={`Include ${summaryText(action)}`}
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => toggle(action, e.currentTarget.checked)}
       />

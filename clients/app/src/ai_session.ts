@@ -8,7 +8,7 @@ import type { CanvasSpot } from "./point_context";
 import { notice } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
-import { noteTitle, titleDay } from "./format";
+import { noteTitle, quotedDays, titleDay } from "./format";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
@@ -986,7 +986,7 @@ const namedSummary = (summary: string) =>
 export function summaryText(action: AiAction) {
   const verb = CORE[action.tool] || action.tool === "needs_hold" ? null : verbOf(action);
   const summary = verb && verb[1] !== "record" ? action.summary.replace(/^[^:“]+:[^“(]*(?=“)/, `${verb[0]} ${verb[1]} `) : action.summary;
-  return namedSummary(summary).replace(/“(\d{4}-\d{2}-\d{2})”/g, (all, ymd: string) => (titleDay(ymd) ? `“${noteTitle({ title: ymd })}”` : all));
+  return quotedDays(namedSummary(summary));
 }
 
 // The name an action's summary quotes, or the whole summary. A quoted
@@ -1001,6 +1001,12 @@ export function itemLabel(action: AiAction) {
   const day = noteTitle({ title: quoted });
   const noun = action.tool in CORE ? undefined : action.summary.match(/^[^:]+:\s*\S+\s+([^“]+?)\s*“/)?.[1];
   return noun ? `${noun.charAt(0).toUpperCase()}${noun.slice(1)} on ${day}` : day;
+}
+
+// A change's row in a card. A daily note's name is only its date, so its row
+// is the whole summary: "Edit “18 Dec”: − 1 line".
+export function rowLabel(action: AiAction) {
+  return action.tool in CORE && titleDay(action.summary.match(/“([^”]*)”/)?.[1] ?? "") ? summaryText(action) : itemLabel(action);
 }
 
 // The extension a tool belongs to: its MCP name starts with the

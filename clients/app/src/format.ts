@@ -157,6 +157,10 @@ export function noteTitle(page: { title?: string | null } | null | undefined) {
   return day ? fmtDayLabel(day) : title || "Untitled";
 }
 
+// A change's summary with each daily note it quotes named as rows show it. A
+// day inside a longer title stays: “Backup 2026-12-18”.
+export const quotedDays = (summary: string) => summary.replace(/“(\d{4}-\d{2}-\d{2})”/g, (_all, title: string) => `“${noteTitle({ title })}”`);
+
 // When a note's content last changed; a page from before edited_at existed
 // has only updated_at.
 export const editedAt = (page: { edited_at?: string; updated_at?: string }) => page.edited_at ?? page.updated_at;

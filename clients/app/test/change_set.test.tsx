@@ -2,7 +2,7 @@
 import { describe, it, expect, onTestFinished } from "vitest";
 import { render } from "solid-js/web";
 import { ChangeSet } from "../src/ui/change-set";
-import { countLabel, kindSummary, summaryText } from "../src/ai_session";
+import { countLabel, kindSummary, rowLabel, summaryText } from "../src/ai_session";
 import type { AiAction } from "../src/types";
 
 const task = (id: string, title: string) => ({ id, run_id: "r1", tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title }, status: "proposed" }) as unknown as AiAction;
@@ -42,5 +42,16 @@ describe("ChangeSet", () => {
     expect(text("Study: courses add “Biology: an introduction”")).toBe("Add course “Biology: an introduction”");
     for (const kept of ["Organisations and places: update “Corner cafe: phone”", "People: update (end-to-end encrypted record)"]) expect(text(kept)).toBe(kept);
     expect(text("Linear: update issue “Login”", { remote: true })).toBe("Linear: update issue “Login”");
+  });
+
+  // An edit of a daily note read only "18 Dec".
+  it("says in a daily note's row what changes, and names other rows by their record", () => {
+    const row = (tool: string, summary: string) => rowLabel({ id: "x", tool, summary, arguments: {}, status: "proposed" } as unknown as AiAction);
+    expect(row("notes_update", "Edit “2026-12-18”: − 1 line")).toMatch(/^Edit “18 Dec[^”]*”: − 1 line$/);
+    expect(row("notes_append", "Add to “2026-12-18”")).toMatch(/^Add to “18 Dec[^”]*”$/);
+    expect(row("notes_upsert", "Add entries to “2026-12-18”: “Journal”")).toMatch(/^Add entries to “18 Dec[^”]*”: “Journal”$/);
+    expect(row("notes_update", "Edit “Trip”: − 1 line")).toBe("Trip");
+    expect(row("notes_update", "Edit “Backup 2026-12-18”: − 1 line")).toBe("Backup 2026-12-18");
+    expect(row("people_log_interaction", "People: log interaction “2026-12-18”")).toMatch(/^Interaction on 18 Dec/);
   });
 });

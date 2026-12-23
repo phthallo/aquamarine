@@ -11,7 +11,7 @@ import { plainText } from "../markdown";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, isDraftAction, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, isDraftAction, mergeContext, pastOf, pastOfAll, pendingTask, rowLabel, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
@@ -237,7 +237,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
         <>
           {props.tick}
           <Show when={editable()} fallback={
-            <button type="button" class="name" title={summaryText(action())} onClick={show}>{props.alone ? summaryText(action()) : itemLabel(action())}</button>
+            <button type="button" class="name" title={summaryText(action())} onClick={show}>{props.alone ? summaryText(action()) : rowLabel(action())}</button>
           }>
             <TaskFields store={props.store} action={action()} saving={props.saving} />
           </Show>
@@ -312,9 +312,9 @@ function RunGroup(props: GroupProps & { leave?: (() => void) | undefined }) {
 function GroupRow(props: GroupProps) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
-  const twice = createMemo(() => repeatedNames(actions().map(itemLabel)));
+  const twice = createMemo(() => repeatedNames(actions().map(rowLabel)));
   const detail = (a: AiAction) =>
-    twice().has(itemLabel(a)) ? savedWhen(store(), a.tool.startsWith("notes_") ? "note" : "task", a.arguments.id) : undefined;
+    twice().has(rowLabel(a)) ? savedWhen(store(), a.tool.startsWith("notes_") ? "note" : "task", a.arguments.id) : undefined;
   const proposed = () => actions().filter((a) => a.status === "proposed");
   const applied = () => actions().filter((a) => a.status === "applied");
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;

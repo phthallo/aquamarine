@@ -111,9 +111,13 @@
 :is(.ai-bar, .ai-convo) .ai-group[data-settled] { border-color: transparent; background: none; }
 .ai-group-head > .ai-decide { margin-left: auto; }
 :is(.ai-bar, .ai-convo) .ai-group-head > .ai-decide { margin-left: 0; }
-:is(.ai-bar, .ai-convo) .ai-item { gap: 4px 8px; }
+:is(.ai-bar, .ai-convo) .ai-item { gap: 4px 8px; padding-block: 2px; }
 :is(.ai-bar, .ai-convo) .ai-item:not([data-status="proposed"]):not(:has(> .ai-args)) { flex-wrap: nowrap; }
 :is(.ai-bar, .ai-convo) .ai-item .name { flex: 0 1 auto; }
+/* Leaves the tick (16px) and the gap, so a long name wraps beside the tick. */
+:is(.ai-bar, .ai-convo) .ai-item > .uc-tick + .name { max-width: calc(100% - 24px); }
+/* And for the details arrow (22px), so it stays on the name's line. */
+:is(.ai-bar, .ai-convo) .ai-item > .uc-tick + .name:has(~ .ai-more) { max-width: calc(100% - 54px); }
 .wait-reason { flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); }
 [data-status]:is(.ai-item, .task):has(> .wait-reason) { flex-wrap: wrap; }
 .ai-kind { flex: none; color: var(--ink-3); }

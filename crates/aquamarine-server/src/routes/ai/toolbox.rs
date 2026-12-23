@@ -1813,12 +1813,12 @@ pub(super) async fn summary(
             }
         }
         "notes_append" => match workspace::daily_date(args, zone) {
-            Ok(Some(day)) => format!("Add to the daily note for {}", day.format("%-d %b")),
+            Ok(Some(day)) => format!("Add to {}", quoted(&day.to_string())),
             _ => format!("Add to {}", page(conn, account, &arg("id")).await?),
         },
         "notes_upsert" => {
             let note = match workspace::daily_date(args, zone) {
-                Ok(Some(day)) => format!("the daily note for {}", day.format("%-d %b")),
+                Ok(Some(day)) => quoted(&day.to_string()),
                 _ => page(conn, account, &arg("id")).await?,
             };
             if sealed_note {

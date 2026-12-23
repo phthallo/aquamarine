@@ -1,3 +1,4 @@
+import { quotedDays } from "../format";
 import { withoutFrontmatter } from "../markdown";
 
 // Change marks (G9): which blocks of a note an agent's changes touched, and
@@ -266,7 +267,7 @@ function inNote(mark: Mark) {
 // What a change did, in the past tense: "Add a line" reads "Added a
 // line". A suggestion has not happened, so it keeps its wording.
 export function markSummary(mark: Mark) {
-  const summary = inNote(mark);
+  const summary = quotedDays(inNote(mark));
   if (mark.kind !== "change") return summary;
   const [verb = "", ...rest] = summary.split(" ");
   const past = PAST[verb];
@@ -296,7 +297,7 @@ export function suggestionActions(mark: Mark) {
 // What a popover says was done or is proposed. A line update shows the
 // line as it would read; everything else its summary.
 export function suggestionWhat(mark: Mark) {
-  if (mark.kind === "suggestion" && mark.tool === "notes_replace_line" && !mark.arguments.link) return proposedText(mark) ?? mark.summary;
+  if (mark.kind === "suggestion" && mark.tool === "notes_replace_line" && !mark.arguments.link) return proposedText(mark) ?? quotedDays(mark.summary);
   return markSummary(mark);
 }
 

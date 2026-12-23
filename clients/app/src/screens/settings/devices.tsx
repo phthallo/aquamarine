@@ -5,7 +5,7 @@ import { AddRow } from "~/ui/add-row";
 import { Button } from "~/ui/button";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { attempt, errorText } from "../../notify";
-import { fmtDate, fmtRelative } from "../../format";
+import { fmtDate, fmtRelative, quotedDays } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
@@ -303,7 +303,7 @@ export function McpAccess(props: { store: Store }) {
       <div class="group">
         <h2>Changes they made</h2>
         <For each={paging.shown()} fallback={<div class="row empty">No changes yet</div>}>{(c) => (
-          <Row label={c.summary} hint={`${c.client}, ${fmtRelative(c.created_at)}`}>
+          <Row label={quotedDays(c.summary)} hint={`${c.client}, ${fmtRelative(c.created_at)}`}>
             <Show when={c.undoable} fallback={<span class="hint">{c.status === "undone" ? "Undone" : ""}</span>}>
               <Button size="sm" variant="outline" onClick={() => undo(c)}>Undo</Button>
             </Show>
