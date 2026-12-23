@@ -4,8 +4,8 @@
 .demo { display: flex; flex-direction: column; height: 100%; }
 .demo-bar {
   display: flex; align-items: center; gap: 12px; flex: none;
-  min-height: 44px; padding: 4px max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
-  padding-top: max(4px, env(safe-area-inset-top));
+  min-height: 44px; padding: 4px max(12px, var(--safe-right)) 4px max(12px, var(--safe-left));
+  padding-top: max(4px, var(--safe-top));
   background: var(--case); color: var(--case-ink);
   --focus: var(--case-ink); --state-hover: var(--case-fill);
 }
@@ -31,6 +31,6 @@
 .demo-answer > .ai-answer { width: min(720px, 100%); margin: 0; box-shadow: var(--shadow); pointer-events: auto; }
 /* Above the bottom navigation bar or the keyboard, as the app's docked toolbar sits. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  .demo-answer { bottom: calc(max(var(--kb-inset), var(--bnav-h, 0px), env(safe-area-inset-bottom)) + var(--gutter)); }
+  .demo-answer { bottom: calc(max(var(--kb-inset), var(--bnav-h, 0px), var(--safe-bottom)) + var(--gutter)); }
 }
 .demo-offer p { margin: 8px 0 0; color: var(--ink-2); }

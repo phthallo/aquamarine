@@ -12,7 +12,7 @@
    menu with inline styles on its positioner, hence !important. */
 [data-popper-positioner]:has(> [data-menu-sheet]) { position: fixed !important; inset: auto 0 0 !important; transform: none !important; min-width: 0 !important; }
 [data-popper-positioner]:has(> [data-menu-sheet])::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--scrim); pointer-events: none; }
-:root [data-menu-sheet] { width: 100%; max-width: none; max-height: 85dvh; padding: 8px max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+:root [data-menu-sheet] { width: 100%; max-width: none; max-height: 85dvh; padding: 8px max(8px, var(--safe-right)) calc(8px + var(--safe-bottom)) max(8px, var(--safe-left)); border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 :root [data-menu-sheet] :is([role="menuitem"], [aria-haspopup]) { min-height: 48px; gap: 12px; padding: 0 8px; font-size: var(--text-base); }
 [data-menu-sheet]::before { content: attr(data-menu-sheet); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0 -8px 5px; padding: 8px 16px 0; border-bottom: 12px solid transparent; box-shadow: 0 1px var(--line); font-size: var(--text-base); font-weight: 600; overflow-wrap: anywhere; }
 

@@ -40,7 +40,7 @@
 .lg-sheet { gap: 8px; }
 .lg-sheet:not(.phone) { width: min(560px, calc(100vw - 48px)); max-width: none; }
 .lg-sheet .lg-view { height: min(60vh, 440px); }
-.lg-sheet.phone { top: auto; bottom: 0; left: 0; translate: none; width: 100%; max-width: none; max-height: 85vh; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0; border-width: 1px 0 0; }
+.lg-sheet.phone { top: auto; bottom: 0; left: 0; translate: none; width: 100%; max-width: none; max-height: 85vh; padding: 16px max(16px, var(--safe-right)) calc(16px + var(--safe-bottom)) max(16px, var(--safe-left)); border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0; border-width: 1px 0 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .lg-edges line, .lg a.lg-node, .lg-label { transition: none; }

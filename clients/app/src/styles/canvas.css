@@ -8,7 +8,7 @@
 .canvas-page > .canvas-surface { position: absolute; inset: 0; min-height: 0; }
 /* The phone list view scrolls inside the page, under the floating head. */
 .canvas-page.listed { overflow-y: auto; overscroll-behavior: contain; padding: 60px 12px 0; }
-.canvas-head { position: absolute; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; pointer-events: none; }
+.canvas-head { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; pointer-events: none; }
 .canvas-head > * { pointer-events: auto; }
 .canvas-pill { display: flex; align-items: center; gap: 2px; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow); }
 .canvas-title { max-width: min(520px, calc(100% - 120px)); }
@@ -111,7 +111,7 @@
 .canvas-surface[data-background="none"] { background-image: none; }
 
 /* Floating controls: the zoom pill bottom right, the bar over a selection. */
-.canvas-zoom { position: absolute; right: max(var(--space), env(safe-area-inset-right)); bottom: max(var(--space), env(safe-area-inset-bottom)); }
+.canvas-zoom { position: absolute; right: var(--space); bottom: var(--space); }
 .canvas-zoom-level { min-width: 52px; padding: 0 6px; font-variant-numeric: tabular-nums; }
 @media (max-width: 767.98px) {
   .canvas-zoom > .icon-btn { display: none; }
@@ -281,7 +281,7 @@
 .canvas-empty button { pointer-events: auto; }
 
 /* The list view (canvas/card_list.tsx). */
-.canvas-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); }
+.canvas-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 16px; }
 .canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas-card, var(--surface)); color: var(--ink); font-size: var(--text-md); line-height: 1.4; outline: none; }
 .canvas-list-item:focus-within { border-color: var(--accent); }
 .canvas-list-item.group { padding: 12px 0 0; border: 0; background: none; }

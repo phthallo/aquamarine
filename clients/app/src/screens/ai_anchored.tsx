@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "
 import { addText, Composer } from "~/ui/composer";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { safeEdges } from "~/ui/safe_edges";
 import { cn } from "~/lib/utils";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -339,7 +340,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       left: side && side.width && side.right > 0 && side.right < vw / 2 ? side.right + EDGE : EDGE,
       top: Math.max(EDGE, head && head.width && head.bottom < vh / 2 ? head.bottom + STEP : 0),
       right: vw - EDGE,
-      bottom: vh - PILL_ROOM
+      bottom: vh - PILL_ROOM - safeEdges().bottom
     };
     // A card is never taller than the room between the title and a write box
     // that runs across the page, so it can sit clear of both.

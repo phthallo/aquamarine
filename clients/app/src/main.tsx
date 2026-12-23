@@ -15,6 +15,7 @@ import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
 import { onError, watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
+import { watchAndroidInsets } from "./android_insets";
 import { watchTrayStatus } from "./tray_status";
 import { reloadWith, watchMissingChunks } from "./chunks";
 import { preloadRoutes } from "./screens/routes";
@@ -25,6 +26,7 @@ watchErrors();
 watchMissingChunks();
 registerOfflineShell();
 fitViewport();
+if (inTauriMobile()) watchAndroidInsets();
 watchKeyboardInset();
 // The desktop app's launcher window runs the same files with a store of
 // its own, and no workspace folder, extensions, device workflows or task

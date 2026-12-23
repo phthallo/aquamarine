@@ -20,12 +20,11 @@
 /* The stroke being drawn (canvas/live_ink.ts). */
 .canvas-ink-live { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 
-/* The toolbar floats bottom centre, within thumb reach on a tablet, and
-   clear of the home bar. */
+/* The toolbar floats bottom centre, within thumb reach on a tablet. */
 .canvas-ink-tools {
   position: absolute;
   left: 50%;
-  bottom: max(var(--space), env(safe-area-inset-bottom));
+  bottom: var(--space);
   translate: -50% 0;
   display: flex;
   align-items: center;
