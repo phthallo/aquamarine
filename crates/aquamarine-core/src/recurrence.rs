@@ -7,12 +7,16 @@
 //! `FREQ` (DAILY, WEEKLY, MONTHLY, YEARLY), `INTERVAL`, `BYDAY` (weekly
 //! only), and `UNTIL` or `COUNT`. The words "daily", "weekdays", "weekly",
 //! "monthly" and "yearly" are rules too.
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use regex::Regex;
+
+use crate::dates::possessive;
+use crate::typo;
 
 const MAX_INTERVAL: u32 = 99;
 const MAX_COUNT: u32 = 999;
@@ -377,7 +381,11 @@ pub(crate) const UNTIL: &str = "until|till|til|untill|unitl|untl|utnil|untli|int
 pub(crate) const ENDING: &str = r"through|thru|ending|ends|finishing|up[\t ]+to";
 
 struct Patterns {
+    /// "every" or "every other", before a list of days.
+    every: Regex,
     day: Regex,
+    /// What is between two days of a list.
+    join: Regex,
     /// What is between the two days of a range ("mon-fri").
     range: Regex,
     /// The words of any repeat.
@@ -438,7 +446,9 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
     .join("|");
     let re = |pattern: String| Regex::new(&pattern).expect("a valid pattern");
     Patterns {
+        every: re(format!(r"(?i)\b{every}(?:(?:other|second|2nd)\s+)?")),
         day: re(format!(r"(?i)\b{day}\b")),
+        join: re(format!("(?i)^{join}")),
         range: re(format!("(?i)^{range}$")),
         repeat: re(format!(r"(?i)\b{repeat}\b")),
         details: re(format!(
@@ -787,6 +797,45 @@ pub(crate) fn every_days(line: &str) -> Option<(Rule, String)> {
     Some((rule, rest))
 }
 
+/// `line` with the misspelt weekdays in its first "every" list written out:
+/// "every tuesdy and thursday" is "every tuesday and thursday".
+pub(crate) fn days_spelled(line: &str) -> Cow<'_, str> {
+    let p = &*PATTERNS;
+    for every in p.every.find_iter(line) {
+        let mut spelled = line[..every.end()].to_string();
+        let (mut end, mut at) = (every.end(), every.end());
+        loop {
+            let word = line[at..]
+                .split(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or_default();
+            let known = p.day.find(word).is_some_and(|day| day.len() == word.len());
+            let day = if known {
+                word
+            } else {
+                let lower = word.to_lowercase();
+                let typo = typo::day(&lower).or_else(|| typo::day(lower.strip_suffix('s')?));
+                match typo.filter(|day| typo::WEEKDAYS.contains(day)) {
+                    Some(day) => day,
+                    None => break,
+                }
+            };
+            spelled.push_str(&line[end..at]);
+            spelled.push_str(day);
+            end = at + word.len();
+            let Some(join) = p.join.find(&line[end..]) else {
+                break;
+            };
+            at = end + join.end();
+        }
+        // "Every tuesdy's" names no repeat.
+        if end > every.end() && !possessive(line, end) {
+            return Cow::Owned(spelled + &line[end..]);
+        }
+    }
+    Cow::Borrowed(line)
+}
+
 /// The words of the repeat that ends on a day of `line`: `word` is "until"
 /// or the like, the day ends at `to`, and `dated` says that it is a date and
 /// no weekday. With only times, a place and such between them, the repeat
@@ -847,11 +896,7 @@ fn cut_where<'t>(
 ) -> Option<(regex::Captures<'t>, String)> {
     re.captures_iter(text).find_map(|caps| {
         let whole = caps.get(0)?;
-        let mut after = text[whole.end()..].chars();
-        if !keep(&whole.range())
-            || matches!(after.next(), Some('\'' | '’'))
-                && after.next().is_some_and(char::is_alphabetic)
-        {
+        if !keep(&whole.range()) || possessive(text, whole.end()) {
             return None;
         }
         Some((caps, without(text, whole.range())))

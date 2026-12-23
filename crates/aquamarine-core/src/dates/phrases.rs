@@ -607,7 +607,7 @@ fn day_word_ahead(rest: &str) -> bool {
 
 /// Whether the word ending at `at` goes on with an apostrophe and a letter,
 /// as in "tomorrow's": part of a longer word, so not a day.
-pub(super) fn possessive(text: &str, at: usize) -> bool {
+pub(crate) fn possessive(text: &str, at: usize) -> bool {
     let mut rest = text[at..].chars();
     matches!(rest.next(), Some('\'' | '’')) && rest.next().is_some_and(char::is_alphabetic)
 }
@@ -988,6 +988,7 @@ mod tests {
             "the sun was out, wed in may, mon ami, pages 2-4, 1/2 cup, flat 3a, a tom and jerry",
             "Pay 2026-02-30, late at 24:30, 13pm, Fridays-ish sundaymorning",
             "sundae on fridays, Frida's sundry list",
+            "lunch with sundar, one manday of work",
             "act 3 may be long, march 3 miles",
             "seats at 3 tables",
         ];
