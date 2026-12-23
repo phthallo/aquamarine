@@ -306,7 +306,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const h = host();
     if (markup === null || !h) return;
     posted = props.path;
-    ensureFrame(h).post({ t: "render", html: view && !posted ? underTabs(markup) : markup, path: posted });
+    ensureFrame(h).post({ t: "render", html: view && !posted ? underTabs(markup, view.listing.form?.path) : markup, path: posted });
     setSlots({ path: props.path, list: slotsOf(markup) });
   }));
 
@@ -528,7 +528,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     <>
     <Show when={tabbed()}>{(view) => (
       <CollectionTabs store={props.store} nav={props.nav} current={viewRoute(view().extensionId, view().id)} main>
-        <CollectionActions store={props.store} nav={props.nav} view={view()} />
+        <CollectionActions store={props.store} nav={props.nav} view={view()} onNew={goTo} />
       </CollectionTabs>
     )}</Show>
     <div ref={body} class="ext-view-body" {...(tabbed() ? collectionPanel(viewRoute(props.extensionId, props.viewId)) : {})} aria-busy={busy() ? "true" : undefined}>

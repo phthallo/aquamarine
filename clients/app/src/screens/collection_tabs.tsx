@@ -1,7 +1,7 @@
 // The heading and the tabs that Collections shares with each collection's view:
 // All, then every view an extension's `listing` names.
 import { createSignal, onMount, Show, type JSX } from "solid-js";
-import { Ellipsis, Eye, EyeOff, PanelTop } from "lucide-solid";
+import { Ellipsis, Eye, EyeOff, PanelTop, Plus } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -15,6 +15,7 @@ import { extensionSettings } from "../actions/extension";
 import { ActionMenuItems } from "../actions/menu";
 import { COLLECTIONS, viewIcon } from "./nav";
 import { isShown, setShown } from "./sidebar";
+import { AdaptiveButton } from "~/ui/adaptive-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { IconButton } from "~/ui/icon-button";
 import { Tabs } from "~/ui/tabs";
@@ -78,8 +79,8 @@ export function CollectionTabs(props: { store: Store; nav: Nav; current: string;
   );
 }
 
-// The menu of one collection, for its view.
-export function CollectionActions(props: { store: Store; nav: Nav; view: ListedView }) {
+// The menu and New of one collection, for its view.
+export function CollectionActions(props: { store: Store; nav: Nav; view: ListedView; onNew: (path: string) => void }) {
   const store = useStore(props.store);
   const route = () => viewRoute(props.view.extensionId, props.view.id);
   const entries = (): MenuEntry[] => [
@@ -90,20 +91,27 @@ export function CollectionActions(props: { store: Store; nav: Nav; view: ListedV
     extensionSettings(props.view.extensionId, props.nav.go)
   ];
   return (
-    <DropdownMenu placement="bottom-end">
-      <DropdownMenuTrigger as={IconButton} label={`${props.view.listing.name} actions`}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
-      <DropdownMenuContent sheet={props.view.listing.name}><ActionMenuItems entries={entries} /></DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu placement="bottom-end">
+        <DropdownMenuTrigger as={IconButton} label={`${props.view.listing.name} actions`}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
+        <DropdownMenuContent sheet={props.view.listing.name}><ActionMenuItems entries={entries} /></DropdownMenuContent>
+      </DropdownMenu>
+      <Show when={props.view.listing.form}>{(form) => (
+        <AdaptiveButton label={`New ${form().singular}`} icon={Plus} variant="default" onClick={() => props.onNew(form().path)} />
+      )}</Show>
+    </>
   );
 }
 
-// The view's HTML without its own title, which the heading above it replaces.
-export function underTabs(html: string) {
+// The view's HTML without what the heading above it already shows: its own
+// title, and its button for the form that New opens. Hidden, not removed, so
+// the button's key still works.
+export function underTabs(html: string, form: string | undefined) {
   const root = document.createElement("template");
   root.innerHTML = html;
   const header = [...root.content.children].find((el): el is HTMLElement => el.matches("header:not(.ext-profile, .ext-record-head)"));
   if (!header) return html;
-  for (const el of header.querySelectorAll("h1")) el.hidden = true;
+  for (const el of header.querySelectorAll<HTMLElement>("h1, [data-go]")) el.hidden ||= el.matches("h1") || el.dataset.go === form;
   header.hidden = !header.querySelector(":is(button, summary, input, select, p):not([hidden])");
   return root.innerHTML;
 }
