@@ -343,7 +343,7 @@ fn talks_workflow(ws: &Workspace, saves: bool) -> Result<String, String> {
 pub fn device_run(ws: &Workspace, workflow: &str) -> Result<String, String> {
     let started = ws.post(
         &format!("/workflows/{workflow}/run"),
-        json!({ "loop": "device" }),
+        json!({ "asked": true, "loop": "device" }),
     )?;
     started.status(201)?;
     let run = started.at("/run_id").as_str();

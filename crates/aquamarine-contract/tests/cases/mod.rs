@@ -54,6 +54,7 @@ mod tasks;
 mod view_feeds;
 mod web;
 mod workflow_notices;
+mod workflow_requests;
 mod workflow_versions;
 mod working;
 mod workspace;
@@ -115,6 +116,7 @@ pub fn all() -> Vec<Case> {
         activity::CASES,
         working::CASES,
         workflow_notices::CASES,
+        workflow_requests::CASES,
         workflow_versions::CASES,
         device_records::CASES,
         runs_on_auto::CASES,

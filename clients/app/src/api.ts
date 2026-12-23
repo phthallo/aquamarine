@@ -794,10 +794,11 @@ export class Api {
   // could not start; that failed run is saved. `runId` names the run, so a
   // start sent again with it answers the run the first one made.
   runWorkflow(id: string, runId?: string) { return this.post<{ run_id: string } | RepeatedRun>(`/workflows/${id}/run`, { id: runId }); }
-  // A device workflow's run whose loop this device drives; with the
-  // workflow claimed and no `id`, it is its due start. No note text is sent.
+  // A device workflow's run whose loop this device drives: with `asked` one
+  // the member starts now, otherwise the one this session claimed, and 409
+  // when it no longer holds the claim. No note text is sent.
   // `driver`, this window's key, gets a start sent again the same offer.
-  startDeviceLoop(id: string, attrs: { id?: string | undefined; driver?: string | undefined; memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
+  startDeviceLoop(id: string, attrs: { asked?: boolean | undefined; id?: string | undefined; driver?: string | undefined; memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
     return this.post<DeviceLoopOffer | RepeatedRun>(`/workflows/${id}/run`, { loop: "device", ...attrs });
   }
   // The member's own provider settings with the key, for a run this device drives.
@@ -814,7 +815,8 @@ export class Api {
   // Device workflows whose time has come and that no device has claimed.
   dueWorkflows() { return this.get<DueWorkflow[]>("/workflows/due"); }
   // 409 when another device claimed it first or it is no longer due.
-  claimWorkflow(id: string) { return this.post<{ id: string; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }
+  // `run_id`: that of the run the member asked for, null for a due start.
+  claimWorkflow(id: string) { return this.post<{ id: string; run_id?: string | null; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }
   // 10 runs, newest first; with `before`, the 10 older than that run.
   workflowRuns(id: string, before?: string) { return this.get<AiRun[]>(`/workflows/${id}/runs${before ? `?before=${encodeURIComponent(before)}` : ""}`); }
   // 30 runs of the member's workflows, newest first; with `before`, those older than that run.

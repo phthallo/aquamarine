@@ -322,8 +322,9 @@ fn start_sent_twice(env: &Env) -> Outcome {
         ] }),
     )?;
     let id = Uuid::new_v4().to_string();
-    let [mine, other] = [Uuid::new_v4(), Uuid::new_v4()]
-        .map(|driver| json!({ "id": id, "loop": "device", "driver": driver.to_string() }));
+    let [mine, other] = [Uuid::new_v4(), Uuid::new_v4()].map(
+        |driver| json!({ "asked": true, "id": id, "loop": "device", "driver": driver.to_string() }),
+    );
     let repeated = json!({ "run_id": id, "workflow_id": tidy, "repeated": true });
     let offer = start(&tidy, mine.clone())?;
     offer.status(201)?;

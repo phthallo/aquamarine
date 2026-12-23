@@ -351,6 +351,44 @@ describe("device workflows", () => {
     store.stop();
   });
 
+  it("starts the run a claim names with its id, sends that start again at the next check when its answer was lost, and goes on to the next workflow when the claim has lapsed", async () => {
+    const server = fakeServer({
+      workflows: [
+        { ...due, id: "d1", name: "Brief", instructions: "Summarise" },
+        { ...due, id: "d2", name: "Tally", instructions: "Count" }
+      ],
+      providerKey: { kind: "anthropic", base_url: "https://api.anthropic.com", model: "m", api_key: "sk-test-secret" }
+    });
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("anthropic", "https://api.anthropic.com")] });
+    const starts: Record<string, unknown>[] = [];
+    const fetch: typeof ai.fetch = async (input: unknown, init?: any) => {
+      const url = String(input);
+      if (!url.startsWith("https://s/")) return Response.json(formats[0].answers[1]);
+      if (url.endsWith("/workflows/d1/claim")) return Response.json({ ...(await (await ai.fetch(input, init)).json()), run_id: "run-1" });
+      if (url.endsWith("/workflows/d1/run")) {
+        starts.push(JSON.parse(init.body));
+        if (starts.length === 1) throw new TypeError("Failed to fetch");
+        return Response.json({ error: "This device no longer holds the claim to this run." }, { status: 409 });
+      }
+      return ai.fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const tallied = () => server.state.requests.filter((r: { path: string }) => r.path === "/workflows/d2/run").map((r: { body: unknown }) => r.body);
+
+    await runDueWorkflows(store);
+    expect(starts).toEqual([expect.objectContaining({ loop: "device", id: "run-1", driver: expect.any(String) })]);
+    expect(starts[0]).not.toHaveProperty("asked");
+    expect(tallied()).toEqual([]);
+
+    await runDueWorkflows(store);
+    expect(starts).toEqual([starts[0], starts[0]]);
+    expect(tallied()).toEqual([expect.objectContaining({ loop: "device" })]);
+    expect(tallied()[0]).not.toHaveProperty("id");
+    store.stop();
+  });
+
   it("sends the provider the encrypted records of the collections the server names, newest first and leaving out one too long to send whole, and the server their ids only", async () => {
     const server = fakeServer({
       workflows: [{

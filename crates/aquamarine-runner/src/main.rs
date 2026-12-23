@@ -22,6 +22,7 @@ use aquamarine_core::trust::Pin;
 use aquamarine_core::workflow_steps::{self, Step};
 use chrono::Utc;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use api::Api;
 use keys::Keys;
@@ -35,6 +36,9 @@ const USAGE: &str = "usage:
   aquamarine-runner coding --off";
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 const APPROVAL_EVERY: Duration = Duration::from_secs(5);
+/// How many times a start with an id is sent when the server gives no answer.
+const START_TRIES: u32 = 3;
+const START_AGAIN_AFTER: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -334,10 +338,30 @@ async fn run_claimed(
     if !ids.is_null() {
         start["context"] = ids;
     }
-    let offer = api
-        .post(&format!("/workflows/{id}/run"), &start)
-        .await
-        .map_err(error)?;
+    // A run the member asked for is started with its id, so that a start
+    // whose answer was lost can be sent again: `driver` gets the same offer.
+    let asked = claim.get("run_id").and_then(Value::as_str);
+    if let Some(run) = asked {
+        start["id"] = json!(run);
+        start["driver"] = json!(Uuid::new_v4().to_string());
+    }
+    let mut tries = if asked.is_some() { START_TRIES } else { 1 };
+    let offer = loop {
+        tries -= 1;
+        match api.post(&format!("/workflows/{id}/run"), &start).await {
+            Ok(offer) => break offer,
+            Err(e) if tries > 0 && e.status.is_none_or(|s| s.is_server_error()) => {
+                tokio::time::sleep(START_AGAIN_AFTER).await;
+            }
+            // The claim lapsed.
+            Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => return Ok(()),
+            Err(e) => return Err(error(e)),
+        }
+    };
+    // It lapsed, and the server or another device made the run.
+    if offer.get("repeated").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
     let Some(run_id) = offer.get("run_id").and_then(Value::as_str) else {
         return Err("the server started no run".into());
     };

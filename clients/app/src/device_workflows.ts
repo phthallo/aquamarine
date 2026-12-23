@@ -268,14 +268,15 @@ const modelFree = (w: Workflow) => (w.steps?.length ? w.steps.every((s) => s.kin
 // reach. An extension without `read:notes` is given no changed notes; the
 // next run then starts from this one's start. Answers once the run has
 // started; `done` settles when it has ended and what it wrote to encrypted
-// notes is sealed. With the workflow claimed, the run is its due start.
-async function startDeviceRun(store: Store, id: string, since: string | null, reach?: DeviceContextReach | null, runId?: string) {
+// notes is sealed. Unless the member `asked` for it now, it is the run this
+// session claimed.
+async function startDeviceRun(store: Store, id: string, since: string | null, { reach, runId, asked }: { reach?: DeviceContextReach | null | undefined; runId?: string | undefined; asked?: true }) {
   const { batch, context } = (runId && unanswered.get(runId)) || {
     batch: reach && !reach.changed_notes ? { notes: [], since, through: null, more: false } : await notesSince(store, since),
     context: await deviceContext(store, reach)
   };
   if (runId) unanswered.set(runId, { batch, context });
-  const offer = await store.api.startDeviceLoop(id, { ...(runId && { id: runId, driver: DRIVER }), memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) }).catch((e) => {
+  const offer = await store.api.startDeviceLoop(id, { ...(asked && { asked }), ...(runId && { id: runId, driver: DRIVER }), memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) }).catch((e) => {
     if (runId && e instanceof ApiError && !e.unreachable) unanswered.delete(runId);
     throw e;
   });
@@ -316,13 +317,31 @@ export async function startRunOnce(store: Store, w: Workflow, runId?: string): P
   const onServer = !onDevice(w) || (sealed && !store.holdsNotesKey) || !(modelFree(w) || (await providerUsable(store)));
   const started = onServer
     ? await store.api.runWorkflow(w.id, runId)
-    : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, w.device_context, runId);
+    : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, { reach: w.device_context, runId, asked: true });
   // For when no stream is open to tell of it.
   store.workWatch?.changed();
   return { workflow_id: w.id, ...started };
 }
 
 let checking = false;
+type Claim = Awaited<ReturnType<Store["api"]["claimWorkflow"]>>;
+// The claimed run whose start got no answer, which may have been made.
+const lost = new WeakMap<Store, { account: Store["accountId"]; claim: Claim }>();
+
+// Runs what this session claimed. When its claim has lapsed, the server or
+// another device has the run, and this one skips it.
+async function runClaimed(store: Store, claim: Claim) {
+  const runId = claim.run_id ?? undefined;
+  let run: Awaited<ReturnType<typeof startDeviceRun>>;
+  try {
+    run = await startDeviceRun(store, claim.id, claim.since, { reach: claim.device_context, runId });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) return;
+    if (runId && e instanceof ApiError && e.unreachable) lost.set(store, { account: store.accountId, claim });
+    throw e;
+  }
+  await run.done;
+}
 
 // Claims and runs each due device workflow, one at a time. A claim another
 // device won first is skipped.
@@ -331,6 +350,9 @@ export async function runDueWorkflows(store: Store) {
   checking = true;
   const generation = store.generation;
   try {
+    const again = lost.get(store);
+    lost.delete(store);
+    if (again?.account === store.accountId) await runClaimed(store, again.claim);
     // Without a usable model, only the workflows that ask none are claimed.
     let free: Set<string> | null = null;
     for (const due of await store.api.dueWorkflows()) {
@@ -339,14 +361,14 @@ export async function runDueWorkflows(store: Store) {
         free ??= new Set((await store.api.workflows()).filter(modelFree).map((w) => w.id));
         if (!free.has(due.id)) continue;
       }
-      let claim: Awaited<ReturnType<typeof store.api.claimWorkflow>>;
+      let claim: Claim;
       try {
         claim = await store.api.claimWorkflow(due.id);
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) continue;
         throw e;
       }
-      await (await startDeviceRun(store, due.id, claim.since, claim.device_context)).done;
+      await runClaimed(store, claim);
     }
   } catch {
     // The claim lapses and the next check, here or on another device, tries again.

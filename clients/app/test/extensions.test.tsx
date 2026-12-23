@@ -3606,7 +3606,7 @@ describe("extension tabs", () => {
     const done = await host.viewAction("personal", "personal", "update_now", {}, "");
     expect(done.toast?.text).toBe("Updating your Personal pages");
     const run = server.state.requests.find((r: any) => r.method === "POST" && r.path === `/workflows/${workflow.id}/run`)!;
-    expect(run.body).toEqual({ loop: "device", memory_notes: [], through: changedAt, more: false });
+    expect(run.body).toEqual({ asked: true, loop: "device", memory_notes: [], through: changedAt, more: false });
 
     // Offline, the index leaves the line out rather than failing.
     server.state.down = true;
