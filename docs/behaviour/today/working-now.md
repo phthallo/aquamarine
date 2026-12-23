@@ -2,13 +2,13 @@
 
 ## Summary
 
-"Working now" is a widget ([panes and widgets](../shell/panes-and-widgets.md)) that lists what is running for the member: AI runs and workflow sessions that wait for their next run. Each row names the writer and the title, how far the run is, its latest step, and a "Stop" button. Under them are the last few runs that ended. On Today's timeline, a task an AI works on shows "<writer> is on it" in its meta and in the Now row; the timeline lists no runs.
+"Working now" is a widget ([panes and widgets](../shell/panes-and-widgets.md)) that lists what is running for the member: AI runs and workflow sessions that wait for their next run. Each row has an icon for who runs it, the title, how far the run is, its latest step, and a "Stop" button. Under them are the last few runs that ended. On Today's timeline, a task an AI works on shows "<writer> is on it" in its meta and in the Now row; the timeline lists no runs.
 
 The list comes from the server (`GET /api/v1/working`). It needs a full session; a scoped token gets 403.
 
 ## The simple case
 
-The user has the "Working now" widget in a pane and asks the AI bar to plan next week. The widget has one row: a violet dot, "AI" and "Plan next week", the facts "2 changes" and "just now", an outline "Stop" button and a moving bar. The user does nothing. When the run ends, the row goes, and "Plan next week" is the first row under "Recently finished".
+The user has the "Working now" widget in a pane and asks the AI bar to plan next week. The widget has one row: a chat bubble, "Plan next week", "2 changes, just now", an outline "Stop" button and a moving bar. The user does nothing. When the run ends, the row goes, and "Plan next week" is the first row under "Recently finished".
 
 ## The interaction, event by event
 
@@ -27,12 +27,13 @@ stateDiagram-v2
 
 The widget shows as many rows as fit its tile, and "+N more" for the rest. Each row has:
 
-- the writer's dot: violet for AI and agents, teal for workflows;
-- the writer and the title: what was asked of the AI, or the task or note a workflow or an agent works on, else the workflow's name;
-- how far along it is, as separate facts on one line: "run 3" for a session, "4 changes", "2 min" or "just now", and "on <device>"; a waiting session shows "next run 16:00" instead; a fact with no room is left out;
+- an icon for who runs it, with a text name for screen readers: a chat bubble for the member's own question ("You asked"), a robot for an agent, a flow chart for a workflow;
+- the title: what was asked of the AI, or the task or note a workflow or an agent works on, else the workflow's name; a long title is cut with an ellipsis;
+- after the title, where there is room: "run 3" for a session, "on <device>", and the name of the workflow or the agent where the title is not that name;
+- how far along it is, on one line: "4 changes, 2 min", or "next run 16:00" for a waiting session; a fact with no room is left out;
 - an outline "Stop" button;
-- a moving bar while it runs; on e-ink and under reduced motion there is no bar, and "Running" is the first fact;
-- its step lines, with "N earlier" before them when there are more, the latest in bold while the run goes: the latest one in the widget, up to 20 in the sheet.
+- its step lines: the latest one in the widget; up to 20 in the sheet, with "N earlier" before them when there are more;
+- a moving bar while it runs; on e-ink and under reduced motion the word "Running" is there instead.
 
 "+N more" below the rows opens a sheet "Working now" with every row, "Show more", and the last runs that ended under "Recently finished". The title opens what the run is on.
 
@@ -56,7 +57,7 @@ The row stays until the server answers. The list keeps refreshing.
 
 ### Finishing
 
-The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. After the widget's last running row it goes to the first finished one. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
+The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. After the widget's last running row it goes to the first finished one, and after its last finished row to the first running one. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
 
 The list refreshes when the server's live stream ([records and sync](../foundations/records-and-sync.md)) tells of a change: a run started, ended or was stopped, a change was proposed, made or decided, a session's next run was set or cleared, or a browser task took a step. Changes within 0.3 seconds are read with one request. The text of a reply being written causes no refresh. The list also refreshes when the stream opens, when the server may have dropped notices, after "Run now", and when the app becomes visible.
 
@@ -64,21 +65,28 @@ While no stream is open, or the server's stream does not send these notices, the
 
 ## The tile
 
-Under 640 px wide the rows are compact: the title is above the facts and the writer, and the steps and the line "From <agent>" are left out. The widget has a button that opens Today.
+Running and finished rows share four columns: the icon, the title, the result (150 px wide) and the time. These widths, and the two limits below, grow with the text on e-ink. A running row has how far along it is in the third column and "Stop" in the fourth. Where the list is 420 px wide or less (476 px on e-ink), in a tile or in the sheet on a phone, there is no time column and the third is 117 px wide: "Stop" and "Show all" start on the same left edge as the results, how far along a run is goes under its title, and a second line leaves out "and 1 more". A widget that narrow also leaves out the steps and the line "From <agent>". In a tile under 285 px wide (323 px on e-ink) the result goes under the title, in place of the change or the error, and "Stop" goes under how far along the run is. The widget has a button that opens Today.
 
 Under the running rows, the heading "Recently finished" lists the last runs that ended, the latest first, as many as fit the room left. A tile 280 px tall or more keeps room for one of them while work runs. With nothing running the list has the tile to itself and shows at least one row. "Show all" beside the heading opens the sheet when some are left out. Where no finished row fits under the running rows, the heading and "Show all" show alone, if that line fits.
 
 The widget is blank until the first answer. When that request fails it reads "Working now didn't load". With nothing running and nothing finished in the last 7 days it reads "Nothing running". After a good answer, a failed refresh leaves the last rows.
 
-A finished row has two lines. The first is the title, by the same rule as a running row's, and when the run ended ("5 min ago"). The second is what came of it, after the name of the agent or the workflow where the title is not that name. What came of it is the first of these that applies:
+A finished row has the icon and the title of a running row, the result, and when the run ended ("5 min ago"). The result is the first of these that applies:
 
-1. "Failed: " and the first line of the error, or "Failed, 2 changes to review" while changes it made wait for a review, in bold red;
-2. "2 changes to review", in bold;
-3. "Stopped";
-4. the first line of the reply;
-5. "3 changes made", or "Done" when it made none.
+1. "Failed", in bold red;
+2. "Needs an answer", in bold, when it ended with a question to the member that is in "Needs you";
+3. "2 to review", in bold, while changes it proposed are not decided;
+4. "1 failed", in bold red, when a change could not be made and none was made;
+5. "Stopped";
+6. "3 changes";
+7. "Notified you", when it changed nothing but sent the member a notification;
+8. "No changes".
 
-Pressing a workflow's or an agent's row opens that workflow with its runs. An AI run's row opens Today's "Needs you" tab while changes wait, else its conversation when this device has it, else Settings, History.
+A conversation or a session is one row with the title of its last run, and the changes of all its runs are counted. A run that failed has a second line with the error's first line, after "2 to review. " when it also left changes to decide. A run with changes has a second line that names the first one to review, else the first that failed, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "2 to review. " on a row that reads "Needs an answer", and "1 failed. " on one with a failed change that reads "3 changes", "Stopped", or "Needs an answer" with nothing to review. A row with changes to review leaves the failed ones out until those are decided. A run that reads "Notified you" has "2 notifications sent" there when it sent more than one, and a stopped run that changed nothing has "Notification sent" or "2 notifications sent". Other rows have one line. The AI's reply is not shown.
+
+A workflow's runs that left nothing (no change made, failed or to review, no notification and no question) are one row at the place of the latest, with "×3" beside the workflow's name. Those that failed with the same first line of the error and left nothing are another such row.
+
+Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab. Pressing another row of a workflow or an agent opens that workflow with its runs. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History.
 
 ## The server
 
@@ -89,7 +97,7 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 | `kind` | `run`, `workflow`, `session` or `waiting`. |
 | `writer` | `{kind, name}` with kind `ai`, `workflow` or `agent`. |
 | `title` | The prompt's first line cut to 120 characters, or the workflow's name. |
-| `at` | When the run last changed. |
+| `at` | When the run started, or when a waiting session's next run is due. |
 | `target` | The note asked in or the task handed on; else the task or note asked about; for a workflow, the first task or note whose change started it. |
 | `ran_on` | The device the run ran on. |
 | `run_number` | The run's number, for sessions. |
@@ -98,7 +106,7 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 | `step_count` | The number of steps in all. |
 | `browser` | On a browser task only: its state, its sites with their last steps, and what waits for the member. |
 
-`finished` holds up to 10 runs that ended in the last 7 days, the latest first, one for each conversation or session. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, and records of changes made without a run. Each has:
+`finished` holds up to 10 runs that ended in the last 7 days, the latest first: the last of each conversation or session, one for all of a workflow's that left nothing, and one for all of a workflow's that failed with the same error and left nothing. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, and records of changes made without a run. Each has:
 
 | Field | Meaning |
 |---|---|
@@ -106,9 +114,15 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 | `status` | `done`, `failed` or `stopped`. |
 | `at` | When the run ended. |
 | `workflow_id` | The workflow it was a run of, or null. |
-| `made` | How many changes it made. |
+| `runs` | How many conversations or sessions the item stands for. Over 1 only for a workflow's that left nothing. |
+| `asks` | True when the run ended with a question to the member that is in "Needs you". |
+| `made` | How many changes it made, with those that the app saves without asking. This and the counts below are of all runs of the conversation or session in the 7 days. |
+| `failed` | How many of its changes could not be made. |
+| `sent` | How many notifications it sent the member. `made` leaves them out. |
+| `proposed` | How many other changes it proposed that are not decided. |
 | `waiting` | How many of its changes wait for a review in "Needs you". The changes of a workflow on Suggest are not counted: they show where they apply. |
-| `summary` | The first line of the error of a failed run, else of the reply, cut to 120 characters. |
+| `change` | `{tool, remote, summary}` of the first change in `proposed`, else of the first in `failed`, else of the first in `made`, else null. The summary is cut to 120 characters. |
+| `summary` | The first line of the error of a failed run, cut to 120 characters, else empty. |
 
 `GET /api/v1/live` sends the event `working` with no contents to the member's full sessions when the answer changed, with AI on or off. Its `ready` event has `working: true` for a session that gets them.
 
@@ -118,9 +132,9 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Touch screen | "Stop" and "plan note" are 44 px high, and the whole first line beside "Stop" opens the record. | No effect. |
-| Narrow window or phone | Compact rows. | No effect. |
-| E-ink | "Running" in place of the moving bar. | No effect. |
+| Touch screen | Rows, "Stop" and "plan note" are at least 44 px high, and the whole row beside the buttons opens the record. | No effect. |
+| Narrow window or phone | No time column. | No effect. |
+| E-ink | "Running" in place of the moving bar, and finished rows 56 px high. | No effect. |
 | Reduced motion | "Running" in place of the moving bar. | No effect. |
 | Scoped token | The routes are refused. | No effect. |
 
@@ -144,7 +158,7 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 
 **Permissions.** The member sees only their own runs. Full sessions only; tokens get 403.
 
-**Encryption.** The title and steps are the summaries the server holds. A finished run whose text the server no longer holds has the writer's name as its title and "Done" in place of the reply's line. "Stop" drops sealed text the server held for a session.
+**Encryption.** The title, the steps and a finished run's named change are the summaries the server holds. A finished run whose text the server no longer holds has the writer's name as its title. "Stop" drops sealed text the server held for a session.
 
 **Offline and sync.** The list needs the server. Offline, the last list stays.
 
@@ -177,10 +191,10 @@ Pressing a workflow's or an agent's row opens that workflow with its runs. An AI
 
 ## Design choices
 
-The design screen draws only the desktop row. The compact tile and the phone rows follow the same row with the title first, as a finished row has it, so a row looks the same before and after its run ends.
+The columns have fixed widths, so every title is cut at the same point and the results share a left edge at both sizes. A running row uses the same columns, so a row keeps its place when its run ends. The reply is left out because it repeats what the named change says.
 
 ## Open questions and verification
 
-- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
+- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/finished-counts-the-whole-session`, `working/finished-with-a-question`, `working/finished-with-a-failed-change`, `working/finished-same-failures-in-one-row`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

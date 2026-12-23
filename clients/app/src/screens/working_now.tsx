@@ -1,14 +1,15 @@
 // Working now: the AI work in progress and the last runs that ended, in a
 // widget and in a sheet listing all of it. Loaded when the widget first
 // shows.
-import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { BrowserTask } from "../types";
 import { sitesDone } from "../browser_task";
-import { fmtMinutes, fmtRelative, fmtTime } from "../format";
+import { fmtMinutes, fmtRelative, fmtTime, quotedDays } from "../format";
 import { plainText } from "../markdown";
+import { summaryText } from "../ai_session";
 import { setTodayTab } from "../needs";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
@@ -18,8 +19,6 @@ import { Button } from "~/ui/button";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { useBox } from "~/ui/responsive";
 import { OpenButton, type WidgetProps } from "./widgets";
-
-const writerHue = (kind: WorkItem["writer"]["kind"]) => (kind === "workflow" ? "var(--mark-workflow)" : "var(--mark-agent)");
 
 const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 
@@ -42,21 +41,28 @@ function browserMeta(task: BrowserTask) {
 const browserSteps = (task: BrowserTask) =>
   task.sites.filter((s) => s.step && (s.state === "now" || s.state === "waiting")).map((s) => `${s.site}: ${s.step}`);
 
-// "2 changes" and "3 min", "run 2" and "1 min", or "next run 16:00", with
-// where it runs.
+// "2 changes" and "3 min", "needs you" and "1 min", or "next run 16:00".
 function metaOf(store: Store, item: WorkItem, now: number) {
   const parts: string[] = [];
   if (item.kind === "waiting") {
     parts.push(`next run ${fmtTime(item.next_at, store.timeFormat, store.timezone)}`);
   } else {
     if (item.browser) parts.push(browserMeta(item.browser));
-    if (item.kind === "session" && item.run_number) parts.push(`run ${item.run_number}`);
     if (item.step_count) parts.push(changes(item.step_count));
     const minutes = Math.max(0, Math.floor((now - Date.parse(item.at)) / 60_000));
     parts.push(minutes < 1 ? "just now" : fmtMinutes(minutes));
   }
+  return parts;
+}
+
+// What follows a run's name: "run 2", where it runs, and who does it where
+// the name doesn't say.
+function factsOf(item: WorkItem, name: string) {
+  const parts: string[] = [];
+  if (item.kind === "session" && item.run_number) parts.push(`run ${item.run_number}`);
   const at = where(item);
   if (at) parts.push(at);
+  if (item.writer.name && item.writer.name !== name) parts.push(item.writer.name);
   return parts;
 }
 
@@ -69,12 +75,11 @@ function titleOf(store: Store, item: WorkItem | FinishedItem) {
   return record?.title || plainText(item.title) || writerName(item);
 }
 
-function Row(props: { store: Store; nav: Nav; item: WorkItem; compact: boolean; steps?: number | undefined }) {
+function Row(props: { store: Store; nav: Nav; item: WorkItem; steps?: number | undefined }) {
   const store = useStore(props.store);
   const now = useNow();
   const item = () => props.item;
   const title = () => titleOf(store(), item());
-  const writer = () => (item().writer.kind === "ai" ? writerName(item()) : item().writer.name ?? item().title);
   const open = () => {
     if (item().browser) return () => void attempt(() => import("./browser_task").then((m) => { void m.showBrowserTask(props.store, props.nav, item().id, title()); }));
     const t = item().target;
@@ -84,7 +89,7 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; compact: boolean; 
   const steps = () => {
     const browser = item().browser;
     if (browser) return browserSteps(browser);
-    return props.steps == null ? item().steps : item().steps.slice(-props.steps);
+    return (props.steps == null ? item().steps : item().steps.slice(-props.steps)).map(quotedDays);
   };
   const live = () => {
     const browser = item().browser;
@@ -92,15 +97,14 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; compact: boolean; 
   };
   return (
     <WorkRow
-      hue={writerHue(item().writer.kind)}
-      writer={writer()}
-      title={title() === writer() ? "" : title()}
+      writer={item().writer.kind}
+      name={title()}
+      facts={factsOf(item(), title())}
       meta={metaOf(store(), item(), now())}
       onOpen={open()}
       live={live()}
       steps={steps()}
-      earlierSteps={item().browser ? 0 : item().step_count - steps().length}
-      compact={props.compact}
+      earlierSteps={item().browser || props.steps != null ? 0 : item().step_count - steps().length}
       from={item().handed_by && {
         name: item().handed_by!.name,
         onPlan: item().handed_by!.plan_id ? () => props.nav.page(item().handed_by!.plan_id!) : undefined,
@@ -111,30 +115,50 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; compact: boolean; 
   );
 }
 
-function List(props: { store: Store; nav: Nav; items: WorkItem[]; compact: boolean; steps?: number | undefined; after?: () => HTMLElement | null | undefined }) {
+function List(props: { store: Store; nav: Nav; items: WorkItem[]; steps?: number | undefined; after?: () => HTMLElement | null | undefined }) {
   return (
     <WorkList class="uc-work-list" items={props.items} after={() => props.after?.()}>
-      {(item) => <Row store={props.store} nav={props.nav} item={item()} compact={props.compact} steps={props.steps} />}
+      {(item) => <Row store={props.store} nav={props.nav} item={item()} steps={props.steps} />}
     </WorkList>
   );
 }
 
-// What came of a run that ended, the first of these that applies.
-function outcomeOf(item: FinishedItem): { outcome: string; tone?: "review" | "failed" } {
-  const summary = plainText(item.summary);
-  const review = item.waiting ? `${changes(item.waiting)} to review` : "";
-  if (item.status === "failed") return { outcome: review ? `Failed, ${review}` : summary ? `Failed: ${summary}` : "Failed", tone: "failed" };
-  if (review) return { outcome: review, tone: "review" };
-  if (item.status === "stopped") return { outcome: "Stopped" };
-  return { outcome: summary || (item.made ? `${changes(item.made)} made` : "Done") };
+// What came of a run that ended, the first of these that applies, with the
+// change or the error for a second line.
+function outcomeOf(item: FinishedItem): { result: string; tone?: "quiet" | "review" | "failed"; detail?: string | undefined; more?: number } {
+  const review = item.proposed ? `${item.proposed} to review` : "";
+  if (item.status === "failed") {
+    const error = plainText(item.summary);
+    return { result: "Failed", tone: "failed", detail: review && error ? `${review}. ${error}` : review || error };
+  }
+  const failed = item.failed ? `${item.failed} failed` : "";
+  const change = { detail: item.change ? summaryText(item.change) : undefined, more: (item.proposed || item.failed || item.made) - 1 };
+  const after = (count: string) => (count && change.detail ? { ...change, detail: `${count}. ${change.detail}` } : change);
+  if (item.asks) return { result: "Needs an answer", tone: "review", ...after(review || failed) };
+  if (review) return { result: review, tone: "review", ...change };
+  if (failed && !item.made) return { result: failed, tone: "failed", ...change };
+  const sent = item.sent ? { detail: item.sent === 1 ? "Notification sent" : `${item.sent} notifications sent` } : undefined;
+  if (item.status === "stopped") return { result: "Stopped", ...(item.made ? after(failed) : sent) };
+  if (item.made) return { result: changes(item.made), ...after(failed) };
+  if (sent) return { result: "Notified you", ...(item.sent > 1 ? sent : undefined) };
+  return { result: "No changes", tone: "quiet" };
 }
 
-function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[] }) {
+// The server counts a workflow's runs that left nothing in one row, and those
+// that failed with one error in another. The latest run of such a row
+// changes, so its id is the workflow and the error, which keeps its focus.
+function rowId(item: FinishedItem) {
+  const left = item.asks || item.made || item.sent || item.proposed || item.failed || item.status === "stopped";
+  return item.runs && item.workflow_id && !left ? `${item.workflow_id} ${item.status} ${item.summary}` : item.id;
+}
+
+function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; after?: () => HTMLElement | null | undefined }) {
   const store = useStore(props.store);
   const now = useNow();
+  const rows = () => props.items.map((run) => ({ id: rowId(run), run }));
   const open = (item: FinishedItem) => {
-    if (item.workflow_id) return props.nav.go(`workflows?workflow=${item.workflow_id}`);
-    if (item.waiting) {
+    if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}`);
+    if (item.waiting || item.asks) {
       setTodayTab("needs");
       return props.nav.open("today");
     }
@@ -143,18 +167,22 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[] }) 
     else props.nav.go("settings/history");
   };
   return (
-    <WorkList class="uc-work-ended-list" items={props.items}>
-      {(item) => {
-        const title = () => titleOf(store(), item());
-        const writer = () => item().writer.name ?? undefined;
-        const result = () => outcomeOf(item());
+    <WorkList class="uc-work-ended-list" items={rows()} after={() => props.after?.()}>
+      {(row) => {
+        const item = () => row().run;
+        // Several runs share no record. A workflow's quiet row keeps its
+        // name when a second run joins it.
+        const shared = () => (item().runs ?? 1) > 1 || (item().workflow_id && outcomeOf(item()).tone === "quiet");
+        const title = () => (shared() ? plainText(item().title) : titleOf(store(), item()));
+        const by = () => item().writer.name;
         return (
           <FinishedRow
-            title={title()}
+            writer={item().writer.kind}
+            name={title()}
+            runs={item().runs}
+            facts={by() && by() !== title() ? [by()!] : []}
             when={(now(), fmtRelative(item().at))}
-            writer={writer() === title() ? undefined : writer()}
-            outcome={result().outcome}
-            tone={result().tone}
+            {...outcomeOf(item())}
             onOpen={() => open(item())}
           />
         );
@@ -174,7 +202,7 @@ function AllSheet(props: { store: Store; nav: Nav; open: boolean; onClose: () =>
   };
   return (
     <Sheet open={props.open} onClose={props.onClose} title="Working now" class="working-sheet">
-      <List store={props.store} nav={props.nav} items={all().items} compact={false} />
+      <List store={props.store} nav={props.nav} items={all().items} />
       <Show when={all().next}>
         <Button variant="ghost" size="sm" disabled={loading()} onClick={() => void more()}>Show more</Button>
       </Show>
@@ -194,10 +222,10 @@ const GAP = 8;
 // A tile this tall keeps room for a finished row under the running ones.
 const TALL = 280;
 // A running row before one is measured.
-const ROW = 100;
+const ROW = 70;
 
-// The work in progress, as many rows as fit the tile, compact below a full
-// tile, then the last runs that ended in the room left.
+// The work in progress, as many rows as fit the tile, then the last runs
+// that ended in the room left.
 export function WorkingWidget(props: WidgetProps) {
   const store = useStore(props.store);
   onCleanup(watchWorking(props.store));
@@ -207,12 +235,11 @@ export function WorkingWidget(props: WidgetProps) {
   const used = useBox(running);
   const all = () => (store(), working(props.store));
   const [open, setOpen] = createSignal(false);
-  const compact = () => props.size() !== "full";
-  // The tallest row drawn since the list or the layout last changed. It only
+  // The tallest row drawn since the list or the width last changed. It only
   // grows until then, so a tall row that is dropped for its height stays out.
   const [row, setRow] = createSignal(0);
   createEffect<string>((before) => {
-    const list = `${compact()} ${all().items.map((i) => i.id).join()}`;
+    const list = `${box().width} ${all().items.map((i) => i.id).join()}`;
     used();
     const drawn = [...(running()?.querySelectorAll<HTMLElement>(".uc-work") ?? [])].map((r) => r.offsetHeight);
     setRow((last) => Math.max(list === before ? last : 0, ...drawn));
@@ -221,44 +248,51 @@ export function WorkingWidget(props: WidgetProps) {
   const px = (name: string) => parseFloat(getComputedStyle(root()!).getPropertyValue(name)) || 0;
   // The heading line and "+N more" are each as tall as a small button.
   const line = () => px("--btn-h-sm");
+  const endedRow = (item: FinishedItem) => px(outcomeOf(item).detail ? "--uc-ended-two" : "--uc-ended-one");
   const shown = () => {
     const { count, items, finished } = all();
     if (!box().height) return items.slice(0, 2);
     const rows = (room: number) => Math.max(1, Math.floor((room + GAP) / ((row() || ROW) + GAP)));
-    const room = box().height - PAD - (finished.length && box().height >= TALL ? GAP + line() + px("--uc-ended-row") : 0);
+    const room = box().height - PAD - (finished.length && box().height >= TALL ? GAP + line() + endedRow(finished[0]!) : 0);
     const fit = rows(room);
     return items.slice(0, count > fit ? rows(room - GAP - line()) : fit);
   };
-  // The room under the running rows. None until they are measured, so the
-  // runs that ended never push past the tile.
+  // The room under the running rows, none until they are measured. useBox rounds down, so the
+  // running rows can be up to 1px taller.
   const left = () => {
     if (!all().items.length) return box().height - PAD;
-    return used().height ? box().height - PAD - used().height - GAP : 0;
+    return used().height ? box().height - PAD - (used().height + 1) - GAP : 0;
   };
-  const ended = () => {
+  const ended = createMemo<FinishedItem[]>((before) => {
     const { items, finished } = all();
     if (!box().height) return finished.slice(0, 3);
-    return finished.slice(0, Math.max(items.length ? 0 : 1, Math.floor((left() - line()) / px("--uc-ended-row"))));
-  };
+    // The first running row is not measured yet: as many rows as before, so
+    // the focused one stays.
+    if (items.length && !used().height) return finished.slice(0, before.length);
+    let room = left() - line();
+    const over = finished.findIndex((item) => (room -= endedRow(item)) < 0);
+    return over < 0 ? finished : finished.slice(0, Math.max(items.length ? 0 : 1, over));
+  }, []);
   return (
     <WidgetBody class="working-widget" ref={setRoot}>
       <OpenButton head={props.head} label="Open Today" onOpen={() => props.nav.open("today")} />
       <div class="working-widget-running" ref={setRunning} hidden={!all().items.length}>
-        <List store={props.store} nav={props.nav} items={shown()} compact={compact()} steps={1} after={() => root()?.querySelector<HTMLElement>(".uc-work-ended-list > li") ?? root()} />
+        <List store={props.store} nav={props.nav} items={shown()} steps={1} after={() => root()?.querySelector<HTMLElement>(".uc-work-ended-list > li") ?? root()} />
         <Show when={all().count > shown().length}>
           <Button variant="ghost" size="sm" class="working-now-more" onClick={() => setOpen(true)}>+{all().count - shown().length} more</Button>
         </Show>
       </div>
-      {/* Where no row fits, the heading line alone still leads to them. */}
-      <Show when={ended().length || (all().finished.length && left() >= line())}>
-        <section>
+      {/* Where no row fits, the heading line alone still leads to them. Hidden
+          rather than removed, so that the list can hand its focus on. */}
+      <Show when={all().finished.length}>
+        <section hidden={!ended().length && left() < line()}>
           <div class="working-ended-head">
             <WidgetHeading>Recently finished</WidgetHeading>
             <Show when={all().finished.length > ended().length}>
               <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>Show all</Button>
             </Show>
           </div>
-          <FinishedList store={props.store} nav={props.nav} items={ended()} />
+          <FinishedList store={props.store} nav={props.nav} items={ended()} after={() => root()?.querySelector<HTMLElement>(".uc-work") ?? root()} />
         </section>
       </Show>
       <Show when={!all().items.length && !all().finished.length && all().status !== "waiting"}>

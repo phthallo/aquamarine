@@ -1,6 +1,7 @@
 import { createComputed, createEffect, createMemo, For, on, Show, type Accessor, type JSX } from "solid-js"
+import { Dynamic } from "solid-js/web"
+import { Bot, MessageCircle, Workflow } from "lucide-solid"
 
-import { cn } from "~/lib/utils"
 import { Button } from "~/ui/button"
 
 import "../styles/work-row.css"
@@ -48,20 +49,36 @@ export function WorkList<T extends { id: string }>(props: {
   )
 }
 
-// One piece of AI work in progress: the writer's dot and name, what it is
-// doing, how far along it is, Stop, and the steps it has taken, the latest
-// one bold while it runs. While it runs, a moving bar under the first line;
+// Who did a piece of work: a workflow, an agent, or the AI the member asked.
+export type WorkWriter = "workflow" | "agent" | "ai"
+
+const WRITERS = {
+  workflow: { icon: Workflow, label: "Workflow" },
+  agent: { icon: Bot, label: "Agent" },
+  ai: { icon: MessageCircle, label: "You asked" },
+}
+
+const WriterIcon = (props: { kind: WorkWriter }) => (
+  <span class="uc-work-icon" data-writer={props.kind} role="img" aria-label={WRITERS[props.kind].label}>
+    <Dynamic component={WRITERS[props.kind].icon} size={16} aria-hidden="true" />
+  </span>
+)
+
+// The rows of work in progress and of work that ended share one grid
+// (work-row.css): icon, name, result, time. In a narrow container the time
+// goes. A row's other lines start where the name does.
+
+// One piece of AI work in progress: how far along it is in the result's
+// column, Stop in the time's. While it runs, a moving bar is its last line;
 // the bar has no end because a run's length is not known ahead, so without
-// motion the word "Running" stands in for it. `compact` (phones, narrow
-// tiles) puts the time and the writer under the title and leaves the steps
-// out. Colours and spacing come from the `--uc-*` tokens in work-row.css.
+// motion the word "Running" stands in for it.
 export type WorkRowProps = {
-  // The writer's hue, beside its name: a CSS colour.
-  hue: string
-  writer: string
-  // Empty where the writer's name says it all.
-  title: string
-  // How far along, such as "3 changes" and "2 min", or "next run 16:00".
+  writer: WorkWriter
+  name: string
+  // Quiet facts after the name, such as the writer where the name is another.
+  facts: string[]
+  // How far along, such as "3 changes" and "2 min", or "next run 16:00". The
+  // last is left out first where the line is short.
   meta: string[]
   // Opens what the work is on, where that can be opened.
   onOpen?: (() => void) | undefined
@@ -75,63 +92,64 @@ export type WorkRowProps = {
   // The agent that handed this work on, and how to open their plan note.
   from?: { name: string; onPlan?: (() => void) | undefined } | undefined
   stopping?: boolean
-  compact?: boolean
-  class?: string
 }
 
-// A piece of AI work that ended: its title and when, over what came of it.
-// `tone` marks an outcome that waits for the member, or a failure; `writer`
-// is given where the title doesn't say who did it.
-export function FinishedRow(props: { title: string; when: string; writer?: string | undefined; outcome: string; tone?: "review" | "failed" | undefined; onOpen: () => void }) {
+// A piece of AI work that ended: its name, what came of it and when, and a
+// second line with the change or the error where there is one. `runs` is how
+// many the row stands for. `more` counts the changes `detail` doesn't name.
+export function FinishedRow(props: {
+  writer: WorkWriter
+  name: string
+  runs?: number | undefined
+  facts: string[]
+  result: string
+  tone?: "quiet" | "review" | "failed" | undefined
+  when: string
+  detail?: string | undefined
+  more?: number
+  onOpen: () => void
+}) {
   return (
     <li>
-      <button type="button" class="uc-work-ended" onClick={() => props.onOpen()}>
-        <span class="uc-work-ended-title">{props.title}</span>
-        <span class="uc-work-when">{props.when}</span>
-        <span class="uc-work-result">
-          <Show when={props.writer}><span>{props.writer}</span></Show>
-          <span class={cn("uc-work-outcome", props.tone)}>{props.outcome}</span>
+      <button type="button" class="uc-work-row uc-work-ended" data-tone={props.tone} data-lines={props.detail ? 2 : 1} onClick={() => props.onOpen()}>
+        <WriterIcon kind={props.writer} />
+        <span class="uc-work-name">
+          <span class="uc-work-called">
+            <span class="uc-work-title">{props.name}</span>
+            <Show when={(props.runs ?? 1) > 1}>
+              <span class="uc-work-fact" aria-hidden="true">×{props.runs}</span>
+              <span class="sr-only">{props.runs} runs</span>
+            </Show>
+          </span>
+          <For each={props.facts}>{(fact) => <span class="uc-work-fact">{fact}</span>}</For>
         </span>
+        <span class="uc-work-result">{props.result}</span>
+        <span class="uc-work-when">{props.when}</span>
+        <Show when={props.detail}>
+          <span class="uc-work-detail"><span>{props.detail}</span><Show when={props.more}><span class="uc-work-more">, and {props.more} more</span></Show></span>
+        </Show>
       </button>
     </li>
   )
 }
 
 export function WorkRow(props: WorkRowProps) {
-  const name = () => props.title || props.writer
-  const title = (text: () => string) => (
-    <Show when={props.onOpen} fallback={<span class="uc-work-title">{text()}</span>}>
-      <button type="button" class="uc-work-title uc-work-open" onClick={() => props.onOpen?.()}>{text()}</button>
-    </Show>
-  )
-  const meta = (writer: () => string) => (
-    <span class="uc-work-meta">
-      <Show when={props.live}><span class="uc-work-running">Running</span></Show>
-      <For each={props.meta}>{(fact) => <span>{fact}</span>}</For>
-      {/* Last, so it is the first left out where the line is short. */}
-      <Show when={writer()}><span class="uc-work-by">{writer()}</span></Show>
-    </span>
-  )
   return (
-    <li class={cn("uc-work", props.compact && "compact", props.class)} style={{ "--uc-work-hue": props.hue }}>
-      <div class="uc-work-head">
-        <span class="uc-dot" aria-hidden="true" />
-        <Show when={props.compact} fallback={
-          <>
-            <p class="uc-work-what"><b>{props.writer}</b><Show when={props.title}>{title(() => props.title)}</Show></p>
-            {meta(() => "")}
-          </>
-        }>
-          <p class="uc-work-what">{title(name)}{meta(() => (props.title ? props.writer : ""))}</p>
-        </Show>
-        {/* Not `disabled`, which would drop the focus. */}
-        <Button variant="outline" size="sm" class="uc-work-stop" aria-disabled={props.stopping || undefined} aria-label={`Stop ${name()}`} onClick={() => { if (!props.stopping) props.onStop() }}>
-          Stop
-        </Button>
-      </div>
-      <Show when={props.live}>
-        <div class="meter uc-work-bar" role="progressbar" aria-label={`${name()}, running`}><span class="meter-fill" /></div>
-      </Show>
+    <li class="uc-work-row uc-work">
+      <WriterIcon kind={props.writer} />
+      <p class="uc-work-name">
+        <span class="uc-work-called">
+          <Show when={props.onOpen} fallback={<span class="uc-work-title">{props.name}</span>}>
+            <button type="button" class="uc-work-title uc-work-open" onClick={() => props.onOpen?.()}>{props.name}</button>
+          </Show>
+        </span>
+        <For each={props.facts}>{(fact) => <span class="uc-work-fact">{fact}</span>}</For>
+      </p>
+      <p class="uc-work-meta"><For each={props.meta}>{(fact) => <span>{fact}</span>}</For></p>
+      {/* Not `disabled`, which would drop the focus. */}
+      <Button variant="outline" size="sm" class="uc-work-stop" aria-disabled={props.stopping || undefined} aria-label={`Stop ${props.name}`} onClick={() => { if (!props.stopping) props.onStop() }}>
+        Stop
+      </Button>
       <Show when={props.from}>
         {(from) => (
           <p class="uc-work-from">
@@ -142,11 +160,15 @@ export function WorkRow(props: WorkRowProps) {
           </p>
         )}
       </Show>
-      <Show when={!props.compact && props.steps?.length}>
+      <Show when={props.steps?.length}>
         <Show when={props.earlierSteps}><p class="uc-work-earlier">{props.earlierSteps} earlier</p></Show>
         <ol class="uc-work-steps" start={(props.earlierSteps ?? 0) + 1}>
           <For each={props.steps}>{(step, i) => <li aria-current={props.live && i() === props.steps!.length - 1 ? "step" : undefined}>{step}</li>}</For>
         </ol>
+      </Show>
+      <Show when={props.live}>
+        <div class="meter uc-work-bar" role="progressbar" aria-label={`${props.name}, running`}><span class="meter-fill" /></div>
+        <p class="uc-work-running">Running</p>
       </Show>
     </li>
   )

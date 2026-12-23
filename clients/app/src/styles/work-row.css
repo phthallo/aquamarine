@@ -1,76 +1,84 @@
 /* Working now rows (ui/work-row.tsx). A theme can set the --uc-* tokens. */
-.uc-work-list {
-  --uc-work-gap: 8px;
-  --uc-work-pad: 10px 12px;
-  --uc-work-bg: var(--bg);
-  --uc-work-edge: var(--line);
-  --uc-dot: 8px;
-  /* Where the title starts, past the dot. */
-  --uc-work-text: calc(var(--uc-dot) + 8px);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--uc-work-gap);
+.working-widget, .working-sheet {
+  /* Sized by the longest texts, with room for a wider font: "Needs an answer"
+     alone, and beside a time also "next run 12:59 pm" and "12 changes,
+     12 min". 117px, 150px and 78px at 13px text. */
+  --uc-work-narrow: calc(9 * var(--text-sm));
+  --uc-work-columns: 18px minmax(0, 1fr) calc(11.5 * var(--text-sm)) calc(6 * var(--text-sm));
+  --uc-work-column-gap: 10px;
+  /* A row's text lines up with what is around the list, and its hover fill
+     reaches past it. */
+  --uc-work-inset: 8px;
+  /* A finished row's height with one line and with two. The widget counts the
+     rows that fit by these, so no line wraps. */
+  --uc-ended-one: 32px;
+  --uc-ended-two: 50px;
 }
-.uc-work {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: var(--uc-work-pad);
-  border: 1px solid var(--uc-work-edge);
-  border-radius: var(--radius-lg);
-  background: var(--uc-work-bg);
-  min-width: 0;
+.working-widget, .working-sheet .uc-sheet-body { container-type: inline-size; }
+.uc-work-list, .uc-work-ended-list { list-style: none; margin: 0; padding: 0; }
+.uc-work-list { display: flex; flex-direction: column; gap: 8px; }
+.uc-work-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--uc-work-columns);
+  column-gap: var(--uc-work-column-gap);
+  align-items: center;
+  margin-inline: calc(-1 * var(--uc-work-inset));
+  padding: 6px var(--uc-work-inset);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--ink-2);
 }
-.uc-work-head { display: flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; }
-.uc-work-head > .uc-dot { flex: none; width: var(--uc-dot); height: var(--uc-dot); border-radius: 50%; background: var(--uc-work-hue, var(--accent)); }
-.uc-work-what { flex: 1; min-width: 0; margin: 0; display: flex; gap: 2px 8px; }
-.uc-work-what > b { flex: none; max-width: 50%; }
-.uc-work-what > :is(b, .uc-work-title) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.uc-work-title { color: var(--ink); }
-/* One line: a fact with no room for it is left out, not cut. */
-.uc-work-meta { flex: 0 1 auto; display: flex; flex-wrap: wrap; column-gap: 12px; min-width: 0; height: 1lh; overflow: hidden; font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.uc-work-row > * { grid-column: 2 / -1; min-width: 0; }
+.uc-work-icon { grid-area: 1 / 1; display: flex; justify-content: center; }
+.uc-work-icon[data-writer="workflow"] { color: var(--mark-workflow); }
+.uc-work-icon[data-writer="agent"] { color: var(--mark-agent); }
+/* One line: a fact with no room for it wraps below and is left out, not cut. */
+.uc-work-name, .uc-work-meta { display: flex; flex-wrap: wrap; height: 1lh; margin: 0; overflow: hidden; }
+.uc-work-name { grid-area: 1 / 2; column-gap: 8px; font-size: var(--text-base); }
+.uc-work-called { display: flex; gap: 6px; min-width: 0; max-width: 100%; }
+.uc-work-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--ink); }
+.uc-work-fact { flex: none; white-space: nowrap; font-size: var(--text-sm); color: var(--ink-2); }
+.uc-work-meta { grid-area: 1 / 3; font-variant-numeric: tabular-nums; }
 .uc-work-meta > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.uc-work-meta > .uc-work-by { max-width: 50%; }
-.uc-work-head > .uc-work-meta { flex: none; max-width: 50%; }
+.uc-work-meta > * + *::before { content: ",\00a0"; }
 .uc-work-open { border: 0; padding: 0; background: none; font: inherit; cursor: pointer; text-align: left; }
-@media (hover: hover) and (pointer: fine) { .uc-work-open:hover { text-decoration: underline; } }
-.uc-work-stop { flex: none; }
+/* The name's line clips an outline of its own. */
+.uc-work-title.uc-work-open { font-weight: 550; }
+.uc-work-title.uc-work-open:focus-visible { outline: none; }
+.uc-work-name:has(.uc-work-open:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .uc-work-ended:hover, .uc-work:has(.uc-work-title.uc-work-open:hover) { background: var(--state-hover); }
+}
+.uc-work-stop { grid-area: 1 / 4; justify-self: end; }
 .uc-work-stop[aria-disabled="true"] { color: var(--ink-3); cursor: default; }
-.uc-work-from { display: flex; align-items: center; gap: 12px; margin: 0; padding-left: var(--uc-work-text); font-size: var(--text-xs); color: var(--ink-2); }
+.uc-work-from { display: flex; align-items: center; gap: 12px; margin: 0; }
 .uc-work-from .uc-work-open { color: var(--link); }
-.uc-work-earlier { margin: 0; padding-left: var(--uc-work-text); font-size: var(--text-xs); color: var(--ink-3); }
-.uc-work-steps { margin: 0; padding-left: var(--uc-work-text); display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); color: var(--ink-2); }
+.uc-work-earlier { margin: 0; color: var(--ink-3); }
+.uc-work-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .uc-work-steps > li { overflow-wrap: anywhere; }
-.uc-work-steps > li[aria-current="step"] { color: var(--ink); font-weight: 600; }
+.uc-work-steps > li[aria-current="step"] { color: var(--ink); }
 
-/* Compact: the title over the time and the writer, no steps. */
-.uc-work.compact .uc-work-what { flex-direction: column; }
-.uc-work.compact .uc-work-title { max-width: 100%; font-weight: 600; }
+/* Runs that ended (FinishedRow). */
+.uc-work-ended { width: calc(100% + 2 * var(--uc-work-inset)); height: var(--uc-ended-one); padding-block: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; align-content: center; }
+.uc-work-ended[data-lines="2"] { height: var(--uc-ended-two); }
+.uc-work-result { grid-area: 1 / 3; }
+.uc-work-when { grid-area: 1 / 4; text-align: right; font-variant-numeric: tabular-nums; }
+.uc-work-result, .uc-work-when, .uc-work-detail > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uc-work-detail { display: flex; }
+.uc-work-detail > :last-child:not(:first-child) { flex: none; white-space: pre; }
+.uc-work-ended[data-tone="quiet"] .uc-work-title { font-weight: 400; color: var(--ink-2); }
+.uc-work-ended[data-tone="quiet"] .uc-work-result { color: var(--ink-3); }
+.uc-work-ended[data-tone="review"] .uc-work-result { font-weight: 600; color: var(--ink); }
+.uc-work-ended[data-tone="failed"] .uc-work-result { font-weight: 600; color: var(--danger); }
 
-/* Runs that ended (FinishedRow): two quiet lines. The widget counts the rows
-   that fit by --uc-ended-row, so both lines stay on one line each. */
-.working-widget, .uc-work-ended-list { --uc-ended-row: 44px; }
-.uc-work-ended-list { list-style: none; margin: 0; padding: 0; }
-.uc-work-ended { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: baseline; column-gap: 12px; width: 100%; height: var(--uc-ended-row); padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm); line-height: 1.35; color: var(--ink-2); text-align: left; cursor: pointer; }
-.uc-work-ended-title { color: var(--ink); }
-.uc-work-ended-title, .uc-work-result > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.uc-work-when { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.uc-work-result { grid-column: 1 / -1; display: flex; gap: 12px; min-width: 0; font-size: var(--text-xs); }
-.uc-work-result > :not(.uc-work-outcome) { flex: none; max-width: 50%; }
-.uc-work-outcome { min-width: 0; }
-.uc-work-outcome.review { color: var(--ink); font-weight: 600; }
-.uc-work-outcome.failed { color: var(--danger); font-weight: 600; }
-@media (hover: hover) and (pointer: fine) { .uc-work-ended:hover .uc-work-ended-title { text-decoration: underline; } }
-
+.uc-work-running { margin: 0; }
 /* The bar has no end: a short segment moves along it while the run goes.
    A still one would read as a share done, so without motion the word
    "Running" shows in its place. */
-.uc-work-bar { display: none; position: relative; overflow: hidden; }
-.uc-work-bar > .meter-fill { position: absolute; inset: 0 auto 0 0; width: 30%; background: var(--uc-work-hue, var(--accent)); transform: none; }
+.uc-work-bar { display: none; position: relative; overflow: hidden; height: 3px; margin-top: 6px; }
+.uc-work-bar > .meter-fill { position: absolute; inset: 0 auto 0 0; width: 30%; background: var(--accent); transform: none; }
 :root:not([data-motion="off"], [data-eink="on"]) .uc-work-bar { display: block; }
 :root:not([data-motion="off"], [data-eink="on"]) .uc-work-bar > .meter-fill { animation: uc-work-move 1.6s var(--ease-out, ease) infinite; }
 :root:not([data-motion="off"], [data-eink="on"]) .uc-work-running { display: none; }
@@ -79,24 +87,49 @@
 /* The Working now widget and its sheet (screens/working_now.tsx). A ghost
    button's text lines up with the rows' edge. */
 .working-now-more { align-self: flex-start; margin-left: calc(-1 * var(--btn-pad-sm)); }
-.working-ended-head > button { margin-right: calc(-1 * var(--btn-pad-sm)); }
 .working-widget, .working-widget-running { display: flex; flex-direction: column; gap: 8px; }
 .working-widget-running[hidden] { display: none; }
-/* A compact tile has room for more rows without it. */
-.working-widget-running .uc-work.compact .uc-work-from { display: none; }
-.working-ended-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--btn-h-sm); }
+.working-ended-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--uc-work-column-gap); min-height: var(--btn-h-sm); }
 .working-ended-head > .widget-heading { margin: 0; }
+.working-ended-head > button { margin-right: calc(-1 * var(--btn-pad-sm)); }
+/* The body scrolls, so it would cut the rows' hover fill. */
+.working-sheet .uc-sheet-body { margin-inline: calc(-1 * var(--uc-work-inset)); padding-inline: var(--uc-work-inset); }
 .working-sheet .uc-work-list:not(:empty) + section { margin-top: 12px; }
 
-@media (pointer: coarse) {
-  .uc-work-stop { min-width: 44px; }
-  /* The whole first line opens the record, beside Stop. */
-  .uc-work-head { position: relative; min-height: 44px; }
-  .uc-work-head .uc-work-open::after { content: ""; position: absolute; inset: 0; }
-  .uc-work-stop { position: relative; z-index: 1; }
-  .uc-work-from .uc-work-open { min-width: 44px; min-height: 44px; }
+/* Narrow: no time, the facts of a running row under its name, and Stop and
+   "Show all" on the results' left edge. In em, so that the larger text of
+   e-ink takes this layout in a wider tile: 420px, and 476px there. */
+@container (max-width: 28em) {
+  .uc-work-row { grid-template-columns: 18px minmax(0, 1fr) var(--uc-work-narrow); }
+  .uc-work-when, .uc-work-more { display: none; }
+  .uc-work-meta { grid-area: 2 / 2 / auto / -1; }
+  .uc-work-stop { grid-area: 1 / 3; justify-self: start; }
+  .working-ended-head { grid-template-columns: minmax(0, 1fr) var(--uc-work-narrow); }
+  .working-ended-head > button { justify-self: start; margin-inline: calc(-1 * var(--btn-pad-sm)); }
+  /* A small tile has room for more rows without these. */
+  .working-widget-running :is(.uc-work-from, .uc-work-steps) { display: none; }
 }
 
-/* E-ink: borders for emphasis, taller rows for a finger. */
-:root[data-eink="on"] .uc-work { border-color: var(--ink); }
-:root[data-eink="on"] :is(.working-widget, .uc-work-ended-list) { --uc-ended-row: 56px; }
+@media (pointer: coarse) {
+  .working-widget, .working-sheet { --uc-ended-one: 44px; --uc-ended-two: 52px; }
+  .uc-work { grid-template-rows: minmax(44px, auto); }
+  /* The whole row opens the record, except for its other buttons. */
+  .uc-work-title.uc-work-open::after { content: ""; position: absolute; inset: 0; }
+  .uc-work-stop, .uc-work-from .uc-work-open { position: relative; z-index: 1; min-width: 44px; min-height: 44px; }
+}
+
+/* E-ink: black icons, and taller rows for a finger. */
+:root[data-eink="on"] .uc-work-icon { color: var(--ink); }
+:root[data-eink="on"] :is(.working-widget, .working-sheet) { --uc-ended-one: 56px; --uc-ended-two: 56px; }
+
+/* The smallest tiles, where a name beside the result would keep only a word:
+   the result goes under the name, in place of the change or the error, and
+   Stop under how far along the run is. 285px, and 323px on e-ink. */
+@container pane (width < 19em) {
+  .working-widget { --uc-ended-one: var(--uc-ended-two); }
+  .working-widget .uc-work-row { grid-template-columns: 18px minmax(0, 1fr); }
+  .working-widget .uc-work-result { grid-area: 2 / 2; }
+  .working-widget .uc-work-detail { display: none; }
+  .working-widget .uc-work-stop { grid-area: 3 / 2; margin-top: 4px; }
+  .working-widget .working-ended-head { grid-template-columns: minmax(0, 1fr) auto; }
+}
