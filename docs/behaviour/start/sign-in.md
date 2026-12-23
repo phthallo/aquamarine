@@ -74,11 +74,13 @@ An empty email address (only spaces) shows "Enter your email address." under the
 
 ### Finishing
 
-On success the server answers with a device token, the user (if they have a profile) and their workspaces. The app saves the token on this device (on desktop in the system keychain, where a token from an earlier version is moved out of the app's own storage; if the keychain fails, the token stays in memory and the next launch asks to sign in again), then:
+On success the server answers with a device token, the user (if they have a profile) and their workspaces. The app saves the token on this device (on desktop in the system keychain, where a token from an earlier version is moved out of the app's own storage; if the keychain fails, the token stays in memory and the next launch asks to sign in again, even if the keychain still holds the token of an earlier sign-in), then:
 
 1. A new identity with no profile goes to the profile screen.
 2. A user with one workspace gets it chosen at once.
 3. A user with several, or none, sees the workspace screen.
+
+A session also ends when the keychain turns out to have no token, at launch or after it is unlocked. The offline copy stays on this device but is hidden until the next sign-in. If the same person signs in, they see their records at once and return to the workspace they had open. If someone else signs in, the copy is removed and their own records show once the server has answered. Unsent changes are kept for the person who made them and are sent after that person signs in again. One kind is lost: changes made before the app knew who was signed in, such as when the server didn't answer after the first sign-in on this device. The app can't tell whose they are, and the next person to sign in after the session ended doesn't get them; they are deleted. When someone signs in in the main window, the launcher window ends the session it had and opens the new one. A keychain that is only locked doesn't end the session, and the app keeps showing the copy.
 
 Sign-in does not go through the outbox ([records and sync](../foundations/records-and-sync.md)): it waits for the server. A failure leaves the user on the screen with an error; nothing is saved. Errors on the email and code steps show under the button; errors on the GitHub steps show in place of the waiting text.
 

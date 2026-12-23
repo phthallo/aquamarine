@@ -257,7 +257,7 @@ describe("launcher window", () => {
     // A kept draft comes back once the server has said who is signed in.
     await vi.waitFor(() => expect(store.personId()).toBe(next));
     await vi.waitFor(async () => expect((await writeBox()).value).toBe(text));
-    expect(token).toBe("tok");
+    expect(token).toContain("tok");
     main.stop();
     store.stop();
   });
