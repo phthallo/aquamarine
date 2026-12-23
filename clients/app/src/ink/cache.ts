@@ -8,15 +8,18 @@
 // are sent in order; one the server could not be reached for waits in the
 // copy, sealed as it would have been sent, and is sent again on the next
 // load or sync. A write that could not be sealed (keys not loaded) waits in
-// memory only.
+// memory only, and is sealed on a later sync.
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { ApiError } from "../api";
 import { keysFor } from "../collection_keys";
-import { database, request } from "../idb";
+import { request } from "../idb";
 import type { Store } from "../store";
+import { staysQueued } from "../store/outbox";
+import { QUIET_CHANGE, webLocks } from "../store/shared";
 import type { Change } from "../types";
 import { onInkChange } from "./feed";
 import type { InkData } from "./group";
+import { targets, waitingKeys } from "./waiting";
 
 export type TargetKind = "page" | "task" | "event" | "day" | "record";
 // What a group is on. `field` is the part of it: an event's "block" or
@@ -46,41 +49,119 @@ export interface InkGroup {
 
 type Raw = Record<string, unknown>;
 // A write waiting to be sent: the request body, sealed when it had to be.
-type Op = { method: "POST"; id: string; body: Raw } | { method: "DELETE"; id: string };
-interface Kept { rows: Raw[]; pending: Op[]; at: number }
+// `uid` tells it from every other write, so that two tabs can match theirs.
+type Op = { uid: string; id: string } & ({ method: "POST"; body: Raw } | { method: "DELETE" });
+// One that is not sealed yet.
+type Held = { uid: string; id: string; method: "POST"; body: { data: InkData; target: Target } };
+// `done`: the last writes that were sent or withdrawn, by `uid`. Only these
+// are known not to wait any more: the browser can clear the copy.
+interface Kept { rows: Raw[]; pending: Op[]; done?: string[]; at: number }
 
-const targets = database("aquamarine-ink", "targets");
 // Targets kept on the device; the least recently opened go first.
 const KEPT = 200;
+const DONE = 500;
 const PAGE = 200;
+// How long sending waits for the device copy to answer.
+const COPY_WAIT = 1000;
 
-async function readKept(key: string): Promise<Kept | undefined> {
-  try {
-    return await targets.transaction("readonly", (store) => request(store.get(key) as IDBRequest<Kept | undefined>));
-  } catch { return undefined; }
+const answered = (copy: Promise<unknown>) => Promise.race([copy, new Promise((r) => setTimeout(r, COPY_WAIT))]);
+
+// The copy at `key`. Writes kept before they had a `uid` get one that every
+// tab reads alike.
+async function kept(store: IDBObjectStore, key: string): Promise<Kept | undefined> {
+  const copy = await request(store.get(key) as IDBRequest<Kept | undefined>);
+  for (const op of copy?.pending ?? []) op.uid ??= `${op.method} ${op.id}`;
+  return copy;
 }
 
-async function writeKept(key: string, kept: Kept) {
+// Joins what this tab has with the device copy, in one transaction, so that
+// tabs never overwrite each other's waiting writes. `dropped`: another tab
+// sent or withdrew a write that waited here. `added`: another tab left one,
+// which waits here too now.
+async function writeKept(e: Entry) {
+  let dropped = false;
+  let added = false;
   try {
-    await targets.transaction("readwrite", async (store) => {
-      await request(store.put(kept, key));
+    await targets.transaction("readwrite", async (store, tx) => {
+      const committed = new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      // Where a request below fails first, nothing awaits it.
+      committed.catch(() => {});
+      const copy = await kept(store, e.key);
+      const done = new Set([...(copy?.done ?? []), ...e.done]);
+      const mine = e.pending.filter((op) => op === e.current || !done.has(op.uid));
+      dropped = mine.length < e.pending.length;
+      const own = new Set(mine.map((op) => op.uid));
+      const others = (copy?.pending ?? []).filter((op) => !own.has(op.uid) && !done.has(op.uid));
+      added = others.length > 0;
+      e.pending = [...others, ...mine];
+      const saved = new Set(e.pending.map((op) => op.uid));
+      const told = [...e.done];
+      await request(store.put({ rows: e.rows, pending: e.pending, done: [...done].slice(-DONE), at: Date.now() } satisfies Kept, e.key));
       const all = await request(store.getAll() as IDBRequest<Kept[]>);
-      if (all.length <= KEPT) return;
-      const keys = await request(store.getAllKeys());
-      // Never drop a target with writes still to send.
-      const old = keys.map((k, i) => [k, all[i]] as const).filter(([, k]) => !k.pending.length).sort((a, b) => a[1].at - b[1].at);
-      for (const [k] of old.slice(0, all.length - KEPT)) store.delete(k);
+      if (all.length > KEPT) {
+        const keys = await request(store.getAllKeys());
+        // Never drop a target with writes still to send.
+        const old = keys.map((k, i) => [k, all[i]] as const).filter(([, k]) => !k.pending.length).sort((a, b) => a[1].at - b[1].at);
+        for (const [k] of old.slice(0, all.length - KEPT)) store.delete(k);
+      }
+      await committed;
+      e.saved = saved;
+      for (const uid of told) e.done.delete(uid);
     });
   } catch { /* kept for this session only */ }
+  return { dropped, added };
 }
 
-interface Entry { scope: Scope; list: Accessor<InkGroup[]>; set: Setter<InkGroup[]>; rows: Raw[]; pending: Op[]; held: Op[]; loading: Promise<void> | null }
+// One tab at a time sends a scope's writes, so that a write is never sent
+// by a second tab while the first waits for its answer.
+function alone<T>(e: Entry, work: () => Promise<T>): Promise<T> {
+  const locks = webLocks();
+  return locks ? locks.request(`aquamarine-ink:${e.key}`, {}, work) as Promise<T> : Promise.resolve().then(work);
+}
 
-const unreachable = (e: unknown) => e instanceof ApiError && e.unreachable;
+interface Entry {
+  scope: Scope;
+  key: string;
+  // The server and workspace the scope is in: its writes go nowhere else.
+  workspace: string;
+  list: Accessor<InkGroup[]>;
+  set: Setter<InkGroup[]>;
+  rows: Raw[];
+  pending: Op[];
+  // The waiting write being sent.
+  current: Op | null;
+  // Writes of `pending` that the device copy holds.
+  saved: Set<string>;
+  // Writes sent or withdrawn that the device copy may still hold.
+  done: Set<string>;
+  held: Held[];
+  loading: Promise<void> | null;
+  // The device copy was read. Until then it can hold writes this session has
+  // not seen, so it is not written.
+  read: boolean;
+  reading: Promise<boolean> | null;
+  // Groups added or removed before the device copy was read: what it says of
+  // them is out of date.
+  touched: Set<string>;
+  // `rows` are the server's, newer than the device copy's.
+  refreshed: boolean;
+  sending: Promise<boolean> | null;
+}
 
 // Whether a group belongs to what a scope shows.
 function within(scope: Scope, g: { target_kind: string; target_id: string; extension_id?: string }) {
   return g.target_kind === scope.kind && (!scope.id || g.target_id === scope.id) && (!scope.extension || g.extension_id === scope.extension);
+}
+
+// Reads back `InkCache.key` without its workspace.
+function scopeOf(key: string): Scope {
+  const [, kind, rest] = /^(\w+):(.*)$/s.exec(key)!;
+  const end = kind === "record" ? rest.lastIndexOf(":") : -1;
+  const id = end < 0 ? rest : rest.slice(0, end);
+  return { kind: kind as TargetKind, ...(id !== "*" && { id }), ...(end >= 0 && { extension: rest.slice(end + 1) }) };
 }
 
 // The target a waiting write is for: kept with it while it could not be
@@ -96,16 +177,36 @@ export class InkCache {
 
   constructor(private store: Store) {
     const stopFeed = onInkChange((c) => this.heard(c));
-    const online = () => this.retry();
+    const online = () => { this.retry(); void this.sendKept(); };
     window.addEventListener("online", online);
-    this.stop = () => { stopFeed(); window.removeEventListener("online", online); };
+    let workspace = this.workspace();
+    let synced = store.syncedAt;
+    const changed = () => {
+      if (workspace !== this.workspace()) {
+        workspace = this.workspace();
+        this.returned();
+      } else if (synced !== store.syncedAt) {
+        this.retry();
+      }
+      synced = store.syncedAt;
+    };
+    store.addEventListener("change", changed);
+    store.addEventListener(QUIET_CHANGE, changed);
+    this.stop = () => {
+      stopFeed();
+      window.removeEventListener("online", online);
+      store.removeEventListener("change", changed);
+      store.removeEventListener(QUIET_CHANGE, changed);
+    };
+    void this.sendKept();
   }
 
   close() { this.stop(); }
 
-  private prefix() { return `${this.store.server ?? ""}|${this.store.accountId ?? ""}|`; }
+  private workspace() { return `${this.store.server ?? ""}|${this.store.accountId ?? ""}|`; }
+  private here(e: Entry) { return e.workspace === this.workspace(); }
   // A single target keeps the key it had before scopes, so its device copy stays.
-  private key(s: Scope) { return `${this.prefix()}${s.kind}:${s.id ?? "*"}${s.extension ? `:${s.extension}` : ""}`; }
+  private key(s: Scope) { return `${this.workspace()}${s.kind}:${s.id ?? "*"}${s.extension ? `:${s.extension}` : ""}`; }
 
   // The scope's groups, loaded on first use.
   groups(scope: Scope): Accessor<InkGroup[]> {
@@ -117,26 +218,51 @@ export class InkCache {
     let e = this.entries.get(key);
     if (e) return e;
     const [list, set] = createSignal<InkGroup[]>([]);
-    e = { scope: { kind: scope.kind, ...(scope.id && { id: scope.id }), ...(scope.extension && { extension: scope.extension }) }, list, set, rows: [], pending: [], held: [], loading: null };
+    e = { scope: { kind: scope.kind, ...(scope.id && { id: scope.id }), ...(scope.extension && { extension: scope.extension }) }, key, workspace: this.workspace(), list, set, rows: [], pending: [], current: null, saved: new Set(), done: new Set(), held: [], loading: null, read: false, reading: null, touched: new Set(), refreshed: false, sending: null };
     this.entries.set(key, e);
-    e.loading = this.load(key, e);
+    e.loading = this.load(e);
     return e;
   }
 
   // Shows what the device kept, then what the server has.
-  private async load(key: string, e: Entry) {
-    const kept = await readKept(key);
-    if (kept) {
-      e.rows = kept.rows;
-      e.pending = kept.pending;
-      await this.show(e);
-    }
-    await this.send(key, e);
-    await this.refresh(key, e);
+  private async load(e: Entry) {
+    await answered(this.recall(e));
+    await this.send(e);
+    await this.refresh(e);
+  }
+
+  // Reads the device copy once and joins it with what this session has. False
+  // when it could not be read; the next call tries again.
+  private recall(e: Entry): Promise<boolean> {
+    if (e.read) return Promise.resolve(true);
+    return (e.reading ??= targets.transaction("readonly", (store) => kept(store, e.key)).then(async (copy) => {
+      e.read = true;
+      if (copy) {
+        e.saved = new Set(copy.pending.map((op) => op.uid));
+        for (const op of copy.pending) if (e.touched.has(op.id)) e.done.add(op.uid);
+        e.pending = [...copy.pending.filter((op) => !e.touched.has(op.id)), ...e.pending];
+        if (!e.refreshed) e.rows = [...copy.rows.filter((r) => !e.touched.has(String(r.id)) && !e.rows.some((mine) => mine.id === r.id)), ...e.rows];
+      }
+      e.touched.clear();
+      if (copy) await this.show(e);
+      return true;
+    }, () => false).finally(() => { e.reading = null; }));
+  }
+
+  // Writes the device copy. Where it could not be read before, what waited in
+  // it is joined first, and sent.
+  private async keep(e: Entry) {
+    const late = !e.read;
+    if (!(await this.recall(e))) return;
+    const { dropped, added } = await writeKept(e);
+    if (added) await this.show(e);
+    if (dropped || added || (late && e.pending.length)) void this.send(e).then(() => this.refresh(e));
   }
 
   // Reads the scope's groups from the server again.
-  async refresh(key: string, e: Entry) {
+  private async refresh(e: Entry) {
+    if (!this.here(e)) return;
+    const { api } = this.store;
     const rows: Raw[] = [];
     try {
       for (let after = ""; ;) {
@@ -144,16 +270,18 @@ export class InkCache {
         if (e.scope.id) query.target_id = e.scope.id;
         if (e.scope.extension) query.extension_id = e.scope.extension;
         if (after) query.after = after;
-        const response = await this.store.api.request("GET", "/ink", { query });
+        const response = await api.request("GET", "/ink", { query });
         const page = (await response.json()) as Raw[];
         rows.push(...page);
         if (page.length < PAGE) break;
         after = String(page[page.length - 1].id);
       }
     } catch { return; /* the device copy stays */ }
+    if (!this.here(e)) return;
     e.rows = rows;
+    e.refreshed = true;
     await this.show(e);
-    void writeKept(key, { rows: e.rows, pending: e.pending, at: Date.now() });
+    void this.keep(e);
   }
 
   // Opens rows: notes', tasks' and the calendar's through the workspace's
@@ -178,9 +306,12 @@ export class InkCache {
     return out;
   }
 
-  // Opens the rows and lays the unsent writes over them.
+  // Opens the rows and lays the unsent writes over them. Rows that could not
+  // be opened leave what shows as it is. The keys are the open workspace's,
+  // so another workspace's scope is shown when the person returns to it.
   private async show(e: Entry) {
-    const opened = await this.open(e.rows);
+    if (!this.here(e)) return;
+    const opened = await this.open(e.rows).catch(() => e.list());
     const byId = new Map(opened.map((g) => [g.id, g]));
     for (const op of [...e.pending, ...e.held]) {
       if (op.method === "DELETE") byId.delete(op.id);
@@ -218,42 +349,66 @@ export class InkCache {
   // Adds a group on `target`, shown in `scope` (the target's own by default).
   async add(target: Target, id: string, data: InkData, scope: Scope = target) {
     const e = this.entry(scope);
+    if (!e.read) e.touched.add(id);
     e.set((now) => [...now.filter((g) => g.id !== id), this.local(id, target, data)]);
+    const op: Held = { uid: crypto.randomUUID(), method: "POST", id, body: { data, target } };
+    e.held.push(op);
+    await this.release(e, op);
+  }
+
+  // Seals a held write and queues it. It stays held where it could not be
+  // sealed, and where the workspace changed meanwhile: the keys follow the
+  // open workspace, so it may be sealed with another's.
+  private async release(e: Entry, op: Held) {
+    const { target, data } = op.body;
     let body: Raw;
-    try {
-      body = await this.sealed(target, id, data);
-    } catch {
-      e.held.push({ method: "POST", id, body: { data, target } });
-      return;
-    }
+    try { body = await this.sealed(target, op.id, data); } catch { return; }
+    // Erased, or queued by another call, while it was sealed.
+    if (!this.here(e) || !e.held.includes(op)) return;
+    e.held = e.held.filter((h) => h !== op);
     const field = target.field ? { field: target.field } : {};
     const record = target.extension ? { extension_id: target.extension, collection: target.collection } : {};
-    await this.queue(scope, e, { method: "POST", id, body: { target_kind: target.kind, target_id: target.id, ...field, ...record, id, ...body } });
+    await this.queue(e, { uid: op.uid, method: "POST", id: op.id, body: { target_kind: target.kind, target_id: target.id, ...field, ...record, id: op.id, ...body } });
   }
 
   async remove(scope: Scope, id: string) {
     const e = this.entry(scope);
+    if (!e.read) e.touched.add(id);
     e.set((now) => now.filter((g) => g.id !== id));
     e.held = e.held.filter((op) => op.id !== id);
-    await this.queue(scope, e, { method: "DELETE", id });
+    await this.queue(e, { uid: crypto.randomUUID(), method: "DELETE", id });
   }
 
-  private async queue(scope: Scope, e: Entry, op: Op) {
-    // A create still waiting is dropped with its group rather than sent.
-    if (op.method === "DELETE" && e.pending.some((p) => p.id === op.id && p.method === "POST")) e.pending = e.pending.filter((p) => p.id !== op.id);
-    else e.pending.push(op);
-    const key = this.key(scope);
-    await writeKept(key, { rows: e.rows, pending: e.pending, at: Date.now() });
-    await this.send(key, e);
+  private async queue(e: Entry, op: Op) {
+    if (op.method === "DELETE") {
+      // A create still waiting is dropped with its group. The server may have
+      // the group all the same, from another tab or from an attempt whose
+      // answer was lost, so the delete is sent.
+      const withdrawn = e.pending.filter((p) => p.id === op.id && p.method === "POST" && p !== e.current);
+      for (const p of withdrawn) e.done.add(p.uid);
+      e.pending = e.pending.filter((p) => !withdrawn.includes(p));
+    }
+    if (op.method === "POST" || !e.pending.some((p) => p.id === op.id && p.method === "DELETE")) e.pending.push(op);
+    void this.keep(e);
+    await this.send(e);
   }
 
-  // Sends the waiting writes in order, stopping at the first the server
-  // cannot be reached for. One the server refuses is dropped, and the
-  // scope is read again so the screen shows what the server keeps.
-  private async send(key: string, e: Entry) {
+  // Sends the waiting writes in order, stopping at the first that has to stay
+  // queued. One the server refuses is dropped, and the scope is read again so
+  // the screen shows what the server keeps.
+  private async send(e: Entry) {
+    if (!e.pending.length || !this.here(e)) return void (await answered(this.keep(e)));
+    if (await (e.sending ??= alone(e, () => this.drain(e)))) await this.refresh(e);
+  }
+
+  // True when the server refused a write.
+  private async drain(e: Entry) {
     let refused = false;
-    while (e.pending.length) {
+    // Another tab may have sent or withdrawn a write the device copy held.
+    if (e.pending.some((op) => e.saved.has(op.uid))) await answered(this.keep(e));
+    while (e.pending.length && this.here(e)) {
       const op = e.pending[0];
+      e.current = op;
       try {
         if (op.method === "POST") {
           const saved = await this.store.api.request("POST", "/ink", { body: op.body });
@@ -263,18 +418,51 @@ export class InkCache {
           e.rows = e.rows.filter((r) => r.id !== op.id);
         }
       } catch (err) {
-        if (unreachable(err)) break;
+        if (!(err instanceof ApiError) || staysQueued(err)) break;
         refused = true;
       }
-      e.pending.shift();
+      e.pending = e.pending.filter((p) => p !== op);
+      e.done.add(op.uid);
     }
-    await writeKept(key, { rows: e.rows, pending: e.pending, at: Date.now() });
-    if (refused) await this.refresh(key, e);
+    e.current = null;
+    e.sending = null;
+    // The next tab has to find what was sent here.
+    await answered(this.keep(e));
+    return refused;
   }
 
-  // Sends what waits for every loaded scope, as after the network returns.
+  // Sends what waits for every loaded scope of the open workspace: after
+  // each sync, and when the network returns.
   retry() {
-    for (const [key, e] of this.entries) if (e.pending.length) void this.send(key, e);
+    for (const e of this.entries.values()) {
+      if (!this.here(e)) continue;
+      for (const op of e.held) void this.release(e, op);
+      if (e.pending.length || !e.read) void this.send(e);
+    }
+  }
+
+  // Sends what the device copy holds for the open workspace, also for scopes
+  // that nothing has shown yet and from tabs that are gone.
+  private async sendKept() {
+    const workspace = this.workspace();
+    const keys = await waitingKeys(workspace).catch(() => []);
+    if (workspace !== this.workspace()) return;
+    for (const key of keys) {
+      const e = this.entries.get(key);
+      if (e) void this.keep(e).then(() => this.send(e));
+      else this.entry(scopeOf(key.slice(workspace.length)));
+    }
+  }
+
+  // The person is in another workspace than before. Changes to its ink were
+  // not heard while it was closed.
+  private returned() {
+    for (const e of this.entries.values()) {
+      if (!this.here(e)) continue;
+      for (const op of e.held) void this.release(e, op);
+      void this.show(e).then(() => this.send(e)).then(() => this.refresh(e));
+    }
+    void this.sendKept();
   }
 
   // Every group of one kind of target in the workspace, opened, for the
@@ -295,16 +483,18 @@ export class InkCache {
   // arrives opened; a record's arrives sealed when its collection is.
   private heard(change: Change) {
     const record = change.record as unknown as InkGroup | null;
-    for (const [key, e] of this.entries) {
+    for (const e of this.entries.values()) {
+      if (!this.here(e)) continue;
       if (change.action === "deleted") {
+        if (!e.read) e.touched.add(change.record_id);
         if (!e.rows.some((r) => r.id === change.record_id)) continue;
         e.rows = e.rows.filter((r) => r.id !== change.record_id);
         e.set((now) => now.filter((g) => g.id !== change.record_id));
-        void writeKept(key, { rows: e.rows, pending: e.pending, at: Date.now() });
+        void this.keep(e);
       } else if (record && within(e.scope, record)) {
         // The opened record cannot go in the device copy, so the scope is read again.
         if (record.data) e.set((now) => [...now.filter((g) => g.id !== record.id), record]);
-        void this.refresh(key, e);
+        void this.refresh(e);
       }
     }
   }

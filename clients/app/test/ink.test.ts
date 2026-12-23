@@ -1,13 +1,16 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { memoryIdb } from "./memory_idb";
 import { encryptPages, grant, identityIndex, identityKey, person } from "./account_key_fixture";
 import * as cc from "../src/collection_crypto";
 import { CORE, keysFor } from "../src/collection_keys";
 import { linkFrameInk } from "../src/extensions/frame_ink";
+import { database, request } from "../src/idb";
 import { inkCache } from "../src/ink/cache";
 import { inkChanged } from "../src/ink/feed";
 import { saveHandwriting } from "../src/ink/setting";
+import { sendWaiting } from "../src/ink/waiting";
 import { Vault } from "../src/vault";
 import type { InkData } from "../src/ink/group";
 
@@ -126,5 +129,348 @@ describe("ink", () => {
     await vault.run();
     expect(files.has("/v/.aquamarine/ink/page-p1.json")).toBe(false);
     saveHandwriting(false);
+  });
+
+  describe("until the server has it", () => {
+    const kept = memoryIdb();
+    const open: { store: Store; cache: ReturnType<typeof inkCache> }[] = [];
+    beforeAll(() => { vi.stubGlobal("indexedDB", kept.indexedDB); });
+    beforeEach(() => { kept.empty(); });
+    afterEach(() => {
+      for (const { store, cache } of open.splice(0)) { cache.close(); store.stop(); }
+      Object.assign(kept.state, { unreadable: false, silent: "" });
+    });
+    afterAll(() => { vi.unstubAllGlobals(); });
+
+    // A server of its own: the caches of the tests above still hear `online`,
+    // and would send what waits for theirs.
+    const signedInHere = { ...signedIn, server: "https://waits" };
+    const page = { kind: "page" as const, id: "waits" };
+    const row = (id: string) => ({ id, user_id: "u1", target_kind: "page", target_id: page.id, field: "body", data: DATA, ciphertext: null, key_version: null });
+    const offline = () => Promise.reject(new TypeError("offline"));
+    const settled = () => new Promise((r) => setTimeout(r, 60));
+
+    // One tab of the app. While `link.ink` is set, it answers the tab's ink
+    // requests in the server's place.
+    function tab(server = fakeServer()) {
+      const link: { ink?: ((send: () => Promise<Response>, init: RequestInit) => Promise<Response>) | undefined } = {};
+      const fetch: typeof globalThis.fetch = (url, init) => {
+        const send = () => server.fetch(url, init);
+        return link.ink && new URL(String(url)).pathname.includes("/ink") ? link.ink(send, init ?? {}) : send();
+      };
+      const store = new Store(memoryStorage(signedInHere), { fetch });
+      const opened = { store, cache: inkCache(store), link };
+      open.push(opened);
+      return opened;
+    }
+    // What a tab that lost its connection left on the device.
+    async function leaveWaiting(id: string) {
+      const { cache, link } = tab();
+      link.ink = offline;
+      await cache.add(page, id, DATA);
+      cache.close();
+    }
+    const writes = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r: { method: string; path: string }) => r.path.startsWith("/ink") && r.method !== "GET").map((r: { method: string; path: string; body?: { id: string } }) => `${r.method} ${r.body?.id ?? r.path.slice(5)}`);
+    const ids = (groups: { id: string }[]) => groups.map((g) => g.id).sort();
+
+    it("sends new ink while the device copy cannot be read, and what waited in it afterwards", async () => {
+      await leaveWaiting("waiting");
+      kept.state.unreadable = true;
+      const server = fakeServer();
+      const { cache } = tab(server);
+      const groups = cache.groups(page);
+      await cache.add(page, "second", DATA);
+      expect(writes(server)).toEqual(["POST second"]);
+      kept.state.unreadable = false;
+      await cache.add(page, "third", DATA);
+      await vi.waitFor(() => expect(writes(server).sort()).toEqual(["POST second", "POST third", "POST waiting"]));
+      expect(ids(groups())).toEqual(["second", "third", "waiting"]);
+    });
+
+    it("keeps what waited when groups are erased while the device copy cannot be read", async () => {
+      await leaveWaiting("waiting");
+      kept.state.unreadable = true;
+      const server = fakeServer();
+      server.state.ink = [row("erased here"), row("erased elsewhere")];
+      const { cache } = tab(server);
+      const groups = cache.groups(page);
+      await vi.waitFor(() => expect(groups()).toHaveLength(2));
+      await cache.remove(page, "erased here");
+      server.state.ink = [];
+      kept.state.unreadable = false;
+      inkChanged({ id: 2, type: "PageInk", record_id: "erased elsewhere", action: "deleted", record: null });
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["waiting"]));
+      expect(ids(groups())).toEqual(["waiting"]);
+    });
+
+    it("sends new ink when the device copy never answers", async () => {
+      kept.state.silent = "aquamarine-ink";
+      const server = fakeServer();
+      void tab(server).cache.add(page, "x", DATA);
+      await vi.waitFor(() => expect(writes(server)).toEqual(["POST x"]), 500);
+    });
+
+    it("sends ink only to the workspace it was drawn in, also after a switch away and back", async () => {
+      const server = fakeServer();
+      const { store, cache, link } = tab(server);
+      link.ink = offline;
+      await cache.add(page, "x", DATA);
+      const sent: (string | null)[] = [];
+      link.ink = (send, init) => {
+        if (init.method !== "GET") sent.push(new Headers(init.headers).get("X-Aquamarine-Account"));
+        return send();
+      };
+      await store.switchWorkspace("a2");
+      window.dispatchEvent(new Event("online"));
+      await settled();
+      expect(sent).toEqual([]);
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(sent).toEqual(["a1"]));
+      expect(ids(server.state.ink)).toEqual(["x"]);
+    });
+
+    // Holds back the sealing of the next stroke until the returned call.
+    function slowSealing(store: Store) {
+      let go!: (encrypted: boolean) => void;
+      const answer = new Promise<boolean>((r) => { go = r; });
+      vi.spyOn(store.api.sealing!, "encrypts").mockReturnValueOnce(answer);
+      vi.spyOn(store.api.sealing!, "wrapped").mockResolvedValue({ id: "x", ciphertext: "sealed for a2", key_version: 1 });
+      return go;
+    }
+
+    it("seals ink again in its own workspace when the workspace changed while it was sealed", async () => {
+      const server = fakeServer();
+      const { store, cache } = tab(server);
+      const go = slowSealing(store);
+      const added = cache.add(page, "x", DATA);
+      await store.switchWorkspace("a2");
+      go(true);
+      await added;
+      expect(writes(server)).toEqual([]);
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(server.state.ink).toMatchObject([{ id: "x", data: DATA }]));
+    });
+
+    it("does not send ink that was erased while it was sealed", async () => {
+      const server = fakeServer();
+      const { store, cache } = tab(server);
+      const go = slowSealing(store);
+      const added = cache.add(page, "x", DATA);
+      await cache.remove(page, "x");
+      go(false);
+      await added;
+      expect(server.state.ink).toEqual([]);
+    });
+
+    it("deletes a group erased while its create is being sent", async () => {
+      const server = fakeServer();
+      const { cache, link } = tab(server);
+      cache.groups(page);
+      await settled();
+      let answer!: () => void;
+      const held = new Promise<void>((r) => { answer = r; });
+      link.ink = async (send, init) => {
+        const response = await send();
+        if (init.method === "POST") await held;
+        return response;
+      };
+      const added = cache.add(page, "x", DATA);
+      await vi.waitFor(() => expect(writes(server)).toEqual(["POST x"]));
+      const removed = cache.remove(page, "x");
+      answer();
+      await Promise.all([added, removed]);
+      expect(server.state.ink).toEqual([]);
+    });
+
+    it("deletes a group erased, restored and erased again without a connection", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("x")];
+      const { cache, link } = tab(server);
+      const groups = cache.groups(page);
+      await vi.waitFor(() => expect(groups()).toHaveLength(1));
+      link.ink = offline;
+      await cache.remove(page, "x");
+      await cache.add(page, "x", DATA);
+      await cache.remove(page, "x");
+      link.ink = undefined;
+      cache.retry();
+      await vi.waitFor(() => expect(server.state.ink).toEqual([]));
+      expect(groups()).toEqual([]);
+    });
+
+    it.each([
+      [401, "Sign in again"], [408, "Timeout"], [425, "Too early"], [429, "Too many requests"], [409, "Ink changed meanwhile. Try again."]
+    ])("keeps ink that the server answers with %i for the next session", async (status, error) => {
+      const first = tab();
+      first.link.ink = async () => new Response(JSON.stringify({ error }), { status });
+      await first.cache.add(page, "x", DATA);
+      first.cache.close();
+      const server = fakeServer();
+      tab(server).cache.groups(page);
+      await vi.waitFor(() => expect(writes(server)).toEqual(["POST x"]));
+    });
+
+    it("keeps ink waiting in one tab when another tab writes the device copy", async () => {
+      const server = fakeServer();
+      const other = tab(server);
+      other.cache.groups(page);
+      await settled();
+      await leaveWaiting("x");
+      await other.cache.add(page, "y", DATA);
+      other.cache.close();
+      const groups = tab(server).cache.groups(page);
+      await vi.waitFor(() => expect(ids(groups())).toEqual(["x", "y"]));
+    });
+
+    it("does not send again what another tab sent and then erased", async () => {
+      const server = fakeServer();
+      const first = tab(server);
+      first.link.ink = offline;
+      await first.cache.add(page, "x", DATA);
+      const other = tab(server);
+      other.cache.groups(page);
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["x"]));
+      await other.cache.remove(page, "x");
+      first.link.ink = undefined;
+      first.cache.retry();
+      await settled();
+      expect(writes(server)).toEqual(["POST x", "DELETE x"]);
+    });
+
+    it("keeps a stroke waiting when the browser clears the device copy and another tab writes it anew", async () => {
+      const server = fakeServer();
+      const first = tab(server);
+      const other = tab(server);
+      other.cache.groups(page);
+      first.link.ink = offline;
+      await first.cache.add(page, "x", DATA);
+      await settled();
+      kept.empty();
+      await other.cache.add(page, "y", DATA);
+      await settled();
+      first.link.ink = undefined;
+      first.cache.retry();
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["x", "y"]));
+    });
+
+    it("sends a stroke that the server answered with 502 at the next sync", async () => {
+      const server = fakeServer();
+      const { store, cache, link } = tab(server);
+      await store.refresh();
+      link.ink = async () => new Response("{}", { status: 502 });
+      await cache.add(page, "x", DATA);
+      link.ink = undefined;
+      await store.sync();
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["x"]));
+    });
+
+    it.each([
+      ["note", page],
+      ["calendar", { kind: "event" as const }],
+      ["extension view", { kind: "record" as const, extension: "people" }]
+    ])("sends what an earlier session left on a %s that nobody opens", async (_, scope) => {
+      const earlier = tab();
+      earlier.link.ink = offline;
+      await earlier.cache.add({ id: "t1", collection: "people", ...scope }, "x", DATA, scope);
+      await settled();
+      earlier.cache.close();
+      const server = fakeServer();
+      tab(server);
+      await vi.waitFor(() => expect(writes(server)).toEqual(["POST x"]));
+    });
+
+    it("shows a note's ink when the person left the workspace before it was read and came back", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("x")];
+      const { store, cache, link } = tab(server);
+      let answer!: () => void;
+      const held = new Promise<void>((r) => { answer = r; });
+      link.ink = async (send) => { const response = await send(); await held; return response; };
+      const groups = cache.groups(page);
+      await settled();
+      await store.switchWorkspace("a2");
+      answer();
+      await settled();
+      link.ink = undefined;
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(ids(groups())).toEqual(["x"]));
+    });
+
+    it("sends and shows a stroke that a closed tab left while this one was open", async () => {
+      const server = fakeServer();
+      const other = tab(server);
+      const groups = other.cache.groups(page);
+      await settled();
+      const closing = tab(server);
+      closing.link.ink = offline;
+      await closing.cache.add(page, "x", DATA);
+      await settled();
+      closing.cache.close();
+      await other.cache.add(page, "y", DATA);
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["x", "y"]));
+      expect(ids(groups())).toEqual(["x", "y"]);
+    });
+
+    it("sends at the start what an earlier session left, with its note closed", async () => {
+      await leaveWaiting("waiting");
+      await settled();
+      const server = fakeServer();
+      const store = new Store(memoryStorage(signedInHere), { fetch: server.fetch });
+      await sendWaiting(store);
+      await vi.waitFor(() => expect(writes(server)).toEqual(["POST waiting"]));
+      open.push({ store, cache: inkCache(store) });
+    });
+
+    it("does not send a stroke that another open tab is sending", async () => {
+      const last = new Map<string, Promise<unknown>>();
+      const queued = (name: string, _options: object, run: () => Promise<unknown>) => {
+        const turn = (last.get(name) ?? Promise.resolve()).then(run);
+        last.set(name, turn);
+        return turn;
+      };
+      Object.defineProperty(navigator, "locks", { value: { request: queued }, configurable: true });
+      try {
+        const server = fakeServer();
+        const first = tab(server);
+        let answer!: () => void;
+        const held = new Promise<void>((r) => { answer = r; });
+        first.link.ink = async (send, init) => {
+          const response = await send();
+          if (init.method === "POST") await held;
+          return response;
+        };
+        const added = first.cache.add(page, "x", DATA);
+        await vi.waitFor(() => expect(writes(server)).toEqual(["POST x"]));
+        await settled();
+        const other = tab(server);
+        other.cache.groups(page);
+        await settled();
+        answer();
+        await added;
+        await other.cache.add(page, "y", DATA);
+        expect(writes(server)).toEqual(["POST x", "POST y"]);
+      } finally {
+        delete (navigator as { locks?: unknown }).locks;
+      }
+    });
+
+    it("tells strokes apart that an earlier version kept without a uid", async () => {
+      const pending = ["a", "b"].map((id) => ({ method: "POST", id, body: { target_kind: "page", target_id: page.id, id, data: DATA } }));
+      await database("aquamarine-ink", "targets").transaction("readwrite", (store) => request(store.put({ rows: [], pending, at: 1 }, `${signedInHere.server}|a1|page:${page.id}`)));
+      const server = fakeServer();
+      const first = tab(server);
+      first.link.ink = offline;
+      first.cache.groups(page);
+      await settled();
+      const other = tab(server);
+      other.link.ink = (send, init) => (String(init.body ?? "").includes('"id":"b"') ? offline() : send());
+      other.cache.groups(page);
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["a"]));
+      await other.cache.remove(page, "a");
+      first.link.ink = undefined;
+      first.cache.retry();
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["b"]));
+      expect(writes(server).filter((write: string) => write === "POST a")).toHaveLength(1);
+    });
   });
 });
