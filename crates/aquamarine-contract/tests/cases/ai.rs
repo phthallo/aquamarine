@@ -3178,11 +3178,23 @@ fn change_set_project_and_task(env: &Env) -> Outcome {
         ws.get(&format!("/tasks/{made}"))?
             .same("/project_id", project)?;
 
-        ws.post(&format!("/ai/actions/{made_project}/undo"), json!({}))?
-            .refused(
-                409,
-                "Undo “Book train” first: it uses what this change made.",
-            )?;
+        let undo_project = || ws.post(&format!("/ai/actions/{made_project}/undo"), json!({}));
+        undo_project()?.refused(
+            409,
+            "Undo “Book train” first: it uses what this change made.",
+        )?;
+        // A change on a daily note, whose title is an ISO day. An earlier
+        // year's shows whatever today is.
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_actions SET summary = 'Add to “2024-12-18”' WHERE id = $1::uuid",
+            )
+            .bind(task.clone()),
+        )?;
+        undo_project()?.refused(
+            409,
+            "Undo “Add to 18 Dec 2024” first: it uses what this change made.",
+        )?;
         let undone = ws.post(
             "/ai/actions/batch",
             json!({ "ids": [made_project, task], "decision": "undo", "together": true }),
