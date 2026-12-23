@@ -120,16 +120,12 @@ struct ReadParams {
     mode: String,
 }
 
-fn unprocessable(problem: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, problem.into())
-}
-
 /// The request's `url`, refused with `blank` when there is none.
 fn address(params: &Params, blank: &str) -> Result<(String, String), ApiError> {
     let p: ReadParams = params.parse()?;
     let url = p.url.trim().to_string();
     if url.is_empty() {
-        return Err(unprocessable(blank));
+        return Err(ApiError::unprocessable(blank));
     }
     Ok((url, p.mode))
 }
@@ -152,7 +148,7 @@ async fn fetched(url: String) -> Result<Page, ApiError> {
     tokio::task::spawn_blocking(move || web_fetch::fetch(&url))
         .await
         .map_err(|_| ApiError::internal())?
-        .map_err(unprocessable)
+        .map_err(ApiError::unprocessable)
 }
 
 /// `POST /web/read`: `{url, as}` answered as `{as, url, untrusted, …}`,
@@ -164,10 +160,10 @@ async fn read(
 ) -> Result<Json<Value>, ApiError> {
     let (url, mode) = address(&params, "Paste the address of a page.")?;
     let mode = As::parse(&mode)
-        .ok_or_else(|| unprocessable("As must be article, metadata, jsonld or json."))?;
+        .ok_or_else(|| ApiError::unprocessable("As must be article, metadata, jsonld or json."))?;
     limit(&state, ctx.account.id)?;
     let page = fetched(url).await?;
-    Ok(Json(reading(&page, mode).map_err(unprocessable)?))
+    Ok(Json(reading(&page, mode).map_err(ApiError::unprocessable)?))
 }
 
 /// What `web_fetch` with `as` other than `article` gives the model: that
@@ -582,7 +578,9 @@ async fn clip(
     let read = article(&page);
     let text = read["text"].as_str().unwrap_or_default();
     if text.is_empty() {
-        return Err(unprocessable("This page has no text the app can read."));
+        return Err(ApiError::unprocessable(
+            "This page has no text the app can read.",
+        ));
     }
     let title = read["title"]
         .as_str()

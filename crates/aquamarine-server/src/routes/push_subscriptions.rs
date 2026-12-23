@@ -31,10 +31,6 @@ pub fn router() -> Router<AppState> {
 
 const ENDPOINT_LIMIT: usize = 2048;
 
-fn unprocessable(message: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-}
-
 fn only_the_app(ctx: &PushCtx) -> Result<(), ApiError> {
     if ctx.session.app() {
         Ok(())
@@ -61,11 +57,13 @@ async fn subscribe(
 ) -> Result<StatusCode, ApiError> {
     only_the_app(&ctx)?;
     if push::configured().is_none() {
-        return Err(unprocessable("this server does not send notifications"));
+        return Err(ApiError::unprocessable(
+            "this server does not send notifications",
+        ));
     }
     let endpoint = params.text("endpoint");
     if endpoint.len() > ENDPOINT_LIMIT {
-        return Err(unprocessable("endpoint is too long"));
+        return Err(ApiError::unprocessable("endpoint is too long"));
     }
     let bytes = |name: &str| {
         params
@@ -76,17 +74,19 @@ async fn subscribe(
     };
     let device = bytes("p256dh")
         .filter(|key| push::device_key(key).is_some())
-        .ok_or_else(|| unprocessable("keys.p256dh is not a P-256 public key"))?;
+        .ok_or_else(|| ApiError::unprocessable("keys.p256dh is not a P-256 public key"))?;
     let auth = bytes("auth")
         .filter(|auth| auth.len() == push::AUTH_LENGTH)
-        .ok_or_else(|| unprocessable("keys.auth is not 16 bytes"))?;
+        .ok_or_else(|| ApiError::unprocessable("keys.auth is not 16 bytes"))?;
     let checked = endpoint.clone();
     tokio::task::spawn_blocking(move || push::addresses(&checked))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|refused| match refused {
-            Unusable::Url(problem) => unprocessable(format!("endpoint {problem}")),
-            Unusable::Host => unprocessable("endpoint has a host this server cannot send to"),
+            Unusable::Url(problem) => ApiError::unprocessable(format!("endpoint {problem}")),
+            Unusable::Host => {
+                ApiError::unprocessable("endpoint has a host this server cannot send to")
+            }
         })?;
 
     let digest = token_digest(&endpoint);

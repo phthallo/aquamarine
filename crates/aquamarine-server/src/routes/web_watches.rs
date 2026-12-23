@@ -82,10 +82,6 @@ impl Watch {
     }
 }
 
-fn refused(message: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message.into())
-}
-
 /// The site a watch is named after: the host without `www.`.
 pub(crate) fn site_of(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
@@ -126,12 +122,13 @@ async fn create(
     let sent: Sent = params.parse()?;
     let url = sent.url.trim().to_string();
     if url.chars().count() > MAX_URL_CHARS {
-        return Err(refused("The address is too long"));
+        return Err(ApiError::unprocessable("The address is too long"));
     }
-    let site = site_of(&url).ok_or_else(|| refused("Only https pages can be watched"))?;
+    let site =
+        site_of(&url).ok_or_else(|| ApiError::unprocessable("Only https pages can be watched"))?;
     let every = sent.every_hours.unwrap_or(DEFAULT_EVERY_HOURS);
     if every < MIN_EVERY_HOURS {
-        return Err(refused(format!(
+        return Err(ApiError::unprocessable(format!(
             "A page is read at most every {MIN_EVERY_HOURS} hours"
         )));
     }
@@ -157,7 +154,7 @@ async fn create(
     .fetch_one(&mut *tx)
     .await?;
     if count >= MAX_WATCHES {
-        return Err(refused(format!(
+        return Err(ApiError::unprocessable(format!(
             "You can watch at most {MAX_WATCHES} pages"
         )));
     }
@@ -212,7 +209,7 @@ async fn discard(
     let page = Uuid::parse_str(sent.page_id.trim()).map_err(|_| ApiError::not_found())?;
     let hash = sent.hash.trim();
     if hash.len() != 16 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(refused("Hash must be 16 hex digits"));
+        return Err(ApiError::unprocessable("Hash must be 16 hex digits"));
     }
     let mut conn = state.pool.acquire().await?;
     let there: bool =

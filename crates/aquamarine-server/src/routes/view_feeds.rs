@@ -60,10 +60,6 @@ const AHEAD_DAYS: u64 = 400;
 /// A fetch is written down at most this often.
 const FETCH_NOTE: TimeDelta = TimeDelta::hours(1);
 
-fn unprocessable(message: &str) -> ApiError {
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-}
-
 async fn membership(conn: &mut PgConnection, ctx: &FeedCtx) -> Result<Uuid, ApiError> {
     sqlx::query_scalar("SELECT id FROM memberships WHERE user_id = $1 AND account_id = $2")
         .bind(ctx.user.id)
@@ -143,10 +139,10 @@ async fn create(
     }
     let view_id = params.text("view_id");
     if view_id.is_empty() || view_id.chars().count() > VIEW_ID_LIMIT {
-        return Err(unprocessable("Name a saved view."));
+        return Err(ApiError::unprocessable("Name a saved view."));
     }
     let Some((_, source)) = view_source(&ctx.account.preferences, &view_id) else {
-        return Err(unprocessable(
+        return Err(ApiError::unprocessable(
             "Only a saved view of tasks or events can be a calendar feed.",
         ));
     };
@@ -156,7 +152,7 @@ async fn create(
             .await?
             .is_some()
     {
-        return Err(unprocessable(
+        return Err(ApiError::unprocessable(
             "Your calendar is end-to-end encrypted, so it can't be shared as a feed.",
         ));
     }
