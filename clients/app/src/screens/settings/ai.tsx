@@ -182,7 +182,7 @@ function WritingSuggestions(props: { store: Store }) {
     setOn(next);
   }
   return (
-    <SwitchRow label="Underline names and dates" checked={on()} onChange={toggle}
+    <SwitchRow label="Suggest names and dates" checked={on()} onChange={toggle}
       title="Links them, or turns them into events and tasks. Works without AI."
       hint={sealed() ? "Off by default for encrypted notes." : null} />
   );

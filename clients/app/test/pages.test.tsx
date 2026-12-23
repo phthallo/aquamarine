@@ -32,6 +32,17 @@ const saveState = (root: Element) => root.querySelector(".note-status")?.getAttr
 // click on one by its label, opening More options first when it is there.
 const panel = () => q<HTMLElement>(document.body, ".suggest-menu");
 const dotNamed = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>(".sg-dots .mark-dot")].find((d) => d.ariaLabel === label)!;
+// The words the device found a suggestion in, which the text doesn't show.
+const matched = (root: Element) => [...root.querySelectorAll("[data-suggest]")].map((s) => s.textContent);
+// Opens the `n`th suggestion named like this from its paragraph's dot, or
+// from the list of a dot that has several.
+const openDot = async (root: Element, label: RegExp, n = 0) => {
+  pressDot(await vi.waitFor(() => [...root.querySelectorAll<HTMLButtonElement>(".sg-dots .mark-dot")].filter((d) => label.test(d.ariaLabel!))[n] ?? Promise.reject(new Error(`no dot ${label}`))), label);
+};
+const pressDot = (dot: HTMLButtonElement, label: RegExp) => {
+  dot.click();
+  if (/^\d+ suggestions/.test(dot.ariaLabel!)) [...panel().querySelectorAll<HTMLButtonElement>("button")].find((b) => label.test(b.textContent!))!.click();
+};
 const shownButtons = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].map((b) => b.textContent || b.getAttribute("aria-label"));
 const choose = (label: string) => {
   const find = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
@@ -791,8 +802,7 @@ describe("page", () => {
       { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
     ], "p1");
     await showMode(screen, "Edit");
-    await vi.waitFor(() => expect(el.querySelector(".rich-host .suggest")).not.toBeNull());
-    q<HTMLElement>(el, ".rich-host .suggest").click();
+    await openDot(el, /Link Ada Lovelace/);
     const card = () => document.querySelector(".suggest-menu");
     expect(card()).not.toBeNull();
 
@@ -803,7 +813,7 @@ describe("page", () => {
     screen.dispose!();
   });
 
-  it("underlines a known note's name outside code and links in both editors, and its menu writes the link", async () => {
+  it("offers a known note's name outside code and links from a dot in both editors, and its menu writes the link", async () => {
     const body = "Met Ada Lovelace. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n";
     const { screen, el } = await open([
       { id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" },
@@ -812,20 +822,16 @@ describe("page", () => {
     // jsdom does no layout; Link scrolls the rich editor to its selection.
     Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
     Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
-    const marks = (host: string) => [...el.querySelectorAll(`${host} .suggest`)].map((s) => s.textContent);
     const unchecked = (host: string) => [...el.querySelectorAll(`${host} [spellcheck="false"]`)].map((s) => s.textContent);
-    const pick = (host: string) => {
-      q<HTMLElement>(el, `${host} .suggest`).click();
-      choose("Link");
-    };
 
     await showMode(screen, "Edit");
-    await vi.waitFor(() => expect(marks(".rich-host")).toEqual(["Ada Lovelace"]));
-    // The underline is the only mark on the words, not the spell checker's too.
-    expect(q<HTMLElement>(el, ".rich-host .suggest").getAttribute("spellcheck")).toBe("false");
-    // A day phrase is left out of spell checking without a suggestion on it.
+    await vi.waitFor(() => expect(matched(q(el, ".rich-host"))).toEqual(["Ada Lovelace"]));
+    // No spell checker's mark on a name or a day phrase.
     expect(unchecked(".rich-host")).toEqual(["Ada Lovelace", "december 4th"]);
-    q<HTMLElement>(el, ".rich-host .suggest").click();
+    // A press on the words only places the caret.
+    q<HTMLElement>(el, ".rich-host [data-suggest]").click();
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    await openDot(el, /^Link Ada Lovelace$/);
     expect(q<HTMLElement>(panel(), "[role=group]").getAttribute("aria-label")).toBe("Ada Lovelace");
     expect(shownButtons()).toEqual(["Link", "Dismiss", "More options"]);
     q<HTMLButtonElement>(panel(), "[aria-label='More options']").click();
@@ -834,14 +840,15 @@ describe("page", () => {
     q<HTMLElement>(el, ".rich-host .ProseMirror").dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
     expect(document.querySelector(".suggest-menu")).toBeNull();
-    pick(".rich-host");
+    await openDot(el, /^Link Ada Lovelace$/);
+    choose("Link");
 
     await showMode(screen, "Source");
     expect(source(el).state.doc.toString()).toBe("Met [[Ada Lovelace]]. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n");
     await vi.waitFor(() => expect(unchecked(".source-host")).toContain("december 4th"));
     typeSource(el, "See Ada Lovelace again.\n");
-    await vi.waitFor(() => expect(marks(".source-host")).toEqual(["Ada Lovelace"]));
-    expect(q<HTMLElement>(el, ".source-host .suggest").getAttribute("spellcheck")).toBe("false");
+    await vi.waitFor(() => expect(matched(q(el, ".source-host"))).toEqual(["Ada Lovelace"]));
+    expect(unchecked(".source-host")).toEqual(["Ada Lovelace"]);
     const press = (key: string, altKey = false) => source(el).contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true }));
     source(el).dispatch({ selection: { anchor: 6 } });
     press("Enter", true);
@@ -967,20 +974,28 @@ describe("page", () => {
   });
 
   it("keeps what was dismissed in a new note before its first save", async () => {
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
     vi.mocked(nav.replace).mockClear();
     const { server, screen, el } = await open([{ id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }], null, "Trip");
     await showMode(screen, "Source");
     typeSource(el, "Met Ada Lovelace. ");
-    q<HTMLElement>(el, ".suggest").click();
+    await openDot(el, /Link Ada Lovelace/);
+    choose("Dismiss");
+    expect(matched(el)).toEqual([]);
+    const undo = await vi.waitFor(() => q<HTMLButtonElement>(el, ".suggest-line-action") ?? Promise.reject(new Error("no Undo")));
+    undo.click();
+    await vi.waitFor(() => expect(matched(el)).toEqual(["Ada Lovelace"]));
+    await openDot(el, /Link Ada Lovelace/);
     choose("Dismiss");
     expect(server.state.pages).toHaveLength(1);
-    expect(el.querySelector(".suggest")).toBeNull();
+    expect(matched(el)).toEqual([]);
     await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1), { timeout: 3000 });
     const note = server.state.pages.find((p: { title: string }) => p.title === "Trip")!;
     expect(server.state.decisions[0]).toMatchObject({ page_id: note.id, decision: "dismissed", data: { text: "Ada Lovelace" } });
     typeSource(el, "Then met Ada Lovelace. ");
     await wait(50);
-    expect(el.querySelector(".suggest")).toBeNull();
+    expect(matched(el)).toEqual([]);
     vi.mocked(nav.replace).mockClear();
     screen.dispose!();
   });
@@ -1000,37 +1015,44 @@ describe("page", () => {
       await showMode(screen, "Edit");
       return Object.assign(screen, { store });
     };
-    const marks = (el: Element) => [...el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent);
     const first = await device("p8");
-    await vi.waitFor(() => expect(marks(first.el)).toEqual(["Ada Lovelace"]));
-    q<HTMLElement>(first.el, ".rich-host .suggest").click();
+    await openDot(first.el, /Link Ada Lovelace/);
     choose("Dismiss");
     await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1));
     const [dismissal] = server.state.decisions;
     expect(dismissal).toMatchObject({ page_id: "p8", kind: "link", decision: "dismissed", data: { text: "Ada Lovelace" } });
     await wait(50);
-    expect(marks(first.el)).toEqual([]);
+    expect(matched(first.el)).toEqual([]);
+    // Undo beside the paragraph takes it back, on the server too.
+    const line = q<HTMLElement>(first.el, ".suggest-line");
+    expect(line.textContent).toBe("Dismissed Undo");
+    q<HTMLButtonElement>(line, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(matched(first.el)).toEqual(["Ada Lovelace"]));
+    await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" && r.path === `/pages/p8/suggestion_decisions/${dismissal.id}`)).toBe(true));
+    await openDot(first.el, /Link Ada Lovelace/);
+    choose("Dismiss");
+    await vi.waitFor(() => expect(matched(first.el)).toEqual([]));
     // Show again, from the note's suggestion history.
     await openNoteMenu(first.el, "Suggestions", "History");
     const again = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.includes("Show again"))!);
     expect(again.textContent).toContain("Ada Lovelace");
     again.focus();
     again.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(marks(first.el)).toEqual(["Ada Lovelace"]));
+    await vi.waitFor(() => expect(matched(first.el)).toEqual(["Ada Lovelace"]));
     await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" && r.path === `/pages/p8/suggestion_decisions/${dismissal.id}`)).toBe(true));
     first.dispose!();
     // The same words dismissed in another note, as another device left them.
     server.state.decisions.push({ ...dismissal, id: "d2", page_id: "p9" });
     const second = await device("p9");
     await wait(100);
-    expect(marks(second.el)).toEqual([]);
+    expect(matched(second.el)).toEqual([]);
     second.dispose!();
   });
 
   describe("the note's Suggestions choice", () => {
     // A checklist reads as a template, so Automatic keeps its plans quiet.
     const checklist = [{ id: "p1", title: "Release checklist", body: "Book the venue on friday 3pm\n", updated_at: "2026-11-01T10:00:00Z" }];
-    const marks = (el: Element) => [...el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent);
+    const marks = matched;
     afterEach(() => localStorage.clear());
 
     it("sits in a short menu with no heading, explanation or checkbox, and shows Paused where the note reads as a template", async () => {
@@ -1103,7 +1125,7 @@ describe("page", () => {
     localStorage.clear();
   });
 
-  it("underlines nothing in an encrypted workspace until suggestions are turned on, and never sends the line to be parsed", async () => {
+  it("suggests nothing in an encrypted workspace until suggestions are turned on, and never sends the line to be parsed", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -1113,14 +1135,15 @@ describe("page", () => {
     document.body.append(screen.el);
     await showMode(screen, "Edit");
     await wait(100);
-    expect(screen.el.querySelector(".suggest")).toBeNull();
+    expect(screen.el.querySelector("[data-suggest], .sg-dots .mark-dot")).toBeNull();
     saveSuggestions(store, true);
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent)).toEqual(["Bob", "on Friday 3pm"]));
+    await vi.waitFor(() => expect(matched(screen.el)).toEqual(["Bob", "on Friday 3pm"]));
 
-    // A day's underline opens its card straight away; the other kind is
-    // under More options.
+    // A day opens its card straight away; the other kind is under More
+    // options.
+    await vi.waitFor(() => expect(screen.el.querySelector(".sg-dots .mark-dot")).not.toBeNull());
     const card = (kind: "event" | "task") => {
-      [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].at(-1)!.click();
+      pressDot(screen.el.querySelector<HTMLButtonElement>(".sg-dots .mark-dot")!, /Add (task|event)/);
       const label = `New ${kind}`;
       if (!panel().querySelector(`[aria-label='${label}']`)) choose(kind === "event" ? "Create event…" : "Create task…");
       const el = q<HTMLElement>(panel(), `[aria-label='${label}']`);
@@ -1152,14 +1175,11 @@ describe("page", () => {
     // words its title came from; More… leaves the words.
     const event = server.state.events[0] as { id: string };
     await vi.waitFor(() => expect(q<HTMLElement>(screen.el, ".rich-host a.ref").dataset.ref).toBe(`aquamarine/event-${event.id}`));
-    const words = () => {
-      const p = q<HTMLElement>(screen.el, ".rich-host p").cloneNode(true) as HTMLElement;
-      p.querySelectorAll(".suggest-line, .suggest-plan").forEach((e) => e.remove());
-      return p.textContent;
-    };
+    // Nothing of the Undo line is in the text.
+    const words = () => q<HTMLElement>(screen.el, ".rich-host p").textContent;
     expect(words()).toBe("Ask Bob about it.");
-    // "Added · Undo" removes the event and puts the words back.
-    const added = [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest-line")].find((l) => l.textContent?.startsWith("Added"))!;
+    // "Added Undo" removes the event and puts the words back.
+    const added = [...screen.el.querySelectorAll<HTMLElement>(".suggest-line")].find((l) => l.textContent?.startsWith("Added"))!;
     q<HTMLButtonElement>(added, ".suggest-line-action").click();
     await vi.waitFor(() => expect(server.state.events).toHaveLength(0));
     expect(screen.el.querySelector(".rich-host a.ref")).toBeNull();
@@ -1172,7 +1192,7 @@ describe("page", () => {
     expect(read.filter((d) => d.locked || !d.data?.text.includes("Ask Bob"))).toEqual([]);
 
     saveSuggestions(store, false);
-    await vi.waitFor(() => expect(screen.el.querySelector(".suggest")).toBeNull());
+    await vi.waitFor(() => expect(screen.el.querySelector("[data-suggest], .sg-dots .mark-dot")).toBeNull());
     screen.dispose!();
     localStorage.clear();
   });
@@ -1195,8 +1215,8 @@ describe("page", () => {
     document.body.append(screen.el);
     await showMode(screen, "Edit");
     saveSuggestions(store, true);
-    const underline = await vi.waitFor(() => [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].find((s) => s.textContent === words) ?? Promise.reject(new Error("no underline")));
-    underline.click();
+    await vi.waitFor(() => expect(matched(screen.el)).toContain(words));
+    await openDot(screen.el, /Add (task|event)/);
     if (!panel().querySelector("[aria-label='New task']")) choose("Create task…");
     const chips = () => [...q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")].slice(0, 2).map((b) => b.textContent!.replace(/\s*·\s*/g, " · ").trim());
     // The date is kept as read, and the card says which weekday was written.
@@ -1254,15 +1274,15 @@ describe("page", () => {
     // Undo after the paragraph puts the words back. The same line offers
     // Auto for links once, which sets the member's tier when taken.
     const line = await vi.waitFor(() => {
-      const found = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent?.startsWith("Linked"));
-      expect(found?.textContent).toBe("Linked · Undo · Do this without asking");
+      const found = [...screen.el.querySelectorAll<HTMLElement>(".suggest-line")].find((l) => l.textContent?.startsWith("Linked"));
+      expect(found?.textContent).toBe("Linked Undo Do this without asking");
       return found!;
     });
     line.querySelectorAll<HTMLButtonElement>(".suggest-line-action")[1].click();
     await store.flush();
     expect((server.me.account.preferences as { suggest_tiers?: Record<string, string> }).suggest_tiers?.link).toBe("auto");
     const undo = await vi.waitFor(() => {
-      const found = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent === "Linked · Undo");
+      const found = [...screen.el.querySelectorAll<HTMLElement>(".suggest-line")].find((l) => l.textContent === "Linked Undo");
       expect(found).toBeDefined();
       return q<HTMLButtonElement>(found!, ".suggest-line-action");
     });
@@ -1290,12 +1310,7 @@ describe("page", () => {
     await wait(20);
     await showMode(screen, "Source");
     typeSource(screen.el, "Call the landlord on friday\n");
-    const mark = await vi.waitFor(() => {
-      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest")].find((s) => s.textContent === "on friday");
-      expect(m).toBeDefined();
-      return m!;
-    });
-    mark.click();
+    await openDot(screen.el, /Add (task|event)/);
     if (!panel().querySelector("[aria-label='New event']")) choose("Create event…");
     await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-ai")).not.toBeNull(), { timeout: 8000 });
     expect(document.querySelector(".suggest-menu [aria-label='New event']")).not.toBeNull();
@@ -1317,7 +1332,7 @@ describe("page", () => {
     await wait(20);
     await showMode(screen, "Source");
     typeSource(screen.el, "Call the landlord on friday\n");
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest")].map((s) => s.textContent)).toContain("on friday"));
+    await vi.waitFor(() => expect(matched(screen.el)).toContain("on friday"));
     screen.dispose!();
 
     const [held, ...more] = askLater(store);
@@ -1334,7 +1349,7 @@ describe("page", () => {
     document.body.append(again.el);
     await wait(20);
     await showMode(again, "Source");
-    const marks = () => [...again.el.querySelectorAll(".source-host .suggest")].map((s) => s.textContent);
+    const marks = () => matched(again.el);
     typeSource(again.el, "Please call teh landlord friday\n");
     await wait(100);
     expect(marks()).toEqual([]);
@@ -1393,8 +1408,8 @@ describe("page", () => {
     const { server, screen } = await writeLeadInList("auto");
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string; due_on: string }) => [t.title, t.due_on]).sort()).toEqual([["book flights", "2026-11-23"], ["call the landlord", "2026-11-27"], ["pay rent", "2026-11-23"]]), { timeout: 6000 });
     const line = await vi.waitFor(() => {
-      const l = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")];
-      expect(l.map((x) => x.textContent)).toEqual(["Added 3 tasks · Undo"]);
+      const l = [...screen.el.querySelectorAll<HTMLElement>(".suggest-line")];
+      expect(l.map((x) => x.textContent)).toEqual(["Added 3 tasks Undo"]);
       return l[0];
     });
     await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).not.toContain("- pay rent\n"));
@@ -1410,11 +1425,11 @@ describe("page", () => {
   // Typed one line at a time, each left before the next is written. The
   // model answers only the lines without typos; the device reads the rest.
   it.each([
-    ["two items", ["- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks · Undo"]],
-    ["four items", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "- [ ] ask Sam to try sign in", "- [ ] write release notes"], ["Added 4 tasks · Undo"]],
-    ["a ticked item among them", ["- [x] book the room", "- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks · Undo"]],
-    ["a paragraph between two checklists", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "That's the release.", "- [ ] water the fig", "- [ ] call mum"], ["Added 2 tasks · Undo", "Added 2 tasks · Undo"]],
-    ["typos in the items", ["- [ ] mrege teh lazy chnuk", "- [ ] aks Sma to try sigin", "- [ ] chekc the bundel"], ["Added 3 tasks · Undo"]]
+    ["two items", ["- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks Undo"]],
+    ["four items", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "- [ ] ask Sam to try sign in", "- [ ] write release notes"], ["Added 4 tasks Undo"]],
+    ["a ticked item among them", ["- [x] book the room", "- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks Undo"]],
+    ["a paragraph between two checklists", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "That's the release.", "- [ ] water the fig", "- [ ] call mum"], ["Added 2 tasks Undo", "Added 2 tasks Undo"]],
+    ["typos in the items", ["- [ ] mrege teh lazy chnuk", "- [ ] aks Sma to try sigin", "- [ ] chekc the bundel"], ["Added 3 tasks Undo"]]
   ])("on Auto makes a task of every open box of a checklist typed item by item, under one Undo line per checklist: %s", async (_name, lines, said) => {
     const typo = (text: string) => /mrege|aks|chekc/.test(text);
     const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
@@ -1443,13 +1458,13 @@ describe("page", () => {
       await vi.waitFor(() => expect(server.state.tasks).toHaveLength(made), { timeout: 6000 });
     }
     expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(open.map((l) => l.slice(6)).sort());
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"))).toEqual(said));
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll<HTMLElement>(".suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"))).toEqual(said));
     // The words stay as typed, each now a link to its task.
     const body = view.state.doc.toString();
     for (const line of open) expect(body).toContain(`- [ ] [${line.slice(6)}](aquamarine:aquamarine/task-`);
     expect(body).toContain(lines.find((l) => l.startsWith("- [x]")) ?? "Written before today.");
 
-    q<HTMLButtonElement>(screen.el, ".source-host .suggest-line .suggest-line-action").click();
+    q<HTMLButtonElement>(screen.el, ".suggest-line .suggest-line-action").click();
     const first = said.length > 1 ? 2 : open.length;
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(open.length - first));
     // An Undo of what Auto made sets tasks to Ask.
@@ -1481,9 +1496,9 @@ describe("page", () => {
     await store.flush();
     expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(["book flights", "pay rent"]);
     const linked = () => (view.state.doc.toString().match(/aquamarine:aquamarine\/task-/g) ?? []).length;
-    const added = () => [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"));
+    const added = () => [...screen.el.querySelectorAll<HTMLElement>(".suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"));
 
-    await vi.waitFor(() => expect(added()).toEqual(["Added 2 tasks · Undo"]));
+    await vi.waitFor(() => expect(added()).toEqual(["Added 2 tasks Undo"]));
     const undoAll = async () => {
       for (let i = 0; i < 6 && linked(); i++) { undo(view); await wait(50); }
       expect(linked()).toBe(0);
@@ -1605,7 +1620,7 @@ describe("page", () => {
   async function autoTask() {
     const { server, screen, asked, store } = await autoWrite();
     const line = await vi.waitFor(() => {
-      const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
+      const l = screen.el.querySelector<HTMLElement>(".suggest-line");
       expect(l?.textContent).toContain("Added automatically");
       return l!;
     });
@@ -1618,7 +1633,7 @@ describe("page", () => {
     const { server, screen, asked } = await autoWrite([{ id: "t1", title: "call sam about the lease ", status: "inbox", position: 1, tags: [] }], "Ring Sam re the lease.");
     await vi.waitFor(() => expect(asked).toContain("Ring Sam re the lease."), { timeout: 6000 });
     await wait(50);
-    expect(screen.el.querySelector(".source-host .suggest-ai, .source-host .suggest-line")).toBeNull();
+    expect(screen.el.querySelector(".suggest-ai, .suggest-line")).toBeNull();
     expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual(["t1"]);
     screen.dispose!();
     localStorage.clear();
@@ -1630,7 +1645,7 @@ describe("page", () => {
     await vi.waitFor(() => expect(asked).toContain("Call Sam about the new lease."), { timeout: 6000 });
     const dot = await vi.waitFor(() => {
       const d = screen.el.querySelector<HTMLElement>(".sg-dots .mark-dot[data-kind=outdated]");
-      expect(d?.ariaLabel).toMatch(/^Update task: /);
+      expect(d?.ariaLabel).toBe("Update task: Call Sam about the new lease");
       return d!;
     });
     dot.click();
@@ -1638,6 +1653,39 @@ describe("page", () => {
     expect(server.state.tasks).toHaveLength(1);
     screen.dispose!();
     localStorage.clear();
+  }, 15000);
+
+  it.each([
+    ["30 seconds", async () => { vi.advanceTimersByTime(30000); }],
+    ["an edit of its paragraph", async (view: EditorView) => {
+      const { to } = view.state.doc.line(1);
+      view.focus();
+      view.dispatch({ changes: { from: to, insert: " Then lunch." }, selection: { anchor: to + 12 } });
+    }]
+  ])("says what Auto added once, and keeps its Undo behind the paragraph's dot after %s", async (_name, pass) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
+    const { server, screen, line } = await autoTask();
+    const view = source(screen.el);
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("](aquamarine:"));
+    const said = () => [...screen.el.querySelectorAll(".sg-dots ~ [role=status]")].map((s) => s.textContent).filter(Boolean);
+    expect(said()).toEqual(["Added automatically: Call Sam about the lease"]);
+    // An edit elsewhere leaves it beside its words.
+    view.dispatch({ changes: { from: view.state.doc.length, insert: "\nMore walks.\n" } });
+    await wait(700);
+    expect(line.isConnected).toBe(true);
+    expect(screen.el.querySelector(".sg-dots .mark-dot")).toBeNull();
+
+    await pass(view);
+    const dot = await vi.waitFor(() => dotNamed(screen.el, "Added automatically: Call Sam about the lease") ?? Promise.reject(new Error("no dot")));
+    expect(screen.el.querySelector(".suggest-line-action")).toBeNull();
+    dot.click();
+    expect(shownButtons()).toEqual(["Undo"]);
+    choose("Undo");
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
+    expect(view.state.doc.toString()).toContain("Call Sam about the lease.");
+    expect(view.state.doc.toString()).not.toContain("aquamarine:");
+    screen.dispose!();
   }, 15000);
 
   it("links the words to a task added on Auto, and Undo removes the task and puts the words back, for good", async () => {
@@ -1655,7 +1703,7 @@ describe("page", () => {
     document.body.append(again.el);
     await wait(20);
     await showMode(again, "Source");
-    await vi.waitFor(() => expect(again.el.querySelector(".source-host .suggest-plan")?.textContent).toBe("task · add due date"));
+    await vi.waitFor(() => expect([...again.el.querySelectorAll(".sg-dots .mark-dot")].map((d) => d.ariaLabel)).toEqual(["Add task: Call Sam about the lease"]));
     await wait(100);
     expect(server.state.tasks).toHaveLength(0);
     expect(asked).toHaveLength(sent);
@@ -1688,7 +1736,7 @@ describe("page", () => {
     await store.flush();
     // The caret is on the first line.
     await store.updatePage("p1", { body: "This week\n\ncall the landlord on friday\n" });
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".suggest")].map((s) => s.textContent)).toContain("on friday"));
+    await vi.waitFor(() => expect(matched(screen.el)).toContain("on friday"));
     await wait(50);
     expect(store.tasks.size).toBe(0);
     screen.dispose!();
@@ -1708,10 +1756,9 @@ describe("page", () => {
     return { server, store, screen };
   }
 
-  // Opens the task card of the `n`th day underlined "on friday".
-  async function openFriday(el: Element, n = 0) {
-    const day = await vi.waitFor(() => [...el.querySelectorAll<HTMLElement>(".source-host .suggest")].filter((s) => s.textContent === "on friday")[n] ?? Promise.reject(new Error("no underline")));
-    day.click();
+  // Opens the task card of the first line with a Friday.
+  async function openFriday(el: Element) {
+    await openDot(el, /Add (task|event).* Fri\b/);
     if (!shownButtons().includes("Add task")) choose("Create task…");
   }
 
@@ -1834,7 +1881,7 @@ describe("page", () => {
     document.body.append(again.el);
     await wait(20);
     await showMode(again, "Source");
-    const days = () => [...again.el.querySelectorAll(".source-host .suggest")].map((s) => s.textContent);
+    const days = () => matched(again.el);
     await vi.waitFor(() => expect(days()).toContain("on monday"));
     expect(days()).toEqual(["on monday"]);
     server.state.hold = null;
@@ -1853,10 +1900,10 @@ describe("page", () => {
     vi.setSystemTime(new Date(2026, 11, 14, 10, 0));
     try {
       const { server, screen } = await writeTodo(undefined, line);
-      await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-line, .source-host .suggest")).not.toBeNull());
+      await vi.waitFor(() => expect(screen.el.querySelector(".suggest-line, .sg-dots .mark-dot")).not.toBeNull());
       await wait(100);
       expect(server.state.tasks).toHaveLength(added);
-      if (!added) expect(screen.el.querySelector(".source-host .suggest")).not.toBeNull();
+      if (!added) expect(matched(screen.el)).not.toEqual([]);
       screen.dispose!();
     } finally {
       localStorage.clear();
@@ -1885,7 +1932,7 @@ describe("page", () => {
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(titles.length));
     await wait(100);
     expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual([...titles].sort());
-    if (how === "pasted") expect([...screen.el.querySelectorAll(".suggest")].map((s) => s.textContent)).toEqual(expect.arrayContaining(["friday", "monday", "thursday", "wednesday"].map((day) => expect.stringMatching(new RegExp(day, "i")))));
+    if (how === "pasted") expect(matched(screen.el)).toEqual(expect.arrayContaining(["friday", "monday", "thursday", "wednesday"].map((day) => expect.stringMatching(new RegExp(day, "i")))));
     screen.dispose!();
     localStorage.clear();
   });
@@ -1893,8 +1940,8 @@ describe("page", () => {
   it("adds a task for an instruction with a day without AI, and Undo removes it and puts the words back", async () => {
     const { server, screen } = await writeTodo();
     const line = await vi.waitFor(() => {
-      const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
-      expect(l?.textContent).toBe("Added automatically · Undo");
+      const l = screen.el.querySelector<HTMLElement>(".suggest-line");
+      expect(l?.textContent).toBe("Added automatically Undo");
       return l!;
     });
     const task = server.state.tasks[0] as { id: string; title: string; due_on: string };
@@ -1923,7 +1970,7 @@ describe("page", () => {
     write(screen.el, "call the landlord on friday\n");
     await vi.waitFor(() => expect(server.state.requests.some((r: any) => r.method === "POST" && r.path === "/tasks")).toBe(true));
     // Its words offer no second task meanwhile.
-    expect(screen.el.querySelector(".source-host .suggest")).toBeNull();
+    expect(matched(screen.el)).toEqual([]);
     screen.dispose!();
     server.state.hold = null;
     release();
@@ -1933,10 +1980,10 @@ describe("page", () => {
     localStorage.clear();
   });
 
-  it("only underlines that day when tasks are set to Suggest", async () => {
+  it("only offers that day when tasks are set to Suggest", async () => {
     const { server, screen } = await writeTodo("suggest");
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".source-host .suggest")].map((m) => m.textContent)).toEqual(["on friday"]));
-    expect(screen.el.querySelector(".source-host .suggest-line")).toBeNull();
+    await vi.waitFor(() => expect(matched(screen.el)).toEqual(["on friday"]));
+    expect(screen.el.querySelector(".suggest-line")).toBeNull();
     expect(server.state.tasks).toEqual([]);
     screen.dispose!();
     localStorage.clear();

@@ -5222,7 +5222,7 @@ describe("note references", () => {
       { id: `people/${greg}`, kind: "person", title: "Greg", collection: "People" },
       { id: `recipes/${bread}`, kind: "record", title: "Banana bread", collection: "Recipes" }
     ]));
-    expect(screen.el.querySelector(".suggest-line")?.textContent).toContain("Added automatically");
+    await vi.waitFor(() => expect(screen.el.querySelector(".suggest-line")?.textContent).toContain("Added automatically"));
     await vi.waitFor(() => expect(proposals(screen.el).map((d) => d.ariaLabel)).toEqual(["Link to Greg"]));
     proposals(screen.el)[0].click();
     expect(shownButtons()).toEqual(["Link to Greg (People)", "Add to People", "Dismiss", "More options"]);
@@ -5232,6 +5232,21 @@ describe("note references", () => {
     screen.dispose!();
     localStorage.clear();
   });
+
+  it("offers a person in a note that was opened before People started, as on a reload", async () => {
+    const { host, server, store } = await community("people", () => []);
+    await host.viewAction("people", "people", "save", { full_name: "Greta Holm" }, "new");
+    server.state.pages.push({ id: "n1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    await host.disable("people");
+    const { screen, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    typeAtEnd("Lunch with Greta Holm\n\nMore\n");
+    await settle();
+    await host.enable("people");
+    await vi.waitFor(() => expect(proposals(screen.el).map((d) => d.ariaLabel)).toEqual(["Link Greta Holm"]), { timeout: 5000 });
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
 
   it("links a lower-case name inside a task's words, and linking the task moves the person onto it", async () => {
     const { host, server, store } = await community("people", (path, body) => {
@@ -5261,7 +5276,7 @@ describe("note references", () => {
     typeAtEnd("meet with alice on friday\n");
 
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe(`meet with [@Alice](aquamarine:people/${alice}) on friday\n`), { timeout: 5000 });
-    expect([...screen.el.querySelectorAll(".suggest-line")].map((l) => l.textContent)).toEqual(["Added automatically · Undo"]);
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".suggest-line")].map((l) => l.textContent)).toEqual(["Added automatically Undo"]));
     await vi.waitFor(() => expect(proposals(screen.el).map((d) => d.ariaLabel)).toEqual(["Link to Meet Alice"]));
     proposals(screen.el)[0].click();
     // The task's card opens with linking to the task as its primary action.
@@ -5336,7 +5351,8 @@ describe("note references", () => {
     await store.refresh();
     saveAutonomy(store, "task", "suggest");
     const { screen, view, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
-    typeAtEnd("meet with alice on friday\n");
+    // Not the sentence of the test above, whose kept answer names its Alice.
+    typeAtEnd("meet with alice on monday\n");
 
     const marks = await vi.waitFor(() => {
       const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].map((x) => x.textContent);
@@ -5349,7 +5365,10 @@ describe("note references", () => {
     proposals(screen.el)[0].click();
     choose("Add person: Alice");
     expect(shownButtons()).toEqual(["Add to People", "Dismiss", "More options"]);
-    expect(view.state.doc.toString()).toBe("meet with alice on friday\n");
+    expect(view.state.doc.toString()).toBe("meet with alice on monday\n");
+    // Dismissing someone not in People holds in every note, and says so.
+    choose("Dismiss");
+    await vi.waitFor(() => expect(screen.el.querySelector(".suggest-line")?.textContent).toBe("Dismissed in all notes Undo"));
     screen.dispose!();
     localStorage.clear();
   }, 15000);

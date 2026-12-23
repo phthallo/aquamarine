@@ -42,6 +42,11 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       const c = view!.coordsAtPos(pos);
       return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null;
     },
+    block: (pos) => {
+      if (!view || pos > view.state.doc.length) return null;
+      const { node } = view.domAtPos(pos);
+      return (node instanceof HTMLElement ? node : node.parentElement)?.closest<HTMLElement>(".cm-line") ?? null;
+    },
     focus: () => view?.focus(),
     refresh: () => { if (view) refreshSourceSuggestions(view); },
     composing: () => view?.composing ?? false,

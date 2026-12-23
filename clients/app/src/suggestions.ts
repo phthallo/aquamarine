@@ -2,8 +2,8 @@ import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { convertsTime } from "./line_values/zones";
 import { wasmLoaded } from "./wasm";
-import { fmtDay, isoDate } from "./format";
-import { typoName } from "./fuzzy";
+import { isoDate } from "./format";
+import { typoDistance, typoName } from "./fuzzy";
 import { dateWordSpans } from "./note_links";
 import { sentenceBounds } from "./suggest_card";
 
@@ -48,14 +48,15 @@ export interface Known {
 // Names that are also everyday words; written in lower case they are
 // taken as the word, not the record.
 const EVERYDAY = new Set(["will", "may", "june", "april", "august", "mark", "rose", "bill", "pat", "sue", "grace", "hope", "joy", "faith", "art", "rob", "jack", "ray", "dawn", "sky", "summer", "amber", "ruby", "max", "guy", "frank", "gene", "don", "nick", "carol", "sage", "iris", "lily", "olive", "penny", "ivy", "rich", "chase", "drew", "lane", "page", "rock", "stone", "wood", "king", "young", "white", "black", "brown", "green", "bell", "hunter", "baker", "cook", "miller", "taylor", "carter", "mason", "parker", "harper"]);
+// Everyday words that are often a note's or an entry's whole name. A
+// capital does not make one a name ("six more Home screen widgets").
+const COMMON = new Set(["home", "work", "school", "house", "garden", "kitchen", "office", "family", "friends", "people", "health", "fitness", "food", "meals", "recipes", "travel", "trips", "holiday", "holidays", "money", "budget", "finance", "finances", "shopping", "ideas", "idea", "notes", "note", "tasks", "task", "todo", "lists", "list", "projects", "project", "plans", "plan", "planning", "goals", "goal", "habits", "journal", "diary", "daily", "weekly", "monthly", "today", "week", "calendar", "events", "meetings", "meeting", "inbox", "archive", "settings", "search", "help", "start", "index", "overview", "summary", "review", "research", "reading", "writing", "books", "book", "music", "movies", "films", "games", "sport", "sports", "study", "maths", "science", "history", "english", "design", "code", "bugs", "bug", "features", "testing", "tests", "test", "release", "android", "desktop", "mobile", "phone", "web", "server", "app", "team", "client", "clients", "marketing", "sales", "support", "personal", "private", "general", "random", "misc", "other", "questions", "resources", "links", "templates", "template", "draft", "drafts", "life", "car", "pets", "dog", "cat", "garage", "christmas", "birthday", "birthdays", "wedding", "party", "gifts"]);
 
 // Matches below this are kept but not shown.
 export const SHOW_AT = 0.6;
 // A match shows once it has held across this many edits after a word
 // boundary, or at once when its line or sentence is finished.
 export const HOLD = 3;
-// Underlines shown at once, nearest the caret first.
-export const MAX_VISIBLE = 5;
 // Shorter names are left out: they match inside ordinary sentences.
 const MIN_NAME = 3;
 
@@ -215,8 +216,7 @@ function typoMatch(text: string, start: number, vocab: Vocabulary): { to: number
   const word = vocab.knows(first) || EVERYDAY.has(first);
   const before = text.slice(0, start);
   const lead = before.match(/([\p{L}\p{N}]+)[\t /]*$/u)?.[1].toLowerCase();
-  const sentenceStart = !plainLine(before) || /[.!?:;]\s*$/.test(before);
-  const capital = words[0][0] !== words[0][0].toLowerCase() && !sentenceStart;
+  const capital = words[0][0] !== words[0][0].toLowerCase() && !startsSentence(before);
   for (let n = Math.ceil(words.length / 2); n >= 1; n--) {
     const typed = words.slice(0, n * 2 - 1).join("");
     const entries = vocab.near(typed, n).filter((e) => {
@@ -230,6 +230,33 @@ function typoMatch(text: string, start: number, vocab: Vocabulary): { to: number
   return null;
 }
 
+const startsSentence = (before: string) => !plainLine(before) || /[.!?:;]\s*$/.test(before);
+
+// Whether the words around a single-word name at [start, end) say that the
+// name is meant and not the word: quotes, "see Home", "the Home note", the
+// name alone on its line, or for a person what they do ("Mark called").
+function namedByContext(text: string, start: number, end: number, person: boolean) {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  if (/["“‘']$/.test(before) && /^["”’']/.test(after)) return true;
+  if (person) return /^(?:['’]s\b|\s+(?:and|is|has|said|says|\p{L}{3,}ed)\b)/u.test(after) || PAST.has(after.match(/^\s+(\p{L}+)/u)?.[1].toLowerCase() ?? "");
+  return /\b(?:see|see\s+also|cf\.?|link(?:ed)?\s+to|(?:added|moved)\s+to)\s+(?:the\s+|my\s+|our\s+)?$/i.test(before) && !/^\s+\p{L}/u.test(after)
+    || /^\s+(?:note|page|doc|entry)\b/i.test(after);
+}
+
+// How sure a single-word name is. A capital counts only inside a sentence,
+// where it is not there for the grammar.
+function wordConfidence(text: string, start: number, end: number, person: boolean) {
+  const seen = text.slice(start, end);
+  const name = seen.toLowerCase();
+  const capital = seen[0] !== name[0];
+  const inside = capital && !startsSentence(text.slice(0, start));
+  if (person && !EVERYDAY.has(name)) return capital ? 0.9 : SHOW_AT;
+  if (inside && (person || !COMMON.has(name))) return 0.9;
+  if (capital && namedByContext(text, start, end, person)) return 0.9;
+  return capital && !COMMON.has(name) && !EVERYDAY.has(name) && plainLine(text).toLowerCase() === name ? 0.9 : 0.5;
+}
+
 function dateConfidence(p: DatePhrase) {
   if (p.date && p.time) return 0.9;
   // "today" alone is mostly a word in a sentence, not a plan.
@@ -241,7 +268,7 @@ function dateConfidence(p: DatePhrase) {
 // hold MASK characters where the editor knows not to look.
 export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date()), context: ContextDay | null = null, order: DateOrder = null): Suggestion[] {
   const masked = maskText(text);
-  const found: Suggestion[] = mentions(text, vocab);
+  let found: Suggestion[] = mentions(text, vocab);
   WORD.lastIndex = 0;
   for (let w = WORD.exec(masked); w; w = WORD.exec(masked)) {
     const start = w.index;
@@ -253,9 +280,10 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
       const kind = entry.refs[0].kind;
       // A lower-case single word that names a note ("ideas") is usually
       // just the word; one that names a person ("greg") is usually them.
-      const named = entry.refs.some((r) => r.kind === "record" && r.person) && !EVERYDAY.has(entry.name);
+      const person = entry.refs.some((r) => r.kind === "record" && r.person);
+      const named = person && !EVERYDAY.has(entry.name);
       const capital = seen[0] !== seen[0].toLowerCase();
-      const sure = kind === "tag" ? 0.6 : entry.part ? (!named ? 0.5 : capital ? 0.75 : SHOW_AT) : /\s/.test(entry.name) || capital ? 0.9 : named ? SHOW_AT : 0.5;
+      const sure = kind === "tag" ? 0.6 : entry.part ? (!named ? 0.5 : capital ? 0.75 : SHOW_AT) : /\s/.test(entry.name) ? 0.9 : wordConfidence(masked, start, end, person);
       found.push({ from: start, to: end, text: text.slice(start, end), kind, refs: entry.refs, confidence: sure });
       WORD.lastIndex = end;
       break;
@@ -270,10 +298,19 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
   // "3pm sydney in london" is worked out in the note, not a plan to make.
   const phrases = convertsTime(plainLine(text), today) ? [] : datePhrases(masked, today, order);
   for (const p of phrases) {
-    if (found.some((f) => p.from < f.to && p.to > f.from)) continue;
+    // A match that will not show leaves the day free, and "12 May" is a day
+    // whoever May is. A longer name ("Friday club") and "@may" keep theirs.
+    const day = p.date && /\d/.test(text.slice(p.from, p.to));
+    const beats = (f: Suggestion) => f.confidence < SHOW_AT || (day && f.from >= p.from && f.to <= p.to && WORD_CHAR.test(text[f.from]));
+    if (found.some((f) => p.from < f.to && p.to > f.from && !beats(f))) continue;
+    found = found.filter((f) => p.from >= f.to || p.to <= f.from);
     const [start, end] = sentenceBounds(text, p.from, p.to);
     // "called the landlord fri", "should i call fri?": not a plan to make.
-    const sure = unsure(plainLine(text.slice(start, end + 1)).toLowerCase().replace(/['’]/g, "")) ? Math.min(dateConfidence(p), SHOW_AT - 0.1) : dateConfidence(p);
+    const lower = (part: string) => withoutNames(plainLine(part), vocab).toLowerCase().replace(/['’]/g, "");
+    const [first, last] = ownClause(text, start, end, p.from, p.to);
+    const plan = !asked(lower(text.slice(start, end + 1))) && !been(lower(text.slice(first, last))) && !aboutPast(lower(text.slice(first, p.from)), lower(text.slice(p.to, last)))
+      && !(justPassed(p, text.slice(p.from, p.to), today) && !planned(text.slice(start, end)));
+    const sure = plan ? dateConfidence(p) : Math.min(dateConfidence(p), SHOW_AT - 0.1);
     found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time, ...(p.end ? { end: p.end } : {}), ...(p.weekday_differs ? { weekdayDiffers: true } : {}) }], confidence: sure });
   }
   return found.sort((a, b) => a.from - b.from);
@@ -464,15 +501,141 @@ const SUBJECT = new Set(["i", "we", "he", "she", "they", "you", "just"]);
 
 // A question, a maybe or an "if", or something already done: words in it
 // are not a plan. `sentence` is lower case.
-export function unsure(sentence: string) {
+export const unsure = (sentence: string) => asked(sentence) || been(sentence);
+
+const asked = (sentence: string) => /\?\s*["')\]]?$/.test(sentence.trim())
+  || /^(?:if|maybe|perhaps|someday|one\s+day|what\s+if|wonder|would\s+be\s+nice|might)\b/.test(sentence.trim());
+
+function been(sentence: string) {
   const s = sentence.trim();
-  if (/\?\s*["')\]]?$/.test(s) || /\b(?:yesterday|ago|last\s+(?:night|week|wk|month|year|time))\b/.test(s)) return true;
-  if (/^(?:if|maybe|perhaps|someday|one\s+day|what\s+if|wonder|would\s+be\s+nice|might)\b/.test(s)) return true;
+  if (/\b(?:ago|last\s+(?:week|wk|month|year|time))\b/.test(s) || namesPastDay(s)) return true;
   const words = s.match(/[a-z]+/g) ?? [];
   const verb = words.find((w) => !SUBJECT.has(w));
   if (!verb || PLANNED.has(verb)) return false;
-  return PAST.has(verb) || (verb.length >= 5 && verb.endsWith("ed") && !verb.endsWith("eed"));
+  return PAST.has(verb) || endsInEd(verb);
 }
+
+// Days already gone, read as aquamarine-core's dates/past.rs reads them:
+// "last night", "yesterday" and "the other day" with their typos.
+const LAST = /^(?:last|lst|lat|lsat|lats|lastt|laast)$/;
+const nearWord = (word: string | undefined, target: string, typos = 1) => !!word && !word.endsWith("s") && word[0] === target[0] && typoDistance(word, target, typos) <= typos;
+const isNight = (word: string | undefined) => /^(?:nite|nght|nigth|eve)$/.test(word ?? "") || nearWord(word, "night") || nearWord(word, "evening");
+const isPart = (word: string | undefined) => word === "arvo" || isNight(word) || nearWord(word, "morning") || nearWord(word, "afternoon");
+// "the photos from last night" is about something else than the day.
+const DESCRIBES = new Set(["from", "about", "of", "for", "re", "regarding", "on", "before", "after", "since", "until", "till", "like", "than", "as", "the", "our", "my"]);
+
+function namesPastDay(sentence: string) {
+  const words = sentence.replace(/"[^"]*"|“[^”]*”/g, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.some((word, i) => {
+    const gone = (LAST.test(word) && isNight(words[i + 1])) || (word.startsWith("last") && isNight(word.slice(4)))
+      || /^(?:yday|ystd|yest)$/.test(word) || nearWord(word, "yesterday", 2)
+      || (/^(?:the|teh)$/.test(word) && nearWord(words[i + 1], "other") && (words[i + 2] === "day" || isPart(words[i + 2])));
+    return gone && !DESCRIBES.has(words[i - 1]);
+  });
+}
+
+// First names that end like a past verb.
+const ED_NAMES = new Set(["ahmed", "ahamed", "mohammed", "mohamed", "muhammed", "mohd", "hamed", "waheed", "waleed", "khaled", "majed", "rashed", "zayed", "sayed", "jared", "jarred", "jered", "fred", "alfred", "wilfred", "manfred", "winifred", "mildred", "ethelred", "aldred", "eldred", "ged", "obed"]);
+// Ends in "-ed" as a past verb does: "sent" and the like are in PAST.
+const endsInEd = (word: string) => word.length >= 5 && word.endsWith("ed") && !word.endsWith("eed") && !ED_NAMES.has(word);
+// Words a person comes after; after an article "the call" is a thing.
+const NAME_AFTER = /(?<!\b(?:the|an?|my|our|his|her|their|this|that|last)\s+)\b(?:with|w\/?|call|ring|phone|see|meet|email|text|ask|tell|ping|message|msg|invite|remind|thank|thanks|cc)\s+$/i;
+
+// `part` of a sentence with "them" for each name that ends like a past
+// verb, so a person is not read as something done: people in `vocab`,
+// capitals inside the sentence, and words after "with", "call" or "meet".
+function withoutNames(part: string, vocab: Vocabulary) {
+  return part.replace(/\p{L}{2,}ed(?![\p{L}\p{N}])/giu, (word, at: number) => {
+    const before = part.slice(0, at);
+    if (/[\p{L}\p{N}]$/u.test(before)) return word;
+    const capital = word[0] !== word[0].toLowerCase() && word !== word.toUpperCase() && !startsSentence(before) && !/\blast\s+$/i.test(before);
+    const known = vocab.candidates(word.toLowerCase()).some((e) => e.refs.some((r) => r.kind === "record" && r.person));
+    return capital || known || NAME_AFTER.test(before) ? "them" : word;
+  });
+}
+
+// Past forms whose day is often still to come: "expected friday",
+// "postponed friday", "closed friday".
+const AHEAD = new Set(["expected", "needed", "required", "wanted", "delayed", "postponed", "extended", "closed", "hundred"]);
+// Past forms read only right beside a day, where "built 21 december" is a
+// report; elsewhere in a sentence they are too often something else.
+const DONE = new Set(["built", "shipped", "ran", "began", "started", "held", "won", "lost", "got", "kept", "done", "seen", "written", "taken", "broke", "broken", "moved"]);
+const pastWord = (word: string | undefined) => !!word && !AHEAD.has(word) && (word === "moved" || !PLANNED.has(word))
+  && (PAST.has(word) || DONE.has(word) || endsInEd(word));
+// "get the boiler fixed" is still to do.
+const TO_DO = /\b(?:get|needs?|wants?|must|gotta|have\s+(?:the|an?|my|our|his|her|their))\b/;
+// An errand is a plan whatever it is about: "email priya what was agreed".
+const errandOnly = (words: string) => (ERRAND.has(words.match(/^[a-z/]+/)?.[0] ?? "") || INTENT.test(words)
+  ? words.replace(/[\s,]+(?:what|whatever|which|who|how|why|where|when|everything|that|whether)\s.*$/, "") : words);
+
+// Where one clause of a sentence ends and the next begins; at a WEAK joint
+// ("greg, sam and priya", "because of the party") that is not certain.
+const JOINT = /\s+[-–—]\s+|\s*;\s*|,?\s+(?:so|but|and|then|because|cos|cuz)\s+|,\s+/gi;
+const WEAK = /^,\s+$|and|then|because|cos|cuz/i;
+const ENDS = /[-–—;]|so|but|because|cos|cuz/i;
+// Verbs of a clause about now or later: "is coming", "can see me".
+const LIVE = /\b(?:is|are|am|its|hes|shes|theyre|im|can|will|ill|gonna|going\s+to|com(?:es|ing)|arriv(?:es|ing)|start(?:s|ing)|open(?:s|ing)|leaving|return(?:s|ing))\b/;
+const OCCASION_FIRST = new RegExp(`^(?:(?:the|an?|my|our)\\s+)?${OCCASION.source}`, "i");
+
+// [first, last) of the clause holding the day at [from, to) in the sentence
+// [start, end) of `text`: "the plumber is coming friday" after "the heating
+// wasn't working and". After a weak joint the words must read as a clause of
+// their own.
+function ownClause(text: string, start: number, end: number, from: number, to: number): [number, number] {
+  const plain = (a: number, b: number) => text.slice(a, b).toLowerCase().replace(/['’]/g, "").trim();
+  const named = (a: number, b: number) => /\p{L}{2,}/u.test(plain(a, b).replace(/\b(?:on|at|in|by|for|from)$/, ""));
+  const begins = (m: RegExpMatchArray) => {
+    const at = start + m.index! + m[0].length;
+    const words = plain(at, end);
+    const live = LIVE.test(words) || INTENT.test(words) || ERRAND.has(words.match(/^[a-z/]+/)?.[0] ?? "");
+    if (!WEAK.test(m[0])) return live || named(at, from);
+    return named(at, from) && (live || (m[0].startsWith(",") && OCCASION_FIRST.test(words)));
+  };
+  const before = [...text.slice(start, from).matchAll(JOINT)].reverse().find(begins);
+  const first = before ? start + before.index! + before[0].length : start;
+  const after = [...text.slice(to, end).matchAll(JOINT)].find((m) => ENDS.test(m[0]) && (named(first, from) || named(to, to + m.index!)));
+  return [first, after ? to + after.index! : end];
+}
+
+// Whether the words before and after a day say that it has been: "nothing
+// built since <day>", "last updated: <day>", "we moved the server on
+// <day>", "the party on <day> was great", "on <day> we moved the server".
+// Both are lower case, without apostrophes.
+function aboutPast(before: string, after: string) {
+  if (/\b(?:since|sinse|sicne|snce|sence|as\s+(?:of|at)|dated|dating\s+from)(?:\s+(?:on|at|about|around|the))?$/.test(before)) return true;
+  // "the dinner last tuesday", but not "the last friday of the month".
+  if (/(?<!\bthe\s+)\b(?:last|lst|lats|lastt|laast)\s*$/.test(before)) return true;
+  const lead = errandOnly(before.replace(/(?:^|[\s,:([-]+)(?:on|at|in|by|from)?$/, "").trim());
+  if (!lead) {
+    const rest = errandOnly(after.replace(/^[\s,:–—-]+/, ""));
+    const words = rest.match(/[a-z]+/g) ?? [];
+    return unsure(rest) || /^(?:(?:i|we|he|she|they|you)\s+)?(?:just\s+)?moved\b(?!.*\bto\b)/.test(rest) || (words.length > 1 && !TO_DO.test(rest) && pastWord(words.at(-1)));
+  }
+  const next = after.match(/^\s*([a-z]+)/)?.[1];
+  if (next && PAST.has(next) && next !== "left") return true;
+  // "moved to friday", "booked for friday", "due by friday", "get it done friday".
+  if (/\b(?:to|for|by|until|till|til)(?:\s+the)?$/.test(before) || TO_DO.test(lead)) return false;
+  if (/\blast\s+(?:build|run|deploy|update|commit|release|backup|change|edit|login|sync|version)$/.test(lead)) return true;
+  if (pastWord(lead.match(/([a-z]+)[\s,:([-]*$/)?.[1])) return true;
+  const words = lead.match(/[a-z]+/g) ?? [];
+  if (words.some((w) => PLANNED.has(w) && w !== "moved")) return false;
+  // Only in the day's own clause: "it was cold, call the plumber <day>".
+  const clause = lead.split(/[,;:]\s+|\s+(?:so|but|then)\s+/).at(-1)!;
+  return /\b(?:was|were|wasnt|werent|didnt)\b/.test(clause) || words.find((w) => !SUBJECT.has(w)) === "moved";
+}
+
+// A day and month without a year that passed less than two months ago is
+// read as next year's; a sentence without a sign of a plan more likely
+// means the one that passed.
+function justPassed(p: DatePhrase, words: string, today: string) {
+  if (p.day !== "month_day" || !p.date || /\d{4}/.test(words)) return false;
+  const [y, m, d] = p.date.split("-").map(Number);
+  const before = isoDate(new Date(y - 1, m - 1, d));
+  return before < today && before >= addDays(today, -60);
+}
+
+const planned = (sentence: string) => isTodo(sentence) || OCCASION.test(sentence) || /\b(?:next\s+year|will|going\s+to|gonna)\b/i.test(sentence)
+  || (sentence.toLowerCase().match(/[a-z]+/g) ?? []).some((w) => PLANNED.has(w) && w !== "moved") || datePhrases(sentence).some((p) => p.time);
 
 // The blocks of Markdown source text, one per line, without the frontmatter
 // and fenced code, which are never matched.
@@ -506,20 +669,7 @@ export function sourceBlocks(doc: string): Block[] {
 
 export interface Shown extends Suggestion { key: string }
 
-// A plan item's parts: text, and `{ add }` where a value is not known yet,
-// shown as "add <add>". `key` is the underline the item is about and
-// `kind` what its card makes; an item without a key opens nothing.
-export type PlanPart = string | { add: string };
-export interface PlanItem { parts: PlanPart[]; key?: string; kind?: string }
-export interface Plan { at: number; items: PlanItem[] }
-
 export const BLANK = "___";
-
-export const partText = (part: PlanPart) => (typeof part === "string" ? part : `add ${part.add}`);
-
-export function planText(plan: Plan) {
-  return plan.items.map((item) => item.parts.map(partText).join("")).join(" · ");
-}
 
 export interface Frame {
   blocks: Block[];
@@ -536,24 +686,17 @@ export interface Frame {
   pasted?: { from: number; to: number }[];
 }
 
-// Underlines from outside the tracker: the AI's proposals ("ai") and
-// accepted proposals whose words changed since ("outdated").
+// Words marked from outside the tracker: the AI's proposals ("ai"), accepted
+// proposals whose words changed since ("outdated") and mistakes ("check"),
+// the only ones underlined.
 export interface Extra { from: number; to: number; key: string; style: "ai" | "outdated" | "check" }
-// A quiet line at the end of a paragraph, such as "checking…" or
-// "Added automatically · Undo"; `action` is a button after the text.
-// `fades`: hidden shortly after it shows, until its paragraph is hovered.
-// `offer`: a second action after `action`, whose key goes to onLine.
-export interface Line { at: number; key: string; text: string; action?: string; offer?: { key: string; label: string }; title?: string; fades?: boolean }
 
 export interface Result {
+  // The matches that show, in the order of the text.
   visible: Shown[];
-  // Every match shown or due to show, beyond the MAX_VISIBLE underlines.
-  all?: Shown[];
-  plan: Plan | null;
   // A match at the caret is still being typed.
   pending?: boolean;
   extra?: Extra[];
-  lines?: Line[];
 }
 
 // Text after a day that may still become its time: " at 3", " 10:3", " 3p".
@@ -575,7 +718,7 @@ export class SuggestionTracker {
 
   // `anchor` is the day relative dates are read from: the note's own date
   // when it has one. `dateOrder` reads numeric dates like 11/20.
-  constructor(private vocab: () => Vocabulary, private clock: { today?: () => string; anchor?: () => string | null; timeFormat?: () => string; dateOrder?: () => DateOrder } = {}) {}
+  constructor(private vocab: () => Vocabulary, private clock: { today?: () => string; anchor?: () => string | null; dateOrder?: () => DateOrder } = {}) {}
 
   reset() { this.tracked.clear(); }
 
@@ -604,7 +747,7 @@ export class SuggestionTracker {
     const caretBlock = caret == null ? null : frame.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
     const next = new Map<string, { seen: number; shown: boolean }>();
     const occurrences = new Map<string, number>();
-    const shown: (Shown & { block: Block })[] = [];
+    const shown: Shown[] = [];
     const places = noteStructure(frame.blocks);
     let pending = false;
     for (const [i, block] of frame.blocks.entries()) {
@@ -632,57 +775,14 @@ export class SuggestionTracker {
           else if (frame.changed && (t.seen += Math.min(frame.edits ?? 1, Math.max(1, after.length))) >= HOLD) t.shown = true;
         }
         next.set(key, t);
-        if (t.shown) shown.push({ ...s, from: block.from + s.from, to: block.from + s.to, key, block });
+        if (t.shown) shown.push({ ...s, from: block.from + s.from, to: block.from + s.to, key });
       }
     }
     this.tracked = next;
     this.found = found;
 
-    const distance = (s: Shown) => (caret == null ? s.from : s.to < caret ? caret - s.to : s.from > caret ? s.from - caret : 0);
-    const byTarget = new Set<string>();
-    const visible = shown
-      .filter((s) => s.confidence >= SHOW_AT)
-      .sort((a, b) => distance(a) - distance(b))
-      .filter((s) => s.kind === "date" || (!byTarget.has(refKey(s.refs[0])) && !!byTarget.add(refKey(s.refs[0]))))
-      .slice(0, MAX_VISIBLE)
-      .sort((a, b) => a.from - b.from);
-
-    const all = shown.filter((s) => s.confidence >= SHOW_AT).map(({ block: _block, ...s }) => s);
-    return { visible: visible.map(({ block: _block, ...s }) => s), all, plan: caretBlock ? this.plan(frame.blocks, places[frame.blocks.indexOf(caretBlock)], caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
+    return { visible: shown.filter((s) => s.confidence >= SHOW_AT).sort((a, b) => a.from - b.from), pending };
   }
-
-  private plan(blocks: Block[], place: Place | undefined, block: Block, here: Shown[], today: string): Plan | null {
-    if (!block.text.replace(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s/, "").trim()) return null;
-    const items: PlanItem[] = [];
-    let dated = false;
-    for (const s of here) {
-      const ref = s.refs[0];
-      const key = s.key;
-      if (ref.kind === "note") items.push({ parts: [`link ${ref.title}`], key });
-      else if (ref.kind === "record") items.push({ parts: [`link ${ref.name}`], key });
-      else if (ref.kind === "tag") items.push({ parts: [`tag #${ref.name}`], key });
-      else {
-        dated = true;
-        const day = ref.date ? fmtDay(ref.date, today) : { add: "day" };
-        const time = ref.time ? timeLabel(ref.time, this.clock.timeFormat?.() ?? "24h") : null;
-        if (taskAt(blocks, place, block, s.from, s.to, !!ref.time) >= TASK_AT) items.push({ parts: time ? ["task · ", day, ` · ${time}`] : ["task · due ", day], key, kind: "task" });
-        else items.push({ parts: ["event · ", day, " · ", time ?? { add: "time" }], key, kind: "event" });
-      }
-    }
-    if (block.task && !dated) items.push({ parts: ["task · ", { add: "due date" }] });
-    return items.length ? { at: block.from + block.text.length, items: items.map(joinParts) } : null;
-  }
-}
-
-// Adjacent text parts as one, so a plan reads "event · Fri · 15:00".
-function joinParts(item: PlanItem): PlanItem {
-  const out: PlanPart[] = [];
-  for (const part of item.parts) {
-    const last = out.at(-1);
-    if (typeof part === "string" && typeof last === "string") out[out.length - 1] = last + part;
-    else out.push(part);
-  }
-  return { ...item, parts: out };
 }
 
 export function timeLabel(hhmm: string, format: string) {

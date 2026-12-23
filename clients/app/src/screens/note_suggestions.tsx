@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDay, fmtDayMonth, fmtWeekday, isoDate, noteTitle } from "../format";
+import { BLANK, contextDay, MASK, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -10,11 +10,11 @@ import { signalPer } from "../signal_per";
 import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
-import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
+import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds, type Span } from "../suggest_card";
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { keepAskLater, openAskLater } from "../ask_later";
 import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
-import { isDismissed, planSubject, type Proposed } from "../suggest_subject";
+import { forgetDecision, isDismissed, planSubject, type Proposed } from "../suggest_subject";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { notice, undoNote } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
@@ -27,7 +27,7 @@ import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, A
 import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, takeBack, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
-import type { SuggestHooks } from "../editor/suggest";
+import { afterText, type Anchor, type SuggestHooks } from "../editor/suggest";
 import type { AiLines, AiLineValue } from "../editor/line_values";
 import { DOCK_LEFT, MARK_X, markHue, ROWS_AT, suggestionLane } from "../editor/marks";
 import { deviceLocale, editableNumber, typedValue, type Rates } from "../line_values/calc";
@@ -37,6 +37,7 @@ import { sumsOn } from "../line_values/setting";
 import { Calculator, CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import { MarkDot, MarkTint, type TintBox } from "../ui/mark-dot";
+import { safeEdges } from "../ui/safe_edges";
 import type { Component } from "solid-js";
 import { noteLinkParts, proseDates } from "../note_links";
 import { openTwin } from "../task_twin";
@@ -139,6 +140,8 @@ export interface SuggestSource {
   // Whether the AI also points out mistakes, and dismissing one for good.
   checks: () => boolean;
   dismissCheck: (key: string, text: string) => void;
+  // Takes back the last dismissal of a kind with this key.
+  restore: (kind: Dismissal["kind"], key: string) => void;
   related: (term: string) => { label: string; open: () => void }[];
   // Whether the note's tasks and events are the writer's own, and whether
   // the person chose Suggestions › Always for it.
@@ -174,6 +177,8 @@ export interface SuggestEdit {
   // editor hasn't drawn.
   caret: () => number | null;
   anchor: (pos: number) => DOMRect | null;
+  // The element of the text block `pos` is in.
+  block: (pos: number) => HTMLElement | null;
   focus: () => void;
   refresh: () => void;
   composing: () => boolean;
@@ -305,9 +310,11 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const tags = createMemo(() => (watched(), knownTags(store)), [], { equals: sameList });
   const self = createMemo(() => page.self().map((s) => s.trim()).filter(Boolean), [], { equals: sameList });
   const recordsVersion = createMemo(() => watched().extensionRecordsVersion);
+  // On a reload the note opens before the extensions with collections start.
+  const collections = createMemo(() => (watched(), hostFor(store)?.references().map((c) => `${c.extensionId} ${c.prefix}`).join("\n")));
   const [records, setRecords] = createSignal<Known["records"]>([]);
   let request = 0;
-  createEffect(on([() => enabled() || ai().on, recordsVersion], async ([wanted]) => {
+  createEffect(on([() => enabled() || ai().on, recordsVersion, collections], async ([wanted]) => {
     const host = hostFor(store);
     const current = ++request;
     if (!wanted || !host) return;
@@ -507,6 +514,11 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       const id = page.pageId();
       if (id) recordDecision(store, id, "check", "dismissed", { key, text: text.slice(0, 500) });
     },
+    restore(kind, key) {
+      const id = page.pageId();
+      const row = id && noteDecisions(store, id)().find((d) => d.kind === kind && d.decision === "dismissed" && d.data?.key === key);
+      if (row) forgetDecision(store, id, row);
+    },
     related(term) {
       const found = store.localSearch(term);
       const self = page.pageId();
@@ -531,22 +543,28 @@ interface Open { key: string; keys?: string[]; below: number; above: number; lef
 
 // A margin row: the suggestion `key` beside its line, `top` from the top
 // of the page column.
-interface Row { key: string; from: number; to: number; label: string; kind: string; quiet: boolean; top: number }
+interface Row { key: string; from: number; to: number; label: string; kind: string; top: number }
 
-// The dot beside a line with proposals: their keys, and the middle of the
-// line from the top of the page column.
-interface Dot { keys: string[]; block: Block; from: number; label: string; outdated: boolean; y: number }
+// The dot beside a paragraph with suggestions or put-away lines: their keys
+// and what each does, and the middle of the paragraph's first line from the
+// top of the page column. `ai` when one is the AI's. `id` stays the
+// paragraph's while anything it holds does.
+interface Dot { id: number; keys: string[]; labels: string[]; blocks: Block[]; ai: boolean; outdated: boolean; y: number }
 // Dots closer than this are on one line of text.
 const SAME_LINE = 12;
 // The width of a dot's button (mark-dot.css).
 const DOT_BUTTON = 24;
-// The open key of the list of a line's proposals.
+// The open key of the list of a paragraph's suggestions.
 const LINE = "line|";
+// Suggestions of the device kept for Needs you from one note.
+const ASK_LOCAL = 5;
 // From ROWS_AT the card docks beside its line, filling the margin up to
 // DOCK_WIDTH and keeping DOCK_EDGE clear (suggestionLane places the rows).
 const DOCK_EDGE = 16;
 const DOCK_WIDTH = 256;
 const ROW_HEIGHT = 28;
+// The height of a dot's preview with one suggestion (.sg-preview).
+const PREVIEW_LINE = 28;
 const SHEET_BELOW = 640;
 
 // An AI proposal on screen, or an accepted one whose words changed since.
@@ -555,17 +573,46 @@ type Placed =
   | { type: "ai"; item: AiShown; link: string | null }
   | { type: "outdated"; item: AiShown; entry: Accepted; patch: Fields };
 
-// A record made or words linked, with its Undo line after the paragraph,
-// until it is undone or its paragraph is edited, or after UNDO_MS when the
-// person did it. `kind` is counted as kept or undone; null when the person
-// did it and it was counted then. `linked` is the record a link went to and
-// the entries it then linked, which undo takes back. Records Auto made share
-// one line: those under one lead-in or heading (`lead`), else those from one
-// checklist (`list`, its first line), else those made in one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; list?: number; pass?: number }
+// A record made or words linked, with an Undo after the last word of its
+// paragraph for UNDO_MS. Then what the person did goes, and what Auto did
+// stays behind the paragraph's dot (`put`) until the note closes. An edit of
+// the paragraph moves either behind the dot at once (`moved`). `due`: its
+// time is over. `block` is the paragraph's index, -1 while it isn't in the
+// note, and `was` its text when last seen. `kind` is counted as kept or
+// undone; null when the person did it and it was counted then. `linked` is
+// the record a link went to and the entries it then linked, which undo takes
+// back. Records Auto made share one line: those under one lead-in or heading
+// (`lead`), else those from one checklist (`list`, its first line), else
+// those made in one frame (`pass`).
+interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void }
 type Undoable = Pick<Auto, "link" | "linked">;
-const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
+const shareKey = (a: Auto) => (a.moved ? null : a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
+
+// Text beside a paragraph's last word, such as "checking…" or "Added
+// automatically Undo", where that line has room: it takes none in the text.
+// Without room, or once `hidden`, the ones with an action go behind the
+// paragraph's dot under `label`. `offer`: a second action. `fades`: hidden
+// shortly after it shows.
+interface LineNote { from: number; at: number; key: string; text: string; label: string; icon: string; action?: string; offer?: { key: string; label: string }; title?: string; fades?: boolean; hidden?: boolean }
+const lineId = (l: LineNote) => `${l.key} ${l.text} ${l.action ?? ""} ${l.offer?.key ?? ""} ${l.title ?? ""}`;
+// A dot's key of a line behind it.
+const ENTRY = "entry|";
+const holdsLink = (b: Block, markdown: string) => {
+  const href = /\]\(([^)]*)\)$/.exec(markdown)?.[1];
+  return b.text.includes(markdown) || (!!href && !!b.linked?.some((l) => l.href === href));
+};
 const MADE_PLACE: Record<Made["type"], string> = { task: "Lists", event: "Calendar", note: "Notes", person: "People" };
+
+interface Dismissal { kind: PolicyKind | "check"; of: { key: string; text: string; about?: SuggestionSubject } }
+
+// "Dismissed", "Dismissed 3 suggestions, Sam in all notes". Only a person
+// not in People is dismissed in every note.
+function dismissedText(list: Dismissal[]) {
+  const people = list.flatMap((d) => (d.kind === "person" && !d.of.about?.record ? d.of.about?.names?.slice(0, 1) ?? [] : []));
+  if (list.length === 1) return people.length ? "Dismissed in all notes" : "Dismissed";
+  const everywhere = people.length ? `, ${people.length === 1 ? people[0] : `${people.length} people`} in all notes` : "";
+  return `Dismissed ${list.length} suggestions${everywhere}`;
+}
 
 // "Added 3 tasks", "Added 2 tasks and 1 event".
 function addedText(entries: Auto[]) {
@@ -578,7 +625,7 @@ export type CardKind = "task" | "event";
 type DateRef = Extract<SuggestionRef, { kind: "date" }>;
 interface Same { record: AiCandidate; p: number }
 
-// The small card a task or event is made from, under its underline.
+// The small card a task or event is made from.
 interface Card {
   kind: CardKind;
   title: string;
@@ -602,6 +649,17 @@ interface Card {
   done: (made: Made) => void;
   linked: () => void;
 }
+
+// "tomorrow", else the weekday and the whole date: "Tue 29 Dec".
+function dayInFull(ymd: string) {
+  const today = isoDate(new Date());
+  const near = fmtDay(ymd, today);
+  if (/^[a-z]/.test(near)) return near;
+  return (ymd.slice(0, 4) === today.slice(0, 4) ? fmtDate : fmtFullDate)(localDay(ymd));
+}
+
+// Violet for the AI's own suggestions, grey for what the device found.
+const dotHue = (ai: boolean) => (ai ? markHue("agent") : "var(--ink-3)");
 
 // "Mon 9 Nov 10:00", or "tomorrow 10:00" close by.
 function whenText(stamp: string, format: string) {
@@ -680,10 +738,10 @@ function batchSummary(rows: Pick<Draft, "kind">[], day: string | null, lead: str
   return lead ? `Create ${what} from ${lead}` : `Create ${what}`;
 }
 
-// Matches `.suggest-menu` in app.css.
-const MENU_WIDTH = 260;
+// Matches --sg-width in screens.css.
+const MENU_WIDTH = 300;
 const MAX_REFS = 3;
-const UNDO_MS = 8000;
+const UNDO_MS = 30000;
 const SENTENCE_END = /[.!?;:](?:\s|$)/;
 
 const KIND_NAME: Record<string, string> = { note: "Note", person: "Person", tag: "Tag", date: "Date", task: "Task", event: "Event", link: "Link" };
@@ -742,7 +800,7 @@ export function weekdayReadings(text: string, order: DateOrder) {
 const fieldName = (f: string) => f.replace("_at", "").replace("_on", "").replace("_", " ");
 const shownValue = (v: string | undefined) => (v ? v.replace("T", " ") : BLANK);
 
-// The underlines' tracker and menu for one editor. The editor installs
+// The suggestions' tracker, dots and menu for one editor. The editor installs
 // `hooks` in its plugin and hands keys to `key` before its own.
 const NUMBER_LOCALE = deviceLocale();
 
@@ -751,7 +809,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const s = source();
     return new Vocabulary(s?.on() ? s.known() : { notes: [], records: [], tags: [] }, s?.self() ?? []);
   });
-  const tracker = new SuggestionTracker(vocab, { today: () => isoDate(new Date()), anchor: () => source()?.anchor() ?? null, timeFormat: () => source()?.timeFormat() ?? "24h", dateOrder: () => source()?.dateOrder() ?? null });
+  const tracker = new SuggestionTracker(vocab, { today: () => isoDate(new Date()), anchor: () => source()?.anchor() ?? null, dateOrder: () => source()?.dateOrder() ?? null });
   const ai = new AiSuggester({
     request: (body) => source()!.request(body),
     allowed: () => {
@@ -847,19 +905,21 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
   };
 
-  let latest: Result = { visible: [], plan: null };
+  let latest: Result = { visible: [] };
   // The tracker's matches before the settings filter them, and the blocks
   // they are in.
-  let base: Result = { visible: [], plan: null };
+  let base: Result = { visible: [] };
   let blocks: Block[] = [];
   let places: Place[] = [];
   let lastCaret: { pageId: string | null; at: number } | null = null;
   let todoMap = new Map<number, number>();
   // Read once per frame; null until a frame needs them.
   let frameRecords: AiCandidate[] | null = null;
-  // A day or time named again in its sentence's words opens the first
-  // one's menu.
+  // A record named again in its paragraph, or a day or time in its sentence's
+  // words, stands for the first one.
   const alias = new Map<string, string>();
+  const matchAt = (key: string) => latest.visible.find((v) => v.key === key);
+  const lineOf = (key: string) => (key.startsWith(ENTRY) ? lineNotes.find((l) => ENTRY + l.key === key) : undefined);
   const placed = new Map<string, Placed>();
   // What is dismissed in a note not yet saved, newest first; the note takes
   // it over once it has an id.
@@ -921,6 +981,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // Set while text from outside this editor is loaded.
   let arriving = false;
   let autos: Auto[] = [];
+  // The note `autos` are of, and how many blocks it had in the last frame.
+  let autosOf: string | null = null;
+  let blockCount = 0;
+  let lineNotes: LineNote[] = [];
+  // The lines behind a dot, as last measured.
+  let behind: LineNote[] = [];
   let passes = 0;
   let writing = false;
   // Paragraphs as the note opened: Auto leaves their days alone.
@@ -964,6 +1030,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const [skipped, setSkipped] = createSignal(new Set<BatchRow>());
   // Why a card closed on its own, for a screen reader.
   const [told, setTold] = createSignal("");
+  // What Auto added or the person dismissed last, for a screen reader.
+  const [added, setAdded] = createSignal("");
   // The AI's new tasks and events shown in this frame, by the lead-in or
   // heading their lines sit under.
   const batches = new Map<number, AiShown[]>();
@@ -992,8 +1060,20 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const [geom, setGeom] = createSignal({ left: 0, free: 0 }, { equals: (a, b) => a.left === b.left && a.free === b.free });
   const [rows, setRows] = createSignal<Row[]>([]);
   const [dots, setDots] = createSignal<Dot[]>([]);
-  // The first key of the dot under the pointer or with the focus.
-  const [hot, setHot] = createSignal<string | null>(null);
+  // The dot under the pointer or with the focus.
+  const [hot, setHot] = createSignal<number | null>(null);
+  // Leaving a dot waits a moment, so the pointer can reach its preview and
+  // scroll it.
+  let leaving: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(leaving));
+  const point = (id: number | null) => { clearTimeout(leaving); setHot(id); };
+  const unpoint = () => { clearTimeout(leaving); leaving = setTimeout(() => setHot(null), 150); };
+  let dotIds = 0;
+  const [lines, setLines] = createSignal<LineNote[]>([]);
+  const [spots, setSpots] = createSignal(new Map<string, { left: number; top: number; height: number }>());
+  const lineEls = new Map<string, HTMLElement>();
+  // The line whose button is pointed at or has the focus.
+  const [hotLine, setHotLine] = createSignal<string | null>(null);
   const lane = () => suggestionLane(geom().free);
   const mode = () => lane().mode;
   // The middles of a proposal's dot and of its button past the text. A
@@ -1012,7 +1092,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (host && resized) { resized.observe(host); resized.observe(host.closest(".main") ?? host.parentElement ?? host); }
       setHostEl(host);
     }
-    if (!host || !host.isConnected) { setRows([]); setDots([]); return; }
+    if (!host || !host.isConnected) { setRows([]); setDots([]); setLines([]); return; }
     const box = host.getBoundingClientRect();
     const left = box.width - (parseFloat(getComputedStyle(host).paddingRight) || 0);
     // Up to the pane's vertical scrollbar, which takes room from its content.
@@ -1021,90 +1101,184 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     setGeom({ left, free: Math.floor(right - box.left - left) });
     let last = -Infinity;
     const gap = mode() === "rows" ? ROW_HEIGHT + 4 : 12;
-    const lines = dotsOf(latest, box.top);
-    setDots(lines);
-    setRows(rowItems(latest)
+    placeLines(box);
+    const marks = dotsOf(latest, box.top);
+    setDots(marks);
+    setRows(rowItems()
       .flatMap((r) => {
         const at = edit.anchor(r.from);
         if (!at) return [];
-        // A narrow margin has room for one dot on a line: the proposals'. The
-        // others' words still open their card.
-        const crowded = mode() === "dots" && r.kind !== "answer" && at.height > 0 && lines.some((d) => Math.abs(d.y - middle(at, box.top)) < SAME_LINE);
+        // A narrow margin has room for one dot on a line: the suggestions'. A
+        // mistake's words still open its card.
+        const crowded = mode() === "dots" && r.kind !== "answer" && at.height > 0 && marks.some((d) => Math.abs(d.y - middle(at, box.top)) < SAME_LINE);
         return crowded ? [] : [{ ...r, top: at.top - box.top }];
       })
       .sort((a, b) => a.top - b.top)
       .map((r) => { const top = Math.max(r.top, last + gap); last = top; return { ...r, top }; }));
   }
 
+  // Draws the lines, then stands each after its paragraph's last word where
+  // it has room.
+  function placeLines(box: DOMRect) {
+    const all = lineNotes;
+    setLines(all.filter((l) => !l.hidden));
+    const next = new Map<string, { left: number; top: number; height: number }>();
+    const used = new Map<number, number>();
+    behind = all.filter((l) => l.hidden);
+    for (const l of lines()) {
+      const width = lineEls.get(lineId(l))?.offsetWidth;
+      const el = edit.block(l.at);
+      const start = edit.anchor(l.from);
+      const end = edit.anchor(l.at);
+      // Not drawn, such as a paragraph far below the window.
+      if (!width || !el || !start || !end?.height) continue;
+      const spot = afterText(el, start, end, width, used.get(l.at));
+      if (!spot) { if (l.action) behind.push(l); continue; }
+      next.set(lineId(l), { left: spot.left - box.left, top: spot.top - box.top, height: spot.height });
+      used.set(l.at, (used.get(l.at) ?? 0) + width + 12);
+    }
+    setSpots(next);
+  }
+
+  // Typed text may run under the line after its paragraph's last word before
+  // the next frame moves it.
+  function clearTyped() {
+    const at = document.getSelection()?.anchorNode;
+    if (!at || !spots().size) return;
+    const over = lines().filter((l) => spots().has(lineId(l)) && edit.block(l.at)?.contains(at));
+    if (over.length) setSpots((m) => { const next = new Map(m); for (const l of over) next.delete(lineId(l)); return next; });
+  }
+  createEffect(on(hostEl, (host) => {
+    host?.addEventListener("input", clearTyped);
+    onCleanup(() => host?.removeEventListener("input", clearTyped));
+  }));
+
   const middle = (at: DOMRect, top: number) => at.top + at.height / 2 - top;
-
   // Where a card about `pos` opens: at the page column when its line isn't drawn.
-  const anchorOf = (pos: number) => edit.anchor(pos) ?? (edit.host() ?? document.body).getBoundingClientRect();
+  const anchorOf = (pos: number): Anchor => edit.anchor(pos) ?? (edit.host() ?? document.body).getBoundingClientRect();
+  // Where a card about a whole paragraph opens: under its last line and
+  // toward its dot, so it covers none of the words it is about.
+  function around(blocks: Block[]): Anchor {
+    const first = anchorOf(blocks[0].from);
+    const ends = blocks.map((b) => anchorOf(b.from + b.text.length).bottom);
+    return { top: first.top, bottom: Math.max(first.bottom, ...ends), left: (hostEl()?.getBoundingClientRect().left ?? 0) + geom().left - MENU_WIDTH };
+  }
 
-  // One dot for each line with proposals, in the order of the text. `top` is
-  // the page column's. Table cells side by side are blocks of one line.
+  // What the suggestion `key` would do, for its dot and the paragraph's list.
+  function labelOf(key: string, src: SuggestSource): string {
+    const line = lineOf(key);
+    if (line) return line.label;
+    const p = placed.get(key);
+    if (p) return proposalLabel(p, src);
+    const v = matchAt(key);
+    if (!v) return "";
+    const ref = v.refs[0];
+    if (ref.kind !== "date") return ref.kind === "tag" ? `Tag #${ref.name}` : `Link ${v.refs.length > 1 ? v.text : ref.kind === "note" ? ref.title : ref.name}`;
+    const block = blockAt(v.from);
+    const task = localKind(v, block, blocks, places) === "task";
+    const time = ref.time ? timeLabel(ref.time, src.timeFormat()) : null;
+    const when = [ref.date ? dayInFull(ref.date) : null, time].filter(Boolean).join(", ");
+    const title = localTitle(v.from, v.to);
+    return [`Add ${task ? "task" : "event"}${title ? `: ${title}` : ""}`, when && (task ? `due ${when}` : when), !task && !time && "no time"].filter(Boolean).join(", ");
+  }
+
+  // One dot for each paragraph with suggestions, in the order of the text.
+  // `top` is the page column's. Table cells side by side are blocks of one
+  // line and share one.
   function dotsOf(r: Result, top: number): Dot[] {
     const src = source();
     if (!src) return [];
-    const out: (Dot & { labels: string[] })[] = [];
-    const found = [...new Set((r.extra ?? []).map((x) => x.key))].flatMap((key) => { const p = placed.get(key); return p ? [{ key, p }] : []; });
-    for (const { key, p } of found.sort((a, b) => a.p.item.from - b.p.item.from)) {
-      const { from, block } = p.item;
-      const at = edit.anchor(from);
+    const found = [
+      ...behind.map((l) => ({ key: ENTRY + l.key, from: l.from, block: blockAt(l.from), p: null })),
+      ...r.visible.filter((v) => !alias.has(v.key)).map((v) => ({ key: v.key, from: v.from, block: blockAt(v.from), p: null })),
+      ...[...new Set((r.extra ?? []).map((x) => x.key))].flatMap((key) => { const p = placed.get(key); return p ? [{ key, from: p.item.from, block: p.item.block, p }] : []; })
+    ].sort((a, b) => a.from - b.from);
+    const byBlock = new Map<Block, typeof found>();
+    for (const f of found) if (f.block) byBlock.set(f.block, [...(byBlock.get(f.block) ?? []), f]);
+    const out: Omit<Dot, "id">[] = [];
+    for (const [block, here] of byBlock) {
+      const at = edit.anchor(block.from);
       if (!at) continue;
       const y = middle(at, top);
-      const label = proposalLabel(p, src);
-      const outdated = p.type === "outdated";
-      const line = out.find((d) => Math.abs(d.y - y) < SAME_LINE && (d.block === block || at.height > 0));
-      if (!line) { out.push({ keys: [key], block, from, y, label, outdated, labels: [label] }); continue; }
-      line.keys.push(key);
-      line.labels.push(label);
-      line.outdated &&= outdated;
-      line.label = `${line.keys.length} suggestions: ${line.labels.join(", ")}`;
+      const offers = here.filter((f) => !f.key.startsWith(ENTRY));
+      const dot = { keys: here.map((f) => f.key), labels: here.map((f) => labelOf(f.key, src)), blocks: [block], ai: here.some((f) => f.p), outdated: offers.length > 0 && offers.every((f) => f.p?.type === "outdated"), y };
+      const beside = at.height > 0 ? out.find((d) => Math.abs(d.y - y) < SAME_LINE) : undefined;
+      if (!beside) { out.push(dot); continue; }
+      beside.keys.push(...dot.keys);
+      beside.labels.push(...dot.labels);
+      beside.blocks.push(block);
+      beside.ai ||= dot.ai;
+      beside.outdated &&= dot.outdated;
     }
-    return out;
+    const before = untrack(dots);
+    const ids = new Map(before.flatMap((d) => d.keys.map((k) => [k, d.id] as const)));
+    const used = new Set<number>();
+    return out.map((d) => {
+      const was = d.keys.map((k) => ids.get(k)).find((id) => id != null && !used.has(id)) ?? ++dotIds;
+      used.add(was);
+      return { ...d, id: was };
+    });
   }
 
-  // The words of the proposals whose dot is pointed at or whose card is open.
-  const tints = createMemo<TintBox[]>(() => {
+  function dotLabel(d: Dot) {
+    const lines = d.labels.filter((_, i) => d.keys[i].startsWith(ENTRY));
+    const rest = d.labels.filter((_, i) => !d.keys[i].startsWith(ENTRY));
+    return [...lines, ...(rest.length > 1 ? [`${rest.length} suggestions: ${rest.join("; ")}`] : rest)].join("; ");
+  }
+  const hotDot = () => dots().find((d) => d.id === hot());
+
+  // What the dot pointed at holds, one line for each: in the margin beside
+  // it, else under its paragraph. An open card says it already.
+  const preview = createMemo(() => {
+    const d = hotDot();
+    const host = hostEl();
+    if (!d || !host || open()) return null;
+    if (mode() === "rows") return { labels: d.labels, top: d.y - PREVIEW_LINE / 2, left: geom().left + DOCK_LEFT, width: Math.min(DOCK_WIDTH, geom().free - DOCK_LEFT - DOCK_EDGE), below: false };
+    const top = host.getBoundingClientRect().top;
+    const ends = d.blocks.flatMap((b) => { const at = edit.anchor(b.from + b.text.length); return at ? [at.bottom - top] : []; });
+    return { labels: d.labels, top: Math.max(d.y, ...ends) + 4, left: 0, width: geom().left, below: true };
+  });
+  createEffect(on(() => !!preview(), (shown) => {
+    if (!shown) return;
+    const hide = (e: KeyboardEvent) => { if (e.key === "Escape") point(null); };
+    document.addEventListener("keydown", hide, true);
+    onCleanup(() => document.removeEventListener("keydown", hide, true));
+  }));
+
+  // The words of the suggestions whose dot is pointed at or whose card is
+  // open, in the hue of who found them.
+  const tints = createMemo<(TintBox & { hue: string })[]>(() => {
     const host = hostEl();
     const o = open();
-    const keys = new Set([...(o ? o.keys ?? [o.key] : []), ...(dots().find((d) => d.keys[0] === hot())?.keys ?? [])]);
+    const keys = new Set([...(o ? o.keys ?? [o.key] : []), ...(hotDot()?.keys ?? [])]);
     if (!host || !keys.size) return [];
     const box = host.getBoundingClientRect();
-    const out: TintBox[] = [];
-    for (const el of host.querySelectorAll<HTMLElement>("[data-suggest-extra]")) {
-      if (!keys.has(el.dataset.suggestExtra!) || !placed.has(el.dataset.suggestExtra!)) continue;
+    const out: (TintBox & { hue: string })[] = [];
+    for (const el of host.querySelectorAll<HTMLElement>("[data-suggest], [data-suggest-extra]")) {
+      const { suggest, suggestExtra } = el.dataset;
+      const key = suggest ? alias.get(suggest) ?? suggest : suggestExtra!;
+      if (!keys.has(key) || (!suggest && !placed.has(key))) continue;
+      const hue = dotHue(placed.has(key));
       for (const r of el.getClientRects()) {
-        const next = { left: r.left - box.left, top: r.top - box.top, width: r.width, height: r.height };
+        const next = { left: r.left - box.left, top: r.top - box.top, width: r.width, height: r.height, hue };
         // A name inside a longer proposal splits it; the pieces are one tint.
         const last = out.at(-1);
-        if (last && Math.abs(last.top - next.top) < 1 && Math.abs(last.left + last.width - next.left) < 1) last.width += next.width;
+        if (last && last.hue === hue && Math.abs(last.top - next.top) < 1 && Math.abs(last.left + last.width - next.left) < 1) last.width += next.width;
         else out.push(next);
       }
     }
     return out;
   });
 
-  // One row per suggestion without a dot: the device's matches, mistakes
-  // and kept answers.
-  function rowItems(r: Result): Omit<Row, "top">[] {
+  // One row per mistake and kept answer.
+  function rowItems(): Omit<Row, "top">[] {
     const out: Omit<Row, "top">[] = [];
-    const seen = new Set<string>();
-    for (const v of r.visible) {
-      if (seen.has(v.key)) continue;
-      seen.add(v.key);
-      const ref = v.refs[0];
-      const kind = v.kind === "date" ? "date" : ref.kind === "record" && ref.person ? "person" : ref.kind;
-      const label = ref.kind === "note" ? ref.title : ref.kind === "record" ? ref.saved ?? ref.name : ref.kind === "tag" ? `#${ref.name}` : v.text;
-      out.push({ key: v.key, from: v.from, to: v.to, label, kind, quiet: true });
-    }
-    for (const c of checksShown.values()) out.push({ key: c.key, from: c.from, to: c.to, label: c.check.message, kind: "check", quiet: false });
+    for (const c of checksShown.values()) out.push({ key: c.key, from: c.from, to: c.to, label: c.check.message, kind: "check" });
     // Kept answers beside their words; one whose words are gone, at the end.
     for (const c of source()?.comments() ?? []) {
       const at = c.data ? edit.find(c.data.quote) : null;
       const from = at ?? edit.end();
-      out.push({ key: ANSWER + c.id, from, to: from, label: c.data?.question ?? "Answer on a locked note", kind: "answer", quiet: false });
+      out.push({ key: ANSWER + c.id, from, to: from, label: c.data?.question ?? "Answer on a locked note", kind: "answer" });
     }
     return out;
   }
@@ -1115,11 +1289,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   };
   createEffect(on(() => source()?.comments(), () => measureSoon()));
 
-  // Docked beside its line when the margin has room, else under the
-  // underline; along the bottom on a phone.
-  function placeAt(anchor: DOMRect): Omit<Open, "key"> {
+  // Docked beside its line when the margin has room, else under `anchor`;
+  // along the bottom on a phone.
+  function placeAt(anchor: Anchor): Omit<Open, "key"> {
     const sheet = window.innerWidth < SHEET_BELOW;
-    const popover = { below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)), dock: null, sheet };
+    const safe = safeEdges();
+    const popover = { below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8 + safe.left, Math.min(window.innerWidth - MENU_WIDTH - 8 - safe.right, anchor.left)), dock: null, sheet };
     const host = hostEl();
     if (sheet || !host || geom().free < ROWS_AT) return popover;
     const width = Math.min(DOCK_WIDTH, geom().free - DOCK_LEFT - DOCK_EDGE);
@@ -1205,9 +1380,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const block = blockAt(v.from);
       if (v.kind === "date" && block) {
         if (isMaking("task", v.text, block)) return false;
-        const [start, end] = titleBounds(block.text, v.from - block.from, v.to - block.from);
+        const [start, end] = localWords(block, v.from, v.to);
         const { date, time } = v.refs[0] as DateRef;
-        if (madeFrom(s, block.text.slice(start, end), date ?? (time ? s.anchor() ?? today : null))) return false;
+        if (madeFrom(s, block.text.slice(start - block.from, end - block.from), date ?? (time ? s.anchor() ?? today : null))) return false;
       }
       const kind = localKind(v, block, frame.blocks, places);
       const p = kind === "task" && block ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block)], block, v.from, v.to, !!(v.refs[0] as DateRef).time), v.confidence + 0.15) : v.confidence;
@@ -1228,19 +1403,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const same = v.kind === "date" && block && context >= QUIET_BELOW ? sameFor(s, block, v.from, v.to, (v.refs[0] as DateRef).date, null) : null;
       return !!same && linkWins(kind, v.confidence, same.p) && decide({ kind: "link", p: same.p, autonomy: autonomy.link, moment: at, counts: counts.link, context }) !== "hide";
     }) : [];
-    alias.clear();
-    const first = new Map<string, string>();
-    for (const v of visible) {
-      if (v.kind !== "date") continue;
-      const r = v.refs[0] as DateRef;
-      const block = blockAt(v.from)!;
-      const title = sentenceTitle(block.text, v.from - block.from, v.to - block.from);
-      if (!title) continue;
-      const id = `${frame.blocks.indexOf(block)}|${r.date}|${r.time}|${title.toLowerCase()}`;
-      const key = first.get(id);
-      if (key) alias.set(v.key, key);
-      else first.set(id, v.key);
-    }
     // A name read through a typo may be wrong, so the server still reads those words.
     const known: KnownSpan[] = visible.filter((v) => !v.fuzzy).map((v) => ({ from: v.from, to: v.to, kind: v.kind, ref: v.kind === "date" ? undefined : refKey(v.refs[0]) }));
     ai.observe(frame, known, !!base.pending);
@@ -1249,11 +1411,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const accepted = s.ai().on ? s.accepted.load() : [];
     const present = (quote: string) => frame.blocks.some((b) => b.text.includes(quote));
     let shownAi: AiShown[] = [];
+    const namesShown = new Map<string, string>();
+    let inNote: Map<string, number> | null = null;
+    const linkedNow = () => (inNote ??= linkedRefs());
     const links = new Map<AiShown, string>();
     const taken: Shown[] = [];
     const outdated: Extra[] = [];
     // Suggestions about the same thing are one proposal under the first;
-    // the others are underlined with its key.
+    // the others are marked with its key.
     const grouped = new Map<string, string>();
     const also: Extra[] = [];
     batches.clear();
@@ -1273,9 +1438,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if ((sug.kind === "task" || sug.kind === "event") && places[frame.blocks.indexOf(item.block)]?.leadIn) continue;
       if (sug.kind === "task" || sug.kind === "event") aiRecords.push(item);
       // A group holds within one answer; the same existing record holds
-      // across answers.
+      // across answers, as does a name already offered.
+      const name = sug.kind === "person" || sug.kind === "link" || sug.kind === "note" ? (sug.fields.name || sug.fields.title || "").trim().toLowerCase() : "";
       const ids = [sug.group, sug.same_as ? `same:${sug.same_as.id}` : null].filter((x): x is string => !!x);
-      const group = ids.map((id) => grouped.get(id)).find(Boolean);
+      const group = ids.map((id) => grouped.get(id)).find(Boolean) ?? namesShown.get(name);
       if (group) { also.push({ from: item.from, to: item.to, key: group, style: "ai" }); continue; }
       for (const id of ids) grouped.set(id, item.key);
       if (applied.has(item.key) || isMaking(sug.kind, item.text, item.block)) continue;
@@ -1297,8 +1463,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       }
       const kind = sug.kind;
       const entries = entriesFor(s, sug);
+      if (name && ((linkedNow().get(`title:${name}`) ?? Infinity) < item.from || (entries.length > 0 && linkedBefore(linkedNow(), entryRef(entries[0]), item.from)))) continue;
       const named = sug.same_as && entries.length && entryId(entries[0]) === sug.same_as.id ? linkFor(entryRef(entries[0]), item.text) : null;
-      // One menu per span: words the device already underlines keep its,
+      // One menu per span: words the device already found keep its,
       // unless the server named the entry they are.
       const under = kind === "person" || kind === "link" ? visible.filter((v) => v.kind !== "date" && v.from < item.to && item.from < v.to) : [];
       if (under.length && !named) continue;
@@ -1337,6 +1504,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         continue;
       }
       shownAi.push(item);
+      if (name) namesShown.set(name, item.key);
       const known = same && viaLink ? same.record.title : entries[0]?.name;
       if (known) links.set(item, known);
       const lead = (kind === "task" || kind === "event") && !viaLink ? leadOf(frame.blocks.indexOf(item.block)) : null;
@@ -1352,30 +1520,46 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     visible.sort((a, b) => a.from - b.from);
     // A day or time under an AI task or event is offered once, by the AI's.
     visible = visible.filter((v) => !taken.includes(v) && (v.kind !== "date" || !shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to)));
+    visible = oncePerNote(s, visible, input.visible, shownAi, caretBlock, linkedNow);
+    alias.clear();
+    const first = new Map<string, string>();
+    for (const v of visible) {
+      const r = v.refs[0];
+      const block = blockAt(v.from)!;
+      const title = r.kind === "date" ? localTitle(v.from, v.to) : "";
+      if (r.kind === "date" && !title) continue;
+      const id = `${block.from}|${r.kind === "date" ? `${r.date}|${r.time}|${title.toLowerCase()}` : v.refs.map(refKey).join(" ")}`;
+      const key = first.get(id);
+      if (key) alias.set(v.key, key);
+      else first.set(id, v.key);
+    }
 
     const pageNow = s.pageId();
     if (asking.pageId && asking.pageId !== pageNow) keepAsking();
+    // Needs you keeps a few of a note's matches, those nearest the last caret
+    // and a record once, so one long note doesn't push out the others.
+    if (caret != null) lastCaret = { pageId: pageNow, at: caret };
+    const near = lastCaret?.pageId === pageNow ? lastCaret.at : 0;
+    const distance = (x: { from: number; to: number }) => (x.to < near ? near - x.to : x.from > near ? x.from - near : 0);
+    const askedFor = new Set<string>();
+    const askable = visible
+      .filter((v) => !alias.has(v.key) && autonomy[localKind(v, blockAt(v.from), frame.blocks, places)] === "ask")
+      .sort((a, b) => distance(a) - distance(b))
+      .filter((v) => v.kind === "date" || (!askedFor.has(refKey(v.refs[0])) && !!askedFor.add(refKey(v.refs[0]))))
+      .slice(0, ASK_LOCAL)
+      .sort((a, b) => a.from - b.from);
     asking = {
       pageId: pageNow,
       keep: s.askLater,
       items: [
         ...shownAi.filter((a) => autonomy[a.suggestion.kind] === "ask").map((a) => ({ key: aiQuote(a), kind: a.suggestion.kind, label: a.suggestion.label, text: a.text, about: aiSubject(a, s) })),
-        ...visible.flatMap((v) => {
+        ...askable.map((v) => {
           const kind = localKind(v, blockAt(v.from), frame.blocks, places);
-          return autonomy[kind] === "ask" ? [{ key: localQuote(v), kind, label: `${ASK_LABEL[kind]} “${v.text}”`, text: v.text, about: localSubject(v) }] : [];
+          return { key: localQuote(v), kind, label: `${ASK_LABEL[kind]} “${v.text}”`, text: v.text, about: localSubject(v) };
         })
       ]
     };
 
-    // Without the focus, the same ones stay: those nearest the last caret.
-    if (caret != null) lastCaret = { pageId: pageNow, at: caret };
-    const near = lastCaret?.pageId === pageNow ? lastCaret.at : 0;
-    const distance = (x: { from: number; to: number }) => (x.to < near ? near - x.to : x.from > near ? x.from - near : 0);
-    const nearest = [...visible.map((v) => ({ at: v, ai: false })), ...shownAi.map((a) => ({ at: a, ai: true }))]
-      .sort((a, b) => distance(a.at) - distance(b.at))
-      .slice(0, MAX_VISIBLE);
-    visible = visible.filter((v) => nearest.some((n) => n.at === v));
-    shownAi = shownAi.filter((a) => nearest.some((n) => n.at === a));
     const extra: Extra[] = [...outdated];
     for (const item of shownAi) {
       placed.set(item.key, { type: "ai", item, link: links.get(item) ?? null });
@@ -1391,25 +1575,32 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       }
     }
 
-    // A day under an AI task or event is named by the proposal's dot.
-    const underAi = (key: string) => {
-      const v = input.visible.find((x) => x.key === key);
-      return v?.kind === "date" && shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to);
-    };
-    const own = s.on() && input.plan ? input.plan.items.filter((i) => !(i.key && underAi(i.key))).map((i) => (i.key && !visible.some((v) => v.key === i.key) ? { parts: i.parts } : i)) : [];
-    const plan = own.length ? { ...input.plan!, items: own } : null;
-
-    const lines: Line[] = [];
+    const notes: LineNote[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
-    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}), ...(status.status === "failed" && s.settings ? { action: "Settings" } : {}) });
+    const statusBlock = status && blockAt(status.at);
+    if (status && statusBlock) {
+      const text = AI_STATUS_TEXT[status.status];
+      notes.push({ from: statusBlock.from, at: status.at, key: "status", text, label: text, icon: "outdated", ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}), ...(status.status === "failed" && s.settings ? { action: "Settings" } : {}) });
+    }
     if (frame.history) followEditorUndo(s, frame);
-    // An Auto line goes once its paragraph is written in again: the record
-    // was kept.
-    autos = autos.filter((a) => {
+    // A first save only gives the note its id.
+    if (pageNow && autosOf && autosOf !== pageNow && !isLocal(autosOf)) forgetAutos();
+    if (pageNow) autosOf = pageNow;
+    const sameCount = frame.blocks.length === blockCount;
+    blockCount = frame.blocks.length;
+    for (const a of autos) {
+      a.block = findAuto(a, frame.blocks, sameCount);
       const block = frame.blocks[a.block];
-      if (frame.changed && !writing && block && block === caretBlock) { if (a.kind) s.count(a.kind, "kept", { key: a.key, text: block.text }); return false; }
-      return true;
-    });
+      if (!block) continue;
+      // What Auto added is kept once its paragraph is written in again.
+      if (frame.changed && !writing && block === caretBlock && block.text !== a.was) {
+        a.moved = true;
+        if (a.kind && !a.kept) { a.kept = true; s.count(a.kind, "kept", { key: a.key, text: block.text }); }
+      }
+      a.was = block.text;
+      if (a.lead != null) a.lead = leadOf(a.block);
+      if (a.list != null) a.list = checklistOf(frame.blocks, a.block);
+    }
     // The done line of an accept may carry "Do this without asking", once
     // per run of accepts of its kind.
     if (offering && !autos.some((a) => a.key === offering!.key)) offering = null;
@@ -1434,20 +1625,128 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         // Once, after the last of them.
         const last = Math.max(...shared.map((x) => x.block));
         const block = frame.blocks[last];
-        if (a === shared.find((x) => x.block === last) && block) lines.push({ at: block.from + block.text.length, key: k!, text: addedText(shared), action: "Undo" });
+        const text = addedText(shared);
+        if (a === shared.find((x) => x.block === last) && block) notes.push({ from: block.from, at: block.from + block.text.length, key: k!, text, label: `${text}: ${shared.map((x) => x.title).join(", ")}`, icon: "batch", action: "Undo", hidden: shared.every((x) => x.put) });
         continue;
       }
       const block = frame.blocks[a.block];
       if (!block) continue;
       const offer = offering?.key === a.key ? { key: `trust|${offering.kind}`, label: "Do this without asking" } : null;
-      lines.push({ at: block.from + block.text.length, key: a.key, text: a.text, action: "Undo", ...(offer ? { offer } : {}) });
+      notes.push({ from: block.from, at: block.from + block.text.length, key: a.key, text: a.text, label: `${a.text}: ${a.title}`, icon: a.made?.type ?? "link", action: "Undo", hidden: !!(a.put || a.moved), ...(offer ? { offer } : {}) });
     }
-    return { ...input, visible, plan, extra, lines };
+    lineNotes = notes;
+    return { ...input, visible, extra };
+  }
+
+  // Where the note first links each thing, by refKey; notes by title.
+  function linkedRefs() {
+    const out = new Map<string, number>();
+    const add = (key: string, at: number) => { if (at < (out.get(key) ?? Infinity)) out.set(key, at); };
+    const addLink = (href: string, text: string, at: number) => {
+      const id = href.match(ENTRY_HREF)?.[1];
+      add(id ? `record:${id}` : `title:${text.trim().toLowerCase()}`, at);
+    };
+    for (const b of blocks) {
+      for (const l of b.linked ?? []) addLink(l.href, l.text, b.from + l.at);
+      for (const m of b.text.matchAll(WRITTEN_LINK)) addLink(m[1] ?? "", /^\[\[?([^\]|#]*)/.exec(m[0])![1], b.from + m.index!);
+      for (const m of b.text.matchAll(/(?<![^\s(])#([\p{L}\p{N}_/-]+)/gu)) add(`tag:${m[1].toLowerCase()}`, b.from + m.index!);
+    }
+    return out;
+  }
+  const linkedBefore = (links: Map<string, number>, r: SuggestionRef, at: number) => (links.get(r.kind === "note" ? `title:${r.title.trim().toLowerCase()}` : refKey(r)) ?? Infinity) < at;
+
+  // A note, record or tag is offered at its first mention only, and not
+  // after a link to it or where an AI proposal names it. "Priya", when it
+  // may be several people, counts for that word and not for any one of them.
+  // The paragraph being written in keeps its place as the first while its
+  // own suggestions wait.
+  function oncePerNote(s: SuggestSource, visible: Shown[], all: Shown[], shownAi: AiShown[], caretBlock: Block | null, linkedNow: () => Map<string, number>): Shown[] {
+    const shown = new Set(visible);
+    const named = all.filter((v) => v.kind !== "date" && (shown.has(v) || (caretBlock && blockAt(v.from) === caretBlock))).sort((a, b) => a.from - b.from);
+    if (!named.length) return visible;
+    const links = linkedNow();
+    const offered = new Map<string, Block | null>(shownAi.flatMap((a) => entriesFor(s, a.suggestion).map((e) => [refKey(entryRef(e)), null] as const)));
+    const repeated = new Set<Shown>();
+    for (const v of named) {
+      const block = blockAt(v.from) ?? null;
+      const before = (key: string) => { const at = offered.get(key); return at !== undefined && at !== block; };
+      const own = v.refs.map(refKey).sort().join("|");
+      if (before(own) || v.refs.some((r) => linkedBefore(links, r, v.from) || before(refKey(r)))) repeated.add(v);
+      else offered.set(own, block);
+    }
+    return visible.filter((v) => !repeated.has(v));
+  }
+
+  // The paragraph an entry is in now: the nearest with its link, else with
+  // its text as last seen, else the one in its place.
+  function findAuto(a: Auto, list: Block[], sameCount: boolean) {
+    const nearest = (is: (b: Block) => boolean) => {
+      if (list[a.block] && is(list[a.block])) return a.block;
+      let best = -1;
+      list.forEach((b, i) => { if ((best < 0 || Math.abs(i - a.block) < Math.abs(best - a.block)) && is(b)) best = i; });
+      return best;
+    };
+    const { link } = a;
+    const linked = link ? nearest((b) => holdsLink(b, link.markdown)) : -1;
+    if (linked >= 0) return linked;
+    const same = nearest((b) => b.text === a.was);
+    return same >= 0 || !sameCount ? same : a.block;
+  }
+
+  function forgetAutos() {
+    timers.forEach(clearTimeout);
+    timers.clear();
+    autos = [];
+    unlinked = [];
+    offering = null;
+    doneAt.clear();
+    doneKind.clear();
+  }
+
+  // Shows `entry` and its Undo for UNDO_MS.
+  function track(entry: Auto) {
+    autos.push(entry);
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      entry.due = true;
+      settle();
+    }, UNDO_MS);
+    timers.add(timer);
+    edit.refresh();
+  }
+
+  // Puts away the entries whose time is over, except one whose button or dot
+  // is pointed at or focused, or whose list is open.
+  function settle() {
+    const using = [hotLine() && ENTRY + hotLine(), ...(hotDot()?.keys ?? []), ...(open()?.keys ?? [])];
+    const late = autos.filter((a) => a.due && !a.put && !using.includes(ENTRY + a.key) && !using.includes(ENTRY + shareKey(a)));
+    if (!late.length) return;
+    for (const a of late) {
+      if (a.kind) { a.put = true; continue; }
+      autos = autos.filter((x) => x !== a);
+      doneAt.delete(a.key);
+      doneKind.delete(a.key);
+    }
+    edit.refresh();
+  }
+  createEffect(on([hotLine, hot, open], () => untrack(settle), { defer: true }));
+
+  // Several added in one frame are said together.
+  let saying: { pass: number; titles: string[] } = { pass: 0, titles: [] };
+  function announce(pass: number, title: string) {
+    saying = { pass, titles: [...(saying.pass === pass ? saying.titles : []), title] };
+    setAdded(`Added automatically: ${saying.titles.join(", ")}`);
+  }
+
+  function lineAction(key: string) {
+    if (key === "status") source()?.settings?.();
+    else if (key.startsWith("trust|")) trust(key.slice(6) as PolicyKind);
+    else void undo(key);
   }
 
   // The device's tasks for lines that read as to-dos without a day, in the
   // same shape as the AI's so both are shown and applied the same way. A
-  // day's underline offers the task for a line with one. Only once the line
+  // day found by the device offers the task for a line with one. Only once the line
   // is left and the AI has answered for it, and not where it proposed a
   // task or event itself.
   function todos(list: Block[], caretBlock: Block | null, answered: AiShown[]): AiShown[] {
@@ -1457,7 +1756,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const block = list[i];
       if (block === caretBlock || ai.answer(block, list) !== "answered") continue;
       if (answered.some((a) => a.block === block && (a.suggestion.kind === "task" || a.suggestion.kind === "event"))) continue;
-      if ((base.all ?? base.visible).some((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length)) continue;
+      if (base.visible.some((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length)) continue;
       const start = block.text.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)?/)![0].length;
       const end = block.text.trimEnd().length;
       if (end <= start) continue;
@@ -1599,23 +1898,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return writeLink(item.from, item.to, item.text, link);
   }
 
-  // Shows "<text> · Undo" after the paragraph `block` for UNDO_MS, for
+  // Shows `text` and Undo in the paragraph `block` for UNDO_MS, for
   // something the person did from a menu or card.
-  function remember(block: number, text: string, undoable: Undoable | null, made: Made | null = null) {
+  function remember(block: number, text: string, title: string, undoable: Undoable | null, made: Made | null = null) {
     if (block < 0 || (!undoable?.link && !made)) return undefined;
-    const entry: Auto = { key: `done|${++done}`, kind: null, block, made, link: undoable?.link ?? null, ...(undoable?.linked ? { linked: undoable.linked } : {}), text };
-    autos.push(entry);
+    const entry: Auto = { key: `done|${++done}`, kind: null, block, was: blocks[block]?.text ?? "", made, link: undoable?.link ?? null, ...(undoable?.linked ? { linked: undoable.linked } : {}), text, title };
     doneAt.set(entry.key, Date.now());
-    const timer = setTimeout(() => {
-      timers.delete(timer);
-      doneAt.delete(entry.key);
-      doneKind.delete(entry.key);
-      if (!autos.includes(entry)) return;
-      autos = autos.filter((x) => x !== entry);
-      edit.refresh();
-    }, UNDO_MS);
-    timers.add(timer);
-    edit.refresh();
+    track(entry);
     return entry;
   }
 
@@ -1804,9 +2093,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const lead = same ? null : plan.lead;
     const list = same ? null : plan.list;
     const record = made?.type === "task" || made?.type === "event";
-    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, written, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
-    autos.push(entry);
-    edit.refresh();
+    const title = sug.fields.title || sug.fields.name || item.text;
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, was: item.block.text, made, written, link, ...(linked ? { linked } : {}), text: "Added automatically", title, ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
+    track(entry);
+    announce(pass, title);
     if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
   }
 
@@ -1825,14 +2115,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // A weekday that is not the date's leaves two readings for the person
     // to pick between on the card.
     if (!when.date || when.weekdayDiffers) return null;
-    const title = sentenceTitle(block.text, v.from - block.from, v.to - block.from);
+    const title = localTitle(v.from, v.to);
     const id = `local|${title.toLowerCase()}|${when.date}`;
     if (!title || applied.has(id) || s.openTask(title)) return null;
     const same = sameFor(s, block, v.from, v.to, when.date, null);
     if (same && linkWins("task", p, same.p)) return null;
-    const [start, end] = titleBounds(block.text, v.from - block.from, v.to - block.from);
+    const [start, end] = localWords(block, v.from, v.to);
     const fields: Fields = { title, due_on: when.date, ...(when.time ? { scheduled_at: `${when.date}T${when.time}` } : {}) };
-    return { id, hold: holdKey("task", v), v, block, title, fields, words: { from: block.from + start, to: block.from + end, text: block.text.slice(start, end) }, who: whoNear(v).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)), list: checklistOf(blocks, blocks.indexOf(block)) };
+    return { id, hold: holdKey("task", v), v, block, title, fields, words: { from: start, to: end, text: block.text.slice(start - block.from, end - block.from) }, who: whoNear(v).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)), list: checklistOf(blocks, blocks.indexOf(block)) };
   }
 
   function applyLocal(a: LocalAuto, block: number, pass: number) {
@@ -1841,9 +2131,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const made = await s?.make("task", a.fields, a.who).catch(() => null);
       if (!s) return;
       if (!made) { offerAgain(a.id, a.hold); return; }
-      const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, written: accept(s, a.words.text, made), link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
-      autos.push(entry);
-      edit.refresh();
+      const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, was: a.block.text, made, written: accept(s, a.words.text, made), link: null, text: "Added automatically", title: a.title, ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
+      track(entry);
+      announce(pass, a.title);
       await linkMade(s, made, a.title, a.words, entry);
     });
   }
@@ -1867,6 +2157,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // An accept taken back ends the run of accepts too.
       const accepted = a.kind ? null : doneKind.get(a.key);
       if (accepted) s.count(accepted.kind, "undone", accepted.about);
+      a.restore?.();
       if (a.link) edit.unlink(a.link.markdown, a.link.text, blocks[a.block]?.from ?? 0);
       if (a.linked?.refs.length) s.removeRefs(a.linked.record, a.linked.refs);
     }
@@ -1886,10 +2177,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // Read from the frame: while it is made, the editor's state is still the
   // one before the change.
   function followEditorUndo(s: SuggestSource, frame: Frame) {
-    const has = (markdown: string) => {
-      const href = /\]\(([^)]*)\)$/.exec(markdown)?.[1];
-      return frame.blocks.some((b) => b.text.includes(markdown) || (!!href && !!b.linked?.some((l) => l.href === href)));
-    };
+    const has = (markdown: string) => frame.blocks.some((b) => holdsLink(b, markdown));
     const gone = autos.filter((a) => a.made?.type === "task" && a.link && !has(a.link.markdown));
     if (gone.length) void removeUnlinked(s, gone);
     for (const group of unlinked) if (group.entries.every((a) => has(a.link!.markdown))) void remakeUnlinked(s, group, true);
@@ -1924,9 +2212,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const made = await group.remake[i]?.().catch(() => null);
       if (!made) return;
       const words = a.link!.text;
-      const entry: Auto = { ...a, made, link: null, undone: false };
-      autos.push(entry);
-      edit.refresh();
+      const entry: Auto = { ...a, made, link: null, undone: false, due: false, put: false, moved: false };
+      track(entry);
       if (!written) { await linkMade(s, made, words, { from: -1, to: -1, text: words }, entry); return; }
       const id = await s.settled(made);
       if (!id) return;
@@ -1947,12 +2234,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     notice({ kind: "failed", text: `Couldn't undo: ${what} still in ${MADE_PLACE[first.type]}.`, action: { label: "Retry", run: () => { void removeAll(s, left); } } });
   }
 
+  let layered = false;
   const hooks: SuggestHooks = {
     tracker,
     on: anyOn,
     focused: edit.focused,
     composing: edit.composing,
-    layer,
+    layer: (frame, result) => { layered = true; return layer(frame, result); },
     values: {
       on: () => !!source() && sumsOn(),
       options: () => ({ today: isoDate(new Date()), rates: currencyRates(), locale: NUMBER_LOCALE, order: source()?.dateOrder() ?? null }),
@@ -1961,10 +2249,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     },
     onResult(result) {
       latest = result;
+      // With suggestions off the editor sends a result without the layer's.
+      if (!layered) lineNotes = [];
+      layered = false;
       const o = open();
       const c = card();
       // The card holds what it needs, so an answer that replaces its
-      // underline leaves it open. It closes once its words are gone or
+      // suggestion leaves it open. It closes once its words are gone or
       // linked, as when another window made the record, but keeps a title the
       // person has typed.
       if (c && !retitled(c) && !stillWritten(c.text)) {
@@ -1974,21 +2265,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         // The editor is in the middle of an update here.
         if (inside) queueMicrotask(() => edit.focus());
       }
-      else if (o && !c && !o.key.startsWith(ANSWER) && !o.key.startsWith(VALUE) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !(o.keys ?? [o.key]).some((k) => placed.has(k))) closeMenu();
+      else if (o && !c && !o.key.startsWith(ANSWER) && !o.key.startsWith(VALUE) && !checksShown.has(o.key) && !(o.keys ?? [o.key]).some((k) => placed.has(k) || matchAt(k) || lineOf(k))) closeMenu();
       measureSoon();
     },
-    onPick(key, anchor) { returnTo = null; pick(key, anchor); },
-    onLine: (key) => (key === "status" ? source()?.settings?.() : key.startsWith("trust|") ? trust(key.slice(6) as PolicyKind) : void undo(key)),
-    // The plan item of a task or event opens its card, with the day or time
-    // ready to fill when the item lacks one.
-    onPlan(key, anchor) {
-      const item = latest.plan?.items.find((i) => i.key === key);
-      hooks.onPick(key, anchor);
-      const make = item?.kind ? actions().find((a) => a.card === item.kind) : undefined;
-      if (!item || !make) return;
-      make.run();
-      if (item.parts.some((p) => typeof p !== "string" && p.add !== "title")) patchCard({ editing: true });
-    }
+    onPick(key, anchor) { returnTo = null; pick(key, anchor); }
   };
 
   const shown = (): Shown | null => latest.visible.find((s) => s.key === open()?.key) ?? null;
@@ -2006,7 +2286,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     else edit.focus();
   }
 
-  function openMenu(key: string, anchor: DOMRect, keys?: string[]) {
+  function openMenu(key: string, anchor: Anchor, keys?: string[]) {
     setIndex(0);
     setRelated(null);
     setQuestion("");
@@ -2019,23 +2299,27 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   // A day or an AI task or event opens its card at once, or the grouped card
   // of its lead-in; the rest open their menu.
-  function pick(picked: string, anchor: DOMRect) {
-    const first = alias.get(picked);
-    openMenu(first && latest.visible.some((v) => v.key === first) ? first : picked, anchor);
+  function pick(picked: string, anchor: Anchor) {
+    const key = alias.get(picked) ?? picked;
+    openMenu(key, anchor);
     actions().find((a) => a.batch || a.card)?.run();
+    // A day on the device's word alone may lack its day or time: ready to fill.
+    const ref = matchAt(key)?.refs[0];
+    const c = card();
+    if (ref?.kind === "date" && c && (!ref.date || (c.kind === "event" && !ref.time))) patchCard({ editing: true });
   }
 
   // Whether the open card or list is about the dot's line.
   const isOpen = (d: Dot) => { const o = open(); return !!o && d.keys.some((k) => (o.keys ?? [o.key]).includes(k)); };
 
-  // Opens the proposals of one line: the only one's card, the grouped card
-  // when all are new tasks and events, else a list to pick from. `el` is the
-  // dot when the keyboard pressed it.
+  // Opens the suggestions of one paragraph: the only one's card, the grouped
+  // card when all are the AI's new tasks and events, else a list to pick
+  // from. `el` is the dot when the keyboard pressed it.
   function pickDot(d: Dot, el: HTMLElement | null = null) {
     if (isOpen(d)) { if (returnTo) leave(); else closeMenu(); return; }
     returnTo = el;
-    const anchor = anchorOf(d.from);
-    if (d.keys.length === 1) { pick(d.keys[0], anchor); return; }
+    const anchor = around(d.blocks);
+    if (d.keys.length === 1 && !d.keys[0].startsWith(ENTRY)) { pick(d.keys[0], anchor); return; }
     openMenu(LINE + d.keys[0], anchor, d.keys);
     const fresh = d.keys.flatMap((k) => { const p = placed.get(k); return p?.type === "ai" && !p.link ? [p.item] : []; });
     const rows = batchRows(fresh.filter((i) => i.suggestion.kind === "task" || i.suggestion.kind === "event"));
@@ -2043,26 +2327,58 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     showBatch({ summary: batchSummary(rows, null, ""), rows });
   }
 
-  // The list of a line's proposals; each opens its own card.
+  // The list of a paragraph's suggestions; each opens its own card.
   function lineGroups(keys: string[], src: SuggestSource, run: (fn: () => void) => () => void): Group[] {
-    const here = keys.flatMap((key) => { const p = placed.get(key); return p ? [{ key, p }] : []; });
-    const actions: Action[] = here.map(({ key, p }) => ({ label: proposalLabel(p, src), run: () => {
+    const here = keys.flatMap((key) => { const p = placed.get(key); const at = p?.item ?? matchAt(key); return at ? [{ key, p, from: at.from }] : []; });
+    const actions: Action[] = here.map(({ key, p, from: at }) => ({ label: p ? proposalLabel(p, src) : labelOf(key, src), run: () => {
       // The editor doesn't take the focus: on a phone its keyboard would open.
       const from = returnTo;
       closeMenu();
       from?.focus();
       returnTo = from;
-      pick(key, anchorOf(p.item.from));
+      const block = blockAt(at);
+      pick(key, block ? around([block]) : anchorOf(at));
     } }));
-    const ai = here.flatMap(({ p }) => (p.type === "ai" ? [p.item] : []));
-    if (ai.length) actions.push({ label: ai.length > 1 ? "Dismiss all" : "Dismiss", slot: "dismiss", run: run(() => { ai.forEach((item) => dismissAi(item, src)); edit.refresh(); }) });
-    return here.length ? [{ head: `${here.length} ${here.length === 1 ? "suggestion" : "suggestions"}`, icon: ListChecks, actions }] : [];
+    const dismissable = here.flatMap(({ key, p }): Dismissal[] => {
+      if (p) return p.type === "ai" ? [aiDismissal(p.item, src)] : [];
+      const v = matchAt(key)!;
+      return [localDismissal(v, localKind(v, blockAt(v.from), blocks, places))];
+    });
+    if (dismissable.length) actions.push({ label: dismissable.length > 1 ? "Dismiss all" : "Dismiss", slot: "dismiss", run: run(() => dismiss(dismissable, here[0].from)) });
+    const lines = keys.flatMap((key): Group[] => {
+      const l = lineOf(key);
+      if (!l) return [];
+      const act = (label: string, k: string): Action => ({ label, run: run(() => lineAction(k)) });
+      return [{ head: l.label, icon: iconFor(l.icon), notes: l.title ? [l.title] : undefined, actions: [act(l.action!, l.key), ...(l.offer ? [act(l.offer.label, l.offer.key)] : [])] }];
+    });
+    return [...lines, ...(here.length ? [{ head: `${here.length} ${here.length === 1 ? "suggestion" : "suggestions"}`, icon: ListChecks, actions }] : [])];
   }
 
-  function dismissAi(item: AiShown, src: SuggestSource) {
-    const of = { key: aiQuote(item), text: item.text, about: aiSubject(item, src) };
-    keepDismissed(item.suggestion.kind, of);
-    src.count(item.suggestion.kind, "dismissed", of);
+  const aiDismissal = (item: AiShown, src: SuggestSource): Dismissal => ({ kind: item.suggestion.kind, of: { key: aiQuote(item), text: item.text, about: aiSubject(item, src) } });
+  const localDismissal = (s: Shown, kind: PolicyKind): Dismissal => ({ kind, of: { key: localQuote(s), text: s.text, about: localSubject(s) } });
+
+  // Dismisses `list`, the suggestions of the paragraph at `at`, with one
+  // Undo for them all.
+  function dismiss(list: Dismissal[], at: number) {
+    const src = source();
+    if (!src) return;
+    for (const { kind, of } of list) {
+      keepDismissed(kind, of);
+      if (kind === "check") src.dismissCheck(of.key, of.text);
+      else src.count(kind, "dismissed", of);
+    }
+    const block = blockIndex(at);
+    const text = dismissedText(list);
+    const title = list.map((d) => d.of.text).join(", ");
+    setAdded(`${text}: ${title}`);
+    if (block < 0) { edit.refresh(); return; }
+    const restore = () => {
+      setAdded("");
+      const keys = new Set(list.map((d) => d.of.key));
+      dismissed = dismissed.filter((d) => !keys.has(d.data!.key));
+      for (const { kind, of } of list) src.restore(kind, of.key);
+    };
+    track({ key: `done|${++done}`, kind: null, block, was: blocks[block].text, made: null, link: null, text, title, restore });
   }
 
   // Words to look for related records with.
@@ -2076,9 +2392,22 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return p ? p.item.suggestion.fields.title || p.item.suggestion.fields.name || p.item.text : "";
   }
 
+  // The days `block` names and the tasks and events it links, which share
+  // out the words of a sentence.
+  function daysIn(block: Block): Span[] {
+    const days = base.visible.filter((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length).map((v) => ({ from: v.from - block.from, to: v.to - block.from }));
+    const made = writtenIn(block.from, block.text).filter((w) => RECORD_HREF.test(w.href)).map((w) => ({ from: w.start, to: w.end, made: true }));
+    return [...days, ...made];
+  }
+
   function localTitle(from: number, to: number) {
     const block = blockAt(from);
-    return block ? sentenceTitle(block.text, from - block.from, to - block.from) : "";
+    return block ? sentenceTitle(block.text, from - block.from, to - block.from, daysIn(block)) : "";
+  }
+
+  // [start, end) of the words localTitle takes, the day included.
+  function localWords(block: Block, from: number, to: number) {
+    return titleBounds(block.text, from - block.from, to - block.from, daysIn(block)).map((at) => at + block.from);
   }
 
   // People named in the sentence around [from, to), linked to what is made.
@@ -2088,8 +2417,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!block) return [];
     const [start, end] = sentenceBounds(block.text, from - block.from, to - block.from).map((at) => at + block.from);
     const out = new Map<string, string>();
-    // Not `visible`, which names a person once per note.
-    for (const v of base.all ?? base.visible) {
+    for (const v of base.visible) {
       if (v.fuzzy || v.from < start || v.to > end) continue;
       const named = v.refs.flatMap((r) => (r.kind === "record" && r.person ? [r] : []));
       if (named.length === 1) out.set(`${named[0].extensionId}/${named[0].recordId}`, named[0].saved ?? named[0].name);
@@ -2129,7 +2457,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const done = linkTo(c.from, c.to, c.text, same.record);
     if (!done) return;
     c.linked();
-    remember(block, "Linked", done);
+    remember(block, "Linked", c.text, done);
   }
 
   function addCard(c: Card) {
@@ -2144,7 +2472,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const made = linked || retitled(c) ? null : alreadyMade(src, c, c.twin);
     if (linked || made) {
       notice({ text: `Already in ${MADE_PLACE[linked ?? c.kind]}` });
-      if (made && made !== "making") void linkMade(src, made, c.title, c).then((done) => { if (done) { c.linked(); remember(block, "Linked", done); } });
+      if (made && made !== "making") void linkMade(src, made, c.title, c).then((done) => { if (done) { c.linked(); remember(block, "Linked", c.text, done); } });
       return;
     }
     const fields = cardFields(c);
@@ -2152,7 +2480,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const made = await src.make(c.kind, fields, c.who.map((w) => w.ref)).catch(() => null);
       if (!made) { notice({ kind: "failed", text: `Couldn't add ${fields.title}` }); return; }
       c.done(made);
-      await linkMade(src, made, fields.title!, c, remember(block, "Added", null, made));
+      await linkMade(src, made, fields.title!, c, remember(block, "Added", fields.title!, null, made));
     });
   }
 
@@ -2170,7 +2498,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const done = write();
       if (!done) return;
       src.count("link", "accepted", { key: localQuote(s), text: s.text });
-      remember(block, text, done);
+      remember(block, text, s.text, done);
     };
     if (s.kind === "date") {
       const when = s.refs[0] as DateRef;
@@ -2182,7 +2510,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const same = block ? sameFor(src, block, s.from, s.to, day, null) : null;
       // A link to the same record replaces the words its title came from,
       // not only the day.
-      const [from, to] = block ? titleBounds(block.text, s.from - block.from, s.to - block.from).map((at) => at + block.from) : [s.from, s.to];
+      const [from, to] = block ? localWords(block, s.from, s.to) : [s.from, s.to];
       const words = edit.text(from, to);
       const open = (kind: CardKind) => () => showCard({
         kind,
@@ -2224,12 +2552,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   }
 
   function dismissLocal(s: Shown, kind: PolicyKind, src: SuggestSource, run: (fn: () => void) => () => void): Action {
-    return { label: "Dismiss", slot: "dismiss", run: run(() => {
-      const of = { key: localQuote(s), text: s.text, about: localSubject(s) };
-      keepDismissed(kind, of);
-      src.count(kind, "dismissed", of);
-      edit.refresh();
-    }) };
+    return { label: "Dismiss", slot: "dismiss", run: run(() => dismiss([localDismissal(s, kind)], s.from)) };
   }
 
   function aiGroups(p: Placed, src: SuggestSource, run: (fn: () => void) => () => void): Group[] {
@@ -2258,7 +2581,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const done = write();
       if (!done) return;
       accepted(kind);
-      remember(block, "Linked", done);
+      remember(block, "Linked", item.text, done);
     };
     const linkWords = (link: Link | null, kind: PolicyKind) => linkItem(() => { const done = linkOver(item, link); return done && { link: done }; }, kind);
     if (sug.kind === "task" || sug.kind === "event") {
@@ -2305,7 +2628,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         else if (!note && !own && !entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }
-    actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => { dismissAi(item, src); edit.refresh(); }) });
+    actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => dismiss([aiDismissal(item, src)], item.from)) });
     return [{ head: name, icon: iconFor(sug.kind), actions }];
   }
 
@@ -2338,21 +2661,22 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const s = shown();
     if (s) return s.text;
     const o = open();
-    const item = placed.get(o?.keys?.[0] ?? o?.key ?? "")?.item;
-    return (o?.keys ? item?.block.text : item?.text) ?? "";
+    const key = o?.keys?.find((k) => placed.has(k) || matchAt(k)) ?? o?.key ?? "";
+    const item = placed.get(key)?.item ?? matchAt(key);
+    return (o?.keys && item ? blockAt(item.from)?.text : item?.text) ?? "";
   }
 
   // Opens the card of the words the caret is in, if any: a match on the
-  // device first, then the AI's. Elsewhere in the line, the nearest dot's.
+  // device first, then the AI's. Elsewhere in the paragraph, its dot's.
   function openAtCaret() {
     const at = edit.caret();
     if (at == null) return false;
     const s = latest.visible.find((v) => at >= v.from && at <= v.to);
     const x = s ? null : (latest.extra ?? []).find((v) => at >= v.from && at <= v.to);
     const hit = s ?? x;
-    if (hit) { hooks.onPick(hit.key, anchorOf(hit.from)); return true; }
-    const away = (d: Dot) => Math.abs(d.from - at);
-    const dot = dotsOf(latest, 0).filter((d) => at >= d.block.from && at <= d.block.from + d.block.text.length).sort((a, b) => away(a) - away(b))[0];
+    const block = hit && blockAt(hit.from);
+    if (hit) { hooks.onPick(hit.key, block ? around([block]) : anchorOf(hit.from)); return true; }
+    const dot = dotsOf(latest, 0).find((d) => d.blocks.some((b) => at >= b.from && at <= b.from + b.text.length));
     if (dot) pickDot(dot);
     return !!dot;
   }
@@ -2430,12 +2754,16 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     void addBatch(b);
   }
 
-  // Below the underline, or above it when the window has no room below.
+  // Below its anchor, or above it when the window has no room below. With
+  // room in neither, at the foot of the window.
   function place(el: HTMLElement, o: Open) {
     if (o.dock || o.sheet) return;
     queueMicrotask(() => {
       const height = el.getBoundingClientRect().height;
-      if (o.below + height > window.innerHeight - 8 && o.above - height > 8) el.style.top = `${o.above - height}px`;
+      const safe = safeEdges();
+      const highest = 8 + safe.top;
+      const lowest = window.innerHeight - 8 - safe.bottom - height;
+      if (o.below > lowest) el.style.top = `${o.above - height > highest ? o.above - height : Math.max(highest, lowest)}px`;
     });
   }
 
@@ -2481,17 +2809,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       close();
       if (edit.text(from, to) === check.quote) edit.link(from, to, { kind: "text", markdown: check.fix });
     };
-    const dismiss = () => {
-      const { dismissKey, check } = c();
+    const dismissIt = () => {
+      const { dismissKey, check, from } = c();
       close();
-      keepDismissed("check", { key: dismissKey, text: check.quote });
-      source()?.dismissCheck(dismissKey, check.quote);
-      edit.refresh();
+      dismiss([{ kind: "check", of: { key: dismissKey, text: check.quote } }], from);
     };
     return (
       <SuggestCard label="Check" icon={SpellCheck} head={<SuggestText title={c().check.quote}>“{c().check.quote}”</SuggestText>}
         primary={fix() ? { label: `Change to “${fix()}”`, run: apply } : null}
-        dismiss={{ label: "Dismiss", run: dismiss }}
+        dismiss={{ label: "Dismiss", run: dismissIt }}
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); close(); } }}>
         <SuggestNote>{c().check.message}</SuggestNote>
       </SuggestCard>
@@ -2577,8 +2903,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const first = () => menu()[0];
     return (
       <SuggestCard label={first()?.head || "Suggestion"} icon={first()?.icon ?? Link2} head={<SuggestText title={first()?.head}>{first()?.head || openSpan()?.text}</SuggestText>}
-        primary={asCard(lone(), keyed() && index() === 0)} dismiss={asCard(dismiss(), keyed() && index() === main().length)} more={slotted("more").map((a) => asCard(a)!)} extra={askBox()}>
-        <Show when={!lone()}>
+        primary={asCard(lone(), keyed() && index() === 0)} dismiss={asCard(dismiss(), keyed() && index() === main().length)} more={slotted("more").map((a) => asCard(a)!)} extra={source()?.ask && menuText() ? askBox() : undefined}>
+        <Show when={!lone()} fallback={<For each={first()?.notes ?? []}>{(note) => <SuggestNote>{note}</SuggestNote>}</For>}>
           <For each={menu()}>{(g, gi) => (
             <div class="sg-group" role="menu" aria-label={g.head || "Suggestion"}>
               <Show when={gi() > 0 && g.head}><div class="sg-subhead">{g.head}</div></Show>
@@ -2622,7 +2948,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         head={<SuggestTitle value={c().title} placeholder="Title" onInput={(title) => patchCard({ title })} ref={focus} />}
         primary={primary()} dismiss={dismiss()} more={more()} extra={askBox()}>
         <Show when={c().same}>{(same) => (
-          <SuggestNote>Same as {same().record.title}{same().record.start || same().record.due ? ` · ${whenText((same().record.start || same().record.due)!, fmt())}` : ""}</SuggestNote>
+          <SuggestNote>Same as {same().record.title}{same().record.start || same().record.due ? `, ${whenText((same().record.start || same().record.due)!, fmt())}` : ""}</SuggestNote>
         )}</Show>
         <div class="sg-chips">
           <Show when={c().editing} fallback={
@@ -2674,22 +3000,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     );
   };
 
-  // A line from the end of the words to the docked card, level with them. A
-  // proposal's words are tinted instead: under them it would look like an
-  // underline.
-  const connector = (o: Open) => {
-    if (o.keys || placed.has(o.key)) return null;
-    rows();
-    const host = hostEl();
-    const span = openSpan();
-    if (!o.dock || !host || !span) return null;
-    const box = host.getBoundingClientRect();
-    const end = edit.anchor(span.to);
-    if (!end) return null;
-    const left = end.left - box.left + 2;
-    return { top: end.bottom - box.top - 2, left, width: Math.max(0, o.dock.left - left) };
-  };
-
   let menuEl: HTMLDivElement | undefined;
   const panel = (o: Accessor<Open>) => (
     <div class="suggest-menu" data-dock={o().dock ? "" : undefined} data-sheet={o().sheet ? "" : undefined}
@@ -2707,30 +3017,49 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         <Portal mount={host()}>
           <div class="sg-rows" data-mode={mode()} style={{ left: `${geom().left + lane().left}px`, width: `${lane().width}px`, "--sg-room": `${geom().free - lane().left - lane().width}px` }}>
             <For each={rows()}>{(r) => (
-              <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
+              <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} compact={mode() === "dots"} open={open()?.key === r.key}
                 onPick={() => hooks.onPick(r.key, anchorOf(r.from))} />
             )}</For>
           </div>
           <div class="sg-dots" style={{ "--sg-room": `${geom().free - dotAt().button - DOT_BUTTON / 2}px`, "--sg-text": `${DOT_BUTTON / 2 - dotAt().button}px` }}>
-            <For each={tints()}>{(box) => <MarkTint box={box} hue={markHue("agent")} strong />}</For>
-            {/* By key, so a focused dot stays its line's while the editor draws other lines. */}
-            <For each={dots().map((d) => d.keys[0])}>{(first) => {
-              const d = createMemo<Dot>((was) => dots().find((x) => x.keys[0] === first) ?? was!);
+            <For each={tints()}>{(box) => <MarkTint box={box} hue={box.hue} strong />}</For>
+            {/* By id, so a focused dot stays its paragraph's while the editor draws other lines. */}
+            <For each={dots().map((d) => d.id)}>{(id) => {
+              const d = createMemo<Dot>((was) => dots().find((x) => x.id === id) ?? was!);
               return (
-                <MarkDot x={geom().left + dotAt().dot} shift={dotAt().dot - dotAt().button} y={d().y} hue={markHue("agent")} kind={d().outdated ? "outdated" : "proposal"}
-                  label={d().label} title={d().label} open={isOpen(d())}
-                  onPointerEnter={() => setHot(first)} onPointerLeave={() => setHot(null)} onFocus={() => setHot(first)} onBlur={() => setHot(null)}
+                <MarkDot x={geom().left + dotAt().dot} shift={dotAt().dot - dotAt().button} y={d().y} hue={dotHue(d().ai)} kind={d().outdated ? "outdated" : "proposal"}
+                  label={dotLabel(d())} open={isOpen(d())}
+                  onPointerEnter={(e) => { if (e.pointerType !== "touch") point(id); }} onPointerLeave={unpoint} onFocus={() => point(id)} onBlur={() => point(null)}
                   onMouseDown={(e) => e.preventDefault()} onKeyDown={(e) => dotKey(e, d())} onClick={(e) => pickDot(d(), e.detail === 0 ? e.currentTarget : null)} />
               );
             }}</For>
+            <Show when={preview()}>{(p) => (
+              <div class="sg-preview" data-below={p().below ? "" : undefined} aria-hidden="true" style={{ top: `${p().top}px`, left: `${p().left}px`, width: `${p().width}px` }}>
+                <div onPointerEnter={() => point(hot())} onPointerLeave={unpoint} onMouseDown={(e) => e.preventDefault()} onClick={() => point(null)}><For each={p().labels}>{(label) => <span>{label}</span>}</For></div>
+              </div>
+            )}</Show>
           </div>
+          {/* By id, so a line's fade doesn't start over with each frame. */}
+          <For each={lines().map(lineId)}>{(id) => {
+            const l = createMemo<LineNote>((was) => lines().find((x) => lineId(x) === id) ?? was!);
+            const spot = () => spots().get(id);
+            const button = (label: string, key: string) => (
+              <>{" "}<button type="button" class="suggest-line-action" onMouseDown={(e) => e.preventDefault()} onPointerEnter={() => setHotLine(l().key)} onPointerLeave={() => setHotLine(null)} onFocus={() => setHotLine(l().key)} onBlur={() => setHotLine(null)}
+                onClick={(e) => { if (e.detail === 0) edit.focus(); setHotLine(null); lineAction(key); }}>{label}</button></>
+            );
+            onCleanup(() => { lineEls.delete(id); setHotLine((k) => (k === l().key ? null : k)); });
+            return (
+              <span class="suggest-line" classList={{ "suggest-line-fades": !!l().fades }} data-line={l().key} title={l().title} ref={(el) => { lineEls.set(id, el); }}
+                style={spot() ? { left: `${spot()!.left}px`, top: `${spot()!.top}px`, "line-height": `${spot()!.height}px` } : { visibility: "hidden" }}>
+                {l().text}
+                <Show when={l().action}>{(label) => button(label(), l().key)}</Show>
+                <Show when={l().offer}>{(offer) => button(offer().label, offer().key)}</Show>
+              </span>
+            );
+          }}</For>
           <div class="sr-only" role="status">{highlighted() || told()}</div>
-          <Show when={open()?.dock && (valueOpen() || checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => (
-            <>
-              <Show when={connector(o())}>{(line) => <div class="sg-connector" aria-hidden="true" style={{ top: `${line().top}px`, left: `${line().left}px`, width: `${line().width}px` }} />}</Show>
-              {panel(o)}
-            </>
-          )}</Show>
+          <div class="sr-only" role="status">{added()}</div>
+          <Show when={open()?.dock && (valueOpen() || checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => panel(o)}</Show>
         </Portal>
       )}</Show>
       <Show when={open() && !open()!.dock && (valueOpen() || checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>

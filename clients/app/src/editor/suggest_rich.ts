@@ -2,11 +2,11 @@ import { Plugin, PluginKey, type EditorState as RichState, type Transaction } fr
 import { Decoration as RichDecoration, DecorationSet as RichDecorations, type EditorView as RichView } from "prosemirror-view";
 import type { Node } from "prosemirror-model";
 import { isHistoryTransaction } from "prosemirror-history";
-import { schema } from "./markdown_doc";
+import { schema, wikiTarget } from "./markdown_doc";
 import { mergeDateWords } from "../note_links";
 import { MASK, dateSpans, isTodo, type Block } from "../suggestions";
 import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type ValueFrame } from "./line_values";
-import { EMPTY, escapePills, extraClass, picked, pillsElement, plainEscape, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
+import { EMPTY, extraClass, picked, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
 
 // The rich editor's (ProseMirror) suggestions.
 
@@ -27,6 +27,7 @@ export function richBlocks(doc: Node): Block[] {
       if (child.type === schema.nodes.reference) linked.push({ at: text.length, size: child.nodeSize, text: String(child.attrs.label), href: String(child.attrs.href) });
       else if (child.isText && mark) linked.push({ at: text.length, size: child.nodeSize, text: child.text!, href: String(mark.attrs.href) });
       else if (child.type === schema.nodes.wikilink) {
+        linked.push({ at: text.length, size: child.nodeSize, text: wikiTarget(String(child.attrs.raw)), href: "" });
         // The day in words before a bare daily-note link is the link's.
         const title = /^\[\[(\d{4}-\d{2}-\d{2})\]\]$/.exec(String(child.attrs.raw))?.[1];
         const merged = title ? mergeDateWords(text, title) : null;
@@ -78,9 +79,8 @@ function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean
   if (!hooks.on()) { hooks.onResult(EMPTY); return RichDecorations.create(state.doc, days); }
   const result = resultFor(hooks, { blocks, caret: hooks.focused() ? sel.head : null, changed, ...change });
   hooks.onResult(result);
-  const decos = [...days, ...result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key, spellcheck: "false" }))];
+  const decos = [...days, ...result.visible.map((s) => RichDecoration.inline(s.from, s.to, { "data-suggest": s.key, spellcheck: "false" }))];
   for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key, spellcheck: "false" }));
-  for (const pills of pillsOf(result)) decos.push(RichDecoration.widget(pills.at, () => pillsElement(pills, hooks), { side: 1, key: `pills ${pillsId(pills)}`, ignoreSelection: true, stopEvent: () => true }));
   return RichDecorations.create(state.doc, decos);
 }
 
@@ -153,7 +153,6 @@ export function richSuggestions(hooks: SuggestHooks) {
       decorations: (state) => richSuggestKey.getState(state),
       handleKeyDown(view, event) {
         if (view.composing || event.isComposing) return false;
-        if (plainEscape(event) && escapePills(view.dom)) { event.preventDefault(); return true; }
         const action = ghostKey(event);
         // Tab inserts at the ghost's place, which only a new frame has for the typed text.
         if (action === "insert" && typed) frameNow();

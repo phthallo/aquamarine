@@ -64,6 +64,17 @@ describe("titles from a sentence", () => {
     expect(text.slice(start, end)).toBe(words);
   });
 
+  it.each([
+    ["Dentist Tue 29 Dec at 9, haircut Fri", ["Tue 29 Dec at 9", "Fri"], ["Dentist", "haircut"]],
+    ["Tuesday dentist, and car wash Friday", ["Tuesday", "Friday"], ["dentist", "car wash"]],
+    ["dentist Tue and Fri", ["Tue", "Fri"], ["dentist", "dentist"]],
+    ["Tue dentist Fri haircut", ["Tue", "Fri"], ["dentist", "haircut"]],
+    ["Dentist on Tue haircut Fri", ["on Tue", "Fri"], ["Dentist", "haircut"]]
+  ])("each of two days takes the words beside it: %s", (text, phrases, titles) => {
+    const days = phrases.map((p) => ({ from: text.indexOf(p), to: text.indexOf(p) + p.length }));
+    expect(days.map((d) => sentenceTitle(text, d.from, d.to, days))).toEqual(titles);
+  });
+
   it("is cut at a word near 60 characters", () => {
     const text = "Write up the long quarterly planning notes for the whole team and send them round on Monday";
     const from = text.indexOf("on Monday");

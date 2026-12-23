@@ -77,7 +77,7 @@ The device asks the server for `GET /rates` the first time a line names a curren
 
 ## Setting
 
-Settings, Assistant, Behaviour, "While writing", "Work out sums": on by default, kept per device. It is separate from "Underline names and dates" and from "Check with AI".
+Settings, Assistant, Behaviour, "While writing", "Work out sums": on by default, kept per device. It is separate from "Suggest names and dates" and from "Check with AI".
 
 ## Open questions and verification
 

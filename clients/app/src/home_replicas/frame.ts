@@ -15,7 +15,11 @@ export const HOME_CSS = `
 .canvas-copy { display: flex; height: 100%; }
 .canvas-copy > * { flex: 1; min-width: 0; min-height: 0; }
 .doc .prose:has(+ .suggest-copy) { margin-bottom: 0; }
-.suggest-copy { position: relative; margin-top: 4px; max-width: 380px; }
+.suggest-copy { position: relative; margin-top: 4px; }
+.suggest-copy > .sg-card { max-width: 380px; box-sizing: border-box; }
+/* On the paragraph's last line, in the note's right padding. */
+.suggest-copy-dot { position: absolute; right: -10px; top: -17px; }
+.suggest-copy-words { border-radius: var(--radius-sm); background: color-mix(in srgb, var(--mark-agent) 18%, transparent); }
 .search-copy { padding: 24px 28px; display: grid; gap: 12px; align-content: start; }
 .search-copy header h1 { margin: 0; font-size: var(--text-xl, 22px); }
 .app-preview.is-widget .page { padding: 12px; }

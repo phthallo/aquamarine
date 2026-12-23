@@ -120,7 +120,6 @@ const KNOWN_MISSES: string[] = [
   "paste-calendar-invite: When: Tue Nov 24, 2026 10:00am - 11:30am (PST) (event)",
   "typed-messy-4-al-potluck: Al (person-link)",
   "typed-messy-4-al-potluck: bring banana bread (task)",
-  "typed-venting-offsite: cant believe it's already nov 16 (none)",
   "formatted-daily-2026-11-20: send Alice the draft (task)",
   "formatted-bold-dates: **Sat** Sam's housewarming (event)"
 ];

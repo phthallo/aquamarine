@@ -198,6 +198,15 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         return null;
       }
     },
+    block: (pos) => {
+      try {
+        const at = view!.state.doc.resolve(pos);
+        const el = view!.nodeDOM(at.before(at.depth));
+        return el instanceof HTMLElement ? el : null;
+      } catch {
+        return null;
+      }
+    },
     focus: () => view?.focus(),
     refresh: () => { if (view) refreshRichSuggestions(view); },
     composing: () => view?.composing ?? false,

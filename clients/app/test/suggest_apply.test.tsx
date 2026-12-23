@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -30,7 +30,7 @@ type AiLinks = [words: string, title: string][];
 async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null) {
   const server = fakeServer({ pages: [
     { id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" },
-    { id: "p2", title: "Health", body: "", updated_at: "2026-11-01T10:00:00Z" },
+    { id: "p2", title: "Home gym", body: "", updated_at: "2026-11-01T10:00:00Z" },
     { id: "p3", title: "Hobbies", body: "", updated_at: "2026-11-01T10:00:00Z" }
   ] });
   if (ai) server.me.user.ai_enabled = true;
@@ -50,26 +50,26 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   button.click();
   const host = mode === "Edit" ? ".rich-host .ProseMirror" : ".source-host .cm-editor";
   await vi.waitFor(() => expect(screen.el.querySelector(host)).not.toBeNull(), { timeout: 10000 });
-  const marks = (kind = ".suggest") => [...screen.el.querySelectorAll(kind)].map((s) => s.textContent);
+  const marks = (kind = "[data-suggest]") => [...screen.el.querySelectorAll(kind)].map((s) => s.textContent);
   const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].map((b) => b.textContent);
   return { screen, marks, buttons, body: () => store.pages.get("p1")!.body };
 }
 
 describe("accepting a link suggestion in the rich editor", () => {
   it.each([
-    ["an H1", "# Health and exercise\n\nlong walks", "# [[Health]] and exercise\n\nlong walks"],
-    ["an H2", "## Health and exercise\n\nlong walks", "## [[Health]] and exercise\n\nlong walks"],
-    ["an H3", "intro\n\n### More Health\n\nlong walks", "intro\n\n### More [[Health]]\n\nlong walks"],
-    ["a list item", "- Health and walks\n- swims", "- [[Health]] and walks\n- swims"],
-    ["a task item", "- [ ] Health check\n- [ ] swims", "- [ ] [[Health]] check\n- [ ] swims"],
-    ["a quote", "> Health matters\n> a lot", "> [[Health]] matters\n> a lot"],
-    ["bold and italic words beside it", "**Fit** Health *daily*", "**Fit** [[Health]] *daily*"],
-    ["bold words around it", "**my Health first**", "**my [[Health]] first**"],
-    ["a heading after the same link", "See [[Health]] first\n\n## Health and exercise", "See [[Health]] first\n\n## [[Health]] and exercise"]
+    ["an H1", "# Home gym and exercise\n\nlong walks", "# [[Home gym]] and exercise\n\nlong walks"],
+    ["an H2", "## Home gym and exercise\n\nlong walks", "## [[Home gym]] and exercise\n\nlong walks"],
+    ["an H3", "intro\n\n### More Home gym\n\nlong walks", "intro\n\n### More [[Home gym]]\n\nlong walks"],
+    ["a list item", "- Home gym and walks\n- swims", "- [[Home gym]] and walks\n- swims"],
+    ["a task item", "- [ ] Home gym check\n- [ ] swims", "- [ ] [[Home gym]] check\n- [ ] swims"],
+    ["a quote", "> Home gym matters\n> a lot", "> [[Home gym]] matters\n> a lot"],
+    ["bold and italic words beside it", "**Fit** Home gym *daily*", "**Fit** [[Home gym]] *daily*"],
+    ["bold words around it", "**my Home gym first**", "**my [[Home gym]] first**"],
+    ["a heading before the same link", "## Home gym and exercise\n\nSee [[Home gym]] later", "## [[Home gym]] and exercise\n\nSee [[Home gym]] later"]
   ])("in %s keeps the line as it was, and Undo restores it", async (_, start, linked) => {
     const t = await edit("memory", start, "Edit");
-    await vi.waitFor(() => expect(t.marks()).toEqual(["Health"]), { timeout: 5000 });
-    t.screen.el.querySelector<HTMLElement>(".rich-host .suggest")!.click();
+    const dot = await vi.waitFor(() => { expect(names(t.screen.el)).toEqual(["Link Home gym"]); return dots(t.screen.el)[0]; }, { timeout: 5000 });
+    dot.click();
     [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Link")!.click();
     await vi.waitFor(() => expect(t.body()).toBe(linked));
     const undo = await vi.waitFor(() => t.screen.el.querySelector<HTMLButtonElement>(".suggest-line-action") ?? Promise.reject(new Error("no Undo")));
@@ -77,19 +77,62 @@ describe("accepting a link suggestion in the rich editor", () => {
     await vi.waitFor(() => expect(t.body()).toBe(start));
     t.screen.dispose!();
   });
+
+  it("offers Undo for 30 seconds, then leaves nothing beside the paragraph", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const t = await edit("memory", "Home gym and walks", "Edit");
+    const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
+    dot.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Link")!.click();
+    await vi.waitFor(() => expect(t.screen.el.querySelector(".suggest-line")).not.toBeNull());
+    vi.advanceTimersByTime(25000);
+    expect(t.screen.el.querySelector(".suggest-line")).not.toBeNull();
+    vi.advanceTimersByTime(5000);
+    await vi.waitFor(() => expect(t.screen.el.querySelector(".suggest-line, .sg-dots .mark-dot")).toBeNull());
+    t.screen.dispose!();
+  });
+});
+
+describe("the name of a dot over a day", () => {
+  it.each([
+    ["Dentist 21 December at 9", "Add event: Dentist, Mon 21 Dec, 09:00"],
+    ["Dentist tomorrow at 9", "Add event: Dentist, tomorrow, 09:00"],
+    ["Call the landlord by 4 January", "Add task: Call the landlord, due Mon 4 Jan 2027"],
+    ["Dentist 21 December at 9, then lunch on Friday at 1pm", "2 suggestions: Add event: Dentist, Mon 21 Dec, 09:00; Add event: lunch, Fri 18 Dec, 13:00"]
+  ])("%s", async (body, name) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const t = await edit("Trip", body, "Edit");
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual([name]), { timeout: 5000 });
+    t.screen.dispose!();
+  });
+});
+
+describe("a note named several times", () => {
+  it.each(["Edit", "Source"] as const)("is offered at its first mention only,and nowhere after a link to it, in %s", async (mode) => {
+    const t = await edit("Trip", "Home gym today\n\nHome gym and Hobbies\n\n[[Hobbies]] then Home gym\n\nHobbies again", mode);
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["2 suggestions: Link Home gym; Link Hobbies"]), { timeout: 5000 });
+    // Linking the first does not offer the next.
+    dots(t.screen.el)[0].click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Link Home gym")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Link")!.click();
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["Link Hobbies"]));
+    t.screen.dispose!();
+  });
 });
 
 describe("the open note as a link target", () => {
-  it("is never underlined by its own title", async () => {
-    const t = await edit("Health", "## Health and Hobbies\n\nHealth walks", "Edit");
+  it("is never offered for its own title", async () => {
+    const t = await edit("Home gym", "## Home gym and Hobbies\n\nHome gym walks", "Edit");
     await vi.waitFor(() => expect(t.marks()).toEqual(["Hobbies"]), { timeout: 5000 });
     t.screen.dispose!();
   });
 
   it("is never offered when the AI names it, while another note still is", async () => {
-    const t = await edit("Health", "", "Source", [["my routine", "Health"], ["long swims", "Swimming"]]);
+    const t = await edit("Home gym", "", "Source", [["my routine", "Home gym"], ["long swims", "Swimming"]]);
     write(t.screen.el, "Notes on my routine and long swims.\n");
-    await vi.waitFor(() => expect(dots(t.screen.el).map((d) => d.ariaLabel)).toEqual(["Create note: Swimming"]), { timeout: 5000 });
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["Create note: Swimming"]), { timeout: 5000 });
     t.screen.dispose!();
   });
 });
@@ -105,22 +148,37 @@ describe("the people on a new task's card", () => {
     ["Call Priya on friday.", []],
     ["Call Priya Raman on friday.", ["Priya Raman"]]
   ])("%s", async (line, people) => {
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
-    await store.refresh();
-    const host = document.createElement("div");
-    document.body.append(host);
-    const dispose = render(() => {
-      const suggest = { ...suggestSource(store, nav, { pageId: () => null, self: () => [], open: () => {} }), known: () => known };
-      return <SourceEditor body={line} onBody={() => {}} suggest={suggest} />;
-    }, host);
-    const day = await vi.waitFor(() => [...host.querySelectorAll<HTMLElement>(".suggest")].find((s) => s.textContent === "on friday") ?? Promise.reject(new Error("no underline")));
-    day.click();
+    const { host, dispose } = await open(line);
+    const day = /Add (task|event)/;
+    const dot = await vi.waitFor(() => dots(host).find((d) => day.test(d.ariaLabel!)) ?? Promise.reject(new Error("no dot")));
+    dot.click();
     const card = () => document.querySelector(".suggest-menu [role=dialog]");
+    if (!card()) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => day.test(b.textContent!))?.click();
     if (!card()) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Create task…")!.click();
     const names = known.records.map((r) => r.name);
     expect([...card()!.querySelectorAll(".sg-chip")].map((c) => c.textContent!.trim()).filter((t) => names.includes(t))).toEqual(people);
     dispose();
   });
+
+  it("offers a person after a first name that several people share", async () => {
+    const { host, dispose } = await open("Call Priya about it.\n\nLunch with Priya Nair and Priya.\n\nPriya called, and Priya Nair.");
+    await vi.waitFor(() => expect(names(host)).toEqual(["2 suggestions: Link Priya; Link Priya Nair"]));
+    dispose();
+  });
+
+  async function open(body: string) {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
+    await store.refresh();
+    const host = document.createElement("div");
+    // The dots stand beside a note's column.
+    host.className = "doc";
+    document.body.append(host);
+    const dispose = render(() => {
+      const suggest = { ...suggestSource(store, nav, { pageId: () => null, self: () => [], open: () => {} }), known: () => known };
+      return <SourceEditor body={body} onBody={() => {}} suggest={suggest} />;
+    }, host);
+    return { host, dispose };
+  }
 });
 
 const source = (el: Element) => EditorView.findFromDOM(el.querySelector<HTMLElement>(".source-host .cm-editor")!)!;
@@ -169,7 +227,7 @@ describe("the dot of the AI's proposals", () => {
   it("stands once for a line with two proposals and opens either", async () => {
     const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"]]);
     write(t.screen.el, "Notes on morning stretches and long swims.\n");
-    await vi.waitFor(() => expect(dots(t.screen.el).map((d) => d.ariaLabel)).toEqual(["2 suggestions: Create note: Stretching, Create note: Swimming"]), { timeout: 5000 });
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["2 suggestions: Create note: Stretching; Create note: Swimming"]), { timeout: 5000 });
     // Reading, with the focus out of the editor. `detail` tells a press from
     // Enter on the dot.
     source(t.screen.el).contentDOM.blur();
@@ -180,6 +238,32 @@ describe("the dot of the AI's proposals", () => {
     expect(document.querySelector(".suggest-menu")!.textContent).toContain("Swimming");
     // On a phone, the focus in the editor would open its keyboard.
     expect(source(t.screen.el).hasFocus).toBe(false);
+    // Dismiss all goes back with one Undo.
+    dots(t.screen.el)[0].click();
+    dots(t.screen.el)[0].click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Dismiss all")!.click();
+    await vi.waitFor(() => expect(dots(t.screen.el)).toEqual([]));
+    const line = t.screen.el.querySelector<HTMLElement>(".suggest-line")!;
+    expect(line.textContent).toBe("Dismissed 2 suggestions Undo");
+    expect([...document.querySelectorAll(".sr-only[role=status]")].map((s) => s.textContent)).toContain("Dismissed 2 suggestions: morning stretches, long swims");
+    line.querySelector("button")!.click();
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["2 suggestions: Create note: Stretching; Create note: Swimming"]));
+    t.screen.dispose!();
+  });
+
+  it("hides its preview on Escape, and on a click on the preview", async () => {
+    const t = await edit("Trip", "", "Source", [["long swims", "Swimming"]]);
+    write(t.screen.el, "Notes on long swims.\n");
+    await vi.waitFor(() => expect(dots(t.screen.el)).toHaveLength(1), { timeout: 5000 });
+    const [dot] = dots(t.screen.el);
+    const preview = () => t.screen.el.querySelector<HTMLElement>(".sg-preview > div");
+    dot.focus();
+    expect(preview()!.textContent).toBe("Create note: Swimming");
+    press(dot, "Escape");
+    expect(preview()).toBeNull();
+    dot.dispatchEvent(new Event("pointerenter"));
+    preview()!.click();
+    expect(preview()).toBeNull();
     t.screen.dispose!();
   });
 
@@ -216,6 +300,26 @@ describe("the dot of the AI's proposals", () => {
     t.screen.dispose!();
   });
 
+  it("opens its card clear of the edges that the system's bars cover", async () => {
+    const root = document.documentElement;
+    const { innerHeight } = window;
+    onTestFinished(() => { root.removeAttribute("style"); window.innerHeight = innerHeight; });
+    const t = await edit("Trip", "", "Source", [["long swims", "Swimming"]]);
+    layOut(t.screen.el);
+    write(t.screen.el, "Notes on long swims.\n");
+    await vi.waitFor(() => expect(dots(t.screen.el)).toHaveLength(1), { timeout: 5000 });
+    // The line is from 40 to 56 in a 100px window: room under it until the bar
+    // at the bottom is counted.
+    window.innerHeight = 100;
+    root.style.setProperty("--safe-left", "max(0px, 48px)");
+    root.style.setProperty("--safe-bottom", "max(0px, 47.62px)");
+    dots(t.screen.el)[0].click();
+    const menu = document.querySelector<HTMLElement>(".suggest-menu")!;
+    expect(menu.style.left).toBe("56px");
+    await vi.waitFor(() => expect(menu.style.top).toBe("36px"));
+    t.screen.dispose!();
+  });
+
   it("leaves out the lines the editor hasn't drawn", async () => {
     const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"], ["evening rides", "Riding"]]);
     layOut(t.screen.el, 3);
@@ -225,7 +329,7 @@ describe("the dot of the AI's proposals", () => {
     t.screen.dispose!();
   });
 
-  it("keeps the dots nearest the last caret when the editor loses the focus", async () => {
+  it("stands beside every paragraph with a proposal, wherever the caret is", async () => {
     const hobbies = ["Archery", "Baking", "Climbing", "Drawing", "Embroidery", "Fencing", "Gardening"];
     const t = await edit("Trip", "", "Source", hobbies.map((name) => [`weekly ${name.toLowerCase()}`, name]));
     layOut(t.screen.el);
@@ -233,12 +337,13 @@ describe("the dot of the AI's proposals", () => {
     view.focus();
     const text = hobbies.map((name) => `Notes on weekly ${name.toLowerCase()}.\n`).join("\n");
     view.dispatch({ changes: { from: 0, insert: text }, selection: { anchor: text.length } });
-    const last = hobbies.slice(-5).map((name) => `Create note: ${name}`);
-    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(last), { timeout: 8000 });
+    const all = hobbies.map((name) => `Create note: ${name}`);
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(all), { timeout: 8000 });
+    view.dispatch({ selection: { anchor: 0 } });
     dots(t.screen.el)[0].focus();
     // The editor reads its suggestions again just after the blur, and the dots in the next frame.
     await new Promise((done) => setTimeout(done, 100));
-    expect(names(t.screen.el)).toEqual(last);
+    expect(names(t.screen.el)).toEqual(all);
     t.screen.dispose!();
   });
 });
