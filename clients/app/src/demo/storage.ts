@@ -4,12 +4,10 @@
 // changes. The demo's workspace and the app's copy of it live in memory,
 // kept in an IndexedDB database of the demo's own. Without IndexedDB, or
 // when it cannot be opened, they last for the tab.
-import { request } from "../idb";
+import { database, request } from "../idb";
 
 // Where keys from before the demo kept its own database start.
 export const DEMO_PREFIX = "aquamarine_demo:";
-const DB = "aquamarine_demo";
-const STORE = "kept";
 
 // What the kept storage is read from and written to.
 export interface Backing {
@@ -25,32 +23,22 @@ export interface DemoStorage extends Storage {
 
 function indexedDbBacking(): Backing | null {
   if (typeof indexedDB === "undefined") return null;
-  let opened: Promise<IDBDatabase> | null = null;
-  const database = () => {
-    if (!opened) {
-      const open = indexedDB.open(DB, 1);
-      open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-      opened = request(open);
-      opened.catch(() => { opened = null; });
-    }
-    return opened;
-  };
+  const db = database("aquamarine_demo", "kept");
   return {
     async load() {
-      const store = (await database()).transaction(STORE, "readonly").objectStore(STORE);
-      const [keys, values] = await Promise.all([request(store.getAllKeys()), request(store.getAll())]);
+      const [keys, values] = await db.transaction("readonly", (store) => Promise.all([request(store.getAllKeys()), request(store.getAll())]));
       return keys.map((k, i): [string, string] => [String(k), String(values[i])]);
     },
     async write(changes) {
-      const tx = (await database()).transaction(STORE, "readwrite");
-      const store = tx.objectStore(STORE);
-      for (const [key, value] of changes) {
-        if (value == null) store.delete(key);
-        else store.put(value, key);
-      }
-      await new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onerror = tx.onabort = () => reject(tx.error ?? new Error("demo storage write failed"));
+      await db.transaction("readwrite", (store, tx) => {
+        for (const [key, value] of changes) {
+          if (value == null) store.delete(key);
+          else store.put(value, key);
+        }
+        return new Promise<void>((resolve, reject) => {
+          tx.oncomplete = () => resolve();
+          tx.onerror = tx.onabort = () => reject(tx.error ?? new Error("demo storage write failed"));
+        });
       });
     }
   };

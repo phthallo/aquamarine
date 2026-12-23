@@ -6,7 +6,7 @@
 // there is no IndexedDB (tests, webviews without it).
 
 import type { StoredRecord } from "../collection_keys";
-import { request } from "../idb";
+import { database, request } from "../idb";
 import { COPY_FORGOTTEN, type CopyForgotten, type Store } from "../store";
 
 interface Collection {
@@ -16,8 +16,6 @@ interface Collection {
 }
 type Copy = Record<string, Collection>;
 
-const DB = "aquamarine_ext_records";
-const STORE = "copies";
 const PREFIX = "ext_records:";
 
 interface Kept {
@@ -28,33 +26,16 @@ interface Kept {
 }
 
 function indexedDbKept(): Kept {
-  let opened: Promise<IDBDatabase> | null = null;
-  const database = () => {
-    if (!opened) {
-      const open = indexedDB.open(DB, 1);
-      open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-      opened = request(open).then((db) => {
-        db.onclose = () => { opened = null; };
-        db.onversionchange = () => { db.close(); opened = null; };
-        return db;
-      });
-      opened.catch(() => { opened = null; });
-    }
-    return opened;
-  };
+  const db = database("aquamarine_ext_records", "copies");
   return {
     async read(key) {
-      const db = await database();
-      return (await request(db.transaction(STORE, "readonly").objectStore(STORE).get(key) as IDBRequest<string | undefined>)) ?? null;
+      return (await db.transaction("readonly", (store) => request(store.get(key) as IDBRequest<string | undefined>))) ?? null;
     },
     async write(key, text) {
-      const db = await database();
-      await request(db.transaction(STORE, "readwrite").objectStore(STORE).put(text, key));
+      await db.transaction("readwrite", (store) => request(store.put(text, key)));
     },
     async remove(key) {
-      const db = await database();
-      const store = db.transaction(STORE, "readwrite").objectStore(STORE);
-      await request(key == null ? store.clear() : store.delete(key));
+      await db.transaction("readwrite", (store) => request(key == null ? store.clear() : store.delete(key)));
     }
   };
 }

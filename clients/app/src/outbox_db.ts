@@ -4,7 +4,7 @@
 // storage elsewhere (tests, webviews without it), and for the rest of a
 // session in which IndexedDB could not be read.
 
-import { request } from "./idb";
+import { database, request } from "./idb";
 
 interface Storage {
   getItem(key: string): string | null;
@@ -23,45 +23,8 @@ export interface OutboxDb {
   keys(): Promise<string[]>;
 }
 
-const DB = "aquamarine_outbox";
-const STORE = "outboxes";
+const outboxes = database("aquamarine_outbox", "outboxes");
 const PREFIX = "outbox:";
-
-// The browser closes the connection when the database is deleted or
-// upgraded elsewhere; the next transaction opens a new one.
-let opened: Promise<IDBDatabase> | null = null;
-function database() {
-  if (!opened) {
-    const open = indexedDB.open(DB, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-    const current: Promise<IDBDatabase> = request(open).then((db) => {
-      const reset = () => { if (opened === current) opened = null; };
-      db.onclose = reset;
-      db.onversionchange = () => { db.close(); reset(); };
-      return db;
-    });
-    current.catch(() => { if (opened === current) opened = null; });
-    opened = current;
-  }
-  return opened;
-}
-
-// A connection closed without an event throws InvalidStateError on the
-// next transaction; that one is retried once on a new connection.
-async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, tx: IDBTransaction) => Promise<T>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    const db = await database();
-    let tx: IDBTransaction;
-    try {
-      tx = db.transaction(STORE, mode);
-    } catch (e) {
-      if (attempt > 0 || (e as DOMException)?.name !== "InvalidStateError") throw e;
-      opened = null;
-      continue;
-    }
-    return run(tx.objectStore(STORE), tx);
-  }
-}
 
 // Joins an outbox kept in IndexedDB with one a session that could not read
 // IndexedDB kept in storage. That session never saw the first, so its
@@ -86,11 +49,11 @@ function indexedDbOutbox(storage: Storage): OutboxDb {
   const fallback = storageOutbox(storage);
   return {
     async read(key) {
-      const kept = await transaction("readonly", (store) => request(store.get(key) as IDBRequest<string | undefined>));
+      const kept = await outboxes.transaction("readonly", (store) => request(store.get(key) as IDBRequest<string | undefined>));
       return joined(kept ?? null, await fallback.read(key));
     },
     async write(key, text, gone = []) {
-      await transaction("readwrite", (store, tx) => {
+      await outboxes.transaction("readwrite", (store, tx) => {
         if (text == null) store.delete(key);
         else store.put(text, key);
         for (const k of gone) store.delete(k);
@@ -103,7 +66,7 @@ function indexedDbOutbox(storage: Storage): OutboxDb {
       await fallback.write(key, null, gone);
     },
     async keys() {
-      const kept = await transaction("readonly", (store) => request(store.getAllKeys()));
+      const kept = await outboxes.transaction("readonly", (store) => request(store.getAllKeys()));
       return [...new Set([...kept.map(String), ...(await fallback.keys())])];
     }
   };
