@@ -154,6 +154,29 @@
                 android:resource="@xml/widget_needs_info" />
         </receiver>
 
+        <!-- Quick Settings. Only Android holds the permission to start these. -->
+        <service
+            android:name=".WriteTile"
+            android:exported="true"
+            android:icon="@drawable/widget_pencil"
+            android:label="@string/widget_write"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".SpeakTile"
+            android:exported="true"
+            android:icon="@drawable/widget_mic"
+            android:label="@string/widget_speak"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".NeedsJob"
             android:exported="false"

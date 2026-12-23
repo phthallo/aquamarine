@@ -90,6 +90,7 @@ class MainActivity : TauriActivity() {
     }
     RecoveryCode.activity = WeakReference(this)
     WorkspaceFolder.register(this)
+    Captures.run({ runCatching { Shortcuts.publish(applicationContext) } }) {}
   }
 
   override fun onWebViewCreate(webView: WebView) {
