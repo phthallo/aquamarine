@@ -202,6 +202,54 @@ describe("subscriptions extension", () => {
     expect(due()).toBe("2026-06-15");
   });
 
+  it("keeps the reminder's price and renewal date current, without its due date or what a person wrote", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-05-01");
+    const s = await subscriptions();
+    const id = s.add({ name: "Hulu", amount: 8, currency: "USD", cycle: "monthly", next_renewal: "2026-05-20" });
+    await s.list();
+    const write = async (attrs: Partial<Task>) => {
+      await s.server.fetch(`https://s/api/v1/tasks/${s.data(id).reminder_task_id}`, { method: "PATCH", body: JSON.stringify(attrs) });
+      await s.store.refresh();
+    };
+    const change = async (data: object) => { Object.assign(s.data(id), data); await s.list(); };
+    const task = () => { const [{ notes, due_on }] = s.openTasks(); return [notes, due_on]; };
+    expect(task()).toEqual(["Renews Wed 20 May 2026 for $8.00.", "2026-05-17"]);
+
+    await write({ due_on: "2026-05-10", notes: "Renews Wed 20 May 2026 for $8.00. Ask Ana first." });
+    await change({ amount: 12 });
+    expect(task()).toEqual(["Renews Wed 20 May 2026 for $12.00. Ask Ana first.", "2026-05-10"]);
+    // The renewal moves, but the day planned for the task doesn't.
+    await write({ due_on: "2026-05-17" });
+    await change({ next_renewal: "2026-05-22", remind_days: 5 });
+    expect(task()).toEqual(["Renews Fri 22 May 2026 for $12.00. Ask Ana first.", "2026-05-17"]);
+
+    await write({ notes: "Renews for less with the student plan." });
+    await change({ amount: 15, remind_days: 7 });
+    expect(task()).toEqual(["Renews for less with the student plan.", "2026-05-15"]);
+
+    const now = "Renews Fri 22 May 2026 for $15.00.";
+    for (const [notes, kept] of [
+      ["Renews Wed 20 May 2026 for $8.00, ask Ana first.", "Renews Wed 20 May 2026 for $8.00, ask Ana first."],
+      ["Ask Ana.\nRenews Wed 20 May 2026 for $8.00.\nShe pays.", `Ask Ana.\n${now}\nShe pays.`],
+      ["Renews 2026-05-20 for CHF\u00a01,234.50.", now],
+      ["Renews 2026-05-20 for 1.234,56\u00a0€.", now]
+    ]) {
+      await write({ notes });
+      await s.list();
+      expect(task()[0]).toBe(kept);
+    }
+  });
+
+  it("writes a reminder with a real date when the saved renewal is not one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-12-31");
+    const s = await subscriptions();
+    s.add({ name: "Hulu", amount: 8, currency: "USD", cycle: "yearly", next_renewal: "2027-13-01" });
+    await s.list();
+    expect(s.openTasks()).toEqual([expect.objectContaining({ notes: "Renews Sat 1 Jan 2028 for $8.00." })]);
+  });
+
   it("leaves an unanswered reminder on its day instead of moving it to today each day", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-05-18");

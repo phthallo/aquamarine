@@ -317,11 +317,13 @@ function planFor(data, today) {
 }
 
 // "Sun 20 Dec 2026" for "2026-12-20", for text saved in a task. It is in
-// one fixed language, as the price is, since aquamarine.ui.date is markup
-// for a view and each device would write its own words.
+// one fixed language, as the price is, and not in the browser's words: some
+// write "Sep" and others "Sept", and two devices would then keep rewriting
+// each other's notes.
 function dayWords(ymd) {
   const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).replace(/,/g, "");
+  const [weekday, day, month, year] = new Date(Date.UTC(y, m - 1, d)).toUTCString().split(" ");
+  return `${weekday.slice(0, 3)} ${Number(day)} ${month} ${year}`;
 }
 
 function eventAttrs(wanted, zone) {
@@ -357,6 +359,13 @@ async function syncEvent(record, wanted, events, zone) {
   else if (attrs && !sameEvent(keep, attrs)) await aquamarine.calendar.update(keep.id, attrs);
 }
 
+// The task's notes with the app's own sentence, "Renews Wed 20 May 2026 for
+// $8.00.", replaced by `sentence`. The first versions wrote the date as
+// 2026-05-20. A line that says more than that is a person's, and is kept.
+function currentNotes(notes, sentence) {
+  return notes?.replace(/^Renews (?:\w+ \d+ \w+ \d{4}|\d{4}-\d\d-\d\d) for [^ \d\n]*\d(?:[\d,.]*\d)?(?:\s?\p{Sc})?\.(?=\s|$)/mu, () => sentence);
+}
+
 // The reminder fields the record should hold once its task is in line.
 // The task links the subscription, so it opens from the task.
 async function syncReminder(record, wanted) {
@@ -375,7 +384,8 @@ async function syncReminder(record, wanted) {
   // reminder_due. The title is left alone, so a retitled task stays so.
   if (open) {
     const planned = sameRenewal && (data.reminder_due ?? wanted.planned) === wanted.planned;
-    if (!planned && open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes, record_id: record.id });
+    const patch = changes(open, { ...(!planned && { due_on: attrs.due_on }), notes: currentNotes(open.notes, attrs.notes) });
+    if (Object.keys(patch).length) await aquamarine.tasks.update(open.id, { ...patch, record_id: record.id });
     return fields(open.id);
   }
   // This renewal's reminder was done or deleted: it is answered. reminder_due
