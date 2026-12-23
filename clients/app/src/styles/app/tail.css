@@ -1,5 +1,5 @@
 /* Today's tray docked under the current page by Ctrl+N or the bottom bar's capture button. */
-.app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + max(var(--kb-inset), env(safe-area-inset-bottom))); background: var(--bg); }
+.app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + var(--kb-inset)); background: var(--bg); }
 .today-tray.docked .tray-log { flex-grow: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
 .tray-head-actions { display: flex; align-items: center; gap: 8px; }
 /* A page a capture run read: title over site, one quiet card. */

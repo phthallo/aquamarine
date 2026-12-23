@@ -9,8 +9,9 @@ import { cn } from "~/lib/utils"
 import { nextTask } from "~/next_task"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
 import { menuItem, menuSubTrigger, menuSurface, useMenuSheet, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
+import { menuPadding } from "~/ui/safe_edges"
 
-const ContextMenu = ContextMenuPrimitive.Root
+const ContextMenu = (props: ContextMenuPrimitive.ContextMenuRootProps) => <ContextMenuPrimitive.Root overflowPadding={menuPadding()} {...props} />
 
 type TriggerProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuTriggerProps<T> & { onPointerDown?: (e: PointerEvent) => void }
 

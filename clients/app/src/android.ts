@@ -24,6 +24,8 @@ declare global {
       setDarkBars(dark: boolean): void;
       leave(): void;
       deviceInfo?(): string;
+      // The edges the system's bars cover, as JSON: android_insets.ts.
+      insets?(): string;
       firmwareInk?(): boolean;
       setFirmwareInk?(on: boolean, width: number, shade: number): void;
       clearFirmwareInk?(): void;

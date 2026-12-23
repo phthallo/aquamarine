@@ -1,5 +1,6 @@
 import { cn } from "~/lib/utils"
 import { COARSE, NARROW, useMedia } from "~/ui/responsive"
+import { menuPadding } from "~/ui/safe_edges"
 
 // Attributes for a menu's content: on a phone a record's menu is a sheet
 // along the bottom edge with the record's `title` on top. Its styles
@@ -35,9 +36,10 @@ export const menuSubTrigger =
 // width, over the items under it, as there is no room beside.
 export function useSubPlacement() {
   const narrow = useMedia(NARROW)
+  const shared = () => ({ flip: true, slide: true, overlap: true, overflowPadding: menuPadding() })
   return () => narrow()
-    ? { placement: "bottom-start" as const, gutter: 0, sameWidth: true, flip: true, slide: true, overlap: true }
-    : { placement: "right-start" as const, gutter: 4, flip: true, slide: true, overlap: true }
+    ? { placement: "bottom-start" as const, gutter: 0, sameWidth: true, ...shared() }
+    : { placement: "right-start" as const, gutter: 4, ...shared() }
 }
 
 // The submenu trigger's chevron points where the submenu opens.

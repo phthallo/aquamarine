@@ -236,7 +236,7 @@
 /* Phones get the whole screen (the [data-fullscreen] rules below); only
    the form's body scrolls. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  :root .task-editor.sheet { overflow: hidden; width: 100%; padding: 0 var(--sheet-right) calc(12px + max(var(--kb-inset), env(safe-area-inset-bottom))) var(--sheet-left); }
+  :root .task-editor.sheet { overflow: hidden; width: 100%; padding: 0 var(--sheet-right) calc(12px + max(var(--kb-inset), var(--safe-bottom))) var(--sheet-left); }
   .task-editor form.te { flex: 1 1 auto; min-height: 0; max-height: none; }
 }
 
@@ -244,9 +244,9 @@
    screen, with Cancel and the main action in a header drawn first. The
    content scrolls under the header and above the keyboard. :root outranks
    the kit's utilities, which load after this sheet. */
-:root [data-fullscreen] { --sheet-left: max(16px, env(safe-area-inset-left)); --sheet-right: max(16px, env(safe-area-inset-right)); top: 0; left: 0; translate: none; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; padding: 0 var(--sheet-right) calc(16px + max(var(--kb-inset), env(safe-area-inset-bottom))) var(--sheet-left); border-width: 0; border-radius: 0; }
+:root [data-fullscreen] { --sheet-left: max(16px, var(--safe-left)); --sheet-right: max(16px, var(--safe-right)); top: 0; left: 0; translate: none; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; padding: 0 var(--sheet-right) calc(16px + max(var(--kb-inset), var(--safe-bottom))) var(--sheet-left); border-width: 0; border-radius: 0; }
 [data-fullscreen] > * { flex: none; }
 /* The header's action stands in for the form's own submit button. */
 [data-fullscreen]:has(.sheet-action) form button[type="submit"] { display: none; }
-.sheet-head { position: sticky; top: 0; z-index: var(--z-raised); order: -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: calc(56px + env(safe-area-inset-top)); margin: 0 calc(-1 * var(--sheet-right)) 0 calc(-1 * var(--sheet-left)); padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); background: inherit; border-bottom: 1px solid var(--line); }
+.sheet-head { position: sticky; top: 0; z-index: var(--z-raised); order: -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: calc(56px + var(--safe-under-note)); margin: 0 calc(-1 * var(--sheet-right)) 0 calc(-1 * var(--sheet-left)); padding: var(--safe-under-note) max(12px, var(--safe-right)) 0 max(4px, var(--safe-left)); background: inherit; border-bottom: 1px solid var(--line); }
 

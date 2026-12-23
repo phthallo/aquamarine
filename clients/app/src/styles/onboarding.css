@@ -3,6 +3,8 @@
    narrow windows. The rest of the frame is the `.gate.with-band`
    layout in app.css. */
 .gate.with-picture > .gate-band { order: -1; justify-items: center; padding: 40px 56px; overflow-y: auto; }
+/* Below both columns on a phone held sideways, below the picture on one held upright. */
+.gate.with-picture > .gate-foot { grid-column: 1 / -1; padding: 8px calc(28px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(28px + var(--safe-left)); }
 /* Beside the step the picture never grows past the window: the memory
    lines scroll inside it first, then the picture itself. */
 @media (min-width: 768px) {
@@ -13,10 +15,11 @@
 }
 @media (max-width: 767.98px) {
   .gate.with-picture { display: block; overflow-y: auto; }
-  .gate.with-picture .gate-main { display: block; overflow: visible; }
+  /* As in gate.css: what scrolls up stops at the status bar. */
+  .gate.with-picture::before { content: ""; display: block; position: sticky; top: 0; z-index: var(--z-sticky); height: var(--safe-under-note); margin-bottom: calc(-1 * var(--safe-under-note)); background: var(--bg); }
+  .gate.with-picture .gate-main { display: block; padding-top: calc(24px + var(--safe-under-note)); padding-bottom: 24px; overflow: visible; }
   .gate.with-picture .card { width: 100%; }
-  .gate.with-picture > .gate-band { height: auto; padding: 0 16px 8px; overflow: visible; }
-  .gate.with-picture > .gate-foot { padding: 8px 28px calc(24px + env(safe-area-inset-bottom)); }
+  .gate.with-picture > .gate-band { height: auto; padding: 0 calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left)); overflow: visible; }
   .gate.with-picture > .gate-band > .gate-art { display: none; }
   .gate.with-picture .gate-actions { bottom: 0; }
   .gate.with-picture .gate-actions > .onb-back { flex: none; }

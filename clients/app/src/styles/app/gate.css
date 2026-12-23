@@ -3,7 +3,7 @@
   height: 100%;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: calc(24px + var(--safe-under-note)) calc(24px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(24px + var(--safe-left));
   background: var(--bg);
 }
 .unencrypted-note { display: block; margin: 4px 0 0; font-size: var(--text-xs); font-weight: 400; color: var(--warn); }
@@ -28,7 +28,11 @@
 /* Beside the band the step bar stays at the top of the column and the
    step's content is centred below it. */
 @media (min-width: 768px) {
-  .gate.with-band .gate-main { align-items: stretch; padding: 0; border-left: 1px solid var(--line-strong); }
+  .gate.with-band .gate-main { align-items: stretch; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0; border-left: 1px solid var(--line-strong); }
+  /* The step scrolls under this, not behind the status bar's clock. Its top
+     is counted from inside the padding above. */
+  .gate.with-band .gate-main::before { content: ""; grid-area: 1 / 1; align-self: start; position: sticky; top: calc(-1 * var(--safe-top)); z-index: var(--z-sticky); width: 100%; height: var(--safe-top); margin-top: calc(-1 * var(--safe-top)); background: var(--bg); }
+  .gate.with-band .gate-main > .card { grid-area: 1 / 1; }
   .gate.with-band .card { display: flex; flex-direction: column; padding: 32px; }
   .gate.with-band .card > .onboarding { display: contents; }
   .gate.with-band .card > button { align-self: flex-start; }
@@ -44,21 +48,22 @@
 .gate-foot > .row { margin-left: auto; align-items: center; }
 @media (max-width: 767.98px) {
   .gate.with-band { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .gate-band { height: 112px; align-items: end; }
+  .gate-band { height: calc(112px + var(--safe-under-note)); padding-top: var(--safe-under-note); align-items: end; }
   .gate-band > .app-preview { display: none; }
-  .gate-band.with-phone { height: 300px; align-items: center; justify-items: center; }
+  .gate-band.with-phone { height: calc(300px + var(--safe-under-note)); align-items: center; justify-items: center; }
   /* The whole phone, small: the preview scales to this width. */
   .gate-band.with-phone > .app-preview { display: block; width: 140px; margin: 0; border-right: 1px solid var(--line-strong); border-radius: var(--radius-module); }
   .gate.with-band .card { padding: 4px 4px 16px; }
   /* The scroll padding keeps a focused field clear of the action bar. */
-  .gate.with-band .gate-main { align-items: start; scroll-padding-bottom: 80px; }
+  .gate.with-band .gate-main { align-items: start; padding: 24px calc(24px + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(24px + var(--safe-left)); scroll-padding-bottom: calc(80px + var(--safe-bottom)); }
   /* The primary action stays at the bottom of the screen while the
      question above it scrolls. The margins reach the screen edges past the
      page and card padding. */
-  .gate.with-band .gate-actions { position: sticky; bottom: -24px; z-index: var(--z-sticky); margin: 8px -28px 0; padding: 12px 28px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+  .gate.with-band .gate-actions { position: sticky; bottom: calc(-24px - var(--safe-bottom)); z-index: var(--z-sticky); margin: 8px calc(-28px - var(--safe-right)) 0 calc(-28px - var(--safe-left)); padding: 12px calc(28px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(28px + var(--safe-left)); background: var(--bg); border-top: 1px solid var(--line); }
   .gate.with-band .gate-actions > button { flex: 1; }
 }
-.app-preview { position: relative; overflow: hidden; background: var(--bg); }
+/* The system's bars cover the window, not the app drawn inside it. */
+.app-preview { --safe-top: 0px; --safe-right: 0px; --safe-bottom: 0px; --safe-left: 0px; --safe-under-note: 0px; position: relative; overflow: hidden; background: var(--bg); }
 .app-preview > .app-preview-frame { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .app-preview .workspace .main { overflow: hidden; }
 .app-preview.is-bare { height: 100%; }

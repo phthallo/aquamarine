@@ -9,7 +9,7 @@
 .pen-check-trail { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .pen-check-cross { fill: none; stroke: var(--ink); stroke-width: 1; }
 /* Between the top corner targets, and through to the drawing under it. */
-.pen-check-readout { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 0; right: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 12px; max-width: 360px; margin: 0 auto; pointer-events: none; font-family: var(--font-mono); font-size: 11px; line-height: 1.35; }
+.pen-check-readout { position: absolute; top: calc(8px + var(--safe-top)); left: 0; right: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 12px; max-width: 360px; margin: 0 auto; pointer-events: none; font-family: var(--font-mono); font-size: 11px; line-height: 1.35; }
 .pen-check-readout dt { color: var(--ink-2); }
 .pen-check-readout dd { margin: 0; font-variant-numeric: tabular-nums; }
-.pen-check-bar { position: absolute; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); translate: -50% 0; display: flex; gap: 8px; }
+.pen-check-bar { position: absolute; left: 50%; bottom: calc(96px + var(--safe-bottom)); translate: -50% 0; display: flex; gap: 8px; }

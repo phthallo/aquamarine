@@ -26,6 +26,8 @@ class MainActivity : TauriActivity() {
     private const val ACTION_OPEN = "app.aquamarine.mobile.OPEN"
     // src/android.ts `SHARED_EVENT`: tells a running page to ask for the text.
     private const val SHARED_EVENT = "aquamarine-shared"
+    // src/android_insets.ts: the system bars moved.
+    private const val INSETS_EVENT = "aquamarine-insets"
     private const val SHARED_MAX = 20_000
     private const val ASK_MAX = 500
     private const val ROUTE_MAX = 100
@@ -45,6 +47,8 @@ class MainActivity : TauriActivity() {
   @Volatile private var shared: String? = null
   // What a widget asked to open, held the same way, as JSON.
   @Volatile private var entry: String? = null
+  // What the system's bars and a display cutout cover of the page's edges, in CSS pixels, as JSON.
+  @Volatile private var pageInsets = "{}"
 
   // Any app can start this activity with any intent: the text is capped
   // here, and src/android_entry.ts checks the route.
@@ -83,14 +87,26 @@ class MainActivity : TauriActivity() {
     // either: the keyboard covered the page and the page never knew.
     // Padding the content by the keyboard's inset alone shrinks the WebView
     // as adjustResize would, and the page still draws behind the bars.
+    // The WebView gets what is left of the insets above that padding, or a
+    // newer one, which reads them itself, would make room for both again.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
       val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
       if (view.paddingBottom != keyboard) view.setPadding(0, 0, 0, keyboard)
-      insets
+      insets.inset(0, 0, 0, keyboard).also(::keepPageInsets)
     }
     RecoveryCode.activity = WeakReference(this)
     WorkspaceFolder.register(this)
     Captures.run({ runCatching { Shortcuts.publish(applicationContext) } }) {}
+  }
+
+  private fun keepPageInsets(insets: WindowInsetsCompat) {
+    val density = resources.displayMetrics.density.toDouble()
+    val sides = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    val json = JSONObject().put("top", sides.top / density).put("right", sides.right / density)
+      .put("bottom", sides.bottom / density).put("left", sides.left / density).toString()
+    if (json == pageInsets) return
+    pageInsets = json
+    web?.get()?.evaluateJavascript("window.dispatchEvent(new Event('$INSETS_EVENT'))", null)
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -169,6 +185,10 @@ class MainActivity : TauriActivity() {
       entry = null
       return json
     }
+
+    // src/android_insets.ts.
+    @JavascriptInterface
+    fun insets(): String = pageInsets
 
     // src/android_widget.ts: the days the home-screen widgets show.
     @JavascriptInterface

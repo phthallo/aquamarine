@@ -6,11 +6,12 @@ import * as PopoverPrimitive from "@kobalte/core/popover"
 
 import { cn } from "~/lib/utils"
 import { arrowKeys, tabStops } from "./arrow_keys"
+import { menuPadding } from "./safe_edges"
 
 const PopoverTrigger = PopoverPrimitive.Trigger
 
 const Popover: Component<PopoverPrimitive.PopoverRootProps> = (props) => {
-  return <PopoverPrimitive.Root gutter={4} {...props} />
+  return <PopoverPrimitive.Root gutter={4} overflowPadding={menuPadding()} {...props} />
 }
 
 type PopoverContentProps<T extends ValidComponent = "div"> =

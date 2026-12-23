@@ -7,13 +7,14 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 import { cn } from "~/lib/utils"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
 import { menuItem, menuSubTrigger, menuSurface, useMenuSheet, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
+import { menuPadding } from "~/ui/safe_edges"
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
 
 const DropdownMenu: Component<DropdownMenuPrimitive.DropdownMenuRootProps> = (props) => {
-  return <DropdownMenuPrimitive.Root gutter={4} {...props} />
+  return <DropdownMenuPrimitive.Root gutter={4} overflowPadding={menuPadding()} {...props} />
 }
 
 const DropdownMenuSub: Component<DropdownMenuPrimitive.DropdownMenuSubProps> = (props) => {
