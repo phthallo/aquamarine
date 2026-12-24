@@ -93,9 +93,14 @@ describe("command palette", () => {
     expect(document.querySelector(".link-form")).not.toBeNull();
     expect(palette()).toBeNull();
 
+    editor.focus();
     fireEvent.keyDown(editor, { key: "k", metaKey: true });
     await wait();
     expect(palette()).not.toBeNull();
+    expect(document.activeElement).toBe(field());
+
+    fireEvent.keyDown(field()!, { key: "Escape" });
+    expect(document.activeElement).toBe(editor);
   });
 
   it("offers the notes, tasks and events opened lately with their kind and day, then the likely actions, while nothing is typed", async () => {
@@ -373,8 +378,53 @@ describe("command palette", () => {
     expect(document.activeElement).toBe(input);
     fireEvent.keyDown(input, { key: "Escape" });
     expect(palette()).toBeNull();
-    expect(ask.isConnected && ask.value).toBe("move the");
+    expect(ask.value).toBe("move the");
+    expect(document.activeElement).toBe(ask);
   });
+  it("gives focus on Escape to a task's new row when the list was drawn again while search was open", async () => {
+    const { store } = await boot({ tasks: [{ id: "t1", title: "Buy milk", status: "open", tags: ["home"], updated_at: "2026-11-01T10:00:00Z" }] });
+    location.hash = "#/tag/home";
+    const title = () => document.querySelector<HTMLElement>("main [data-task-id=t1] .open-task");
+    const old = await waitFor(() => title() ?? Promise.reject(new Error("no row")), { timeout: SLOW });
+    old.focus();
+    expect(document.activeElement).toBe(old);
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await openField();
+    await store.updateTask("t1", { title: "Buy oat milk" });
+    await waitFor(() => expect(title()?.textContent).toBe("Buy oat milk"), { timeout: SLOW });
+    expect(old.isConnected).toBe(false);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(document.activeElement).toBe(title());
+  });
+
+  it("restores a selection on Escape only when search was opened from it", async () => {
+    await boot();
+    const note = document.body.appendChild(document.createElement("div"));
+    try {
+      note.contentEditable = "true";
+      note.tabIndex = 0;
+      note.textContent = "a line of the note";
+      const text = note.firstChild!, selection = getSelection()!;
+      const selected = () => [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+      note.focus();
+      selection.setBaseAndExtent(text, 6, text, 2);
+      fireEvent.keyDown(document, { key: "k", altKey: true });
+      const input = await openField();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(document.activeElement).toBe(note);
+      expect(selected()).toEqual([text, 6, text, 2]);
+
+      input.focus();
+      await openField();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(document.activeElement).toBe(note);
+      // Focus alone puts the caret at the start of the note.
+      expect(selected()).toEqual([note, 0, note, 0]);
+    } finally {
+      note.remove();
+    }
+  });
+
   it("lists every matching action when no record matches", async () => {
     await boot();
     fireEvent.keyDown(document, { key: "k", altKey: true });
