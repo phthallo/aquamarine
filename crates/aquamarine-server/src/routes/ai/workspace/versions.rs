@@ -5,18 +5,23 @@ use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{RESULT_LIMIT, note_answer, outline, params};
+use super::{RESULT_LIMIT, fit_canvas_answer, note_answer, outline, params};
 use crate::ApiError;
-use crate::routes::pages::canvas::TEXT_CUT;
+use crate::routes::pages::canvas::{self, TEXT_CUT};
 
 /// The argument that holds the version a caller read.
 pub(crate) const VERSION: &str = "version";
+/// The argument that holds the versions of cards a caller read one by one.
+pub(crate) const CARD_VERSIONS: &str = "card_versions";
+/// The arguments that say what a caller read, not what it changes.
+pub(crate) const READ_ARGS: [&str; 2] = [VERSION, CARD_VERSIONS];
 
 /// Whether an overwrite is checked against the version its caller read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Overwrite {
     /// `shows`: the caller may read notes, so a refusal holds the text.
-    Checked { shows: bool },
+    /// `fitted`: its reads of a large canvas leave cards out (`for_model`).
+    Checked { shows: bool, fitted: bool },
     /// A person approved the change, or set it up as a workflow's fixed step.
     Unchecked,
 }
@@ -76,7 +81,9 @@ pub(crate) fn leave_to_tool(schema: &mut Value) {
 pub(crate) fn without_version(schema: &mut Value) {
     leave_to_tool(schema);
     if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-        properties.remove(VERSION);
+        for key in READ_ARGS {
+            properties.remove(key);
+        }
     }
 }
 
@@ -115,7 +122,8 @@ const NO_VERSION: &str = "Nothing was saved: this change needs the version that 
 const REDO: &str = "Its current text and version are below. Redo your change on that text and call again with that version.";
 const TOO_LONG: &str = "It is too long to show here. Read it with notes_get, or one section of it with heading, and call again with the version that read gives.";
 const NO_HEADING: &str = "It has no heading with that text; its headings are below. Read the section you need with notes_get and call again.";
-const CANVAS_CUT: &str = "The canvas is too long to show whole here. Read it with notes_get, read each card you remove that is marked `text_cut` with `card`, and call again with the version from the read of the canvas.";
+const CANVAS_CUT: &str = "The canvas is too long to show whole here. Read it with notes_get and call again with the version that read gives. To remove a card that the read marks `text_cut` or leaves out, also read that card with `card` and send the version of that read in `card_versions`.";
+const READ_CARDS: &str = "Read each of them with notes_get and `card`, and call again with the version each read gives in `card_versions`. If the read of a card gives no version, the card is too long for you to remove; tell the person.";
 const CANNOT_READ: &str = "Nothing was saved: this change needs the current version of the note, and you do not have permission to read notes. Add text with notes_append, or ask for permission to read notes.";
 
 /// Room left for what a caller writes before or after the refusal.
@@ -182,6 +190,84 @@ pub(crate) fn refusal(
         shown.insert("all_headings".into(), json!(headings));
     }
     Some(conflict(format!("{why} {TOO_LONG}"), shown))
+}
+
+/// Why `tool` with `args` can't replace text of `page`: [`refusal`], and for
+/// cards that the canvas's read did not show whole, [`unread_cards`].
+pub(crate) fn refused_overwrite(
+    page: &Value,
+    tool: &str,
+    args: &Map<String, Value>,
+    shows: bool,
+    fitted: bool,
+) -> Option<ApiError> {
+    let heading = heading_of(tool, args);
+    let sent = sent_version(args);
+    refusal(page, heading.as_deref(), sent.as_deref(), shows).or_else(|| {
+        (tool == "notes_edit_canvas")
+            .then(|| unread_cards(page, args, shows, fitted))
+            .flatten()
+    })
+}
+
+/// The version of a card as [`canvas::card`] gives it, wherever it sits.
+pub(crate) fn card_version(card: &Value) -> String {
+    let mut card = card.clone();
+    if let Value::Object(fields) = &mut card {
+        for key in ["x", "y", "width", "height"] {
+            fields.remove(key);
+        }
+    }
+    version_of(&card.to_string())
+}
+
+/// Refuses to remove cards of which the canvas's read showed only a part or
+/// nothing, unless `args` hold the version of each as it is now. A card the
+/// canvas does not have is left to the tool.
+fn unread_cards(
+    page: &Value,
+    args: &Map<String, Value>,
+    shows: bool,
+    fitted: bool,
+) -> Option<ApiError> {
+    let body = readable_body(page)?;
+    let mut read = note_answer(page.clone(), "").ok()?;
+    if fitted {
+        fit_canvas_answer(&mut read);
+    }
+    let shown = |id: &str| {
+        let mut cards = read["canvas"]["cards"].as_array().into_iter().flatten();
+        cards.any(|card| card["id"] == id && card[TEXT_CUT] != true)
+    };
+    let sent = |id: &str, version: &str| {
+        let mut sent = args
+            .get(CARD_VERSIONS)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        sent.any(|one| one["card"] == id && one[VERSION] == version)
+    };
+    let removed = args.get("remove").and_then(Value::as_array)?;
+    let unread: Vec<String> = removed
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|id| !shown(id))
+        .filter(|id| canvas::card(body, id).is_some_and(|card| !sent(id, &card_version(&card))))
+        .map(|id| format!("\"{id}\""))
+        .collect();
+    if unread.is_empty() {
+        return None;
+    }
+    if !shows {
+        return Some(conflict(CANNOT_READ.into(), Map::new()));
+    }
+    Some(conflict(
+        format!(
+            "Nothing was saved: you have not read all the text of these cards: {}. {READ_CARDS}",
+            unread.join(", ")
+        ),
+        Map::new(),
+    ))
 }
 
 fn conflict(message: String, mut details: Map<String, Value>) -> ApiError {
@@ -304,6 +390,45 @@ mod tests {
                 assert_eq!(refused.body().get(key), None, "{key}");
             }
         }
+    }
+
+    #[test]
+    fn a_card_not_read_whole_is_removed_only_with_its_own_version() {
+        let board = |first: &str, x: i64| {
+            let mut nodes = vec![json!({ "id": "long", "type": "text", "text": first, "x": x })];
+            let short = "x".repeat(400);
+            nodes.extend(
+                (0..60).map(|n| json!({ "id": n.to_string(), "type": "text", "text": short })),
+            );
+            let mut page = page(&json!({ "nodes": nodes }).to_string());
+            page["kind"] = json!("canvas");
+            page
+        };
+        let long = "Ask about the deposit. ".repeat(50);
+        let read = board(&long, 0);
+        let card = |page: &Value, id: &str| {
+            card_version(&canvas::card(page["body"].as_str().unwrap(), id).unwrap())
+        };
+        let saves = |page: &Value, remove: &str, sent: Option<String>, fitted: bool| {
+            let mut args = json!({ "remove": [remove], "version": page["version"] });
+            if let Some(sent) = sent {
+                args["card_versions"] = json!([{ "card": remove, "version": sent }]);
+            }
+            let args = args.as_object().unwrap();
+            refused_overwrite(page, "notes_edit_canvas", args, true, fitted).is_none()
+        };
+        assert!(!saves(&read, "long", None, false));
+        assert!(saves(&read, "long", Some(card(&read, "long")), false));
+        // The first cards fit in the read that a model gets, the last do not.
+        assert!(saves(&read, "0", None, true));
+        assert!(!saves(&read, "59", None, true));
+        assert!(saves(&read, "59", Some(card(&read, "59")), true));
+        assert!(saves(&read, "59", None, false));
+
+        let moved = board(&long, 500);
+        assert!(saves(&moved, "long", Some(card(&read, "long")), false));
+        let typed = board(&format!("{long}Paid."), 0);
+        assert!(!saves(&typed, "long", Some(card(&read, "long")), false));
     }
 
     #[test]

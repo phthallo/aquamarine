@@ -300,7 +300,10 @@ async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> Result<(), F
     let ws = Ws::new(&workspace, time::zone_of(&workspace.preferences));
     // A fixed step names no version: the member chose its arguments.
     let overwrite = if row.arguments.get(VERSION).is_some() {
-        Overwrite::Checked { shows: false }
+        Overwrite::Checked {
+            shows: false,
+            fitted: true,
+        }
     } else {
         Overwrite::Unchecked
     };

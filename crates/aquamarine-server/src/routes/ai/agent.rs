@@ -3099,7 +3099,7 @@ async fn handle(
     let own_tool = tool.server.is_none() && tool.extension.is_none();
     let overwrites = own_tool && versions::overwrites(&tool.name, &args);
     let shows = tools.find("notes_get").is_some();
-    let mut knows_whole = false;
+    let mut read_whole = None;
     if overwrites && !on_device {
         if tool.name == "notes_update" {
             if seen.notes.only_sections(&args) {
@@ -3112,7 +3112,7 @@ async fn handle(
         }
         let heading = versions::heading_of(&tool.name, &args);
         match check_version(conn, ws, &tool.name, &mut args, shows).await? {
-            Version::Current { whole } => knows_whole = whole,
+            Version::Current { whole } => read_whole = whole,
             Version::Unreadable => {}
             Version::Outdated { text, shown } => {
                 // The cut of such a section's read also takes its version.
@@ -3158,7 +3158,9 @@ async fn handle(
     // A version is a hash of the text, which the server must not keep of an
     // encrypted note.
     if own_tool && (sealed_note || on_device) {
-        args.remove(versions::VERSION);
+        for key in versions::READ_ARGS {
+            args.remove(key);
+        }
     }
     let now = time::now();
     // A change to the same record, or a new page or task of the same title,
@@ -3432,9 +3434,12 @@ async fn handle(
     if let Some(pool) = save.filter(|_| saves_at_once(tool)) {
         let mut tx = pool.begin().await?;
         let row = actions::reload(&mut tx, action).await?;
-        let overwrite = Overwrite::Checked { shows };
+        let overwrite = Overwrite::Checked {
+            shows,
+            fitted: true,
+        };
         match executor::apply_now(&mut tx, &row, ws, overwrite).await {
-            Ok((events, failed)) => {
+            Ok((events, reply)) => {
                 // The owner is told in the transaction that saves it.
                 let applied =
                     actions::reload(&mut tx, action).await?.status == ActionStatus::Applied;
@@ -3455,12 +3460,16 @@ async fn handle(
                 events.send(pool);
                 let row = actions::reload(conn, action).await?;
                 if row.status == ActionStatus::Applied {
+                    // Another section can have changed since `check_version`.
+                    let knows_whole = read_whole.is_some()
+                        && reply.is_some_and(|reply| reply.replaced == read_whole);
                     return Ok(result(
                         &call.id,
                         saved_text(action, &summary, &row, draft, knows_whole),
                         false,
                     ));
                 }
+                let failed = reply.filter(|reply| reply.error);
                 if let Some(refused) = failed.as_ref().filter(|failed| failed.outdated)
                     && workspace::reads_clip(&refused.text)
                 {
@@ -4140,8 +4149,9 @@ fn note_key(id: &Value) -> String {
 
 /// What an overwrite's `version` says of the note as it is now.
 enum Version {
-    /// `whole`: it is the version of the whole note, not of one section.
-    Current { whole: bool },
+    /// `whole`: the version sent, when it is the whole note's and not only
+    /// one section's.
+    Current { whole: Option<String> },
     /// The note is gone or encrypted, which the steps after this one answer.
     Unreadable,
     /// `text` tells the model why; `shown` when it holds the note's text.
@@ -4172,12 +4182,12 @@ async fn check_version(
     };
     let heading = versions::heading_of(tool, args);
     let sent = versions::sent_version(args);
-    if let Some(refusal) = versions::refusal(&page, heading.as_deref(), sent.as_deref(), shows) {
+    if let Some(refusal) = versions::refused_overwrite(&page, tool, args, shows, true) {
         let shown = refusal.body().get(versions::VERSION).is_some();
         let (text, _) = workspace::for_model(workspace::reply(Err(refusal))?);
         return Ok(Version::Outdated { text, shown });
     }
-    let whole = sent.is_some_and(|sent| versions::version_of(body) == sent);
+    let whole = sent.filter(|sent| versions::version_of(body) == *sent);
     if let Some(section) = heading.and_then(|heading| section(body, &heading).ok()) {
         args.insert(
             versions::VERSION.into(),

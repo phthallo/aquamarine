@@ -125,8 +125,8 @@ async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Resul
 
 /// A capture run's change, saved as the agent makes it, with its undo
 /// record. The agent keeps remote changes and publications for the user.
-/// `None` in place of the tool's failure also stands for a record that was
-/// gone.
+/// Answers the tool's reply, which tells the model of a failure that the
+/// change of a keyed run does not keep; `None` for a record that was gone.
 pub(super) async fn apply_now(
     conn: &mut PgConnection,
     action: &Action,
@@ -134,10 +134,7 @@ pub(super) async fn apply_now(
     overwrite: Overwrite,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
     refuse_twin(conn, action, ws).await?;
-    let (events, reply) = apply_workspace(conn, action, ws, None, None, overwrite).await?;
-    // The change of a keyed run keeps no error once it failed, so the
-    // model is told it from the reply.
-    Ok((events, reply.filter(|reply| reply.error)))
+    apply_workspace(conn, action, ws, None, None, overwrite).await
 }
 
 /// The change of a workflow's fixed step, saved as its run makes it, under
@@ -208,6 +205,7 @@ pub(super) async fn apply_for_client(
 fn read_by(session: &Session) -> Overwrite {
     Overwrite::Checked {
         shows: session.allows("read:notes"),
+        fitted: false,
     }
 }
 

@@ -46,6 +46,10 @@ pub const CASES: &[Case] = &[
         "mcp/the-in-app-agent-redoes-a-refused-overwrite",
         overwrite_redone,
     ),
+    case(
+        "mcp/a-saved-section-edit-gives-no-version-of-unread-text",
+        overwrite_waited,
+    ),
     case("mcp/a-tasks-link-keeps-a-save-made-meanwhile", link_waits),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case(
@@ -1589,8 +1593,9 @@ fn canvas_edit_cards(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// A canvas marks a card it shows only the start of, `card` reads that card
-/// whole, and a refused removal shows no cut text and gives no version.
+/// A canvas marks a card it shows only the start of, and `card` reads that
+/// card whole. A refused removal shows no cut text and gives no version, and
+/// a removal needs the version from the read of the card too.
 fn canvas_long_card(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let long = "Ask about the deposit. ".repeat(50);
@@ -1610,7 +1615,10 @@ fn canvas_long_card(env: &Env) -> Outcome {
         "notes_get",
         json!({ "id": id, "card": "a" }),
     )?)?;
-    if card["card"]["text"] != json!(long) || !card["version"].is_null() {
+    if card["card"]["text"] != json!(long)
+        || !card["version"].is_string()
+        || card["version"] == read["version"]
+    {
         return Err(format!("one card was read as {}", excerpt(&card)));
     }
     for (arguments, message) in [
@@ -1634,7 +1642,14 @@ fn canvas_long_card(env: &Env) -> Outcome {
     if !shown["version"].is_null() || !shown["canvas"].is_null() {
         return Err(format!("a refusal showed a cut card: {}", excerpt(&shown)));
     }
-    let left = structured(&remove(&read["version"])?)?;
+    // The read of the canvas showed only the start of the card.
+    overwrite_refused(&remove(&read["version"])?)?;
+    let left = structured(&call_tool(
+        &ws,
+        "notes_edit_canvas",
+        json!({ "id": id, "remove": ["a"], "version": read["version"],
+                "card_versions": [{ "card": "a", "version": card["version"] }] }),
+    )?)?;
     if left["canvas"]["cards"] != json!([]) {
         return Err(format!("the removal answered {}", excerpt(&left)));
     }
@@ -1966,6 +1981,75 @@ fn overwrite_redone(env: &Env) -> Outcome {
         finished.same("/actions/0/arguments/version", json!(current))?;
         finished.same("/actions/1", Value::Null)?;
         ws.get(&format!("/pages/{id}"))?.same("/body", json!(body))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    listener.join().map_err(|_| "the listener panicked")?;
+    result
+}
+
+/// A model that read the whole note replaces one section, and a person saves
+/// another section while the change waits for the note. The model is then
+/// given its section's version: the whole note's would let it write over
+/// words it has not read.
+fn overwrite_waited(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = super::ai::enabled(env)?;
+    let body = "## Packing\nsocks\n\n## Route\nnorth\n";
+    let id = ws.create("/pages", json!({ "title": "Trip", "body": body }))?;
+    let arguments = json!({ "id": id, "heading": "Packing", "text": "boots",
+                            "version": version(&ws, &id, None)? })
+    .to_string();
+    let answers: Vec<&'static str> = [
+        json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_edit", "type": "function", "function": { "name": "notes_replace_section", "arguments": arguments } },
+        ] } }] }),
+        json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Saved." } }] }),
+    ]
+    .into_iter()
+    .map(|answer| &*Box::leak(answer.to_string().into_boxed_str()))
+    .collect();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
+    let listener = super::ai::listen_in_turn(
+        port,
+        requests.clone(),
+        stop.clone(),
+        Box::leak(answers.into_boxed_slice()),
+    )?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let typed = "UPDATE pages SET body = replace(body, 'north', 'south') WHERE id = $1";
+        let finished = super::meanwhile(env, "pages", &id, typed, || {
+            let started = ws.post(
+                "/ai/runs",
+                json!({ "prompt": "pack boots instead", "context": { "capture": true } }),
+            )?;
+            super::ai::finished(&ws, &aquamarine_contract::id_of(&started.body)?)
+        })?;
+        finished.same("/actions/0/status", json!("applied"))?;
+        let now = ws.get(&format!("/pages/{id}"))?;
+        let now = now.at("/body").as_str().unwrap_or_default();
+        if !now.contains("boots") || !now.contains("south") {
+            return Err(format!("the note holds {now:?}"));
+        }
+        let (whole, section) = (
+            version(&ws, &id, None)?,
+            version(&ws, &id, Some("Packing"))?,
+        );
+        let requests = requests.lock().map_err(|e| e.to_string())?;
+        let told = &requests.get(1).ok_or("the model was not told")?.body;
+        if told.contains(&whole) || !told.contains(&section) {
+            return Err(format!(
+                "of the note {whole} and its section {section} the model was told {told}"
+            ));
+        }
+        Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
     listener.join().map_err(|_| "the listener panicked")?;

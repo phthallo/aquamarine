@@ -1397,10 +1397,12 @@ async fn edit(
     let mut schema = tool.input_schema.clone();
     if tool.extension.is_none() {
         versions::leave_to_tool(&mut schema);
-        // The member edits the change's words, not the version it was made from.
-        arguments.remove(versions::VERSION);
-        if let Some(made_from) = action.arguments.get(versions::VERSION) {
-            arguments.insert(versions::VERSION.into(), made_from.clone());
+        // The member edits the change's words, not the versions it was made from.
+        for key in versions::READ_ARGS {
+            arguments.remove(key);
+            if let Some(made_from) = action.arguments.get(key) {
+                arguments.insert(key.into(), made_from.clone());
+            }
         }
     }
     if let Some(problem) = toolbox::argument_problem(&schema, &arguments) {

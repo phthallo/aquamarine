@@ -29,6 +29,10 @@ pub const CASES: &[Case] = &[
         merge_tasks,
     ),
     case(
+        "notes-agents/opposite-merges-lock-records-in-one-order",
+        merge_lock_order,
+    ),
+    case(
         "notes-agents/a-note-another-member-just-edited-is-not-merged",
         merge_held_for_member,
     ),
@@ -219,6 +223,31 @@ fn merge_tasks(env: &Env) -> Outcome {
     let kept = ws.get(&format!("/tasks/{older}"))?;
     kept.same("/notes", json!("Town hall"))?;
     kept.same("/tags", json!([]))?;
+    Ok(())
+}
+
+/// A merge that waits for the record with the lower id holds nothing on the
+/// other, whichever of the two it keeps, so that the opposite merge can't
+/// wait for it in turn.
+fn merge_lock_order(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    for (table, tool) in [("pages", "notes_merge"), ("tasks", "tasks_merge")] {
+        let mut ids = [
+            ws.create(&format!("/{table}"), json!({ "title": "Book venue" }))?,
+            ws.create(&format!("/{table}"), json!({ "title": "Book the venue" }))?,
+        ];
+        ids.sort();
+        let [low, high] = ids;
+        let merge = super::ai::proposed(&ws, run, tool, json!({ "id": high, "from": low }))?;
+        let lock_other =
+            format!("SELECT 1 FROM {table} WHERE id <> $1 AND id = '{high}' FOR UPDATE NOWAIT");
+        super::meanwhile(env, table, &low, &lock_other, || {
+            ws.post(&format!("/ai/actions/{merge}/apply"), json!({}))
+        })
+        .map_err(|e| format!("{tool}: {e}"))?
+        .ok()?;
+    }
     Ok(())
 }
 

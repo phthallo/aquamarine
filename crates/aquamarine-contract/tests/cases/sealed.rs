@@ -41,7 +41,94 @@ pub const CASES: &[Case] = &[
     ),
     case("sealed/key-token-adds-a-canvas-card", key_token_canvas_card),
     case("sealed/key-token-edits-canvas-cards", key_token_canvas_edit),
+    case(
+        "sealed/no-version-of-an-edited-note-is-kept",
+        no_version_kept,
+    ),
 ];
+
+/// A version is a hash of the note's text, which could confirm a guess of
+/// it. When a model sends one for an encrypted note, the server keeps it
+/// neither in the proposal nor in its result.
+fn no_version_kept(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    keys::encrypt_pages(env, &ws)?;
+    let page = Uuid::new_v4().to_string();
+    ws.post(
+        "/pages",
+        json!({ "id": page, "ciphertext": keys::blob()?, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let read = ws.get(&format!("/pages/{page}"))?.at("/updated_at").clone();
+    // Never called: the device drives the run.
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    ws.put(
+        "/extensions/journal",
+        json!({
+            "name": "Journal", "version": "1.0.0", "collections": {}, "tools": [],
+            "scopes": ["read:notes", "write:notes"],
+            "workflows": [{
+                "id": "daily", "name": "Update Journal", "purpose": "keep your pages up to date",
+                "instructions": "Update the pages.", "trigger": "schedule", "days": "daily",
+                "run_at": "07:00", "runs_on": "device",
+            }],
+        }),
+    )?
+    .status(200)?;
+    let workflow = ws.put(
+        "/workflows/extensions/journal/daily",
+        json!({ "scopes": ["read:notes", "write:notes"] }),
+    )?;
+    let id = aquamarine_contract::id_of(&workflow.body)?;
+    let started = ws.post(
+        &format!("/workflows/{id}/run"),
+        json!({ "asked": true, "loop": "device",
+                "context": { "notes": [{ "id": page, "cut": false, "updated_at": read }] } }),
+    )?;
+    started.status(201)?;
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .ok_or("no run_id")?
+        .to_string();
+    ws.post(
+        &format!("/ai/runs/{run}/tool_calls"),
+        json!({ "calls": [{ "id": "e", "name": "notes_replace_section", "arguments": {
+            "id": page, "heading": "Health", "text": "Run twice a week", "version": "0123456789ab" } }] }),
+    )?
+    .same("/results/0/is_error", json!(false))?;
+
+    let kept = |status: &str| -> Result<String, String> {
+        let row: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT concat_ws(' ', status, id, arguments, result) FROM ai_actions \
+                 WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )?;
+        let action = row.strip_prefix(status).map(str::trim_start);
+        match action {
+            Some(action) if !row.contains("\"version\"") && !row.contains("0123456789ab") => {
+                Ok(action.split(' ').next().unwrap_or_default().to_string())
+            }
+            _ => Err(format!("not {status} without a version: {row}")),
+        }
+    };
+    let action = kept("proposed")?;
+    ws.post(
+        &format!("/ai/actions/{action}/apply"),
+        json!({ "sealed": {
+            "id": page, "ciphertext": keys::blob()?, "key_version": 1,
+            "category": null, "date": null, "tag_names": [], "base_updated_at": read,
+        } }),
+    )?
+    .status(200)?;
+    kept("applied")?;
+    Ok(())
+}
 
 /// A key token moves and connects the cards of a sealed canvas, and removes
 /// one only with `confirm: true`, as nothing keeps a copy to undo it with;
@@ -135,15 +222,6 @@ fn key_token_canvas_edit(env: &Env) -> Outcome {
         "notes_edit_canvas",
         json!({ "id": board, "version": version_in(&edited)?, "remove": ["b"], "confirm": true }),
     )?;
-    let kept: i64 = env.scalar(
-        sqlx::query_scalar(
-            "SELECT count(*) FROM ai_actions WHERE account_id = $1 AND arguments ? 'version'",
-        )
-        .bind(ws.account_id),
-    )?;
-    if kept != 0 {
-        return Err("a version of sealed text was stored".into());
-    }
 
     let stored = ws.get(&format!("/pages/{board}"))?;
     stored.same("/body", Value::Null)?;
