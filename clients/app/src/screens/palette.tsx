@@ -34,10 +34,14 @@ export interface PaletteItem extends Command {
   // The line of its text that matched, when its name doesn't say why it is
   // in the list. Called only for the rows shown.
   line?: (() => { text: string; query: string } | undefined) | undefined;
+  // What running it does that its name doesn't say, on a line of its own.
+  note?: (() => string | undefined) | undefined;
   // Its place among the actions offered while nothing is typed.
   suggested?: number | undefined;
   // Takes the words typed whatever they are, so a result comes before it.
   fallback?: boolean | undefined;
+  // Asks the AI, which can hold the question, so `run` closes the search.
+  asks?: boolean | undefined;
   // The record it names, for the right-click menu (menu_target.ts) and to
   // tell apart records with the same name.
   of?: { "data-ref": string } | { "data-routine": string } | undefined;
@@ -137,6 +141,7 @@ export interface SearchProps {
   onClose: (picked?: boolean) => void;
   // Offers "Ask AI about …" for the words typed, when the AI is on.
   ask?: ((text: string) => void) | undefined;
+  askNote?: (() => string | undefined) | undefined;
 }
 
 export type PaletteState = ReturnType<typeof paletteSearch>;
@@ -251,7 +256,7 @@ export function paletteSearch(props: SearchProps) {
       const known = [...local(), ...loose()].some(isRecord);
       const actions = [...local(), ...loose()].filter((i) => !isRecord(i)).slice(0, known ? TYPED_ACTIONS : SHOWN);
       const ask = props.ask;
-      const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", fallback: true, glyph: MessageSquare, keys: keysOf("ask"), run: () => ask(q) }] : [];
+      const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", fallback: true, asks: true, glyph: MessageSquare, keys: keysOf("ask"), note: props.askNote, run: () => ask(q) }] : [];
       groups.push(["Results", withFolders(records.slice(0, SHOWN))], ["Actions", [...actions, ...asking, { label: `Search everything for “${q}”`, kind: "Search", fallback: true, glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
     }
     let start = 0;
@@ -298,12 +303,19 @@ export function paletteSearch(props: SearchProps) {
   function pick(item: PaletteItem | undefined) {
     if (!item) return;
     cancelEnter();
-    props.onClose(true);
+    if (!item.asks) props.onClose(true);
     item.run();
   }
   function move(to: number) {
     select(to);
     show(to);
+  }
+  // Moves to the row that asks the AI. False when it was there already.
+  function toAsk() {
+    const at = items().findIndex((i) => i.asks);
+    if (at < 0 || at === selected()) return false;
+    move(at);
+    return true;
   }
   // On a fallback row, Enter waits for a result that may take its place. A
   // second press doesn't.
@@ -337,7 +349,7 @@ export function paletteSearch(props: SearchProps) {
     setSelected(0);
     setQuery(text);
   }
-  return { query, type, sections, items, selected, hover, pick, keydown, cancelEnter };
+  return { query, type, sections, items, selected, hover, pick, keydown, cancelEnter, toAsk };
 }
 
 // The field's attributes as a combobox over PaletteList.
@@ -370,6 +382,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
                   <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
                   <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
                   <Show when={item.line?.()}>{(line) => <Snippet {...line()} />}</Show>
+                  <Show when={item.note?.()}>{(note) => <span class="text-sent">{note()}</span>}</Show>
                 </li>
               );
             }}</For>

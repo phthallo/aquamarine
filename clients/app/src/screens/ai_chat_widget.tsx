@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show, Suspense } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, Suspense } from "solid-js";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { DropdownMenuItem } from "~/ui/dropdown-menu";
@@ -10,9 +10,9 @@ import { followBottom } from "../follow_bottom";
 import { keepFocus } from "../keep_focus";
 import { screenContext } from "../screen_context";
 import { useStore } from "../solid";
-import { aiHost, captureAiAgreed, notesSealed } from "../suggest_setting";
 import { ContextChips, useContextParts } from "./ai_bar";
 import { Sealed, ThreadBody } from "./ai_answer";
+import { sealedNotes, TextSent } from "./text_sent";
 import { WidgetMenu, type WidgetProps } from "./widgets";
 
 export function AiChatWidget(props: WidgetProps) {
@@ -78,15 +78,17 @@ function Chat(props: WidgetProps & { id: string }) {
   let list!: HTMLDivElement;
   // Without the text of an encrypted note that AiSession.allowed() leaves
   // out. A branch's own context is listed too: it goes with every message.
-  const [notesHost] = createResource(() => thread().noteText && props.id, async () => ((await notesSealed(props.store)) ? aiHost(props.store) : null));
+  const sealed = sealedNotes(props.store, () => !!thread().noteText);
   const sentContext = () => {
     const all = mergeContext(thread().context, context());
-    if (!thread().noteText) return all;
-    const host = notesHost.state === "ready" ? notesHost() : { endpoint: null };
-    if (!host || (host.endpoint && captureAiAgreed(props.store, host.endpoint))) return all;
+    if (!sealed()) return all;
     const { selection: _, days, ...rest } = all;
-    return days && !thread().context?.days ? { ...rest, days } : rest;
+    const { selection } = context();
+    return { ...rest, ...(selection && { selection }), ...(days && !thread().context?.days && { days }) };
   };
+  const line = sealedNotes(props.store, () => !!context().selection && !parts.off().has("selection"));
+  const sentId = createUniqueId();
+  let said = false;
 
   const follow = followBottom(() => list);
   const asked = createMemo(() => thread().runs.length + thread().queued.length);
@@ -107,7 +109,7 @@ function Chat(props: WidgetProps & { id: string }) {
   async function send(text: string, typed = false) {
     text = text.trim();
     if (!text) return false;
-    const sent = await props.store.ai.ask(text, context(), props.id, parts.off());
+    const sent = await props.store.ai.ask(text, context(), props.id, parts.off(), typed ? said : !!line());
     if (sent) parts.reset();
     if (!typed) input.focus();
     return sent;
@@ -128,10 +130,11 @@ function Chat(props: WidgetProps & { id: string }) {
       <div class="ai-thread" ref={(el) => { list = el; follow.watch(el); }} onScroll={follow.onScroll}>
         <Show when={hasContent(thread())}>
           <Suspense><Sealed store={props.store} thread={thread()} /></Suspense>
-          <ThreadBody store={props.store} nav={props.nav} route={route} thread={thread()} send={(text) => void send(text)} other={() => input.focus()} off={parts.off()} whole />
+          <ThreadBody store={props.store} nav={props.nav} route={route} thread={thread()} said={!!line()} send={(text) => void send(text)} other={() => input.focus()} off={parts.off()} whole />
         </Show>
       </div>
-      <Composer class="ai-ask" label="Ask AI" placeholder={placeholder()} busy={thread().busy} text={draftOf(props.id)} onSend={(text) => send(text, true)} ref={(el) => { input = el; }}
+      <TextSent id={sentId} shown={!!line()} />
+      <Composer class="ai-ask" label="Ask AI" placeholder={placeholder()} busy={thread().busy} text={draftOf(props.id)} describedby={sentId} onStart={() => { said = !!line(); }} onSend={(text) => send(text, true)} ref={(el) => { input = el; }}
         end={<Show when={thread().busy}><Button variant="ghost" size="sm" class="ai-stop" onClick={() => { props.store.ai.cancel(props.id); input.focus(); }}>Stop</Button></Show>} />
       <div class="ai-context">
         <ContextChips store={props.store} context={sentContext()} off={parts.off()} toggle={parts.toggle} />

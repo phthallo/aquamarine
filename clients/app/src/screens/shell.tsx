@@ -230,6 +230,7 @@ export function Shell(props: { store: Store }) {
   // The header's search field on the desktop; on a phone the top bar turns
   // into the field while `phoneSearch` is on.
   let headSearch: HeadSearchHandle | undefined;
+  let topSearch: HeadSearchHandle | undefined;
   const [phoneSearch, setPhoneSearch] = createSignal(false);
   const [searchUsed, setSearchUsed] = createSignal(false);
   // Saved views' commands load once search is first used, so their code stays out of startup.
@@ -245,9 +246,10 @@ export function Shell(props: { store: Store }) {
     document.querySelector<HTMLElement>(".writing-exit")?.click();
     headSearch?.focus();
   };
+  const searchShown = () => (narrow() ? topSearch : headSearch);
   // The field's words, when it has focus: Ctrl+J asks them.
   const searchWords = () => {
-    const field = narrow() ? document.querySelector<HTMLInputElement>(".head-search.phone input") : headSearch?.input();
+    const field = searchShown()?.input();
     return field && document.activeElement === field ? field.value.trim() : "";
   };
   const [keysOpen, setKeysOpen] = createSignal(false);
@@ -279,14 +281,14 @@ export function Shell(props: { store: Store }) {
   // loads, and a Ctrl+J before then waits for them.
   const anchored = () => s.aiEnabled && !narrow();
   let pill: Parameters<Register> | undefined;
-  type Asked = Pointed[] | "focus" | { prepared: string } | { text: string; field: Element };
+  type Asked = Pointed[] | "focus" | { prepared: string } | { text: string; field: Element; said: boolean };
   let waiting: Asked | undefined;
   const toAnchored = (what: Asked, again = false) => {
     if (!pill) waiting = what;
     else if (what === "focus") pill[0]();
     else if (Array.isArray(what)) pill[1](what, again);
     else if ("prepared" in what) pill[0](what.prepared);
-    else pill[2](what.text, what.field);
+    else pill[2](what.text, what.field, what.said);
   };
   const registerAnchored: Register = (...given) => {
     pill = given;
@@ -345,15 +347,29 @@ export function Shell(props: { store: Store }) {
     askIn();
   };
   // Words typed in the search field, asked in a thread of their own: on a
-  // wide window its card hangs under the field.
-  const askWords = (text: string) => {
+  // wide window its card hangs under the field. `said`: the search's row says
+  // that highlighted text goes too. Otherwise the words can be held here,
+  // while they are still in the field, and the answer is false.
+  const askWords = (text: string, said: boolean): boolean | Promise<boolean> => {
+    const { selection } = screenContext(route());
+    if (!selection || said) return sendWords(text, said);
+    const press = ++askPress, from = route();
+    return s.ai.holds(selection, said).then((held) => {
+      if (held) return false;
+      return press !== askPress || route() !== from || searchShown()?.input()?.value.trim() !== text || sendWords(text, said);
+    });
+  };
+  const sendWords = (text: string, said: boolean) => {
     const field = narrow() ? null : headSearch?.input()?.closest(".head-search");
     headSearch?.clear();
     setPhoneSearch(false);
-    if (anchored() && field) return toAnchored({ text, field });
-    const thread = s.ai.branch({ route: route() });
-    void s.ai.ask(text, screenContext(route()), thread.id);
-    askIn();
+    if (anchored() && field) toAnchored({ text, field, said });
+    else {
+      const thread = s.ai.branch({ route: route() });
+      void s.ai.ask(text, screenContext(route()), thread.id, undefined, said);
+      askIn();
+    }
+    return true;
   };
   // Closed without a message, that thread goes, so the next one isn't about the record.
   let asked: string | undefined;
@@ -369,6 +385,8 @@ export function Shell(props: { store: Store }) {
   }));
   const pointer = trackPointer();
   onCleanup(pointer.stop);
+  // Counts Ctrl+J, which can wait for the words under the pointer.
+  let askPress = 0;
   // Ctrl+J over a note's words: a date, a person, another note, a tag or
   // a link, else the sentence (point_text.ts). A selection there is asked
   // about as it is, from the composer.
@@ -398,8 +416,11 @@ export function Shell(props: { store: Store }) {
       record: async (extension, recordId, label) => {
         const entry = host?.referenceFor(extension, label);
         if (!host || !entry) return null;
-        const name = await host.currentReferenceLabel(extension, recordId, label);
-        return { ref: `record:${extension}/${entry.collection}/${recordId}`, label: name?.slice(entry.prefix.length) ?? "", kind: entry.extensionName };
+        const id = `${extension}/${entry.collection}/${recordId}`;
+        const held = await host.heldReferenceLabel(extension, recordId, label);
+        // The card opens with the link's words, and the thread gets the name when it comes.
+        if (!held) void host.currentReferenceLabel(extension, recordId, label).then((name) => { if (name) s.ai.named(id, name.slice(entry.prefix.length)); });
+        return { ref: `record:${id}`, label: held?.slice(entry.prefix.length) ?? "", kind: entry.extensionName };
       },
       people: async (word) => {
         if (!host) return [];
@@ -768,8 +789,7 @@ export function Shell(props: { store: Store }) {
     }
     if (key === "ask") {
       e.preventDefault();
-      const words = searchWords();
-      if (words) return askWords(words);
+      if (searchWords()) return searchShown()!.ask();
       // It asks about the records picked, selected or under the pointer, if
       // any: beside them on a wide window, from the composer on a narrow one.
       // A frame relays its keys from its iframe.
@@ -787,7 +807,9 @@ export function Shell(props: { store: Store }) {
           markAsked(targets.length === 1 ? targets[0]!.words : undefined);
         } else openAi();
       };
-      if (found instanceof Promise) void found.then(ask);
+      // Dropped once the person pressed the key again or left the screen.
+      const press = ++askPress, from = route();
+      if (found instanceof Promise) void found.then((targets) => { if (press === askPress && route() === from) ask(targets); });
       else ask(found);
       return;
     }
@@ -1282,7 +1304,7 @@ export function Shell(props: { store: Store }) {
           <IconButton size="touch" class="search-open" label="Search and commands" onClick={openSearch}><Search size={18} /></IconButton>
           <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} ref={(el) => (moreButton = el)} />
         </>}>
-          <HeadSearch phone store={s} nav={nav} commands={commands} ask={askWords}
+          <HeadSearch phone store={s} nav={nav} commands={commands} ask={askWords} selected={() => screenContext(route()).selection} register={(h) => (topSearch = h)}
             onCancel={() => { setPhoneSearch(false); document.querySelector<HTMLElement>(".mobile-bar .search-open")?.focus(); }}
             onClose={(picked) => { fromPalette = !!picked; setPhoneSearch(false); }} />
         </Show>
@@ -1292,7 +1314,7 @@ export function Shell(props: { store: Store }) {
         <header class="app-head" inert={ws.full()}>
           <span class="app-head-logo" aria-hidden="true"><Logo size={18} /></span>
           <PathCrumbs store={s} route={route} listed={listedView()?.label} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
-          <HeadSearch store={s} nav={nav} commands={commands} ask={askWords} register={(h) => (headSearch = h)}
+          <HeadSearch store={s} nav={nav} commands={commands} ask={askWords} selected={() => screenContext(route()).selection} register={(h) => (headSearch = h)}
             onFocus={() => setSearchUsed(true)} onClose={(picked) => { fromPalette = !!picked; }} />
           <div class="head-status">
             <div class="head-status-row">

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX, type Signal } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX, type Signal } from "solid-js";
 import { ChevronDown, ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
 import { addText, Composer } from "~/ui/composer";
 import { Button } from "~/ui/button";
@@ -17,6 +17,7 @@ import { signalPer } from "../signal_per";
 import { keepFocus } from "../keep_focus";
 import { describe } from "./ai_bar";
 import { Sealed, ThreadBody } from "./ai_answer";
+import { sealedNotes, TextSent } from "./text_sent";
 import { REF_KEYS } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { placedViews } from "../extensions/placed";
@@ -37,7 +38,7 @@ type Navigate = Pick<Nav, "go" | "task" | "page">;
 // `ask` sends a question typed in the header's search field, its card hung
 // under the field.
 // `focus` can also put a prepared question in the pill's field, unsent.
-export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element) => void) => void;
+export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element, said: boolean) => void) => void;
 
 // Every AI surface carries `data-ai-ui`: the shell keeps its shortcuts out
 // of them, and dropping a new thread never lands on one.
@@ -47,8 +48,9 @@ const outsideAi = (el: Element | null) => !!el && !el.closest("[data-ai-ui]");
 // a send that fails puts the text back if nothing new was typed. While the
 // thread is busy a send is queued. Escape is the caller's; when it leaves
 // focus nowhere, focus goes back to where it was before the field, such as
-// the control Ctrl+J was pressed on.
-function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string; text?: Signal<string>; tools?: JSX.Element; end?: JSX.Element; class?: string }) {
+// the control Ctrl+J was pressed on. `line`: whether the field says that
+// highlighted text goes too (text_sent.tsx); `send` gets it as it was then.
+function AskField(props: { placeholder: string; busy: boolean; text: Signal<string>; describedby: string; line: boolean; send: (text: string, said: boolean) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string; tools?: JSX.Element; end?: JSX.Element; class?: string }) {
   let opener: HTMLElement | null = null;
   const escape = () => {
     props.onEscape?.();
@@ -62,9 +64,10 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
     });
     props.ref?.(el);
   };
+  let said = false;
   return (
-    <Composer class={cn("ai-ask", props.class)} placeholder={props.placeholder} label={props.label || "Ask AI"} busy={props.busy} text={props.text}
-      onSend={(text) => props.send(text.trim())} onEscape={props.onEscape && escape} ref={field} tools={props.tools} end={props.end} />
+    <Composer class={cn("ai-ask", props.class)} placeholder={props.placeholder} label={props.label || "Ask AI"} busy={props.busy} text={props.text} describedby={props.describedby}
+      onStart={() => { said = props.line; }} onSend={(text) => props.send(text.trim(), said)} onEscape={props.onEscape && escape} ref={field} tools={props.tools} end={props.end} />
   );
 }
 
@@ -234,6 +237,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
   // The knob's job is said once per device, the first time the pill gets focus.
   const [knobHint, setKnobHint] = createSignal(false);
+  const [pillUsed, setPillUsed] = createSignal(false);
+  const pillText = createSignal("");
+  const pillSentId = createUniqueId();
+  const pillSealed = sealedNotes(props.store, () => (pillUsed() || !!pillText[0]().trim()) && !!context().selection);
   const knobHintOnce = () => {
     try {
       if (localStorage.getItem(KNOB_HINT_KEY)) return;
@@ -246,12 +253,12 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
   // A message from the pill starts a thread of its own, pointed at the
   // first record selected, if any.
-  async function ask(text: string) {
+  async function ask(text: string, said: boolean) {
     const now = context();
     const kind = Object.keys(REF_KEYS).find((k) => now[REF_KEYS[k]]?.length);
     const ref = kind ? `${kind}:${now[REF_KEYS[kind]]![0]}` : null;
     const thread = props.store.ai.branch({ anchor: ref ? attrIs("data-ref", ref) : undefined, route: props.route() });
-    return props.store.ai.ask(text, now, thread.id);
+    return props.store.ai.ask(text, now, thread.id, undefined, said);
   }
 
   // Elements are looked up again only after the store changes or one of
@@ -657,11 +664,11 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     cards.get(t.id)?.querySelector<HTMLElement>(".ai-unfold")?.focus({ preventScroll: true });
   }
 
-  function askFrom(text: string, field: Element) {
+  function askFrom(text: string, field: Element, said: boolean) {
     const thread = props.store.ai.branch({ route: props.route() });
     anchors.set(thread.id, field);
     hung.add(thread.id);
-    void props.store.ai.ask(text, context(), thread.id);
+    void props.store.ai.ask(text, context(), thread.id, undefined, said);
     requestAnimationFrame(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
   }
 
@@ -687,9 +694,9 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         close={() => close(t)}
         expand={() => props.onExpand(t.id)} />}</For>
       <div class="ai-pill-ask ai-convo" data-ai-ui role="region" aria-label="Ask AI" ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
-        onFocusIn={() => { knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setKnobHint(false); requestAnimationFrame(lift); } }}>
-        <Show when={knobHint()}><p class="ai-knob-hint" role="status">Drag ⌖ onto anything to ask about it</p></Show>
-        <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)}
+        onFocusIn={() => { setPillUsed(true); knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setPillUsed(false); setKnobHint(false); requestAnimationFrame(lift); } }}>
+        <TextSent id={pillSentId} shown={!!pillSealed()} class="ai-knob-hint" hint={knobHint() ? "Drag ⌖ onto anything to ask about it" : ""} />
+        <AskField placeholder="Ask, or describe a change" busy={false} text={pillText} describedby={pillSentId} line={!!pillSealed()} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)}
           tools={<MessageSquare size={16} class="ai-mark" aria-hidden="true" />}
           end={<>
             <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
@@ -707,13 +714,20 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   let input!: HTMLTextAreaElement;
   let section!: HTMLElement;
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  // Whether this card can send a question now: focus is in it, it holds a
+  // draft, or its latest message has buttons that send one.
+  const [used, setUsed] = createSignal(false);
+  const text = draftOf(t.id);
+  const asks = () => used() || !!text[0]().trim() || store().ai.sendsScreen(t);
+  const sentId = createUniqueId();
+  const sealed = sealedNotes(props.store, () => asks() && !!screenContext(props.route()).selection);
   // Folded to its head on another screen, so it doesn't cover that screen's
   // controls, and on its own when there is no room for it.
   const folded = () => props.view() === "folded";
   onCleanup(props.forget);
   // Earlier messages show as edges stacked behind the card, newest nearest.
   const stacked = () => (store(), t.runs.slice(0, -1).reverse().slice(0, STACK_SHOWN));
-  const send = (text: string) => props.store.ai.ask(text, screenContext(props.route()), t.id);
+  const send = (text: string, said: boolean) => props.store.ai.ask(text, screenContext(props.route()), t.id, undefined, said);
   const title = () => (store(), t.label || t.runs[0]?.prompt || "Ask AI");
   function grab(e: PointerEvent) {
     if (e.button !== 0 || folded() || (e.target as Element).closest("button")) return;
@@ -735,7 +749,8 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
   return (
     <section class="ai-card ai-convo" data-ai-ui data-folded={folded() || undefined} hidden={props.view() === "hidden"} aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); keepFocus(el, () => input.focus({ preventScroll: true })); }}
-      onFocusIn={() => { if (!folded()) props.store.ai.focus(t.id); }}
+      onFocusIn={() => { setUsed(true); if (!folded()) props.store.ai.focus(t.id); }}
+      onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setUsed(false); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
       <Show when={stacked().length && !historyOpen()}>
         <div class="ai-card-stack">
@@ -767,9 +782,10 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       </header>
       <Sealed store={props.store} thread={t} />
       <div class="ai-card-body">
-        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} leave={() => props.store.ai.close(t.id)} history={[historyOpen, setHistoryOpen]} narrow />
+        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} said={!!sealed()} send={(text) => void send(text, !!sealed())} other={() => input.focus()} leave={() => props.store.ai.close(t.id)} history={[historyOpen, setHistoryOpen]} narrow />
       </div>
-      <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : "Ask, or describe a change"} text={draftOf(t.id)} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
+      <TextSent id={sentId} shown={!!sealed()} />
+      <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : "Ask, or describe a change"} text={text} describedby={sentId} line={!!sealed()} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
         onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Crosshair size={14} /></button>
     </section>

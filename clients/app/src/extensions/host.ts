@@ -2146,6 +2146,22 @@ export class ExtensionHost extends EventTarget {
     }
   }
 
+  // The same from this device's copy, without a request. Null also when the
+  // copy lacks the record or this device can't open it.
+  async heldReferenceLabel(extensionId: string, recordId: string, label: string): Promise<string | null> {
+    const entry = this.referenceFor(extensionId, label);
+    if (!entry || !this.running.has(extensionId)) return null;
+    try {
+      const row = await this.records.row(extensionId, entry.collection, recordId);
+      const keys = keysFor(this.store);
+      if (!row || (row.ciphertext != null && !keys.holds(extensionId, entry.collection, row.key_version))) return null;
+      const title = (await keys.open(row)).data?.[entry.title];
+      return typeof title === "string" && title.trim() ? referenceLabel(entry.prefix, title.trim()) : null;
+    } catch {
+      return null;
+    }
+  }
+
   // API ------------------------------------------------------------------------
 
   // Checks the scope, then runs the method. Public so tests can call it as
