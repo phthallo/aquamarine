@@ -156,6 +156,12 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-check label { flex-direction: row; display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: inherit; color: inherit; cursor: pointer; }
 .published-check input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .published-form-error { margin: 4px 0 0; font-size: 13px; color: var(--danger); }
+.published-form-unsent p { margin: 0; font-weight: 600; color: var(--danger); }
+.published-form-unsent dl { margin: 8px 0 0; }
+.published-form-unsent dt { font-size: 13px; color: var(--ink-2); }
+.published-form-unsent dd { margin: 0 0 8px; }
+.published-form :is(.published-form-given, .published-form-unsent dd) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.published-form-given { margin: -12px 0 0; }
 /* The form's one accent button. */
 .published-form button { align-self: flex-start; min-height: 44px; font: inherit; font-weight: 500; padding: 0 16px; color: var(--accent-ink); background: var(--accent); border: 1px solid transparent; border-radius: var(--radius-key); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .published-form button:hover { filter: brightness(1.08); } }

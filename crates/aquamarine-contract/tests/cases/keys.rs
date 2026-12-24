@@ -745,7 +745,7 @@ pub(super) fn encrypt_core(
     encrypt(env, ws, EXTENSION, collection)
 }
 
-fn encrypt(
+pub(super) fn encrypt(
     env: &Env,
     ws: &Workspace,
     extension: &str,

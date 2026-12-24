@@ -3,29 +3,26 @@
 //! since published pages run no script.
 use crate::browser::esc;
 use crate::public_form::HONEYPOT_FIELD;
-use crate::public_form::form::{Field, Input};
+use crate::public_form::form::{CHANGED, Field, Input, Sent, TICKED};
 use crate::routes::home::{NoticeKind, notice as notice_line};
 
 use super::booking::{field_error, input, textarea};
 
-/// What the visitor sent last, by field key, shown again with what was
-/// wrong with it.
+/// The block's id, where the page opens after Send. A heading's id never has
+/// an underscore, so no heading can take it.
+const ID: &str = "form_answers";
+
+/// What the visitor sent last, shown again with what was wrong with it, by
+/// field key.
 #[derive(Default)]
 pub(super) struct Answers {
-    pub(super) values: serde_json::Map<String, serde_json::Value>,
+    pub(super) sent: Sent,
     pub(super) errors: Vec<(String, String)>,
     /// A problem with the answers as a whole.
     pub(super) general: Option<String>,
 }
 
 impl Answers {
-    fn value(&self, key: &str) -> String {
-        self.values
-            .get(key)
-            .map(crate::params::to_s)
-            .unwrap_or_default()
-    }
-
     fn error(&self, key: &str) -> Option<&str> {
         self.errors
             .iter()
@@ -40,21 +37,46 @@ pub(super) enum Notice {
     Closed,
 }
 
-/// The block: the form, or `notice` in its place.
+/// `line` above the labels and values of the answers it is about.
+fn unsent(line: &str, answers: &[(String, String)]) -> String {
+    let rows: String = answers
+        .iter()
+        .map(|(label, value)| format!("<dt>{}</dt><dd>{}</dd>", esc(label), esc(value)))
+        .collect();
+    let rows = if rows.is_empty() {
+        rows
+    } else {
+        format!("<dl>{rows}</dl>")
+    };
+    format!("<div class=\"published-form-unsent\"><p>{line}</p>{rows}</div>")
+}
+
+/// The block: the form, or `notice` in its place. `unshown` is what the
+/// visitor sent for fields the form doesn't have.
 pub(super) fn block(
     action: &str,
     csrf: &str,
     fields: &[Field],
     answers: &Answers,
+    unshown: &[(String, String)],
     notice: Option<&Notice>,
 ) -> String {
     let said = |line: String| {
-        format!("<section class=\"published-form\" aria-label=\"Form\">{line}</section>")
+        format!(
+            "<section class=\"published-form\" id=\"{ID}\" aria-label=\"Form\">{line}</section>"
+        )
     };
     match notice {
         Some(Notice::Sent) => return said(notice_line(NoticeKind::Done, "Answers sent.")),
         Some(Notice::Closed) => {
-            return said("<p role=\"status\">This form isn't taking answers right now.</p>".into());
+            let kept = if unshown.is_empty() {
+                String::new()
+            } else {
+                unsent("Your answers weren't sent:", unshown)
+            };
+            return said(format!(
+                "<p role=\"status\">This form isn't taking answers right now.</p>{kept}"
+            ));
         }
         None => {}
     }
@@ -67,8 +89,14 @@ pub(super) fn block(
         } else {
             format!("{} (optional)", field.label)
         };
-        let value = answers.value(&field.key);
+        let fits = answers.sent.fits(field);
+        let value = if fits {
+            answers.sent.value(&field.key)
+        } else {
+            String::new()
+        };
         let error = answers.error(&field.key);
+        let error_id = format!("{id}-error");
         let required = if field.required { " required" } else { "" };
         out.push_str(&match &field.input {
             Input::Text { long: true, max } => textarea(&id, &name, &label, &value, *max, error),
@@ -97,16 +125,13 @@ pub(super) fn block(
                 input(&id, &name, &label, "number", &value, &attrs, error)
             }
             Input::Check => {
-                let checked = if matches!(answers.values.get(&field.key), Some(v) if !crate::params::to_s(v).is_empty())
-                {
-                    " checked"
-                } else {
-                    ""
-                };
+                let checked = if value.is_empty() { "" } else { " checked" };
                 format!(
                     "<div class=\"published-field published-check\"><label for=\"{id}\">\
-                     <input id=\"{id}\" name=\"{name}\" type=\"checkbox\" value=\"1\"{checked}>{}</label></div>",
-                    esc(&field.label)
+                     <input id=\"{id}\" name=\"{name}\" type=\"checkbox\" value=\"{TICKED}\"{checked}{}>{}</label>{}</div>",
+                    invalid(error, &error_id),
+                    esc(&field.label),
+                    field_error(error, &error_id)
                 )
             }
             Input::Choice(choices) => {
@@ -119,26 +144,53 @@ pub(super) fn block(
                         esc(shown)
                     ));
                 }
-                let error_id = format!("{id}-error");
-                let invalid = if error.is_some() {
-                    format!(" aria-invalid=\"true\" aria-describedby=\"{error_id}\"")
-                } else {
-                    String::new()
-                };
                 format!(
                     "<div class=\"published-field\"><label for=\"{id}\">{}</label>\
-                     <select id=\"{id}\" name=\"{name}\"{required}{invalid}>{options}</select>{}</div>",
+                     <select id=\"{id}\" name=\"{name}\"{required}{}>{options}</select>{}</div>",
                     esc(&label),
+                    invalid(error, &error_id),
                     field_error(error, &error_id)
                 )
             }
         });
+        if !fits {
+            out.push_str(&format!(
+                "<p class=\"published-form-given\">You sent: {}</p>",
+                esc(&answers.sent.text(&field.key))
+            ));
+        }
+        out.push_str(&format!(
+            "<input type=\"hidden\" name=\"shown[{}]\" value=\"{}\">",
+            field.key,
+            field.input.kind()
+        ));
     }
+    let changed = answers.errors.iter().any(|(_, message)| message == CHANGED);
+    let notice = if !unshown.is_empty() {
+        unsent(
+            "Not sent yet. The form has changed and no longer asks for:",
+            unshown,
+        )
+    } else if changed {
+        unsent(
+            "Not sent yet. The form has changed. Check the marked answers.",
+            &[],
+        )
+    } else {
+        String::new()
+    };
     let general = field_error(answers.general.as_deref(), "form-error");
-    format!(
-        "<section class=\"published-form\" aria-label=\"Form\">\
-         <form action=\"{action}\" accept-charset=\"UTF-8\" method=\"post\" novalidate>{csrf}{HONEYPOT_FIELD}\
-         {out}{general}<button type=\"submit\">Send</button></form></section>",
+    said(format!(
+        "<form action=\"{action}#{ID}\" accept-charset=\"UTF-8\" method=\"post\" novalidate>{csrf}{HONEYPOT_FIELD}\
+         {notice}{general}{out}<button type=\"submit\">Send</button></form>",
         action = esc(action),
-    )
+    ))
+}
+
+fn invalid(error: Option<&str>, error_id: &str) -> String {
+    if error.is_some() {
+        format!(" aria-invalid=\"true\" aria-describedby=\"{error_id}\"")
+    } else {
+        String::new()
+    }
 }

@@ -518,7 +518,11 @@ lookup: `pages/publishing-domain-moves` marks one verified in the database.
 PUT and PATCH take `use_custom_css` (false for a new publication, kept when
 left out). The snapshot's `look.css` is the publishing member's custom CSS
 only while it is on, and a PATCH that changes it rewrites only `look.css`.
-`published/page` covers it.
+`published/page` covers it. A publication, also the one in a page's JSON, has
+`closed: true` while it is a live form that can take no answers.
+`published/form-schema-changes` covers it. The publication of a form with none
+of its fields left has `replacement_fields`, the labels of the fields it gets
+when it is published again. `published/form-changed-while-open` covers it.
 
 - [x] GET /api/v1/pages/:page_id/publication
 - [x] PUT /api/v1/pages/:page_id/publication

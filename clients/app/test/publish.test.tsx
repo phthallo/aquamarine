@@ -88,6 +88,41 @@ describe("publish panel", () => {
     store.stop();
   });
 
+  it("says when a published form is closed, also after a setting changes", async () => {
+    const publication = { path: "/p/party-abc123", live: true, stale: false, closed: true, published_at: "2026-11-03T12:00:00Z" };
+    const server = fakeServer({ pages: [{ id: "p1", title: "Party", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication }] });
+    let saved: { display: object } | undefined;
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String((input as Request).url || input), "https://s").pathname;
+      if (!/\/publication$/.test(path)) return server.fetch(input, init);
+      if (init?.method === "PATCH") saved = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ id: "pub1", kind: "form", options: {}, replacement_fields: ["Song", "Diet"], ...saved, ...publication, ...(init?.method === "DELETE" && { live: false, taken_down_at: "2026-11-04T12:00:00Z", takedown_reason: "unpublished" }) }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    render(() => <PublishButton store={store} page={store.pages.get("p1")!} />);
+    const globe = document.querySelector<HTMLButtonElement>(".publish-trigger")!;
+    expect(globe.title).toBe("Form closed");
+    globe.click();
+    const state = () => document.querySelector(".publish-state strong")?.textContent;
+    await vi.waitFor(() => expect(state()).toBe("Form closed"));
+    await vi.waitFor(() => expect(document.querySelector(".publish-kind")?.textContent).toContain("it asks for: Song, Diet"));
+
+    const author = () => [...document.querySelectorAll<HTMLButtonElement>(".publish-pills button")].find((b) => b.textContent === "Author")!;
+    await vi.waitFor(() => expect(author().getAttribute("aria-pressed")).toBe("true"));
+    author().click();
+    await vi.waitFor(() => expect(author().getAttribute("aria-pressed")).toBe("false"));
+    expect(saved).toEqual({ display: { author: false } });
+    expect(state()).toBe("Form closed");
+    expect(globe.title).toBe("Form closed");
+
+    // Publishing again would be refused, or give the form other fields.
+    [...document.querySelectorAll<HTMLButtonElement>(".publish-panel button")].find((b) => b.textContent === "Unpublish")!.click();
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Unpublished"));
+    expect(document.querySelector("#note button")?.textContent ?? "").not.toContain("Undo");
+    store.stop();
+  });
+
   it("offers a form only the collections it can add to, and asks for another when its own stops being one", async () => {
     const installs = [
       { extension_id: "people", name: "People", collections: ["debts", "people"], form_collections: ["people"], encrypted_collections: {} },

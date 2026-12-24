@@ -33,6 +33,7 @@ use super::pages::{NAME_MAX_CIPHERTEXT_BYTES, like_escape};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
+use crate::public_form::form;
 use crate::{ApiError, AppState, preferences, time};
 
 pub struct ExtensionEncryptionsController;
@@ -531,6 +532,7 @@ async fn update(
         None => (everyone(&mut tx, account).await?, Vec::new()),
     };
 
+    let closed = form::closed_over(&mut tx, account, &extension_id).await?;
     sqlx::query(
         "UPDATE extension_installs SET encrypted_collections = encrypted_collections || \
          jsonb_build_object($2::text, $3::integer), updated_at = $4 WHERE id = $1",
@@ -576,6 +578,7 @@ async fn update(
     }
 
     let mut changes = Changes::new(account);
+    form::note_closed(&mut tx, account, &extension_id, &closed, &mut changes).await?;
     rewrite_records(
         &mut tx,
         account,

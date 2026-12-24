@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::attachments::{PNG, upload};
 use super::integrations::Jar;
+use super::keys;
 use super::signin::{flags_are, page, status};
 use super::{Case, case};
 
@@ -34,6 +35,13 @@ pub const CASES: &[Case] = &[
     case("published/form", form),
     case("published/form-refusals", form_refusals),
     case("published/form-schema-changes", form_schema_changes),
+    case("published/form-changed-while-open", form_changed_while_open),
+    case("published/form-field-kinds-change", form_field_kinds_change),
+    case("published/form-full-of-fields", form_full_of_fields),
+    case(
+        "published/form-closed-by-encryption",
+        form_closed_by_encryption,
+    ),
     case("published/form-answers-read-by-ai", form_answers_read_by_ai),
     case("published/gallery", gallery),
     case("published/visitor-posts-are-limited", visitor_posts_limited),
@@ -1407,11 +1415,17 @@ fn rsvp_with(ws: &Workspace, schema: Value) -> Outcome {
     .map(|_| ())
 }
 
-/// Sends `form` through the form `shown` carries.
+/// Sends `form` through the form `shown` carries, with the kinds of fields
+/// it says it shows.
 fn answer(visitor: &mut Visitor<'_>, shown: &Resp, slug: &str, form: &str) -> Result<Resp, String> {
     let token = between(text(shown), r#"name="authenticity_token" value=""#, "\"")
         .ok_or("the form carries no authenticity_token")?;
-    let form = format!("{form}&authenticity_token={token}");
+    let mut form = format!("{form}&authenticity_token={token}");
+    for part in text(shown).split("name=\"shown[").skip(1) {
+        let key = part.split(']').next().unwrap_or_default();
+        let kind = between(part, "value=\"", "\"").ok_or("a field without its kind")?;
+        form.push_str(&format!("&shown%5B{key}%5D={kind}"));
+    }
     visitor.send("POST", &format!("/p/{slug}/form"), Some(form))
 }
 
@@ -1677,9 +1691,9 @@ fn form_refusals(env: &Env) -> Outcome {
 }
 
 /// An update of the extension can hide a field a published form shows, or
-/// require one more. Publishing the note again leaves the hidden field out
-/// and adds the required one; until then a form that lacks a required field
-/// is closed, as it is for good when no form can show that field.
+/// require one more. The form leaves the hidden field out and asks for the
+/// required one. It closes when no form can show that field, and the note's
+/// publication says so in every answer that has it.
 fn form_schema_changes(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     rsvp(&ws)?;
@@ -1721,13 +1735,17 @@ fn form_schema_changes(env: &Env) -> Outcome {
     schema["properties"]["diet"] = json!({ "type": "string" });
     schema["required"] = json!(["name", "coming", "diet"]);
     rsvp_with(&ws, schema.clone())?;
-    has(
-        &visitor.get(&path)?,
-        "This form isn't taking answers right now.",
-    )?;
-    ws.made("PUT", &publication, json!({}))?;
     let page = visitor.get(&path)?;
     has(&page, "name=\"field[diet]\"")?;
+    let unfilled = answer(
+        &mut visitor,
+        &page,
+        &slug,
+        "field%5Bname%5D=Lee&field%5Bcoming%5D=yes",
+    )?;
+    status(&unfilled, 422)?;
+    has(&unfilled, "Fill this in.")?;
+    ws.get(&publication)?.same("/closed", json!(null))?;
     if usable(&ws)? != json!(["guests"]) {
         return Err("a collection a form can use is not listed".into());
     }
@@ -1735,17 +1753,27 @@ fn form_schema_changes(env: &Env) -> Outcome {
     schema["properties"]["note"] =
         json!({ "type": "string", "title": "Brought by", "x-ref": "people/people" });
     schema["required"] = json!(["name", "coming", "note"]);
-    rsvp_with(&ws, schema)?;
+    let cursor = ws.get("/me")?.at("/cursor").clone();
+    rsvp_with(&ws, schema.clone())?;
     let closed = visitor.get(&path)?;
     has(&closed, "This form isn't taking answers right now.")?;
     lacks(&closed, "field[name]")?;
-    let refused = answer(
-        &mut visitor,
-        &page,
-        &slug,
-        "field%5Bname%5D=Lee&field%5Bcoming%5D=yes",
-    )?;
-    status(&refused, 503)?;
+    lacks(&closed, "Your answers weren't sent")?;
+    ws.get(&publication)?.same("/closed", json!(true))?;
+    ws.get(&format!("/pages/{note}"))?
+        .same("/publication/closed", json!(true))?;
+    ws.get("/search?q=Party")?
+        .same("/pages/0/publication/closed", json!(true))?;
+    let feed = ws.get(&format!("/changes?since={cursor}"))?;
+    if feed.pluck("/changes", "record_id") != vec![json!(note)] {
+        return Err(format!("changes: {}", feed.at("/changes")));
+    }
+    feed.same("/changes/0/record/publication/closed", json!(true))?;
+    // The same extension again changes no form.
+    let cursor = feed.at("/cursor").clone();
+    rsvp_with(&ws, schema.clone())?;
+    ws.get(&format!("/changes?since={cursor}"))?
+        .same("/changes", json!([]))?;
     let again = ws.put(&publication, json!({}))?;
     status(&again, 422)?;
     has_error(
@@ -1758,7 +1786,256 @@ fn form_schema_changes(env: &Env) -> Outcome {
     if guests(&ws)?.len() != 1 {
         return Err("only the first answer should have made a record".into());
     }
+
+    schema["required"] = json!(["name", "coming"]);
+    rsvp_with(&ws, schema)?;
+    ws.get(&publication)?.same("/closed", json!(null))?;
+    ws.made("DELETE", "/extensions/rsvp", json!({}))?;
+    ws.get(&publication)?.same("/closed", json!(true))?;
+    let feed = ws.get(&format!("/changes?since={cursor}"))?;
+    feed.same("/changes/0/record_id", json!(note))?;
+    feed.same("/changes/0/record/publication/closed", json!(true))
+}
+
+/// A visitor has the form open while an update changes it. What they typed
+/// for a field it no longer has comes back with the form, or under the
+/// sentence that it closed, and nothing is saved. A form left with none of
+/// its fields closes until the note is published again.
+fn form_changed_while_open(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    rsvp(&ws)?;
+    let (note, slug) = publish(
+        &ws,
+        "Party",
+        "Saturday.",
+        json!({ "kind": "form", "options": { "extension_id": "rsvp", "collection": "guests" } }),
+    )?;
+    let publication = format!("/pages/{note}/publication");
+    let path = format!("/p/{slug}");
+    let mut visitor = Visitor::at(env, "203.0.113.61");
+    let page = visitor.get(&path)?;
+    has(&page, "name=\"field[note]\"")?;
+
+    let mut schema = guest_schema();
+    schema["properties"]["note"] =
+        json!({ "type": "string", "title": "Bringing", "x-ref": "people/people" });
+    rsvp_with(&ws, schema.clone())?;
+    let changed = answer(
+        &mut visitor,
+        &page,
+        &slug,
+        "field%5Bname%5D=Sam&field%5Bcoming%5D=yes&field%5Bnote%5D=%3Cb%3ECake%3C%2Fb%3E",
+    )?;
+    status(&changed, 422)?;
+    page_policy(&changed)?;
+    // Under the field's key, since the title of a field that a form can't
+    // show isn't public.
+    let kept = "<dt>Note</dt><dd>&lt;b&gt;Cake&lt;/b&gt;</dd>";
+    has(&changed, kept)?;
+    has(&changed, "value=\"Sam\"")?;
+    // First in the form, and the page opens there.
+    let before = between(text(&changed), "id=\"form_answers\"", "name=\"field[")
+        .ok_or("the page has no form")?;
+    if !before.contains("The form has changed and no longer asks for:") || !before.contains(kept) {
+        return Err("what was not sent is not first in the form".into());
+    }
+    has(
+        &changed,
+        &format!("<form action=\"{path}/form#form_answers\""),
+    )?;
+    if !guests(&ws)?.is_empty() {
+        return Err("answers were saved without the one that was dropped".into());
+    }
+    // An empty optional field has nothing to give back.
+    let sent = answer(
+        &mut visitor,
+        &page,
+        &slug,
+        "field%5Bname%5D=Sam&field%5Bcoming%5D=yes&field%5Bnote%5D=",
+    )?;
+    redirect_to(&sent, &format!("{path}?sent=1"))?;
+
+    schema["required"] = json!(["name", "coming", "note"]);
+    rsvp_with(&ws, schema)?;
+    let closed = answer(
+        &mut visitor,
+        &page,
+        &slug,
+        "field%5Bname%5D=Lee&field%5Bcoming%5D=maybe&field%5Bnote%5D=Salad",
+    )?;
+    status(&closed, 503)?;
+    has(&closed, "This form isn't taking answers right now.")?;
+    has(&closed, "Your answers weren't sent:")?;
+    for given in [
+        "<dt>Name</dt><dd>Lee</dd>",
+        "<dt>Coming?</dt><dd>maybe</dd>",
+        "<dt>Note</dt><dd>Salad</dd>",
+    ] {
+        has(&closed, given)?;
+    }
+
+    rsvp_with(
+        &ws,
+        json!({ "type": "object", "properties": { "song": { "type": "string" } } }),
+    )?;
+    let empty = visitor.get(&path)?;
+    has(&empty, "This form isn't taking answers right now.")?;
+    lacks(&empty, "Song")?;
+    // The member sees which fields the form would get.
+    ws.get(&publication)?
+        .same("/replacement_fields", json!(["Song"]))?;
+    let published = ws.made("PUT", &publication, json!({}))?;
+    for gone in ["closed", "replacement_fields"] {
+        if let Some(value) = published.get(gone) {
+            return Err(format!("{gone} is {value}"));
+        }
+    }
+    has(&visitor.get(&path)?, "name=\"field[song]\"")?;
+    if guests(&ws)?.len() != 1 {
+        return Err("only the answers sent to an open form make a record".into());
+    }
     Ok(())
+}
+
+/// A visitor has the form open while an update makes a field another kind.
+/// Nothing is saved for a question they didn't see: the form comes back with
+/// what they sent beside the field, and saves once they answer it.
+fn form_field_kinds_change(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let with_note = |note: Value| {
+        let mut schema = guest_schema();
+        schema["properties"]["note"] = note;
+        rsvp_with(&ws, schema)
+    };
+    let (words, tick) = (json!({ "type": "string" }), json!({ "type": "boolean" }));
+    with_note(words.clone())?;
+    let (_, slug) = publish(
+        &ws,
+        "Party",
+        "Saturday.",
+        json!({ "kind": "form", "options": { "extension_id": "rsvp", "collection": "guests",
+            "fields": ["name", "coming", "note"] } }),
+    )?;
+    let path = format!("/p/{slug}");
+    let filled = |note: &str| format!("field%5Bname%5D=Sam&field%5Bcoming%5D=yes{note}");
+
+    let note = "&field%5Bnote%5D=no,+I+eat+meat";
+    let choice = json!({ "type": "string", "enum": ["Cake", "Salad"] });
+    let day = json!({ "type": "string", "format": "date" });
+    let number = json!({ "type": "integer" });
+    // The kind before, the kind after, what was sent, how it reads.
+    let changes = [
+        (&words, &tick, note, "no, I eat meat"),
+        (&words, &choice, note, "no, I eat meat"),
+        (&words, &day, note, "no, I eat meat"),
+        (&words, &number, note, "no, I eat meat"),
+        (&tick, &words, "&field%5Bnote%5D=1", "Yes"),
+    ];
+    for (n, (before, after, sent, reads)) in changes.into_iter().enumerate() {
+        let mut visitor = Visitor::at(env, &format!("203.0.113.{}", 70 + n));
+        with_note(before.clone())?;
+        let page = visitor.get(&path)?;
+        with_note(after.clone())?;
+        let back = answer(&mut visitor, &page, &slug, &filled(sent))?;
+        status(&back, 422)?;
+        page_policy(&back)?;
+        has(&back, "Not sent yet. The form has changed.")?;
+        has(&back, "This question has changed.</p>")?;
+        has(&back, &format!("You sent: {reads}</p>"))?;
+        lacks(&back, " checked")?;
+        lacks(&back, ">1</textarea>")?;
+        if !guests(&ws)?.is_empty() {
+            return Err(format!(
+                "{before} to {after}: saved an answer to another question"
+            ));
+        }
+    }
+
+    // An unticked box is an answer too, so a text field that became one asks
+    // again also when it was left empty.
+    let mut visitor = Visitor::at(env, "203.0.113.76");
+    let page = visitor.get(&path)?;
+    with_note(tick)?;
+    let back = answer(&mut visitor, &page, &slug, &filled("&field%5Bnote%5D="))?;
+    status(&back, 422)?;
+    let sent = answer(&mut visitor, &back, &slug, &filled(""))?;
+    redirect_to(&sent, &format!("{path}?sent=1"))?;
+    let saved: Vec<Value> = guests(&ws)?
+        .into_iter()
+        .map(|g| g["data"].clone())
+        .collect();
+    if saved != [json!({ "name": "Sam", "coming": "yes", "note": false })] {
+        return Err(format!("saved: {saved:?}"));
+    }
+
+    // A ticked box that left the form.
+    let page = visitor.get(&path)?;
+    rsvp_with(
+        &ws,
+        json!({ "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } }),
+    )?;
+    let back = answer(&mut visitor, &page, &slug, &filled("&field%5Bnote%5D=1"))?;
+    status(&back, 422)?;
+    has(&back, "<dt>Note</dt><dd>Yes</dd>")
+}
+
+/// A form of the most fields one can have still gets a field that the
+/// collection comes to require, in place of an optional one.
+fn form_full_of_fields(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let mut properties: serde_json::Map<String, Value> = (0..30)
+        .map(|n| (format!("f{n:02}"), json!({ "type": "string" })))
+        .collect();
+    rsvp_with(&ws, json!({ "type": "object", "properties": properties }))?;
+    let chosen: Vec<&String> = properties.keys().collect();
+    let (note, slug) = publish(
+        &ws,
+        "Party",
+        "Saturday.",
+        json!({ "kind": "form", "options": { "extension_id": "rsvp", "collection": "guests", "fields": chosen } }),
+    )?;
+    properties.insert("name".into(), json!({ "type": "string" }));
+    rsvp_with(
+        &ws,
+        json!({ "type": "object", "required": ["name"], "properties": properties }),
+    )?;
+    let publication = format!("/pages/{note}/publication");
+    ws.get(&publication)?.same("/closed", json!(null))?;
+    let mut visitor = Visitor::at(env, "203.0.113.62");
+    let page = visitor.get(&format!("/p/{slug}"))?;
+    has(&page, "name=\"field[name]\"")?;
+    has(&page, "name=\"field[f28]\"")?;
+    lacks(&page, "field[f29]")?;
+    ws.made("PUT", &publication, json!({})).map(|_| ())
+}
+
+/// Encrypting a form's collection closes it, and the note's other devices
+/// are told.
+fn form_closed_by_encryption(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    rsvp(&ws)?;
+    let (note, slug) = publish(
+        &ws,
+        "Party",
+        "Saturday.",
+        json!({ "kind": "form", "options": { "extension_id": "rsvp", "collection": "guests" } }),
+    )?;
+    let cursor = ws.get("/me")?.at("/cursor").clone();
+    keys::encrypt(env, &ws, "rsvp", "guests")?;
+    ws.get(&format!("/pages/{note}/publication"))?
+        .same("/closed", json!(true))?;
+    let feed = ws.get(&format!("/changes?since={cursor}"))?;
+    let told = feed.at("/changes").as_array().is_some_and(|changes| {
+        changes.iter().any(|change| {
+            change["record_id"] == json!(note)
+                && change["record"]["publication"]["closed"] == json!(true)
+        })
+    });
+    if !told {
+        return Err(format!("changes: {}", feed.at("/changes")));
+    }
+    let page = Visitor::at(env, "203.0.113.63").get(&format!("/p/{slug}"))?;
+    has(&page, "This form isn't taking answers right now.")
 }
 
 /// A note published as a gallery shows its embedded images as a grid with

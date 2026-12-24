@@ -3,6 +3,7 @@
 //! record of that collection marked as outside text. A collection the
 //! server holds only as ciphertext can take no answers, since the server
 //! cannot seal them.
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
@@ -13,11 +14,11 @@ use uuid::Uuid;
 
 use crate::changes::Changes;
 use crate::json_schema::jsonb_order;
-use crate::params;
+use crate::params::{self, Params};
 use crate::routes::extension_records::{self, Records};
 use crate::routes::extensions::{self, Install};
 use crate::webhooks::Events;
-use crate::{ApiError, AppState};
+use crate::{ApiError, AppState, time};
 
 pub(crate) const KIND: &str = "form";
 /// The most fields one form shows.
@@ -48,6 +49,98 @@ pub(crate) enum Input {
     Check,
     /// Each choice's value and label.
     Choice(Vec<(String, String)>),
+}
+
+impl Input {
+    /// The name the form posts for it, which tells a later Send whether the
+    /// visitor answered the question as it is now.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Text { .. } => "text",
+            Self::Typed(kind) => kind,
+            Self::Number { .. } => "number",
+            Self::Check => CHECK,
+            Self::Choice(_) => "choice",
+        }
+    }
+}
+
+const CHECK: &str = "check";
+/// What a ticked box sends.
+pub(crate) const TICKED: &str = "1";
+/// The error of a field that is not the one the visitor answered.
+pub(crate) const CHANGED: &str = "This question has changed.";
+
+/// What a visitor sent, by field key: each value, and the kind of the field
+/// it was typed in ([`Input::kind`]).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Sent {
+    values: Map<String, Value>,
+    kinds: Map<String, Value>,
+}
+
+impl Sent {
+    pub(crate) fn of(params: &Params) -> Self {
+        let map = |name| {
+            params
+                .get(name)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        Self {
+            values: map("field"),
+            kinds: map("shown"),
+        }
+    }
+
+    pub(crate) fn value(&self, key: &str) -> String {
+        self.values.get(key).map(params::to_s).unwrap_or_default()
+    }
+
+    fn kind(&self, key: &str) -> Option<&str> {
+        self.kinds.get(key).and_then(Value::as_str)
+    }
+
+    /// The value as the visitor would read it.
+    pub(crate) fn text(&self, key: &str) -> String {
+        let value = self.value(key).trim().to_string();
+        if self.kind(key) == Some(CHECK) && value == TICKED {
+            "Yes".into()
+        } else {
+            value
+        }
+    }
+
+    /// Whether the visitor answered another kind of field than `field` is
+    /// now. A box counts without a value, since an unticked one is an answer.
+    fn changed(&self, field: &Field) -> bool {
+        let value = self.value(&field.key);
+        let was = self.kind(&field.key);
+        let boxed = field.input == Input::Check;
+        (was != Some(field.input.kind())
+            && (boxed || was == Some(CHECK) || !value.trim().is_empty()))
+            || (boxed && !value.is_empty() && value != TICKED)
+    }
+
+    /// Whether the control of `field` can show the value. A browser leaves
+    /// a date, number or choice empty when it can't read the value.
+    pub(crate) fn fits(&self, field: &Field) -> bool {
+        let value = self.value(&field.key);
+        let was_box = self.kind(&field.key) == Some(CHECK);
+        value.is_empty()
+            || match &field.input {
+                Input::Check => was_box && value == TICKED,
+                _ if was_box => false,
+                Input::Text { long: true, .. } => true,
+                Input::Text { .. } | Input::Typed("email" | "url") => !value.contains(['\r', '\n']),
+                Input::Typed(_) => NaiveDate::parse_from_str(&value, "%Y-%m-%d").is_ok(),
+                Input::Number { .. } => {
+                    !value.starts_with('+') && value.parse::<f64>().is_ok_and(f64::is_finite)
+                }
+                Input::Choice(choices) => choices.iter().any(|(choice, _)| *choice == value),
+            }
+    }
 }
 
 /// One field of a form, from one property of the collection's schema.
@@ -167,7 +260,7 @@ fn humanize(key: &str) -> String {
 
 /// The fields of `schema` a form can show: those named in `chosen`, in
 /// that order, or all of them in the order a stored schema keeps its keys
-/// when it names none.
+/// when it names none. Past [`MAX_FIELDS`], optional ones are left out first.
 pub(crate) fn fields_of(schema: &Value, chosen: &[String]) -> Vec<Field> {
     let required: Vec<&str> = schema
         .get("required")
@@ -179,7 +272,7 @@ pub(crate) fn fields_of(schema: &Value, chosen: &[String]) -> Vec<Field> {
     };
     let make =
         |key: &String, property: &Value| field(key, property, required.contains(&key.as_str()));
-    let fields: Vec<Field> = if chosen.is_empty() {
+    let mut fields: Vec<Field> = if chosen.is_empty() {
         jsonb_order(properties)
             .into_iter()
             .filter_map(|(key, property)| make(key, property))
@@ -196,7 +289,16 @@ pub(crate) fn fields_of(schema: &Value, chosen: &[String]) -> Vec<Field> {
             .filter_map(|key| make(key, properties.get(key)?))
             .collect()
     };
-    fields.into_iter().take(MAX_FIELDS).collect()
+    let mut room = MAX_FIELDS.saturating_sub(fields.iter().filter(|f| f.required).count());
+    fields.retain(|f| {
+        let fits = f.required || room > 0;
+        if !f.required {
+            room = room.saturating_sub(1);
+        }
+        fits
+    });
+    fields.truncate(MAX_FIELDS);
+    fields
 }
 
 /// The required fields of `schema` that `fields` leaves out.
@@ -213,13 +315,190 @@ fn missing<'a>(schema: &'a Value, fields: &[Field]) -> Vec<&'a str> {
 
 /// `fields_of`, or nothing when they leave out a field the collection
 /// requires, since the schema would refuse every answer.
-pub(crate) fn answerable(schema: &Value, chosen: &[String]) -> Vec<Field> {
+fn answerable(schema: &Value, chosen: &[String]) -> Vec<Field> {
     let fields = fields_of(schema, chosen);
     if missing(schema, &fields).is_empty() {
         fields
     } else {
         Vec::new()
     }
+}
+
+/// The keys a form of `chosen` fields has after the collection's schema
+/// changed: the chosen ones a form can still show, then those the schema has
+/// come to require.
+fn renewed(schema: &Value, chosen: &[String]) -> Vec<String> {
+    if chosen.is_empty() {
+        return Vec::new();
+    }
+    let required = missing(schema, &fields_of(schema, chosen));
+    let keys: Vec<String> = chosen
+        .iter()
+        .cloned()
+        .chain(required.into_iter().map(str::to_string))
+        .collect();
+    fields_of(schema, &keys)
+        .into_iter()
+        .map(|f| f.key)
+        .collect()
+}
+
+/// The labels of the fields the form gets when its note is published again,
+/// when none of the chosen ones are left and it would get every field.
+pub(crate) async fn replacements(
+    conn: &mut PgConnection,
+    account: Uuid,
+    options: &Options,
+) -> Result<Vec<String>, ApiError> {
+    let Ok(install) = collection(conn, account, options).await? else {
+        return Ok(Vec::new());
+    };
+    let Some(schema) = install.schema_for(&options.collection) else {
+        return Ok(Vec::new());
+    };
+    if options.fields.is_empty() || !renewed(schema, &options.fields).is_empty() {
+        return Ok(Vec::new());
+    }
+    let fields = answerable(schema, &[]);
+    Ok(fields.into_iter().map(|f| f.label).collect())
+}
+
+/// The fields a published form of `options` shows and reads, or nothing
+/// while it can take no answers. A form none of whose chosen fields are left
+/// closes unless the schema has come to require one it can show, since the
+/// publisher chose none of the others.
+fn open_fields(schema: &Value, options: &Options) -> Vec<Field> {
+    let keys = renewed(schema, &options.fields);
+    if keys.is_empty() && !options.fields.is_empty() {
+        return Vec::new();
+    }
+    answerable(schema, &keys)
+}
+
+/// The collection's schema (null while the form can't add to it) and
+/// [`open_fields`].
+pub(crate) async fn current(
+    conn: &mut PgConnection,
+    account: Uuid,
+    options: &Options,
+) -> Result<(Value, Vec<Field>), ApiError> {
+    let schema = collection(conn, account, options)
+        .await?
+        .ok()
+        .and_then(|install| install.schema_for(&options.collection).cloned())
+        .unwrap_or(Value::Null);
+    let fields = open_fields(&schema, options);
+    Ok((schema, fields))
+}
+
+/// What a visitor sent for fields that are not among `fields`, as labels and
+/// values in the form's order. A label comes from the schema only for a
+/// chosen field a form can show, since other titles are not public.
+pub(crate) fn unshown(
+    schema: &Value,
+    options: &Options,
+    fields: &[Field],
+    sent: &Sent,
+) -> Vec<(String, String)> {
+    let chosen = &options.fields;
+    let mut keys: Vec<&String> = sent
+        .values
+        .keys()
+        .filter(|key| KEY.is_match(key) && !fields.iter().any(|f| f.key == **key))
+        .collect();
+    keys.sort_by_key(|key| chosen.iter().position(|c| c == *key).unwrap_or(usize::MAX));
+    keys.into_iter()
+        .filter_map(|key| {
+            let value = sent.text(key);
+            if value.is_empty() {
+                return None;
+            }
+            let public = schema["properties"]
+                .get(key)
+                .filter(|_| chosen.contains(key))
+                .and_then(|property| field(key, property, false));
+            let Some(field) = public else {
+                return Some((humanize(key), value));
+            };
+            let value = match field.input {
+                Input::Choice(choices) => choices
+                    .into_iter()
+                    .find(|(choice, _)| *choice == value)
+                    .map_or(value, |(_, shown)| shown),
+                _ => value,
+            };
+            Some((field.label, value))
+        })
+        .collect()
+}
+
+/// Those of `pages` published as a form that can take no answers.
+pub(crate) async fn closed(
+    conn: &mut PgConnection,
+    pages: &[Uuid],
+) -> Result<HashSet<Uuid>, ApiError> {
+    let forms: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
+        "SELECT page_id, account_id, options FROM publications WHERE page_id = ANY($1) \
+         AND kind = $2 AND taken_down_at IS NULL AND (expires_at IS NULL OR expires_at > $3)",
+    )
+    .bind(pages)
+    .bind(KIND)
+    .bind(time::now())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut installs: HashMap<(Uuid, String), Option<Install>> = HashMap::new();
+    let mut out = HashSet::new();
+    for (page, account, options) in forms {
+        let options = Options::of(&options);
+        let key = (account, options.extension_id.clone());
+        if !installs.contains_key(&key) {
+            let install = installed(conn, account, &options.extension_id).await?;
+            installs.insert(key.clone(), install);
+        }
+        let open = usable(installs[&key].as_ref(), &options)
+            .ok()
+            .and_then(|install| install.schema_for(&options.collection))
+            .is_some_and(|schema| !open_fields(schema, &options).is_empty());
+        if !open {
+            out.insert(page);
+        }
+    }
+    Ok(out)
+}
+
+/// [`closed`], among the notes of `account` whose form adds to a collection
+/// of `extension_id`.
+pub(crate) async fn closed_over(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+) -> Result<HashSet<Uuid>, ApiError> {
+    let pages: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT page_id FROM publications WHERE account_id = $1 AND kind = $2 \
+         AND options->>'extension_id' = $3 AND page_id IS NOT NULL",
+    )
+    .bind(account)
+    .bind(KIND)
+    .bind(extension_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    closed(conn, &pages).await
+}
+
+/// Adds to `changes` each note whose form closed or opened since `before`
+/// ([`closed_over`]), so the app shows its state.
+pub(crate) async fn note_closed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+    before: &HashSet<Uuid>,
+    changes: &mut Changes,
+) -> Result<(), ApiError> {
+    let after = closed_over(conn, account, extension_id).await?;
+    for page in before.symmetric_difference(&after) {
+        changes.updated("Page", *page);
+    }
+    Ok(())
 }
 
 /// The collections of `install` a form can add to.
@@ -276,27 +555,39 @@ pub(crate) async fn collection(
     account: Uuid,
     options: &Options,
 ) -> Result<Result<Install, String>, ApiError> {
-    let install = if extensions::routable(&options.extension_id) {
-        extensions::find(conn, account, &options.extension_id).await?
+    let install = installed(conn, account, &options.extension_id).await?;
+    Ok(usable(install.as_ref(), options).cloned())
+}
+
+async fn installed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+) -> Result<Option<Install>, ApiError> {
+    if extensions::routable(extension_id) {
+        extensions::find(conn, account, extension_id).await
     } else {
-        None
-    };
-    let Some(install) = install.filter(|i| !i.core() && i.collection(&options.collection)) else {
-        return Ok(Err(
-            "Choose a collection of an installed extension for the form".into(),
-        ));
-    };
-    if install.encrypted(&options.collection) {
-        return Ok(Err(SEALED.into()));
+        Ok(None)
     }
-    Ok(Ok(install))
+}
+
+/// `install`, while a form of `options` can add to it.
+fn usable<'a>(install: Option<&'a Install>, options: &Options) -> Result<&'a Install, String> {
+    let install = install
+        .filter(|i| !i.core() && i.collection(&options.collection))
+        .ok_or("Choose a collection of an installed extension for the form")?;
+    if install.encrypted(&options.collection) {
+        return Err(SEALED.into());
+    }
+    Ok(install)
 }
 
 /// What the publisher sent, checked against the collection: the fields
 /// must be ones a form can show, and include every field the schema
 /// requires. The extension may have changed since `stored` options were
 /// checked: fields that can no longer be shown are left out, and newly
-/// required ones are added.
+/// required ones are added. When that leaves none, the form gets every
+/// field, as a new one does.
 pub(crate) async fn checked(
     conn: &mut PgConnection,
     account: Uuid,
@@ -311,12 +602,7 @@ pub(crate) async fn checked(
         .schema_for(&options.collection)
         .unwrap_or(&Value::Null);
     if stored {
-        let shown = fields_of(schema, &options.fields);
-        if !shown.is_empty() {
-            let required = missing(schema, &shown);
-            let kept = shown.iter().map(|f| f.key.as_str());
-            options.fields = kept.chain(required).map(str::to_string).collect();
-        }
+        options.fields = renewed(schema, &options.fields);
     }
     let fields = fields_of(schema, &options.fields);
     let missing = missing(schema, &fields);
@@ -366,13 +652,17 @@ pub(crate) async fn checked(
 /// or what is wrong, by field key. Text is cleaned of hidden characters.
 pub(crate) fn read(
     fields: &[Field],
-    sent: &Map<String, Value>,
+    sent: &Sent,
 ) -> Result<Map<String, Value>, Vec<(String, String)>> {
     let mut data = Map::new();
     let mut errors = Vec::new();
     for field in fields {
-        let raw = sent.get(&field.key).map(params::to_s).unwrap_or_default();
+        let raw = sent.value(&field.key);
         let wrong = |message: &str| (field.key.clone(), message.to_string());
+        if sent.changed(field) {
+            errors.push(wrong(CHANGED));
+            continue;
+        }
         if field.input == Input::Check {
             data.insert(field.key.clone(), json!(!raw.is_empty()));
             continue;
@@ -591,11 +881,18 @@ mod tests {
     #[test]
     fn answers_are_cleaned_and_checked_against_their_fields() {
         let fields = fields_of(&schema(), &[]);
-        let sent = json!({
+        let sent = |values: Value| Sent {
+            values: values.as_object().unwrap().clone(),
+            kinds: fields
+                .iter()
+                .map(|f| (f.key.clone(), json!(f.input.kind())))
+                .collect(),
+        };
+        let given = sent(json!({
             "name": " Sam\u{200b} Lee ", "size": "M", "guests": "2", "vegan": "1",
             "notes": "Line one\r\n<!-- hide -->Line two", "dueDate": ""
-        });
-        let data = read(&fields, sent.as_object().unwrap()).unwrap();
+        }));
+        let data = read(&fields, &given).unwrap();
         assert_eq!(
             Value::Object(data),
             json!({ "name": "Sam Lee", "size": "M", "guests": 2, "vegan": true, "notes": "Line one\nLine two" })
@@ -603,11 +900,11 @@ mod tests {
 
         let wrong =
             json!({ "name": "x".repeat(81), "size": "XL", "guests": "2.5", "dueDate": "soon" });
-        let errors = read(&fields, wrong.as_object().unwrap()).unwrap_err();
+        let errors = read(&fields, &sent(wrong)).unwrap_err();
         let keys: Vec<&str> = errors.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["name", "size", "guests", "dueDate"]);
         let out_of_range = json!({ "name": "Sam", "size": "S", "guests": "9" });
-        let errors = read(&fields, out_of_range.as_object().unwrap()).unwrap_err();
+        let errors = read(&fields, &sent(out_of_range)).unwrap_err();
         assert_eq!(
             errors,
             [(

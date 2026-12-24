@@ -1,6 +1,8 @@
 //! `/extensions` (`Api::V1::ExtensionsController`): the extensions
 //! registered in a workspace, with the collections and tools their
 //! manifests declare (`ExtensionInstall`). Removing one keeps its records.
+use std::collections::HashSet;
+
 use aquamarine_core::record_links;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::StatusCode;
@@ -14,9 +16,11 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
+use crate::changes::{self, Changes};
 use crate::json_schema::{self, jsonb_order, ruby_inspect, ruby_to_s};
 use crate::params::{self, Params};
 use crate::public_form::form;
+use crate::webhooks::Events;
 use crate::{ApiError, AppState, time};
 
 pub struct ExtensionsController;
@@ -333,6 +337,7 @@ async fn update(
         return Err(params::invalid(&errors));
     }
     let (name, version) = (name.unwrap_or_default(), version.unwrap_or_default());
+    let closed = form::closed_over(&mut tx, ctx.account.id, &extension_id).await?;
     let install = match existing {
         Some(install)
             if install.name == name
@@ -389,8 +394,24 @@ async fn update(
         }
     };
     super::workflows::resolve_auto(&mut tx, &state.pool, ctx.account.id).await?;
+    let events = announce_closed(&mut tx, ctx.account.id, &extension_id, &closed).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(install.json(ctx.zone)))
+}
+
+/// Logs a change by the extension to each note whose form its new
+/// declaration, or its removal, closed or opened since `before`.
+async fn announce_closed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+    before: &HashSet<Uuid>,
+) -> Result<Events, ApiError> {
+    let mut changes = Changes::new(account);
+    form::note_closed(conn, account, extension_id, before, &mut changes).await?;
+    changes::set_made_for(extension_id.to_string());
+    Ok(changes.save(conn).await?)
 }
 
 /// Whether `version` is a later `x.y.z` than `was`. Versions are checked as
@@ -414,6 +435,7 @@ async fn destroy(
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     refuse_core(&extension_id)?;
     let mut tx = state.pool.begin().await?;
+    let closed = form::closed_over(&mut tx, ctx.account.id, &extension_id).await?;
     let deleted =
         sqlx::query("DELETE FROM extension_installs WHERE account_id = $1 AND extension_id = $2")
             .bind(ctx.account.id)
@@ -425,7 +447,9 @@ async fn destroy(
     }
     super::workflows::delete_of_extension(&mut tx, ctx.account.id, &extension_id).await?;
     super::workflows::resolve_auto(&mut tx, &state.pool, ctx.account.id).await?;
+    let events = announce_closed(&mut tx, ctx.account.id, &extension_id, &closed).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 

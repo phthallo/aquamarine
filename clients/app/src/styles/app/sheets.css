@@ -14,7 +14,7 @@
 .publish-state .when { margin-left: auto; color: var(--ink-3); font-size: var(--text-xs); white-space: nowrap; }
 .publish-state .dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--ink-3); }
 .publish-state[data-state="live"] .dot { background: var(--ok); }
-.publish-state[data-state="stale"] .dot, .publish-state[data-state="expired"] .dot { background: var(--warn); }
+.publish-state[data-state="stale"] .dot, .publish-state[data-state="closed"] .dot, .publish-state[data-state="expired"] .dot { background: var(--warn); }
 .publish-state[data-state="down"] .dot { background: var(--danger); }
 
 .publish-url { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 2px 0 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -32,6 +32,7 @@
 
 .publish-access { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 8px 10px; }
 .publish-access > label { font-size: var(--text-xs); color: var(--ink-2); }
+.publish-fields { grid-column: 1 / -1; margin: 0; font-size: var(--text-xs); overflow-wrap: anywhere; }
 .publish-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .publish-row > button { height: 28px; }
 .publish-set { margin-right: auto; font-size: var(--text-sm); color: var(--ink); }
