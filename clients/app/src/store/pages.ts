@@ -1,5 +1,5 @@
 import { ApiError, Superseded } from "../api";
-import type { Page, PageKind } from "../types";
+import type { Page, PageKind, PageVersion } from "../types";
 import type { PagePublication, Publication, PublicationSettings } from "../types";
 import { dayOf } from "../zone";
 import { CORE, keysFor } from "../collection_keys";
@@ -147,7 +147,7 @@ export abstract class StorePages extends StoreTasks {
   // first so the snapshot has them.
   async publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
     await this.flush();
-    if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this note has edits that haven't synced yet.");
+    if (this.hasQueuedEdits(pageId)) throw new ApiError(0, "Not published: this note has edits that haven't synced yet.");
     return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm, await this.textToPublish(pageId)));
   }
 
@@ -213,21 +213,67 @@ export abstract class StorePages extends StoreTasks {
     return page;
   }
 
-  // A copy made on the server, with template placeholders filled in. The
-  // server cannot read an encrypted page, so this device copies it.
-  pageVersions(id: string) { return this.api.pageVersions(id); }
+  // A sealed name this device cannot open reads as "Encrypted name", and so
+  // does a plain one where notes are encrypted, which no member wrote.
+  async pageVersions(id: string) {
+    return Promise.all((await this.api.pageVersions(id)).map((v) => this.openVersionName(v)));
+  }
 
   // A version's title and body, opened on this device when it was sealed.
   async pageVersion(id: string, versionId: string): Promise<{ title: string; body: string }> {
     const v = await this.api.pageVersion(id, versionId);
-    if (v.ciphertext == null) return { title: v.title ?? "", body: v.body ?? "" };
-    const opened = await keysFor(this).open({
-      id, extension_id: CORE, collection: "pages", created_at: "", updated_at: "", ciphertext: v.ciphertext, key_version: v.key_version!
-    }).then((row) => row.data ?? null, () => null);
+    if (v.ciphertext == null) {
+      // As for a plain page (`Sealing.open`): where notes are encrypted, no
+      // member wrote this text.
+      if (await this.encryptsPages()) throw new ApiError(403, NO_PAGE_KEY);
+      return { title: v.title ?? "", body: v.body ?? "" };
+    }
+    const opened = await this.openSealed(id, v.ciphertext, v.key_version!);
     if (!opened) throw new ApiError(403, NO_PAGE_KEY);
     return { title: String(opened.title ?? ""), body: String(opened.body ?? "") };
   }
 
+  // The server keeps the text it holds, so queued edits go first. `seen`:
+  // the text the member named; when the note holds another by now, nothing
+  // is saved and the note is loaded again.
+  async savePageVersion(id: string, name: string, seen: { title: string; body: string | undefined }) {
+    await this.flush();
+    if (this.hasQueuedEdits(id)) throw new ApiError(0, "Not saved: this note has edits that haven't synced yet.");
+    id = this.serverId(id);
+    const page = this.pages.get(id);
+    if (page?.title === seen.title && page.body === seen.body) {
+      try {
+        return await this.openVersionName(await this.api.savePageVersion(id, name, page.updated_at));
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+      }
+    }
+    await this.loadPage(id);
+    throw new ApiError(409, "Not saved: this note changed on another device. Check its text, then save again.");
+  }
+
+  // A blank name removes the one it has.
+  async namePageVersion(id: string, versionId: string, name: string) {
+    return this.openVersionName(await this.api.namePageVersion(id, versionId, name));
+  }
+
+  private async openVersionName({ ciphertext, key_version, ...version }: PageVersion): Promise<PageVersion> {
+    if (ciphertext == null) return version.name && (await this.encryptsPages()) ? { ...version, name: "Encrypted name" } : version;
+    const opened = await this.openSealed(version.id, ciphertext, key_version!);
+    return { ...version, name: opened ? String(opened.name ?? "") : "Encrypted name" };
+  }
+
+  private openSealed(id: string, ciphertext: string, key_version: number) {
+    return keysFor(this).open({ id, extension_id: CORE, collection: "pages", created_at: "", updated_at: "", ciphertext, key_version })
+      .then((row) => row.data ?? null, () => null);
+  }
+
+  private hasQueuedEdits(id: string) {
+    return this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === id);
+  }
+
+  // A copy made on the server, with template placeholders filled in. The
+  // server cannot read an encrypted page, so this device copies it.
   async duplicatePage(id: string) {
     if (await this.encryptsPages()) {
       const page = await this.loadPage(id);

@@ -19,6 +19,10 @@ pub const CASES: &[Case] = &[
         "keys/encryption-pages-clears-ai-prompts",
         encryption_clears_prompts,
     ),
+    case(
+        "keys/encryption-pages-keeps-named-versions",
+        encryption_named_versions,
+    ),
     case("keys/encryption-refusals", encryption_refusals),
     case(
         "keys/member-deleting-account-leaves-keys",
@@ -751,6 +755,96 @@ pub(super) fn encrypt_core(
         }
     }
     Ok(PagesKey { desktop, kim })
+}
+
+/// Moving pages to a new key keeps their named versions, sealed again, and
+/// drops the others. A move that leaves one out, or stops at one that isn't
+/// ciphertext, changes nothing.
+fn encryption_named_versions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    let page = ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
+    let versions = format!("/pages/{page}/versions");
+    ws.patch(&format!("/pages/{page}"), json!({ "body": "Beans" }))?
+        .ok()?;
+    let draft = ws.create(&versions, json!({ "name": "First draft" }))?;
+    let named = format!("{ENCRYPT_PAGES}/named_versions");
+    ws.get(&format!("{named}?counts=1"))?
+        .same("", json!({ "named": 1, "unnamed": 1, "files": 0 }))?;
+
+    let read = || -> Result<Vec<Value>, String> {
+        let mut rows = sealed(&ws.get(&named)?)?;
+        for row in &mut rows {
+            row["name_ciphertext"] = json!(blob()?);
+        }
+        Ok(rows)
+    };
+    let put = |key_version: u32, named: &[Value]| -> Result<Resp, String> {
+        let records = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/records"))?)?;
+        let attached = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/attached"))?)?;
+        let grant = key_grant(ws.account_id, &kim.key, &kim, "pages", key_version)?;
+        call(
+            env,
+            &ws,
+            &desktop.token,
+            "PUT",
+            ENCRYPT_PAGES,
+            json!({ "key_version": key_version, "records": records, "attached": attached,
+                    "named_versions": named, "grants": [grant] }),
+        )
+    };
+    let changed = "records changed since they were read; read them again and retry";
+
+    let plain = ws.get(&named)?;
+    plain.same("/0/data", json!({ "title": "Ideas", "body": "Beans" }))?;
+    plain.same("/0/name", json!("First draft"))?;
+    let before = ws.get(&versions)?.body;
+    put(1, &[])?.refused(409, changed)?;
+    let mut broken = read()?;
+    broken[0]["name_ciphertext"] = json!("First draft");
+    put(1, &broken)?.refused(422, "Ciphertext is not an encrypted value")?;
+    ws.get(&versions)?.same("", before)?;
+    ws.get(&format!("{versions}/{draft}"))?
+        .same("/body", json!("Beans"))?;
+    ws.get(&format!("/pages/{page}"))?
+        .same("/body", json!("Beans"))?;
+
+    let stale = read()?;
+    ws.patch(
+        &format!("{versions}/{draft}"),
+        json!({ "name": "Second draft" }),
+    )?
+    .ok()?;
+    put(1, &stale)?.refused(409, changed)?;
+
+    for key_version in [1, 2] {
+        let sent = read()?;
+        put(key_version, &sent)?.same("/encrypted_collections/pages", json!(key_version))?;
+        let list = ws.get(&versions)?;
+        if list.pluck("", "id") != [json!(draft)] {
+            return Err(format!("only the named version stays: {}", list.body));
+        }
+        list.same("/0/name", Value::Null)?;
+        list.same("/0/ciphertext", sent[0]["name_ciphertext"].clone())?;
+        list.same("/0/key_version", json!(key_version))?;
+        let version = ws.get(&format!("{versions}/{draft}"))?;
+        version.same("/ciphertext", sent[0]["ciphertext"].clone())?;
+        version.same("/body", Value::Null)?;
+    }
+
+    // Names are sealed from here on.
+    ws.post(&versions, json!({ "name": "Third draft" }))?
+        .status(403)?;
+    let id = Uuid::new_v4().to_string();
+    let name = json!({ "id": id, "ciphertext": blob()?, "key_version": 2 });
+    ws.post(&versions, name.clone())?.same("/id", json!(id))?;
+    // A page made with no text is not sealed, so it has no key version to
+    // open a sealed name with later.
+    let blank = ws.create("/pages", json!({}))?;
+    ws.post(&format!("/pages/{blank}/versions"), name)?
+        .refused(422, "This note is blank")
 }
 
 /// Turning on encryption for pages: the device reads every page, sends each

@@ -163,7 +163,7 @@ export function Devices(props: { store: Store }) {
     const held = [...new Set((d.collection_keys || []).map((k) => `${k.extension_id}/${k.collection}`))];
     const names = held.map((pair) => collectionName(props.store, ...(pair.split("/") as [string, string])));
     const ok = await confirm(`Sign out ${label(d)} and replace its keys?`, {
-      body: `${names.join(", ")} get new keys and are re-encrypted on this device. Every other device and token that keeps access gets the new keys.`,
+      body: `${held.includes(`${CORE}/pages`) ? await keys().versionsMoved() : ""}${names.join(", ")} get new keys and are re-encrypted on this device. Every other device and token that keeps access gets the new keys.`,
       action: "Sign out and replace keys", danger: true
     });
     if (!ok) return;

@@ -156,6 +156,8 @@ export function fakeServer(options = {}) {
     tasks: options.tasks || [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }],
     pages: options.pages || [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }],
     pageVersions: /** @type {Record<string, any[]>} */ (options.pageVersions || {}),
+    // How many earlier versions the workspace's files have.
+    fileVersions: 0,
     routines: options.routines || [],
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
@@ -704,13 +706,29 @@ export function fakeServer(options = {}) {
       if (created) state.pages.push(page = { id: `p${state.pages.length + 1}`, title, body: "", updated_at: "2026-11-03T10:00:00Z" });
       return json({ ...page, created }, created ? 201 : 200);
     }
-    // Versions by page id, newest first, each with its title and body.
+    // Versions by page id, newest first, each with its title and body, or
+    // the page's ciphertext, and a sealed name as `sealed_name`.
     const versions = path.match(/^\/pages\/([^/]+)\/versions(?:\/([^/]+))?$/);
+    const listed = ({ id, saved_at, name = null, sealed_name }) => ({ id, saved_at, name, ...sealed_name });
+    const naming = () => (body.ciphertext ? { name: null, sealed_name: { ciphertext: body.ciphertext, key_version: body.key_version } } : { name: body.name.trim() || null, sealed_name: undefined });
     if (versions && method === "GET") {
       const list = state.pageVersions[versions[1]] || [];
-      if (!versions[2]) return json(list.map(({ id, saved_at }) => ({ id, saved_at })));
+      if (!versions[2]) return json(list.map(listed));
       const version = list.find((v) => v.id === versions[2]);
       return version ? json({ ...version, page_id: versions[1] }) : json({ error: "Not found" }, 404);
+    }
+    if (versions && method === "POST") {
+      const page = state.pages.find((p) => p.id === versions[1]);
+      if (body.base_updated_at && body.base_updated_at !== page.updated_at) return json({ error: "This page changed since base_updated_at.", page }, 409);
+      const version = { id: body.id, ...naming(), title: page.title, body: page.body, ciphertext: page.ciphertext, key_version: page.key_version, saved_at: stamp() };
+      state.pageVersions[page.id] = [version, ...(state.pageVersions[page.id] || [])];
+      return json(listed(version), 201);
+    }
+    if (versions && method === "PATCH") {
+      const version = (state.pageVersions[versions[1]] || []).find((v) => v.id === versions[2]);
+      if (!version) return json({ error: "Not found" }, 404);
+      Object.assign(version, naming());
+      return json(listed(version));
     }
     const pageAction = path.match(/^\/pages\/([^/]+)\/(archive|restore|favorite|duplicate)$/);
     if (pageAction) {
@@ -770,6 +788,13 @@ export function fakeServer(options = {}) {
       return json(row, 201);
     }
     if (path.match(/^\/extensions\/[^/]+\/encryption\/[^/]+\/attached$/) && method === "GET") return json([]);
+    if (path === "/extensions/aquamarine/encryption/pages/named_versions" && method === "GET") {
+      const all = Object.entries(state.pageVersions).flatMap(([page_id, list]) => list.map((v) => ({ ...v, page_id })));
+      const named = all.filter((v) => v.name);
+      return json(u.searchParams.has("counts")
+        ? { named: named.length, unnamed: all.length - named.length, files: state.fileVersions }
+        : named.map(({ id, page_id, name, title, body, saved_at }) => ({ id, page_id, updated_at: saved_at, name, data: { title, body } })));
+    }
     const ink = path.match(/^\/ink\/([^/]+)$/);
     if (ink && method === "DELETE") {
       if (!state.ink.some((g) => g.id === ink[1])) return json({ error: "not found" }, 404);
@@ -1613,7 +1638,7 @@ export function fakeServer(options = {}) {
     if (encryption && method === "PUT") {
       const [, extensionId, collection] = encryption;
       for (const sent of body.records) {
-        const record = state.records.find((r) => r.id === sent.id);
+        const record = (collection === "pages" ? state.pages : state.records).find((r) => r.id === sent.id);
         delete record.data;
         Object.assign(record, { ciphertext: sent.ciphertext, key_version: body.key_version, updated_at: stamp() });
       }

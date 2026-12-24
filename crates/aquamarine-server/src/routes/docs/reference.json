@@ -616,7 +616,27 @@
           "scope": [
             "read:notes"
           ],
-          "description": "Earlier versions of a page, newest first, as `id` and `saved_at` (when the page last held that text). A save that changes the title or body keeps the text it replaces, at most once per 10 minutes; a page keeps its newest 50."
+          "description": "Earlier versions of a page, newest first, as `id`, `saved_at` (when the page last held that text) and, for a version that has one, `name`. A sealed name comes as `ciphertext` and `key_version`, unless the request's keys open it. A save that changes the title or body keeps the text it replaces, at most once per 10 minutes. A page keeps its newest 50 versions without a name, and up to 20 named ones."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:id/versions",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Keeps the title and body that a page has now as a version called `name` (up to 100 characters). For a sealed page, send `ciphertext`, `key_version` and an `id` in place of `name`: the ciphertext is an object with `name`, sealed for that id. With `base_updated_at` (the `updated_at` the device last read), a page saved since then is refused with 409, and the body's `page` is the page as it is now."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/pages/:id/versions/:version_id",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Names a version or changes its name, sent as for `POST /pages/:id/versions`. A blank `name` removes the name."
         },
         {
           "verbs": [

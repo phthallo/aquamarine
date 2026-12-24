@@ -62,7 +62,7 @@ export function Runners(props: { store: Store }) {
   // account key, so the key is replaced and every collection re-keyed.
   async function revoke(r: Runner) {
     const ok = await confirm(`Remove ${r.name}?`, {
-      body: "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this.",
+      body: `Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this. ${await keys().versionsReplaced()}`,
       action: "Remove", danger: true
     });
     if (ok && (await attempt(() => keys().revokeDevice(r.id)))) { changed(); load(); }

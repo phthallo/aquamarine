@@ -263,6 +263,11 @@ export class Sealing {
     return this.seal(collection, id, { data });
   }
 
+  // The name of a note's version.
+  async named(id: string, name: string) {
+    return this.seal("pages", id, { name });
+  }
+
   // The body of an event write. A sealed event's text is replaced as a
   // whole, so `attrs` must carry all of it when it carries any. `external`:
   // the event's text arrived plain from a connected calendar (see

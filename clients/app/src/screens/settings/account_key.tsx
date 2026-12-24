@@ -60,7 +60,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
   async function revoke(d: KeyDevice) {
     const check = { label: "Also make a new recovery code", checked: false };
     const ok = await confirm(`Revoke ${label(d)}?`, {
-      body: "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this.",
+      body: `Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this. ${await keys().versionsReplaced()}`,
       action: "Revoke", danger: true, check
     });
     if (ok) run(() => keys().revokeDevice(d.id, check.checked));
@@ -68,7 +68,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
 
   async function newRecoveryCode() {
     const ok = await confirm("Make a new recovery code?", {
-      body: "The current code stops working. The account key is replaced and every encrypted collection moves to a new key.",
+      body: `The current code stops working. The account key is replaced and every encrypted collection moves to a new key. ${await keys().versionsReplaced()}`,
       action: "Make a new code"
     });
     if (ok) run(() => keys().newRecoveryCode());
@@ -83,7 +83,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
 
   async function encryptCore(collection: CoreCollection, name: string, body: string) {
     const ok = await confirm(`Encrypt ${name.toLowerCase()} end to end?`, {
-      body: `${body} Every member's account key gets the key, and MCP clients and the AI assistant need a token that carries it. ${FALLBACK_NOTICE}`,
+      body: `${collection === "pages" ? await keys().versionsMoved() : ""}${body} Every member's account key gets the key, and MCP clients and the AI assistant need a token that carries it. ${FALLBACK_NOTICE}`,
       action: "Encrypt"
     });
     if (!ok) return;
@@ -118,7 +118,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
 
   async function rekeyCore(collection: CoreCollection, name: string) {
     const ok = await confirm(`Move ${name.toLowerCase()} to a new key?`, {
-      body: "Everything is re-encrypted on this device. Everyone who holds the current key gets the new one. A device or token signed out since then does not.",
+      body: `${collection === "pages" ? await keys().versionsMoved() : ""}Everything is re-encrypted on this device. Everyone who holds the current key gets the new one. A device or token signed out since then does not.`,
       action: "Move to a new key"
     });
     if (ok && await attempt(() => keys().moveToNewKey(CORE, collection))) refetch();

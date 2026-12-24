@@ -64,7 +64,7 @@ Where notes are end-to-end encrypted:
 - A version saved while the file was plain can't be restored after the file was encrypted: the server answers "This version was saved before the file was encrypted, so it can't be restored".
 - Two devices replacing the same file at once: the second is refused with "this file was encrypted or replaced meanwhile; try again".
 - A version takes storage only for bytes no other file or version already holds.
-- Turning encryption on for notes, and every later move of the notes to a new key, deletes every file's earlier versions in the workspace, as it deletes note history (`crates/aquamarine-server/src/routes/extension_encryptions.rs`, `update`).
+- Turning encryption on for notes, and every later move of the notes to a new key, deletes every file's earlier versions in the workspace, as it deletes the unnamed versions of notes (`crates/aquamarine-server/src/routes/extension_encryptions.rs`, `update`).
 - A published note keeps showing the image as it was when it was published. "Update" on the publication shows the current version.
 - Deleting a file deletes its versions.
 

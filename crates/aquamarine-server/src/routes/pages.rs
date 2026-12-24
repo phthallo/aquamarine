@@ -38,6 +38,8 @@ pub mod vault;
 mod versions;
 mod yaml;
 
+pub(crate) use versions::NAME_MAX_CIPHERTEXT_BYTES;
+
 pub struct PagesController;
 
 impl Controller for PagesController {
@@ -1512,6 +1514,26 @@ pub(crate) fn changed_since(stored: NaiveDateTime, base: NaiveDateTime) -> bool 
     stored.and_utc().timestamp_millis() != base.and_utc().timestamp_millis()
 }
 
+/// 409 with the page as it is now when it was saved after `base`.
+async fn refuse_changed(
+    conn: &mut PgConnection,
+    page: &PageRow,
+    base: Option<NaiveDateTime>,
+    zone: Tz,
+) -> Result<(), ApiError> {
+    if !base.is_some_and(|base| changed_since(page.updated_at, base)) {
+        return Ok(());
+    }
+    let current = serialize(conn, page, zone).await?;
+    Err(ApiError::with(
+        StatusCode::CONFLICT,
+        json!({
+            "error": "This page changed since base_updated_at.",
+            "page": current,
+        }),
+    ))
+}
+
 /// `PATCH` and `PUT /pages/:id`. With `base_updated_at`, a page saved since
 /// then is refused with 409 and the page as it is now.
 async fn update(
@@ -1541,18 +1563,7 @@ async fn update_once(
     let keys = ring(&mut tx, ctx).await?;
     lock(&mut tx, account, id).await?;
     let page = find_opened(&mut tx, ctx, keys.as_ref(), id).await?;
-    if let Some(base) = base
-        && changed_since(page.updated_at, base)
-    {
-        let current = serialize(&mut tx, &page, ctx.zone).await?;
-        return Err(ApiError::with(
-            StatusCode::CONFLICT,
-            json!({
-                "error": "This page changed since base_updated_at.",
-                "page": current,
-            }),
-        ));
-    }
+    refuse_changed(&mut tx, &page, base, ctx.zone).await?;
     let mut changes = Changes::new(account);
     let saved_at = page.updated_at;
     let mut save = Save::update(page);
