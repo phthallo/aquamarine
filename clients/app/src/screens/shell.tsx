@@ -1114,6 +1114,7 @@ export function Shell(props: { store: Store }) {
   onCleanup(() => document.removeEventListener("visibilitychange", checkVersion));
 
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
+  const SCREEN_ALIASES: Record<string, string[]> = { workflows: ["weekly summary", "every monday", "repeat", "automation"] };
   const SETTINGS_ALIASES: Record<string, string[]> = { Data: ["export", "import", "backup", "download"] };
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
@@ -1137,7 +1138,7 @@ export function Shell(props: { store: Store }) {
     const vault = st.vault;
     return [
       ...(screen?.commands?.() || []).map((c, i) => ({ ...c, kind: "This page", suggested: i === 0 ? 3 : undefined })),
-      ...[...NAV, ...MORE].map(([key, label, glyph]) => go(label, glyph, key, isRoute(key) ? keysOf(key) : undefined)),
+      ...[...NAV, ...MORE].map(([key, label, glyph]) => ({ ...go(label, glyph, key, isRoute(key) ? keysOf(key) : undefined), aliases: SCREEN_ALIASES[key] })),
       { ...go("Settings", Settings, "settings"), suggested: 4 },
       ...SETTINGS_TABS.map((tab) => ({ ...go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`), aliases: SETTINGS_ALIASES[tab] })),
       go("Search", Search, "search"),

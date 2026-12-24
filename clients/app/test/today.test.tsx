@@ -524,6 +524,26 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  // Whatever zone the device is in, at least one of these is far from it.
+  it.each(["Pacific/Auckland", "America/Los_Angeles"])("shows a waiting change at its time on the workspace's clock, in %s", async (timezone) => {
+    const server = fakeServer({ today: "2026-11-03", preferences: { timezone, time_format: "24h" } });
+    server.state.events.push({ id: "e1", title: "Dentist", tags: [], all_day: false, starts_at: "2026-11-03T09:00:00Z", ends_at: "2026-11-03T09:30:00Z" });
+    const waits = (id: string, tool: string, args: object) => ({ id, tool, summary: tool, arguments: args, auto_apply: false });
+    const ai = fakeAi(server, [
+      waits("x1", "tasks_create", { title: "Call", scheduled_at: "2026-11-03T00:30" }),
+      waits("x2", "events_create", { title: "Drinks", starts_at: "2026-11-03T23:30", ends_at: "2026-11-03T23:45" }),
+      waits("x3", "events_update", { id: "e1", starts_at: "2026-11-03T14:00", ends_at: "2026-11-03T14:30" })
+    ], { saved: true });
+    server.me.user.ai_enabled = true;
+    const store = new Store(signedIn(), { fetch: ai.fetch });
+    await store.refresh();
+    await store.ai.loadProposals();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose!(); store.stop(); });
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".tl-row.ai-pending time")].map((t) => t.textContent)).toEqual(["00:30", "14:00", "23:30"]));
+  });
+
   it("makes the note for a later day when something is first written to it", async () => {
     const { server, screen } = await mount({ preferences: { timezone: "UTC" } });
     button(screen.el, "Next day").click();

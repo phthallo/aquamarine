@@ -687,6 +687,11 @@ async fn cancel(
     if stopped.rows_affected() > 0 {
         agent::forget_sealed_text(&mut tx, run.id).await?;
         run.status = RunStatus::Cancelled;
+        // The reply may be one that was held until now.
+        run.reply = sqlx::query_scalar("SELECT reply FROM ai_runs WHERE id = $1")
+            .bind(run.id)
+            .fetch_one(&mut *tx)
+            .await?;
     }
     let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
     tx.commit().await?;

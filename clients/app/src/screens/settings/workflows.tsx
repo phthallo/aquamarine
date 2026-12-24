@@ -583,7 +583,8 @@ export function Workflows(props: {
     });
   });
   // The composer's reading: its start, and the rest of the words as the
-  // instructions and, cut to 80 characters, the name.
+  // instructions and, cut to 80 characters, the name. A request to the AI may
+  // have no start.
   let drafted = false;
   createEffect(() => {
     if (drafted || !loaded() || !props.draft) return;
@@ -592,16 +593,16 @@ export function Workflows(props: {
     try { read = JSON.parse(props.draft); } catch { return; }
     const text = typeof read?.instructions === "string" ? read.instructions.trim() : "";
     const s = read?.start;
-    if (!text || !s || !["schedule", "interval", "change"].includes(String(s.kind))) return;
-    const start: WorkflowStart = {
+    if (!text || (s && !["schedule", "interval", "change"].includes(String(s.kind)))) return;
+    const starts: WorkflowStart[] = s ? [{
       kind: s.kind!, days: s.kind === "schedule" ? s.days ?? "daily" : null, run_at: s.kind === "schedule" ? s.run_at ?? "09:00" : null,
       every_hours: s.kind === "interval" ? s.every_hours ?? 24 : null, on_record: s.kind === "change" ? s.on_record ?? null : null, on_action: s.kind === "change" ? s.on_action ?? null : null
-    };
+    }] : [];
     untrack(() => {
       if (!add(`draft:${props.draft}`)) batch(() => {
         setName(text.slice(0, 80));
         setInstructions(text);
-        setDraft(draftOf({ starts: [start], conditions: null }));
+        setDraft(draftOf({ starts, conditions: null }));
       });
     });
   });

@@ -1215,7 +1215,8 @@ export type AiBlock =
   | { type: "records"; title: string; empty: string | null; items: AiRecordItem[] }
   | { type: "proposals" }
   | { type: "question"; text: string; options: string[] }
-  | { type: "actions"; items: { label: string; prompt: string }[] }
+  // `open`: the button opens this screen instead of sending its prompt.
+  | { type: "actions"; items: { label: string; prompt: string; open?: "workflows" }[] }
   // The links a capture run puts on words of the user's entry.
   | { type: "journal"; links?: { words: string; record: string }[] }
   // A capture run's ask to take the user's message back out of the note.

@@ -182,14 +182,14 @@ const fields = {
 };
 const surfaces = {
   ...fields,
-  "options of an answer on a narrow window": async () => {
+  "options of an answer on a narrow window": async (option = "Monday") => {
     fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
     const tray = await found<HTMLElement>(".today-tray");
     send(tray.querySelector("textarea")!, "what is on today?");
-    await vi.waitFor(() => expect(button(tray, "Monday")).toBeTruthy());
+    await vi.waitFor(() => expect(button(tray, option)).toBeTruthy());
     setAskMode(false);
     await highlight();
-    return { at: tray.querySelector<HTMLElement>(".ai-answer")!, ask: () => fireEvent.click(button(tray, "Monday")) };
+    return { at: tray.querySelector<HTMLElement>(".ai-answer")!, ask: () => fireEvent.click(button(tray, option)) };
   },
   "search field": async () => {
     const field = await found<HTMLInputElement>(".app-head .head-search input");
@@ -283,6 +283,18 @@ it("shows the line of an answer's buttons in the answer, not on a box whose word
   type(field, "is this doable?");
   await vi.waitFor(() => expect(described()).toBe(LINE));
   expect(lines(tray)).toHaveLength(1);
+});
+
+it("leaves the line out for an answer whose only button opens a screen", async () => {
+  narrowWindow();
+  await open(true, { blocks: [{ type: "text", text: "Yes." }, { type: "actions", items: [{ label: "Open Workflows", prompt: "Open Workflows", open: "workflows" }] }] });
+  const { at } = await surfaces["options of an answer on a narrow window"]("Open Workflows");
+  const tray = at.closest<HTMLElement>(".today-tray")!;
+  const field = tray.querySelector("textarea")!;
+  type(field, "is this doable?");
+  await vi.waitFor(() => expect(lines(tray)).toHaveLength(1));
+  type(field, "buy milk");
+  await vi.waitFor(() => expect(lines(tray)).toHaveLength(0));
 });
 
 it("puts the line into a status that was there before, so a screen reader reads it while the field has focus", async () => {

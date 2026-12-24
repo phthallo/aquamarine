@@ -8,6 +8,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, CalendarEvent, Task } from "../types";
 import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
+import { eventTimes, workspaceTime } from "../event_times";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
@@ -422,15 +423,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // Events and timed tasks the AI proposes for today, dashed among the
   // rows until accepted or skipped. They take no free time yet.
   const pending = createMemo(() => store().ai.proposals.flatMap((action): PendingRow[] => {
-    const row = (title: string, iso: string | null | undefined) => {
-      const at = iso ? Date.parse(iso) : NaN;
-      return Number.isFinite(at) && dayOf(new Date(at), tz()) === today() ? [{ kind: "ai" as const, at, title, action }] : [];
-    };
-    if (action.tool === "events_create") return row(pendingEvent(action).title, pendingEvent(action).starts_at);
-    if (action.tool === "tasks_create") return row(pendingTask(action).title, pendingTask(action).scheduled_at);
+    const row = (title: string, at: Date | null) =>
+      at && dayOf(at, tz()) === today() ? [{ kind: "ai" as const, at: at.getTime(), title, action }] : [];
+    if (action.tool === "events_create") return row(pendingEvent(action).title, eventTimes(props.store, action).start);
+    if (action.tool === "tasks_create") return row(pendingTask(action).title, workspaceTime(props.store, action.arguments.scheduled_at));
     if (action.tool === "events_update" && action.arguments.starts_at) {
       const before = (day().events || []).find((e) => e.id === action.arguments.id);
-      return before ? row(movedEvent(action, before).title, movedEvent(action, before).starts_at) : [];
+      return before ? row(movedEvent(action, before).title, eventTimes(props.store, action).start) : [];
     }
     return [];
   }));

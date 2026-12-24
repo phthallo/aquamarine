@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { render } from "solid-js/web";
 import { ActionArgs } from "../src/screens/ai_args";
 import { AiRunView } from "../src/screens/ai_bar";
+import { fmtTime } from "../src/format";
 import type { Store } from "../src/store";
 import type { AiAction, AiRun } from "../src/types";
 
@@ -104,6 +105,17 @@ describe("a proposed change's details", () => {
     expect(diff).toBeNull();
     expect(names).toEqual(["title", "starts_on"]);
     expect(values).toEqual(["Dentist", "tomorrow"]);
+  });
+
+  // Whatever zone the device is in, at least one of these is far from it.
+  it.each([
+    ["Pacific/Auckland", "tomorrow 11:30"],
+    ["America/Los_Angeles", "today 14:30"]
+  ])("show a time on the workspace's clock, in %s", (timezone, late) => {
+    const inZone = { ...store, timezone, cachedEvents: () => [], clock: (at: string) => fmtTime(at, "24h", timezone) } as unknown as Store;
+    const el = document.createElement("div");
+    render(() => <ActionArgs action={action("events_create", { starts_at: "2026-12-14T00:30", ends_at: "2026-12-13T22:30:00Z" })} store={inZone} />, el);
+    expect([...el.querySelectorAll("dd")].map((n) => n.textContent)).toEqual(["tomorrow 00:30", late]);
   });
 
   it("are open in a run while a change to another server waits for an answer", () => {
