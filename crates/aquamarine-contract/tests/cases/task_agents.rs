@@ -276,7 +276,8 @@ fn close_out(env: &Env) -> Outcome {
 /// Commitment catcher, with AI off: a promise to one person in People
 /// becomes a task waiting on its line of the note, linked to the person.
 /// Questions, promises to two people and lines with no promise are left,
-/// a line is read once, and a promise whose task is already open is left.
+/// a line is read once, and a promise whose task is already open or linked
+/// on the line is left.
 fn commitments(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     super::extensions::install(&ws, "people")?;
@@ -294,7 +295,7 @@ fn commitments(env: &Env) -> Outcome {
             Will Maya send the budget?\n\
             I'll email Sam and Maya the notes\n\
             Lunch with Sam was good\n\
-            i promised to review sam's draft\n" }),
+            Good call. i promised to review sam's draft\n" }),
     )?;
     // Notes still being written wait; this one was written 10 minutes ago.
     // In a workspace of one, the server records no editor.
@@ -365,7 +366,7 @@ fn commitments(env: &Env) -> Outcome {
     ws.patch(
         &format!("/pages/{note}"),
         json!({ "body": "- ill send maya the budget by friday\n\
-            i promised to review sam's draft\n\
+            Good call. i promised to review sam's draft\n\
             i'll send sam the slides\n" }),
     )?
     .ok()?;
@@ -378,6 +379,44 @@ fn commitments(env: &Env) -> Outcome {
     third.ok()?;
     if third.body["marks"].as_array().map(Vec::len) != Some(2) {
         return Err(format!("an open task was drafted again: {}", third.body));
+    }
+
+    // An added task's link changes its line, which is not a new promise,
+    // even when the task is done.
+    let budget = third.body["marks"][0]["id"].as_str().unwrap_or_default();
+    ws.post(&format!("/ai/actions/{budget}/apply"), json!({}))?
+        .ok()?;
+    let body = ws.get(&format!("/pages/{note}"))?.body["body"].clone();
+    if !body
+        .as_str()
+        .is_some_and(|b| b.starts_with("- ill [Send maya the budget]("))
+    {
+        return Err(format!("the promise was not linked: {body}"));
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE tasks SET status = 'done', completed_at = now() WHERE title = $1 \
+             AND account_id = (SELECT account_id FROM pages WHERE id = $2)",
+        )
+        .bind("Send maya the budget")
+        .bind(uuid(&note)?),
+    )?;
+    env.exec(
+        sqlx::query("UPDATE pages SET updated_at = now() - interval '10 minutes' WHERE id = $1")
+            .bind(uuid(&note)?),
+    )?;
+    run(&ws, &workflow)?;
+    let fourth = ws.get(&marks)?;
+    fourth.ok()?;
+    let waiting: Vec<&Value> = fourth.body["marks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["kind"] == json!("suggestion"))
+        .map(|m| &m["arguments"]["title"])
+        .collect();
+    if waiting != [&json!("Review sam's draft")] {
+        return Err(format!("a linked promise was drafted again: {waiting:?}"));
     }
     Ok(())
 }
