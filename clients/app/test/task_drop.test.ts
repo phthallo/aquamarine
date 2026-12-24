@@ -181,18 +181,18 @@ it("keeps a card marked won't do since, when its drag to Done is undone or redon
 
   await store.reopenTask("b");
   await drag(store, 3);
-  server.state.down = false;
-  await store.flush();
-  Object.assign(server.state.tasks.find((t: Task) => t.id === "b"), { status: "wont_do", completed_at: null });
-  await store.refresh();
+  await changedElsewhere({ server, store }, { status: "wont_do", completed_at: null });
   await undoLast();
   expect(card(store)[0]).toBe("wont_do");
 });
 
 // `fields` set on "b" on another device, once this one's changes are saved.
-async function changedElsewhere({ server, store }: Awaited<ReturnType<typeof twoTasks>>, fields: Partial<Task>) {
+async function changedElsewhere({ server, store }: Pick<Awaited<ReturnType<typeof twoTasks>>, "server" | "store">, fields: Partial<Task>) {
   server.state.down = false;
+  // The first call may join a flush that already failed while the server was down.
   await store.flush();
+  await store.flush();
+  expect(store.pending).toBe(0);
   Object.assign(server.state.tasks.find((t: Task) => t.id === "b"), fields);
   await store.refresh();
 }
