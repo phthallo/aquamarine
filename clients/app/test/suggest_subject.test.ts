@@ -75,6 +75,17 @@ describe("a dismissed task or event", () => {
     expect(hides(plan("task", "[pls call the landlord on friday]", "Call the landlord", FRI))).toBe(true);
     expect(hides(plan("task", "[call the landlord on monday]", "Call the landlord", "2026-12-28"))).toBe(false);
   });
+
+  it.each([
+    ["the AI's", "[fix v2 on friday]", "Fix"],
+    ["the device's", "fix v2 [on friday]", "fix v2"]
+  ])("whose sentence an earlier build kept without its inline code still hides %s suggestion a week later", (_, note, title) => {
+    const kept = plan("task", note, title, FRI);
+    const old = row({ ...kept, about: { ...kept.about, said: "fix \uFFFC\uFFFC on friday" } });
+    const hides = (p: Proposed) => isDismissed([old], [], p, () => []);
+    expect(hides(plan("task", note, title, "2027-01-01"))).toBe(true);
+    expect(hides(plan("task", note.replace("friday", "monday"), title, "2026-12-28"))).toBe(false);
+  });
 });
 
 describe("whether a line names someone or something else than a task", () => {

@@ -1,6 +1,6 @@
 import { ApiError } from "./api";
 import type { AnswerStore, Kept } from "./ai_answers";
-import { contextText, MASK, noteStructure, type Block } from "./suggestions";
+import { contextText, MASK, noteStructure, typedText, type Block } from "./suggestions";
 import type { AiCandidate, AiCheck, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 
 // The AI layer of suggestions while writing: at settle points the
@@ -88,7 +88,7 @@ function sendable(blocks: Block[], anchor: string | null): Sent[] {
   return blocks.map((block, i) => {
     const context = places[i].chain.length ? contextText(blocks, places[i]) : "";
     // Trailing spaces change nothing a model reads, so they keep the answer.
-    const text = block.text.trimEnd();
+    const text = typedText(block).trimEnd();
     const hash = context || anchor ? paragraphHash(`${anchor ?? ""}\n${context}\n${text}`) : paragraphHash(text);
     return { block, context, hash, leadIn: places[i].leadIn };
   });
@@ -96,7 +96,8 @@ function sendable(blocks: Block[], anchor: string | null): Sent[] {
 
 // Whether a paragraph goes to the model once changed.
 function asked({ block, context, leadIn }: Sent) {
-  return !leadIn && !block.done && block.text.length <= MAX_CHARS && block.text.replaceAll(MASK, "").trim().length >= (context ? MIN_WITH_CONTEXT : MIN_TEXT);
+  // A line of nothing but links and code asks for nothing.
+  return !leadIn && !block.done && block.text.length <= MAX_CHARS && /[\p{L}\p{N}]/u.test(block.text) && typedText(block).replaceAll(MASK, "").trim().length >= (context ? MIN_WITH_CONTEXT : MIN_TEXT);
 }
 
 // The hover text of "nothing found": which model sorted the paragraphs and
@@ -322,7 +323,7 @@ export class AiSuggester {
     const caretBlock = this.caretBlock();
     const checks = !!this.deps.checks?.() && (!!toCheck || wanted.every((w) => w.block !== caretBlock));
     const pending = toCheck ? this.checking : this.inflight;
-    const paragraphs = wanted.map(({ block, hash, context }, i) => ({ id: String(i), text: block.text, hash, ...(context ? { context } : {}) }));
+    const paragraphs = wanted.map(({ block, hash, context }, i) => ({ id: String(i), text: typedText(block), hash, ...(context ? { context } : {}) }));
     const candidates = this.deps.candidates?.(wanted.map((w) => w.block)) ?? [];
     // A match on an entry sent as a candidate is left for the server to
     // confirm with same_as, which may then link it without asking.
@@ -392,6 +393,7 @@ export class AiSuggester {
     const seen = new Map<string, number>();
     for (const { block, hash } of this.sendable(blocks)) {
       for (const check of this.checked.get(hash) ?? []) {
+        // Inline code is masked here, so no mistake is marked in it.
         if (block.text.slice(check.span[0], check.span[1]) !== check.quote) continue;
         const base = `check|${check.quote.toLowerCase()}`;
         const n = seen.get(base) ?? 0;
@@ -419,24 +421,25 @@ export class AiSuggester {
     const out: AiShown[] = [];
     const seen = new Map<string, number>();
     this.sendable(blocks).forEach(({ block, hash, context }, i) => {
+      const words = typedText(block);
       let list = this.cache.get(hash);
       const carriedOver = !list;
       if (list) {
-        this.previous.set(i, { text: block.text, context, items: list });
+        this.previous.set(i, { text: words, context, items: list });
       } else {
         const prev = this.previous.get(i);
-        list = prev && prev.context === context ? carried(prev.text, block.text, prev.items) : [];
+        list = prev && prev.context === context ? carried(prev.text, words, prev.items) : [];
       }
       // A span that takes in the line's list marker or checkbox starts after
       // it, so linking the words keeps the checkbox.
       const lead = block.text.match(LINE_MARKER)![0].length;
       for (const s of list) {
         const start = s.span[0] < lead && s.span[1] > lead ? lead : s.span[0];
-        const text = (block.words ?? block.text).slice(start, s.span[1]);
-        const base = `ai|${s.kind}|${block.text.slice(start, s.span[1]).toLowerCase()}`;
+        const text = words.slice(start, s.span[1]);
+        const base = `ai|${s.kind}|${text.toLowerCase()}`;
         const n = seen.get(base) ?? 0;
         seen.set(base, n + 1);
-        out.push({ from: block.from + start, to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: this.typed(s, block.text),...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
+        out.push({ from: block.from + start, to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: this.typed(s, words),...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
       }
     });
     return out;

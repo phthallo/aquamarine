@@ -158,6 +158,7 @@ describe("the name of a dot over a day", () => {
     // Inline code is part of the title.
     ["call `mum` on friday", "Add task: call mum, due Fri 18 Dec"],
     ["`gym` with Theo saturday 7pm", "Add event: gym with Theo, Sat 19 Dec, 19:00"],
+    ["lunch with `Theo` friday 1pm is cancelled\n\ndentist friday 3pm", "Add event: dentist, Fri 18 Dec, 15:00"],
     ["on friday call **`mum`**", "Add task: call mum, due Fri 18 Dec"],
     ["call **my `mum`** on friday", "Add task: call my mum, due Fri 18 Dec"],
     ["- [ ] call `mum`, fix `a, b` by friday", "Add task: call mum, fix a, b, due Fri 18 Dec"],
@@ -300,10 +301,9 @@ describe("the day of a task made from the note", () => {
     expect(t.body()?.replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/task-[^)]*\)/, "<$1>")).toBe(saved);
   });
 
-  // The AI reads inline code as U+FFFC.
   it.each<[by: string, rest: string, ai: AiLinks | null, linked: string]>([
     ["the device", " on friday", null, "<call mum> on friday"],
-    ["the AI", " about the rent", [["call \uFFFC\uFFFC\uFFFC about the rent", "Call about the rent", "task"]], "<call mum about the rent>"]
+    ["the AI", " about the rent", [["call mum about the rent", "Call mum about rent", "task"]], "<call mum about the rent>"]
   ])("is linked to the words with inline code in Edit when Auto makes it: %s", async (_, rest, ai, linked) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
     const made = vi.spyOn(RichView.prototype, "dispatch");
@@ -317,6 +317,18 @@ describe("the day of a task made from the note", () => {
     // Auto leaves the caret's own line alone.
     view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)));
     await vi.waitFor(() => expect(t.body()?.replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/task-[^)]*\)/, "<$1>")).toBe(`- [ ] ${linked}\n\nlast line`), { timeout: 8000 });
+    t.screen.dispose!();
+  });
+
+  it("comes without an AI note named after inline code in Edit", async () => {
+    const dispatched = vi.spyOn(RichView.prototype, "dispatch");
+    onTestFinished(() => { dispatched.mockRestore(); });
+    const t = await edit("Trip", "", "Edit", [["cargo test", "Cargo test"], ["long swims", "Swimming"]]);
+    t.screen.el.querySelector<HTMLElement>(".rich-host .ProseMirror")!.focus();
+    const view = await vi.waitFor(() => (dispatched.mock.contexts.at(-1) as RichView | undefined) ?? Promise.reject(new Error("no editor")));
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, fromMarkdown("`cargo test` and notes on long swims\n\nlast line").doc.content));
+    view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)));
+    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["Create note: Swimming"]), { timeout: 8000 });
     t.screen.dispose!();
   });
 
