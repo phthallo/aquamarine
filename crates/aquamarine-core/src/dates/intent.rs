@@ -1953,6 +1953,7 @@ mod tests {
             "gym tonight 7pm",
             "gym every friday 5pm",
             "dinner with sam last night 7pm",
+            "gym 4/5 at 5pm",
         ] {
             assert!(best(line, 2) >= Some(70), "{line}");
         }
