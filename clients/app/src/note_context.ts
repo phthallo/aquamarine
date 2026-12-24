@@ -1,6 +1,7 @@
 import { fieldsWithoutLinks } from "./markdown";
 import { ERRAND } from "./plan_words";
 import { datePhrases } from "./date_phrases";
+import { journalReader } from "./suggestions";
 
 // Whether the tasks and events a note's lines describe are the writer's own.
 // Study notes about a book, a story, test cases, recipes and the like
@@ -241,6 +242,7 @@ export function noteContext(input: { title: string; body: string; people?: strin
   let fences = 0;
   let fence: string | null = null;
   let front = /^---\r?\n/.test(input.body);
+  const read = journalReader();
   input.body.split("\n").forEach((text, i) => {
     if (front) {
       if (i > 0 && /^(?:---|\.\.\.)\s*$/.test(text)) front = false;
@@ -253,7 +255,8 @@ export function noteContext(input: { title: string; body: string; people?: strin
     }
     if (open) { fence = open[1]; fences++; return; }
     const heading = /^ {0,3}#{1,6}\s/.test(text);
-    const line = { text, quote: /^\s*>/.test(text), heading };
+    // Without a journal entry's stamp, as in the editor's blocks.
+    const line = { text: text.slice(read(text).stamp), quote: /^\s*>/.test(text), heading };
     if (heading) sections.push({ heading: lineKey(text), lines: [] });
     sections.at(-1)!.lines.push(line);
     lines.push(line);

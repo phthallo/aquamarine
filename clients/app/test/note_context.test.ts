@@ -161,6 +161,30 @@ const NOTES: { name: string; title: string; body: string; want: Record<string, s
       "- I need to book the room for thursday"
     ].join("\n"),
     want: { "Alice sends the deck friday": "show", "Bob reviews the spec on monday": "show", "I need to book the room for thursday": "auto" }
+  },
+  {
+    name: "journal entries after the time that Capture wrote",
+    title: "2026-11-03",
+    kind: null,
+    body: [
+      "## Plans",
+      "**14:00** swimming friday called off",
+      "",
+      "## Journal",
+      "",
+      "**10:26** gym friday called off",
+      "",
+      "**10:31** dentist friday 3pm is cancelled",
+      "",
+      "**10:40:12** party friday postponed",
+      "",
+      "**10:52** should i call the bank friday?",
+      "",
+      "**11:05** pay rent tomorrow",
+      "",
+      "**11:20** lunch with Alice on thursday"
+    ].join("\n"),
+    want: { "pay rent tomorrow": "auto", "lunch with Alice on thursday": "show" }
   }
 ];
 

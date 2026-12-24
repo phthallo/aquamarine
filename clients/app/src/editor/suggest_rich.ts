@@ -3,26 +3,42 @@ import { Decoration as RichDecoration, DecorationSet as RichDecorations, type Ed
 import type { Node } from "prosemirror-model";
 import { isHistoryTransaction } from "prosemirror-history";
 import { schema, wikiTarget } from "./markdown_doc";
+import { entryAnchor, stampLength } from "../journal";
 import { mergeDateWords } from "../note_links";
-import { MASK, dateSpans, isTodo, type Block } from "../suggestions";
+import { MASK, dateSpans, inJournal, isTodo, type Block } from "../suggestions";
 import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type ValueFrame } from "./line_values";
 import { EMPTY, extraClass, picked, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
 
 // The rich editor's (ProseMirror) suggestions.
 
+const NO_STAMP = { stamp: 0, entry: null };
+
+// The time that Capture wrote, in bold, at the start of a journal entry, and
+// the length it takes there.
+function stampIn(node: Node): { stamp: number; entry: string | null } {
+  const time = node.firstChild;
+  if (!time?.isText || !time.marks.some((m) => m.type === schema.marks.strong)) return NO_STAMP;
+  const line = `**${time.text}**${node.textBetween(time.nodeSize, node.content.size, "", MASK)} `;
+  return { stamp: Math.min(Math.max(stampLength(line) - "****".length, 0), node.content.size), entry: entryAnchor(line) };
+}
+
 // The text blocks of a rich document, without code blocks. Linked and code
-// text and inline nodes (wikilinks, references, breaks) are masked.
+// text and inline nodes (wikilinks, references, breaks) are masked. A journal
+// entry's block starts after the time that Capture wrote.
 export function richBlocks(doc: Node): Block[] {
   const blocks: Block[] = [];
+  let journal = false;
   doc.descendants((node, pos, parent) => {
     if (!node.isTextblock) return true;
     if (node.type.spec.code) return false;
+    if (parent === doc && node.type === schema.nodes.heading) journal = inJournal(journal, node.attrs.level as number, node.textContent);
+    const { stamp, entry } = journal && parent === doc && node.type === schema.nodes.paragraph ? stampIn(node) : NO_STAMP;
     let text = "";
     let struck = node.childCount > 0;
     const linked: NonNullable<Block["linked"]> = [];
     const code: { at: number; text: string }[] = [];
-    node.forEach((child) => {
-      if (child.isText && child.text!.trim() && !child.marks.some((m) => m.type === schema.marks.strike)) struck = false;
+    node.forEach((child, _, i) => {
+      if (child.isText && child.text!.trim() && !(stamp && i === 0) && !child.marks.some((m) => m.type === schema.marks.strike)) struck = false;
       const hidden = !child.isText || child.marks.some((m) => m.type === schema.marks.link || m.type === schema.marks.code);
       const mark = child.marks.find((m) => m.type === schema.marks.link);
       if (child.type === schema.nodes.reference) linked.push({ at: text.length, size: child.nodeSize, text: String(child.attrs.label), href: String(child.attrs.href) });
@@ -37,7 +53,9 @@ export function richBlocks(doc: Node): Block[] {
       }
       text += hidden ? MASK.repeat(child.nodeSize) : child.text!;
     });
-    const words = code.reduce((all, c) => all.slice(0, c.at) + c.text + all.slice(c.at + c.text.length), text);
+    const words = code.reduce((all, c) => all.slice(0, c.at) + c.text + all.slice(c.at + c.text.length), text).slice(stamp);
+    text = text.slice(stamp);
+    for (const l of linked) l.at -= stamp;
     const box = parent?.type === schema.nodes.list_item && parent.attrs.checked === false && parent.firstChild === node;
     const task = box || isTodo(text);
     const at = doc.resolve(pos);
@@ -45,7 +63,7 @@ export function richBlocks(doc: Node): Block[] {
     for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
     const shape = level ? { level } : node.type === schema.nodes.heading ? { heading: node.attrs.level as number } : {};
     const checked = parent?.type === schema.nodes.list_item && parent.attrs.checked === true && parent.firstChild === node;
-    blocks.push({ from: pos + 1, text, ...(code.length ? { words } : {}), task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(linked.length ? { linked } : {}) });
+    blocks.push({ from: pos + 1 + stamp, text, ...(code.length ? { words } : {}), task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(entry ? { entry } : {}), ...(linked.length ? { linked } : {}) });
     return false;
   });
   return blocks;

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import { contextText, findSuggestions, noteDay, noteStructure, sourceBlocks, SuggestionTracker, taskAt, TASK_AT, Vocabulary, HOLD, type Known } from "../src/suggestions";
+import { contextText, findSuggestions, noteDay, noteStructure, sourceBlocks, SuggestionTracker, taskAt, TASK_AT, Vocabulary, HOLD, type Block, type Known } from "../src/suggestions";
 import { sentenceTitle } from "../src/suggest_card";
 import { richBlocks, richSuggestions } from "../src/editor/suggest_rich";
 import type { SuggestHooks } from "../src/editor/suggest";
@@ -118,6 +118,23 @@ describe("finding suggestions", () => {
     const want = date ? [date] : [];
     expect(dates(sourceBlocks(line))).toEqual(want);
     expect(dates(richBlocks(fromMarkdown(line).doc))).toEqual(want);
+  });
+
+  it.each([
+    ["a picture", "## Journal\n\n**10:26** ![[photo.png]]", []],
+    ["a picture, in a shared workspace", "## Journal\n\n**10:26 · Ada** ![[photo.png]]", []],
+    ["a file or a recording", "## Journal\n\n**10:26:07** [[clip.m4a]]", []],
+    ["words under a picture", "## Journal\n\n**10:26** ![[photo.png]]\ndentist friday 3pm", ["friday 3pm"]],
+    ["words", "## Journal\n\n**10:26** dentist friday 3pm", ["friday 3pm"]],
+    ["words after another heading", "## Journal\n\n### Morning\n\n**10:26** dentist friday 3pm", ["friday 3pm"]],
+    ["nothing left after it", "## Journal\n\n**10:26**", []],
+    ["a typed time in the Journal", "## Journal\n\n3pm dentist", ["3pm"]],
+    ["a bold time in another section", "## Journal\n\n## Plan\n\n**14:00** lunch", ["14:00"]]
+  ])("never offers the time that Capture wrote before a journal entry: %s", (_, note, want) => {
+    const { doc } = fromMarkdown(note);
+    const at = (blocks: Block[]) => blocks.flatMap((b) => findSuggestions(b.text, vocab, TUESDAY).filter((s) => s.kind === "date").map((s) => [b.from + s.from, b.from + s.to] as const));
+    expect(at(sourceBlocks(note)).map(([from, to]) => note.slice(from, to))).toEqual(want);
+    expect(at(richBlocks(doc)).map(([from, to]) => doc.textBetween(from, to))).toEqual(want);
   });
 
   it.each([

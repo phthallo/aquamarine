@@ -4,6 +4,7 @@ import { convertsTime } from "./line_values/zones";
 import { wasmLoaded } from "./wasm";
 import { isoDate } from "./format";
 import { typoDistance, typoName } from "./fuzzy";
+import { entryAnchor, stampLength } from "./journal";
 import { dateWordSpans } from "./note_links";
 import { ERRAND, INTENT, isDeadline, NOT_INTENT, OCCASION, opensPlan, PLAN_WORD } from "./plan_words";
 import { clauseBounds, sentenceBounds, TABLE_ROW, type Span } from "./suggest_card";
@@ -345,7 +346,8 @@ function spansIn(text: string) {
 // `text`, at their offsets and with the length they take there.
 // `words` is `text` with the inline code that the rich editor masks in it, at
 // the same offsets: what titles are made of.
-export interface Block { from: number; text: string; words?: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
+// `entry` is the time in the stamp of the journal entry it is part of.
+export interface Block { from: number; text: string; words?: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; entry?: string; linked?: { at: number; size: number; text: string; href: string }[] }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested
@@ -666,8 +668,31 @@ const planned = (sentence: string) => isTodo(sentence) || OCCASION.test(sentence
 
 const TABLE_DASHES = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 
+// Whether the lines under a heading are in the Journal section, given whether
+// those above it are (`before`).
+export const inJournal = (before: boolean, level: number, title: string) => (level > 2 ? before : level === 2 && /^journal$/i.test(title.trim()));
+
+// Reads a note's lines in order. For each: the length of the stamp that
+// Capture wrote before a journal entry's words, and the time in the stamp of
+// the entry that the line is part of.
+export function journalReader() {
+  let journal = false;
+  let entry: string | null = null;
+  return (line: string) => {
+    const heading = line.match(/^ {0,3}(#{1,6})\s/);
+    if (heading) journal = inJournal(journal, heading[1].length, line.slice(heading[0].length));
+    // The space also matches a stamp with nothing after it.
+    const stamped = `${line} `;
+    const stamp = journal ? Math.min(stampLength(stamped), line.length) : 0;
+    if (stamp) entry = entryAnchor(stamped);
+    else if (heading || !line.trim() || line.startsWith(">")) entry = null;
+    return { stamp, entry };
+  };
+}
+
 // The blocks of Markdown source text, one per line, without the frontmatter
-// and fenced code, which are never matched.
+// and fenced code, which are never matched. A journal entry's block starts
+// after the time that Capture wrote.
 export function sourceBlocks(doc: string): Block[] {
   const blocks: Block[] = [];
   let at = 0;
@@ -676,6 +701,7 @@ export function sourceBlocks(doc: string): Block[] {
   const lines = doc.split("\n");
   // In a table below its line of dashes, whose rows may have no outer pipes.
   let table = false;
+  const read = journalReader();
   lines.forEach((line, i) => {
     const from = at;
     at += line.length + 1;
@@ -694,9 +720,11 @@ export function sourceBlocks(doc: string): Block[] {
     const task = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+\[ \]\s)/);
     const item = line.match(/^([\t ]*)(?:[-*+]|\d+[.)])\s/);
     const heading = line.match(/^ {0,3}(#{1,6})\s/);
-    const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(line);
+    const { stamp, entry } = read(line);
+    const text = line.slice(stamp);
+    const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(text);
     const ticked = /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s/.test(line);
-    blocks.push({ from, text: line, task: !done && (!!task || isTodo(line)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}) });
+    blocks.push({ from: from + stamp, text, task: !done && (!!task || isTodo(text)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}), ...(entry ? { entry } : {}) });
   });
   return blocks;
 }
