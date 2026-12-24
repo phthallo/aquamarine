@@ -73,7 +73,7 @@ The widget is blank until the first answer. When that request fails it reads "Wo
 
 A finished row has the icon and the title of a running row, the result, and when the run ended ("5 min ago"). The result is the first of these that applies:
 
-1. "Retries in 5 min", in bold, when it failed and the server runs it once more;
+1. "Tries again in 5 min", in bold, when it failed and the server runs it once more;
 2. "Failed", in bold red;
 3. "Needs an answer", in bold, when it ended with a question to the member that is in "Needs you";
 4. "2 to review", or "2 to review, 1 failed" when a change could not be made, in bold, while changes it proposed are not decided;
@@ -88,11 +88,11 @@ A finished row has the icon and the title of a running row, the result, and when
 
 The [Runs tab](../workflows.md#the-runs-tab) uses the same words for one run. A row here counts the whole session.
 
-A conversation or a session is one row with the title of its last run, and the changes of all its runs are counted. A run that failed has a second line with the error's first line, and then "2 to review" when it also left changes to decide: "No model key. 2 to review". Where the line is short, the error is cut and "2 to review" stays whole. A run with changes has a second line that names the first one to review, else the first that failed, else the first that a device has yet to save, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "2 to review. ", "1 failed. " or "2 to review, 1 failed. " on a row that reads "Needs an answer". A row that reads "2 changes, 1 failed" has "Stopped. " or "Waiting for a device. " there when that is so too. A stopped run that changed nothing has "Notification sent" or "2 notifications sent" on its second line. Other rows have one line. The AI's reply is not shown.
+A conversation or a session is one row with the title of its last run, and the changes of all its runs are counted. A run that failed has a second line with the cause (the error's first line, or "Step 2 stopped: …" without what the steps before it gave), and then "2 to review" when it also left changes to decide: "No model key. 2 to review". Where the line is short, the error is cut and "2 to review" stays whole. A run with changes has a second line that names the first one to review, else the first that failed, else the first that a device has yet to save, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "2 to review. ", "1 failed. " or "2 to review, 1 failed. " on a row that reads "Needs an answer". A row that reads "2 changes, 1 failed" has "Stopped. " or "Waiting for a device. " there when that is so too. A stopped run that changed nothing has "Notification sent" or "2 notifications sent" on its second line. Other rows have one line. The AI's reply is not shown.
 
-A workflow's runs that left nothing (no change made, failed or to review, no notification, no question and no retry to come) are one row at the place of the latest, with "×3" beside the workflow's name. Those that read "Dismissed" are another such row, those that read "Undone" another, and those that failed with the same first line of the error and left nothing another.
+A workflow's runs that left nothing (no change made, failed or to review, no notification, no question and no retry to come) are one row at the place of the latest, with "×3" beside the workflow's name. Those that read "Dismissed" are another such row, those that read "Undone" another, and those that failed with the same cause and left nothing another.
 
-Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with that question in view and focused; the question is dismissed there, not on the row. Pressing another row of a workflow or an agent opens that workflow with its runs. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History.
+Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with that question in view and focused; the question is dismissed there, not on the row. Pressing another row of a workflow or an agent opens that workflow with its runs, and at the run when it failed. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History, where a failed run is opened and in view.
 
 ## The server
 
@@ -132,7 +132,7 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with t
 | `proposed` | How many other changes it proposed that are not decided. |
 | `waiting` | How many of its changes wait for a review in "Needs you". The changes of a workflow on Suggest are not counted: they show where they apply. |
 | `change` | `{tool, remote, summary}` of the first change in `proposed`, else of the first in `failed`, else of the first in `saving`, else of the first in `made`, else null. The summary is cut to 120 characters. |
-| `summary` | The first line of the error of a failed run, cut to 120 characters, else empty. |
+| `summary` | The cause of a failed run, cut to 120 characters, else empty. |
 
 `GET /api/v1/live` sends the event `working` with no contents to the member's full sessions when the answer changed, with AI on or off. Its `ready` event has `working: true` for a session that gets them.
 

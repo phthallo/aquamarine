@@ -1882,7 +1882,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       runs++;
       conversations.set(`r${runs}`, body.conversation_id || `r${runs}`);
     }
-    const run = (status, id = `r${runs}`) => ({ id, conversation_id: conversations.get(id) || id, prompt, reply, status, error: null, question: null, ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
+    const run = (status, id = `r${runs}`) => ({ id, conversation_id: conversations.get(id) || id, prompt, reply, status, error: null, question: null, created_at: "2026-11-01T00:00:00Z", ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
     if (path === "/ai/runs" && method === "POST") return json(run("running"), 202);
     const polled = path.match(/^\/ai\/runs\/(r\d+)$/);
     if (polled) { listed = true; return json(run("done", polled[1])); }

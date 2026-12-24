@@ -170,12 +170,12 @@ describe("device workflows", () => {
     ["sends a request once more without any thinking when the provider refuses the thinking of an earlier step, and leaves the provider's own reason, which can quote a note, out of the run's error",
       { type: "thinking", thinking: "", signature: "s" }, "Invalid value: 'Priya biopsy'",
       [["text"], ["text", "thinking", "tool_use", "tool_result"], ["text", "tool_use", "tool_result"]],
-      "api.anthropic.com returned an error (400)."],
+      "api.anthropic.com returned an error (400).", "refused"],
     ["does not send a request again when it had no thinking to leave out",
       { type: "text", text: "Adding it." }, "messages.1: Expected a `thinking` block",
       [["text"], ["text", "text", "tool_use", "tool_result"]],
-      "api.anthropic.com returned an error (400): it refused the model's earlier steps. Try again."]
-  ])("%s", async (_, first, reason, sent, error) => {
+      "api.anthropic.com returned an error (400): it refused the model's earlier steps.", "thinking"]
+  ])("%s", async (_, first, reason, sent, error, cause) => {
     const base = "https://api.anthropic.com";
     const server = fakeServer({
       workflows: [{ ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z" }],
@@ -201,7 +201,7 @@ describe("device workflows", () => {
 
     expect(roles).toEqual(sent);
     const finished = server.state.requests.filter((r: { path: string }) => r.path === "/ai/runs/wr1/finish").map((r: { body: unknown }) => r.body);
-    expect(finished).toEqual([{ reply: null, failed: true, error }]);
+    expect(finished).toEqual([{ reply: null, failed: true, error, failure: { cause, status: 400, kind: "invalid_request_error", request_id: "", tool: "tasks_create" } }]);
     store.stop();
   });
 
@@ -222,7 +222,10 @@ describe("device workflows", () => {
     await runDueWorkflows(store);
 
     const finished = server.state.requests.filter((r: { path: string }) => r.path === "/ai/runs/wr1/finish").map((r: { body: unknown }) => r.body);
-    expect(finished).toEqual([{ reply: null, failed: true, error: "api.openai.com returned an error (429): the account's credit balance is too low." }]);
+    expect(finished).toEqual([{
+      reply: null, failed: true, error: "api.openai.com returned an error (429): the account's credit balance is too low.",
+      failure: { cause: "balance", status: 429, kind: "insufficient_quota", request_id: "" }
+    }]);
     store.stop();
   });
 
@@ -548,6 +551,9 @@ describe("device workflows", () => {
     expect(claimed).toEqual(["/workflows/d1/claim"]);
     expect(toProvider).toEqual([]);
     expect(calls).toHaveLength(2);
-    expect(finished).toEqual([{ reply: null, failed: true, error: "Step 1: tasks_create done\nStep 2 stopped: Step 2's arguments are not the saved ones with the earlier outputs filled in" }]);
+    expect(finished).toEqual([{
+      reply: null, failed: true, error: "Step 1: tasks_create done\nStep 2 stopped: Step 2's arguments are not the saved ones with the earlier outputs filled in",
+      failure: { step: 2, tool: "notes_append" }
+    }]);
   });
 });

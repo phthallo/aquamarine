@@ -6,7 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use aquamarine_core::api::ai::{Provider, TestResult};
-use aquamarine_core::provider_error::{self, Cause, Endpoint};
+use aquamarine_core::failure::Failure;
+use aquamarine_core::provider_error::{self, Endpoint};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
@@ -805,9 +806,8 @@ fn refused(to: &Endpoint, reply: &stream::Reply, body: &str) -> Failed {
         "an AI provider answered with an error"
     );
     Failed {
+        failure: Box::new(Failure::of(&error, status)),
         message: error.message,
-        passing: error.cause.passing(),
-        thinking: error.cause == Cause::Thinking,
     }
 }
 
@@ -913,7 +913,7 @@ mod tests {
             };
             let error = refused(&to, &reply, "{}");
             assert!(error.message.contains(said), "{}", error.message);
-            assert_eq!(error.passing, passing, "{said}");
+            assert_eq!(error.passing(), passing, "{said}");
         }
     }
 

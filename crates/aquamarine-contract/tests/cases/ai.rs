@@ -169,6 +169,7 @@ pub const CASES: &[Case] = &[
         "ai/workflows-pause-after-failures",
         workflow_pause_after_failures,
     ),
+    case("ai/run-tried-again-once", failed_run_is_tried_again_once),
     case("ai/workflows-steps", workflow_steps),
     case("ai/workflows-relative-starts", workflow_relative_starts),
     case("ai/workflows-event-end-starts", workflow_event_end_starts),
@@ -5542,10 +5543,7 @@ fn capture_without_text(env: &Env) -> Outcome {
 
         let asked = ws.post("/ai/runs", json!({ "prompt": "what's on tomorrow?" }))?;
         let asked = finished(&ws, &aquamarine_contract::id_of(&asked.body)?)?;
-        asked.same(
-            "/reply",
-            json!("The model sent an empty answer. Try again."),
-        )
+        asked.same("/reply", json!("The model sent an empty answer."))
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
@@ -5683,10 +5681,7 @@ fn device_proposal_without_text(env: &Env) -> Outcome {
     done.same("/actions/0/status", json!("proposed"))?;
 
     let (silent, _) = ask("What's on today?", None)?;
-    finish(&silent)?.same(
-        "/reply",
-        json!("The model sent an empty answer. Try again."),
-    )?;
+    finish(&silent)?.same("/reply", json!("The model sent an empty answer."))?;
 
     let (stopped, _) = ask("Add weeding", None)?;
     propose(&stopped)?;
@@ -8596,6 +8591,9 @@ fn workflow_refusals(env: &Env) -> Outcome {
     listed.same("/2/id", json!(stale))?;
     listed.same("/2/status", json!("failed"))?;
     listed.same("/2/error", json!("The run stopped before it finished."))?;
+    if !listed.at("/2/failure/at").is_string() {
+        return Err("the stopped run has no failure record".into());
+    }
     ws.get("/workflows")?.same("/0/failures", json!(3))
 }
 
@@ -9762,6 +9760,131 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         return Err("a resumed workflow has no next start".into());
     }
     ws.get("/needs")?.same("/items", json!([]))
+}
+
+/// Two requests at once to try `run` again: one starts a run, whose id this
+/// answers, and the other is refused.
+fn try_again_twice(ws: &Workspace, path: &str, body: &Value) -> Result<String, String> {
+    let answers = std::thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(|| ws.post(path, body.clone())));
+        both.map(|one| {
+            one.join()
+                .unwrap_or_else(|_| Err("a request panicked".into()))
+        })
+    });
+    let mut started = None;
+    let mut refused = 0;
+    for answer in answers {
+        let answer = answer?;
+        if matches!(answer.status, 201 | 202) {
+            let id = [answer.at("/run_id"), answer.at("/id")]
+                .into_iter()
+                .find_map(Value::as_str);
+            started = id.map(str::to_string);
+        } else {
+            answer.refused(409, "This run was already tried again.")?;
+            refused += 1;
+        }
+    }
+    match started {
+        Some(run) if refused == 1 => Ok(run),
+        _ => Err(format!("{refused} of 2 requests were refused")),
+    }
+}
+
+/// A failed run of a workflow or a chat can be tried again until another try
+/// of it waits, runs or has ended well, whether the server or the member
+/// started that one.
+fn failed_run_is_tried_again_once(env: &Env) -> Outcome {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let down = Arc::new(AtomicBool::new(true));
+    let port = free_port()?;
+    let fails = down.clone();
+    let listener = listen_with(port, Arc::default(), stop.clone(), move |_, _| {
+        if fails.load(Ordering::Relaxed) {
+            (503, "{}")
+        } else {
+            (200, REPLY[0])
+        }
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "News", "instructions": "Summarise the news." }),
+        )?;
+        let run_path = format!("/workflows/{id}/run");
+        let runs_path = format!("/workflows/{id}/runs");
+        // A run of the workflow that failed, whose automatic retry waits.
+        let fail = || -> Result<String, String> {
+            down.store(true, Ordering::Relaxed);
+            let started = ws.post(&run_path, json!({}))?;
+            started.status(201)?;
+            let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+            finished(&ws, run)?.same("/status", json!("failed"))?;
+            Ok(run.to_string())
+        };
+        let refused = |path: &str, body: Value| {
+            ws.post(path, body)?
+                .refused(409, "This run was already tried again.")
+        };
+        let automatic = |run: &str| -> Result<String, String> {
+            run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
+            let runs = ws.get(&runs_path)?;
+            runs.same("/0/retry_of", json!(run))?;
+            Ok(runs.at("/0/id").as_str().ok_or("no runs")?.to_string())
+        };
+
+        // The automatic retry ends well.
+        let run = fail()?;
+        refused(&run_path, json!({ "retries": run }))?;
+        down.store(false, Ordering::Relaxed);
+        let retry = automatic(&run)?;
+        finished(&ws, &retry)?.same("/status", json!("done"))?;
+        refused(&run_path, json!({ "retries": run }))?;
+        ws.get(&runs_path)?.same("/1/tried_again", json!(true))?;
+        ws.post(&run_path, json!({ "retries": retry }))?
+            .refused(409, "Only a failed run can be tried again.")?;
+
+        // The automatic retry fails too, and the member's own ends well.
+        let run = fail()?;
+        let retry = automatic(&run)?;
+        finished(&ws, &retry)?.same("/status", json!("failed"))?;
+        ws.get(&runs_path)?.same("/0/tried_again", Value::Null)?;
+        down.store(false, Ordering::Relaxed);
+        let own = try_again_twice(&ws, &run_path, &json!({ "retries": retry }))?;
+        finished(&ws, &own)?.same("/status", json!("done"))?;
+        for tried in [&run, &retry] {
+            refused(&run_path, json!({ "retries": tried }))?;
+        }
+        let runs = ws.get(&runs_path)?;
+        runs.same("/0/retry_of", json!(run))?;
+        runs.same("/1/tried_again", json!(true))?;
+        runs.same("/2/tried_again", json!(true))?;
+
+        // A chat has no automatic retry.
+        down.store(true, Ordering::Relaxed);
+        let asked = ws.post("/ai/runs", json!({ "prompt": "what's on?" }))?;
+        let run = aquamarine_contract::id_of(&asked.body)?;
+        finished(&ws, &run)?.same("/status", json!("failed"))?;
+        down.store(false, Ordering::Relaxed);
+        let again = json!({ "prompt": "what's on?", "retries": run });
+        let own = try_again_twice(&ws, "/ai/runs", &again)?;
+        finished(&ws, &own)?.same("/status", json!("done"))?;
+        refused("/ai/runs", again)?;
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/tried_again", json!(true))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 /// A workflow of up to 8 steps, each one tool with fixed arguments or AI

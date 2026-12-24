@@ -30,18 +30,19 @@ export function shortWhen(iso: string, timeFormat?: string, tz?: string) {
   return day === today ? fmtTime(iso, timeFormat, tz) : dayLabel(day, today);
 }
 
-// How a run stands, in a few words, and whether its row starts open. `text` is
-// the `result` with what else came of the run (`also`).
-export function runState(store: Store, r: AiRun): { text: string; result: string; also?: string | undefined; tone?: "warn" | "error"; open?: boolean } {
+// How a run stands, in a few words, and whether it waits for the member (`open`,
+// so its row starts open). `text` is the `result` with what else came of the run (`also`).
+export function runState(store: Store, r: AiRun): { text: string; result: string; also?: string | undefined; tone?: "warn" | "error"; open: boolean } {
   const latest = r.actions.map((a) => store.ai.latest(a));
   const count = (wanted: (a: AiAction) => boolean) => latest.filter(wanted).length;
   const saved = (a: AiAction) => a.status === "applied" || (a.status === "proposed" && !!a.auto_apply);
   const told = (a: AiAction) => a.tool === "notify_me";
+  const proposed = count((a) => a.status === "proposed" && !a.auto_apply);
   const { text, tone, also } = runResult({
     status: r.status === "cancelled" ? "stopped" : r.status,
     retrying: r.retrying,
     asks: r.asks,
-    proposed: count((a) => a.status === "proposed" && !a.auto_apply),
+    proposed,
     failed: count((a) => a.status === "failed"),
     made: count((a) => saved(a) && !told(a)),
     saving: count((a) => a.status === "proposed" && saved(a) && !told(a)),
@@ -54,7 +55,8 @@ export function runState(store: Store, r: AiRun): { text: string; result: string
     text: more ? `${text}, ${more}` : text,
     result: text,
     also: more,
-    ...(tone === "review" ? { tone: "warn", open: true } : tone === "failed" && { tone: "error", open: true })
+    open: proposed > 0 || !!r.asks,
+    ...(tone === "review" ? { tone: "warn" } : tone === "failed" && { tone: "error" })
   };
 }
 

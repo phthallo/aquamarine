@@ -156,7 +156,8 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
   const rows = () => props.items.map((run) => ({ id: rowId(run), group: run.group_id, run }));
   const open = (item: FinishedItem) => {
     props.onOpen?.();
-    if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}`);
+    const run = item.status === "failed" ? `run=${item.id}` : "";
+    if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}${run && `&${run}`}`);
     if (item.waiting || item.asks) {
       setQuestionToShow(item.asks ? item.id : null);
       setTodayTab("needs");
@@ -164,7 +165,7 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
     }
     const thread = props.store.ai.threads.find((t) => t.runs.some((r) => r.id === item.id));
     if (thread && props.nav.aiThread) props.nav.aiThread(thread.id);
-    else props.nav.go("settings/history");
+    else props.nav.go(`settings/history${run && `?${run}`}`);
   };
   return (
     <WorkList class="uc-work-ended-list" items={rows()} after={() => props.after?.()}>

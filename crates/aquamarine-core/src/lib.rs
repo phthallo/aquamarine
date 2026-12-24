@@ -9,6 +9,7 @@ pub mod csv;
 pub mod dates;
 mod error;
 pub mod estimate;
+pub mod failure;
 #[cfg(feature = "dates")]
 pub mod ics;
 pub mod ink;

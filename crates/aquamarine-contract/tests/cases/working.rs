@@ -341,6 +341,8 @@ fn same_failures(env: &Env) -> Outcome {
         sqlx::query("UPDATE ai_runs SET context = '{\"retrying\": true}' WHERE id = $1")
             .bind(retrying),
     )?;
+    let step = fail(17, "Step 1: Monday's notes\nStep 2 stopped: No model.")?;
+    fail(18, "Step 1: Sunday's notes\nStep 2 stopped: No model.")?;
     expect(
         rows(&ws, &["id", "status", "summary", "runs", "retrying"])?,
         vec![
@@ -361,6 +363,13 @@ fn same_failures(env: &Env) -> Outcome {
             json!([other.to_string(), "failed", "No model.", 1, false]),
             json!([idle.to_string(), "done", "", 1, false]),
             json!([retrying.to_string(), "failed", "No model.", 1, true]),
+            json!([
+                step.to_string(),
+                "failed",
+                "Step 2 stopped: No model.",
+                2,
+                false
+            ]),
         ],
     )
 }

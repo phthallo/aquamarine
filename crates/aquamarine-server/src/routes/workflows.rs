@@ -5,6 +5,7 @@
 //! mode as the workflow's owner.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use aquamarine_core::failure::Failure as RunFailure;
 use aquamarine_core::workflow_steps::{self, INPUT_TO_TOOL, Step};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -2346,6 +2347,13 @@ async fn run_now(
         }
     }
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
+    let retry_of = runs::may_repeat(
+        &mut tx,
+        (ctx.account.id, ctx.user.id),
+        Some(workflow.id),
+        sent.retries.as_ref(),
+    )
+    .await?;
     // A device walks the steps itself, with no notes for the server's loop.
     if (workflow.steps.is_some() || workflow.tool.is_some()) && notes.is_some() {
         return Err(params::invalid(&[STEPS_ON_DEVICE.to_string()]));
@@ -2466,6 +2474,16 @@ async fn run_now(
             start(&mut tx, workflow.id, now, sent, run_id).await?
         }
     };
+    if let (Some(first), Started::Run(run) | Started::Failed { run, .. }) = (retry_of, &started) {
+        sqlx::query(
+            "UPDATE ai_runs SET context = context || jsonb_build_object('retry_of', $2::text) \
+             WHERE id = $1",
+        )
+        .bind(run)
+        .bind(first)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     let unprocessable = |body: Value| (StatusCode::UNPROCESSABLE_ENTITY, Json(body));
     Ok(match started {
@@ -2622,6 +2640,8 @@ struct RunSent {
     context: Option<Value>,
     driver: Option<Value>,
     asked: Option<Value>,
+    /// The failed run that this one runs again.
+    retries: Option<Value>,
 }
 
 impl RunSent {
@@ -4890,8 +4910,8 @@ async fn begin(
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, error, transcript, created_at, updated_at, \
-         started_by, started_soon, session_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $1, $7, $8, $9, '[]'::jsonb, $10, $10, $11, $12, $13)",
+         started_by, started_soon, session_id, failure) VALUES ($1, $2, $3, $4, $5, $6, $1, $7, \
+         $8, $9, '[]'::jsonb, $10, $10, $11, $12, $13, $14)",
     )
     .bind(run)
     .bind(user)
@@ -4913,6 +4933,7 @@ async fn begin(
     .bind(started_by.as_ref().map(|(by, _)| by))
     .bind(started_by.as_ref().map(|(_, soon)| soon))
     .bind(session.as_ref().map(|s| s.id))
+    .bind(provider.as_ref().err().map(|e| said_failure(e, now)))
     .execute(&mut *conn)
     .await?;
     // Whoever started it: the server, the device that claimed the request, or
@@ -5281,8 +5302,8 @@ pub(super) async fn save_not_started(
     };
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
-         workflow_id, status, error, transcript, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $1, $6, 'failed', $7, '[]'::jsonb, $8, $8)",
+         workflow_id, status, error, transcript, created_at, updated_at, failure) \
+         VALUES ($1, $2, $3, $4, $5, $1, $6, 'failed', $7, '[]'::jsonb, $8, $8, $9)",
     )
     .bind(run)
     .bind(user)
@@ -5292,10 +5313,17 @@ pub(super) async fn save_not_started(
     .bind(workflow)
     .bind(error)
     .bind(now)
+    .bind(said_failure(error, now))
     .execute(&mut *conn)
     .await?;
     ended(conn, run).await?;
     Ok(())
+}
+
+/// The `failure` of a run that ended with `error` outside its own loop, or
+/// never started.
+pub(crate) fn said_failure(error: &str, now: NaiveDateTime) -> Value {
+    RunFailure::said(error).saved(time::json(now, Tz::UTC))
 }
 
 /// The next run a workflow's unread changes start, and the cursor that read
@@ -7063,13 +7091,20 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     };
     let mut tx = pool.begin().await?;
-    let found: Option<(Uuid, bool)> = sqlx::query_as(
-        "SELECT w.id, w.enabled FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
-         WHERE r.id = $1 AND r.context ? 'retrying' FOR UPDATE OF w",
+    // The run first and then its workflow, in the order that a run's end and
+    // `runs::may_repeat` lock them.
+    let workflow: Option<Uuid> = sqlx::query_scalar(
+        "SELECT workflow_id FROM ai_runs WHERE id = $1 AND workflow_id IS NOT NULL \
+         AND context ? 'retrying' FOR UPDATE",
     )
     .bind(failed)
     .fetch_optional(&mut *tx)
     .await?;
+    let found: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, enabled FROM workflows WHERE id = $1 FOR UPDATE")
+            .bind(workflow)
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((workflow, enabled)) = found else {
         return Ok(());
     };
@@ -7117,11 +7152,23 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     Ok(())
 }
 
+/// What a notice, which may reach a phone's lock screen, says of a failed
+/// run's `error`: the cause without the step outputs. A tool may quote its
+/// arguments, and from the second step on those can hold text that a model
+/// wrote, so an unknown cause there only names the step.
+fn told_cause(error: &str, failure: Option<&Value>) -> String {
+    let failure = failure.unwrap_or(&Value::Null);
+    match failure["step"].as_u64() {
+        Some(step) if step > 1 && failure["cause"].is_null() => format!("Step {step} stopped."),
+        _ => workflow_steps::cause(error).to_string(),
+    }
+}
+
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     // An ask in place is answered in the note the member has open: it notifies
     // nobody, and its failures pause nothing.
     let row = sqlx::query(&format!(
-        "SELECT ended.status, ended.error, w.id, w.account_id, w.user_id, w.name, \
+        "SELECT ended.status, ended.error, ended.failure, w.id, w.account_id, w.user_id, w.name, \
          EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = ended.id AND {}) AS waiting \
          FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
          AND NOT ended.context ?| array['replay', 'retrying', 'in_place']",
@@ -7134,8 +7181,12 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     let workflow: Uuid = row.try_get("id")?;
     let account: Uuid = row.try_get("account_id")?;
     let name: String = row.try_get("name")?;
-    let path = path(account, workflow);
-    let (kind, title, body) = match row.try_get("status")? {
+    let status: RunStatus = row.try_get("status")?;
+    let mut path = path(account, workflow);
+    if matches!(status, RunStatus::Failed) {
+        path.push_str(&format!("&run={run}"));
+    }
+    let (kind, title, body) = match status {
         RunStatus::Done => {
             sqlx::query("UPDATE workflows SET failures = 0 WHERE id = $1")
                 .bind(workflow)
@@ -7189,7 +7240,9 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             .fetch_optional(&mut *conn)
             .await?;
             let Some(paused) = paused else { return Ok(()) };
+            let failure: Option<Value> = row.try_get("failure")?;
             let error: Option<String> = row.try_get("error")?;
+            let error = error.map(|error| told_cause(&error, failure.as_ref()));
             if paused {
                 // The hint goes first: a long error is cut at 200 characters.
                 let body = match error {

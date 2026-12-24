@@ -15,9 +15,9 @@ export abstract class StoreSearch extends StoreNotifications {
   // Asks the AI. Where notes are end-to-end encrypted the server can't read
   // the note titled "memory", so its text goes with the request; the server
   // reads it only in a one-member workspace and keeps it until the run ends.
-  async aiRun(prompt: string, context: AiContext, conversationId?: string) {
+  async aiRun(prompt: string, context: AiContext, conversationId?: string, retries?: string) {
     const memory = await this.sealedMemory().catch(() => undefined);
-    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId);
+    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId, retries);
   }
   get shared() { return this.members.length > 1; }
   // Whether a task is for the signed-in member: theirs, or nobody's. Without

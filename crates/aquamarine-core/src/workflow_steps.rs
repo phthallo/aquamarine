@@ -173,15 +173,47 @@ pub fn reply(outputs: &[String]) -> String {
 }
 
 /// The error of a run whose next step stopped with `message`, after the
-/// outputs of the steps before it.
+/// outputs of the steps before it. The last line is the cause.
 pub fn stopped(outputs: &[String], message: &str) -> String {
     let mut said: Vec<String> = outputs
         .iter()
         .enumerate()
         .map(|(i, output)| format!("Step {}: {}", i + 1, output.trim()))
         .collect();
+    let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
     said.push(format!("Step {} stopped: {message}", outputs.len() + 1));
     said.join("\n")
+}
+
+/// The cause in a run's `error`: the line that [`stopped`] ends with, or
+/// else the first line. ../aquamarine-server/src/routes/working.rs and
+/// clients/app/src/run_result.ts find the same line.
+pub fn cause(error: &str) -> &str {
+    stop_line(error).unwrap_or_else(|| error.trim().lines().next().unwrap_or_default().trim())
+}
+
+fn stop_line(error: &str) -> Option<&str> {
+    let last = error.trim().lines().last()?;
+    let (number, _) = last.strip_prefix("Step ")?.split_once(" stopped: ")?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(last)
+}
+
+/// A run's `error` in at most `limit` characters. The step outputs are cut
+/// before the cause is.
+pub fn shorten(error: &str, limit: usize) -> String {
+    let error = error.trim();
+    if error.chars().count() <= limit {
+        return error.to_string();
+    }
+    let Some(cause) = stop_line(error) else {
+        return error.chars().take(limit).collect();
+    };
+    let room = limit.saturating_sub(cause.chars().count() + 2);
+    if room == 0 {
+        return cause.chars().take(limit).collect();
+    }
+    let outputs: String = error.chars().take(room).collect();
+    format!("{}…\n{cause}", outputs.trim_end())
 }
 
 /// What an AI step's model is told: an agent's `preamble`, the step's
@@ -397,6 +429,20 @@ mod tests {
             stopped(&["Done: a. ".into()], "Refused."),
             "Step 1: Done: a.\nStep 2 stopped: Refused."
         );
+    }
+
+    #[test]
+    fn a_long_error_loses_step_outputs_before_its_cause() {
+        let error = stopped(&["word".repeat(200)], "Bad date:\n  use YYYY-MM-DD.");
+        assert_eq!(cause(&error), "Step 2 stopped: Bad date: use YYYY-MM-DD.");
+        let short = shorten(&error, 100);
+        assert_eq!(short.chars().count(), 100);
+        assert!(short.starts_with("Step 1: wordword"), "{short}");
+        assert_eq!(cause(&short), cause(&error));
+        assert_eq!(shorten(&error, 13), "Step 2 stoppe");
+        assert_eq!(shorten("Refused.", 100), "Refused.");
+        assert_eq!(cause("Refused.\nAsk its owner."), "Refused.");
+        assert_eq!(shorten("Refused.\nAsk its owner.", 12), "Refused.\nAsk");
     }
 
     #[test]

@@ -1,5 +1,31 @@
 // What came of a run, in the same words wherever a run is listed.
 import { sentText } from "./ai_session";
+import type { AiAction, AiRun, FailureCause } from "./types";
+
+const MODELS = { label: "Models", href: "#/settings/models-and-tools/models" };
+const LIMITS = { label: "Models and tools", href: "#/settings/models-and-tools" };
+const USE_AI = { label: "Behaviour", href: "#/settings/behaviour" };
+
+// Causes that the same request meets again: the page that fixes each, or none.
+const FIXES: Partial<Record<FailureCause, { label: string; href: string } | null>> = {
+  key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, too_long: null, refused: null
+};
+export const fixOf = (run: AiRun) => (run.failure?.cause ? FIXES[run.failure.cause] : undefined);
+
+// Whether "Try again" is offered for a run: it failed on something that can
+// pass, and a new run would not make changes a second time that are in place
+// or that a device is about to save, by it or by another try of it. The
+// server refuses the same ones (`may_repeat`). `actions` are its latest. In a
+// `chat` it stands beside the Models link too, because the message would
+// have to be typed again.
+export const mayRetry = (run: AiRun, actions: AiAction[], chat = false) =>
+  run.status === "failed" && !run.retrying && !run.tried_again && (fixOf(run) === undefined || (chat && fixOf(run) === MODELS))
+  && !actions.some((a) => a.status === "applied" || (a.status === "proposed" && a.auto_apply));
+
+// A run's error without the outputs of the steps before the one that stopped,
+// and its cause in one line (`workflow_steps::cause`).
+export const withoutOutputs = (error: string) => /(?:^|\n)(Step \d+ stopped: .*)$/.exec(error.trim())?.[1] ?? error;
+export const causeOf = (error: string) => withoutOutputs(error).trim().split("\n")[0]!.trim();
 
 export interface RunFacts {
   status: "running" | "done" | "failed" | "stopped";
@@ -37,7 +63,7 @@ export function runResult(run: RunFacts): RunResult {
   const open = [review, failed].filter(Boolean).join(", ");
   const sent = run.sent ? sentText(run.sent) : undefined;
   if (run.status === "running") return { text: "Running" };
-  if (run.status === "failed" && run.retrying) return { text: "Retries in 5 min", tone: "review" };
+  if (run.status === "failed" && run.retrying) return { text: "Tries again in 5 min", tone: "review" };
   if (run.status === "failed") return { text: "Failed", tone: "failed", also: review };
   if (run.asks) return { text: "Needs an answer", tone: "review", also: open || undefined };
   if (review) return { text: open, tone: "review" };

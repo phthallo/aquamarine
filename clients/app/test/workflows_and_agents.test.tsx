@@ -112,28 +112,29 @@ describe("Workflows and agents", () => {
     const change = (id: string, status: string) => ({ id, tool: "tasks_create", summary: "Add task", arguments: {}, status, auto_apply: false, error: null, remote: false, server: null, undoable: true, client: null, created_at: at(1) });
     const told = (id: string) => ({ ...change(id, "applied"), tool: "notify_me", summary: "Notify you: “Badges are printed”", undoable: false });
     const { el, tab, row, button, sent } = await open("tab=runs", {
-      workflows: [workflow({ last_run: { id: "r1", status: "running", at: at(6), error: null, waiting: 0 } }), workflow({ id: "w2", name: "Broken" }), workflow({ id: "w3", name: "Sorter" }), workflow({ id: "w4", name: "Saver" }), workflow({ id: "w5", name: "Teller" }), workflow({ id: "w6", name: "Undone teller" }), workflow({ id: "w7", name: "Dismissed" }), workflow({ id: "w8", name: "Half saved" }), workflow({ id: "w9", name: "Answered" }), workflow({ id: "w10", name: "Asker" }), workflow({ id: "w11", name: "Overloaded" }), workflow({ id: "w12", name: "Cut short" })],
+      workflows: [workflow({ last_run: { id: "r1", status: "running", at: at(6), error: null, waiting: 0 } }), workflow({ id: "w2", name: "Broken" }), workflow({ id: "w3", name: "Sorter" }), workflow({ id: "w4", name: "Saver" }), workflow({ id: "w5", name: "Teller" }), workflow({ id: "w6", name: "Undone teller" }), workflow({ id: "w7", name: "Dismissed" }), workflow({ id: "w8", name: "Half saved" }), workflow({ id: "w9", name: "Answered" }), workflow({ id: "w10", name: "Asker" }), workflow({ id: "w11", name: "Overloaded" }), workflow({ id: "w12", name: "Cut short" }), workflow({ id: "w13", name: "Refused" })],
       workflowRuns: {
         w7: [run("r7", 0, "done", { reply: "One task.", actions: [change("x7", "rejected"), change("x8", "undone")] })], w8: [run("r8", 0, "done", { actions: [change("x9", "applied"), change("x10", "failed")] })],
         w9: [run("r9", 0, "done", { reply: "Nothing is due." })],
         w10: [run("r10", 0, "done", { asks: true, question: { text: "Which one?", options: [] } })], w11: [run("r11", 0, "failed", { retrying: true, error: "529 overloaded" })],
-        w1: [run("r1", 6, "running")], w2: [run("r2", 5, "failed", { error: "No model key." })],
+        w1: [run("r1", 6, "running")], w2: [run("r2", 5, "failed", { error: "Step 1: Dear diary\nStep 2 stopped: OpenAI is overloaded.", failure: { cause: "overloaded" } })],
         w12: [run("r12", 0, "failed", { error: "No model key.", actions: [change("x11", "proposed")] })],
+        w13: [run("r13", 0, "failed", { error: "OpenAI rejected the key.", failure: { cause: "key" } })],
         w3: [run("r3", 4, "done", { actions: [change("x1", "proposed"), change("x12", "failed")] })], w4: [run("r4", 3, "done", { actions: [change("x2", "applied"), told("x3")] })],
         w5: [run("r5", 2, "done", { actions: [told("x4")] })], w6: [run("r6", 1, "done", { actions: [change("x5", "undone"), told("x6")] })]
       }
     });
-    await vi.waitFor(() => expect(tab().querySelectorAll("tbody tr")).toHaveLength(12));
+    await vi.waitFor(() => expect(tab().querySelectorAll("tbody tr")).toHaveLength(13));
     const shown = () => [...tab().querySelectorAll("tbody tr")].map((r) => [".gview-open", ".workflows-result", ".workflows-act"].map((part) => r.querySelector(part)!.textContent));
     expect(shown()).toEqual([
-      ["Distill notes", "Running", "Stop"], ["Broken", "Failed: No model key.", "Retry"], ["Sorter", "1 to review, 1 failed", "Review"], ["Saver", "1 change", "Undo"],
+      ["Distill notes", "Running", "Stop"], ["Broken", "Failed: Step 2 stopped: OpenAI is overloaded.", "Try again"], ["Sorter", "1 to review, 1 failed", "Review"], ["Saver", "1 change", "Undo"],
       ["Teller", "Notified you", ""], ["Undone teller", "Undone", ""], ["Dismissed", "Dismissed", ""], ["Half saved", "1 change, 1 failed", "Undo"], ["Answered", "No changes. Nothing is due.", ""],
-      ["Asker", "Needs an answer", ""], ["Overloaded", "Retries in 5 min: 529 overloaded", ""], ["Cut short", "Failed: No model key. 1 to review", "Review"]
+      ["Asker", "Needs an answer", ""], ["Overloaded", "Tries again in 5 min: 529 overloaded", ""], ["Cut short", "Failed: No model key. 1 to review", "Review"], ["Refused", "Failed: OpenAI rejected the key.", ""]
     ]);
     button(row("Distill notes"), "Stop").click();
     await vi.waitFor(() => expect(shown()[0]).toEqual(["Distill notes", "Stopped", ""]));
     expect(sent("POST", "/ai/runs/r1/cancel")).toHaveLength(1);
-    button(row("Broken"), "Retry").click();
+    button(row("Broken"), "Try again").click();
     await vi.waitFor(() => expect(sent("POST", "/workflows/w2/run")).toHaveLength(1));
     button(row("Sorter"), "Review").click();
     await vi.waitFor(() => expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("Sorter"));
@@ -151,7 +152,7 @@ describe("Workflows and agents", () => {
     });
     const result = (name: string) => row(name)?.querySelector(".workflows-result")!.textContent;
     const reads = () => sent("GET", "/workflows/runs").length;
-    await vi.waitFor(() => expect([result("Asker"), result("Overloaded")]).toEqual(["Needs an answer", "Retries in 5 min: 529 overloaded"]));
+    await vi.waitFor(() => expect([result("Asker"), result("Overloaded")]).toEqual(["Needs an answer", "Tries again in 5 min: 529 overloaded"]));
 
     server.state.workflowRuns.w2 = [run("r2", { status: "failed", error: "529 overloaded" })];
     await vi.advanceTimersByTimeAsync(60_000);
@@ -207,6 +208,14 @@ describe("Workflows and agents", () => {
     expect(review).toBeDefined();
     review.click();
     await vi.waitFor(() => expect(document.activeElement).toBe(tab().querySelectorAll(".run-row")[11]?.querySelector("summary")));
+  });
+
+  it("opens only the run its address names, also one past the first page", async () => {
+    const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T06:00:00Z`;
+    const runs = Array.from({ length: 13 }, (_, i) => ({ id: `r${i}`, conversation_id: `r${i}`, prompt: "", reply: null, status: "failed", error: "No model key.", question: null, actions: [], created_at: at(20 - i) }));
+    const { tab } = await open("workflow=w1&run=r11", { workflows: [workflow()], workflowRuns: { w1: runs } });
+    await vi.waitFor(() => expect(document.activeElement).toBe(tab().querySelectorAll(".run-row")[11]?.querySelector("summary")));
+    expect([...tab().querySelectorAll<HTMLDetailsElement>(".run-row")].flatMap((r, i) => (r.open ? [i] : []))).toEqual([11]);
   });
 
   it("lands on the failed run from the text that says it failed, and at the top of the form from the workflow's name", async () => {

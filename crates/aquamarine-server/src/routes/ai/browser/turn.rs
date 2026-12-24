@@ -149,7 +149,7 @@ async fn ask(
     loop {
         let answer = agent::turn(pool, run, None, provider, system, transcript, tools).await;
         match answer {
-            Err(Stop::Model(error)) if failed < RETRIES && error.passing => {
+            Err(Stop::Model(error)) if failed < RETRIES && error.passing() => {
                 failed += 1;
                 tokio::time::sleep(Duration::from_secs(4 * failed)).await;
             }

@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use aquamarine_core::agent::{self, End};
 use aquamarine_core::crypto::{self, SecretKey};
+use aquamarine_core::failure::Failure;
 use aquamarine_core::trust::Pin;
 use aquamarine_core::workflow_steps::{self, Step};
 use chrono::Utc;
@@ -398,22 +399,18 @@ async fn run_claimed(
     if let Some(c) = coding {
         tools.extend(coding::tools(c, &tools));
     }
-    let failed = |message: String| End {
-        reply: None,
-        failed: true,
-        error: Some(message.chars().take(agent::ERROR_CHARS).collect()),
-    };
+    let failed = |message: &str| End::failed(message, Failure::said(message));
     let model_free = steps
         .as_ref()
         .is_some_and(|steps| !workflow_steps::needs_model(steps));
     let key = match offer.get("provider_id").and_then(Value::as_str) {
         None if model_free => Ok(ProviderKey::none()),
         None => Err(Some(failed(
-            "No AI model is set up. Add one in Settings > Models and tools.".into(),
+            "No AI model is set up. Add one in Settings > Models and tools.",
         ))),
         Some(provider) => match api.get(&format!("/ai/providers/{provider}/key")).await {
             Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => Err(None),
-            Err(e) => Err(Some(failed(e.message))),
+            Err(e) => Err(Some(failed(&e.message))),
             Ok(answer) => Ok(ProviderKey::from(answer)),
         },
     };

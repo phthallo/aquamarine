@@ -119,6 +119,18 @@ describe("the AI chat widget", () => {
     store.stop();
   });
 
+  it("shows why each failed run failed, and tries only the last one again", async () => {
+    const failed = (id: string, error: string) => run(id, { reply: null, status: "failed", error, created_at: "2026-12-07T01:00:00Z", failure: { at: "2026-12-07T01:02:00Z", cause: "balance" } });
+    const { store, ai, mount } = await setup({ conversation: async () => [failed("r1", "The balance is empty."), failed("r2", "The balance is still empty.")] });
+    mount({ kind: "ai-chat", conversation: "c1" });
+    const causes = () => [...document.querySelectorAll(".ai-error")].map((el) => el.textContent);
+    await vi.waitFor(() => expect(causes()).toEqual(["The balance is empty. Models", "The balance is still empty. Models Try again"]));
+    fireEvent.click(screen.getByText("Try again"));
+    await vi.waitFor(() => expect(ai.requests.find((r) => r.method === "POST")?.body).toMatchObject({ prompt: "question r2", conversation_id: "c1" }));
+    expect(screen.queryByText("Try again")).toBeNull();
+    store.stop();
+  });
+
   it("keeps what is typed when the widget is closed and added again", async () => {
     const { store, mount } = await setup();
     const { unmount } = mount({ kind: "ai-chat", conversation: "c1" });

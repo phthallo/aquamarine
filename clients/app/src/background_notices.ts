@@ -52,7 +52,7 @@ export async function noticeWhenDone(store: Store, w: Workflow, runId: string) {
     const run = (await store.api.workflowRuns(w.id).catch(() => [])).find((r) => r.id === runId);
     if (!run || run.status === "running") continue;
     if (run.status === "done") doneLater(store, { text: `${w.name} finished`, receipt: `a:${runId}` });
-    else if (run.status === "failed") notice({ kind: "failed", text: `${w.name} failed` });
+    else if (run.status === "failed") notice({ kind: "failed", text: `${w.name} failed`, action: { label: "View", run: () => { location.hash = `#/workflows?workflow=${w.id}&run=${runId}`; } } });
     return;
   }
 }

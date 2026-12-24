@@ -131,11 +131,7 @@ impl Device for Runner<'_> {
             return Err(if timed_out {
                 Stop::provider(format!("{name} took too long to answer."))
             } else {
-                Stop::Provider {
-                    message: format!("Could not reach {name}."),
-                    unreachable: true,
-                    thinking: false,
-                }
+                Stop::provider(format!("Could not reach {name}."))
             });
         };
         let status = response.status();
@@ -158,7 +154,7 @@ impl Device for Runner<'_> {
                 error.kind,
                 error.request_id
             );
-            return Err(Stop::refused(error));
+            return Err(Stop::refused(error, status.as_u16()));
         }
         let unreadable =
             || Stop::provider(format!("{name} sent an answer that could not be read."));

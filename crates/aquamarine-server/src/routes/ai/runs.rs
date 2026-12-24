@@ -120,8 +120,7 @@ const FILE_AUTONOMY: &[&str] = &["off", "suggest", "ask", "auto"];
 const DESTINATIONS_LIMIT: usize = 500;
 const DESTINATION_TITLE_LIMIT: usize = 200;
 
-const COLUMNS: &str =
-    "id, conversation_id, prompt, reply, status, error, question, context, blocks, created_at";
+const COLUMNS: &str = "id, conversation_id, prompt, reply, status, error, failure, question, context, blocks, created_at";
 
 text_column! {
     /// Where an AI run stands.
@@ -141,6 +140,7 @@ struct AiRun {
     reply: Option<String>,
     status: RunStatus,
     error: Option<String>,
+    failure: Option<Value>,
     question: Option<Value>,
     context: Value,
     blocks: Value,
@@ -179,6 +179,9 @@ impl AiRun {
         out.insert("reply".into(), json!(self.reply));
         out.insert("status".into(), json!(self.status.as_str()));
         out.insert("error".into(), json!(self.error));
+        if let Some(failure) = &self.failure {
+            out.insert("failure".into(), failure.clone());
+        }
         out.insert("question".into(), json!(question));
         let mut answer = blocks::answer(
             self.reply.as_deref(),
@@ -217,12 +220,32 @@ async fn with_actions(
         by_run.entry(run).or_default().push(action.json(zone));
     }
     let mut browser_tasks = browser::infos(conn, &ids).await?;
+    let failed: Vec<Uuid> = runs
+        .iter()
+        .filter(|r| r.status == RunStatus::Failed)
+        .map(|r| r.id)
+        .collect();
+    let tried: Vec<Uuid> = if failed.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_scalar(&format!(
+            "SELECT r.id FROM ai_runs r WHERE r.id = ANY($1) AND {}",
+            tried_again_sql()
+        ))
+        .bind(&failed)
+        .fetch_all(&mut *conn)
+        .await?
+    };
     Ok(runs
         .iter()
         .map(|run| {
             let actions = by_run.remove(&run.id).unwrap_or_default();
             let mut out = run.json(zone, !actions.is_empty());
             out.insert("actions".into(), Value::Array(actions));
+            // The server refuses another retry of it.
+            if tried.contains(&run.id) {
+                out.insert("tried_again".into(), json!(true));
+            }
             if let Some(task) = browser_tasks.remove(&run.id) {
                 out.insert("browser".into(), task);
             }
@@ -404,8 +427,8 @@ async fn of_rows(
             .try_get::<Option<Value>, _>("usage")?
             .unwrap_or(Value::Null);
         json["asks"] = json!(row.try_get::<bool, _>("asks")?);
-        // Set on the one retry of a run that failed on a provider error, and
-        // on that failed run while its retry waits.
+        // `retry_of` names the first run that failed, on each retry of it.
+        // `retrying` is set on a failed run while its automatic retry waits.
         json["retry_of"] = run.context.get("retry_of").cloned().unwrap_or(Value::Null);
         json["retrying"] = json!(run.context.get("retrying") == Some(&Value::Bool(true)));
     }
@@ -446,8 +469,8 @@ pub(crate) enum Stale {
 /// browser task has its own limits (`browser::sweep`).
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
     let (scope, id) = match which {
-        Stale::Run(id) => ("id = $4", Some(id)),
-        Stale::Workflow(id) => ("workflow_id = $4", Some(id)),
+        Stale::Run(id) => ("id = $5", Some(id)),
+        Stale::Workflow(id) => ("workflow_id = $5", Some(id)),
         Stale::Workflows => ("workflow_id IS NOT NULL", None),
     };
     let now = time::now();
@@ -456,7 +479,7 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
         + JOB_MARGIN;
     // Nobody made a request for a workflow's run.
     let sql = format!(
-        "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
+        "UPDATE ai_runs SET status = 'failed', updated_at = $1, failure = $4, error = CASE \
          WHEN workflow_id IS NULL THEN 'The request took too long and was stopped.' \
          ELSE 'The run stopped before it finished.' END \
          WHERE {scope} AND status = 'running' AND NOT context ? 'browser' AND CASE \
@@ -470,7 +493,8 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
     let mut query = sqlx::query_scalar(&sql)
         .bind(now)
         .bind(now - TimeDelta::minutes(STALE_AFTER_MINUTES))
-        .bind(now - job_limit);
+        .bind(now - job_limit)
+        .bind(workflows::said_failure("", now));
     if let Some(id) = id {
         query = query.bind(id);
     }
@@ -523,9 +547,9 @@ async fn found(
 }
 
 /// `GET /ai/runs`: the latest conversations, each by its first run, with how
-/// many runs it holds. Workflow runs are listed with their workflow instead,
-/// and a booking request's run, which only holds its proposed event, not
-/// at all.
+/// many runs it holds and `failed` when its latest run did. Workflow runs are
+/// listed with their workflow instead, and a booking request's run, which only
+/// holds its proposed event, not at all.
 async fn index(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
@@ -542,17 +566,21 @@ async fn index(
     .fetch_all(&mut *conn)
     .await?;
     let ids: Vec<Uuid> = roots.iter().map(|r| r.id).collect();
-    let counts: HashMap<Uuid, i64> = sqlx::query_as(
-        "SELECT conversation_id, COUNT(*) FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
+    let counts: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+        "SELECT conversation_id, COUNT(*), \
+           (array_agg(status ORDER BY created_at DESC, id DESC))[1] = 'failed' \
+         FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
          AND conversation_id = ANY($3) GROUP BY conversation_id",
     )
     .bind(ctx.user.id)
     .bind(ctx.account.id)
     .bind(&ids)
     .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .collect();
+    .await?;
+    let counts: HashMap<Uuid, (i64, bool)> = counts
+        .into_iter()
+        .map(|(conversation, runs, failed)| (conversation, (runs, failed)))
+        .collect();
     // How many of each conversation's changes stand at each status, and how
     // many notifications it `sent`, which are no change.
     let statuses: Vec<(Uuid, String, i64)> = sqlx::query_as(
@@ -580,7 +608,11 @@ async fn index(
             .iter()
             .map(|run| {
                 let mut out = run.json(ctx.zone, false);
-                out.insert("runs".into(), json!(counts.get(&run.id)));
+                let count = counts.get(&run.id);
+                out.insert("runs".into(), json!(count.map(|(runs, _)| runs)));
+                if count.is_some_and(|(_, failed)| *failed) {
+                    out.insert("failed".into(), json!(true));
+                }
                 out.insert(
                     "outcomes".into(),
                     Value::Object(outcomes.remove(&run.id).unwrap_or_default()),
@@ -712,7 +744,7 @@ async fn runner_drives(
     }
 }
 
-/// `POST /ai/runs/:id/finish`: `{ reply, failed, error }` from the device
+/// `POST /ai/runs/:id/finish`: `{ reply, failed, error, failure }` from the device
 /// that drove the run, which ends it as the server's loop ends one.
 async fn finish(
     ctx: Ctx<DeviceLoopController>,
@@ -733,6 +765,7 @@ async fn finish(
         #[serde(deserialize_with = "super::flag")]
         failed: bool,
         error: Option<Value>,
+        failure: Value,
     }
     let sent: Sent = params.parse()?;
     agent::device_finish(
@@ -741,6 +774,7 @@ async fn finish(
         sent.reply.as_ref().and_then(Value::as_str),
         sent.failed,
         sent.error.as_ref().and_then(Value::as_str),
+        &sent.failure,
     )
     .await?;
     let mut conn = state.pool.acquire().await?;
@@ -1075,6 +1109,83 @@ fn refused(message: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({ "error": message }))).into_response()
 }
 
+/// Whether run `table` made changes that are in place or about to be.
+fn changed_sql(table: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = {table}.id \
+         AND (a.status = 'applied' OR (a.status = 'proposed' AND {})))",
+        agent::auto_apply_sql()
+    )
+}
+
+/// Whether another try of the same request as run `r` runs, ended well or
+/// made changes. Every retry names the first run that failed in `retry_of`,
+/// also the retry of a retry.
+fn tried_again_sql() -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM ai_runs t WHERE t.id <> r.id AND t.user_id = r.user_id \
+         AND (t.id = coalesce(r.context ->> 'retry_of', r.id::text)::uuid \
+           OR (t.context ? 'retry_of' \
+             AND t.context ->> 'retry_of' = coalesce(r.context ->> 'retry_of', r.id::text))) \
+         AND (t.status IN ('running', 'done') OR {}))",
+        changed_sql("t")
+    )
+}
+
+/// Refuses to run again (`retries`) a run that did not fail, or whose
+/// changes, or those of another try of it, are in place or may still come,
+/// because the new run would make them twice. The run named is one of this
+/// member's, of `workflow` or of no workflow. Answers the first run that
+/// failed, for the new run's `retry_of`.
+pub(crate) async fn may_repeat(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    workflow: Option<Uuid>,
+    retries: Option<&Value>,
+) -> Result<Option<Uuid>, ApiError> {
+    let Some(run) = retries.filter(|id| params::present(id)) else {
+        return Ok(None);
+    };
+    let run = Uuid::parse_str(&params::to_s(run)).map_err(|_| ApiError::not_found())?;
+    let first: Option<Uuid> = sqlx::query_scalar(
+        "SELECT coalesce(context ->> 'retry_of', id::text)::uuid FROM ai_runs \
+         WHERE id = $1 AND account_id = $2 AND user_id = $3 \
+         AND workflow_id IS NOT DISTINCT FROM $4",
+    )
+    .bind(run)
+    .bind(account)
+    .bind(user)
+    .bind(workflow)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let first = first.ok_or_else(ApiError::not_found)?;
+    // Requests for any try of one run wait for each other here, so the
+    // second sees the run that the first one made.
+    sqlx::query("SELECT 1 FROM ai_runs WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+        .bind([first, run])
+        .execute(&mut *conn)
+        .await?;
+    let (status, waits, changed, tried): (RunStatus, bool, bool, bool) = sqlx::query_as(&format!(
+        "SELECT r.status, r.context ? 'retrying', {}, {} FROM ai_runs r WHERE r.id = $1",
+        changed_sql("r"),
+        tried_again_sql()
+    ))
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let refusal = if status != RunStatus::Failed {
+        "Only a failed run can be tried again."
+    } else if changed {
+        "This run already made changes, so it can't be tried again."
+    } else if waits || tried {
+        "This run was already tried again."
+    } else {
+        return Ok(Some(first));
+    };
+    Err(ApiError::new(StatusCode::CONFLICT, refusal))
+}
+
 /// `POST /ai/runs`: saves the run and starts it off the request, so the
 /// client polls it. A reply names `conversation_id` and keeps its context.
 async fn create(
@@ -1108,12 +1219,21 @@ async fn create(
         prompt: String,
         conversation_id: Option<Value>,
         context: Option<Value>,
+        retries: Option<Value>,
     }
     let Sent {
         prompt,
         conversation_id,
         context,
+        retries,
     } = params.parse()?;
+    let retry_of = may_repeat(
+        &mut tx,
+        (ctx.account.id, ctx.user.id),
+        None,
+        retries.as_ref(),
+    )
+    .await?;
     if prompt.is_empty() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1178,6 +1298,9 @@ async fn create(
     }
     if local {
         context.insert("device_loop".into(), json!(true));
+    }
+    if let Some(first) = retry_of {
+        context.insert("retry_of".into(), json!(first));
     }
     let run = insert(
         &mut tx,

@@ -6,6 +6,7 @@
 //! A row names its record only by kind and id, and its steps by the
 //! summaries of the changes the run has made, which hold no sealed text. A
 //! browser task's row also has `browser`, as `GET /ai/runs/:id` answers it.
+use aquamarine_core::workflow_steps::cause;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -344,7 +345,9 @@ async fn finished(
                WHEN status = 'done' THEN workflow_id || CASE WHEN chain_dismissed THEN '/dismissed' \
                  WHEN chain_undone THEN '/undone' ELSE '' END \
                WHEN status = 'failed' THEN workflow_id || ' ' || \
-                 rtrim(left(split_part(btrim(coalesce(error, ''), E' \\t\\r\\n'), E'\\n', 1), \
+                 rtrim(left(coalesce( \
+                     substring(btrim(error, E' \\t\\r\\n') from '\\n(Step [0-9]+ stopped: [^\\n]*)$'), \
+                     split_part(btrim(coalesce(error, ''), E' \\t\\r\\n'), E'\\n', 1)), \
                    {TITLE_CHARS} - 1), E' \\t\\r') \
                ELSE id::text END AS fold FROM latest) l), \
          kept AS (SELECT * FROM folded WHERE nth = 1 ORDER BY at DESC, id DESC LIMIT {FINISHED}) \
@@ -416,7 +419,7 @@ async fn finished(
             "proposed": row.try_get::<i64, _>("proposed")?,
             "waiting": row.try_get::<i64, _>("waiting")?,
             "change": change,
-            "summary": if status == "failed" { title_of(error.as_deref().unwrap_or("")) } else { String::new() },
+            "summary": if status == "failed" { title_of(cause(error.as_deref().unwrap_or(""))) } else { String::new() },
         }));
     }
     Ok(json!(list))

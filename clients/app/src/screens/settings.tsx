@@ -397,7 +397,7 @@ const ActivitySetting = lazy(() => import("../activity_log_view").then((m) => ({
 
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
-export function Settings(props: { store: Store; extension?: string | undefined; section?: boolean }) {
+export function Settings(props: { store: Store; extension?: string | undefined; section?: boolean; run?: string | undefined }) {
   onMount(() => { for (const section of [Extensions, ExtensionSources, Import]) void section.preload(); });
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
@@ -506,14 +506,14 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                 </>
               )}</Show>
             </h2>)}
-            <SectionPanel store={props.store} extension={props.extension} />
+            <SectionPanel store={props.store} extension={props.extension} run={props.run} />
           </div>
         </div>
       }>
         <Show when={open()} fallback={<SectionList pick={pick} />}>
           {/* A native listener: Solid's delegated one also hears keys from menus and dialogs portalled out of the section. */}
           <div class="settings-panel" ref={(el) => el.addEventListener("keydown", sectionKey)}>
-            <SectionPanel store={props.store} extension={props.extension} />
+            <SectionPanel store={props.store} extension={props.extension} run={props.run} />
           </div>
         </Show>
       </Show>
@@ -550,15 +550,15 @@ function SubpageBody(props: { store: Store }) {
   );
 }
 
-function SectionPanel(props: { store: Store; extension?: string | undefined }) {
+function SectionPanel(props: { store: Store; extension?: string | undefined; run?: string | undefined }) {
   return (
-    <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} />}>
+    <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} run={props.run} />}>
       <SubpageBody store={props.store} />
     </Show>
   );
 }
 
-function SectionBody(props: { store: Store; extension?: string | undefined }) {
+function SectionBody(props: { store: Store; extension?: string | undefined; run?: string | undefined }) {
   const store = useStore(props.store);
   const touchPhone = useMedia(TOUCH_PHONE);
   return (
@@ -589,7 +589,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
         <AiSettingsPanel store={props.store} />
       </Match>
       <Match when={tab() === "Models and tools"}><SubpageLinks /></Match>
-      <Match when={tab() === "History"}><AiHistory store={props.store} /></Match>
+      <Match when={tab() === "History"}><AiHistory store={props.store} run={props.run} /></Match>
       <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
@@ -632,9 +632,11 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
 
 // `settings/<tab>` opens on that tab, named as settingsTabSlug names it, and
 // `settings/<tab>/<subpage id>` on one of its subpages.
-// `settings/extensions/<extension id>` also scrolls to that extension.
+// `settings/extensions/<extension id>` also scrolls to that extension, and
+// `settings/history?run=<id>` opens that run.
 export function settingsScreen(store: Store, initial?: string): Screen {
-  const [path] = (initial || "").split("?");
+  const [path, query] = (initial || "").split("?");
+  const run = new URLSearchParams(query).get("run") ?? undefined;
   const [name, rest] = path.split("/");
   const slug = name?.toLowerCase();
   const match = slug && SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug);
@@ -644,7 +646,7 @@ export function settingsScreen(store: Store, initial?: string): Screen {
     if (SUBPAGES[match]?.some((s) => s.id === page)) setSub(page!);
   }
   const focus = match === "Extensions" && rest ? decodeURIComponent(rest) : undefined;
-  const screen = mountScreen(() => <Settings store={store} extension={focus} section={!!match} />, "page settings");
+  const screen = mountScreen(() => <Settings store={store} extension={focus} section={!!match} run={run} />, "page settings");
   // An address this screen set itself (followRoute) is already shown; any
   // other, such as Back, rebuilds the screen for it.
   const show = (route: string) => {

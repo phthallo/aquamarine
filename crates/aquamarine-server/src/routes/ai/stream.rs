@@ -348,13 +348,8 @@ impl Accumulator for Anthropic {
                     .and_then(Value::as_str)
                     .unwrap_or("error");
                 return Err(match kind {
-                    "overloaded_error" => {
-                        format!("{} is overloaded. Try again in a minute.", self.name)
-                    }
-                    "rate_limit_error" => format!(
-                        "{} is rate limiting requests. Try again in a minute.",
-                        self.name
-                    ),
+                    "overloaded_error" => format!("{} is overloaded.", self.name),
+                    "rate_limit_error" => format!("{} is rate limiting requests.", self.name),
                     kind => format!("{} returned an error ({kind}).", self.name),
                 });
             }
@@ -621,7 +616,7 @@ data: {\"type\":\"message_stop\"}\n\n";
                 format!(
                     "{start}event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}}}\n\n"
                 ),
-                "Claude is overloaded. Try again in a minute.",
+                "Claude is overloaded.",
             ),
             (
                 format!(

@@ -11,7 +11,7 @@ const REASON_CHARS: usize = 200;
 /// left out.
 const QUOTE_CHARS: usize = 24;
 
-/// Why a provider did not answer a request.
+/// Why a provider did not answer a request, or why none was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
@@ -31,12 +31,51 @@ pub enum Cause {
     Thinking,
     /// It refused the request for another reason.
     Refused,
+    /// No request got an answer.
+    Unreachable,
+    /// The answer ended before it was complete.
+    BrokeOff,
+    /// The member has AI turned off.
+    AiOff,
+    /// The member's own limit for workflows is used up.
+    Limit,
+    /// The workflow no longer has its access to encrypted data.
+    Access,
 }
 
 impl Cause {
     /// Whether the same request may work later.
     pub fn passing(self) -> bool {
-        matches!(self, Self::RateLimit | Self::Overloaded | Self::Server)
+        matches!(
+            self,
+            Self::RateLimit | Self::Overloaded | Self::Server | Self::Unreachable | Self::BrokeOff
+        )
+    }
+
+    /// The cause of an error in our own words that came without a status, as
+    /// one in a stream or a missing model does. None for any other, such as
+    /// an answer that does not parse.
+    pub fn said(message: &str) -> Option<Self> {
+        [
+            ("No AI model is set up", Self::Model),
+            ("has no AI model", Self::Model),
+            ("The AI provider for this request was removed", Self::Model),
+            ("Change the model's address", Self::Model),
+            ("Turn on Use AI", Self::AiOff),
+            ("Raise it in Settings", Self::Limit),
+            ("Confirm it again in Workflows", Self::Access),
+            ("Access to encrypted data was removed", Self::Access),
+            ("closed before the answer finished", Self::BrokeOff),
+            ("is rate limiting requests", Self::RateLimit),
+            ("is overloaded", Self::Overloaded),
+        ]
+        .into_iter()
+        .find_map(|(said, cause)| message.contains(said).then_some(cause))
+        .or_else(|| {
+            message
+                .starts_with("Could not reach ")
+                .then_some(Self::Unreachable)
+        })
     }
 }
 
@@ -126,6 +165,7 @@ fn cause(status: u16, kind: &str, code: &str, said: &str) -> Cause {
         }
         401 | 403 => Cause::Key,
         404 => Cause::Model,
+        408 | 409 => Cause::Server,
         429 => Cause::RateLimit,
         // Some local servers answer this with a 500.
         _ if status == 413
@@ -142,27 +182,29 @@ fn cause(status: u16, kind: &str, code: &str, said: &str) -> Cause {
 }
 
 /// The message in words of our own, which holds no text of the request; none
-/// for a cause that only the provider's own message explains.
+/// for a cause that only the provider's own message explains. It gives no
+/// advice: the app puts a link or a "Try again" button beside it.
 fn told(to: &Endpoint, status: u16, cause: Cause) -> Option<String> {
     let Endpoint { name, model, .. } = to;
     Some(match cause {
-        Cause::Key => format!("{name} rejected the key. Check it in Settings > Models and tools."),
+        Cause::Key if status == 403 => format!("{name} refused access with this key."),
+        Cause::Key => format!("{name} rejected the key."),
         Cause::Model if to.anthropic => format!("{name} does not know the model {model}."),
         Cause::Model => {
             format!("{name} does not know the model {model}, or the base URL is wrong.")
         }
-        Cause::RateLimit => format!("{name} is rate limiting requests. Try again in a minute."),
-        Cause::Overloaded => format!("{name} is overloaded. Try again in a minute."),
+        Cause::RateLimit => format!("{name} is rate limiting requests."),
+        Cause::Overloaded => format!("{name} is overloaded."),
         Cause::Balance => {
             format!("{name} returned an error ({status}): the account's credit balance is too low.")
         }
         Cause::TooLong => {
             format!("{name} returned an error ({status}): the request is too long for this model.")
         }
-        Cause::Thinking => format!(
-            "{name} returned an error ({status}): it refused the model's earlier steps. Try again."
-        ),
-        Cause::Server | Cause::Refused => return None,
+        Cause::Thinking => {
+            format!("{name} returned an error ({status}): it refused the model's earlier steps.")
+        }
+        _ => return None,
     })
 }
 
@@ -207,12 +249,17 @@ fn collect(value: &Value, texts: &mut Vec<String>) {
     }
 }
 
-/// An id or a kind as the log takes it.
+/// An id or a kind of up to 60 characters. Anything but one plain word is
+/// dropped, because a custom provider may put text of the request there.
 fn plain(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
-        .take(60)
-        .collect()
+    let word = text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+    if word {
+        text.chars().take(60).collect()
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]
@@ -270,7 +317,7 @@ mod tests {
                     "invalid_request_error",
                     "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
                 ),
-                "Claude returned an error (400): it refused the model's earlier steps. Try again.",
+                "Claude returned an error (400): it refused the model's earlier steps.",
             ),
             (
                 400,
@@ -344,7 +391,7 @@ mod tests {
             (
                 openai("requests", "rate_limit_exceeded"),
                 Cause::RateLimit,
-                "Claude is rate limiting requests. Try again in a minute.",
+                "Claude is rate limiting requests.",
                 true,
             ),
         ] {
@@ -355,11 +402,37 @@ mod tests {
     }
 
     #[test]
-    fn the_log_gets_the_kind_and_the_request_id_as_plain_words() {
-        let body = json!({ "error": { "type": "invalid_request_error\nfake line", "message": "No" }, "request_id": "req_1" }).to_string();
-        let error = read(&CLAUDE, 400, &body, None, Some("req_header"));
-        assert_eq!(error.kind, "invalid_request_errorfakeline");
-        assert_eq!(error.request_id, "req_1");
+    fn a_refused_key_and_a_conflict_or_timeout_are_told_apart_by_status() {
+        for (status, message, passing) in [
+            (401, "Claude rejected the key.", false),
+            (403, "Claude refused access with this key.", false),
+            (408, "Claude returned an error (408).", true),
+            (409, "Claude returned an error (409).", true),
+            (422, "Claude returned an error (422).", false),
+        ] {
+            let error = read(&CLAUDE, status, "{}", None, None);
+            assert_eq!(
+                (error.message.as_str(), error.cause.passing()),
+                (message, passing)
+            );
+        }
+    }
+
+    #[test]
+    fn the_kind_and_the_request_id_are_kept_only_as_one_plain_word() {
+        for (kind, kept) in [
+            ("invalid_request_error", "invalid_request_error"),
+            ("Dinner with Priya", ""),
+            ("invalid_request_error\nfake line", ""),
+        ] {
+            let body = json!({ "error": { "type": kind, "message": "No" }, "request_id": "req_1" })
+                .to_string();
+            let error = read(&CLAUDE, 400, &body, None, Some("req_header"));
+            assert_eq!(
+                (error.kind.as_str(), error.request_id.as_str()),
+                (kept, "req_1")
+            );
+        }
         let error = read(&CLAUDE, 400, "{}", None, Some("req_header"));
         assert_eq!(error.request_id, "req_header");
     }

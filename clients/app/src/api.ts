@@ -6,7 +6,7 @@ import type { PageVersion, PageVersionText } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -785,9 +785,10 @@ export class Api {
   aiServerSignIn(id: string) { return this.post<{ url: string }>(`/ai/servers/${id}/sign_in`); }
   // Starts the agent; the run comes back "running" and is polled with aiRunStatus.
   // A reply passes the conversation it belongs to and its own context; the
-  // server keeps the conversation's kind of run and time zone.
-  aiRun(prompt: string, context: AiContext, conversationId?: string) {
-    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }) });
+  // server keeps the conversation's kind of run and time zone. `retries` is
+  // the failed run it asks again: 409 while that run's changes are in place.
+  aiRun(prompt: string, context: AiContext, conversationId?: string, retries?: string) {
+    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...(retries && { retries }) });
   }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.
@@ -848,20 +849,21 @@ export class Api {
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run
   // could not start; that failed run is saved. `runId` names the run, so a
-  // start sent again with it answers the run the first one made.
-  runWorkflow(id: string, runId?: string) { return this.post<{ run_id: string } | RepeatedRun>(`/workflows/${id}/run`, { id: runId }); }
+  // start sent again with it answers the run the first one made. `retries` as
+  // in `aiRun`.
+  runWorkflow(id: string, runId?: string, retries?: string) { return this.post<{ run_id: string } | RepeatedRun>(`/workflows/${id}/run`, { id: runId, retries }); }
   // A device workflow's run whose loop this device drives: with `asked` one
   // the member starts now, otherwise the one this session claimed, and 409
   // when it no longer holds the claim. No note text is sent.
   // `driver`, this window's key, gets a start sent again the same offer.
-  startDeviceLoop(id: string, attrs: { asked?: boolean | undefined; id?: string | undefined; driver?: string | undefined; memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
+  startDeviceLoop(id: string, attrs: { asked?: boolean | undefined; id?: string | undefined; driver?: string | undefined; retries?: string | undefined; memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
     return this.post<DeviceLoopOffer | RepeatedRun>(`/workflows/${id}/run`, { loop: "device", ...attrs });
   }
   // The member's own provider settings with the key, for a run this device drives.
   aiProviderKey(id: string) { return this.get<ProviderKey>(`/ai/providers/${id}/key`); }
   // 409 once the run has ended.
   deviceToolCalls(runId: string, calls: DeviceToolCall[]) { return this.post<{ results: DeviceToolResult[] }>(`/ai/runs/${runId}/tool_calls`, { calls }); }
-  finishDeviceRun(runId: string, end: { reply: string | null; failed: boolean; error: string | null }) { return this.post<AiRun>(`/ai/runs/${runId}/finish`, end); }
+  finishDeviceRun(runId: string, end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure }) { return this.post<AiRun>(`/ai/runs/${runId}/finish`, end); }
   // Sets up the workflow an extension's manifest declares, or resumes it.
   // `scopes`: those of the scope option this member picked, which the member's runs of the extension's workflows get.
   ensureWorkflow(extensionId: string, key: string, scopes: string[]) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, { scopes }); }
