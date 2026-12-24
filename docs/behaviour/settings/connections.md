@@ -87,6 +87,8 @@ The user is in the browser. In the app, nothing changes until the window regains
 
 **Sign-in expired.** When a service refuses the member's sign-in, the page shows "Sign in again". A workflow run that needed it names the service.
 
+**Too many requests, or no permission.** When a service answers that it allows no more requests, or refuses permission for one repository or channel, the AI is told which of the two it was. The connection stays as it is.
+
 **A service refuses the registration.** "Connect" shows an error note with the service's reason, and nothing opens.
 
 A refusal shows an error note with the server's message for 6 seconds.
