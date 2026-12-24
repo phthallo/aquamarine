@@ -446,12 +446,13 @@ function deleteLink(action, id, what) {
 
 // What a row's button sends for a life event or a date, which have no id.
 // The page may be older than the record, so the row is found again by its
-// label and date. The position only makes the values of equal rows differ.
-const rowValue = (row, i) => JSON.stringify([row.label, row.date, i]);
+// label, its date and whether it's yearly. The position only makes the values
+// of equal rows differ.
+const rowValue = (row, i) => JSON.stringify([row.label, row.date, !!row.yearly, i]);
 function findRow(rows, value) {
   let sent;
   try { sent = JSON.parse(value); } catch { return -1; }
-  return Array.isArray(sent) ? rows.findIndex((row) => row.label === sent[0] && row.date === sent[1]) : -1;
+  return Array.isArray(sent) ? rows.findIndex((row) => row.label === sent[0] && row.date === sent[1] && !!row.yearly === sent[2]) : -1;
 }
 
 // The people a person knows: those listed on their record, and those who
