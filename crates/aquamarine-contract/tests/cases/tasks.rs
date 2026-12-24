@@ -50,6 +50,8 @@ pub const CASES: &[Case] = &[
     case("tasks/change-feed", change_feed),
     case("tasks/renamed-meanwhile", renamed_meanwhile),
     case("tasks/ticked-meanwhile", ticked_meanwhile),
+    case("tasks/reordered-meanwhile", reordered_meanwhile),
+    case("tasks/autoplanned-meanwhile", autoplanned_meanwhile),
     case("tasks/captures-create", capture),
     case("tasks/captures-bullets", capture_bullets),
     case("tasks/parse", parse),
@@ -1645,6 +1647,63 @@ fn ticked_meanwhile(env: &Env) -> Outcome {
     task.same("/title", json!("Water the beans"))?;
     task.same("/due_on", json!(due))?;
     task.same("/status", json!("done"))
+}
+
+/// One member writes a task's notes while another reorders the list.
+fn reordered_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create("/tasks", json!({ "title": "Sow" }))?;
+    let id = ws.create("/tasks", json!({ "title": "Water" }))?;
+    meanwhile(
+        env,
+        "tasks",
+        &id,
+        "UPDATE tasks SET notes = 'At dusk' WHERE id = $1",
+        || {
+            ws.post(
+                "/tasks/reorder",
+                json!({ "ids": [first, id], "board_column": 1 }),
+            )
+        },
+    )?
+    .status(204)?;
+    let task = ws.get(&format!("/tasks/{id}"))?;
+    task.same("/notes", json!("At dusk"))?;
+    task.same("/position", json!(1))?;
+    task.same("/board_column", json!(1))
+}
+
+/// A plan being saved keeps the notes written meanwhile, and leaves out a
+/// task closed meanwhile.
+fn autoplanned_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    work_days(&ws, None)?;
+    // Two days ahead in any zone, so the whole work day is free.
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let plan = |change: &str| {
+        let id = ws.create(
+            "/tasks",
+            json!({ "title": "Call the bank", "duration_minutes": 30 }),
+        )?;
+        let planned = meanwhile(env, "tasks", &id, change, || {
+            ws.post(
+                "/tasks/autoplan",
+                json!({ "from": day, "to": day, "task_ids": [id] }),
+            )
+        })?;
+        planned.status(200)?;
+        Ok::<_, String>((planned, ws.get(&format!("/tasks/{id}"))?))
+    };
+    let (planned, task) = plan("UPDATE tasks SET notes = 'Ask for Ada' WHERE id = $1")?;
+    planned.same("/planned", json!(1))?;
+    task.same("/notes", json!("Ask for Ada"))?;
+    task.same("/status", json!("planned"))?;
+
+    let (planned, task) =
+        plan("UPDATE tasks SET status = 'done', completed_at = now() WHERE id = $1")?;
+    planned.same("/planned", json!(0))?;
+    task.same("/status", json!("done"))?;
+    task.same("/scheduled_at", Value::Null)
 }
 
 fn parse(env: &Env) -> Outcome {
