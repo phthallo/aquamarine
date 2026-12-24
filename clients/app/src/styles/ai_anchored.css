@@ -1,6 +1,6 @@
 /* The AI on wide windows (screens/ai_anchored.tsx): the ask pill, cards
    beside what they are about, and the lines to it. Loaded with that module. */
-:root[data-writing] :is(.ai-pill-ask, .ai-wires) { display: none; }
+:root[data-writing] :is(.ai-pill-ask, .ai-card, .ai-wires) { display: none; }
 /* The card is narrow: a name shares its line with its status and buttons, lined up on the right.
    A task's title keeps its width, so its date and buttons go under it. */
 .ai-card .ai-item:not(:has(> :is(.ai-args, .ai-title, .detail))) { flex-wrap: nowrap; }
