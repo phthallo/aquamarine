@@ -745,8 +745,8 @@ export function Shell(props: { store: Store }) {
       void (key === "redo" ? redoLast() : undoLast());
       return;
     }
-    if (key === "ask" && !s.aiEnabled) {
-      // With AI off the AI key goes to search, as the search key does.
+    // Search opens from the AI's fields too. With AI off, the AI key opens it.
+    if (key === SEARCH || (key === "ask" && !s.aiEnabled)) {
       e.preventDefault();
       openSearch();
       return;
@@ -799,8 +799,7 @@ export function Shell(props: { store: Store }) {
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
     if (!key) return;
-    if (key === SEARCH) openSearch();
-    else if (key === "shortcuts") setKeysOpen(true);
+    if (key === "shortcuts") setKeysOpen(true);
     else if (key === "capture") openTray();
     else if (key === "sync") void s.refresh();
     else if (isRoute(key)) nav.go(key);
