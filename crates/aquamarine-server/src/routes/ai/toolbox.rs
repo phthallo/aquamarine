@@ -823,7 +823,7 @@ pub(super) async fn server_tools(
             );
             tools.push(Tool {
                 name,
-                description: description.chars().take(1_000).collect(),
+                description: description.chars().take(2_000).collect(),
                 input_schema: tool
                     .get("input_schema")
                     .filter(|s| !s.is_null())
