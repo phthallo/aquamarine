@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type Accessor } from "solid-js";
+import { createEffect, createSignal, For, Show, type Accessor } from "solid-js";
 import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -11,6 +11,8 @@ import { useStore } from "../solid";
 import { Answer, AnswerAnnouncer, QueuedList, RunError, type ContextPart } from "./ai_bar";
 import { screenContext } from "../screen_context";
 import { keepFocus } from "../keep_focus";
+import { noteTitle } from "../format";
+import { nameAgain } from "../point_context";
 import { keysFor } from "../collection_keys";
 import { captureAiAgreed, labelSealed, notesSealed } from "../suggest_setting";
 import { CaptureConsent } from "./capture_consent";
@@ -20,6 +22,14 @@ import "../styles/ai_answer.css";
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 
 const Stopped = (props: { run: AiRun }) => <Show when={props.run.status === "cancelled"}><p class="muted">Stopped</p></Show>;
+
+function titleOf(store: Store, kind: string, id: string) {
+  if (kind === "task") return store.tasks.get(id)?.title;
+  if (kind === "project") return store.projects.get(id)?.name;
+  if (kind === "event") return store.cachedEvents().find((e) => e.id === id)?.title;
+  const page = kind === "page" && store.pages.get(id);
+  return page ? noteTitle(page) : undefined;
+}
 
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
 // and open above it. A card passes `history` when its stacked tabs also open
@@ -32,6 +42,9 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
   const busy = () => (store(), props.thread.busy);
   const earlier = () => runs().slice(0, -1);
   const [open, setOpen] = props.history || createSignal(false);
+  createEffect(() => {
+    if (store() && props.thread.unnamed && nameAgain(props.thread, (kind, id) => titleOf(props.store, kind, id), props.route())) props.store.changed();
+  });
   const past = () => (
     <For each={earlier()}>{(run) => (
       <div class="ai-run">
@@ -56,7 +69,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
           <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} />
-          <RunError run={run()} store={props.store} retry={busy() ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off, props.said)} />
+          <RunError run={run()} store={props.store} retry={busy() || !props.store.ai.canRetry(run(), props.thread) ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off, props.said)} />
           <Show when={props.whole}><Stopped run={run()} /></Show>
         </div>
       )}</Show>

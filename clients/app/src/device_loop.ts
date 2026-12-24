@@ -7,6 +7,7 @@
 // matching.
 import { ApiError, type Api } from "./api";
 import { inTauri } from "./platform";
+import { webLocks } from "./store/shared";
 import type { DeviceFailure, DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, FailureCause, ProviderKey, WorkflowStep } from "./types";
 import { wasmReady } from "./wasm";
 import { provider_error, reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_shorten, steps_stopped } from "./wasm/aquamarine_wasm.js";
@@ -238,11 +239,30 @@ async function readIntoNotes(fetchFn: ProviderFetch, key: ProviderKey, result: D
   return { id: result.id, content: notes ?? reader_failed(), is_error: notes == null };
 }
 
-// The loop of a started run, to its end. `userText` is the first user
-// message, or for a run of steps what makes it from an AI step's text.
-// `unreachable`: the provider's base URL, when no request to it got a
-// response.
-export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string)): Promise<{ unreachable: string | null }> {
+const runLock = (runId: string) => `aquamarine:run:${runId}`;
+
+// Ends a run that the page before a reload drove, which stopped with that
+// page. Nothing when another tab drives it. Answers false when the server
+// could not be asked.
+export async function endLeftRun(api: Api, runId: string): Promise<boolean> {
+  const end = () => api.finishDeviceRun(runId, { reply: null, failed: true, error: "The answer stopped because the app was reloaded." })
+    .then(() => true, (e) => e instanceof ApiError && e.status >= 400 && e.status < 500);
+  const locks = webLocks();
+  if (!locks) return end();
+  return (await locks.request(runLock(runId), { ifAvailable: true }, async (lock) => !lock || end())) as boolean;
+}
+
+// The loop of a started run, to its end, under a lock that tells other tabs
+// this one drives it.
+export function driveDeviceRun(...run: Parameters<typeof drive>): ReturnType<typeof drive> {
+  const locks = webLocks();
+  return locks ? (locks.request(runLock(run[1].run_id), {}, () => drive(...run)) as ReturnType<typeof drive>) : drive(...run);
+}
+
+// `userText` is the first user message, or for a run of steps what makes it
+// from an AI step's text. `unreachable`: the provider's base URL, when no
+// request to it got a response.
+async function drive(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string)): Promise<{ unreachable: string | null }> {
   const used: Used = { endpoint: "" };
   let unreachable: string | null = null;
   let end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure };

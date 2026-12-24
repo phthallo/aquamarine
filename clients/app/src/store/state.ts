@@ -334,6 +334,9 @@ export abstract class StoreState extends EventTarget {
       value == null ? this._session.removeItem(key) : this._session.setItem(key, value);
     } catch { /* kept in memory for this page */ }
   }
+  // This tab's open AI cards, as ai_session.ts writes them for a reload.
+  get openCards() { return this._session.getItem("ai_cards"); }
+  set openCards(text: string | null) { this.remember("ai_cards", text); }
 
   get connected() { return this.server != null; }
   get signedIn() { return this.token != null || this.keychainLocked; }

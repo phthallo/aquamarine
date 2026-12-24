@@ -648,6 +648,7 @@ export abstract class StoreSession extends StoreSaved {
     this.write(this.recentKey, JSON.stringify([id, ...this.recentWorkspaces().filter((r) => r !== id)].slice(0, RECENT_WORKSPACES)));
     this._account = id;
     this.remember("account", id);
+    this.openCards = null;
     if (this.sessionCurrent) this.write("account", id);
     this._cursor = 0;
     this._api = null;
@@ -756,6 +757,7 @@ export abstract class StoreSession extends StoreSaved {
   private clearPerson() {
     this._account = null;
     this.remember("account", null);
+    this.openCards = null;
     this.nextGeneration();
     this.me = null;
     this.accounts = [];

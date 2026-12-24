@@ -1,5 +1,6 @@
 import type { AiContext } from "./types";
-import { collectContext, parseRef } from "./ai_refs";
+import type { Thread } from "./ai_session";
+import { collectContext, parseRef, REF_KEYS } from "./ai_refs";
 
 // What an element the user dropped a new AI thread onto is about, on any
 // screen: the context sent with the thread's messages, a short label for
@@ -124,6 +125,34 @@ export function pointedRef(ref: string, label: string, route: string, doc: Docum
   refContext(context, parsed, shownLabel);
   const name = kindName || KIND_NAMES[parsed.kind];
   return { context, label: shownLabel || name, kind: name, anchor: attrIs("data-ref", ref), route };
+}
+
+// Names what a conversation is about after a reload, which kept only ids:
+// from the element on screen, else from `titleOf`. Answers whether it could.
+export function nameAgain(t: Thread, titleOf: (kind: string, id: string) => string | undefined, fallbackRoute: string): boolean {
+  const route = t.route || fallbackRoute;
+  const anchored = [t.anchor, ...(t.also || [])].flatMap((a) => {
+    const [, name, value] = a?.match(/^\[(data-ref|data-date)="(.*)"\]$/) ?? [];
+    return name ? [{ selector: a!, ref: `${name === "data-date" ? "day:" : ""}${value.replace(/\\(.)/g, "$1")}` }] : [];
+  });
+  // A narrow window's thread has no anchor, only the ids in its context.
+  const about = anchored.length ? anchored : Object.entries(REF_KEYS).flatMap(([kind, key]) => (t.context?.[key] ?? []).map((id) => ({ selector: attrIs("data-ref", `${kind}:${id}`), ref: `${kind}:${id}` })));
+  const named = about.flatMap(({ selector, ref }) => {
+    const el = [...document.querySelectorAll(selector)].find((e) => !e.closest("[data-ai-ui]"));
+    if (el) return contextAt(el, route) ?? [];
+    const parsed = parseRef(ref)!;
+    const title = parsed.kind === "day" ? dayLabel(parsed.id) : titleOf(parsed.kind, parsed.id);
+    return (title && pointedRef(ref, title, route)) || [];
+  });
+  const [first, ...rest] = named;
+  if (!first || named.length < about.length) return false;
+  const labels = Object.assign({}, ...named.map((p) => p.context.labels));
+  t.context = { ...t.context, ...(first.context.selection && { selection: first.context.selection }), ...(Object.keys(labels).length && { labels }) };
+  t.label = first.label;
+  t.kind = first.kind;
+  t.others = rest.length ? rest.map((p) => p.label) : undefined;
+  t.unnamed = undefined;
+  return true;
 }
 
 export function contextAt(target: Element | null, fallbackRoute: string): Pointed | null {
