@@ -684,8 +684,9 @@ describe("settings sections", () => {
   it.each([
     [{ kind: "schedule", days: "FR", run_at: "16:00" }, ["schedule", "FR", "16:00", null]],
     [{ kind: "schedule", days: "weekdays", run_at: null }, ["schedule", "weekdays", "09:00", null]],
-    [{ kind: "interval", every_hours: 6 }, ["interval", null, null, 6]]
-  ])("opened from the composer's Workflow reading %j, fills the form with its start and instructions", async (start, sent) => {
+    [{ kind: "interval", every_hours: 6 }, ["interval", null, null, 6]],
+    [undefined, null]
+  ])("opened with a request and the start %j, fills the form with both", async (start, sent) => {
     vi.useFakeTimers();
     try {
       const draft = encodeURIComponent(JSON.stringify({ start, instructions: "Summarise my week" }));
@@ -697,7 +698,7 @@ describe("settings sections", () => {
       submit(form());
       await wait();
       const body = server.state.requests.find((r) => r.method === "POST" && r.path === "/workflows")!.body as any;
-      expect(body.starts.map((s: any) => [s.kind, s.days, s.run_at, s.every_hours])).toEqual([sent]);
+      expect(body.starts.map((s: any) => [s.kind, s.days, s.run_at, s.every_hours])).toEqual(sent ? [sent] : []);
       expect(body.instructions).toBe("Summarise my week");
     } finally {
       vi.useRealTimers();

@@ -2,9 +2,11 @@ import { createMemo, For, Show } from "solid-js";
 import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
-import { fmtDay, isoDate, parseTime } from "../format";
+import { fmtDay, isoDate } from "../format";
 import { taskDetail } from "../change_detail";
+import { changeTime } from "../event_times";
 import { addedNow } from "../note_log";
+import { dayOf } from "../zone";
 import { SentArgs } from "./sent_args";
 
 // The text a note tool writes, under the argument that holds it.
@@ -45,11 +47,13 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 // A date or time as the lists write it: "tomorrow", "tomorrow 09:30".
-function readable(value: string, store: Store | undefined) {
+function readable(value: string, action: AiAction, store: Store | undefined) {
   const today = store?.today?.date || isoDate(new Date());
   if (ISO_DAY.test(value)) return fmtDay(value, today);
-  const at = ISO_TIME.test(value) ? parseTime(value) : null;
-  return at ? `${fmtDay(isoDate(at), today)} ${store ? store.clock(value) : value.slice(11, 16)}` : value;
+  if (!ISO_TIME.test(value)) return value;
+  if (!store) return `${fmtDay(value.slice(0, 10), today)} ${value.slice(11, 16)}`;
+  const at = changeTime(store, action, value);
+  return at ? `${fmtDay(dayOf(at, store.timezone), today)} ${store.clock(at.toISOString())}` : value;
 }
 
 // A task change in one line, as its row in a list would read.
@@ -95,7 +99,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
     return c ? diffText(c.before, c.after) : [];
   });
   const rest = () => listed(props.action, !!change());
-  const shown = (value: unknown) => typeof value === "string" ? readable(value, props.store) : JSON.stringify(value, null, 2);
+  const shown = (value: unknown) => typeof value === "string" ? readable(value, props.action, props.store) : JSON.stringify(value, null, 2);
   return (
     <Show when={!isTask(props.action)} fallback={<Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>}>
       <Show when={parts().length}>

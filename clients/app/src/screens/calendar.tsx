@@ -7,7 +7,7 @@ import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
 import { eventWhen } from "../change_detail";
-import { TIME_PASSED, timePassed } from "../event_times";
+import { TIME_PASSED, timePassed, withInstants } from "../event_times";
 import { TimePassed } from "~/ui/proposal-row";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -428,7 +428,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (action.tool === "events_create") {
       const { recurrence, excluded_dates: skipped } = action.arguments;
       const event: CalendarEvent = {
-        ...pendingEvent(action),
+        ...pendingEvent(withInstants(props.store, action)),
         timezone: savedZone(),
         recurrence: typeof recurrence === "string" ? recurrence : null,
         excluded_dates: Array.isArray(skipped) ? skipped.map(String) : []
@@ -438,7 +438,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     }
     const moved = action.tool === "events_update" && (action.arguments.starts_at || action.arguments.ends_at);
     const before = moved ? eventById(action.arguments.id) : undefined;
-    return before ? [{ action, event: movedEvent(action, before) }] : [];
+    return before ? [{ action, event: movedEvent(withInstants(props.store, action), before) }] : [];
   }));
   const proposedOn = (ymd: string) => proposedBlocks()
     .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, zone()) === ymd; });
@@ -447,7 +447,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const proposedWhen = (action: AiAction) => {
     const args = action.arguments;
     const before = action.tool === "events_create" ? undefined : eventById(args.id);
-    const event = !before ? pendingEvent(action) : args.starts_at || args.ends_at ? movedEvent(action, before) : before;
+    const change = withInstants(store(), action);
+    const event = !before ? pendingEvent(change) : args.starts_at || args.ends_at ? movedEvent(change, before) : before;
     return eventWhen(
       { start: parseTime(event.starts_at), end: parseTime(event.ends_at), allDay: !!event.all_day, zone: event.timezone || undefined, recurrence: args.recurrence ?? before?.recurrence },
       { today: today(), timeFormat: store().timeFormat, zone: zone() }

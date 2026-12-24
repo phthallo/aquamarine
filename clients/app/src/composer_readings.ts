@@ -198,7 +198,12 @@ function startText(store: Store, s: WorkflowReading["start"] | WorkflowStart) {
 }
 
 // The query that opens the form for a new workflow filled from a reading.
-export const workflowDraftQuery = (w: WorkflowReading) => `workflows?draft=${encodeURIComponent(JSON.stringify({ start: w.start, instructions: capital(w.instructions) }))}`;
+export const workflowDraftQuery = (w: Partial<WorkflowReading> & { instructions: string }) => `workflows?draft=${encodeURIComponent(JSON.stringify({ start: w.start, instructions: capital(w.instructions) }))}`;
+
+// The same for a request to the AI. One that names no start fills the
+// instructions only.
+export const workflowRequestQuery = (store: Store, asked: string) =>
+  workflowDraftQuery(composerReadings(store, asked, { ai: true, day: null }).workflow ?? { instructions: asked });
 
 // The fields of each task the task reading makes.
 export function readTasks(store: Store, r: Tasks, day: string | null): Parsed[] {

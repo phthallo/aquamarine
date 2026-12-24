@@ -31,6 +31,21 @@ function serverTime(value: unknown, zone: string): Date | null {
 // The time that a task's or record's change sets.
 export const workspaceTime = (store: Store | undefined, value: unknown): Date | null => serverTime(value, store?.timezone ?? "UTC");
 
+// A time that `action` names, whichever record it changes.
+export const changeTime = (store: Store, action: AiAction, value: unknown): Date | null =>
+  action.tool.startsWith("events_") ? serverTime(value, eventZone(store, action)) : workspaceTime(store, value);
+
+// An event's change with its times as instants, for code that reads them
+// without the zone they are in.
+export function withInstants(store: Store, action: AiAction): AiAction {
+  const args = { ...action.arguments };
+  for (const key of ["starts_at", "ends_at"]) {
+    const at = changeTime(store, action, args[key]);
+    if (at) args[key] = at.toISOString();
+  }
+  return { ...action, arguments: args };
+}
+
 // The start and end an event has once the change is accepted. A move keeps
 // what it doesn't name.
 export function eventTimes(store: Store, action: AiAction): { start: Date | null; end: Date | null; allDay: boolean; zone: string } {

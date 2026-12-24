@@ -25,7 +25,7 @@ const task = (id: string, args: Record<string, unknown>) => ({ id, tool: "tasks_
 
 // Opens the app on `route`, asks the AI something, and waits for the run
 // that proposes `actions`.
-async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown>; blocks?: unknown[] } = {}) {
+async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown>; blocks?: unknown[]; prompt?: string } = {}) {
   location.hash = `#/${route}`;
   const server = fakeServer(options.server);
   // Proposed just now unless it says otherwise, so that no event of today
@@ -39,7 +39,7 @@ async function ask(route: string, actions: any[], options: { fail?: Record<strin
   await wait();
   fireEvent.keyDown(document, { key: "j", ctrlKey: true });
   const input = await waitFor(() => askBox() ?? Promise.reject(new Error("no composer in ask mode")));
-  fireEvent.input(input, { target: { value: "do it" } });
+  fireEvent.input(input, { target: { value: options.prompt ?? "do it" } });
   fireEvent.keyDown(input, { key: "Enter" });
   // A loaded machine can take longer than one poll to finish the run.
   await waitFor(() => expect(store.ai.busy).toBe(false), { timeout: 3000 });
@@ -172,7 +172,7 @@ describe("AI changes in place", () => {
   it("decides one of two proposed events from a press on it, and a sync leaves its popover open", async () => {
     const day = isoDate(new Date());
     const event = (id: string, title: string, hour: string) => ({ id, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T${hour}:00:00`, ends_at: `${day}T${hour}:15:00` } });
-    const { store, ai, applied } = await ask("calendar", [event("a1", "Dentist", "10"), event("a2", "Stand-up", "14")], { server: { today: day } });
+    const { store, ai, applied } = await ask("calendar", [event("a1", "Dentist", "10"), event("a2", "Stand-up", "14")], { server: { today: day, preferences: { timezone: "UTC" } } });
     const blocks = () => [...content().querySelectorAll<HTMLElement>(`.col[data-date="${day}"] .block.ai-pending`)];
     const popover = () => document.querySelector<HTMLElement>("[role=dialog][aria-label='Dentist']");
 
@@ -195,7 +195,7 @@ describe("AI changes in place", () => {
     // The day is the workspace's, in UTC, which can be behind the machine's.
     const day = new Date().toISOString().slice(0, 10);
     const event = { title: "Dentist", starts_at: `${day}T00:00:00`, ends_at: `${day}T00:01:00` };
-    const { store } = await ask("calendar", [{ id: "a1", tool: "events_create", created_at: "2026-11-01T10:00:00Z", summary: "Add event “Dentist”", arguments: event }], { server: { today: day } });
+    const { store } = await ask("calendar", [{ id: "a1", tool: "events_create", created_at: "2026-11-01T10:00:00Z", summary: "Add event “Dentist”", arguments: event }], { server: { today: day, preferences: { timezone: "UTC" } } });
     fireEvent.click(await waitFor(() => button(content(), "Proposed: Dentist, 00:00. This time has passed.") ?? Promise.reject(new Error("no block"))));
     const popover = await waitFor(() => document.querySelector<HTMLElement>("[role=dialog][aria-label='Dentist']") ?? Promise.reject(new Error("no popover")));
     expect(popover.textContent).toContain("This time has passed.");
@@ -203,11 +203,33 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  // Whatever zone the device is in, at least one of these is far from it.
+  it.each(["Pacific/Auckland", "America/Los_Angeles"])("draws a proposed event and a move at their times on the workspace's clock, in %s", async (timezone) => {
+    const day = "2026-11-17";
+    const { store } = await ask("calendar", [
+      { id: "a1", tool: "events_create", summary: "Add event “Drinks”", arguments: { title: "Drinks", starts_at: `${day}T23:15`, ends_at: `${day}T23:45` } },
+      { id: "a2", tool: "events_update", summary: "Change event “Dentist”", arguments: { id: "e1", starts_at: `${day}T00:30`, ends_at: `${day}T01:00` } }
+    ], {
+      server: {
+        today: day, preferences: { timezone, time_format: "24h" },
+        events: [{ id: "e1", title: "Dentist", tags: [], all_day: false, starts_at: `${day}T20:00:00Z`, ends_at: `${day}T20:30:00Z` }]
+      }
+    });
+    const blocks = () => [...content().querySelectorAll<HTMLElement>(`.col[data-date="${day}"] .block.ai-pending`)];
+    await waitFor(() => expect(blocks()).toHaveLength(2));
+    expect(button(content(), "Proposed: Drinks, 23:15")).toBeTruthy();
+    expect(button(content(), "Proposed: Dentist, 00:30")).toBeTruthy();
+    const bar = content().querySelector<HTMLElement>(".ai-proposal-bar")!;
+    fireEvent.click(bar.querySelector(".label")!);
+    expect([...bar.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringContaining("today, 23:15–23:45"), expect.stringContaining("today, 00:30–01:00")]);
+    store.stop();
+  });
+
   it("draws a proposed repeating event on each day it falls on, and decides it as one change", async () => {
     // Monday to Sunday of one week, whatever day the suite runs on.
     const week = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"];
     const event = { title: "Revision", starts_at: `${week[1]}T10:00:00`, ends_at: `${week[1]}T11:00:00`, recurrence: "FREQ=DAILY;COUNT=5", excluded_dates: [week[3]] };
-    const { store, applied } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Revision”", arguments: event }], { server: { today: week[1] } });
+    const { store, applied } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Revision”", arguments: event }], { server: { today: week[1], preferences: { timezone: "UTC" } } });
     const blocks = () => [...content().querySelectorAll<HTMLElement>(".col .block.ai-pending")];
     const days = () => blocks().map((b) => b.closest<HTMLElement>(".col")!.dataset.date);
     await waitFor(() => expect(days()).toEqual([week[1], week[2], week[4], week[5]]));
@@ -230,7 +252,7 @@ describe("AI changes in place", () => {
       event("a1", "Dentist", "10", "old", earlier),
       event("a2", "Reading", "12", "new", newest, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4"),
       event("a3", "Stand-up", "14", "new", newest)
-    ], { server: { today: day } });
+    ], { server: { today: day, preferences: { timezone: "UTC" } } });
     const bar = () => content().querySelector<HTMLElement>(".ai-proposal-bar")!;
     expect(bar().querySelector(".label")!.textContent).toBe("Add 2 events 1 more from earlier");
     fireEvent.click(bar().querySelector(".label")!);
@@ -340,6 +362,25 @@ describe("AI changes in place", () => {
       [expect.stringMatching(/High priority$/), expect.stringMatching(/^Blocked by .*Find the list$/)],
       ["Medium priority"]
     ]);
+    store.stop();
+  });
+
+  it.each([
+    ["every monday summarise my week", { kind: "schedule", days: "MO" }, "Summarise my week"],
+    ["can you keep an eye on my garden notes", undefined, "Can you keep an eye on my garden notes"]
+  ])("opens a new workflow filled from the request %j, instead of sending the button's message", async (prompt, start, instructions) => {
+    const { store, ai } = await ask("settings", [], { prompt, blocks: [{ type: "actions", items: [{ label: "Open Workflows", prompt: "Open Workflows", open: "workflows" }] }] });
+    const asked = () => ai.requests.filter((r) => r.method === "POST" && r.path === "/ai/runs").length;
+    expect(asked()).toBe(1);
+    fireEvent.click(button(document.querySelector<HTMLElement>(".ai-answer")!, "Open Workflows"));
+    const [screen, query] = location.hash.split("?");
+    expect(screen).toBe("#/workflows");
+    const draft = JSON.parse(new URLSearchParams(query).get("draft")!);
+    expect(draft.instructions).toBe(instructions);
+    if (start) expect(draft.start).toMatchObject(start);
+    else expect(draft.start).toBeUndefined();
+    await wait();
+    expect(asked()).toBe(1);
     store.stop();
   });
 

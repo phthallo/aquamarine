@@ -39,6 +39,9 @@ const LABEL_LIMIT: usize = 40;
 const PROMPT_LIMIT: usize = 300;
 const TITLE_LIMIT: usize = 80;
 const REASON_LIMIT: usize = 40;
+/// The screens a `suggest_actions` button can open, by their address in the
+/// app.
+const SCREENS: [&str; 1] = ["workflows"];
 
 pub(super) fn definitions() -> [Value; 2] {
     [
@@ -81,9 +84,10 @@ pub(super) fn definitions() -> [Value; 2] {
                             "type": "object",
                             "properties": {
                                 "label": { "type": "string", "maxLength": LABEL_LIMIT, "description": "2 to 5 words starting with a verb, such as \"Add both to next week\"" },
-                                "prompt": { "type": "string", "maxLength": PROMPT_LIMIT, "description": "The message a click sends, in the user's voice" },
+                                "prompt": { "type": "string", "maxLength": PROMPT_LIMIT, "description": "The message a click sends, in the user's voice. Leave it out with `open`." },
+                                "open": { "type": "string", "enum": SCREENS, "description": "Opens this screen instead of sending a message. workflows: where the user sets up what repeats by itself, such as a weekly summary." },
                             },
-                            "required": ["label", "prompt"],
+                            "required": ["label"],
                         },
                     },
                 },
@@ -132,7 +136,12 @@ pub(super) fn actions(input: &Value) -> (Option<Value>, String) {
         if label.is_empty() || kept.iter().any(|k| k["label"] == json!(label)) {
             continue;
         }
-        kept.push(json!({ "label": label, "prompt": prompt }));
+        let mut action = json!({ "label": label, "prompt": prompt });
+        let open = item.get("open").and_then(Value::as_str);
+        if let Some(screen) = open.filter(|o| SCREENS.contains(o)) {
+            action["open"] = json!(screen);
+        }
+        kept.push(action);
     }
     kept.truncate(ACTIONS_LIMIT);
     if kept.is_empty() {
@@ -1057,6 +1066,21 @@ mod tests {
         );
         assert!(told.starts_with("Shown as 3 buttons"));
         assert_eq!(actions(&json!({ "actions": "nope" })).0, None);
+    }
+
+    #[test]
+    fn a_button_opens_only_a_screen_the_app_has() {
+        let (block, _) = actions(&json!({ "actions": [
+            { "label": "Open Workflows", "open": "workflows" },
+            { "label": "Open the site", "open": "https://a.example" },
+        ] }));
+        assert_eq!(
+            block.unwrap()["items"],
+            json!([
+                { "label": "Open Workflows", "prompt": "Open Workflows", "open": "workflows" },
+                { "label": "Open the site", "prompt": "Open the site" },
+            ])
+        );
     }
 
     #[test]

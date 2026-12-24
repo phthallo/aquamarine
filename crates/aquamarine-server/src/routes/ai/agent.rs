@@ -37,6 +37,7 @@ use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
 use super::record_changes::Effect;
+use super::reply_check::{self, Did, Looked, Wrong};
 use super::runs::RunStatus;
 use super::sources::{self, Checked};
 use super::toolbox::call_tool::CALL_TOOL;
@@ -251,7 +252,9 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// the client shows stay. An unattended run there loses its transcript only.
 /// Any run that ended loses the memory note text, and the destination
 /// titles and record labels the app sent, and the titles it showed of
-/// records that are encrypted by now.
+/// records that are encrypted by now. A run that stopped or failed while the
+/// model wrote its reply again gets the first reply back ([`HELD_REPLY`]), in
+/// place of what the model said on the way to the second.
 pub(crate) async fn forget_sealed_text(
     conn: &mut PgConnection,
     run: Uuid,
@@ -265,15 +268,24 @@ pub(crate) async fn forget_sealed_text(
     let Some(Value::Object(context)) = context else {
         return Ok(());
     };
-    if ["memory", "destinations", "labels", "found_notes"]
-        .iter()
-        .any(|key| context.contains_key(*key))
+    if [
+        "memory",
+        "destinations",
+        "labels",
+        "found_notes",
+        HELD_REPLY,
+    ]
+    .iter()
+    .any(|key| context.contains_key(*key))
     {
         sqlx::query(
-            "UPDATE ai_runs SET context = context - 'memory' - 'destinations' - 'labels' \
-             - 'found_notes' WHERE id = $1 AND status <> 'running'",
+            "UPDATE ai_runs SET reply = CASE WHEN status = 'done' THEN reply \
+             ELSE COALESCE(context->>$2::text, reply) END, \
+             context = context - 'memory' - 'destinations' - 'labels' - 'found_notes' - $2::text \
+             WHERE id = $1 AND status <> 'running'",
         )
         .bind(run)
+        .bind(HELD_REPLY)
         .execute(&mut *conn)
         .await?;
     }
@@ -868,9 +880,10 @@ pub(super) async fn account(conn: &mut PgConnection, id: Uuid) -> Result<Account
     })
 }
 
-/// The turns of one run: its reply and the question it stopped on. The
-/// record lists and buttons the model asked for collect in `shown`, and
-/// `tool` is set to the last tool it called.
+/// The turns of one run: its reply and the question it stopped on. When the
+/// model was asked for another reply and gave none, the first one stands, so
+/// that the check of a reply never loses an answer. The run then ended well
+/// and keeps no failure.
 async fn drive(
     pool: &PgPool,
     run: &Run,
@@ -878,12 +891,52 @@ async fn drive(
     shown: &mut Vec<Value>,
     tool: &mut Option<String>,
 ) -> Result<(String, Option<Value>), Stop> {
+    let mut sent_back = None;
+    let outcome = turns(pool, run, transcript, shown, tool, &mut sent_back).await;
+    let Some(first) = sent_back else {
+        return outcome;
+    };
+    forget_sent_back(transcript, &first.told);
+    let failure = match outcome {
+        Err(Stop::Model(error)) => *error.failure,
+        Err(Stop::Provider(said)) => RunFailure::said(&said),
+        outcome => return outcome,
+    };
+    // The run keeps no failure, so the log is the only trace of it. The
+    // provider's message can quote the user, so it stays out.
+    tracing::warn!(
+        id = %run.id,
+        provider = failure.provider,
+        model = failure.model,
+        cause = ?failure.cause,
+        status = failure.status,
+        "no second reply came, so the first one is shown"
+    );
+    let reply = first.shown();
+    transcript.extend(assistant_message(&reply));
+    Ok((reply, None))
+}
+
+/// The turns of `drive`. The record lists and buttons the model asked for
+/// collect in `shown`, `tool` is set to the last tool it called, and a reply
+/// that it was asked to write again is left in `sent_back`.
+async fn turns(
+    pool: &PgPool,
+    run: &Run,
+    transcript: &mut Vec<Value>,
+    shown: &mut Vec<Value>,
+    tool: &mut Option<String>,
+    sent_back: &mut Option<Wrong>,
+) -> Result<(String, Option<Value>), Stop> {
     let mut conn = pool.acquire().await?;
     let (setting, author) = setting(&mut conn, pool, run).await?;
     let ws = &setting.ws;
     let provider = provider_of(&mut conn, run).await?;
     let Mode {
-        light, unattended, ..
+        light,
+        capture,
+        unattended,
+        ..
     } = mode(&run.context);
     let previous = previous_run(&mut conn, run).await?;
     let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
@@ -905,7 +958,11 @@ async fn drive(
         shown,
     };
     let mut definitions = calls.tools.definitions();
-    for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
+    let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
+    // Only a reply that someone reads beside its waiting changes is checked.
+    let checked = !unattended && !capture;
+    let mut looked = Looked::default();
+    for step in 1..=steps {
         still_running(pool, run.id).await?;
         if let Some(workflow) = reads {
             let mut conn = pool.acquire().await?;
@@ -916,10 +973,19 @@ async fn drive(
             drop_thinking(transcript);
             definitions = offered;
         }
-        let turn = turn(
+        // Text that may be sent back is not shown while it arrives.
+        let live = !checked
+            || !Did::load(pool, run.id, looked)
+                .await?
+                .needs_check(&run.prompt);
+        let partial = Partial {
+            before: stored.as_deref(),
+            live,
+        };
+        let turn = turn_showing(
             pool,
             run.id,
-            stored.as_deref(),
+            partial,
             &provider,
             &system,
             transcript,
@@ -932,13 +998,38 @@ async fn drive(
             // Anthropic refuses an empty assistant message when the next
             // reply sends the transcript back, so an empty last turn is
             // stored with the reply written earlier.
-            let empty = params::blank(&turn.text);
-            if !empty {
-                transcript.push(turn.message);
-            } else if !params::blank(&said) {
-                transcript.push(json!({ "role": "assistant", "content": said }));
+            let (mut reply, mut message) = if params::blank(&turn.text) {
+                let message = assistant_message(&said);
+                (std::mem::take(&mut said), message)
+            } else {
+                (turn.text, Some(turn.message))
+            };
+            if checked {
+                let did = Did::load(pool, run.id, looked).await?;
+                if reply_check::only_done(&reply, &did) {
+                    reply.clear();
+                    message = None;
+                } else if sent_back.is_none()
+                    && step < steps
+                    && !turn.truncated
+                    && let Some(wrong) = reply_check::wrong(&run.prompt, &reply, &did)
+                {
+                    transcript.extend(message);
+                    transcript.push(user_message(wrong.told.clone()));
+                    hold_reply(pool, run.id, &wrong.shown()).await?;
+                    *sent_back = Some(wrong);
+                    said.clear();
+                    stored = None;
+                    continue;
+                }
             }
-            let mut reply = if empty { said } else { turn.text };
+            if params::blank(&reply)
+                && let Some(first) = sent_back.as_ref().filter(|first| first.unchecked())
+            {
+                reply = first.shown();
+                message = assistant_message(&reply);
+            }
+            transcript.extend(message);
             if turn.truncated {
                 reply.push_str("\n\n(The reply was cut off at the length limit.)");
             }
@@ -961,6 +1052,9 @@ async fn drive(
             .calls
             .iter()
             .partition(|c| c.name == ASK && !unattended);
+        for call in &made {
+            looked.add(&call.name);
+        }
         let mut results = calls.answer(made).await?;
         for answer in &mut results {
             read_into_notes(&provider, answer).await?;
@@ -972,23 +1066,30 @@ async fn drive(
             let question = ask_question(ask, results);
             let asked = question["text"].as_str().unwrap_or_default().to_string();
             let mut parts = Vec::new();
-            if !params::blank(&turn.text) {
-                parts.push(turn.text.clone());
+            let only_done = checked
+                && reply_check::only_done(&turn.text, &Did::load(pool, run.id, looked).await?);
+            if !only_done && !params::blank(&turn.text) {
+                parts.push(turn.text);
             }
             if !parts.contains(&asked) {
                 parts.push(asked);
             }
             return Ok((parts.join("\n\n"), Some(question)));
         }
-        let mut conn = pool.acquire().await?;
-        progress(&mut conn, run.id, &turn.text, calls.shown).await?;
-        if !params::blank(&turn.text) {
+        let wrong = checked && {
+            let did = Did::load(pool, run.id, looked).await?;
+            reply_check::wrong(&run.prompt, &turn.text, &did).is_some()
+        };
+        if !wrong && !params::blank(&turn.text) {
             stored = Some(turn.text.clone());
         }
+        let mut conn = pool.acquire().await?;
+        progress(&mut conn, run.id, stored.as_deref(), calls.shown).await?;
         transcript.extend(tool_result_messages(provider.kind(), &results));
     }
-    let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
-    if unattended {
+    // An error, so that a reply sent back to the model takes the place of
+    // the sentence below.
+    if unattended || sent_back.is_some() {
         let held = if calls.seen.held_after_read {
             HELD_AFTER_READ
         } else {
@@ -1002,6 +1103,38 @@ async fn drive(
         format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
+}
+
+/// `text` as the model's own message, or none when it is blank.
+fn assistant_message(text: &str) -> Option<Value> {
+    (!params::blank(text)).then(|| json!({ "role": "assistant", "content": text }))
+}
+
+/// Removes the message that sent a reply back to the model, and that reply,
+/// so that the next request of the conversation has neither.
+fn forget_sent_back(transcript: &mut Vec<Value>, told: &str) {
+    if let Some(at) = transcript.iter().rposition(|m| m["content"] == json!(told)) {
+        transcript.drain(at.saturating_sub(1)..=at);
+    }
+}
+
+/// The context key with the reply that the model was asked to write again.
+/// `forget_sealed_text` removes it when the run ends.
+const HELD_REPLY: &str = "held_reply";
+
+/// Takes the reply so far off the run while the model writes it again, and
+/// keeps `reply` for a run that ends before that.
+async fn hold_reply(pool: &PgPool, run: Uuid, reply: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_runs SET reply = NULL, context = context || jsonb_build_object($2::text, $3::text) \
+         WHERE id = $1 AND status = 'running'",
+    )
+    .bind(run)
+    .bind(HELD_REPLY)
+    .bind(reply)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The reply stored for a run whose model ended without text. A capture
@@ -1841,7 +1974,16 @@ pub(crate) async fn device_finish(
             None => "The run stopped on the device.".into(),
         }))
     } else {
-        let reply = match reply.filter(|r| !params::blank(r)) {
+        let mut reply = reply.filter(|r| !params::blank(r));
+        // The device's model can't be asked for another reply here.
+        if run.workflow_id.is_none()
+            && !mode(&run.context).capture
+            && let Some(sent) = reply
+            && reply_check::only_done(sent, &Did::load(pool, id, Looked::default()).await?)
+        {
+            reply = None;
+        }
+        let reply = match reply {
             Some(reply) => reply.trim().chars().take(DEVICE_REPLY_CHARS).collect(),
             // A device's run stores no blocks, so none count as shown.
             None => reply_without_text(pool, &run, run.workflow_id.is_some(), &[])
@@ -1940,18 +2082,17 @@ async fn still_running(pool: &PgPool, id: Uuid) -> Result<(), Stop> {
     }
 }
 
-/// Stores the text and blocks of a turn that called tools, so a client
-/// polling the run shows them before the run ends. The final update in
-/// `perform` replaces both, except that a failed run keeps this reply.
+/// Stores the reply so far and the blocks after a turn that called tools, so
+/// a client polling the run shows them before the run ends. The final update
+/// in `perform` replaces both, except that a failed run keeps this reply.
 async fn progress(
     conn: &mut PgConnection,
     id: Uuid,
-    text: &str,
+    text: Option<&str>,
     shown: &[Value],
 ) -> Result<(), sqlx::Error> {
-    let text = (!params::blank(text)).then_some(text);
     sqlx::query(
-        "UPDATE ai_runs SET reply = COALESCE($2, reply), blocks = $3, updated_at = $4 \
+        "UPDATE ai_runs SET reply = $2, blocks = $3, updated_at = $4 \
          WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
@@ -1999,8 +2140,17 @@ async fn add_usage(pool: &PgPool, run: Uuid, input: i64, output: i64) -> Result<
     Ok(())
 }
 
-/// `request`, sent once more without the transcript's thinking when the
-/// provider refuses that thinking, which it does before it answers any text.
+/// What a run's reply holds during a request.
+#[derive(Clone, Copy)]
+struct Partial<'a> {
+    /// The reply before the request, which a failed request puts back, so
+    /// that a failed run never ends on half a sentence.
+    before: Option<&'a str>,
+    /// Whether the text is stored on the run as it arrives.
+    live: bool,
+}
+
+/// One turn, with its text stored on the run as it arrives.
 pub(super) async fn turn(
     pool: &PgPool,
     run: Uuid,
@@ -2010,11 +2160,26 @@ pub(super) async fn turn(
     transcript: &mut Vec<Value>,
     tools: &[Value],
 ) -> Result<Turn, Stop> {
-    match request(pool, run, before, provider, system, transcript, tools).await {
+    let partial = Partial { before, live: true };
+    turn_showing(pool, run, partial, provider, system, transcript, tools).await
+}
+
+/// `request`, sent once more without the transcript's thinking when the
+/// provider refuses that thinking, which it does before it answers any text.
+async fn turn_showing(
+    pool: &PgPool,
+    run: Uuid,
+    partial: Partial<'_>,
+    provider: &Provider,
+    system: &str,
+    transcript: &mut Vec<Value>,
+    tools: &[Value],
+) -> Result<Turn, Stop> {
+    match request(pool, run, partial, provider, system, transcript, tools).await {
         Err(Stop::Model(error))
             if error.failure.cause == Some(Cause::Thinking) && drop_thinking(transcript) =>
         {
-            request(pool, run, before, provider, system, transcript, tools).await
+            request(pool, run, partial, provider, system, transcript, tools).await
         }
         answer => answer,
     }
@@ -2027,14 +2192,11 @@ fn asked_of(failure: &mut RunFailure, provider: &Provider) {
     failure.model = named(provider.model());
 }
 
-/// One streamed request to the provider, off the async workers. The reply
-/// text is stored on the run as it arrives. If the request fails, the run's
-/// reply goes back to `before`, so a failed run never ends on half a
-/// sentence.
+/// One streamed request to the provider, off the async workers.
 async fn request(
     pool: &PgPool,
     run: Uuid,
-    before: Option<&str>,
+    partial: Partial<'_>,
     provider: &Provider,
     system: &str,
     transcript: &[Value],
@@ -2052,7 +2214,9 @@ async fn request(
     let provider = provider.clone();
     let (sender, receiver) = watch::channel(String::new());
     let (ended, end) = oneshot::channel();
-    let writer = tokio::spawn(write_partial(pool.clone(), run, receiver, end));
+    let writer = partial
+        .live
+        .then(|| tokio::spawn(write_partial(pool.clone(), run, receiver, end)));
     let stop = Arc::new(AtomicBool::new(false));
     let watcher = tokio::spawn(watch_cancel(pool.clone(), run, stop.clone()));
     let stopped = stop.clone();
@@ -2087,7 +2251,9 @@ async fn request(
     // The writer is awaited, not aborted, so that none of its writes can
     // land after the ones below.
     let _ = ended.send(());
-    let _ = writer.await;
+    if let Some(writer) = writer {
+        let _ = writer.await;
+    }
     let answer = match answer {
         Ok(Ok(turn)) => return Ok(turn),
         Ok(Err(_)) if stopped.load(Ordering::Relaxed) => return Err(Stop::Cancelled),
@@ -2101,7 +2267,7 @@ async fn request(
     // the run.
     let _ = sqlx::query("UPDATE ai_runs SET reply = $2 WHERE id = $1 AND status = 'running'")
         .bind(run)
-        .bind(before)
+        .bind(partial.before)
         .execute(pool)
         .await;
     Err(answer)
@@ -4600,7 +4766,11 @@ const LINK_RULES: &str = "- The message has links. Fetch each with web_fetch to 
   source_url to the link. Otherwise file the link like any other entry.
 ";
 
-/// What a capture or unattended run adds to the system prompt.
+const REPEATS_PROMPT: &str = "You can't repeat something by yourself, such as a summary every Monday, but a workflow can. Say so and offer the button that
+opens Workflows (suggest_actions with `open`).
+";
+
+/// What a run adds to the system prompt for the way it was started.
 fn mode_prompt(capture: bool, unattended: bool, saves: bool, files: bool) -> String {
     if capture && files {
         [CAPTURE_OPENING, SAVES_PROMPT, CAPTURE_RULES, FILING_RULES].concat()
@@ -4611,7 +4781,7 @@ fn mode_prompt(capture: bool, unattended: bool, saves: bool, files: bool) -> Str
     } else if unattended {
         UNATTENDED_PROMPT.into()
     } else {
-        String::new()
+        REPEATS_PROMPT.into()
     }
 }
 
@@ -4689,6 +4859,8 @@ the rest or repeat their dates. Only a question that needs more, such as a rundo
 Use no Markdown beyond those points, bold, italic and code. The reply shows in a small card, so leave out background,
 guesses about causes you could not check and what you could not see, unless it changes the answer.
 An open task with a due date before today is overdue: say so, never that it is due this week.
+What someone owes the user is promises as well as money. Look at debts, tasks, events and recent notes before you say who
+owes something, and before you say \"only\" or \"nobody\".
 Call a person by name or \"they\"; use \"she\", \"he\" or another pronoun only when a record or note gives it for them.
 Write the reply in normal sentence case, starting each sentence with a capital letter. Write a day as YYYY-MM-DD, such as
 2026-12-15 at 09:30; the app shows it in the user's date format.

@@ -111,7 +111,7 @@ export function blocksOf(run: AiRun): AiBlock[] {
 export function offersNext(t: Thread): boolean {
   const run = t.runs.at(-1);
   if (!run || t.busy || run.status !== "done") return false;
-  return blocksOf(run).some((b) => (b.type === "question" && b.options.length > 0) || (b.type === "actions" && b.items.length > 0));
+  return blocksOf(run).some((b) => (b.type === "question" && b.options.length > 0) || (b.type === "actions" && b.items.some((item) => !item.open)));
 }
 
 // The AI conversations and the changes they proposed, kept apart from what

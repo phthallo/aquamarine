@@ -1,0 +1,583 @@
+//! A check of a run's reply against what the run did. A model writes "Added"
+//! for a change that still waits, although each tool result tells it not to,
+//! and "only Priya" after it looked at money alone. Such a reply is sent back
+//! to the model once. A pattern can take a true sentence for a claim, so no
+//! sentence is ever cut out of a reply.
+use std::sync::LazyLock;
+
+use regex::Regex;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::actions::ActionStatus;
+
+/// A reply of at most this many words that calls a change done says nothing
+/// else, so it is left out without asking the model again.
+const SHORT: usize = 3;
+
+const VERBS: &str = "added|created|made|moved|rescheduled|scheduled|planned|booked|updated|changed|edited|renamed|removed|deleted|archived|completed|reopened|saved|logged|merged|marked|linked";
+/// The verbs that also describe records: "Scheduled tasks on Friday".
+const STATES: &str = "planned|scheduled|booked|completed|archived|deleted|saved|merged|linked";
+const THINGS: &str = "reminder|task|event|meeting|note|change|day|time|date|title|list|project|appointment|call|item|record";
+const ADVERBS: &str = "(?:(?:just|also|now|already|successfully|both|all) )*";
+const BE: &str = "(?:is|are|was|were|has been|have been)";
+
+/// "Okay, added it": the words before the claim.
+static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"^(?:(?:ok|okay|sure|yes|great|got it|perfect|alright|no problem)\W+)+")
+});
+
+/// Ways to call a change done. An existing record can be described with some
+/// of the same words.
+static DONE: LazyLock<Regex> = LazyLock::new(|| {
+    let ways = [
+        // "Added it for Friday.", "You're all set."
+        format!(
+            r"^(?:done\b|(?:all|it's|that's|you're all) (?:done|set)\b|{ADVERBS}(?:{VERBS})\b)"
+        ),
+        // "I've gone ahead and moved both.", "I've set up a reminder."
+        format!(
+            r"\b(?:i|we)(?:'ve| have)? {ADVERBS}(?:(?:gone|went) ahead and {ADVERBS})?(?:(?:{VERBS})\b|(?:put|set)(?: up)? (?:it|them|both|all|that|this|the|your|an?|everything)\b)"
+        ),
+        // "Reminder set for Monday.", "Both added."
+        format!(
+            r"^(?:(?:the|your|an?|new|two|three|both|all|\d+) )*(?:(?:{THINGS})s?|both|all|everything) {ADVERBS}(?:{VERBS}|set)(?: (?:for|to|on|at|in|from|until|as|with)\b|\W*$)"
+        ),
+        // "The reminder is set for Monday.", "It's on your calendar."
+        format!(
+            r"(?:\b{BE}|\b(?:it|that|everything)'s|\b(?:they|you|both)'re) {ADVERBS}(?:{VERBS}|set|done|in place|on (?:your|the) (?:calendar|list))\b"
+        ),
+    ];
+    regex(&ways.join("|"))
+});
+
+/// "Dentist added for Monday.": the words that may be a change's title.
+static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"^(.+?) (?:{BE} )?{ADVERBS}(?:{VERBS}|set)(?: (?:for|to|on|at|in|from|until|as|with)\b|\W*$)"
+    ))
+});
+
+static KIND: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(task|event|note)s?\b"));
+
+/// The same words where they don't call a change of this run done.
+static NOT_DONE: LazyLock<Regex> = LazyLock::new(|| {
+    let ways = [
+        // "Once you approve it, the task is added to today."
+        r"\b(?:once|when|until|if|after) you (?:accept|approve|add|confirm|say|tap|press|click)\b"
+            .to_string(),
+        // "Task added, but it's not saved yet", but not "Added it; the venue
+        // is not booked yet".
+        r"(?:^|[,;:(–—-] ?|\b(?:but|and|though) )(?:(?:it|that|they|both)(?:'s|'re| is| are) )?not\b.*\byet\b"
+            .to_string(),
+        r"\bwaits? for (?:you|your|approval)\b".to_string(),
+        // "Nothing is saved", but not "Added it; nothing else changed".
+        format!(
+            r"^(?:nothing|none(?: of (?:it|them|these))?) {BE} {ADVERBS}(?:{VERBS}|set|done)\b"
+        ),
+        format!(r"\b(?:i|we)(?:'ve| have)? (?:{VERBS}) nothing\b"),
+        // "I added the notes last week", but not "last week's review".
+        format!(
+            r"\b(?:(?:i|we) {ADVERBS}(?:{VERBS})|(?:was|were|has been|have been)) .*\b(?:last (?:week|month|year|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|yesterday|ago)(?:[^'\w]|$)"
+        ),
+        // "Completed tasks this week" and "Planned for Friday: gym".
+        format!(r"^(?:{STATES}) (?:{THINGS})s\b"),
+        format!(r"^(?:{STATES})\b[^:]*:(?:\W|$)"),
+    ];
+    regex(&ways.join("|"))
+});
+
+/// "All of them", but not "all-day".
+static EVERY: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:all|everything)(?:[^-\w]|$)"));
+static BOTH: LazyLock<Regex> = LazyLock::new(|| regex(r"\bboth\b"));
+
+static COUNT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) (?:new )?(task|event|note|change)(s?)\b",
+    )
+});
+
+const NUMBERS: [&str; 12] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve",
+];
+
+static OWED: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:owe[sd]?|owing|promised?)\b"));
+static ONLY: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"\b(?:only|just|nobody|no one|no-one|none|nothing)\b"));
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a valid pattern")
+}
+
+/// What a run did, as far as its reply can be wrong about it.
+#[derive(Default)]
+pub(super) struct Did {
+    /// The changes that wait for the user.
+    waiting: Vec<Change>,
+    /// The changes that the run saved.
+    saved: Vec<Change>,
+    looked: Looked,
+}
+
+struct Change {
+    tool: String,
+    /// The words of the record's title. None for an encrypted record.
+    title: Vec<String>,
+}
+
+impl Change {
+    /// A summary quotes the title first: "Create event “Dentist” at 10:00".
+    fn new(tool: String, summary: &str) -> Self {
+        let title = summary
+            .split_once('“')
+            .and_then(|(_, rest)| rest.split_once('”'))
+            .map_or("", |(title, _)| title);
+        Self {
+            tool,
+            title: words(title),
+        }
+    }
+}
+
+fn words(text: &str) -> Vec<String> {
+    plain(text)
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Which of the places that hold promises a run has read.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Looked {
+    tasks: bool,
+    events: bool,
+    notes: bool,
+}
+
+impl Looked {
+    pub(super) fn add(&mut self, tool: &str) {
+        let all = tool == "search";
+        self.tasks |= all || matches!(tool, "tasks_list" | "today");
+        self.events |= all || matches!(tool, "events_list" | "today");
+        self.notes |= all || matches!(tool, "notes_list" | "notes_get");
+    }
+
+    fn missing(self) -> Vec<&'static str> {
+        [
+            ("tasks", self.tasks),
+            ("events", self.events),
+            ("recent notes", self.notes),
+        ]
+        .into_iter()
+        .filter_map(|(name, read)| (!read).then_some(name))
+        .collect()
+    }
+}
+
+impl Did {
+    /// The run's changes so far, and the places it `looked` at.
+    pub(super) async fn load(
+        pool: &PgPool,
+        run: Uuid,
+        looked: Looked,
+    ) -> Result<Self, sqlx::Error> {
+        let changes: Vec<(String, String, ActionStatus)> =
+            sqlx::query_as("SELECT tool, summary, status FROM ai_actions WHERE ai_run_id = $1")
+                .bind(run)
+                .fetch_all(pool)
+                .await?;
+        let mut did = Self {
+            looked,
+            ..Self::default()
+        };
+        for (tool, summary, status) in changes {
+            match status {
+                ActionStatus::Proposed => did.waiting.push(Change::new(tool, &summary)),
+                ActionStatus::Applied => did.saved.push(Change::new(tool, &summary)),
+                _ => {}
+            }
+        }
+        Ok(did)
+    }
+
+    /// Whether a reply to `asked` can turn out wrong, so that its text is
+    /// not shown before it is complete.
+    pub(super) fn needs_check(&self, asked: &str) -> bool {
+        !self.waiting.is_empty()
+            || (OWED.is_match(&plain(asked)) && !self.looked.missing().is_empty())
+    }
+}
+
+/// A reply that is wrong about the run.
+#[derive(Debug, PartialEq)]
+pub(super) struct Wrong {
+    /// What the model is told before it writes the reply again.
+    pub(super) told: String,
+    reply: String,
+    /// The places that a reply with "only" was written without a look at.
+    unread: Vec<&'static str>,
+}
+
+impl Wrong {
+    /// Whether the answer itself may be wrong, so that a second reply
+    /// without text can't take its place.
+    pub(super) fn unchecked(&self) -> bool {
+        !self.unread.is_empty()
+    }
+
+    /// What is shown when no second reply comes: this one, and what it was
+    /// written without.
+    pub(super) fn shown(&self) -> String {
+        let places = match self.unread.as_slice() {
+            [] => return self.reply.clone(),
+            [one] => (*one).to_string(),
+            [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+        };
+        format!("{}\n\nI didn't look at {places}.", self.reply.trim_end())
+    }
+}
+
+/// What is wrong with `reply` to `asked`, if anything.
+pub(super) fn wrong(asked: &str, reply: &str, did: &Did) -> Option<Wrong> {
+    let mut problems: Vec<String> = Vec::new();
+    if !did.waiting.is_empty() {
+        let sentences = sentences(reply);
+        if sentences.iter().any(|s| claims_waiting(s, did)) {
+            problems.push(if did.saved.is_empty() {
+                "It calls a change done, but every change of this request still waits for the user. Leave that sentence out, unless it is about something that was already so."
+                    .into()
+            } else {
+                format!(
+                    "It calls more changes done than were saved: {} saved, {} still waiting for the user. Say only what was saved.",
+                    did.saved.len(),
+                    did.waiting.len()
+                )
+            });
+        }
+        if sentences.iter().any(|s| miscounts(s, did)) {
+            problems.push(
+                "It gives another number of changes than the list shows. Leave the number out."
+                    .into(),
+            );
+        }
+    }
+    let mut unread = Vec::new();
+    if OWED.is_match(&plain(asked)) && ONLY.is_match(&plain(reply)) {
+        unread = did.looked.missing();
+    }
+    if !unread.is_empty() {
+        problems.push(format!(
+            "It says who owes something without a look at {}. A promise is owed as much as money is. Look there first.",
+            unread.join(", ")
+        ));
+    }
+    (!problems.is_empty()).then(|| Wrong {
+        told: format!(
+            "The user was not shown your last reply:\n{}\nWrite the whole reply again without mentioning this message. When nothing is left to say, reply with no text.",
+            problems.join("\n")
+        ),
+        reply: reply.to_string(),
+        unread,
+    })
+}
+
+/// Whether all that `reply` says is that a waiting change is done, in a few
+/// words.
+pub(super) fn only_done(reply: &str, did: &Did) -> bool {
+    !did.waiting.is_empty()
+        && reply.split_whitespace().count() <= SHORT
+        && claims_waiting(reply, did)
+}
+
+fn plain(text: &str) -> String {
+    text.trim().replace('’', "'").to_lowercase()
+}
+
+/// Whether `sentence` calls a waiting change done. When the run saved some
+/// changes, "Added it" can be about those, so only a sentence that names a
+/// waiting change by its title or kind, or that is about all of them or
+/// another number of them, counts.
+fn claims_waiting(sentence: &str, did: &Did) -> bool {
+    let sentence = plain(sentence);
+    let sentence = sentence.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let sentence = LEAD.replace(sentence, "");
+    if NOT_DONE.is_match(&sentence) {
+        return false;
+    }
+    if let Some(found) = NAMED.captures(&sentence) {
+        let subject = words(&found[1]);
+        if names(&subject, &did.waiting) && !names(&subject, &did.saved) {
+            return true;
+        }
+    }
+    if !DONE.is_match(&sentence) {
+        return false;
+    }
+    did.saved.is_empty()
+        || EVERY.is_match(&sentence)
+        || (BOTH.is_match(&sentence) && did.saved.len() != 2)
+        || counts(&sentence).any(|(number, kind, _)| number != of_kind(&did.saved, kind))
+        || KIND.captures(&sentence).is_some_and(|found| {
+            of_kind(&did.saved, &found[1]) == 0 && of_kind(&did.waiting, &found[1]) > 0
+        })
+}
+
+/// Whether `subject` is made of words from the titles of `changes`, such as
+/// "the dentist appointment" for "Dentist".
+fn names(subject: &[String], changes: &[Change]) -> bool {
+    let in_title = |word: &String| changes.iter().any(|change| change.title.contains(word));
+    let filler = |word: &String| {
+        matches!(word.as_str(), "the" | "your" | "a" | "an" | "and" | "new")
+            || THINGS.split('|').any(|thing| thing == word)
+    };
+    subject.iter().all(|word| in_title(word) || filler(word))
+        && subject.iter().any(|word| in_title(word) && !filler(word))
+}
+
+/// The numbers of tasks, events, notes or changes that `sentence` gives, and
+/// whether the word is a plural.
+fn counts(sentence: &str) -> impl Iterator<Item = (usize, &str, bool)> {
+    COUNT.captures_iter(sentence).filter_map(|found| {
+        let (_, [number, kind, plural]) = found.extract();
+        let number = number.parse().ok().or_else(|| {
+            let at = NUMBERS.iter().position(|n| *n == number);
+            at.map(|at| at + 1)
+        })?;
+        Some((number, kind, !plural.is_empty()))
+    })
+}
+
+fn of_kind(changes: &[Change], kind: &str) -> usize {
+    changes
+        .iter()
+        .filter(|change| kind == "change" || change.tool.starts_with(&format!("{kind}s_")))
+        .count()
+}
+
+/// Whether `sentence` gives a number of changes that is neither the number
+/// waiting, the number saved nor both together. A number of tasks or events
+/// can be about records that were there.
+fn miscounts(sentence: &str, did: &Did) -> bool {
+    let (waiting, saved) = (did.waiting.len(), did.saved.len());
+    counts(&plain(sentence)).any(|(number, kind, plural)| {
+        kind == "change" && plural && ![waiting, saved, waiting + saved].contains(&number)
+    })
+}
+
+/// `text` cut after each line and each full stop, question mark or
+/// exclamation mark that a space follows. The parts joined are `text`.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut ended = false;
+    for (at, c) in text.char_indices() {
+        let next = at + c.len_utf8();
+        if c == '\n' || (ended && c.is_whitespace()) {
+            parts.push(&text[start..next]);
+            start = next;
+        }
+        ended = matches!(c, '.' | '!' | '?');
+    }
+    if start < text.len() {
+        parts.push(&text[start..]);
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each change is a tool and the title its summary quotes, if any.
+    fn did(waiting: &[&str], saved: &[&str]) -> Did {
+        let changes = |all: &[&str]| {
+            let parts = all.iter().map(|c| c.split_once(' ').unwrap_or((c, "")));
+            parts
+                .map(|(tool, title)| {
+                    Change::new(tool.into(), &format!("Create “{title}” at 10:00"))
+                })
+                .collect()
+        };
+        Did {
+            waiting: changes(waiting),
+            saved: changes(saved),
+            looked: Looked::default(),
+        }
+    }
+
+    #[test]
+    fn a_reply_that_calls_a_waiting_change_done_is_wrong() {
+        let did = did(&["tasks_create"], &[]);
+        for reply in [
+            "Added it for Wed 30 Dec.",
+            "Monday’s chase-Sam reminder is set for 2026-12-28.",
+            "I've moved both to Friday.",
+            "The meeting clashes with lunch. I’ve just rescheduled it.",
+            "- Created the task",
+            "All set!",
+            "Okay, updated the title.",
+            "Reminder set for Monday.",
+            "Task added for Friday.",
+            "Both added.",
+            "Meeting moved to 3pm.",
+            "It's scheduled for Monday.",
+            "It's on your calendar.",
+            "You're all set.",
+            "Successfully added it.",
+            "I've gone ahead and added it.",
+            "Got it, added to Friday.",
+            "I've set up a reminder for Monday.",
+            "Scheduled both tasks for Friday.",
+            "I've added both, none of them clash",
+            "Added it; nothing else changed",
+            "Moved last week's review to Friday.",
+            "Added it; the venue is not booked yet",
+            "I've added it but the venue is not booked yet",
+        ] {
+            assert!(wrong("add it", reply, &did).is_some(), "{reply}");
+            assert_eq!(wrong("add it", reply, &Did::default()), None, "{reply}");
+        }
+        for reply in [
+            "",
+            "Left out rent; the event doesn't list it.",
+            "It isn't added yet.",
+            "It's not added yet.",
+            "Reminder set for Monday, but it's not saved yet",
+            "Task added for Monday — not saved yet",
+            "I haven't moved the meeting.",
+            "Nothing is saved until you accept.",
+            "None of them are saved.",
+            "Once you approve it, the task is added to today.",
+            "Priya added two of these herself.",
+            "Set a date first?",
+            "Scheduled tasks on Friday clash with it.",
+            "Completed tasks this week:",
+            "**Planned for Friday:** gym, dentist",
+            "I added the notes you asked about last week",
+            "I've put together a plan",
+            "Here are three tasks due Friday",
+            "One task has a guessed day, so review it",
+        ] {
+            assert_eq!(wrong("add it", reply, &did), None, "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_reply_after_some_changes_were_saved_is_wrong_about_all_of_them() {
+        let did = did(&["events_create"], &["tasks_create"]);
+        for (reply, is_wrong) in [
+            ("Added the task.", false),
+            ("Added one task for Friday.", false),
+            ("Added it as an all-day task.", false),
+            ("Added two tasks.", true),
+            ("I've added both.", true),
+            ("All done.", true),
+            ("Everything is saved.", true),
+            ("2 changes, one of them saved.", false),
+            ("3 changes.", true),
+        ] {
+            assert_eq!(wrong("plan it", reply, &did).is_some(), is_wrong, "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_change_is_known_by_its_title_and_its_kind() {
+        let waits = did(
+            &["events_create Dentist", "tasks_create Call Sam’s school"],
+            &[],
+        );
+        let some = did(&["events_create Dentist"], &["tasks_create Buy floss"]);
+        for (reply, did, is_wrong) in [
+            ("Dentist added for Monday.", &waits, true),
+            ("**Dentist** is now booked for Monday.", &waits, true),
+            ("The dentist appointment added for Monday", &waits, true),
+            ("Dentist and call Sam's school added.", &waits, true),
+            ("Gym moved to Monday, says Priya.", &waits, false),
+            ("Dentist not added to the calendar.", &waits, false),
+            ("Dentist clashes with lunch.", &waits, false),
+            ("Dentist added for Monday.", &some, true),
+            ("Buy floss added for Monday.", &some, false),
+            ("Added the event.", &some, true),
+            ("Added the task for the event.", &some, false),
+        ] {
+            assert_eq!(wrong("plan it", reply, did).is_some(), is_wrong, "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_number_of_changes_must_be_the_number_that_waits() {
+        let did = did(&["tasks_create", "tasks_create", "events_create"], &[]);
+        for (reply, is_wrong) in [
+            ("5 changes.", true),
+            ("Three changes, one with a guess about the day.", false),
+            ("One change needs a day.", false),
+            ("Six tasks and two events are ready.", false),
+        ] {
+            assert_eq!(wrong("plan it", reply, &did).is_some(), is_wrong, "{reply}");
+        }
+    }
+
+    #[test]
+    fn who_owes_something_needs_a_look_at_tasks_events_and_notes() {
+        let read = |tools: &[&str]| {
+            let mut did = Did::default();
+            tools.iter().for_each(|tool| did.looked.add(tool));
+            did
+        };
+        let asked = "Who still owes me something?";
+        let reply = "Only Priya, for $24 of pizza.";
+        let found = wrong(asked, reply, &read(&["people_debts"])).unwrap();
+        assert!(
+            found
+                .told
+                .contains("a look at tasks, events, recent notes.")
+        );
+        assert_eq!(
+            found.shown(),
+            "Only Priya, for $24 of pizza.\n\nI didn't look at tasks, events or recent notes."
+        );
+        let found = wrong(asked, reply, &read(&["people_debts", "today"])).unwrap();
+        assert!(found.told.contains("a look at recent notes."));
+        for tools in [&["search"][..], &["today", "notes_get"]] {
+            assert_eq!(wrong(asked, reply, &read(tools)), None);
+        }
+        assert_eq!(wrong(asked, "Priya, Sam and Leila.", &read(&[])), None);
+        assert_eq!(wrong("What is due?", "Only rent.", &read(&[])), None);
+    }
+
+    #[test]
+    fn text_that_may_be_sent_back_waits_for_the_check() {
+        let mut searched = Did::default();
+        searched.looked.add("search");
+        let owes = "Who owes me money?";
+        for (asked, did, waits) in [
+            ("Add a task", did(&["tasks_create"], &[]), true),
+            ("Add a task", did(&[], &["tasks_create"]), false),
+            (owes, Did::default(), true),
+            (owes, searched, false),
+            ("What is due?", Did::default(), false),
+        ] {
+            assert_eq!(did.needs_check(asked), waits, "{asked}");
+        }
+    }
+
+    #[test]
+    fn a_reply_is_dropped_only_when_it_is_nothing_but_the_claim() {
+        let waits = did(&["tasks_create"], &[]);
+        for (reply, dropped) in [
+            ("Done.", true),
+            ("I've added both.", true),
+            ("Added it for Sam's trip.", false),
+            ("Which day?", false),
+        ] {
+            assert_eq!(only_done(reply, &waits), dropped, "{reply}");
+        }
+        assert!(!only_done("Done.", &Did::default()));
+        assert!(!only_done(
+            "Done.",
+            &did(&["events_create"], &["tasks_create"])
+        ));
+    }
+}

@@ -95,6 +95,31 @@ describe("an unknown address in the shell", () => {
   });
 });
 
+describe("the search field in the shell", () => {
+  it.each(["weekly summary", "every monday", "repeat"])("finds Workflows for “%s” beside a note and a task that match", async (words) => {
+    const server = fakeServer({
+      pages: [{ id: "p1", title: `Notes on ${words}`, icon: null, updated_at: "2026-11-01T10:00:00Z" }],
+      tasks: [{ id: "a", title: `Write ${words}`, status: "inbox", position: 1, tags: [] }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const field = root.querySelector<HTMLInputElement>('[aria-label="Search or run a command"]')!;
+    field.focus();
+    field.value = words;
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await wait(30);
+    const rows = [...document.querySelectorAll('[aria-label="Search and commands"] [role=option]')].map((r) => r.textContent);
+    expect(rows).toContainEqual(expect.stringContaining(`Notes on ${words}`));
+    expect(rows).toContainEqual(expect.stringContaining("Workflows and agents"));
+    dispose();
+  });
+});
+
 describe("the sidebar in the shell", () => {
   it("comes after a skip link that puts focus on the screen's heading", async () => {
     const server = fakeServer({});
