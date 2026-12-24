@@ -57,19 +57,21 @@ export function unreadableFiles({ length: n }: string[]): string {
 // file not uploaded yet is lost at sign-out, so both ask first.
 // Writes not yet sent stay on this device and go once this person opens the
 // workspace again. Only signing out puts that off until the next sign-in,
-// so only it asks about them. Resolves true when there is nothing to ask.
-export async function confirmLeave(store: { pending: number; heldFiles(signOut: boolean): number; filesLostBySignOut(): Promise<number> }, action: string): Promise<boolean> {
+// so only it asks about them. With nothing to ask about it asks `otherwise`,
+// or resolves true without one.
+export async function confirmLeave(store: { pending: number; heldFiles(signOut: boolean): number; filesLostBySignOut(): Promise<number | null> }, action: string, otherwise?: string): Promise<boolean> {
   const signOut = action === "Sign out";
   const files = signOut ? await store.filesLostBySignOut() : store.heldFiles(false);
   const n = signOut ? store.pending : 0;
   const unsynced = `${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet`;
   const syncs = `${n === 1 ? "It syncs" : "They sync"} when you sign in again on this device.`;
-  if (files) {
-    return confirm(`${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet`, {
-      body: `If you ${signOut ? "sign out" : "leave this workspace"} now, you lose ${files === 1 ? "it" : "them"}.${n ? ` ${unsynced}. ${syncs}` : ""}`, action, danger: true
-    });
+  if (files !== 0) {
+    const title = files === null ? "Waiting files couldn't be checked" : `${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet`;
+    const lost = files === null ? "any files that haven't uploaded yet" : files === 1 ? "it" : "them";
+    return confirm(title, { body: `If you ${signOut ? "sign out" : "leave this workspace"} now, you lose ${lost}.${n ? ` ${unsynced}. ${syncs}` : ""}`, action, danger: true });
   }
-  return !n || confirm(unsynced, { body: syncs, action });
+  if (n) return confirm(unsynced, { body: syncs, action });
+  return !otherwise || confirm(otherwise, { action, danger: true });
 }
 
 // For an editor dialog: `touched` goes on its input and change events, and

@@ -499,10 +499,11 @@ export abstract class StoreSaved extends StoreViews {
     return { waiting, locked, untold };
   }
   // The files that sign-out loses: also those kept for this person's other
-  // workspaces. Unread, the open one's are known all the same.
+  // workspaces. Null when this device can't list those. Until the person is
+  // known, sign-out deletes none of the kept ones.
   async filesLostBySignOut() {
-    const kept = (await this.keptFiles()) ?? this.attachments.uploads.filter((u) => u.kept);
-    return kept.length + this.heldFiles(true);
+    const kept = this.person ? await this.keptFiles() : [];
+    return kept && kept.length + this.heldFiles(true);
   }
   // Closing now would lose something.
   get losesOnClose() { return this.unsaved || this.heldFiles(true) > 0; }
