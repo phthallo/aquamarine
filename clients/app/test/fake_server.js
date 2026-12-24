@@ -528,7 +528,7 @@ export function fakeServer(options = {}) {
       const id = `agent-${state.agents.length + 1}`;
       // Both shapes: /settings/members' agent and /agents' row.
       state.agents.push({ user_id: id, id, name: body.name.trim(), owner_id: "u1", owner_name: "Ada", yours: true, memory_page_id: null, created_at: "2026-12-18T10:00:00Z", provider_id: body.provider_id ?? null, instructions: body.instructions ?? null,
-        slug: body.slug ?? null, model: null, runs_on: [], workflows: [], week: { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 } });
+        slug: body.slug ?? null, model: null, runs_on: [], workflows: [], week: { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, counted_tokens: 0, output_tokens: 0 } });
       return json(membersPayload(), 201);
     }
     const agent = path.match(/^\/settings\/agents\/([^/]+)$/);

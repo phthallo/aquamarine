@@ -866,8 +866,9 @@ export interface AiSettings {
   workflow_blocks?: WorkflowBlocks;
   // The member's workflow runs today that "Runs a day" counts (reached a
   // model, not started by the member), and the tokens all of today's
-  // workflow runs used. An older server leaves it out.
-  workflow_usage_today?: { runs: number; tokens: number };
+  // workflow runs used, too low when `unreported`. An older server leaves it
+  // out.
+  workflow_usage_today?: { runs: number; tokens: number; unreported?: boolean };
 }
 
 export interface WorkflowBlocks {
@@ -1149,7 +1150,9 @@ export interface AiRun {
   // Where a workflow run ran; null for runs made before it was recorded.
   ran_on?: RanOn | null;
   // The tokens a workflow run's model calls reported; null when none did.
-  usage?: { input_tokens?: number; output_tokens?: number } | null;
+  // `counted_tokens` is what the monthly limit counts, missing on older runs.
+  // `unreported` is set when a model call came back without token counts.
+  usage?: { input_tokens?: number; output_tokens?: number; counted_tokens?: number; unreported?: boolean } | null;
   // A workflow run that failed on a provider error waits for its one retry.
   retrying?: boolean;
   // It ended with a question that is in Needs you.

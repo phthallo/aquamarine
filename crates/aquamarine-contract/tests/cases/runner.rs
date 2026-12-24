@@ -654,6 +654,7 @@ fn runs_a_steps_workflow(env: &Env) -> Outcome {
     let listed = ended?;
     listed.same("/0/status", json!("done"))?;
     listed.same("/0/ran_on/platform", json!("runner"))?;
+    listed.same("/0/usage", json!({ "unreported": true }))?;
     let reply = listed.at("/0/reply").as_str().unwrap_or_default();
     if !reply.starts_with("Step 1: Garden party\nStep 2: ") {
         return Err(format!("the run's reply is {reply:?}"));

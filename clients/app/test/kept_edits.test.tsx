@@ -13,7 +13,7 @@ const workflow = (over: Record<string, unknown> = {}) => ({
   id: "w1", name: "Water plants", level: "ask", enabled: true, agent_id: null, instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
   failures: 0, last_run: null, next_run_at: null, starts: [start], conditions: null, ...over
 });
-const week = { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 };
+const week = { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, counted_tokens: 0, output_tokens: 0 };
 const agent = { id: "g1", user_id: "g1", name: "Scout", model: null, instructions: "Find flights", yours: true, memory_page_id: null, runs_on: ["server"], workflows: [], week };
 const tool = { name: "tasks_create", description: "Add a task", server_id: null, input_schema: { type: "object", properties: { title: { type: "string" }, notes: { type: "string" } }, required: ["title"] } };
 

@@ -21,6 +21,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::ai::runs::RunStatus;
+use super::ai::usage::{ANY_UNREPORTED, COUNTED_TOKENS};
 use super::ai::workspace::handoff::{self, HandOff};
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{
@@ -6250,17 +6251,17 @@ async fn over_daily_runs(
 
 /// The member's workflow runs today that the daily run limit counts, and
 /// the tokens all of today's workflow runs used, for the limits in Settings.
+/// The last is `ANY_UNREPORTED`.
 pub(crate) async fn used_today(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
     now: NaiveDateTime,
     zone: Tz,
-) -> Result<(i64, i64), sqlx::Error> {
+) -> Result<(i64, i64, bool), sqlx::Error> {
     sqlx::query_as(&format!(
         "SELECT count(*) FILTER (WHERE {COUNTED_RUN}), \
-         COALESCE(sum(COALESCE((usage ->> 'input_tokens')::bigint, 0) \
-         + COALESCE((usage ->> 'output_tokens')::bigint, 0)), 0)::bigint FROM ai_runs \
+         COALESCE(sum({COUNTED_TOKENS}), 0)::bigint, {ANY_UNREPORTED} FROM ai_runs \
          WHERE account_id = $1 AND user_id = $2 AND workflow_id IS NOT NULL \
          AND created_at >= $3"
     ))
@@ -6288,12 +6289,11 @@ async fn over_token_cap(
     let today = time::date_in(now, zone);
     let first = chrono::Datelike::with_day(&today, 1).unwrap_or(today);
     let since = time::local(zone, first.and_time(chrono::NaiveTime::MIN));
-    let used: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(sum(COALESCE((usage ->> 'input_tokens')::bigint, 0) \
-         + COALESCE((usage ->> 'output_tokens')::bigint, 0)), 0)::bigint FROM ai_runs \
+    let used: i64 = sqlx::query_scalar(&format!(
+        "SELECT COALESCE(sum({COUNTED_TOKENS}), 0)::bigint FROM ai_runs \
          WHERE account_id = $1 AND user_id = $2 AND workflow_id IS NOT NULL \
-         AND created_at >= $3 AND usage IS NOT NULL",
-    )
+         AND created_at >= $3 AND usage IS NOT NULL"
+    ))
     .bind(account)
     .bind(user)
     .bind(since)

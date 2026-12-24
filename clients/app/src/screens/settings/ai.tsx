@@ -19,6 +19,7 @@ import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAi
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
+import { NOT_ALL_REPORTED } from "../../agents";
 import { fitText } from "~/lib/fit_text";
 import { checkFields } from "~/ui/check_fields";
 
@@ -240,9 +241,10 @@ function MistakeChecks(props: { store: Store; enabled: boolean }) {
 const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People", file: "Filing journal entries" };
 // "3 runs, 12,400 tokens", or "none".
 function usedToday(used: AiSettings["workflow_usage_today"]) {
-  if (!used || (!used.runs && !used.tokens)) return "none";
+  if (!used || (!used.runs && !used.tokens && !used.unreported)) return "none";
   const runs = `${used.runs} ${used.runs === 1 ? "run" : "runs"}`;
-  return `${runs}, ${used.tokens.toLocaleString("en-US")} tokens`;
+  if (used.unreported && !used.tokens) return `${runs}, tokens not reported`;
+  return `${runs}, ${used.tokens.toLocaleString("en-US")} tokens${used.unreported ? NOT_ALL_REPORTED : ""}`;
 }
 
 const AUTONOMY: SegmentOption<Autonomy>[] = [["off", "Off"], ["suggest", "Suggest"], ["ask", "Ask", undefined, "Keeps unanswered ones in Needs you"], ["auto", "Auto", undefined, "Applies these without asking"]];

@@ -18,6 +18,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::activity::limit_of;
+use super::ai::usage::{ANY_UNREPORTED, COUNTED_TOKENS};
 use super::ai::workspace::in_place;
 use super::workflow_levels::Level;
 use crate::auth::{Controller, Ctx, Rule};
@@ -189,12 +190,6 @@ const WEEK: &str = "SELECT \
      JOIN workflows w ON w.id = r.workflow_id \
      WHERE w.agent_id = $1 AND a.created_at >= $2 AND NOT r.context ? 'tier_offer'";
 
-const TOKENS: &str = "SELECT \
-       COALESCE(sum((r.usage ->> 'input_tokens')::bigint), 0)::bigint AS input, \
-       COALESCE(sum((r.usage ->> 'output_tokens')::bigint), 0)::bigint AS output \
-     FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
-     WHERE w.agent_id = $1 AND r.created_at >= $2";
-
 /// An agent's last 7 days.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Week {
@@ -202,8 +197,11 @@ pub(crate) struct Week {
     pub(crate) undone: i64,
     pub(crate) waiting: i64,
     pub(crate) dismissed: i64,
-    pub(crate) input_tokens: i64,
+    /// Input and output, cached input at its price (`ai/usage.rs`).
+    pub(crate) counted_tokens: i64,
     pub(crate) output_tokens: i64,
+    /// Some model call came back without token counts, so both are too low.
+    pub(crate) unreported: bool,
 }
 
 impl Week {
@@ -222,8 +220,9 @@ impl Week {
             "waiting": self.waiting,
             "dismissed": self.dismissed,
             "kept": self.kept(),
-            "input_tokens": self.input_tokens,
+            "counted_tokens": self.counted_tokens,
             "output_tokens": self.output_tokens,
+            "unreported": self.unreported,
         })
     }
 }
@@ -262,18 +261,24 @@ pub(crate) async fn week(
         .bind(since)
         .fetch_one(&mut *conn)
         .await?;
-    let tokens = sqlx::query(TOKENS)
-        .bind(agent)
-        .bind(since)
-        .fetch_one(&mut *conn)
-        .await?;
+    let (counted_tokens, output_tokens, unreported) = sqlx::query_as(&format!(
+        "SELECT COALESCE(sum({COUNTED_TOKENS}), 0)::bigint, \
+         COALESCE(sum((r.usage ->> 'output_tokens')::bigint), 0)::bigint, {ANY_UNREPORTED} \
+         FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+         WHERE w.agent_id = $1 AND r.created_at >= $2"
+    ))
+    .bind(agent)
+    .bind(since)
+    .fetch_one(&mut *conn)
+    .await?;
     Ok(Week {
         done: counts.try_get("done")?,
         undone: counts.try_get("undone")?,
         waiting: counts.try_get("waiting")?,
         dismissed: counts.try_get("dismissed")?,
-        input_tokens: tokens.try_get("input")?,
-        output_tokens: tokens.try_get("output")?,
+        counted_tokens,
+        output_tokens,
+        unreported,
     })
 }
 

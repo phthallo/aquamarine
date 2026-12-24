@@ -99,10 +99,14 @@ async fn payload(
             .collect(),
         workflow_blocks: workflow_starts::blocks(conn, account).await?,
         workflow_usage_today: {
-            let (runs, tokens) =
+            let (runs, tokens, unreported) =
                 crate::routes::workflows::used_today(conn, account, user, time::now(), zone)
                     .await?;
-            WorkflowUsage { runs, tokens }
+            WorkflowUsage {
+                runs,
+                tokens,
+                unreported,
+            }
         },
     })
 }

@@ -143,6 +143,8 @@ fn steps_run_on_device(env: &Env) -> Outcome {
     .ok()?;
     let listed = ws.get(&format!("/workflows/{workflow}/runs"))?;
     listed.same("/0/status", json!("done"))?;
+    // Tool steps alone use no model, so no tokens are missing.
+    listed.same("/0/usage", json!(null))?;
     listed.same("/0/ran_on/kind", json!("device"))
 }
 

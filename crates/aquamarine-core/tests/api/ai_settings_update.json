@@ -27,6 +27,6 @@
       ],
       "conditions": []
     },
-    "workflow_usage_today": { "runs": 0, "tokens": 0 }
+    "workflow_usage_today": { "runs": 0, "tokens": 0, "unreported": false }
   }
 }
