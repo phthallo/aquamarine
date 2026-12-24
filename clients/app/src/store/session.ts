@@ -8,6 +8,7 @@ import { inTauri } from "../platform";
 import { forgetOfflinePages } from "../offline_shell";
 import { PUSH_ACCOUNT } from "../push_state";
 import { clearNote, clearUndo } from "../notify";
+import { dropFiles, keptCounts, uploadLock } from "../upload_queue";
 import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
 import { StoreSaved } from "./saved";
 
@@ -114,6 +115,15 @@ export abstract class StoreSession extends StoreSaved {
         const count = Array.isArray(kept?.outbox) ? kept.outbox.length : Array.isArray(kept?.captures) ? kept.captures.length : Number(kept?.count) || 0;
         lost.set(account, (lost.get(account) ?? 0) + count);
         await this.dropOutboxes(key, true);
+      }
+      // So are the files another tab is sending.
+      const left = (s: string, account: string, person: string, id: string) => s === server && person === user && !mine.has(account) && !open.has(uploadLock(id));
+      try {
+        const files = await keptCounts(left);
+        if (files.size) await dropFiles(left);
+        for (const [account, count] of files) lost.set(account, (lost.get(account) ?? 0) + count);
+      } catch (e) {
+        console.warn("Files not uploaded yet for a workspace you left could not be cleared", e);
       }
       for (const [account, count] of lost) {
         if (this.unknownIsMine(`${server}|${account}|${user}`)) this.write(lastPerson(server, account), null);
@@ -458,6 +468,7 @@ export abstract class StoreSession extends StoreSaved {
     if (inTauri() && !this.read("session_ended")) this.write("session_ended", "lost");
     await this.setToken(result.token ?? null);
     this.write("needs_profile", result.user == null);
+    this.write("signed_in_user", result.user?.id ?? null);
     this.keepBrowserSignIn(null);
     this._api = null;
     const last = this.read("account");
@@ -496,6 +507,7 @@ export abstract class StoreSession extends StoreSaved {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const result = await this.api.createProfile(name, timezone, workspace);
     this.write("needs_profile", false);
+    this.write("signed_in_user", result.user?.id ?? null);
     this.takeAccounts(result);
     // The server puts a workspace the person was invited to first.
     const first = result.accounts?.[0];
@@ -541,10 +553,13 @@ export abstract class StoreSession extends StoreSaved {
   }
 
   // Leaving drops what is still unsent for the workspace, so it is sent
-  // first and the leave refused while any is left.
+  // first and the leave refused while any is left. A file that can't be sent
+  // has to be discarded.
   protected async sendAllFirst() {
     await this.flush();
     if (this.pending) throw new Error(`${this.pending === 1 ? "1 change hasn't" : `${this.pending} changes haven't`} synced yet. Try again once ${this.pending === 1 ? "it has" : "they have"}.`);
+    const files = await this.filesWaiting();
+    if (files) throw new Error(`${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet. Try again once ${files === 1 ? "it has, or discard it" : "they have, or discard them"}.`);
   }
 
   // The person leaves the open workspace, as a member other than its owner
@@ -646,15 +661,19 @@ export abstract class StoreSession extends StoreSaved {
     this._signingOut = new Promise((resolve) => { finish = resolve; });
     const run = (async () => {
       const api = this.api;
-      const server = this.server;
+      const { server, person } = this;
       await this.leave("signout");
       const listed = this._outboxDb.keys().then((keys) => Promise.all(keys
         .filter((key) => key.startsWith(`${server}|`) && key.endsWith(`|${TO_RUN}`)).map((key) => this._outboxDb.write(key, null))));
       await within(listed.catch((e) => console.warn("The list of entries the AI still has to read could not be cleared", e)), HOLD_WAIT);
       // Another tab's newer session keeps its own.
-      const pushed = this.sessionCurrent && this.read(PUSH_ACCOUNT) != null;
+      const current = this.sessionCurrent;
+      const pushed = current && this.read(PUSH_ACCOUNT) != null;
       this.dropSession("signout");
       this.changed();
+      if (current && person) {
+        await within(dropFiles((s, _, user) => s === server && user === person).catch((e) => console.warn("The files not uploaded yet could not be cleared", e)), HOLD_WAIT);
+      }
       if (pushed) await within(import("../push").then((m) => m.unsubscribe(this.store, api)), HOLD_WAIT);
       try {
         await api.signOut();
@@ -705,7 +724,7 @@ export abstract class StoreSession extends StoreSaved {
 
   // Removes what a session keeps on this device, but the outbox and the token.
   private forgetCopies() {
-    for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
+    for (const key of ["account", "needs_profile", "signed_in_user", "session_mark"]) this.write(key, null);
     for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
     this.dispatchEvent(new CustomEvent<CopyForgotten>(COPY_FORGOTTEN, { detail: null }));
     forgetKeyAnswers(this);
@@ -785,6 +804,8 @@ export abstract class StoreSession extends StoreSaved {
       this.phone?.forget(this.server, id);
     }
     forgetKeyAnswers(this, (slot) => slot.startsWith(prefix));
+    const { server } = this;
+    dropFiles((s, account) => s === server && account === id).catch((e) => console.warn("Files not uploaded yet for a removed workspace could not be cleared", e));
     this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
       console.warn("Unsent changes for a removed workspace could not be cleared", e);
     });

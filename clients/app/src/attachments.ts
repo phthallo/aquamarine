@@ -6,12 +6,16 @@
 // random key. The bytes go up as the IV then AES-GCM ciphertext, bound to
 // the workspace and the attachment id; the name, type and key are sealed
 // under the pages key like a note. The server never sees the name.
+//
+// Until the server has a file it is kept on this device too (upload_queue.ts),
+// so an upload goes on after the app closes.
 import { createSignal, type Signal } from "solid-js";
 import { ApiError, type Api, type UploadWatch } from "./api";
 import { encode, decode, randomBytes } from "./collection_crypto";
 import { entryAnchor, entryAt, journalEntries, stampLength, withEntryReplaced, withJournalEntry, withoutFile } from "./journal";
 import { namesImage, noteWikilinks } from "./markdown";
 import type { Change, StoredAttachment } from "./types";
+import { claimFile, forgetFile, keepFile, keptFile, keptIds, keptWhole, moveFile, type KeptDetails } from "./upload_queue";
 
 const IV_BYTES = 12;
 const KEY_BYTES = 32;
@@ -64,14 +68,34 @@ export interface AttachmentHost {
   noteId(page: string): string;
   // Rewrites the stored body of note `page`, for a note no editor has open.
   editNote(page: string, edit: (body: string) => string): void;
+  // Rewrites the capture message that holds this link and is in no note yet,
+  // for a file added before the app last closed.
+  editMessage(markdown: string, next: string): void;
+  // Where files not uploaded yet are kept on this device (upload_queue.ts).
+  // Null where there is no such place, undefined while the person isn't known.
+  place(): string | null | undefined;
 }
 
 // An upload on its way, or one the server refused, kept with its reason
 // until it is tried again or discarded.
 export interface Upload {
   id: string;
-  file: File;
+  // Null for one added before the app last closed: read from this device when
+  // its turn comes.
+  file: File | null;
   name: string;
+  type: string;
+  size: number;
+  added: number;
+  // On this device until the server has it, so closing the app doesn't lose
+  // it. False when the device refused, null until it is known.
+  kept: boolean | null;
+  // That copy is encrypted.
+  sealed: boolean;
+  // Settles after the last write to this device's copy. Never rejects.
+  saving: Promise<void>;
+  // Lets another window send it.
+  release: (() => void) | null;
   error: string | null;
   // The server will not take it (too large): trying again cannot help.
   refused: boolean;
@@ -105,6 +129,11 @@ export interface NoteEdit {
 
 // How long after a failed try `retryUnsent` waits: syncs run every few seconds.
 const RETRY_AFTER_MS = 30_000;
+
+// The browser cleared this device's copy of a file before it was sent.
+class CopyGone extends Error {
+  constructor() { super("this device no longer has the file."); }
+}
 
 const aad = (account: string, id: string) => `attachment|${account}|${id}`;
 
@@ -286,11 +315,15 @@ export class Attachments {
   // else in the stored note.
   private relink(upload: Upload, markdown: string, next: string) {
     if (!upload.page) return upload.edit.replace(markdown, next);
-    const page = this.host.noteId(upload.page);
+    this.relinkNote(upload.page, markdown, next);
+    upload.edit.relinked?.(markdown, next);
+  }
+
+  relinkNote(id: string, markdown: string, next: string) {
+    const page = this.host.noteId(id);
     const open = this.editors.get(page) ?? [...this.editors].find(([id]) => this.host.noteId(id) === page)?.[1];
     if (open) open.replace(markdown, next);
     else this.host.editNote(page, (body) => replaceLink(body, markdown, next));
-    upload.edit.relinked?.(markdown, next);
   }
 
   list(): Attachment[] { return [...this.byId.values()]; }
@@ -486,9 +519,14 @@ export class Attachments {
     this.nameTaken = 0;
     this.unopened.clear();
     this.loading.clear();
-    for (const u of this.uploads) u.stop.abort();
+    for (const u of this.uploads) {
+      u.stop.abort();
+      this.save(u, async () => { u.release?.(); });
+    }
     this.uploads = [];
     this.turn = Promise.resolve();
+    this.seen.clear();
+    this.scannedAt = 0;
   }
 
   // The file's bytes as they were added.
@@ -631,7 +669,7 @@ export class Attachments {
   // `inTurn`: it waits for the ones added before it the same way.
   add(file: File, edit: NoteEdit, page: string | null = null, { inTurn = false } = {}): Upload {
     const name = freeName(uploadName(file), (n) => this.taken(n));
-    const upload: Upload = { id: crypto.randomUUID(), file, name, error: null, refused: false, unsentAt: null, inTurn, waiting: false, progress: createSignal(0), stop: new AbortController(), edit, page, sent: Promise.resolve() };
+    const upload = this.upload({ id: crypto.randomUUID(), file, name, type: file.type, size: file.size, added: Date.now(), inTurn, edit, page });
     this.uploads = [...this.uploads, upload];
     // Before the insert: the editor asks for the image as the link goes in,
     // and url() waits on `sent`.
@@ -640,8 +678,178 @@ export class Attachments {
     return upload;
   }
 
+  private upload(of: Pick<Upload, "id" | "file" | "name" | "type" | "size" | "added" | "inTurn" | "edit" | "page">): Upload {
+    this.seen.add(of.id);
+    return { ...of, kept: null, sealed: false, saving: Promise.resolve(), release: null, error: null, refused: false, unsentAt: null, waiting: false, progress: createSignal(0), stop: new AbortController(), sent: Promise.resolve() };
+  }
+
+  // The uploads of this session, which `resume` leaves alone.
+  private seen = new Set<string>();
+  private scannedAt = 0;
+
+  // One write at a time for all uploads: each may read a whole file into memory.
+  private saves = Promise.resolve();
+  private save(upload: Upload, work: () => Promise<void>) {
+    upload.saving = this.saves = this.saves.then(work).catch((e) => console.warn("A file not uploaded yet could not be written to this device", e));
+  }
+
+  // Writes the file to this device, sealed where notes are. One kept in plain
+  // text is written again once notes are encrypted.
+  private keep(upload: Upload) {
+    if (upload.refused) return;
+    const { id, stop: { signal } } = upload;
+    const { host } = this;
+    const place = host.place();
+    if (place === undefined) return;
+    if (place === null) {
+      upload.kept = false;
+      return;
+    }
+    const generation = host.generation();
+    const keys = host.keys();
+    const account = host.account()!;
+    const gone = () => signal.aborted || host.generation() !== generation || !this.uploads.includes(upload);
+    this.save(upload, async () => {
+      const { kept } = upload;
+      if ((kept && upload.sealed) || (!kept && !upload.file) || upload.refused || gone()) return;
+      try {
+        upload.release ??= await claimFile(id);
+        const encrypted = await keys.encrypted();
+        if (kept && !encrypted) return;
+        const file = upload.file ?? await this.keptCopy(place, id, upload);
+        const { name, type, size, added } = upload;
+        let bytes: Blob | Uint8Array = file;
+        let sealed = null;
+        if (encrypted) {
+          const raw = randomBytes(KEY_BYTES);
+          bytes = await encryptFile(raw, new Uint8Array(await file.arrayBuffer()), aad(account, id));
+          sealed = await keys.seal(id, { name, content_type: type, key: encode(raw) });
+        }
+        if (gone()) return;
+        await keepFile(place, id, { added, page: upload.page, size, ...(sealed ?? { name, type }) }, bytes);
+        Object.assign(upload, { kept: true, sealed: encrypted });
+      } catch (e) {
+        if (gone()) return;
+        console.warn("A file not uploaded yet could not be kept on this device", e);
+        // A plain copy from before is still there.
+        upload.kept = !!kept;
+      }
+      // The entry says so while the device doesn't have it.
+      if (upload.kept !== kept && (kept === false || !upload.kept)) this.changed();
+    });
+  }
+
+  // Deletes this device's copy. `undo`: `restart` may need the file again.
+  private forget(upload: Upload, undo = false) {
+    const { id } = upload;
+    const place = this.host.place();
+    this.save(upload, async () => {
+      try {
+        if (!place) return;
+        // Read whole, as the copy's Blob may not outlast it. If that fails, the
+        // copy stays and goes up after the next start.
+        if (undo && !upload.file) {
+          try {
+            const copy = await this.keptCopy(place, id, upload);
+            upload.file = new File([await copy.arrayBuffer()], copy.name, { type: copy.type });
+          } catch (e) {
+            if (!(e instanceof CopyGone)) throw e;
+          }
+        }
+        await forgetFile(place, id);
+      } finally {
+        upload.kept = null;
+        upload.release?.();
+        upload.release = null;
+      }
+    });
+  }
+
+  // The name and type of a file kept on this device, and the key of its bytes
+  // when they are sealed. Null when this device can't open them.
+  private async openKept(id: string, details: KeptDetails, keys: AttachmentKeys): Promise<{ name: string; type: string; key: string | null } | null> {
+    if ("name" in details) return { name: details.name, type: details.type, key: null };
+    const { size, ciphertext, key_version, added } = details;
+    const [data] = await keys.open([{ id, name: null, content_type: "application/octet-stream", size, sha256: "", sealed: true, ciphertext, key_version, created_at: new Date(added).toISOString() }]);
+    if (typeof data?.name !== "string" || typeof data.key !== "string") return null;
+    return { name: data.name, type: typeof data.content_type === "string" ? data.content_type : "", key: data.key };
+  }
+
+  private async keptCopy(place: string, id: string, { name, type }: Pick<Upload, "name" | "type">): Promise<File> {
+    const keys = this.host.keys();
+    const account = this.host.account();
+    const [details, bytes] = await keptWhole(place, id);
+    if (!details || !bytes) throw new CopyGone();
+    const opened = await this.openKept(id, details, keys);
+    if (!opened) throw new Error("could not open the file kept on this device");
+    const part = opened.key ? await decryptFile(decode(opened.key), bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes, aad(account!, id)) : bytes;
+    return new File([part as BlobPart], name, { type });
+  }
+
+  // Goes on with the uploads that this device kept when the app closed or the
+  // workspace was left, oldest first. One that another window is sending, or
+  // that this device can't open yet, stays for a later run.
+  async resume() {
+    const { host } = this;
+    const place = host.place();
+    if (place === undefined) return;
+    for (const u of this.uploads) if (u.kept == null || (u.kept && !u.sealed)) this.keep(u);
+    if (!place || Date.now() - this.scannedAt < RETRY_AFTER_MS) return;
+    this.scannedAt = Date.now();
+    const generation = host.generation();
+    const left = () => host.generation() !== generation;
+    const found: Upload[] = [];
+    try {
+      const ids = (await keptIds(place)).filter((id) => !this.seen.has(id));
+      if (!ids.length || left()) return;
+      const keys = host.keys();
+      for (const id of ids) {
+        const release = await claimFile(id);
+        if (!release) continue;
+        let upload: Upload | null = null;
+        try {
+          // The server had it, but the app closed before the copy was deleted.
+          if (this.byId.has(id)) {
+            await forgetFile(place, id);
+            continue;
+          }
+          // Read under the lock: another window may have sent it meanwhile.
+          const details = await keptFile(place, id);
+          const opened = details && (await this.openKept(id, details, keys));
+          if (left()) return;
+          if (!opened) continue;
+          const { name, type } = opened;
+          const { size, added, page } = details;
+          upload = this.upload({ id, file: null, name, type, size, added, inTurn: true, page, edit: { insert: () => {}, replace: (markdown, next) => host.editMessage(markdown, next) } });
+          Object.assign(upload, { release, kept: true, sealed: opened.key != null });
+          found.push(upload);
+        } catch (e) {
+          console.warn("A file not uploaded yet could not be read", e);
+        } finally {
+          if (!upload) release();
+        }
+      }
+      if (left()) return;
+      found.sort((a, b) => a.added - b.added);
+      const uploads = found.splice(0);
+      this.uploads = [...uploads, ...this.uploads];
+      for (const u of uploads) this.start(u);
+      if (uploads.length) this.changed();
+    } catch (e) {
+      console.warn("The files not uploaded yet could not be read", e);
+    } finally {
+      for (const u of found) {
+        this.seen.delete(u.id);
+        u.release?.();
+      }
+    }
+  }
+
   // A note created after its file was added: the upload is now its.
   place(upload: Upload, page: string) {
+    const { id } = upload;
+    const place = this.host.place();
+    this.save(upload, async () => { if (place) await moveFile(place, id, page); });
     upload.page = page;
     this.uploads = [...this.uploads];
     this.changed();
@@ -663,6 +871,7 @@ export class Attachments {
 
   // Called after each sync, when the server can be reached.
   retryUnsent() {
+    void this.resume();
     for (const u of this.uploads) if (u.unsentAt != null && Date.now() - u.unsentAt >= RETRY_AFTER_MS) this.retry(u.id);
   }
 
@@ -680,7 +889,10 @@ export class Attachments {
   stop(uploads: readonly Upload[]): Upload[] {
     const stopped = this.uploads.filter((u) => uploads.includes(u));
     this.uploads = this.uploads.filter((u) => !stopped.includes(u));
-    for (const u of stopped) u.stop.abort();
+    for (const u of stopped) {
+      u.stop.abort();
+      this.forget(u, true);
+    }
     if (stopped.length) this.changed();
     return stopped;
   }
@@ -691,6 +903,7 @@ export class Attachments {
     const name = freeName(upload.name, (n) => this.taken(n));
     // The server deletes what it has under the old id.
     Object.assign(upload, { id: crypto.randomUUID(), name, error: null, refused: false, unsentAt: null, stop: new AbortController() });
+    this.seen.add(upload.id);
     this.uploads = [...this.uploads, upload];
     this.start(upload);
     return embedMarkdown(name);
@@ -701,6 +914,7 @@ export class Attachments {
 
   private start(upload: Upload) {
     const { signal } = upload.stop;
+    this.keep(upload);
     if (!upload.inTurn) { upload.sent = this.send(upload, signal); return; }
     upload.waiting = true;
     upload.sent = this.turn.then(() => this.send(upload, signal));
@@ -719,9 +933,11 @@ export class Attachments {
     const generation = this.host.generation();
     const api = this.host.api();
     try {
-      const made = await this.store(upload, { progress, signal });
+      const file = upload.file ?? await this.reopened(upload);
+      const made = await this.store({ id, file, name: upload.name }, { progress, signal });
       this.put(made);
       this.uploads = this.uploads.filter((u) => u !== upload);
+      this.forget(upload);
       // Another device took the name meanwhile.
       if (made.name !== upload.name) this.relink(upload, embedMarkdown(upload.name), embedMarkdown(made.name));
     } catch (e) {
@@ -735,10 +951,23 @@ export class Attachments {
       upload.error = uploadError(e);
       upload.unsentAt = unreachable(e) ? Date.now() : null;
       // A full workspace takes it again once files are deleted.
-      upload.refused = tooLarge(e);
+      upload.refused = tooLarge(e) || e instanceof CopyGone;
+      if (upload.refused) this.forget(upload);
       this.uploads = [...this.uploads];
     }
     this.changed();
+  }
+
+  // Only for this try, so that the files still waiting don't fill the memory.
+  private async reopened(upload: Upload): Promise<File> {
+    // `restart` can come before the copy it needs has been read.
+    await upload.saving;
+    if (upload.file) return upload.file;
+    const place = this.host.place();
+    // A sealed name is compared with the files of the workspace.
+    if (!this.loaded) await this.load();
+    if (!place) throw new CopyGone();
+    return this.keptCopy(place, upload.id, upload);
   }
 
   // Uploads a file from the phone's capture box (android_capture.ts) and
@@ -767,7 +996,7 @@ export class Attachments {
     }
   }
 
-  private async store(upload: Pick<Upload, "id" | "file" | "name">, watch?: UploadWatch): Promise<Attachment> {
+  private async store(upload: { id: string; file: File; name: string }, watch?: UploadWatch): Promise<Attachment> {
     const { file, id } = upload;
     const api = this.host.api();
     const keys = this.host.keys();
@@ -883,6 +1112,10 @@ const workspaceFull = (e: unknown) => e instanceof ApiError && e.status === 413 
 const tooLarge = (e: unknown) => e instanceof ApiError && e.status === 413 && !workspaceFull(e);
 
 const unreachable = (e: unknown) => (e instanceof ApiError && e.status === 0) || e instanceof TypeError;
+
+// Beside files not uploaded yet, when closing the app loses one that this
+// device couldn't keep.
+export const inMemory = (uploads: readonly Upload[]) => (uploads.some((u) => u.kept === false && !u.refused) ? " · Keep the app open" : "");
 
 // Without the server's address, which the person cannot act on. Shown after
 // "Not uploaded: ".

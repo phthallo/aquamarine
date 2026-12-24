@@ -17,7 +17,8 @@ export function memoryIdb() {
   // The database of each connection opened so far.
   const opens: string[] = [];
   // `silent`: the database whose requests are never answered.
-  const state = { unreadable: false, silent: "" };
+  // `full`: the database the device has no more room for.
+  const state = { unreadable: false, silent: "", full: "" };
 
   function connect(database: string, stores: Map<string, Rows>) {
     const connection: Connection = { database, closed: false, onclose: null, onversionchange: null };
@@ -28,9 +29,9 @@ export function memoryIdb() {
       transaction(name: string) {
         if (connection.closed) throw new DOMException("The database connection is closing.", "InvalidStateError");
         const rows = stores.get(name)!;
-        const tx: { objectStore: () => unknown; oncomplete?: () => void } = { objectStore: () => store };
+        const tx: { objectStore: () => unknown; error?: unknown; oncomplete?: () => void; onabort?: () => void } = { objectStore: () => store };
         let waiting = 0;
-        const request = (run: () => unknown) => {
+        const request = (run: () => unknown, writes = false) => {
           const req: { result?: unknown; error?: unknown; onsuccess?: () => void; onerror?: () => void } = {};
           waiting++;
           setTimeout(() => {
@@ -38,6 +39,12 @@ export function memoryIdb() {
             if (state.unreadable) {
               req.error = new DOMException("The disk could not be read.", "UnknownError");
               req.onerror?.();
+              return;
+            }
+            if (writes && state.full === database) {
+              req.error = tx.error = new DOMException("The device is full.", "QuotaExceededError");
+              req.onerror?.();
+              tx.onabort?.();
               return;
             }
             req.result = run();
@@ -51,7 +58,7 @@ export function memoryIdb() {
           get: (key: string) => request(() => structuredClone(rows.get(key))),
           getAll: () => request(() => structuredClone([...rows.values()])),
           getAllKeys: () => request(() => [...rows.keys()]),
-          put: (row: unknown, key: string) => { const copy = structuredClone(row); return request(() => { rows.set(key, copy); return key; }); },
+          put: (row: unknown, key: string) => { const copy = structuredClone(row); return request(() => { rows.set(key, copy); return key; }, true); },
           delete: (key: string) => request(() => { rows.delete(key); }),
           clear: () => request(() => { rows.clear(); }),
           openCursor: () => request(() => null)

@@ -83,7 +83,7 @@ import { keyLabel, keysOf, noteShortcut, withKeys } from "../shortcuts";
 import type { Finder } from "../editor/find";
 import { noteMarks, reportViewing } from "./note_marks_load";
 import { hostFor } from "../extensions/host";
-import type { Upload } from "../attachments";
+import { inMemory, type Upload } from "../attachments";
 import type { PasteHost } from "../editor/paste";
 import { openRecord } from "./open_reference";
 import { handwritingOn } from "../ink/setting";
@@ -1173,10 +1173,10 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
   const sending = () => props.uploads.filter((u) => u.error == null);
   const retryable = () => failed().filter((u) => !u.refused);
   return (
-    <Show when={failed().length} fallback={<Show when={sending().length}>{(n) => <p class="upload-summary" role="status">{n() === 1 ? `Uploading ${sending()[0].name}` : `Uploading ${n()} files`}</p>}</Show>}>
+    <Show when={failed().length} fallback={<Show when={sending().length}>{(n) => <p class="upload-summary" role="status">{n() === 1 ? `Uploading ${sending()[0].name}` : `Uploading ${n()} files`}{inMemory(props.uploads)}</p>}</Show>}>
       {(n) => (
         <div class="upload-summary failed" role="alert">
-          <span>{n() === 1 ? `${failed()[0].name} not uploaded: ${failed()[0].error}` : `${n()} files not uploaded`}</span>
+          <span>{n() === 1 ? `${failed()[0].name} not uploaded: ${failed()[0].error}` : `${n()} files not uploaded`}{inMemory(props.uploads)}</span>
           <span class="upload-actions">
             <Show when={retryable().length}><Button size="sm" variant="outline" onClick={() => { for (const u of retryable()) props.store.attachments.retry(u.id); }}>Try again</Button></Show>
             <Button size="sm" variant="ghost" onClick={() => { for (const u of failed()) props.store.attachments.discard(u.id); }}>Discard</Button>

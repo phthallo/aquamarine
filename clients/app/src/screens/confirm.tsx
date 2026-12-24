@@ -46,13 +46,14 @@ export async function withUnopenedKeys(title: string, anyway: string, act: (conf
   }
 }
 
-// Files not uploaded yet are lost with the workspace, so leaving asks first.
+// Files that this device couldn't keep are lost with the workspace, and every
+// file not uploaded yet is lost at sign-out, so both ask first.
 // Writes not yet sent stay on this device and go once this person opens the
 // workspace again. Only signing out puts that off until the next sign-in,
 // so only it asks about them. Resolves true when there is nothing to ask.
-export async function confirmLeave(store: { pending: number; heldFiles(signOut: boolean): number }, action: string): Promise<boolean> {
+export async function confirmLeave(store: { pending: number; heldFiles(signOut: boolean): number; filesLostBySignOut(): Promise<number> }, action: string): Promise<boolean> {
   const signOut = action === "Sign out";
-  const files = store.heldFiles(signOut);
+  const files = signOut ? await store.filesLostBySignOut() : store.heldFiles(false);
   const n = signOut ? store.pending : 0;
   const unsynced = `${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet`;
   const syncs = `${n === 1 ? "It syncs" : "They sync"} when you sign in again on this device.`;

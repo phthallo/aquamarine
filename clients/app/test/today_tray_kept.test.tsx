@@ -621,7 +621,8 @@ describe("today's tray photos and files", () => {
     fireEvent.paste(box, { clipboardData: { files: [png("image.png")], getData: () => "" } });
     await waiting();
     send(box);
-    expect(await screen.findByText("Uploads when online")).toBeTruthy();
+    // There is no IndexedDB here to keep the file in.
+    expect(await screen.findByText("Uploads when online · Keep the app open")).toBeTruthy();
     await store.flush();
     expect(body("p1")).toMatch(/!\[\[Pasted image \d{14}\.png\]\]/);
     fireEvent.click(screen.getByRole("button", { name: /^Remove Pasted image/ }));
@@ -760,14 +761,14 @@ describe("today's tray photos and files", () => {
     store.stop();
   });
 
-  it("says when a file in the note isn't stored", async () => {
+  it("says when a file in the note isn't on the server", async () => {
     const at = "2026-11-03T10:00:00Z";
-    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n\n**09:00** ![[ridge.png]]\nthe view\n**09:10** [[Node.js]]\n", updated_at: at }] });
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n\n**09:00** ![[ridge.png]]\n[[clip.mp4]]\nthe view\n**09:10** [[Node.js]]\n", updated_at: at }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
     // A link to a note not written yet is no file.
-    expect(await screen.findAllByText("Not available")).toHaveLength(1);
+    expect(await screen.findAllByText("Not uploaded yet")).toHaveLength(2);
     expect(screen.getByText("the view")).toBeTruthy();
     expect(screen.getByText("Node.js").className).toBe("tray-said");
     store.stop();

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Api } from "../src/api";
-import { Attachments, type AttachmentKeys, type NoteEdit } from "../src/attachments";
+import { Attachments, type AttachmentHost, type AttachmentKeys, type NoteEdit } from "../src/attachments";
 import { decrypt, encrypt, randomBytes } from "../src/collection_crypto";
 import { fileSize } from "../src/markdown";
 import { render } from "../src/markdown_render";
@@ -10,6 +10,7 @@ import { pastedFiles } from "../src/editor/paste";
 import { fromMarkdown, schema } from "../src/editor/markdown_doc";
 import type { StoredAttachment, StoredAttachmentVersion } from "../src/types";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
+import { memoryIdb } from "./memory_idb";
 
 // jsdom's File cannot be read; the browser's can.
 Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
@@ -116,13 +117,17 @@ const plainKeys: AttachmentKeys = { encrypted: async () => false, sealing: () =>
 
 // `held.keys` can be swapped later, as when notes become encrypted, and
 // `held.account` with `held.generation` as a workspace switch changes them.
-function setUp(keys: AttachmentKeys = plainKeys) {
-  const srv = server();
-  const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
+// `place`: where files not uploaded yet are kept on the device.
+function setUp(keys: AttachmentKeys = plainKeys, { srv = server(), place = null as string | null } = {}) {
   const changed = vi.fn();
   const held = { keys, account: ACCOUNT, generation: 0 };
-  const attachments = new Attachments({ api: () => api, keys: () => held.keys, account: () => held.account, generation: () => held.generation, changed, noteId: (id) => id, editNote: () => {} });
+  const attachments = attachmentsOn(srv, () => held.keys, { account: () => held.account, generation: () => held.generation, changed, place: () => place });
   return { srv, attachments, changed, held };
+}
+
+function attachmentsOn(srv: ReturnType<typeof server>, keys: () => AttachmentKeys, host: Partial<AttachmentHost> = {}) {
+  const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
+  return new Attachments({ api: () => api, keys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {}, editMessage: () => {}, place: () => null, ...host });
 }
 
 // A note held as text, edited the way the editors edit it.
@@ -241,8 +246,7 @@ describe("attachments", () => {
     expect(JSON.stringify(srv.rows)).not.toContain("photo.png");
 
     // Another device with the same key lists and reads it.
-    const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    const other = attachmentsOn(srv, () => keys);
     await other.load();
     const found = other.find("Photo.PNG")!;
     expect(found.content_type).toBe("image/png");
@@ -261,8 +265,7 @@ describe("attachments", () => {
     expect(srv.rows[0]!.ciphertext).not.toBe(firstKey);
     expect(srv.bytes.get(first.id)!.length).toBe(3 + 12 + 16);
 
-    const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    const other = attachmentsOn(srv, () => keys);
     await other.load();
     const now = other.find("photo.png")!;
     expect([...(await other.bytes(now))]).toEqual([9, 8, 7]);
@@ -504,12 +507,152 @@ describe("rich editor", () => {
   });
 });
 
+describe("files kept on the device until they are uploaded", () => {
+  const device = memoryIdb();
+  const PLACE = `https://notes.test|${ACCOUNT}|u1`;
+  const stored = () => device.stored("aquamarine_uploads");
+  beforeEach(() => { vi.stubGlobal("indexedDB", device.indexedDB); });
+  afterEach(() => {
+    delete (navigator as { locks?: unknown }).locks;
+    device.empty();
+    vi.unstubAllGlobals();
+  });
+  // An upload that can't reach the server, once the device has its file.
+  async function offline(keys: AttachmentKeys = plainKeys) {
+    const app = setUp(keys, { place: PLACE });
+    app.srv.unreachable(true);
+    const upload = app.attachments.add(png(), note().edit, "n1");
+    await idle(app.attachments);
+    await vi.waitFor(() => expect(upload.kept).toBe(true));
+    return { ...app, upload };
+  }
+
+  it.each([["plain", () => plainKeys], ["sealed", sealedKeys]] as const)("sends a %s file from a new session under the same id and name", async (kind, made) => {
+    const keys = made();
+    const { srv, upload } = await offline(keys);
+    if (kind === "sealed") {
+      expect(stored()).not.toContain("photo.png");
+      expect(stored()).not.toContain("image/png");
+      // The first bytes of the file as added.
+      expect(stored()).not.toContain('"0":137,"1":80,"2":78');
+    }
+    srv.unreachable(false);
+    const later = setUp(keys, { srv, place: PLACE }).attachments;
+    await later.resume();
+    expect(later.uploads.map((u) => [u.id, u.name, u.page, u.size])).toEqual([[upload.id, "photo.png", "n1", 7]]);
+    await vi.waitFor(() => expect(later.uploads).toEqual([]));
+    expect(srv.rows.map((r) => r.id)).toEqual([upload.id]);
+    const file = later.find("photo.png")!;
+    expect(file.content_type).toBe("image/png");
+    expect([...(await later.bytes(file))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+    await vi.waitFor(() => expect(stored()).toBe("[[]]"));
+  });
+
+  it.each([
+    ["plain", "loaded", () => plainKeys], ["plain", "not loaded", () => plainKeys],
+    ["sealed", "loaded", sealedKeys], ["sealed", "not loaded", sealedKeys]
+  ] as const)("adds a %s file once when the app closed before the server's answer, its list %s", async (_, list, made) => {
+    const keys = made();
+    const { srv, attachments } = setUp(keys, { place: PLACE });
+    srv.loseAnswers(true);
+    const upload = attachments.add(png(), note().edit, "n1");
+    await idle(attachments);
+    await vi.waitFor(() => expect(upload.kept).toBe(true));
+    expect(srv.rows).toHaveLength(1);
+    srv.loseAnswers(false);
+    const later = setUp(keys, { srv, place: PLACE }).attachments;
+    if (list === "loaded") await later.load();
+    await later.resume();
+    await vi.waitFor(() => expect(stored()).toBe("[[]]"));
+    expect(later.uploads).toEqual([]);
+    expect(srv.rows.map((r) => r.id)).toEqual([upload.id]);
+    expect([...(await later.bytes(later.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it.each(["the same", "a later"])("seals a waiting file in %s session once notes are encrypted", async (session) => {
+    const { srv, attachments, held } = await offline();
+    expect(stored()).toContain("photo.png");
+    const keys = sealedKeys();
+    held.keys = keys;
+    const now = session === "the same" ? attachments : setUp(keys, { srv, place: PLACE }).attachments;
+    await now.resume();
+    await vi.waitFor(() => expect(stored()).toContain("ciphertext"));
+    expect(stored()).not.toContain("photo.png");
+    srv.unreachable(false);
+    const next = setUp(keys, { srv, place: PLACE }).attachments;
+    await next.resume();
+    await vi.waitFor(() => expect(next.find("photo.png")).toBeTruthy());
+    expect([...(await next.bytes(next.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("deletes a file from the device once the server says it is too large", async () => {
+    const { srv, attachments, upload } = await offline();
+    srv.unreachable(false);
+    srv.refuse("Files can be at most 25 MB", 413);
+    attachments.retry(upload.id);
+    await vi.waitFor(() => expect(upload.refused).toBe(true));
+    await vi.waitFor(() => expect(stored()).toBe("[[]]"));
+    await attachments.resume();
+    await upload.saving;
+    expect(stored()).toBe("[[]]");
+  });
+
+  it("never writes a file in plain text when it can't be sealed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const keys = { ...sealedKeys(), encrypted: async () => { throw new Error("the keys didn't load"); } };
+    const { srv, attachments } = setUp(keys, { place: PLACE });
+    srv.unreachable(true);
+    const upload = attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(upload.kept).toBe(false));
+    // No database, or one with no rows.
+    expect(["[]", "[[]]"]).toContain(stored());
+    vi.restoreAllMocks();
+  });
+
+  it("gives up on one from an earlier session with Discard, and Undo sends it again", async () => {
+    const { srv } = await offline();
+    const later = setUp(plainKeys, { srv, place: PLACE }).attachments;
+    await later.resume();
+    await idle(later);
+    const [upload] = later.uploads;
+    later.stop([upload]);
+    await vi.waitFor(() => expect(stored()).toBe("[[]]"));
+    srv.unreachable(false);
+    expect(later.restart(upload)).toBe("![[photo.png]]");
+    await vi.waitFor(() => expect(srv.rows.map((r) => r.id)).toEqual([upload.id]));
+    expect([...srv.bytes.get(upload.id)!]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("leaves a file that another window is sending to that window", async () => {
+    const held = new Set<string>();
+    const locks = {
+      async request(name: string, _: unknown, run: (lock: object | null) => Promise<void>) {
+        if (held.has(name)) return run(null);
+        held.add(name);
+        await run({}).finally(() => held.delete(name));
+      }
+    };
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+    const { srv, attachments } = await offline();
+    srv.unreachable(false);
+    const window = () => setUp(plainKeys, { srv, place: PLACE }).attachments;
+    const other = window();
+    await other.resume();
+    expect(other.uploads).toEqual([]);
+    // The first window closes.
+    attachments.clear();
+    await vi.waitFor(() => expect(held.size).toBe(0));
+    const next = window();
+    await next.resume();
+    await vi.waitFor(() => expect(srv.rows).toHaveLength(1));
+  });
+});
+
 describe("rich editor, opened before the file list", () => {
   it("shows an embedded image once the workspace's files have loaded", async () => {
     const { srv, attachments } = setUp();
     await attachments.add(png(), note().edit).sent;
-    const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-    const later = new Attachments({ api: () => api, keys: () => plainKeys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    const later = attachmentsOn(srv, () => plainKeys);
     const host = document.createElement("div");
     document.body.append(host);
     const view = createView(host, createState(fromMarkdown("![[photo.png]]").doc, { placeholder: "" }), {

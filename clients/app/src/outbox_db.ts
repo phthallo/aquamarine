@@ -4,7 +4,7 @@
 // storage elsewhere (tests, webviews without it), and for the rest of a
 // session in which IndexedDB could not be read.
 
-import { database, request } from "./idb";
+import { committed, database, request } from "./idb";
 
 interface Storage {
   getItem(key: string): string | null;
@@ -15,6 +15,8 @@ interface Storage {
 }
 
 export interface OutboxDb {
+  // In IndexedDB, which also has room for files (upload_queue.ts).
+  indexed?: boolean;
   read(key: string): Promise<string | null>;
   // `text` null deletes. The keys in `gone` are deleted with the same write,
   // so a crash between the two cannot keep the same writes twice.
@@ -48,6 +50,7 @@ function joined(first: string | null, second: string | null) {
 function indexedDbOutbox(storage: Storage): OutboxDb {
   const fallback = storageOutbox(storage);
   return {
+    indexed: true,
     async read(key) {
       const kept = await outboxes.transaction("readonly", (store) => request(store.get(key) as IDBRequest<string | undefined>));
       return joined(kept ?? null, await fallback.read(key));
@@ -57,10 +60,7 @@ function indexedDbOutbox(storage: Storage): OutboxDb {
         if (text == null) store.delete(key);
         else store.put(text, key);
         for (const k of gone) store.delete(k);
-        return new Promise<void>((resolve, reject) => {
-          tx.oncomplete = () => resolve();
-          tx.onerror = tx.onabort = () => reject(tx.error);
-        });
+        return committed(tx);
       });
       // The text written holds what a fallback session kept, as read joined.
       await fallback.write(key, null, gone);
