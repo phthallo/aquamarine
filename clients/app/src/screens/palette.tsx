@@ -15,8 +15,10 @@ import { useStore } from "../solid";
 import { holds, Snippet, snippetOf } from "../ui/snippet";
 import { inSaved } from "../saved_folder";
 import { oneForSaved } from "../saved_search";
+import { keyLabel, keysOf } from "../shortcuts";
 
 export type { Icon };
+export { keyLabel };
 
 // Something the palette can run: an app action, a screen's own action or a
 // record to open. The palette always shows a glyph.
@@ -73,25 +75,6 @@ export function Glyph(props: { of: string | Icon }) {
     </span>
   );
 }
-
-export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
-// Cmd+K on a Mac, where Option+K types a character; Alt+K elsewhere. AltGr
-// arrives as Ctrl+Alt on Windows, so a Ctrl in the chord rules it out.
-export function isPaletteKey(e: KeyboardEvent) {
-  const k = e.key.toLowerCase() === "k" || e.code === "KeyK";
-  if (!k || e.shiftKey) return false;
-  return isMac() ? e.metaKey && !e.altKey && !e.ctrlKey : e.altKey && !e.ctrlKey && !e.metaKey;
-}
-
-export function keyLabel(keys: string) {
-  const parts = keys.split("+");
-  if (!isMac()) return parts.map((p) => (p === "Mod" ? "Ctrl" : p)).join("+");
-  const mac: Record<string, string> = { Mod: "⌘", Alt: "⌥", Shift: "⇧", Ctrl: "⌃" };
-  return parts.map((p) => mac[p] ?? p).join("");
-}
-
-export const paletteKeys = () => (isMac() ? "Mod+K" : "Alt+K");
 
 // Higher is better; null is no match. Prefix beats word start beats
 // substring, and the label beats an alias. Letters in order ("nwnt" for
@@ -247,7 +230,7 @@ export function paletteSearch(props: SearchProps) {
       const known = [...local(), ...loose()].some(isRecord);
       const actions = [...local(), ...loose()].filter((i) => !isRecord(i)).slice(0, known ? TYPED_ACTIONS : SHOWN);
       const ask = props.ask;
-      const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", glyph: MessageSquare, keys: "Mod+J", run: () => ask(q) }] : [];
+      const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", glyph: MessageSquare, keys: keysOf("ask"), run: () => ask(q) }] : [];
       groups.push(["Results", withFolders(records.slice(0, SHOWN))], ["Actions", [...actions, ...asking, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
     }
     let start = 0;

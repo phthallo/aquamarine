@@ -55,6 +55,7 @@ const MEMBER_KEYS: &[&str] = &[
     "digest_at",
     "event_reminder",
     "saved_views",
+    "shortcuts",
     "idle_minutes",
     "workflow_token_cap",
     "workflow_daily_runs",
@@ -151,6 +152,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
     ("extension_state", None),
     ("workflow_fallback", None),
     ("saved_views", None),
+    ("shortcuts", None),
     ("suggest_tiers", Some(SUGGEST_KINDS)),
 ];
 
@@ -176,7 +178,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 59] {
+fn defaults() -> [(&'static str, Value); 60] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -255,6 +257,9 @@ fn defaults() -> [(&'static str, Value); 59] {
         // The member's saved views by id: each one's name, source, kind
         // and settings (`clients/app/src/views/generic/saved.ts`).
         ("saved_views", json!({})),
+        // The keys the member chose, by shortcut; "" is off
+        // (`clients/app/src/shortcuts.ts`).
+        ("shortcuts", json!({})),
         // How long without use of any device before the member counts as
         // away (`presence.rs`).
         ("idle_minutes", json!(120)),
@@ -521,6 +526,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("extension_state", 40_000),
         ("workflow_fallback", 2_000),
         ("saved_views", 60_000),
+        ("shortcuts", 10_000),
     ] {
         if prefs.get(key).map_or(0, json_bytes) > max {
             add(key, "is too large");
@@ -630,7 +636,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 59);
+        assert_eq!(prefs.len(), 60);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

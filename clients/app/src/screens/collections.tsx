@@ -12,6 +12,7 @@ import { ARRIVING_MS, hostFor, inDemo } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { viewRoute } from "../ext_routes";
 import { screenKey } from "../keys";
+import { listShortcut } from "../shortcuts";
 import { dayLabel } from "../format";
 import { dayOf } from "../zone";
 import { UPDATED, updatedSince, updatedWords, type SearchFilters } from "../search_filters";
@@ -348,7 +349,7 @@ export function collectionsScreen(store: Store, nav: Nav, main: boolean): Screen
   return {
     ...screen,
     shortcut: (e) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || !screenKey(e) || !field?.isConnected) return false;
+      if (listShortcut(e) !== "search-collection" || !screenKey(e) || !field?.isConnected) return false;
       e.preventDefault();
       field.focus();
       field.select();

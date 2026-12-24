@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, lazy, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
+import { createEffect, createResource, createSignal, For, lazy, Show, Switch, Match, on, onCleanup, onMount, type JSX } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import { NARROW, TOUCH_PHONE, useMedia, useTileSize } from "~/ui/responsive";
@@ -36,6 +36,7 @@ import { EinkDisplay, EinkThemeNote } from "./settings/eink";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 import { LauncherKeys } from "./settings/shortcuts";
+import { KeyboardShortcuts, ResetShortcuts } from "./settings/keyboard";
 import { VoiceRow } from "./settings/voice_row";
 import { LinksRow } from "./settings/links_row";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
@@ -46,12 +47,14 @@ import { tabForKey } from "~/ui/tab_row";
 
 import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type SettingsTab } from "./settings_tabs";
 
+const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
+const KEYS_PAGE = "keyboard-shortcuts";
+
 // Panels too long or busy for one page open from a row on their tab, as a
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
-const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
-
 // An `unlisted` one has no row among the links; its tab opens it from elsewhere.
 export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string; unlisted?: boolean }[]>> = {
+  General: [{ id: KEYS_PAGE, label: "Keyboard shortcuts" }],
   Appearance: [
     { id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" },
     { id: "custom-css", label: "Custom CSS" }, { id: "eink", label: "E-ink display" }
@@ -462,6 +465,10 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     to.click();
     to.focus();
   }
+  // A subpage's title, with the action that applies to all of it.
+  const titleRow = (title: () => JSX.Element) => (
+    <Show when={sub() === KEYS_PAGE} fallback={title()}><div class="settings-title-row">{title()}<ResetShortcuts store={props.store} /></div></Show>
+  );
   return (
     <>
       <header ref={head} classList={{ "settings-section-head": listed() && open(), "repeats-bar": !(listed() && open()) }}>
@@ -469,7 +476,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
           <a class="settings-back" href={sub() ? `#/settings/${settingsTabSlug(tab())}` : "#/settings"} ref={backRef} onClick={back}>
             <ChevronLeft size={18} aria-hidden="true" />{sub() ? tab() : "Settings"}
           </a>
-          <h1>{subLabel() ?? tab()}</h1>
+          {titleRow(() => <h1>{subLabel() ?? tab()}</h1>)}
         </Show>
       </header>
       <Show when={listed()} fallback={
@@ -489,7 +496,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
           </div>
           <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}
             ref={(el) => el.addEventListener("keydown", panelKey)}>
-            <h2 class="settings-title">
+            {titleRow(() => <h2 class="settings-title">
               <Show when={subLabel()} fallback={tab()}>{(label) => (
                 <>
                   <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tab()}</button>
@@ -497,7 +504,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                   <span>{label()}</span>
                 </>
               )}</Show>
-            </h2>
+            </h2>)}
             <SectionPanel store={props.store} extension={props.extension} />
           </div>
         </div>
@@ -518,6 +525,7 @@ function SubpageBody(props: { store: Store }) {
   return (
     <div class="settings-subpage">
       <Switch>
+        <Match when={sub() === KEYS_PAGE}><KeyboardShortcuts store={props.store} /></Match>
         <Match when={sub() === "colours"}><div class="group"><ThemeEditor store={props.store} part="colours" /></div></Match>
         <Match when={sub() === "saved-themes"}><div class="group"><ThemeEditor store={props.store} part="saved" /></div></Match>
         <Match when={sub() === "custom-css"}>
@@ -554,7 +562,10 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
   const touchPhone = useMedia(TOUCH_PHONE);
   return (
     <Switch>
-      <Match when={tab() === "General"}><General store={props.store} /></Match>
+      <Match when={tab() === "General"}>
+        <General store={props.store} />
+        <SubpageLinks />
+      </Match>
       <Match when={tab() === "Appearance"}>
         <div class="group">
           <PrefRow store={props.store} name="font" />

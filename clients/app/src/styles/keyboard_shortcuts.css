@@ -1,0 +1,24 @@
+/* The "?" window */
+.shortcut-list section + section { margin-top: 16px; }
+.shortcut-list h3 { margin: 0 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.shortcut-list ul { list-style: none; margin: 0; padding: 0; }
+.shortcut-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 28px; }
+.shortcut-list kbd { flex: none; }
+.shortcut-list > a { display: inline-block; margin-top: 16px; }
+
+/* Settings */
+.settings-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.settings-body .settings-title-row { margin-bottom: 16px; }
+.settings .settings-title-row > :is(h1, h2) { margin: 0; }
+.settings-title-row > .settings-title-action { flex: none; }
+.shortcut-control { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-left: auto; }
+.shortcut-control .shortcut-key { min-width: 64px; justify-content: flex-end; padding-inline: 6px; color: var(--ink-2); }
+.settings .shortcut-control > input { width: 170px; font-family: var(--font-mono); }
+.shortcut-problem { flex: 1 0 100%; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.shortcut-problem .error { margin: 0; color: var(--danger); font-size: var(--text-sm); }
+.settings .row:has(> .shortcut-problem) { flex-wrap: wrap; row-gap: 6px; }
+
+@media (hover: none) {
+  .shortcut-list li { min-height: 44px; }
+  .shortcut-list > a { min-height: 44px; line-height: 44px; }
+}

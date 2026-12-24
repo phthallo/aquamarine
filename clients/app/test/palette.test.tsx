@@ -283,27 +283,21 @@ describe("command palette", () => {
     ] }]);
   });
 
-  it("lists the app's shortcuts in the palette's order", async () => {
-    await boot();
+  it("shows the member's keys for each action, and lists only the shortcuts that are on", async () => {
+    await boot({ preferences: { shortcuts: { capture: "Alt+U", calendar: "" } } });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    fireEvent.input(await openField(), { target: { value: "capture" } });
+    expect(groups().flatMap((g) => g.rows)).toContainEqual(["Capture", "Alt+U"]);
+    fireEvent.keyDown(field()!, { key: "Escape" });
     await run("keyboard shortcuts");
     const rows = await waitFor(() => {
-      const found = [...document.querySelectorAll<HTMLElement>("[role=dialog] .stack.tight .row")];
+      const found = [...document.querySelectorAll<HTMLElement>("[role=dialog] .shortcut-list li")];
       return found.length ? found : Promise.reject(new Error("no shortcuts"));
     }, { timeout: SLOW });
-    expect(rows.map((r) => [r.firstElementChild!.textContent, [...r.querySelectorAll("kbd")].map((k) => k.textContent).join(" ")])).toEqual([
-      ["Search and commands", "Alt+K Ctrl+J"],
-      ["Insert link (editor)", "Ctrl+Shift+K"],
-      ["Move the focused item", "M"],
-      ["Today", "Alt+1"],
-      ["Calendar", "Alt+2"],
-      ["Lists", "Alt+3"],
-      ["Notes", "Alt+4"],
-      ["Capture", "Alt+N"],
-      ["Collapse sidebar", "Ctrl+\\"],
-      ["Undo", "Ctrl+Z"],
-      ["Redo", "Ctrl+Shift+Z"],
-      ["Keyboard shortcuts", "?"]
-    ]);
+    const list = Object.fromEntries(rows.map((r) => [r.firstElementChild!.textContent, r.querySelector("kbd")!.textContent]));
+    expect(list).toMatchObject({ Capture: "Alt+U", Today: "Alt+1", "Next item": "J", Bold: "Ctrl+B" });
+    // Turned off, kept by the browser, and off with the AI.
+    for (const label of ["Calendar", "New tab", "Ask AI"]) expect(list).not.toHaveProperty(label);
   });
 
   it("moves with the arrow keys from the recent rows into the actions and runs the one picked", async () => {

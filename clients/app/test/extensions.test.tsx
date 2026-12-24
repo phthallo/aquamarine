@@ -55,7 +55,7 @@ import { fireEvent } from "@solidjs/testing-library";
 // `saved` keeps what `saveFile`, the download or save dialog, was handed.
 const saved: { name: string; text: string; type: string }[] = [];
 vi.mock("../src/platform.js", () => ({
-  openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__, clientKind: () => "web",
+  openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__, desktopKeys: () => false, clientKind: () => "web",
   saveFile: async (name: string, bytes: Uint8Array, type: string) => { saved.push({ name, text: new TextDecoder().decode(bytes), type }); return true; }
 }));
 

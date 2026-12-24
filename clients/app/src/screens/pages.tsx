@@ -78,7 +78,8 @@ import { confirm } from "./confirm";
 import { openNoteHistory } from "./note_history";
 import { newFromTemplate, setTemplate } from "./templates";
 import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } from "./publish";
-import { isMac, keyLabel, type Command } from "./palette";
+import type { Command } from "./palette";
+import { keyLabel, keysOf, noteShortcut, withKeys } from "../shortcuts";
 import type { Finder } from "../editor/find";
 import { noteMarks, reportViewing } from "./note_marks_load";
 import { hostFor } from "../extensions/host";
@@ -755,9 +756,9 @@ function PageEditor(props: PageViewProps) {
       { label: "Edit mode", glyph: Pencil, aliases: ["write"], run: () => switchTo("edit") },
       { label: "Markdown source", glyph: FileCode, aliases: ["source mode", "raw"], run: () => switchTo("source") }
     ].filter((_, i) => MODES[i] !== mode());
-    modes.push({ label: writing() ? "Leave writing mode" : "Writing mode", glyph: writing() ? Minimize2 : Focus, keys: "Mod+Shift+Enter", aliases: ["focus mode", "zen", "distraction free"], run: toggleWriting });
+    modes.push({ label: writing() ? "Leave writing mode" : "Writing mode", glyph: writing() ? Minimize2 : Focus, keys: keysOf("writing"), aliases: ["focus mode", "zen", "distraction free"], run: toggleWriting });
     if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: CircleDot, keys: "Alt+Enter", aliases: ["suggestion", "dot"], run: () => openSuggestion?.() });
-    if (canFind()) modes.push({ label: mode() === "read" ? "Find in note" : "Find and replace", glyph: TextSearch, keys: "Mod+F", aliases: ["find in note", "search in note", "replace"], run: openFind });
+    if (canFind()) modes.push({ label: mode() === "read" ? "Find in note" : "Find and replace", glyph: TextSearch, keys: keysOf("find"), aliases: ["find in note", "search in note", "replace"], run: openFind });
     const p = serverId() ? page() : undefined;
     if (!p) return modes;
     const live = !p.archived_at && p.publication?.live;
@@ -792,8 +793,8 @@ function PageEditor(props: PageViewProps) {
       return true;
     },
     shortcut(e) {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.shiftKey && e.key === "Enter") {
+      const asked = noteShortcut(e);
+      if (asked === "writing") {
         e.preventDefault();
         toggleWriting();
         return true;
@@ -804,20 +805,20 @@ function PageEditor(props: PageViewProps) {
         return true;
       }
       // In place of the browser's find, which can't replace and misses the
-      // lines source mode has not drawn. Pressed again in the card, it
-      // opens the browser's; the installed app has none.
-      if ((isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && canFind()) {
-        if (!inTauri() && document.activeElement?.closest(".note-find")) return false;
+      // lines source mode has not drawn. Pressed again in the card, the
+      // browser's own key opens the browser's; the installed app has none.
+      if (asked === "find" && canFind()) {
+        if (!inTauri() && keysOf("find") === "Mod+F" && document.activeElement?.closest(".note-find")) return false;
         e.preventDefault();
         void openFind();
         return true;
       }
-      if (mod && e.key === "e") {
+      if (asked === "mode") {
         e.preventDefault();
         switchTo(MODES[(MODES.indexOf(mode()) + 1) % MODES.length]);
         return true;
       }
-      if (mod && e.key === "s") {
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
         if (state() === "Editing" || state() === "Not saved") save(); else notice({ text: "Saved" });
         return true;
@@ -871,7 +872,7 @@ function PageEditor(props: PageViewProps) {
     <Segmented
       class="mode"
       label="Mode"
-      title={`${keyLabel("Mod+E")} cycles`}
+      title={keysOf("mode") && `${keyLabel(keysOf("mode")!)} cycles`}
       options={([["read", BookOpen, "Read"], ["edit", Pencil, "Edit"], ["source", FileCode, "Source"]] as const).map(([value, Glyph, name]) => [value, <><Glyph size={14} />{named && <span>{name}</span>}</>, name] as const)}
       value={mode()}
       onChange={switchTo}
@@ -1067,7 +1068,7 @@ function PageEditor(props: PageViewProps) {
             <Show when={page()}>{(p) => <CanvasLinked store={props.store} nav={props.nav} pageId={p().id} backlinks={backlinks()} phone={phone()} />}</Show>
             {/* The ask entry, in place of the round button that floated over the zoom control. */}
             <Show when={store().aiEnabled && props.nav.ai}>{(ai) => (
-              <IconButton size="sm" label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} onClick={() => ai()()}><MessageSquare size={14} /></IconButton>
+              <IconButton size="sm" label="Ask AI" title={withKeys("Ask AI", "ask")} onClick={() => ai()()}><MessageSquare size={14} /></IconButton>
             )}</Show>
             {pageActions()}
           </div>
@@ -1111,7 +1112,7 @@ function PageEditor(props: PageViewProps) {
         </Show>
         <Show when={!phone() && !folded()}>{modeSwitch(eink())}</Show>
         <Show when={!eink() && !folded()}>
-          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={withKeys("Writing mode", "writing")} onClick={toggleWriting}><Focus size={14} /></IconButton>
         </Show>
         {pageActions()}
       </div>
@@ -1256,7 +1257,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
           <DropdownMenuSeparator />
         </Show>
         <Show when={props.folded}>{(f) => <DropdownMenuItem onSelect={f().onStar}><Star size={14} fill={f().starred ? "currentColor" : "none"} />{f().starred ? "Unstar" : "Star"}</DropdownMenuItem>}</Show>
-        <Show when={props.onFind}>{(f) => <DropdownMenuItem onSelect={f().run}><TextSearch size={14} />{f().label}<DropdownMenuShortcut>{keyLabel("Mod+F")}</DropdownMenuShortcut></DropdownMenuItem>}</Show>
+        <Show when={props.onFind}>{(f) => <DropdownMenuItem onSelect={f().run}><TextSearch size={14} />{f().label}<Show when={keysOf("find")}>{(keys) => <DropdownMenuShortcut>{keyLabel(keys())}</DropdownMenuShortcut>}</Show></DropdownMenuItem>}</Show>
         <DropdownMenuItem onSelect={props.onGraph}><Network size={14} />Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}><History size={14} />History</DropdownMenuItem>
         <Show when={props.onPublish}>{(run) => <DropdownMenuItem onSelect={run()}><Globe size={14} />Publish</DropdownMenuItem>}</Show>

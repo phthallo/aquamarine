@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
 import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
-import { keyLabel } from "./palette";
+import { withKeys } from "../shortcuts";
 import { groupActions, isSentNotification, sentText } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -605,7 +605,7 @@ export function DayTray(props: {
             <Show when={!answering()}><FileTools attach={(files) => { if (files.length) addPieces(files); input.focus(); }} /></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
             <Show when={aiOn() && !answering() && !hasPieces()}>
-              <IconButton label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} class="composer-tool" pressed={asking()} onClick={() => { setAskMode(!asking()); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
+              <IconButton label="Ask AI" title={withKeys("Ask AI", "ask")} class="composer-tool" pressed={asking()} onClick={() => { setAskMode(!asking()); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
             </Show>
           </>} />
       </Show>

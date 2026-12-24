@@ -6,6 +6,7 @@
 import type { LeafNode } from "./layout";
 import { menuTarget } from "./menu_target";
 import { nextTask } from "./next_task";
+import { listShortcut } from "./shortcuts";
 import type { Moving } from "./ui/press";
 
 export type Payload =
@@ -125,25 +126,26 @@ const loadKeys = () => (keys ??= import("./ui/drag-keys"));
 // Attributes for an element that starts a drag of `payload` (a record or
 // a function returning one) when the pointer moves while pressed on it. A
 // touch holds first (ui/press.ts), unless the element is a drag handle
-// (`handle`, or `touch-action: none`). With the element focused, M picks
-// it up for the keyboard (WCAG 2.1.1); a handle, which does nothing else
+// (`handle`, or `touch-action: none`). With the element focused, the
+// Move shortcut picks it up for the keyboard (WCAG 2.1.1); a handle, which does nothing else
 // on Space or Enter, also takes those.
 export function draggable(payload: Payload | (() => Payload), label: string | (() => string), handle = false) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
     get "data-drag"() { return (typeof payload === "function" ? payload() : payload).type; },
     // No aria-keyshortcuts: it would replace the element's own (Delete on
-    // tabs). M is in the Keyboard shortcuts list.
+    // tabs). Move is in the Keyboard shortcuts list.
     "on:keydown": (e: KeyboardEvent) => {
       const el = e.currentTarget as HTMLElement;
-      const key = e.key.toLowerCase();
-      if (drag || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target !== el) return;
-      if (key !== "m" && !(handle && (key === " " || key === "enter"))) return;
+      if (drag || e.repeat || e.target !== el) return;
+      const move = listShortcut(e) === "move";
+      const held = handle && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === " " || e.key === "Enter") ? e.key : null;
+      if (!move && !held) return;
       e.preventDefault();
       e.stopPropagation();
       const data = typeof payload === "function" ? payload() : payload;
       const text = typeof label === "function" ? label() : label;
-      void loadKeys().then((m) => m.pickUp(data, text, el, key));
+      void loadKeys().then((m) => m.pickUp(data, text, el, held));
     },
     // Routines are not records the AI reads, so they get their own attribute, for the right-click menu.
     get "data-routine"() { const p = typeof payload === "function" ? payload() : payload; return p.type === "routine" ? p.routine_id : undefined; },

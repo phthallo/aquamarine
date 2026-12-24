@@ -9,7 +9,7 @@ import type { Store } from "../store";
 import { notice } from "../notify";
 import { dayLabel, fmtTime } from "../format";
 import { dayOf } from "../zone";
-import { keyLabel } from "./palette";
+import { listShortcut, noteShortcut, withKeys } from "../shortcuts";
 import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
 import { DraftCard } from "~/ui/draft-card";
@@ -301,23 +301,24 @@ export default function NoteMarks(props: {
     back?.focus();
   };
 
-  // J and K step through the marks while they are all shown or one is open.
+  // The Next and Previous shortcuts step through the marks while they are all shown or one is open.
   onMount(() => {
     const key = (e: KeyboardEvent) => {
-      // Alt+C belongs to the note with the focus, or the only note open.
+      // The Comments shortcut belongs to the note with the focus, or the only note open.
       const at = document.activeElement;
       const mine = !at || at === document.body ? document.querySelectorAll(".marks-slot").length === 1
         : props.root.contains(at) || !!props.slot?.contains(at) || inMarks(at) || inSheet(at);
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyC" && mine) {
+      if (noteShortcut(e) === "comments" && mine) {
         e.preventDefault();
         void press(true, at instanceof HTMLElement && props.root.contains(at) ? at : null);
         return;
       }
       if (open() == null && !all()) return;
       if (e.key === "Escape" && open() != null) { e.preventDefault(); close(); return; }
-      if (EDITABLE(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "j" || e.key === "J") { e.preventDefault(); step(1, true); }
-      else if (e.key === "k" || e.key === "K") { e.preventDefault(); step(-1, true); }
+      if (EDITABLE(e.target)) return;
+      const asked = listShortcut(e);
+      if (asked === "next") { e.preventDefault(); step(1, true); }
+      else if (asked === "previous") { e.preventDefault(); step(-1, true); }
     };
     // A press outside the popover and the marks closes it.
     const outside = (e: PointerEvent) => {
@@ -464,7 +465,7 @@ export default function NoteMarks(props: {
       <Show when={props.page.marks.length > 0 && props.slot}>{(slot) => (
         <Portal mount={slot()}>
           <IconButton size="sm" class="changes-btn" label={counted()}
-            title={`${counted()} (${keyLabel("Alt+C")})`} pressed={all() || sheet()} onClick={(e) => void press(e.detail === 0)}>
+            title={withKeys(counted(), "comments")} pressed={all() || sheet()} onClick={(e) => void press(e.detail === 0)}>
             <History size={14} />
             <Show when={props.page.unseen}><span class="changes-dot" aria-hidden="true" /></Show>
           </IconButton>
