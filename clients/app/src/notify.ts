@@ -1,6 +1,6 @@
 // A short status line at the bottom of the window, for saves and failures.
 import type { Store } from "./store";
-import type { Task } from "./types";
+import type { CalendarEvent, Task } from "./types";
 import { ApiError, Superseded } from "./api";
 import { columnOf, isClosed } from "./task_status";
 import { NARROW } from "./ui/responsive";
@@ -795,15 +795,20 @@ export function sameValue(store: Store, key: string, a: unknown, b: unknown) {
   return (comparable(a) || null) === (comparable(b) || null);
 }
 
-// Called right after a task was made: answers whether it was edited or
-// finished since, which undoing the add would lose.
+const subtasksOf = (store: Store, id: string) => store.subtasks.get(store.serverId(id)) ?? [];
+
+// Called right after a task was made, with its subtasks: answers whether it
+// or one of them was edited or finished since, which undoing the add would
+// lose.
 export function taskEditedSince(store: Store, id: string) {
   const task = () => store.tasks.get(store.serverId(id));
   const made = task();
   if (!made) return () => false;
   const edited = editedSince(store, id, madeFields(made));
   const closed = isClosed(made);
-  return () => edited() || (!closed && !!task() && isClosed(task()!));
+  const steps = () => subtasksOf(store, id).map((t) => JSON.stringify([t.title, isClosed(t), t.notes || "", t.due_on || ""])).sort().join("\n");
+  const madeSteps = steps();
+  return () => edited() || (!closed && !!task() && isClosed(task()!)) || (!!task() && steps() !== madeSteps);
 }
 
 const EVENT_KEPT = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "excluded_dates", "tags", "record_refs"] as const;
@@ -817,12 +822,18 @@ export function eventEditedSince(store: Store, id: string) {
   };
 }
 
-// The undo of an added event.
-export function undoEvent(store: Store, id: string) {
-  const edited = eventEditedSince(store, id);
-  return () => {
-    if (edited()) throw new EditedSince("undo");
-    store.deleteEvent(store.serverId(id));
+// The undo and redo of an event just added with `attrs`.
+export function addedEvent(store: Store, id: string, attrs: Partial<CalendarEvent>): Step {
+  let edited = eventEditedSince(store, id);
+  return {
+    undo() {
+      if (edited()) throw new EditedSince("undo");
+      store.deleteEvent(store.serverId(id));
+    },
+    redo() {
+      id = store.createEvent(attrs);
+      edited = eventEditedSince(store, id);
+    }
   };
 }
 
@@ -833,6 +844,33 @@ export function deleteMade<T extends MadeTask>(store: Store, made: T[]) {
     if (edited()) throw new EditedSince("undo");
     await store.deleteTask(store.serverId(id));
   });
+}
+
+// The undo and redo of tasks just added: redo makes the ones that undo
+// deleted again, with their subtasks.
+export function addedTasks(store: Store, ids: string[]) {
+  const made: MadeTask[] = ids.map((id) => ({ id, edited: taskEditedSince(store, id) }));
+  const read = (of: MadeTask) => ({ of, task: store.tasks.get(store.serverId(of.id)), subtasks: subtasksOf(store, of.id) });
+  const label = (tasks: ReturnType<typeof read>[]) => (tasks.length === 1 ? `Added task ${tasks[0].task?.title ?? ""}`.trim() : `Added ${tasks.length} tasks`);
+  let undone: ReturnType<typeof read>[] = [];
+  return {
+    made,
+    text: label(made.map(read)),
+    async undo() {
+      const before = made.map(read);
+      const deleted = await deleteMade(store, made);
+      undone = before.filter(({ of }) => deleted.includes(of));
+      return new Partly(made.length - deleted.length, label(undone));
+    },
+    async redo() {
+      for (const { of, task, subtasks } of undone) {
+        if (!task) continue;
+        const { id } = await store.remakeTask(task);
+        for (const sub of subtasks) await store.remakeTask(sub, { parent_id: id });
+        of.edited = taskEditedSince(store, of.id);
+      }
+    }
+  };
 }
 
 // Saves `patch` on `task` with `save` and answers how to undo and redo it.

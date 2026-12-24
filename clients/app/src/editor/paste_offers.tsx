@@ -7,7 +7,7 @@ import { anchor, rectAnchor } from "~/ui/anchored";
 import { COARSE } from "~/ui/responsive";
 import type { Store } from "../store";
 import type { SuggestSource } from "../screens/note_suggestions";
-import { attempt, deleteMade, errorText, notice, Partly, taskEditedSince, undoEvent } from "../notify";
+import { addedEvent, attempt, deleteMade, errorText, notice, Partly, taskEditedSince } from "../notify";
 import { wasmReady } from "../wasm";
 import { readContext, readingsWhole } from "../quick_parse";
 import { asParsed, eventAttrs, taskAttrs } from "../composer_readings";
@@ -217,7 +217,8 @@ async function makeEvent(host: PasteHost, offer: Extract<PasteOffer, { kind: "ev
   const attrs = { ...eventAttrs(store, offer.event), ...(offer.event.title.trim() ? {} : { title: offer.line }), record_refs: pageId ? [coreRef("note", pageId)] : [] };
   let id = "";
   if (!(await attempt(() => { id = store.createEvent(attrs); }))) return;
-  notice({ text: `Added event ${attrs.title}`, undo: { run: undoEvent(store, id) } });
+  const added = addedEvent(store, id, attrs);
+  notice({ text: `Added event ${attrs.title}`, undo: { run: added.undo, redo: added.redo } });
 }
 
 async function makeCard(host: PasteHost, note: NoteWriter, offer: Extract<PasteOffer, { kind: "card" }>) {

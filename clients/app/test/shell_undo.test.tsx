@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
+import { taskEditor } from "../src/screens/task_editor";
 import { DayTray } from "../src/screens/today_tray";
 import { clearNote, clearUndo, redoLast, undoLast, undoNote, updateWithUndo } from "../src/notify";
 import { preload } from "./preload";
@@ -106,6 +107,84 @@ async function addInTray(data: object = {}) {
   const titles = () => [...store.tasks.values()].map((t) => t.title).sort();
   return { server, store, titles, find: (title: string) => [...store.tasks.values()].find((t) => t.title === title)! };
 }
+
+describe("Undo and Redo of what was just added", () => {
+  it("undoes and redoes from the emptied write box, and closes the saved card", async () => {
+    const { store } = await open({ tasks: [], pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: at }] });
+    location.hash = "#/today";
+    render(() => <Shell store={store} />);
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Write to today's note" });
+    box.focus();
+    fireEvent.input(box, { target: { value: "essay friday" } });
+    await screen.findByRole("radio", { name: /^Task/, checked: true });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByRole("dialog", { name: "essay" });
+    const titles = () => [...store.tasks.values()].map((t) => t.title);
+
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+    await vi.waitFor(() => expect(shown()).toBe("Undone: Added task essay"));
+    expect(titles()).toEqual([]);
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /essay|Task/ })).toBeNull());
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(titles()).toEqual(["essay"]));
+
+    // Text typed and deleted again has an undo of its own.
+    fireEvent.input(box, { target: { value: "x" } });
+    fireEvent.input(box, { target: { value: "" } });
+    expect(fireEvent.keyDown(box, { key: "z", ctrlKey: true })).toBe(true);
+    expect(titles()).toEqual(["essay"]);
+  });
+
+  it("makes a task from the dialog again with its subtasks, and keeps it once a subtask was edited", async () => {
+    const { store } = await open({ tasks: [] });
+    const closed = taskEditor(store, {});
+    const title = await vi.waitFor(() => document.querySelector<HTMLInputElement>("#task-title")!);
+    fireEvent.input(title, { target: { value: "Pack" } });
+    fireEvent.click(screen.getByRole("button", { name: "Subtasks" }));
+    const add = await vi.waitFor(() => document.querySelector<HTMLInputElement>("#task-subtask")!);
+    fireEvent.input(add, { target: { value: "Socks" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    fireEvent.submit(title.form!);
+    await closed;
+    await store.flush();
+    const tasks = () => [...store.tasks.values()].map((t) => [t.title, (store.subtasks.get(t.id) ?? []).map((s) => s.title)]);
+    expect(tasks()).toEqual([["Pack", ["Socks"]]]);
+
+    await undoLast();
+    await store.flush();
+    expect(tasks()).toEqual([]);
+    await redoLast();
+    await store.flush();
+    expect(tasks()).toEqual([["Pack", ["Socks"]]]);
+
+    const [pack] = store.tasks.values();
+    await store.updateTask(store.subtasks.get(pack.id)![0].id, { title: "Wool socks" });
+    await undoLast();
+    expect(shown()).toBe("This was edited after the change, so undo would lose that edit.");
+    expect(tasks()).toEqual([["Pack", ["Wool socks"]]]);
+  });
+
+  it("makes an event again, and closes its saved card", async () => {
+    const { server, store } = await open({ tasks: [], events: [], pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: at }] });
+    render(() => <DayTray store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn() }} date="2026-11-03" offset={0} />);
+    const box = await screen.findByRole("textbox");
+    fireEvent.input(box, { target: { value: "dentist tomorrow 3-4pm" } });
+    await screen.findByRole("radio", { name: /^Event/, checked: true });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByRole("dialog", { name: "dentist" });
+    await store.flush();
+    const events = () => server.state.events.map((e: { title: string }) => e.title);
+    expect(events()).toEqual(["dentist"]);
+
+    await undoLast();
+    await store.flush();
+    expect(events()).toEqual([]);
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "dentist" })).toBeNull());
+    await redoLast();
+    await store.flush();
+    expect(events()).toEqual(["dentist"]);
+  });
+});
 
 describe("Undo and Redo of tasks added in the tray", () => {
   it("keeps the tasks edited or finished since, and makes only the deleted one again", async () => {
