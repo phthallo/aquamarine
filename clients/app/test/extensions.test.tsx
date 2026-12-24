@@ -4668,6 +4668,168 @@ describe("extension tabs", () => {
     await vi.waitFor(() => expect(count()).toBeGreaterThan(1));
   });
 
+  it("keeps a changed form when an action outside it ends, and draws what the action did once the form is put back", async () => {
+    const { host, store } = await running(`
+      let gifts = 2, kind = "Call", next = "", saves = 0;
+      aquamarine.views.register({ id: "ana", name: "Ana",
+        render: () => '<p class="gifts">' + gifts + '</p><p class="saves">' + saves + '</p><button type="button" data-action="delete">Delete</button>'
+          + aquamarine.ui.autosave("next", next, { action: "next", label: "Next time" })
+          + '<form data-action="log" data-guard><p class="kind">' + kind + '</p><input name="summary" value=""><button type="button" data-action="kind">Lunch</button></form>',
+        action: (name, data) => {
+          if (name === "delete") { gifts--; return { toast: { text: "Deleted gift", undo: { action: "restore" } } }; }
+          if (name === "restore") gifts++;
+          if (name === "kind") kind = "Lunch";
+          if (name === "next") { next = data.next; saves++; }
+        } });
+    `);
+    host.makeFrame = inlineFrame;
+    const acted = vi.spyOn(host, "viewAction");
+    const screen = extensionViewScreen(store, { go: () => {} } as unknown as Nav, viewRoute("probe", "ana"));
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose?.(); screen.el.remove(); });
+    const text = (selector: string) => screen.el.querySelector(selector)?.textContent;
+    const field = (name: string) => screen.el.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+    const type = (name: string, value: string) => { field(name).focus(); field(name).value = value; field(name).dispatchEvent(new Event("input", { bubbles: true })); };
+    const settled = () => new Promise((r) => setTimeout(r, 300));
+    const press = (action: string) => { const button = screen.el.querySelector<HTMLElement>(`[data-action=${action}]`)!; button.focus(); button.click(); };
+    await vi.waitFor(() => expect(text(".gifts")).toBe("2"));
+    clearUndo();
+    press("delete");
+    await vi.waitFor(() => expect(text(".gifts")).toBe("1"));
+    await settled();
+
+    // A render gives back only the text of the field in use, so focus moves out.
+    type("summary", "The trip");
+    field("summary").blur();
+    await undoLast();
+    await settled();
+    expect([acted.mock.calls.map((c) => c[2]), field("summary").value]).toEqual([["delete", "restore"], "The trip"]);
+
+    // Each autosave still ends, so the next one is sent, also one that puts
+    // back the text the page was drawn with.
+    for (const next of ["Ask about Bo", ""]) {
+      type("next", next);
+      field("next").blur();
+      await settled();
+    }
+    expect([acted.mock.calls.slice(2).map((c) => c[3]), field("summary").value]).toEqual([[{ next: "Ask about Bo" }, { next: "" }], "The trip"]);
+
+    type("summary", "");
+    field("summary").blur();
+    await vi.waitFor(() => expect([text(".gifts"), text(".saves")]).toEqual(["2", "2"]));
+
+    // A button in the changed form still draws it again.
+    type("summary", "Pho");
+    press("kind");
+    await vi.waitFor(() => expect(text(".kind")).toBe("Lunch"));
+  });
+
+  // A view with two forms that ask before their changes are lost, a field that
+  // saves as you type, and buttons outside the forms. `hold` keeps every
+  // action from ending until the function it returns is called.
+  async function anaView() {
+    const { host, store } = await running(`
+      let gifts = ["book", "scarf"], star = false, next = "", kind = "Call", steps = ["one", "two"];
+      const button = (action, value) => '<button type="button" data-action="' + action + '" data-value="' + value + '">' + action + '</button>';
+      aquamarine.views.register({ id: "ana", name: "Ana",
+        render: () => '<p class="state">' + [gifts.join("+"), star, kind, steps.join("+")].join(" ") + '</p>' + gifts.map((g) => button("delete", g)).join("") + button("star", "") + button("fail", "")
+          + aquamarine.ui.autosave("next", next, { action: "next", label: "Next time" })
+          + '<form data-action="log" data-guard><input name="summary" value=""><ol data-reorder="order">' + steps.map((s) => '<li data-value="' + s + '">' + s + '</li>').join("") + '</ol></form>'
+          + '<form data-action="tag" data-guard><input name="tag" value="">' + button("kind", "") + '</form>',
+        action: (name, data) => {
+          if (name === "delete") { gifts = gifts.filter((g) => g !== data.value); return { toast: { text: "Deleted " + data.value, undo: { action: "restore", value: data.value } } }; }
+          if (name === "restore") gifts = [data.value, ...gifts];
+          if (name === "star") star = !star;
+          if (name === "fail") throw new Error("The server is busy. Try again.");
+          if (name === "next") next = data.next.trim();
+          if (name === "kind") kind = "Lunch";
+          if (name === "order") steps = data.order;
+        } });
+    `);
+    host.makeFrame = inlineFrame;
+    let held: Promise<void> = Promise.resolve();
+    const run = host.viewAction.bind(host);
+    const acted = vi.spyOn(host, "viewAction").mockImplementation(async (...args) => { const next = await run(...args); await held; return next; });
+    const screen = extensionViewScreen(store, { go: () => {} } as unknown as Nav, viewRoute("probe", "ana"));
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose?.(); screen.el.remove(); });
+    const field = (name: string) => screen.el.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+    const settled = () => new Promise((r) => setTimeout(r, 300));
+    await vi.waitFor(() => expect(field("summary")).not.toBeNull());
+    clearUndo();
+    return {
+      screen, field, settled,
+      state: () => screen.el.querySelector(".state")?.textContent,
+      calls: () => acted.mock.calls.map((c) => [c[2], (c[3] as { value?: string }).value]),
+      saved: () => acted.mock.calls.filter((c) => c[2] === "next").map((c) => (c[3] as { next: string }).next),
+      hold: () => { let end = () => {}; held = new Promise((r) => { end = r; }); return end; },
+      // Leaves the field too, as a render gives back the text of the one in use.
+      type: (name: string, value: string) => { field(name).focus(); field(name).value = value; field(name).dispatchEvent(new Event("input", { bubbles: true })); field(name).blur(); },
+      press: async (action: string, value = "") => {
+        const button = screen.el.querySelector<HTMLElement>(`button[data-action="${action}"][data-value="${value}"]`)!;
+        button.focus();
+        button.click();
+        await settled();
+      }
+    };
+  }
+
+  it("runs a pressed button once while its result waits for a changed form, and again after a failure, an Undo or a render", async () => {
+    const { screen, field, settled, state, calls, type, press } = await anaView();
+    type("summary", "The trip");
+
+    await press("star");
+    const told = [document.querySelector("#note")?.textContent, (document.activeElement as HTMLElement).dataset.action];
+    await press("star");
+    await press("delete", "book");
+    await press("delete", "book");
+    expect(calls()).toEqual([["star", ""], ["delete", "book"]]);
+    expect(told).toEqual([expect.stringContaining("This page updates once you save or clear the form."), "star"]);
+
+    await undoLast();
+    await settled();
+    await press("delete", "book");
+    await press("fail");
+    await press("fail");
+    expect(calls().slice(2)).toEqual([["restore", "book"], ["delete", "book"], ["fail", ""], ["fail", ""]]);
+
+    // A button in the other form, which has no changes, waits as well.
+    await press("kind");
+    expect([field("summary").value, state()]).toEqual(["The trip", "book+scarf false Call one+two"]);
+
+    type("summary", "");
+    await vi.waitFor(() => expect(state()).toBe("scarf true Lunch one+two"));
+    await press("star");
+    expect(state()).toBe("scarf false Lunch one+two");
+
+    // Moving an item of the changed form draws that form again.
+    type("summary", "The trip");
+    screen.el.querySelector("li")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }));
+    await vi.waitFor(() => expect(state()).toBe("scarf false Lunch two+one"));
+  });
+
+  it("ends a field's save when a form is changed or a button is pressed during it, and when the view draws the same page", async () => {
+    const { screen, field, settled, saved, hold, type, press } = await anaView();
+    const end = hold();
+    type("next", "Ask about Bo");
+    await settled();
+    type("summary", "The trip");
+    // The view runs one action at a time and drops this one.
+    await press("star");
+    end();
+    await settled();
+    expect([screen.el.querySelector(".ext-save-state")!.textContent, field("next").value, field("summary").value]).toEqual(["", "Ask about Bo", "The trip"]);
+
+    type("summary", "");
+    await settled();
+    // The view leaves the space out, so it draws the page it already shows.
+    for (const next of ["Ask about Bo ", "Ask about Cy"]) {
+      type("next", next);
+      await settled();
+    }
+    expect(saved()).toEqual(["Ask about Bo", "Ask about Bo ", "Ask about Cy"]);
+  });
+
   it("shows why a form's save failed by its Save, not above the view, and keeps it through a render of the same page", async () => {
     const { host, store } = await running(`
       let renders = 0;
@@ -4769,7 +4931,7 @@ describe("extension tabs", () => {
     expect(acted).toEqual([["notes", { notes: "Likes tea, not coffee" }]]);
     expect(state().textContent).toBe("");
 
-    frame.post({ t: "idle" });
+    frame.post({ t: "idle", n: acted.length });
     await settle();
     expect(state().textContent).toBe("Couldn't save. Retry");
     state().querySelector<HTMLElement>("button")!.click();

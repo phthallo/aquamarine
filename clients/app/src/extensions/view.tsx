@@ -15,7 +15,7 @@ import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
 import { attempt, notice, undoNote } from "../notify";
 import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
-import { connectFrame, type Frame } from "./frame_host";
+import { connectFrame, type Frame, type FrameAct } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
 import { ExtensionProposals } from "../screens/ai_inline";
@@ -169,6 +169,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         shown = n;
         shownPath = path;
         setHtml(markup);
+        if (owed !== null && n > owed) post(markup, listed());
         setError(null);
         h.keepRender(props.extensionId, props.viewId, path, markup);
       },
@@ -274,12 +275,12 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         url: (url) => openExtensionUrl(url),
         command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
         export: (collection) => void attempt(async () => (await import("../exports")).exportRecords(props.store, props.extensionId, collection)),
-        act: (action, data, ask, form) => {
+        act: (action, data, ask, sent) => {
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
           // A finished action renders the view again; anything else hands
           // the frame its submit button back, with why a form's save failed.
-          yes.then((ok) => (ok ? act(action, data, form) : false)).then((done) => {
-            if (done !== true) frame?.post(typeof done === "string" ? { t: "idle", error: done } : { t: "idle" });
+          yes.then((ok) => (ok ? act(action, data, sent) : false)).then((done) => {
+            if (done !== true) frame?.post({ t: "idle", n: sent.n, ...(typeof done === "string" ? { error: done } : {}) });
           });
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
@@ -333,13 +334,18 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (slot && frame.el.parentElement !== slot) slot.append(frame.el);
     return frame;
   }
-  createEffect(on([html, listed], ([markup, view]) => {
+  // The last load before an action whose render the frame still waits for to
+  // put its controls back. A later load posts even the HTML already shown.
+  let owed: number | null = null;
+  function post(markup: string | null, view: ReturnType<typeof listed>) {
     const h = host();
     if (markup === null || !h) return;
+    owed = null;
     posted = props.path;
     ensureFrame(h).post({ t: "render", html: view && !posted ? underTabs(markup, view.listing.form?.path) : markup, path: posted });
     setSlots({ path: props.path, list: slotsOf(markup) });
-  }));
+  }
+  createEffect(on([html, listed], ([markup, view]) => post(markup, view)));
 
   // The AI's waiting changes, drawn where the view's `ui.suggestions` slots
   // put them. The ones no slot shows stay in the list above the view, which
@@ -480,9 +486,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     gone();
   });
 
-  function toast(t: ViewToast) {
+  // `n`: the action that brought the toast.
+  function toast(t: ViewToast, n: number) {
     const undo = t.undo;
-    viewNotice(t, undo ? () => act(undo.action, { value: undo.value }) : null, viewGone);
+    viewNotice(t, undo ? () => act(undo.action, { value: undo.value }, { undoes: n, quiet: true }) : null, viewGone);
   }
 
   // The latest list search sent while another action ran; it runs when that
@@ -492,7 +499,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
 
   // True when done. A form's failure answers its message, which the frame
   // shows by the form's Save; any other failure shows above the view.
-  async function act(name: string, data: Record<string, unknown>, form = false): Promise<boolean | string> {
+  // `undoes`: the number of the action that this one puts back.
+  async function act(name: string, data: Record<string, unknown>, sent: Partial<FrameAct> & { undoes?: number } = {}): Promise<boolean | string> {
+    const { n, form, inside, quiet, undoes } = sent;
     const h = host();
     if (!h) return false;
     if (busy()) {
@@ -501,19 +510,29 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       return true;
     }
     setBusy(true);
+    owed = generation;
     try {
       const version = props.store.extensionRecordsVersion;
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
-      if (next.toast) toast(next.toast);
+      if (next.toast) toast(next.toast, n ?? 0);
       if (next.path !== props.path) {
         nextSearch = null;
         goTo(next.path, { replace: true });
+      }
+      // Pressed outside a form with unsaved changes, such as Undo in a
+      // notice: drawing now would drop what was typed.
+      else if (unsaved && !form && !inside) {
+        recordsMoved = true;
+        setError(null);
+        frame?.post({ t: "done", n, undone: undoes });
+        if (!next.toast && !quiet) notice({ text: "Done. This page updates once you save or clear the form." });
       }
       // An action that wrote records has started the next render already,
       // unless its form had unsaved changes.
       else if (recordsMoved || version === props.store.extensionRecordsVersion) load();
       return true;
     } catch (e) {
+      owed = null;
       if (form) return (e as Error).message || "Not saved. Try again.";
       setError((e as Error).message);
       return false;
