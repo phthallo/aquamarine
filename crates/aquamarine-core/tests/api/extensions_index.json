@@ -16,6 +16,9 @@
         "people",
         "interactions"
       ],
+      "form_collections": [
+        "people"
+      ],
       "tools": [
         "people_add",
         "people_find",
@@ -40,6 +43,7 @@
       "collections": [
         "recipes"
       ],
+      "form_collections": [],
       "tools": [
         "recipes_import",
         "recipes_list",

@@ -20,7 +20,7 @@ stateDiagram-v2
     Form --> Errors: Send, a field wrong (discard)
     Errors --> Form: fix and send again
     Form --> Sent: Send, valid (commit)
-    Form --> Closed: collection sealed or removed (discard)
+    Form --> Closed: collection sealed, removed or requiring a field not shown (discard)
     Form --> Limited: too many answers (discard)
 ```
 
@@ -36,7 +36,7 @@ Opening the page reads the collection's schema at that moment. A field is shown 
 | `enum` of text values | dropdown of the choices, labelled by `x-labels` where given |
 | `number` or `integer` | number field, with `minimum` and `maximum` |
 | `boolean` | checkbox |
-| arrays, objects, `$ref`, an `enum` with other values, `x-input` `hidden`, `image` or `note`, keys outside `A-Z a-z 0-9 _ -` | not shown |
+| arrays, objects, `$ref`, an `enum` with other values, `x-input` `hidden`, `image` or `note`, any `x-ref`, keys outside `A-Z a-z 0-9 _ -` | not shown |
 
 A property with no `type` counts as text, and a list of types counts as its first one besides `null`. The label is the property's `title`, or its key with `_` and `-` read as spaces and the first letter capitalised (`due_date` reads "Due date"), the same as the app's saved views (`viewField` in `views/generic/model.js`). Fields the schema does not require read "(optional)". At most 30 fields are shown.
 
@@ -58,7 +58,7 @@ Not applicable.
 
 - A field wrong (422): the form shows again with the entries kept and an error under each wrong field: "Fill this in.", "Use at most N characters.", "Enter a date, like 2027-01-31.", "Enter an email address, like name@example.com.", "Enter an address starting with https://.", "Pick one of the choices.", "Enter a whole number.", "Enter a number from A to B."
 - The schema refuses the answers for a reason the fields do not show, or the collection is full (422): the server's message shows under the form.
-- The collection was sealed, removed or uninstalled (503): "This form isn't taking answers right now."
+- The collection was sealed, removed or uninstalled, or requires a field the form doesn't show (503): "This form isn't taking answers right now."
 - Rate limits (429): "Too many answers. Try again in a few minutes." 10 submissions per 3 minutes from one address across all published forms, 5 per address per page and 60 per page in 10 minutes.
 - Valid: the record is saved and the page redirects to `?sent=1`, which shows "Answers sent."
 
@@ -70,6 +70,8 @@ Not applicable.
 | Missing collection or extension | Refused: "Choose a collection of an installed extension for the form". | The page says it isn't taking answers. |
 | Fields named through the API | Each must be one a form can show ("A form can't show age"), and every required field must be among them ("The form must include every required field: coming"). | No effect. |
 | Collection with no field a form can show | Refused: "This collection has no fields a form can show". | Cannot happen. |
+| Collection that requires a field a form can't show, such as a link to a person | Refused: "A form can't show Person id, which the collection requires. Choose another collection." Not listed under "Adds to". | An update of the extension did this: the page says it isn't taking answers, and sends are refused with 503. |
+| Field the extension's update hides or newly requires | Publishing again leaves out a field a form can no longer show and adds a newly required one. | A hidden field leaves the form at once. A newly required one closes the form until the note is published again. |
 | Password | The visitor enters it first, as on any page. | No effect. |
 | Canvas | Refused: "A canvas can only be published as a canvas". | Cannot happen. |
 
@@ -120,11 +122,12 @@ Not applicable.
 ## Edge cases
 
 - A visitor can only add records; nothing on the page shows other answers.
-- The "Adds to" list in the app shows every collection of every installed extension that is not end-to-end encrypted; the server makes the final check at publish.
+- The "Adds to" list in the app shows the collections the server says a form can add to: not end-to-end encrypted, with a field a form can show, and requiring none it can't. The server checks again at publish.
+- When the published form's collection is no longer one of them, "Adds to" reads "Choose a collection".
 
 ## Open questions and verification
 
 - Picking a subset of fields is possible through the API only.
-- Contract cases `published/form`, `published/form-refusals`, `published/form-answers-read-by-ai`, `published/visitor-posts-are-limited`; `cargo test -p aquamarine-server --lib form::`.
+- Contract cases `published/form`, `published/form-refusals`, `published/form-schema-changes`, `published/form-answers-read-by-ai`, `published/visitor-posts-are-limited`; `cargo test -p aquamarine-server --lib form::`.
 
 Verified against Aquamarine commit `6c3276edb` with branch `wp/4.3-public` on top.

@@ -1,6 +1,7 @@
 //! `/extensions` (`Api::V1::ExtensionsController`): the extensions
 //! registered in a workspace, with the collections and tools their
 //! manifests declare (`ExtensionInstall`). Removing one keeps its records.
+use aquamarine_core::record_links;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
@@ -15,6 +16,7 @@ use uuid::Uuid;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::json_schema::{self, jsonb_order, ruby_inspect, ruby_to_s};
 use crate::params::{self, Params};
+use crate::public_form::form;
 use crate::{ApiError, AppState, time};
 
 pub struct ExtensionsController;
@@ -52,26 +54,11 @@ const MAX_CAPTURE_LISTING: usize = 1_500;
 /// option's. A member's workflows of the extension take one of them.
 pub(crate) const SCOPE_CHOICES: &str = "scope_choices";
 
-/// The route constraint on `:extension_id`; a path that breaks it matches
-/// no route.
-pub(crate) fn routable(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    (2..=64).contains(&bytes.len())
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes[1..]
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-}
-
-/// `ExtensionInstall::NAME`.
-pub(crate) fn is_name(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    (1..=31).contains(&bytes.len())
-        && bytes[0].is_ascii_lowercase()
-        && bytes[1..]
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
-}
+/// The route constraint on `:extension_id`, where a path that breaks it
+/// matches no route, and `ExtensionInstall::NAME`.
+pub(crate) use aquamarine_core::record_links::{
+    collection_name as is_name, extension_id as routable,
+};
 
 /// An `:extension_id` path segment the route constraint lets through,
 /// checked before authentication as Rails' router does.
@@ -222,7 +209,8 @@ pub(crate) async fn all(
     .await?)
 }
 
-/// `GET /extensions`, by name.
+/// `GET /extensions`, by name. `form_collections` are the collections a
+/// public form can add to.
 async fn index(
     ctx: Ctx<ExtensionsController>,
     State(state): State<AppState>,
@@ -233,7 +221,16 @@ async fn index(
     .bind(ctx.account.id)
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(installs.iter().map(|i| i.json(ctx.zone)).collect()))
+    Ok(Json(
+        installs
+            .iter()
+            .map(|install| {
+                let mut json = install.json(ctx.zone);
+                json["form_collections"] = json!(form::collections(install));
+                json
+            })
+            .collect(),
+    ))
 }
 
 /// `refuse_core`.
@@ -619,6 +616,9 @@ async fn validate(
     }
     let collections = &declaration["collections"];
     collection_problems(collections, &mut problems);
+    if let Some(collections) = collections.as_object() {
+        problems.extend(record_links::problems(extension_id, collections));
+    }
     tool_problems(&declaration["tools"], collections, &mut problems);
     problems.extend(super::workflows::manifest_problems(
         &declaration["workflows"],

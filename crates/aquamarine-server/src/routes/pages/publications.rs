@@ -666,6 +666,7 @@ impl Publication {
             return Ok(());
         }
         let kind = sent_kind.unwrap_or_else(|| self.row.kind.clone());
+        let stored = sent_options.is_none();
         let options = sent_options.unwrap_or_else(|| {
             if kind == self.row.kind {
                 self.row.options.clone()
@@ -691,7 +692,8 @@ impl Publication {
                 "A canvas can only be published as a canvas".to_string(),
             ]));
         }
-        self.row.options = public_form::options(conn, self.row.account_id, &kind, &options).await?;
+        self.row.options =
+            public_form::options(conn, self.row.account_id, &kind, &options, stored).await?;
         self.row.kind = kind;
         Ok(())
     }

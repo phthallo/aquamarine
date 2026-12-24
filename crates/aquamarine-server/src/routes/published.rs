@@ -250,9 +250,17 @@ async fn answer(
         }
         let options = public_form::form::Options::of(&p.row().options);
         let closed = |answers| Visit::Form(answers, Some(form::Notice::Closed));
-        let Ok(install) =
-            public_form::form::collection(&mut conn, p.account_id(), &options).await?
-        else {
+        let open = public_form::form::collection(&mut conn, p.account_id(), &options)
+            .await?
+            .ok()
+            .map(|install| {
+                let schema = install
+                    .schema_for(&options.collection)
+                    .unwrap_or(&Value::Null);
+                public_form::form::answerable(schema, &options.fields)
+            })
+            .filter(|fields| !fields.is_empty());
+        let Some(fields) = open else {
             return render(
                 &mut b,
                 &mut conn,
@@ -263,10 +271,6 @@ async fn answer(
             )
             .await;
         };
-        let schema = install
-            .schema_for(&options.collection)
-            .unwrap_or(&Value::Null);
-        let fields = public_form::form::fields_of(schema, &options.fields);
         let data = match public_form::form::read(&fields, &sent) {
             Ok(data) => data,
             Err(errors) => {
@@ -710,7 +714,7 @@ async fn render(
             let options = public_form::form::Options::of(&p.row().options);
             let fields = match public_form::form::collection(conn, p.account_id(), &options).await?
             {
-                Ok(install) => public_form::form::fields_of(
+                Ok(install) => public_form::form::answerable(
                     install
                         .schema_for(&options.collection)
                         .unwrap_or(&Value::Null),

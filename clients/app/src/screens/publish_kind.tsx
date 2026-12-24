@@ -7,17 +7,14 @@ const KINDS: [PublicationKind, string][] = [["page", "Note"], ["booking", "Booki
 const LENGTHS = [15, 30, 45, 60, 90];
 const REACHES = [7, 14, 30];
 
-interface Install { extension_id: string; name: string; collections: string[]; encrypted_collections: Record<string, number> | null }
+interface Install { extension_id: string; name: string; form_collections: string[] }
 interface Target { extension_id: string; collection: string; label: string }
 
-/** The collections a public form can add to: not end-to-end encrypted. */
+/** The collections a public form can add to. */
 async function targets(api: Api): Promise<Target[]> {
   const installs = await api.get<Install[]>("/extensions");
-  return installs
-    .filter((i) => i.extension_id !== "aquamarine")
-    .flatMap((i) => i.collections
-      .filter((c) => !(c in (i.encrypted_collections || {})))
-      .map((c) => ({ extension_id: i.extension_id, collection: c, label: `${i.name}: ${c.replace(/_/g, " ")}` })));
+  return installs.flatMap((i) => i.form_collections
+    .map((c) => ({ extension_id: i.extension_id, collection: c, label: `${i.name}: ${c.replace(/_/g, " ")}` })));
 }
 
 const key = (t: { extension_id?: string; collection?: string }) => `${t.extension_id}/${t.collection}`;
@@ -55,6 +52,9 @@ export function PublishKind(props: {
       <Show when={props.kind === "form"}>
         <label for="publish-collection">Adds to</label>
         <select id="publish-collection" onChange={(e) => form(forms()?.find((t) => key(t) === e.currentTarget.value))}>
+          <Show when={forms() && !forms()!.some((t) => key(t) === key(props.options))}>
+            <option value="" selected disabled>Choose a collection</option>
+          </Show>
           <For each={forms()}>{(t) => <option value={key(t)} selected={key(t) === key(props.options)}>{t.label}</option>}</For>
         </select>
       </Show>

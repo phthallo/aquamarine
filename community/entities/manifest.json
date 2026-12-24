@@ -1,7 +1,7 @@
 {
   "id": "entities",
   "name": "Organisations and places",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "minAppVersion": "0.1.9",
   "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
   "capture": "An organisation or place the user mentions with details worth keeping, such as a company, school, club, café or venue: add it with entities_add (kind organisation or place), or change it with entities_update.",
@@ -23,8 +23,8 @@
           "email": { "type": "string", "maxLength": 254, "pattern": "^[^@\\s]+@[^@\\s]+$", "title": "Email" },
           "phone": { "type": "string", "maxLength": 40, "title": "Phone" },
           "address": { "type": "string", "maxLength": 500, "title": "Address" },
-          "part_of": { "type": "string", "maxLength": 80, "pattern": "^entities/[\\w-]{1,64}$", "title": "Part of" },
-          "people": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 80, "pattern": "^people/[\\w-]{1,64}$" }, "title": "People" },
+          "part_of": { "type": "string", "x-ref": "entities/entities", "maxLength": 80, "pattern": "^entities/[\\w-]{1,64}$", "title": "Part of" },
+          "people": { "type": "array", "x-ref": "people/people", "maxItems": 50, "items": { "type": "string", "maxLength": 80, "pattern": "^people/[\\w-]{1,64}$" }, "title": "People" },
           "notes": { "type": "string", "maxLength": 5000, "title": "Notes" }
         }
       }

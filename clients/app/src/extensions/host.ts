@@ -960,7 +960,8 @@ export class ExtensionHost extends EventTarget {
   // the request's no-cache and keep serving the last version's file.
   private entryFile(entry: IndexEntry, path: string) {
     const url = new URL(path, this.entryBase(entry));
-    const version = entry.sha256 ?? entry.version;
+    // The hash is the code's alone, so a new manifest shows only in the version.
+    const version = [entry.version, entry.sha256].filter(Boolean).join("-");
     if (version) url.searchParams.set("v", version);
     return url.href;
   }

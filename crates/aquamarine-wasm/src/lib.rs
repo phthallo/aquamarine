@@ -20,6 +20,7 @@ use aquamarine_core::note_agents;
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
 use aquamarine_core::provider_error;
+use aquamarine_core::record_links;
 use aquamarine_core::recurrence::{Freq, Rule};
 use aquamarine_core::untrusted;
 use aquamarine_core::workflow_steps;
@@ -693,6 +694,26 @@ pub fn code_tokens(lang: &str, code: &str) -> Vec<u32> {
         .into_iter()
         .flat_map(|(r, kind)| [unit(r.start), unit(r.end), kind.index()])
         .collect()
+}
+
+/// `record_links::links`: the links the record `from` holds, from its
+/// collection's `schema` and its `data` (JSON), as a JSON array of `Link`.
+#[wasm_bindgen]
+pub fn record_links(from: &str, schema: &str, data: &str) -> String {
+    let read = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
+    json!(record_links::links(from, &read(schema), &read(data))).to_string()
+}
+
+/// `record_links::found`: the `links` (a JSON array of `Link`) whose target
+/// is in `targets`, a JSON object of each record found, by reference, with
+/// its collection or null.
+#[wasm_bindgen]
+pub fn record_links_found(links: &str, targets: &str) -> String {
+    json!(record_links::found(
+        serde_json::from_str(links).unwrap_or_default(),
+        &serde_json::from_str(targets).unwrap_or_default(),
+    ))
+    .to_string()
 }
 
 fn day(text: &str) -> Option<NaiveDate> {

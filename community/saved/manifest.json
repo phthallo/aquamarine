@@ -1,7 +1,7 @@
 {
   "id": "saved",
   "name": "Saved",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "0.1.11",
   "description": "A Saved tab for the links you send from a capture box, and for photos, videos and files: the text of each page as a note, what you have and haven't read, tags, and an archive.",
   "author": "Aquamarine",
@@ -29,7 +29,7 @@
           "status": { "enum": ["unread", "read"], "title": "Status", "x-labels": { "unread": "Unread", "read": "Read" } },
           "archived": { "type": "boolean", "title": "Archived" },
           "saved_at": { "type": "string", "maxLength": 40, "title": "Saved" },
-          "note": { "type": "string", "maxLength": 80, "readOnly": true, "description": "Kept by the app: the note with the page's text or the file" },
+          "note": { "type": "string", "x-ref": "note", "maxLength": 80, "readOnly": true, "description": "Kept by the app: the note with the page's text or the file" },
           "attachment": { "type": "string", "maxLength": 80, "readOnly": true, "description": "Kept by the app: the id of the photo, video or file, in place of `url`" },
           "problem": { "enum": ["sign-in", "not found", "no text", "not sent", "permission", "error"], "readOnly": true, "description": "Kept by the app: why there is no text. `not sent`: an address the app never sends to the server. `permission`: waits for the person to let the server open links" },
           "wanted": { "type": "boolean", "readOnly": true, "description": "Kept by the app: the page is still to be read" }

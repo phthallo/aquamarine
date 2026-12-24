@@ -21,7 +21,6 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::extensions::routable;
 use super::pages::{base_updated_at, changed_since};
 use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
@@ -699,19 +698,10 @@ pub(crate) fn clean_refs(sent: &[String]) -> Vec<String> {
     refs
 }
 
-/// `RecordRefs::FORMAT`: `<extension>/<record id>`.
-pub(crate) fn valid_ref(text: &str) -> bool {
-    text.split_once('/')
-        .is_some_and(|(extension, id)| routable(extension) && valid_record_id(id))
-}
-
-/// `/\A[\w-]{1,64}\z/`.
-pub(crate) fn valid_record_id(text: &str) -> bool {
-    (1..=64).contains(&text.len())
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
+/// `RecordRefs::FORMAT` and the id in it.
+pub(crate) use aquamarine_core::record_links::{
+    record_id as valid_record_id, reference as valid_ref,
+};
 
 /// A sent `source_anchor`, stripped; blank is none.
 pub(crate) fn anchor_param(value: &Value) -> Option<String> {

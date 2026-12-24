@@ -363,6 +363,17 @@ suggests notes, tasks, events, projects and routines after extension
 records. A project opens as its task list, and a routine on its own page.
 Tasks and calendar events have a "Linked" field that links any of these.
 
+Mark each property that holds a ref or a record's id with `x-ref` in the
+collection's schema, so the app knows what it links to:
+
+```json
+"course_id": { "type": "string", "x-ref": "study/courses" },
+"task_id": { "type": "string", "x-ref": "task" }
+```
+
+[`ui.form`](components.md#uiform) lists the values it takes. Bump `version`
+after adding it.
+
 To show records of your extension that hold refs on the linked record's
 page, add `links` to the manifest:
 
