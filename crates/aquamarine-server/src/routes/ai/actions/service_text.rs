@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::routes::ai::agent::{NOT_SAVED, WAITING};
 use crate::routes::ai::catalog;
 use crate::routes::ai::toolbox::call_tool::{self, CALL_TOOL};
 use crate::time;
@@ -16,8 +17,11 @@ use crate::time;
 const KEPT: TimeDelta = TimeDelta::days(30);
 /// The most changes, and the most conversations, one pass empties.
 const BATCH: i64 = 100;
-const NOT_KEPT: &str = "Search results aren't kept.";
+pub(in crate::routes::ai) const NOT_KEPT: &str = "Search results aren't kept.";
 const MAIL_NOT_KEPT: &str = "Mail isn't kept.";
+/// How an OpenAI-style transcript marks a failed call
+/// (`aquamarine_core::agent::tool_result_messages`).
+const FAILED: &str = "Error: ";
 
 /// What an accepted call of `tool` may store of its answer.
 pub(in crate::routes::ai) fn kept<'a>(tool: &str, answer: &'a str) -> &'a str {
@@ -34,30 +38,13 @@ pub(in crate::routes::ai) fn kept<'a>(tool: &str, answer: &'a str) -> &'a str {
 pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&mut Value>) -> bool {
     let mut called = false;
     let mut unstored: HashSet<String> = HashSet::new();
-    let mut call = |id: &Value, name: &Value, input: &Value| {
-        let name = match name.as_str() {
-            Some(CALL_TOOL) => call_tool::named(input),
-            name => name.map(str::to_string),
-        };
-        // The model's name for a tool is `<server>__<tool>`.
-        let tool = name.as_deref().and_then(|n| n.split_once("__"));
-        let service = tool.and_then(|(_, tool)| Some((tool, catalog::with_tool(tool)?)));
-        if let Some((tool, service)) = service {
+    for (id, name) in service_calls(transcript) {
+        let tool = name.split_once("__").map_or("", |(_, tool)| tool);
+        if let Some(service) = catalog::with_tool(tool) {
             called = true;
             if service.unstored.contains(&tool) {
                 unstored.insert(id.to_string());
             }
-        }
-    };
-    for message in transcript.iter() {
-        for block in items(&message["content"]) {
-            if block["type"] == "tool_use" {
-                call(&block["id"], &block["name"], &block["input"]);
-            }
-        }
-        for made in items(&message["tool_calls"]) {
-            let function = &made["function"];
-            call(&made["id"], &function["name"], &function["arguments"]);
         }
     }
     let strip = |result: &mut Value, id: &str| {
@@ -65,7 +52,13 @@ pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&m
             .get(id)
             .is_some_and(|id| unstored.contains(&id.to_string()))
         {
-            result["content"] = json!(NOT_KEPT);
+            let failed = result["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(FAILED));
+            result["content"] = match failed {
+                true => json!(format!("{FAILED}{NOT_KEPT}")),
+                false => json!(NOT_KEPT),
+            };
         }
     };
     for message in transcript.iter_mut() {
@@ -80,6 +73,61 @@ pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&m
         strip(result, "id");
     }
     called
+}
+
+/// The calls of other services' tools in a transcript of either kind of
+/// provider, in order: each one's id and the model's name for the tool,
+/// `<server>__<tool>`.
+pub(in crate::routes::ai) fn service_calls(transcript: &[Value]) -> Vec<(&Value, String)> {
+    let mut calls = Vec::new();
+    let mut call = |id, name: &Value, input: &Value| {
+        let name = match name.as_str() {
+            Some(CALL_TOOL) => call_tool::named(input),
+            name => name.map(str::to_string),
+        };
+        if let Some(name) = name.filter(|name| name.contains("__")) {
+            calls.push((id, name));
+        }
+    };
+    for message in transcript {
+        for block in items(&message["content"]) {
+            if block["type"] == "tool_use" {
+                call(&block["id"], &block["name"], &block["input"]);
+            }
+        }
+        for made in items(&message["tool_calls"]) {
+            let function = &made["function"];
+            call(&made["id"], &function["name"], &function["arguments"]);
+        }
+    }
+    calls
+}
+
+/// The names of the calls in `service_calls` that the service answered. A
+/// call that failed, and one that waits for the member as a change, got
+/// nothing from it.
+pub(in crate::routes::ai) fn answered_calls(transcript: &[Value]) -> Vec<String> {
+    let got_nothing = |result: &Value| {
+        let text = result["content"].as_str().unwrap_or_default();
+        result["is_error"] == true
+            || [FAILED, WAITING, NOT_SAVED]
+                .iter()
+                .any(|start| text.starts_with(start))
+    };
+    let mut answered: Vec<&Value> = Vec::new();
+    for message in transcript {
+        let blocks = items(&message["content"]).map(|block| (block, "tool_use_id"));
+        for (result, id) in blocks.chain([(message, "tool_call_id")]) {
+            if let Some(id) = result.get(id).filter(|_| !got_nothing(result)) {
+                answered.push(id);
+            }
+        }
+    }
+    let calls = service_calls(transcript).into_iter();
+    calls
+        .filter(|(id, _)| answered.contains(id))
+        .map(|(_, name)| name)
+        .collect()
 }
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {
@@ -136,6 +184,8 @@ pub(crate) async fn forget_old(conn: &mut PgConnection) -> Result<(), sqlx::Erro
 
 #[cfg(test)]
 mod tests {
+    use aquamarine_core::agent::tool_result_messages;
+
     use super::*;
 
     const SEARCH: &str = "slack_1a2b__slack_search_public";
@@ -192,6 +242,44 @@ mod tests {
         ];
         assert!(strip(&mut through, None));
         assert_eq!(through[1]["content"], NOT_KEPT);
+    }
+
+    /// `strip` runs first, as it does when a run ends.
+    #[test]
+    fn a_call_that_failed_or_waits_as_a_change_was_not_answered() {
+        let send = "slack_1a2b__slack_send_message";
+        // The tool, what the call got, whether it failed.
+        let calls = [
+            (SEARCH, "Studio: Friday", false),
+            (SEARCH, "Slack is down", true),
+            ("slack_1a2b__no_such_tool", "There is no such tool", true),
+            (send, "Waiting as change 7: Send a message.", false),
+            (send, "Not saved (too long); change 8 waits.", false),
+            (THREAD, "a thread", false),
+        ];
+        let mut anthropic = Vec::new();
+        let mut openai = Vec::new();
+        for (id, (name, text, failed)) in calls.iter().enumerate() {
+            let id = id.to_string();
+            let results = [json!({ "id": id, "content": text, "error": failed })];
+            anthropic.push(json!({ "role": "assistant", "content": [
+                { "type": "tool_use", "id": id, "name": name, "input": {} },
+            ] }));
+            openai.push(json!({ "role": "assistant", "tool_calls": [
+                { "id": id, "type": "function", "function": { "name": name, "arguments": "{}" } },
+            ] }));
+            for (kind, transcript) in [("anthropic", &mut anthropic), ("openai", &mut openai)] {
+                transcript.extend(tool_result_messages(kind, &results));
+            }
+        }
+        // The run ended before this one had an answer.
+        openai.push(json!({ "role": "assistant", "tool_calls": [
+            { "id": "last", "type": "function", "function": { "name": THREAD, "arguments": "{}" } },
+        ] }));
+        for mut transcript in [anthropic, openai] {
+            strip(&mut transcript, None);
+            assert_eq!(answered_calls(&transcript), [SEARCH, THREAD]);
+        }
     }
 
     #[test]
