@@ -24,9 +24,10 @@ export interface TextLookups {
   pages(): { id: string; title: string }[];
   // The note being read, which its own text does not point at.
   page?: string | undefined;
-  // The record a chip in a note links to, as a `data-ref`, or null when no
-  // running extension claims it.
-  record(extension: string, id: string, label: string): Found | null;
+  // The record a chip in a note links to, as a `data-ref` with the record's
+  // own name, empty when it can't be read. Null when no running extension
+  // claims it. `label` is the chip's text.
+  record(extension: string, id: string, label: string): Promise<Found | null>;
   // Records that notes can refer to (people, recipes…) whose name holds `word`.
   people(word: string): Promise<Found[]>;
 }
@@ -106,11 +107,12 @@ function pointed(place: Place, from: number, to: number, route: string, kind: st
   };
 }
 
-function refTarget(place: Place, from: number, to: number, ref: string, label: string, kind: string, route: string): Pointed | null {
+// `name` goes to the AI with a record's id, so it is never the note's own text.
+function refTarget(place: Place, from: number, to: number, ref: string, label: string, kind: string, route: string, name = label): Pointed | null {
   const parsed = parseRef(ref);
   if (!parsed) return null;
   const context = collectContext(route, false);
-  refContext(context, parsed, label);
+  refContext(context, parsed, name);
   return pointed(place, from, to, route, kind, label, context);
 }
 
@@ -138,7 +140,7 @@ function nearestYear(p: DatePhrase, written: string, today: string): string {
 
 // A chip: a link to a note, task, event or project, a person or another
 // extension's record, a [[wikilink]], or date words linked to a daily note.
-function chipTarget(chip: Element, place: Place, from: number, route: string, look: TextLookups): Pointed | null {
+async function chipTarget(chip: Element, place: Place, from: number, route: string, look: TextLookups): Promise<Pointed | null> {
   const text = squash(chip.textContent);
   const to = from + (chip.textContent?.length ?? 0);
   const day = chip.getAttribute("data-day");
@@ -158,8 +160,8 @@ function chipTarget(chip: Element, place: Place, from: number, route: string, lo
   }
   const slash = bare.indexOf("/");
   if (slash < 1) return null;
-  const found = look.record(bare.slice(0, slash), bare.slice(slash + 1), chip.getAttribute("data-label") || text);
-  return found ? refTarget(place, from, to, found.ref, found.label || text, found.kind, route) : null;
+  const found = await look.record(bare.slice(0, slash), bare.slice(slash + 1), chip.getAttribute("data-label") || text);
+  return found ? refTarget(place, from, to, found.ref, found.label || text, found.kind, route, found.label) : null;
 }
 
 // The sentence around `at` in `text`: from after the last full stop,

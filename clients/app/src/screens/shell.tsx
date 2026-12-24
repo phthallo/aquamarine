@@ -395,11 +395,11 @@ export function Shell(props: { store: Store }) {
       order,
       pages: () => s.pageList,
       page: head === "page" ? id : undefined,
-      record: (extension, recordId, label) => {
+      record: async (extension, recordId, label) => {
         const entry = host?.referenceFor(extension, label);
-        if (!entry) return null;
-        const name = entry.prefix && label.startsWith(entry.prefix) ? label.slice(entry.prefix.length) : label;
-        return { ref: `record:${extension}/${entry.collection}/${recordId}`, label: name, kind: entry.extensionName };
+        if (!host || !entry) return null;
+        const name = await host.currentReferenceLabel(extension, recordId, label);
+        return { ref: `record:${extension}/${entry.collection}/${recordId}`, label: name?.slice(entry.prefix.length) ?? "", kind: entry.extensionName };
       },
       people: async (word) => {
         if (!host) return [];

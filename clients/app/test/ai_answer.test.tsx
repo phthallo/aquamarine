@@ -10,9 +10,11 @@ import { collectContext } from "../src/ai_refs";
 import { setAskMode } from "../src/ask_mode";
 import { taskSheet } from "../src/screens/tasks";
 import { keysFor } from "../src/collection_keys";
+import { ExtensionHost } from "../src/extensions/host";
+import { inlineSandbox } from "../src/extensions/sandbox";
 import { preload } from "./preload";
 // The app loads its screens with a dynamic import.
-beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages"));
+beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages", "point_text"));
 // The answer card is the AI on a narrow window; ai_anchored.test.tsx covers a wide one.
 beforeEach(narrowWindow);
 
@@ -202,6 +204,59 @@ describe("the answer card", () => {
       document.elementsFromPoint = original;
       store.stop();
     }
+  });
+
+  describe("on a link to a person whose words were changed, in an encrypted workspace", () => {
+    const ID = "5b0e7c1a-2f64-4d38-9a51-c07d3e8b6f12";
+    const WORDS = "Anna who I'm leaving";
+    const at = "2026-11-01T10:00:00Z";
+    const link = `[@${WORDS}](aquamarine:people/${ID})`;
+    const people = (async (url: string) => new Response(url.endsWith("index.json") ? JSON.stringify([{ id: "people", name: "People", url: "people/" }])
+      : url.endsWith("manifest.json") ? JSON.stringify({
+        id: "people", name: "People", version: "1.0.0", minAppVersion: "0.1.0", scopes: [], main: "main.js",
+        collections: { people: { schema: { type: "object", properties: { name: { type: "string" } } } } }, references: [{ prefix: "@", collection: "people", title: "name", view: "people" }]
+      }) : "")) as unknown as typeof fetch;
+    const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
+    const elementsFromPoint = document.elementsFromPoint;
+    afterEach(() => {
+      document.elementsFromPoint = elementsFromPoint;
+      delete proto.getBoundingClientRect;
+    });
+
+    it.each([
+      ["a note", { body: `Call ${link}.` }, ".prose a.ref", { [`people/people/${ID}`]: "Anna Sorensen" }],
+      ["a canvas", { kind: "canvas", body: JSON.stringify({ nodes: [{ id: "a", type: "text", text: link, x: 0, y: 0, width: 200, height: 100 }], edges: [] }) }, ".canvas-surface [data-node=a]", undefined]
+    ] as const)("keeps those words from the model in %s", async (_, page, selector, labels) => {
+      // jsdom lays nothing out, and a canvas draws the cards in view only.
+      if ("kind" in page) proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+      const { store, runs } = await open("page/n1", {
+        pages: [{ id: "n1", title: "Plans", tags: [], links: [], updated_at: at, ...page }],
+        records: [{ id: ID, extension_id: "people", collection: "people", data: { name: "Anna Sorensen" }, created_at: at }]
+      });
+      try {
+        const keys = keysFor(store);
+        keys.ready = async () => {};
+        keys.encrypted = (extension) => extension === "aquamarine";
+        const host = new ExtensionHost(store, { fetch: people, sandbox: inlineSandbox });
+        await host.load();
+        await host.install((await host.index())[0]!);
+        await host.enable("people");
+        // The editor draws its links again once the extension runs.
+        const target = () => content().querySelector<HTMLElement>(selector)!;
+        await vi.waitFor(() => expect(target()).toBeTruthy(), { timeout: 3000 });
+        document.elementsFromPoint = vi.fn(() => [target()]) as unknown as typeof document.elementsFromPoint;
+        fireEvent.pointerMove(target(), { clientX: 400, clientY: 300 });
+        ctrlJ();
+        await vi.waitFor(() => expect(head()).toMatch(/^Ask AI · /));
+        type(box(), "when did we last talk?");
+        await vi.waitFor(() => expect(runs()).toHaveLength(1));
+        expect(runs()[0].body.context.records).toEqual([`people/people/${ID}`]);
+        expect(runs()[0].body.context.labels).toEqual(labels);
+        expect(JSON.stringify(runs()[0].body)).not.toContain("leaving");
+      } finally {
+        store.stop();
+      }
+    });
   });
 
   it("picks calendar blocks on Shift+click without opening them, asks about all of them in one card, and Escape, a plain click or Shift+Space change the set", async () => {
