@@ -2,6 +2,7 @@ import { createSignal, Show } from "solid-js";
 import { Search } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { PaletteList, comboboxProps, paletteSearch, type SearchProps } from "./palette";
+import { keepSelection, returnTo, spotOf, type Spot } from "../focus_return";
 import { SEARCH, keyLabel, keysOf } from "../shortcuts";
 
 export interface HeadSearchHandle {
@@ -38,15 +39,38 @@ export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: ()
     search.type(search.query());
     setOpen(true);
   };
+  // Read before the field takes focus, which moves the caret.
+  let reselect: ReturnType<typeof keepSelection> | undefined;
+  const keepCaret = () => { if (document.activeElement !== input) reselect = keepSelection(); };
   props.register?.({
-    focus: () => { input?.focus(); show(); },
+    focus: () => { keepCaret(); input?.focus(); show(); },
     input: () => input,
     clear: () => { search.type(""); if (!props.phone) setOpen(false); }
   });
+  // What had focus before the field, which Escape gives it back to.
+  let opener: Spot | null = null;
+  // The window lost focus while the field had it, so the field gets focus
+  // back from nothing.
+  let away = false;
+  const focused = (e: FocusEvent & { currentTarget: HTMLElement }) => {
+    const from = e.relatedTarget as HTMLElement | null;
+    if (!away && !e.currentTarget.closest(".head-search")?.contains(from)) opener = from && spotOf(from);
+    away = false;
+    show();
+    props.onFocus?.();
+  };
   const close = () => {
-    if (props.phone) return props.onCancel?.();
-    setOpen(false);
-    input?.blur();
+    const back = opener, select = reselect;
+    reselect = undefined;
+    if (props.phone) props.onCancel?.();
+    else {
+      setOpen(false);
+      input?.blur();
+    }
+    if (!back) return;
+    if (back.el.isConnected) (back.el as HTMLElement).focus({ preventScroll: true });
+    if (document.activeElement === back.el) select?.(back.el);
+    else returnTo(back);
   };
   function keydown(e: KeyboardEvent) {
     if (e.isComposing) return;
@@ -59,9 +83,15 @@ export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: ()
     if (open()) search.keydown(e);
   }
   return (
-    <div class="head-search" classList={{ phone: !!props.phone, open: open() }}
-      onFocusOut={(e) => { if (!props.phone && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
-      <label class="head-field">
+    <div class="head-search" classList={{ phone: !!props.phone, open: open() }} onPointerDown={keepCaret}
+      onFocusOut={(e) => {
+        away = document.activeElement === input;
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        if (!away) reselect = undefined;
+        if (!props.phone) setOpen(false);
+      }}>
+      {/* A press beside the input would drop focus to the page before the input gets it. */}
+      <label class="head-field" onMouseDown={(e) => { if (e.target !== input) e.preventDefault(); }}>
         <Search size={props.phone ? 16 : 14} aria-hidden="true" />
         <input
           type="search"
@@ -72,7 +102,7 @@ export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: ()
           value={search.query()}
           onInput={(e) => { setOpen(true); search.type(e.currentTarget.value); }}
           onKeyDown={keydown}
-          onFocus={() => { show(); props.onFocus?.(); }}
+          onFocus={focused}
           ref={(el) => { input = el; if (props.phone) queueMicrotask(() => el.focus()); }}
         />
         <Show when={!props.phone && !open() && keysOf(SEARCH)}>{(keys) => <kbd aria-hidden="true">{keyLabel(keys())}</kbd>}</Show>

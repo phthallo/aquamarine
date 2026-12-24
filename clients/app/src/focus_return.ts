@@ -61,7 +61,7 @@ function focusIn(row: HTMLElement, control: Spot["control"]) {
 // The element itself while it is still shown, else the same control in its
 // record's new row, else the row after it, else the row before, else the
 // screen's heading.
-function returnTo(spot: Spot) {
+export function returnTo(spot: Spot) {
   if (spot.heading) return focusHeading(spot.el);
   if (spot.el.isConnected && spot.el instanceof HTMLElement && reachable(spot.el)) {
     spot.el.focus();
@@ -77,6 +77,18 @@ function returnTo(spot: Spot) {
   const main = spot.around.find((a) => a.isConnected && a.matches("main"));
   if (main && reachable(main)) focusHeading(main);
   return !lost();
+}
+// The text selected now, to put back in the note once it has focus again. The
+// browser puts the caret of a note given focus at its start, and the editor
+// then scrolls to where the caret was. A place redrawn since is left alone.
+export function keepSelection() {
+  const { anchorNode: from, anchorOffset = 0, focusNode: to, focusOffset = 0 } = getSelection() ?? {};
+  const [first, last] = [from?.textContent, to?.textContent];
+  const holds = (node: Node, offset: number) => offset <= (node instanceof CharacterData ? node.length : node.childNodes.length);
+  return (el: Element) => {
+    if (!from || !to || !el.contains(from) || !el.contains(to) || from.textContent !== first || to.textContent !== last) return;
+    if (holds(from, anchorOffset) && holds(to, focusOffset)) getSelection()?.setBaseAndExtent(from, anchorOffset, to, focusOffset);
+  };
 }
 // An answer draws its text again with each piece that arrives, records it lists
 // included: focus goes to the same record's new row in `box`.
