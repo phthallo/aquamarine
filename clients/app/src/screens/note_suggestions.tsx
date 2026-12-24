@@ -98,7 +98,7 @@ export interface SuggestSource {
   settings?: () => void;
   request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;
   // The model's answers kept on the device; null in an encrypted workspace.
-  answers: () => AnswerStore | null;
+  answers: (note?: string | null) => AnswerStore | null;
   // Opens the full task or event sheet prefilled; blanks stay empty.
   // `refs` are linked records besides the note.
   more: (kind: CardKind, fields: Fields, refs: string[], onCreated: (made: Made) => void) => void;
@@ -422,7 +422,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
         if (id) recordDecision(store, id, "value", decision, { key, text: text.slice(0, 500), ...(value ? { number: value.number, unit: value.unit, ...(value.written ? { written: true } : {}) } : {}) });
       }
     },
-    answers: () => (ai().on && !ai().sealed ? answerStore(store.accountId ?? "") : null),
+    answers: (note) => (ai().on && !ai().sealed ? answerStore(store.accountId ?? "", note ? store.serverId(note) : null) : null),
     // The day and time were read on the device, so the title, which may be
     // from an encrypted note, is not sent to be parsed.
     async more(kind, f, refs, onCreated) {
@@ -858,7 +858,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     pageId: () => source()?.pageId() ?? null,
     anchor: () => source()?.anchor() ?? null,
     note: () => source()?.hint() ?? null,
-    answers: () => source()?.answers() ?? null,
+    answers: (note) => source()?.answers(note) ?? null,
     checks: () => source()?.checks() ?? false,
     // Titles of an encrypted workspace's records stay on the device; there
     // "same as" is the device's guess alone.

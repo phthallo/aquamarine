@@ -331,11 +331,6 @@ describe("AiSuggester", () => {
     const again = open(() => answerStore("a1"));
     again.observe({ blocks: [typed], caret: null, changed: false }, [], false);
     await vi.waitFor(() => expect(again.items([typed]).map((i) => i.text)).toEqual(["Call"]));
-    // Typed again in another note: answered from the device too.
-    const elsewhere = open(() => answerStore("a1"));
-    elsewhere.observe({ blocks: [], caret: null, changed: false }, [], false);
-    elsewhere.observe({ blocks: [typed], caret: typed.text.length, changed: true }, [], false);
-    await vi.waitFor(() => expect(elsewhere.items([typed]).map((i) => i.text)).toEqual(["Call"]));
     expect(request).toHaveBeenCalledTimes(1);
 
     const other = block("Email Bob the slides on Friday.");
@@ -344,6 +339,38 @@ describe("AiSuggester", () => {
     sealed.observe({ blocks: [other], caret: other.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
     expect((await answerStore("a1").get([...new Set(request.mock.calls[1][0].paragraphs.map((p) => p.hash))])).size).toBe(0);
+  });
+
+  it.each([
+    ["without a date is asked again on a later day", null, "Renew the parking permit friday.", "2026-12-25", 3],
+    ["with a date is answered from the device on a later day", "2026-12-14", "Return the library books friday.", "2026-12-18", 1]
+  ])("a line typed again in a note %s", async (_, anchor, text, later, requests) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 23, 50) });
+    const request = vi.fn(async (_: AiSuggestionRequest) => ({ suggestions: [answer({ fields: { title: "Call", due_on: request.mock.calls.length === 1 ? "2026-12-18" : "2026-12-25" } })] }));
+    const typed = block(text);
+    const open = (page: string, blocks: Block[]) => {
+      const ai = new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => page, changed: () => {}, answers: (note) => answerStore("a1", note), anchor: () => anchor });
+      ai.observe({ blocks, caret: null, changed: false }, [], false);
+      return ai;
+    };
+    const days = (ai: AiSuggester) => ai.items([typed]).map((i) => i.suggestion.fields.due_on);
+    const type = (ai: AiSuggester) => ai.observe({ blocks: [typed], caret: text.length, changed: true }, [], false);
+    const first = open("a", []);
+    type(first);
+    await vi.waitFor(() => expect(days(first)).toEqual(["2026-12-18"]));
+
+    vi.setSystemTime(new Date(2026, 11, 21, 9));
+    const other = open("b", []);
+    type(other);
+    await vi.waitFor(() => expect(days(other)).toEqual([later]));
+    // The line written last week keeps the day it meant then.
+    const reopened = open("a", [typed]);
+    await vi.waitFor(() => expect(days(reopened)).toEqual(["2026-12-18"]));
+
+    const retyped = open("a", []);
+    type(retyped);
+    await vi.waitFor(() => expect(days(retyped)).toEqual([later]));
+    expect(request).toHaveBeenCalledTimes(requests);
   });
 
   it("keeps an older answer's tasks, links and mistakes when the rules for new people change", async () => {

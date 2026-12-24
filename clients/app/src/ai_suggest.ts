@@ -5,8 +5,9 @@ import type { AiCandidate, AiCheck, AiEntryCandidate, AiSuggestion, AiSuggestion
 
 // The AI layer of suggestions while writing: at settle points the
 // paragraphs that changed since the note was opened go to
-// POST /ai/suggestions, and the answers are kept on this device by the
-// paragraph's text, so an unchanged paragraph is never sent twice.
+// POST /ai/suggestions. The answers are kept on this device by the
+// paragraph's text. A paragraph typed again uses its kept answer, except in
+// a note without a date, where only one from today counts.
 
 // The server's limits; past them it answers 422, which here means only
 // that no provider is set.
@@ -142,8 +143,9 @@ export interface AiDeps {
   changed: () => void;
   // The note's title, tags and what it looks like, sent with the paragraphs.
   note?: () => AiSuggestionRequest["note"] | null;
-  // Answers kept on the device; null where they may not be kept.
-  answers?: () => AnswerStore | null;
+  // Answers kept on the device; null where they may not be kept. `note` is
+  // the page's id when the note has no day of its own.
+  answers?: (note: string | null) => AnswerStore | null;
   // Whether paragraphs are also checked for mistakes.
   checks?: () => boolean;
   now?: () => number;
@@ -248,12 +250,14 @@ export class AiSuggester {
     if (this.baseline) void this.kept([...this.baseline]).then((n) => { if (n) this.deps.changed(); });
   }
 
+  private answers() { return this.deps.answers?.(this.deps.anchor?.() ? null : this.deps.pageId()) ?? null; }
+
   // Fills the cache from the answers kept on the device; how many were found.
-  private async kept(hashes: string[]): Promise<number> {
-    const store = this.deps.answers?.();
+  private async kept(hashes: string[], since?: number): Promise<number> {
+    const store = this.answers();
     const missing = hashes.filter((h) => !this.cache.has(h));
     if (!store || !missing.length) return 0;
-    const found = await store.get(missing);
+    const found = await store.get(missing, since);
     for (const [h, kept] of found) {
       this.cache.set(h, kept.items);
       if (kept.checks) this.checked.set(h, kept.checks);
@@ -298,10 +302,13 @@ export class AiSuggester {
     const anchor = this.deps.anchor?.() ?? null;
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
     const unanswered = () => (toCheck ?? this.sendable(blocks)).filter((s) => asked(s) && !baseline.has(s.hash) && !this.inflight.has(s.hash) && (toCheck ? !this.checking.has(s.hash) && !this.checked.has(s.hash) : !this.cache.has(s.hash)));
-    if (this.deps.answers?.()) {
+    if (this.answers()) {
       const first = unanswered().filter((s) => !this.cache.has(s.hash));
       for (const s of first) this.inflight.add(s.hash);
-      const restored = await this.kept(first.map((s) => s.hash)).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
+      // Without a date of the note's own, "friday" typed today is not the
+      // Friday of an earlier day's answer.
+      const since = anchor ? undefined : new Date(this.now()).setHours(0, 0, 0, 0);
+      const restored = await this.kept(first.map((s) => s.hash), since).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
       if (restored) this.deps.changed();
     }
     // Asked again: it may have been turned off during the wait above.
@@ -369,7 +376,7 @@ export class AiSuggester {
       this.cache.set(hash, mine);
       return [hash, { items: mine, ...(found ? { checks: found } : {}) }] as [string, Kept];
     }).filter((x): x is [string, Kept] => !!x);
-    this.deps.answers?.()?.put(answered);
+    this.answers()?.put(answered);
     while (this.cache.size > CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
     while (this.checked.size > CACHE_LIMIT) this.checked.delete(this.checked.keys().next().value!);
     if (answer.note_kind !== undefined) this.noteKind = answer.note_kind?.trim().slice(0, 60) || null;
