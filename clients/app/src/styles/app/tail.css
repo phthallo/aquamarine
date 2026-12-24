@@ -21,7 +21,7 @@
 /* A phone held sideways has room for the head, the chips and the box; over
    its keyboard, for what is left under the top bar. */
 @media (max-height: 400px) {
-  :root[data-phone="on"] .app > .today-tray.docked { max-height: min(max(45vh, 180px) + var(--kb-inset), 100vh - 52px - var(--safe-top)); }
+  :root[data-phone="on"] .app > .today-tray.docked { max-height: min(max(45vh, 180px) + var(--kb-inset), 100vh - var(--phone-bar) - var(--safe-top)); }
   :root[data-phone="on"] .today-tray.docked .tray-preview { display: none; }
   :root[data-phone="on"] .today-tray.docked .composer-chips { padding-block: 0 4px; }
 }

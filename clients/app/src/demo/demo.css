@@ -22,7 +22,7 @@
 .demo-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--case); }
 .demo-app { flex: 1; min-width: 0; min-height: 0; position: relative; }
 /* app_head.css places the results from the window's top, which the demo bar takes here. */
-.demo-app .head-search.phone .head-results { position: absolute; top: calc(52px + var(--safe-under-note)); }
+.demo-app .head-search.phone .head-results { position: absolute; top: calc(var(--phone-bar) + var(--safe-under-note)); }
 /* demo_bar.tsx sets the left edge and width to the content area's. Clicks
    beside the card reach the app. */
 .demo-answer {
