@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { CalendarDays, ChevronRight, FileText, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -11,21 +11,15 @@ import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, mergeContext, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
-import { Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
 import { useBox } from "~/ui/responsive";
 import { todayOf } from "../needs";
 import type { RefKey } from "../ai_refs";
-import { screenContext } from "../screen_context";
-import { followBottom } from "../follow_bottom";
-import { keepFocus } from "../keep_focus";
-import { aiHost, captureAiAgreed, notesSealed } from "../suggest_setting";
-import { Sealed } from "./ai_answer";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, hasDetails } from "./ai_args";
 import { Chip } from "~/ui/chip";
@@ -666,100 +660,5 @@ export function QueuedList(props: { store: Store; thread: Thread }) {
         <button type="button" class="link ai-link" data-tone="quiet" aria-label={`Remove “${q.prompt}” from the queue`} onClick={() => props.store.ai.unqueue(props.thread.id, q.id)}>Remove</button>
       </div>
     )}</For>
-  );
-}
-
-// Docked under the screen so the screen stays usable while a run works.
-// `thread` pins the bar to one thread; without it the bar follows the
-// active one.
-export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string | undefined }) {
-  const store = useStore(props.store);
-  const ai = () => (store(), props.store.ai.find(props.thread) || props.store.ai.thread);
-  // What is selected on the screen; selecting inside an AI surface or the
-  // composer keeps what was there before (screen_context.ts).
-  const context = createMemo(() => screenContext(props.route()));
-  let input!: HTMLTextAreaElement;
-  let thread: HTMLDivElement | undefined;
-  let bar!: HTMLElement;
-
-  const runs = () => ai().runs;
-  const follow = followBottom(() => thread);
-  const asked = createMemo(() => runs().length + ai().queued.length);
-  createEffect(on(asked, () => follow.reveal(true)));
-  // The last run's reply grows while it streams.
-  const lastRun = createMemo(() => runs().at(-1));
-  createEffect(on(lastRun, () => follow.reveal(), { defer: true }));
-
-  // A typed message clears the input once sent; a button's leaves what is
-  // typed there.
-  const parts = useContextParts();
-  async function send(text: string, typed = false) {
-    text = text.trim();
-    if (!text) return false;
-    const sent = await props.store.ai.ask(text, context(), ai().id, parts.off());
-    if (sent) parts.reset();
-    if (!typed) input.focus();
-    return sent;
-  }
-  async function retry(run: AiRun) {
-    if (await props.store.ai.retry(run, context(), ai().id, parts.off())) parts.reset();
-    input.focus();
-  }
-  // Without the text of an encrypted note that AiSession.allowed() leaves out.
-  const [notesHost] = createResource(() => ai().noteText && ai().id, async () => ((await notesSealed(props.store)) ? aiHost(props.store) : null));
-  const sentContext = () => {
-    const all = mergeContext(ai().context, context());
-    if (!ai().noteText) return all;
-    const host = notesHost.state === "ready" ? notesHost() : { endpoint: null };
-    if (!host || (host.endpoint && captureAiAgreed(props.store, host.endpoint))) return all;
-    const { selection: _, days, ...rest } = all;
-    return days && !ai().context?.days ? { ...rest, days } : rest;
-  };
-  const last = () => runs().at(-1);
-  const question = () => (!ai().busy && last()?.status === "done" ? last()!.question : null);
-
-  function keydown(e: KeyboardEvent) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      props.onClose();
-    }
-  }
-  props.register?.(() => input?.focus());
-
-  return (
-    <section class="ai-bar" data-ai-ui aria-label="Ask AI" tabIndex={-1} ref={(el) => { bar = el; keepFocus(el, () => input.focus()); }} onKeyDown={keydown}>
-      <AnswerAnnouncer run={last} />
-      <Show when={runs().length || ai().queued.length}>
-        <div class="ai-thread" ref={thread} onScroll={follow.onScroll}>
-          <For each={runs()}>{(run) => (
-            <div class="ai-run">
-              <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-              <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} other={() => input.focus()} />
-              <RunError run={run} retry={run === last() && !ai().busy ? () => retry(run) : undefined} />
-              <Show when={run.status === "cancelled"}><p class="muted">Stopped</p></Show>
-            </div>
-          )}</For>
-          <QueuedList store={props.store} thread={ai()} />
-        </div>
-      </Show>
-      <Composer class="ai-ask ai-bar-ask"
-        placeholder={ai().busy ? "Queue a message" : runs().length ? (question() ? "Or type an answer" : "Reply") : "Ask, or describe a change"}
-        label="Ask AI"
-        busy={ai().busy}
-        onSend={(text) => send(text, true)}
-        ref={(el) => { input = el; queueMicrotask(() => el.focus()); }}
-      />
-      <Suspense><Sealed store={props.store} thread={ai()} /></Suspense>
-      <div class="ai-context">
-        {/* A branch's own context is listed too: it goes with every message. */}
-        <ContextChips store={props.store} context={sentContext()} off={parts.off()} toggle={parts.toggle} />
-        <Show when={ai().busy}><Button variant="outline" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(ai().id)}>Stop</Button></Show>
-        <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
-        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/history")}>History</button>
-        <button type="button" class="link ai-link" data-tone="quiet" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
-      </div>
-      <Show when={ai().error}><p class="ai-error" role="alert">{ai().error}</p></Show>
-    </section>
   );
 }

@@ -124,9 +124,8 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
-  it("+ on a focused task starts a thread about it, earlier messages stack behind the card and open in the chat on that thread, Escape leaves a draft before closing, and the change stays pending on the screen", async () => {
+  it("+ on a focused task starts a thread about it, earlier messages stack behind the card, Escape leaves a draft before closing, and the change stays pending on the screen", async () => {
     const { store, runs } = await open();
-    expect(document.querySelector(".ai-bar")).toBeNull();
 
     fireEvent.focusIn(content().querySelector('[data-ref="task:t1"]')!);
     fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
@@ -155,15 +154,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     expect(card.querySelector(".ai-history")!.textContent).toContain("split it up");
     expect(card.querySelector(".ai-earlier")!.getAttribute("aria-expanded")).toBe("true");
 
-    fireEvent.click(button(card, "Open in AI"));
-    await wait();
-    const prompts = () => [...document.querySelectorAll(".ai-bar .ai-prompt")].map((p) => p.textContent);
-    expect(prompts()).toEqual(["split it up", "make it friday"]);
-    expect(document.querySelector(".ai-pill-ask")).toBeNull();
-    store.ai.branch({ label: "Something else" });
-    await wait();
-    expect(prompts()).toEqual(["split it up", "make it friday"]);
-
     fireEvent.input(reply, { target: { value: "half-typed" } });
     fireEvent.keyDown(reply, { key: "Escape" });
     expect(document.querySelector(".ai-card")).toBe(card);
@@ -171,10 +161,66 @@ describe("the AI beside what it is about, on a wide window", () => {
     fireEvent.keyDown(card, { key: "Escape" });
     await wait();
     expect(document.querySelector(".ai-card[aria-label='AI: Buy milk']")).toBeNull();
-    expect(document.querySelector(".ai-bar")).toBeNull();
     // The change waits on its row and in Today's Needs you, not in the header row.
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
     expect(document.querySelector(".app-head .ai-proposal-bar")).toBeNull();
+    store.stop();
+  });
+
+  it("Open in AI moves the conversation from its card to the one AI chat widget, and a card for another conversation leaves it there", async () => {
+    const { store, runs } = await open();
+    const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    const cards = () => [...document.querySelectorAll<HTMLElement>(".ai-card")];
+    const chats = () => [...document.querySelectorAll<HTMLElement>(".ai-chat")];
+    const prompts = () => [...document.querySelectorAll(".ai-chat .ai-prompt")].map((p) => p.textContent);
+    type(pill, "split it up");
+    await vi.waitFor(() => expect(cards()[0]?.querySelector(".ai-stop")).toBeNull());
+    fireEvent.click(await vi.waitFor(() => button(cards()[0]!, "Open in AI") ?? Promise.reject(new Error("no Open in AI"))));
+    await vi.waitFor(() => expect(prompts()).toEqual(["split it up"]));
+    expect(cards()).toEqual([]);
+    await vi.waitFor(() => expect(document.activeElement).toBe(chats()[0]!.querySelector("textarea")));
+
+    type(pill, "book the flight");
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    expect(runs()[1].body.conversation_id).toBeUndefined();
+    expect(cards()).toHaveLength(1);
+    expect(prompts()).toEqual(["split it up"]);
+
+    fireEvent.click(await vi.waitFor(() => button(cards()[0]!, "Open in AI") ?? Promise.reject(new Error("no Open in AI"))));
+    await vi.waitFor(() => expect(prompts()).toEqual(["book the flight"]));
+    expect(chats()).toHaveLength(1);
+    expect(cards()).toEqual([]);
+
+    // Unsent text keeps the conversation that leaves the widget in a card.
+    fireEvent.input(chats()[0]!.querySelector("textarea")!, { target: { value: "half-typed" } });
+    type(pill, "pack a bag");
+    await vi.waitFor(() => expect(runs()).toHaveLength(3));
+    fireEvent.click(await vi.waitFor(() => button(cards()[0]!, "Open in AI") ?? Promise.reject(new Error("no Open in AI"))));
+    await vi.waitFor(() => expect(prompts()).toEqual(["pack a bag"]));
+    expect(cards().map((c) => [c.querySelector(".ai-prompt")!.textContent, c.querySelector("textarea")!.value])).toEqual([["book the flight", "half-typed"]]);
+    expect(chats()[0]!.querySelector("textarea")!.value).toBe("");
+    store.stop();
+  });
+
+  it("the keys for panes and the app work from the AI chat widget's box, and Ctrl+J leaves the full screen of another pane for it", async () => {
+    const { store } = await open();
+    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "split it up");
+    const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+    fireEvent.click(await vi.waitFor(() => button(card, "Open in AI") ?? Promise.reject(new Error("no Open in AI"))));
+    const box = await vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-chat textarea") ?? Promise.reject(new Error("no chat")));
+    await vi.waitFor(() => expect(document.activeElement).toBe(box));
+
+    fireEvent.keyDown(box, { key: "?" });
+    await wait();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    fireEvent.keyDown(box, { key: "F6" });
+    expect(document.activeElement!.closest(".main-leaf")).not.toBeNull();
+
+    fireEvent.click(button(document.querySelector(".main-leaf")!, "Full screen"));
+    expect(document.querySelector(".main-leaf.full")).not.toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "j", ctrlKey: true });
+    await vi.waitFor(() => expect(document.activeElement).toBe(box));
+    expect(document.querySelector(".leaf.full")).toBeNull();
     store.stop();
   });
 

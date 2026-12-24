@@ -124,8 +124,9 @@ export interface Workspace {
   // largest pane, shown at once on a narrow screen.
   widgetKinds(): { kind: string; name: string }[];
   addWidget(kind: string): Promise<void>;
-  // Brings forward an open widget of `kind`, or adds one as addWidget does.
-  openWidget(kind: string): Promise<void>;
+  // Brings forward an open widget of `kind`, or adds one as addWidget does,
+  // or beside the main view with `config`, which is set on an open one too.
+  openWidget(kind: string, config?: Partial<Widget>): Promise<void>;
   readonly layout: Layout;
   readonly activeTab: Tab;
   view(): View;
@@ -426,7 +427,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // Where a widget added with a click goes: beside `from`, or else the
   // largest pane, on its longer side. The room comes out of that pane
   // alone, not out of every pane in the row.
-  function beside(from?: LayoutNode): Target {
+  function beside(from?: LayoutNode): Extract<Target, { node: LayoutNode }> {
     const all = leaves(layout);
     const { rects } = geometry();
     const area = (n: LayoutNode) => { const r = rects.get(n); return r ? r.w[0] * r.h[0] : 0; };
@@ -500,6 +501,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   }
   document.addEventListener("click", onDocumentClick);
 
+  const offered = () => [...WIDGETS.filter((def) => !def.ai || store.aiEnabled), ...extensionDefs()];
   function WidgetPicker() {
     let button!: HTMLButtonElement;
     const add = (kind: string) => {
@@ -511,7 +513,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <IconButton ref={button} label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={() => { preloadWidgets(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={16} aria-hidden="true" /></IconButton>
       <div class="tray" hidden={!trayOpen()} onKeyDown={(e) => arrowKeys(e, e.currentTarget)}>
         <Show when={trayOpen()}>
-          <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (
+          <For each={offered()}>{(def) => (
             <ExtensionMenu extensionId={extensionOf(def.kind)} go={(path) => { setTrayOpen(false); nav.go(path); }}>
               <button
                 class="widget-tile"
@@ -1057,20 +1059,29 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     reopenTab,
     splitRight,
     newTab: () => tools.openTab(store.pref("start_page") || "today"),
-    widgetKinds: () => [...WIDGETS, ...extensionDefs()].map((def) => ({ kind: def.kind, name: def.name })),
+    widgetKinds: () => offered().map((def) => ({ kind: def.kind, name: def.name })),
     async addWidget(kind) {
       const before = new Set(leaves(layout));
       await place({ type: "kind", kind }, beside());
       const added = leaves(layout).findIndex((n) => !before.has(n));
       if (added >= 0) setPane(added);
     },
-    async openWidget(kind) {
-      const all = leaves(layout);
-      const at = all.findIndex((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === kind));
-      if (at < 0) return this.addWidget(kind);
-      const leaf = all[at] as LeafNode;
-      selectWidget(leaf, leaf.widgets.findIndex((w) => w.kind === kind));
+    async openWidget(kind, config) {
+      const find = () => leaves(layout).findIndex((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === kind));
+      let at = find();
+      if (at < 0) {
+        if (!config) return this.addWidget(kind);
+        const { node, side } = beside(mainNode());
+        dockWidget(layout, { kind, ...config }, node, side);
+        changed({ structure: true });
+        at = find();
+      }
+      const leaf = leaves(layout)[at] as LeafNode;
+      const i = leaf.widgets.findIndex((w) => w.kind === kind);
+      if (config) { Object.assign(leaf.widgets[i], config); save(); }
+      selectWidget(leaf, i);
       setPane(at);
+      if (full() !== leaf) setFull(null);
     },
     get layout() { return layout; },
     get activeTab() { return layout.tabs[layout.active]; },

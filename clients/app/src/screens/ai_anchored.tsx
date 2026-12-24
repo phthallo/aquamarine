@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show, type JSX, type Signal } from "solid-js";
 import { ChevronDown, ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
 import { addText, Composer } from "~/ui/composer";
 import { Button } from "~/ui/button";
@@ -8,6 +8,8 @@ import { cn } from "~/lib/utils";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
+import { draftOf } from "../ai_drafts";
+import { chatPane } from "../ask_mode";
 import { motionOff } from "../eink";
 import { hasContent, mergeContext, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
@@ -46,7 +48,7 @@ const outsideAi = (el: Element | null) => !!el && !el.closest("[data-ai-ui]");
 // thread is busy a send is queued. Escape is the caller's; when it leaves
 // focus nowhere, focus goes back to where it was before the field, such as
 // the control Ctrl+J was pressed on.
-function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string; tools?: JSX.Element; end?: JSX.Element; class?: string }) {
+function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string; text?: Signal<string>; tools?: JSX.Element; end?: JSX.Element; class?: string }) {
   let opener: HTMLElement | null = null;
   const escape = () => {
     props.onEscape?.();
@@ -61,7 +63,7 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
     props.ref?.(el);
   };
   return (
-    <Composer class={cn("ai-ask", props.class)} placeholder={props.placeholder} label={props.label || "Ask AI"} busy={props.busy}
+    <Composer class={cn("ai-ask", props.class)} placeholder={props.placeholder} label={props.label || "Ask AI"} busy={props.busy} text={props.text}
       onSend={(text) => props.send(text.trim())} onEscape={props.onEscape && escape} ref={field} tools={props.tools} end={props.end} />
   );
 }
@@ -89,7 +91,7 @@ const FLASH_MS = 300;
 // The `data-ref` kind of the records each tool family changes.
 const RECORD_KIND: Record<string, string> = { tasks: "task", events: "event", notes: "page" };
 const STACK_SHOWN = 2;
-const PILL_PLACE = ["--ai-pill-bottom", "--ai-pill-right", "--ai-pill-width"];
+const PILL_PLACE = ["--ai-pill-bottom", "--ai-pill-right", "--ai-pill-width", "--ai-pill-rest"];
 
 type Box = { x: number; y: number; w: number; h: number };
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -131,7 +133,7 @@ function pageBoxes(vh: number) {
   const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
   const heads = new Set([...document.querySelectorAll(".content h1")].filter((h) => !h.closest(".prose")).map((h) => h.closest(".content header") ?? h));
   const titles = [...heads, ...document.querySelectorAll(".content .tab-row, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
-  const composer = [...document.querySelectorAll(".today-tray .composer, .calendar-proposals .ai-proposal-bar")].map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
+  const composer = [...document.querySelectorAll(":is(.today-tray, .ai-chat) .composer, .calendar-proposals .ai-proposal-bar")].map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
   const days = [...document.querySelectorAll(".content .calendar-page .week")].flatMap((week) => {
     const row = week.querySelector(":scope > .head")?.getBoundingClientRect();
     const { left, width } = week.getBoundingClientRect();
@@ -142,7 +144,7 @@ function pageBoxes(vh: number) {
 
 type View = "folded" | "hidden" | undefined;
 
-export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => string; register: Register; onExpand: (thread: string) => void; chatOpen: boolean }) {
+export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => string; register: Register; onExpand: (thread: string) => void }) {
   const store = useStore(props.store);
   const ai = () => store().ai;
   const context = () => screenContext(props.route());
@@ -174,7 +176,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // its own screen.
   const awayKey = (id: string) => `away:${id}`;
   const spotKey = (id: string) => (strayId() === id ? awayKey(id) : id);
-  const shown = () => ai().threads.filter(hasContent);
+  const shown = () => ai().threads.filter((t) => hasContent(t) && t.id !== ai().chatId);
   let pill: HTMLTextAreaElement | undefined;
   let wires!: SVGSVGElement;
   let ghost: SVGPathElement | null = null;
@@ -182,17 +184,29 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
   // The open field sits bottom right. It moves up off any bar under it, such
   // as Today's write box (whose width it then takes) or a canvas's zoom
-  // control and pen tools; those carry data-bottom-chrome.
+  // control and pen tools; those carry data-bottom-chrome. Folded, it moves up
+  // only off the write box of the AI chat widget.
   let box: HTMLDivElement | undefined;
   const lift = () => {
     if (!box) return;
     for (const p of PILL_PLACE) box.style.removeProperty(p);
-    if (!box.matches(":focus-within, :has(textarea:not(:placeholder-shown))")) return;
+    const open = box.matches(":focus-within, :has(textarea:not(:placeholder-shown))");
+    const pane = open ? undefined : chatPane();
+    pane?.style.removeProperty("--ai-pill-room");
+    const chat = pane?.querySelector(".composer")?.getBoundingClientRect();
+    if (!open && !chat?.width) return;
     const r = box.getBoundingClientRect();
+    if (chat) {
+      if (!overlaps(boxOf(chat), boxOf(r))) return;
+      box.style.setProperty("--ai-pill-rest", `${Math.round(innerHeight - chat.top + 8)}px`);
+      // The end of the conversation scrolls clear of the pill.
+      pane!.style.setProperty("--ai-pill-room", `${Math.round(r.height + 8)}px`);
+      return;
+    }
     let top = Infinity;
     let right = -Infinity;
     let composer: DOMRect | undefined;
-    for (const bar of document.querySelectorAll<HTMLElement>("[data-bottom-chrome], .today-tray, .calendar-proposals .ai-proposal-bar")) {
+    for (const bar of document.querySelectorAll<HTMLElement>("[data-bottom-chrome], .today-tray, .ai-chat, .calendar-proposals .ai-proposal-bar")) {
       // Today's tray is a whole column on wide screens; only its box is low.
       const own = bar.querySelector(".composer")?.getBoundingClientRect();
       const b = own ?? bar.getBoundingClientRect();
@@ -209,6 +223,14 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   };
   addEventListener("resize", lift);
   onCleanup(() => removeEventListener("resize", lift));
+  createEffect(() => {
+    const chat = chatPane();
+    if (!chat) return lift();
+    // Its first size is reported too, once it is laid out.
+    const sized = new ResizeObserver(lift);
+    for (const el of [chat, chat.querySelector(".composer")]) if (el) sized.observe(el);
+    onCleanup(() => sized.disconnect());
+  });
 
   // The knob's job is said once per device, the first time the pill gets focus.
   const [knobHint, setKnobHint] = createSignal(false);
@@ -663,21 +685,18 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         branch={(e) => startBranch(e, t.id)}
         branchHere={() => branchHere(t.id)}
         close={() => close(t)}
-        expand={() => { props.store.ai.focus(t.id); props.onExpand(t.id); }} />}</For>
-      {/* The conversation opened in full has its own field where the pill would sit. */}
-      <Show when={!props.chatOpen}>
-        <div class="ai-pill-ask ai-convo" data-ai-ui role="region" aria-label="Ask AI" ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
-          onFocusIn={() => { knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setKnobHint(false); requestAnimationFrame(lift); } }}>
-          <Show when={knobHint()}><p class="ai-knob-hint" role="status">Drag ⌖ onto anything to ask about it</p></Show>
-          <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)}
-            tools={<MessageSquare size={16} class="ai-mark" aria-hidden="true" />}
-            end={<>
-              <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
-              <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
-                onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Crosshair size={14} /></button>
-            </>} />
-        </div>
-      </Show>
+        expand={() => props.onExpand(t.id)} />}</For>
+      <div class="ai-pill-ask ai-convo" data-ai-ui role="region" aria-label="Ask AI" ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
+        onFocusIn={() => { knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setKnobHint(false); requestAnimationFrame(lift); } }}>
+        <Show when={knobHint()}><p class="ai-knob-hint" role="status">Drag ⌖ onto anything to ask about it</p></Show>
+        <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)}
+          tools={<MessageSquare size={16} class="ai-mark" aria-hidden="true" />}
+          end={<>
+            <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
+            <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
+              onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Crosshair size={14} /></button>
+          </>} />
+      </div>
     </>
   );
 }
@@ -750,7 +769,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       <div class="ai-card-body">
         <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} leave={() => props.store.ai.close(t.id)} history={[historyOpen, setHistoryOpen]} narrow />
       </div>
-      <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
+      <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : "Ask, or describe a change"} text={draftOf(t.id)} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
         onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Crosshair size={14} /></button>
     </section>

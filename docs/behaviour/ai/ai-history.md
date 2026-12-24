@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "History" tab of Settings, in the "AI" group (route `settings/history`), lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one and what came of its changes ("2 changes made", "1 waiting"). Sent notifications are counted last, apart from the changes ("1 notification sent"). The list shows the last 50 conversations, 8 to a page, with a pager under it when there are more than 8 ([preferences](../settings/preferences.md#paging-in-lists)). Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this tab.
+The "History" tab of Settings, in the "AI" group (route `settings/history`), lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one and what came of its changes ("2 changes made", "1 waiting"). Sent notifications are counted last, apart from the changes ("1 notification sent"). The list shows the last 50 conversations, 8 to a page, with a pager under it when there are more than 8 ([preferences](../settings/preferences.md#paging-in-lists)). Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). "History" in the AI chat widget's ⋯ menu opens this tab.
 
 Runs of a workflow are not listed here; they are in the workflow's own runs list ([workflows](../workflows.md)).
 
@@ -42,7 +42,7 @@ The confirmation is a dialog with "Delete" and Cancel; Escape and clicking outsi
 
 ### Finishing
 
-Delete removes the conversation and its runs from the list. Changes it applied stay applied. Nothing can be restored.
+Delete removes the conversation and its runs from the list. Changes it applied stay applied. Nothing can be restored. An open card or AI chat widget that showed the conversation empties, and its next message starts a new one.
 
 ## Modifiers
 

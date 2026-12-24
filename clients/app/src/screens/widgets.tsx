@@ -27,6 +27,7 @@ const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) =>
 const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.ActivityWidget })));
 const NeedsWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.NeedsWidget })));
 const WorkingWidget = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingWidget })));
+const AiChatWidget = lazy(() => import("./ai_chat_widget").then((m) => ({ default: m.AiChatWidget })));
 const NoteWidget = lazy(() => import("./screen_widget").then((m) => ({ default: m.NoteWidget })));
 const TaskWidget = lazy(() => import("./record_widgets").then((m) => ({ default: m.TaskWidget })));
 
@@ -79,6 +80,8 @@ export interface WidgetDef {
   icon: string;
   // A record the person picks when adding the widget.
   needs?: "page" | "task" | "routine";
+  // Offered only while the AI is on.
+  ai?: true;
   component: Component<WidgetProps>;
 }
 
@@ -102,7 +105,8 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "saved-view", name: "Saved view", icon: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z", component: SavedViewWidget },
   { kind: "activity", name: "Activity", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: ActivityWidget },
   { kind: "needs", name: "Needs you", icon: "M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z", component: NeedsWidget },
-  { kind: "working", name: "Working now", icon: "M21 12a9 9 0 1 1-6.22-8.56", component: WorkingWidget }
+  { kind: "working", name: "Working now", icon: "M21 12a9 9 0 1 1-6.22-8.56", component: WorkingWidget },
+  { kind: "ai-chat", name: "AI chat", icon: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", ai: true, component: AiChatWidget }
 ];
 
 export function widgetByKind(kind: string) {
@@ -138,13 +142,13 @@ export function OpenButton(props: { head: () => HTMLElement | undefined; label: 
 // A widget's view settings: one ⋯ button in the pane's header, with the
 // settings of the screen the widget comes from. The items draw only while
 // the menu is open, so they can come from the screen's lazy chunk.
-export function WidgetMenu(props: { head: () => HTMLElement | undefined; children: JSX.Element }) {
+export function WidgetMenu(props: { head: () => HTMLElement | undefined; label?: string; onCloseAutoFocus?: (e: Event) => void; children: JSX.Element }) {
   return (
     <Show when={props.head()}>{(el) => (
       <Portal mount={el()}>
         <DropdownMenu>
-          <DropdownMenuTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={14} aria-hidden="true" /></DropdownMenuTrigger>
-          <DropdownMenuContent class="widget-settings-menu"><Suspense>{props.children}</Suspense></DropdownMenuContent>
+          <DropdownMenuTrigger as={IconButton} class="widget-settings" label={props.label ?? "View settings"}><Ellipsis size={14} aria-hidden="true" /></DropdownMenuTrigger>
+          <DropdownMenuContent class="widget-settings-menu" onCloseAutoFocus={(e: Event) => props.onCloseAutoFocus?.(e)}><Suspense>{props.children}</Suspense></DropdownMenuContent>
         </DropdownMenu>
       </Portal>
     )}</Show>

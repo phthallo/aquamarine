@@ -31,7 +31,9 @@ export function AiHistory(props: { store: Store }) {
   }
   async function remove(c: AiConversation) {
     if (!(await confirm("Delete this conversation?", { body: "Changes you accepted stay.", action: "Delete", danger: true }))) return;
-    if (await attempt(() => api().deleteAiConversation(c.id))) setList(list().filter((x) => x.id !== c.id));
+    if (!(await attempt(() => api().deleteAiConversation(c.id)))) return;
+    setList(list().filter((x) => x.id !== c.id));
+    props.store.ai.forget(c.conversation_id);
   }
   // The server answers the action as it now stands; the records it changed
   // arrive with the next sync.

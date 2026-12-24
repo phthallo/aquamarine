@@ -4,10 +4,11 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { keepEnd } from "~/lib/keep_end";
 import type { Store } from "../store";
+import type { AiRun } from "../types";
 import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
 import { useStore } from "../solid";
-import { Answer, AnswerAnnouncer, QueuedList, RunError } from "./ai_bar";
+import { Answer, AnswerAnnouncer, QueuedList, RunError, type ContextPart } from "./ai_bar";
 import { screenContext } from "../screen_context";
 import { keepFocus } from "../keep_focus";
 import { keysFor } from "../collection_keys";
@@ -17,43 +18,50 @@ import "../styles/ai_answer.css";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 
+const Stopped = (props: { run: AiRun }) => <Show when={props.run.status === "cancelled"}><p class="muted">Stopped</p></Show>;
+
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
 // and open above it. A card passes `history` when its stacked tabs also open
 // them, and `narrow` when its rows fit their buttons into a narrow width.
-export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; leave: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean }) {
+// With `whole`, nothing folds. `off`: the parts of the screen's context that
+// Try again leaves out.
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; off?: ReadonlySet<ContextPart>; send: (text: string) => void; other: () => void; leave?: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean; whole?: boolean }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
   const earlier = () => runs().slice(0, -1);
   const [open, setOpen] = props.history || createSignal(false);
+  const past = () => (
+    <For each={earlier()}>{(run) => (
+      <div class="ai-run">
+        <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
+        <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} leave={props.leave} brief={!props.whole} narrow={!!props.narrow} whole={!!props.whole} />
+        <Show when={props.whole}><RunError run={run} /><Stopped run={run} /></Show>
+      </div>
+    )}</For>
+  );
   return (
     <>
       {/* With a card's stacked tabs opening them, only Hide shows here. */}
-      <Show when={earlier().length && (!props.history || open())}>
-        <button type="button" class="ai-earlier" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
-          {open() ? "Hide earlier" : `${earlier().length} earlier`}
-        </button>
-        <Show when={open()}>
-          <div class="ai-history">
-            <For each={earlier()}>{(run) => (
-              <div class="ai-run">
-                <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} leave={props.leave} brief narrow={!!props.narrow} />
-              </div>
-            )}</For>
-          </div>
+      <Show when={!props.whole} fallback={past()}>
+        <Show when={earlier().length && (!props.history || open())}>
+          <button type="button" class="ai-earlier" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
+            {open() ? "Hide earlier" : `${earlier().length} earlier`}
+          </button>
+          <Show when={open()}><div class="ai-history">{past()}</div></Show>
         </Show>
       </Show>
       <Show when={runs().at(-1)}>{(run) => (
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} />
-          <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id)} />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} />
+          <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off)} />
+          <Show when={props.whole}><Stopped run={run()} /></Show>
         </div>
       )}</Show>
       <AnswerAnnouncer run={() => runs().at(-1)} />
       <Show when={busy()}>
-        <p class="ai-busy" role="status">Working… <Button variant="ghost" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(props.thread.id)}>Stop</Button></p>
+        <p class="ai-busy" role="status">Working… <Show when={!props.whole}><Button variant="ghost" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(props.thread.id)}>Stop</Button></Show></p>
       </Show>
       <QueuedList store={props.store} thread={props.thread} />
       <Show when={(store(), props.thread.error)}>{(error) => <p class="ai-error" role="alert">{error()}</p>}</Show>

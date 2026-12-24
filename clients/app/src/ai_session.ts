@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { ApiError, Superseded, type SealedNote, type SealedRecord } from "./api";
+import { clearDrafts, dropDraft, hasDraft } from "./ai_drafts";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
@@ -68,6 +69,8 @@ export interface Thread {
   spot?: CanvasSpot | undefined;
   // The thread's selection was read from a note (Pointed.noteText).
   noteText?: boolean | undefined;
+  // It left the AI chat widget with unsent text, so a card shows it.
+  kept?: boolean;
 }
 
 // What a question goes with. `fromNotes`: the parts that hold note text.
@@ -86,9 +89,9 @@ const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCou
 export const RUN_POLL_MS = 300;
 export const LIVE_CHECK_MS = 5000;
 
-// A thread worth keeping on screen: it has messages, is waiting, failed, or
-// was started about something.
-export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.queued.length || t.error || t.label);
+// A thread worth keeping on screen: it has messages, is waiting, failed,
+// was started about something, or holds unsent text.
+export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.queued.length || t.error || t.label || t.kept);
 
 // The AI conversations and the changes they proposed, kept apart from what
 // shows them: closing a thread leaves its proposals on the screens they
@@ -99,6 +102,8 @@ export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.queued.
 export class AiSession {
   threads: Thread[] = [newThread()];
   active = this.threads[0].id;
+  // The thread in the AI chat widget, which no floating card shows.
+  chatId: string | undefined;
   // Every action seen in this session, newest state, oldest first.
   actions = new Map<string, AiAction>();
   // The context each run of this session was sent with, by run id.
@@ -142,10 +147,65 @@ export class AiSession {
   // A new thread about what the user dropped onto, made the active one.
   branch(from: Branch = {}): Thread {
     const thread = newThread(from);
-    this.threads = [...this.threads.filter(hasContent), thread];
+    this.threads = [...this.threads.filter((t) => hasContent(t) || t.id === this.chatId), thread];
     this.active = thread.id;
     this.store.changed();
     return thread;
+  }
+
+  // Makes a thread the AI chat widget's, a new one when none is named. The
+  // write boxes go on in another thread. The one the widget showed before
+  // stays in History, and here only while it still has work or unsent text.
+  openInChat(id?: string): Thread {
+    const thread = this.find(id) ?? newThread();
+    const left = this.find(this.chatId);
+    if (left) left.kept = hasDraft(left.id);
+    thread.kept = false;
+    this.threads = this.threads.filter((t) => t !== left || t === thread || t.busy || t.queued.length || t.kept);
+    if (!this.threads.includes(thread)) this.threads.push(thread);
+    this.chatId = thread.id;
+    if (this.active === thread.id || !this.find(this.active)) this.writeElsewhere();
+    this.store.changed();
+    return thread;
+  }
+
+  // Opens a saved conversation in the AI chat widget. Answers false when it
+  // no longer exists.
+  async resumeChat(conversation: string): Promise<boolean> {
+    const held = this.threads.find((t) => t.runs.some((r) => r.conversation_id === conversation));
+    if (held) { this.openInChat(held.id); return true; }
+    const generation = this.store.generation;
+    const before = this.chatId;
+    let runs: AiRun[];
+    try {
+      runs = await this.store.api.aiConversation(conversation);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+      runs = [];
+    }
+    // Another conversation was opened there meanwhile.
+    if (this.store.stale(generation) || this.chatId !== before) return true;
+    if (!runs.length) return false;
+    const thread = newThread({ runs });
+    this.threads = [...this.threads, thread];
+    this.openInChat(thread.id);
+    const last = runs.at(-1)!;
+    if (last.status === "running") {
+      thread.busy = true;
+      void this.poll(thread, last, generation);
+    }
+    return true;
+  }
+
+  // A conversation was deleted in History, so its next message starts another.
+  forget(conversation: string) {
+    for (const t of this.threads) if (t.runs.some((r) => r.conversation_id === conversation)) this.restart(t.id);
+  }
+
+  private writeElsewhere() {
+    let next = this.threads.filter((t) => t.id !== this.chatId && !hasContent(t)).at(-1);
+    if (!next) this.threads = [...this.threads, next = newThread()];
+    this.active = next.id;
   }
 
   // "Ask about this" in a record's menu: the shell opens the AI about the
@@ -169,9 +229,13 @@ export class AiSession {
   // Closes a thread; its waiting changes keep showing in place. Branches
   // of it stay open on their own.
   close(id: string) {
-    const rest = this.threads.filter((t) => t.id !== id);
-    this.threads = rest.length ? rest : [newThread()];
-    if (!this.find(this.active)) this.active = this.threads.at(-1)!.id;
+    dropDraft(id);
+    this.threads = this.threads.filter((t) => t.id !== id);
+    if (!this.find(this.active)) {
+      const last = this.threads.filter((t) => t.id !== this.chatId).at(-1);
+      if (last) this.active = last.id;
+      else this.writeElsewhere();
+    }
     this.store.changed();
   }
 
@@ -756,8 +820,10 @@ export class AiSession {
   }
 
   clear() {
+    clearDrafts();
     this.threads = [newThread()];
     this.active = this.threads[0].id;
+    this.chatId = undefined;
     this.loaded = false;
     this.actions.clear();
     this.bulks.clear();

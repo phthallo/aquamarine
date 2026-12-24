@@ -551,6 +551,20 @@ describe("workspace", () => {
     expect(ws.layout.root.sizes).toEqual([0.3, 0.35, 0.35]);
   });
 
+  it("puts a conversation opened in the AI chat widget beside the main view, and offers the widget only with AI on", async () => {
+    const { ws, store } = await setup({ root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "tags" })], sizes: [0.3, 0.7] } });
+    ws.setRoute("today");
+    const offered = () => tiles(ws).map((t) => t.textContent.trim()).filter((name) => name === "AI chat").length;
+    store.setAiEnabled(false);
+    expect(offered()).toBe(0);
+    expect(ws.widgetKinds().map((w) => w.kind)).not.toContain("ai-chat");
+    store.setAiEnabled(true);
+    expect(ws.widgetKinds().map((w) => w.kind)).toContain("ai-chat");
+    await ws.openWidget("ai-chat", { conversation: "c1" });
+    expect(kinds(ws)).toEqual(["main", "ai-chat", "tags"]);
+    expect(ws.layout.root.sizes).toEqual([0.15, 0.15, 0.7]);
+  });
+
   it("moves between the tray's widgets with the arrow keys", async () => {
     const { ws } = await setup();
     ws.setRoute("today");

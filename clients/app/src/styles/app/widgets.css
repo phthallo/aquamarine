@@ -1,8 +1,8 @@
 /* Section labels in widgets (WidgetHeading). */
 .widget-heading { font-size: var(--text-2xs); font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
 .widget-heading:first-child { margin-top: 0; }
-.widget-body:not(.screen) a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (hover: hover) and (pointer: fine) { .widget-body:not(.screen) a:hover { color: var(--ink); } }
+.widget-body:not(.screen, .ai-chat) a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) { .widget-body:not(.screen, .ai-chat) a:hover { color: var(--ink); } }
 .widget-body:not(.screen) .prose a { display: inline; padding: 0; white-space: normal; }
 .project-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0 20px; }
 [data-tile="compact"] > .widget-body .project-list { grid-template-columns: minmax(0, 1fr); }
