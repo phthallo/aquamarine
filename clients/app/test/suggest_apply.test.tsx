@@ -249,6 +249,9 @@ describe("the day of a task made from the note", () => {
   const rows: Row[] = [
     ["call `mum` on friday", "<call `mum`> on friday", /^$/, undefined, ["<call mum> on friday", "call mum on friday"]],
     ["read `v1. notes` on friday", "<read `v1. notes`> on friday", /^$/, undefined, ["<read v1. notes> on friday", "read v1. notes on friday"]],
+    ["call **mum** on friday", "<call **mum**> on friday", /^$/, undefined, ["<call mum> on friday", "call mum on friday"]],
+    // Edit writes a "\" twice only where Markdown needs it.
+    ["clean temp\\\\old on friday", "<clean temp\\\\old> on friday", /^$/, undefined, ["<clean temp\\\\old> on friday", "clean temp\\old on friday"]],
     ["call the landlord on friday", "<call the landlord> on friday", /^$/],
     ["Tomorrow, email the venue.", "Tomorrow, <email the venue>.", /^$/],
     ["call sam on friday about the lease and the keys", "<call sam on friday about the lease and the keys>", /^$/],
@@ -290,7 +293,7 @@ describe("the day of a task made from the note", () => {
       expect(document.querySelector(".suggest-menu")!.textContent).not.toContain("Same as");
       dots(t.screen.el)[0].click();
     }
-    if (mode === "Edit") expect(t.screen.el.querySelector(".rich-host .ProseMirror")!.textContent!.toLowerCase()).toBe(undone.toLowerCase());
+    if (mode === "Edit") expect(t.screen.el.querySelector(".rich-host .ProseMirror")!.textContent!.toLowerCase()).toBe(undone.replace(/\\(\W)/g, "$1").toLowerCase());
     const undo = await vi.waitFor(() => t.screen.el.querySelector<HTMLButtonElement>(".suggest-line-action") ?? Promise.reject(new Error("no Undo")));
     undo.click();
     await vi.waitFor(() => expect(t.body()).toBe(undone));

@@ -29,21 +29,26 @@ export function stripEdges(s: string) {
 const LINE_MARKS = /^\s*(?:#{1,6}\s+|>\s*|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)+/;
 const EMBED = /!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g;
 const MD_LINK = /\[((?:\\.|[^\]\\\n])*)\]\([^)\n]*\)/g;
+const CODE_OR_ESCAPE = /`+([^`\n]*)`+|\\([!-/:-@[-`{-~])/g;
+
+// Punctuation that is no formatting, moved to private characters while the
+// formatting around it is removed.
+const hidden = (s: string) => s.replace(/[!-/:-@[-`{-~]/g, (c) => String.fromCharCode(0xe000 + c.charCodeAt(0)));
+const shown = (s: string) => s.replace(/[\ue021-\ue07e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
 
 // One line of Markdown as a reader sees it: no heading, list, quote or
 // checkbox marks, no emphasis or code marks, links as their labels and no
 // embeds. The lines around an aligned block read as nothing.
 export function plainText(line: string) {
-  return line
+  return shown(line
     .replace(/^<div align="(?:left|center|right|justify)">\s*$|^<\/div>\s*$/, "")
     .replace(LINE_MARKS, "")
     .replace(EMBED, "")
     .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => (label ?? title).trim())
+    .replace(CODE_OR_ESCAPE, (_, code: string | undefined, mark: string) => hidden(code ?? mark))
     .replace(MD_LINK, "$1")
     .replace(/(\*\*|__|~~|==)(.+?)\1/g, "$2")
-    .replace(/(^|[^\w*\\])[*_]([^*_\s\\](?:[^*_\n]*[^*_\s\\])?)[*_](?![\w*])/g, "$1$2")
-    .replace(/`+([^`\n]*)`+/g, "$1")
-    .replace(/\\([\\`*_{}[\]()#+\-.!>~=|])/g, "$1")
+    .replace(/(^|[^\w*])[*_]([^*_\s](?:[^*_\n]*[^*_\s])?)[*_](?![\w*])/g, "$1$2"))
     .trim();
 }
 

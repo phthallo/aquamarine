@@ -47,8 +47,25 @@ export function referenceLabel(prefix: string, title: string) {
   return `${prefix}${title.replace(/[\n\r]+/g, " ").trim()}`;
 }
 
+// What Markdown would read as formatting in plain words. A "_" between
+// letters, as in snake_case, is none. A "\" must stand between two "=":
+// highlights are found by "==" alone. `escaped_label` in the server's
+// executor.rs has the same rules.
+const FORMATTING = /[[\]\\*`~<]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<==)=|&(?=#?[A-Za-z0-9]+;)/gu;
+
+// A link to a record, over plain words.
 export function referenceMarkdown(prefix: string, title: string, extensionId: string, recordId: string) {
-  return `[${referenceLabel(prefix, title).replace(/[[\]\\]/g, "\\$&")}](${referenceHref(extensionId, recordId)})`;
+  return `[${prefix}${referenceLabel("", title).replace(FORMATTING, "\\$&")}](${referenceHref(extensionId, recordId)})`;
+}
+
+// Markdown text with its escaped punctuation as a reader sees it.
+export const unescaped = (markdown: string) => markdown.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+
+// A link to a record over words that are Markdown already, which keep their
+// formatting.
+export function referenceOver(markdown: string, extensionId: string, recordId: string) {
+  const label = referenceLabel("", markdown).replace(/\\.|[[\]]|\\$/gu, (m) => (m.length > 1 ? m : `\\${m}`));
+  return `[${label}](${referenceHref(extensionId, recordId)})`;
 }
 
 // Words a reference keyword cannot be, since "<word>:" starts a link.

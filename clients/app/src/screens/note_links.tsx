@@ -11,6 +11,7 @@ import type { Store } from "../store";
 import type { Page } from "../types";
 import { isDaily, linksAround, type GraphNode } from "../link_graph";
 import { coreRef, linkedFrom, parseCoreRef, type Backlink } from "../links";
+import { plainText } from "../markdown";
 import { hostFor } from "../extensions/hosts";
 import { firstRows, linkRows } from "../link_list";
 import { openNode, showGraph, type GraphNav } from "../link_open";
@@ -174,13 +175,7 @@ export function linkSnippet(from: Page | undefined, to: Page, resolve: (name: st
   const ref = `aquamarine:${coreRef("note", to.id)}`;
   const line = from.body.split("\n").find((l) => l.includes(ref) || [...l.matchAll(/\[\[([^\]|#^\n]+)/g)].some((m) => resolve(m[1])?.id === to.id));
   if (!line) return "";
-  const text = line
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-    .replace(/\[\[([^\]]+)\]\]/g, "$1")
-    .replace(/\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+\.\s+|#{1,6}\s+|>\s*)/, "")
-    .replace(/[*_`~]/g, "")
-    .trim();
+  const text = plainText(line);
   if (!text || text === to.title) return "";
   if (text.length <= SNIPPET) return text;
   const cut = text.lastIndexOf(" ", SNIPPET);

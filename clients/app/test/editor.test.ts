@@ -3,6 +3,8 @@ import { NodeSelection, TextSelection, type EditorState } from "prosemirror-stat
 import { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
 import { fromMarkdown, noteLinkNode, toMarkdown, schema } from "../src/editor/markdown_doc";
+import MarkdownIt from "markdown-it";
+import { referenceMarkdown } from "../src/references";
 import { setLinkStyle } from "../src/note_links";
 import { createState, createView, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
 import { slashHint, triggerHint } from "../src/editor/slash";
@@ -15,7 +17,7 @@ import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
 import { DOMParser as PMDOMParser, DOMSerializer, type Node } from "prosemirror-model";
 import { calloutType } from "../src/callout";
-import { afterFrontmatter, splitFrontmatter } from "../src/markdown";
+import { afterFrontmatter, settle, splitFrontmatter } from "../src/markdown";
 import { embedWithWidth } from "../src/image_size";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
@@ -283,6 +285,43 @@ describe("rich editor Markdown", () => {
     expect(ref.type.name).toBe("reference");
     expect(ref.attrs).toMatchObject({ href: "aquamarine:people/r1", label: "@Anna [A]" });
     expect(format(source, "today", "bold")).toBe("met [@Anna \\[A\\]](aquamarine:people/r1) **today**\n");
+  });
+
+  it.each([
+    "Fix __init__.py and snake_case",
+    "Say *2 [x]* `now` ~~soon~~",
+    "Open C:\\new\\[old]",
+    "Mark ==this==",
+    "Ask <b>Q&amp;A</b>"
+  ])("reads a link to a record named “%s” as that name", (title) => {
+    const [ref] = nodesOf(`see ${referenceMarkdown("", title, "people", "r1")}\n`, "reference");
+    expect(ref.attrs.label).toBe(title);
+    // Not Markdown-it alone: without the editor's own rule for references,
+    // the link is an ordinary one, as in other apps.
+    expect(new MarkdownIt().renderInline(referenceMarkdown("", title, "people", "r1"))).not.toMatch(/<(?:em|strong|s|code)>/);
+    // Read finds highlights before it parses the Markdown.
+    expect(settle(referenceMarkdown("", title, "people", "r1")).text).not.toContain("<mark>");
+  });
+
+  it("keeps the formatting in the words of a copied record link", () => {
+    const source = "See [call **mum**](aquamarine:aquamarine/task-t1)\n";
+    const { doc } = fromMarkdown(source);
+    expect(nodesOf(source, "reference")[0].attrs.label).toBe("call mum");
+    const html = new XMLSerializer().serializeToString(DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document }));
+    const pasted = PMDOMParser.fromSchema(schema).parse(new DOMParser().parseFromString(html, "text/html").body);
+    expect(toMarkdown(pasted, fromMarkdown(""))).toBe(source);
+  });
+
+  it.each([
+    ["__init__.py", "\\_\\_init\\_\\_.py"],
+    ["2*3 snake_case", "2\\*3 snake_case"],
+    ["a__b and _c", "a__b and \\_c"]
+  ])("writes “%s” typed as text so that it reads the same", (typed, saved) => {
+    const parsed = fromMarkdown("x\n");
+    const state = createState(parsed.doc, { placeholder: "" });
+    const out = toMarkdown(state.apply(state.tr.insertText(typed, 1, 2)).doc, parsed);
+    expect(out).toBe(`${saved}\n`);
+    expect(fromMarkdown(out).doc.textContent).toBe(typed);
   });
 
   // The callout and footnote cases of the fixture aquamarine-core renders.

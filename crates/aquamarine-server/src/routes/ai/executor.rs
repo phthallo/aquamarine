@@ -1255,14 +1255,41 @@ fn task_link(title: &str, task_id: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let mut escaped = String::with_capacity(label.len());
-    for c in label.trim().chars() {
-        if matches!(c, '[' | ']' | '\\') {
-            escaped.push('\\');
+    format!(
+        "[{}](aquamarine:aquamarine/task-{task_id})",
+        escaped_label(label.trim())
+    )
+}
+
+/// Plain `words` with what Markdown would read as formatting escaped. A `_`
+/// between letters, as in `snake_case`, is none. The client's `FORMATTING` in
+/// `references.ts` has the same rules.
+fn escaped_label(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    let mut before = None;
+    for (at, c) in words.char_indices() {
+        let rest = &words[at + c.len_utf8()..];
+        let formats = match c {
+            '[' | ']' | '\\' | '*' | '`' | '~' | '<' => true,
+            '_' => {
+                !before.is_some_and(char::is_alphanumeric)
+                    || !rest.starts_with(char::is_alphanumeric)
+            }
+            // Between the two, as highlights are found by "==" alone.
+            '=' => before == Some('='),
+            '&' => rest.split_once(';').is_some_and(|(name, _)| {
+                let name = name.strip_prefix('#').unwrap_or(name);
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())
+            }),
+            _ => false,
+        };
+        if formats {
+            out.push('\\');
         }
-        escaped.push(c);
+        out.push(c);
+        before = Some(c);
     }
-    format!("[{escaped}](aquamarine:aquamarine/task-{task_id})")
+    out
 }
 
 /// Where `words` start in `body`, when they occur exactly once.
@@ -2116,6 +2143,25 @@ mod tests {
             .and_hms_micro_opt(9, 30, 5, 123_456)
             .unwrap();
         assert_eq!(read_at(&json!(at_text(at))), Some(at));
+    }
+
+    #[test]
+    fn a_task_link_reads_as_the_title() {
+        use aquamarine_core::markdown::{RenderOptions, render_html};
+        for (title, shown) in [
+            ("Fix __init__.py and snake_case", None),
+            ("Say *2 [x]* `now` ~~soon~~", None),
+            (r"Open C:\new\[old]", None),
+            ("Mark ==this==", None),
+            (
+                "Ask <b>Q&amp;A</b>",
+                Some("Ask &lt;b&gt;Q&amp;amp;A&lt;/b&gt;"),
+            ),
+        ] {
+            let html = render_html(&task_link(title, "t1"), &RenderOptions::default());
+            let shown = shown.unwrap_or(title);
+            assert!(html.contains(&format!(">{shown}</a>")), "{title:?}: {html}");
+        }
     }
 
     #[test]
