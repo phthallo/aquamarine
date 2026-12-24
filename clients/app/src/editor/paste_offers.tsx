@@ -7,7 +7,7 @@ import { anchor, rectAnchor } from "~/ui/anchored";
 import { COARSE } from "~/ui/responsive";
 import type { Store } from "../store";
 import type { SuggestSource } from "../screens/note_suggestions";
-import { attempt, errorText, notice } from "../notify";
+import { attempt, deleteMade, errorText, notice, Partly, taskEditedSince, undoEvent } from "../notify";
 import { wasmReady } from "../wasm";
 import { readContext, readingsWhole } from "../quick_parse";
 import { asParsed, eventAttrs, taskAttrs } from "../composer_readings";
@@ -183,24 +183,26 @@ async function makeTasks(host: PasteHost, suggest: SuggestSource, note: NoteWrit
     for (const id of made) await store.deleteTask(store.serverId(id)).catch(() => {});
     return;
   }
-  let undone = false;
+  const tasks = made.map((id, i) => ({ id, title: offer.items[i].task.title, edited: taskEditedSince(store, id) }));
+  const undone = new Set<string>();
   let swaps: Swap[] = [];
-  const title = offer.items[0].task.title;
+  const added = (list: { title: string }[]) => (list.length === 1 ? `Added task ${list[0].title}` : `Added ${list.length} tasks`);
   notice({
-    text: made.length === 1 ? `Added task ${title}` : `Added ${made.length} tasks`,
+    text: added(tasks),
     undo: {
       run: async () => {
-        undone = true;
-        if (swaps.length) note.change((body) => swapBack(body, swaps));
-        for (const id of made) await store.deleteTask(store.serverId(id));
+        const deleted = await deleteMade(store, tasks);
+        for (const { id } of deleted) undone.add(id);
+        const back = swaps.filter((s) => deleted.some(({ id }) => s.after.includes(`task-${store.serverId(id)}`)));
+        if (back.length) note.change((body) => swapBack(body, back));
+        return new Partly(tasks.length - deleted.length, added(deleted));
       }
     }
   });
   // Each line links its task once the task has the server's id, so the
   // link outlives this device's own id for it.
   const ids = await Promise.all(made.map((id) => settled(suggest, id)));
-  if (undone) return;
-  const items = offer.items.flatMap((item, i) => (ids[i] ? [{ text: item.text, id: ids[i]! }] : []));
+  const items = offer.items.flatMap((item, i) => (ids[i] && !undone.has(made[i]) ? [{ text: item.text, id: ids[i]! }] : []));
   if (!items.length) return;
   note.change((body) => {
     const linked = linkTaskLines(body, items);
@@ -215,7 +217,7 @@ async function makeEvent(host: PasteHost, offer: Extract<PasteOffer, { kind: "ev
   const attrs = { ...eventAttrs(store, offer.event), ...(offer.event.title.trim() ? {} : { title: offer.line }), record_refs: pageId ? [coreRef("note", pageId)] : [] };
   let id = "";
   if (!(await attempt(() => { id = store.createEvent(attrs); }))) return;
-  notice({ text: `Added event ${attrs.title}`, undo: { run: () => store.deleteEvent(store.serverId(id)) } });
+  notice({ text: `Added event ${attrs.title}`, undo: { run: undoEvent(store, id) } });
 }
 
 async function makeCard(host: PasteHost, note: NoteWriter, offer: Extract<PasteOffer, { kind: "card" }>) {

@@ -108,7 +108,7 @@ The first message starts the work. It is added to today's daily note on this dev
 
 **Other devices and members.** They see the note and the tasks after sync.
 
-**History and undo.** "Undo" on an entry and on each saved change; AI changes are also listed in [AI history](../ai/ai-history.md).
+**History and undo.** "Undo" on an entry and on each saved change; redo makes tasks that the write box added again, without their subtasks, unless they were sent with files. Undo keeps a task or event that was edited since. AI changes are also listed in [AI history](../ai/ai-history.md).
 
 **Containers.** Tasks made with "Make it a task" are unscheduled. Tasks made by the AI follow the AI's choice of project.
 

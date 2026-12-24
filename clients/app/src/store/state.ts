@@ -129,6 +129,9 @@ export abstract class StoreState extends EventTarget {
   protected _crashNotice: Notification | null = null;
   // The server's last answer per "from:to" range, oldest first.
   calendars = new Map<string, Calendar>();
+  // The server's last answer for each event saved from this device, which may
+  // be on a day outside `calendars`.
+  protected answeredEvents = new Map<string, CalendarEvent>();
   // GET /calendar requests in flight, shared by the views asking for the
   // same range before another write is sent or sync lands.
   protected calendarRequests = new Map<string, Promise<Calendar>>();
@@ -164,6 +167,10 @@ export abstract class StoreState extends EventTarget {
   outbox: Entry[] = [];
   // Local id to the server id it became once its create flushed.
   adopted = new Map<string, string>();
+  // The id of a deleted task to that of the task made again from it. Apart
+  // from `adopted`, whose ids the waiting writes take over: the delete of the
+  // old task may still wait.
+  protected remade = new Map<string, string>();
 
   protected _api: Api | null = null;
   protected _timer: ReturnType<typeof setInterval> | null = null;

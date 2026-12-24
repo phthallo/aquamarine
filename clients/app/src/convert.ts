@@ -7,7 +7,7 @@ import { dayOf, instant, validTimezone, wallClock } from "./zone";
 import { derivedFields, setProperties, withoutFrontmatter } from "./markdown";
 import { referenceMarkdown, referencesIn } from "./references";
 import { noteLinkMarkdown } from "./note_links";
-import { notice, undoNote } from "./notify";
+import { EditedSince, eventEditedSince, notice, sameValue, taskEditedSince, undoNote } from "./notify";
 import { checkboxLine } from "./quick_parse";
 import { isClosed } from "./task_status";
 
@@ -296,7 +296,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
     if (problem) { notice({ kind: "failed", text: problem }); return false; }
   }
 
-  const { id, undo: unmake } = await create(store, made);
+  const { id, edited, undo: unmake } = await create(store, made);
   let removed: Removed = { undo: () => {} };
   if (mode === "convert") {
     try {
@@ -318,6 +318,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
   // The new record's sheet or page goes with it.
   const opened = new AbortController();
   undoNote(text, async () => {
+    if (edited()) throw new EditedSince("undo");
     await removed.undo();
     opened.abort();
     if (made.kind === "note" && [`#/page/${id}`, `#/page/${store.serverId(id)}`].includes(window.location.hash)) window.location.hash = "#/pages";
@@ -329,17 +330,22 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
 
 interface Removed { undo: () => unknown; until?: Promise<unknown> }
 
-async function create(store: Store, made: Made): Promise<{ id: string; undo: () => unknown }> {
+async function create(store: Store, made: Made): Promise<{ id: string; edited: () => boolean; undo: () => unknown }> {
   if (made.kind === "task") {
     const { id } = await store.createTask(made.attrs);
-    return { id, undo: () => store.deleteTask(store.serverId(id)) };
+    return { id, edited: taskEditedSince(store, id), undo: () => store.deleteTask(store.serverId(id)) };
   }
   if (made.kind === "event") {
     const id = store.createEvent(made.attrs);
-    return { id, undo: () => store.deleteEvent(store.serverId(id)) };
+    return { id, edited: eventEditedSince(store, id), undo: () => store.deleteEvent(store.serverId(id)) };
   }
   const page = store.createPage(made.title, made.body);
-  return { id: page.id, undo: () => store.discardPage(store.serverId(page.id)) };
+  const edited = () => {
+    const now = store.pages.get(store.serverId(page.id));
+    // The body isn't on this device until the note is opened.
+    return !!now && (!sameValue(store, "title", made.title, now.title) || (now.body != null && !sameValue(store, "body", made.body, now.body)));
+  };
+  return { id: page.id, edited, undo: () => store.discardPage(store.serverId(page.id)) };
 }
 
 // Removes an event or note the way its own Delete or Archive does.

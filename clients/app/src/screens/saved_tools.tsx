@@ -1,7 +1,8 @@
 import { createResource, Show } from "solid-js";
 import { CircleCheck, CircleDashed, Quote } from "lucide-solid";
 import { hostFor } from "../extensions/hosts";
-import { attempt, notice } from "../notify";
+import { attempt, EditedSince, notice } from "../notify";
+import { changedKeys } from "../workflow_export";
 import { itemOf, markRead, sealedAsNotes, type ItemData } from "../saved";
 import { dayOf } from "../zone";
 import { useStore } from "../solid";
@@ -28,7 +29,18 @@ async function cite(store: Store, nav: Pick<Nav, "go">, item: ItemData) {
     ...(item.site && { container: item.site }),
     ...(item.doi && { doi: item.doi })
   });
-  if (id) notice({ text: "Added to References", action: open(id), undo: { run: () => host.deleteRecord(CITATIONS, REFS, id) } });
+  if (!id) return;
+  const fields = async () => {
+    const data = (await host.record(CITATIONS, REFS, id))?.data;
+    // The extension fills these two in itself.
+    return data ? { ...data, label: null, key: null } : null;
+  };
+  const made = await fields();
+  notice({ text: "Added to References", action: open(id), undo: { run: async () => {
+    const now = await fields();
+    if (made && now && changedKeys(made, now).length) throw new EditedSince("undo");
+    await host.deleteRecord(CITATIONS, REFS, id);
+  } } });
 }
 
 // The buttons that a note with the text of a saved page has.

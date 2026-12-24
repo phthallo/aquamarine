@@ -101,6 +101,18 @@ export abstract class StoreCalendar extends StoreHolds {
     return [...byId.values()];
   }
 
+  // An event with its unsent writes and the times of its whole series;
+  // undefined when this device doesn't hold it.
+  eventNow(id: string): CalendarEvent | undefined {
+    const found = this.findEvent(id, []) ?? this.answeredEvents.get(id);
+    let event = found && writtenEvent(found, {});
+    for (const entry of this.outbox) {
+      if (entry.kind === "event.create" && entry.id === id) event = { ...entry.attrs, id } as CalendarEvent;
+      else if (entry.kind === "event.update" && entry.id === id && event) event = writtenEvent(event, entry.attrs);
+    }
+    return event;
+  }
+
   protected findEvent(id: string, days: CalendarDay[]): CalendarEvent | undefined {
     const all = [days, ...[...this.calendars.values()].reverse().map((c) => c.days), this.today ? [{ events: this.today.events }] : []];
     for (const list of all) for (const day of list) {
@@ -134,8 +146,13 @@ export abstract class StoreCalendar extends StoreHolds {
       for (const day of calendar.days) day.events = day.events.filter((e) => !ids.includes(e.id));
       if (event) placeEvent(calendar.days, event);
     }
-    for (const id of ids) this.placeOnToday(id, null);
-    if (event) this.placeOnToday(event.id, event);
+    for (const id of ids) {
+      this.placeOnToday(id, null);
+      this.answeredEvents.delete(id);
+    }
+    if (!event) return;
+    this.placeOnToday(event.id, event);
+    this.answeredEvents.set(event.id, event);
   }
 
   withPendingEvents(calendar: Calendar): Calendar {

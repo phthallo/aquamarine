@@ -2,7 +2,7 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { openWorkflowHistory } from "../src/screens/settings/workflow_history";
+import { importWorkflows, openWorkflowHistory } from "../src/screens/settings/workflow_history";
 import { clearUndo, redoLast, undoLast } from "../src/notify";
 import type { Workflow } from "../src/types";
 
@@ -59,5 +59,28 @@ describe("workflow history", () => {
     await store.api.deleteWorkflow("w1");
     await undoLast();
     expect(said()).toContain("This workflow was deleted.");
+  });
+
+  it("keeps an imported workflow edited since when the import is undone, and deletes the others", async () => {
+    const server = fakeServer({ workflows: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const names = () => server.state.workflows.map((w: Workflow) => w.name);
+    const picker = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (this: HTMLInputElement) {
+      const text = JSON.stringify([{ name: "Weekly review", instructions: "List it." }, { name: "Link check", instructions: "Check links." }]);
+      Object.defineProperty(this, "files", { value: [{ text: async () => text }] });
+      this.dispatchEvent(new Event("change"));
+    });
+    const done = importWorkflows(store, () => {});
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Add");
+    await vi.waitFor(() => expect(add()).toBeDefined());
+    picker.mockRestore();
+    add()!.click();
+    await done;
+    expect(names().sort()).toEqual(["Link check", "Weekly review"]);
+    const review = (await store.api.workflows()).find((w) => w.name === "Weekly review")!;
+    await store.api.updateWorkflow(review.id, { instructions: "List it by project." });
+    await undoLast();
+    expect(names()).toEqual(["Weekly review"]);
+    expect(said()).toContain("Undone, except 1 workflow edited since.");
   });
 });

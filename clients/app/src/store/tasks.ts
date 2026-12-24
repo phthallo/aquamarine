@@ -3,6 +3,7 @@ import type { AutoplanPlacement } from "../types";
 import { isLocal, localId, captureLines, headingContext } from "./shared";
 import { StoreCalendar } from "./calendar";
 import { isClosed } from "../task_status";
+import { restoredFields } from "../task_restore";
 
 export abstract class StoreTasks extends StoreCalendar {
   // One task per line the server will make, so an unsent capture of a list
@@ -89,6 +90,17 @@ export abstract class StoreTasks extends StoreCalendar {
     this.tasks.delete(id);
     this.dropSubtask(id);
     this.enqueueDelete({ kind: "task.delete", id });
+  }
+
+  // Makes a deleted task again, without its subtasks. The server never takes
+  // a deleted id back, so the task gets a new one, which `serverId` answers
+  // for the old.
+  async remakeTask(task: Task, attrs: Partial<Task> = {}) {
+    const made = await this.createTask({ ...restoredFields(task), ...attrs, status: isClosed(task) ? "inbox" : task.status });
+    if (task.status === "done") await this.completeTask(made.id);
+    else if (task.status === "wont_do") await this.wontDoTask(made.id);
+    this.remade.set(task.id, made.id);
+    return made;
   }
 
   async pauseTask(id: string) {

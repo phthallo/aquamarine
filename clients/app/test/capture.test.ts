@@ -4,6 +4,7 @@ import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
 import { fileEntry, unfile } from "../src/filing";
 import { CaptureChat } from "../src/capture";
+import { clearUndo, undoLast } from "../src/notify";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import { File as NodeFile } from "node:buffer";
@@ -365,7 +366,8 @@ describe("capture chat messages that ask for a workflow", () => {
 describe("capture chat checkbox lines with the AI on", () => {
   const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
   // Every POST in the order it was sent; the run can fail or never answer.
-  async function quickChat(actions: unknown[] = [], run: "answers" | "fails" | "hangs" = "answers") {
+  // `applies`: the server applies the first action, to the first task, during the run.
+  async function quickChat(actions: unknown[] = [], run: "answers" | "fails" | "hangs" | "applies" = "answers") {
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const server = fakeServer({ today: "2026-11-03", tasks: [], pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
     const ai = fakeAi(server, actions);
@@ -376,6 +378,13 @@ describe("capture chat checkbox lines with the AI on", () => {
       if (path === "/ai/settings") return new Response(JSON.stringify({ ai_enabled: true, providers: [provider], servers: [] }));
       if (path === "/ai/runs" && init.method === "POST" && run === "fails") return new Response(JSON.stringify({ error: "The provider is down." }), { status: 502 });
       if (path === "/ai/runs" && init.method === "POST" && run === "hangs") return new Promise<Response>(() => {});
+      if (path === "/ai/runs" && init.method === "POST" && run === "applies") {
+        const action = actions[0] as { id: string; arguments: { id?: string } };
+        action.arguments.id = server.state.tasks[0].id;
+        const answer = await ai.fetch(input, init);
+        await ai.fetch(`https://s/api/v1/ai/actions/${action.id}/apply`, { method: "POST" });
+        return answer;
+      }
       return ai.fetch(input, init);
     };
     const store = new Store(storage, { fetch });
@@ -420,6 +429,23 @@ describe("capture chat checkbox lines with the AI on", () => {
     expect(await store.ai.decide(store.ai.latest(action), "undo")).toBe(true);
     expect(server.state.tasks).toHaveLength(1);
     expect(server.state.tasks[0].title).toBe("cal mum tmrw arvo");
+    store.stop();
+  });
+
+  it("counts what the AI changed as part of the task on Undo, and keeps a task edited after that", async () => {
+    const correction = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { title: "Call mum" } };
+    const { store, server } = await quickChat([correction], "applies");
+    clearUndo();
+    await store.captureChat.send("- [ ] cal mum\n- [ ] pay rent");
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Call mum", "pay rent"]);
+    const rent = server.state.tasks.find((t: { title: string }) => t.title === "pay rent")!;
+    await store.updateTask(rent.id, { notes: "Ask for a receipt" });
+    await store.flush();
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["pay rent"]);
+    expect(store.captureChat.messages[0].tasks).toBe(1);
     store.stop();
   });
 

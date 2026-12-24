@@ -107,6 +107,9 @@ export interface Workspace {
   // The Widgets button and its tray, for the shell's header on wide screens.
   // A click on a tile adds the widget beside the main view.
   widgetPicker: HTMLElement;
+  // The route of the widget in the side pane with the keyboard, "" for one
+  // without a route, and null when the main view has it.
+  paneRoute(): string | null;
   // Whether a pane shown full screen covers the shell's header.
   full(): boolean;
   leaveFull(): void;
@@ -474,11 +477,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     changed({ structure: true });
     focusMain();
   }
+  // The widget pane in use, or null for the main view.
+  function activePane(): LeafNode | null {
+    const node = narrow() ? panes()[shownPane()] : lastPane;
+    return node?.type === "leaf" && leaves(layout).includes(node) ? node : null;
+  }
   // Closes the active tab of the pane in use: a widget pane's own tab,
   // closing the pane with its last one, or else the main view's tab.
   function closeActive() {
-    const node = narrow() ? panes()[shownPane()] : lastPane;
-    if (node?.type !== "leaf" || !leaves(layout).includes(node)) return closeTab(layout.active);
+    const node = activePane();
+    if (!node) return closeTab(layout.active);
     if (node.widgets.length <= 1) return closePane(node);
     removeWidget(layout, node, node.active);
     changed({ structure: true });
@@ -1050,6 +1058,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     main,
     switcher,
     widgetPicker,
+    paneRoute: () => {
+      const node = activePane();
+      if (!node) return null;
+      // Focus in the sidebar or the header is in no pane.
+      const at = document.activeElement;
+      if (!narrow() && at && at !== document.body && !at.closest(".leaf, [role=dialog]")) return null;
+      return routeFor(node.widgets[node.active]) ?? "";
+    },
     full: () => !!full(),
     leaveFull: () => setFull(null),
     tabs: () => (tick(), layout.tabs.map((tab, i) => ({ label: tabName(tab), active: i === layout.active }))),

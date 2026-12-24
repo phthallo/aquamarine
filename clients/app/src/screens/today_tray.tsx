@@ -16,7 +16,7 @@ import { EntryFiles } from "./entry_files";
 import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { attempt, notice, silentUndo } from "../notify";
+import { attempt, deleteMade, notice, Partly, silentUndo, taskEditedSince, undoEvent, type MadeTask } from "../notify";
 import { CaptureConsent, LinksConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Composer, loadPieces } from "../ui/composer";
@@ -475,13 +475,32 @@ export function DayTray(props: {
       }
     });
     if (!ok) return false;
-    const { uploads, links } = upload(files, "", (link, next) => changeTaskNotes(props.store, ids, (notes) => replaceLink(notes, link, next)));
+    let made: MadeTask[] = [];
+    // The app's own change to the notes doesn't count as an edit.
+    const { uploads, links } = upload(files, "", (link, next) => {
+      const kept = made.filter((m) => !m.edited());
+      changeTaskNotes(props.store, ids, (notes) => replaceLink(notes, link, next));
+      for (const m of kept) m.edited = taskEditedSince(props.store, m.id);
+    });
     const lines = [...links, ...addresses];
     if (lines.length) changeTaskNotes(props.store, ids, (notes) => [notes, ...lines].filter(Boolean).join("\n"));
-    const label = ids.length === 1 ? `Added task ${props.store.tasks.get(ids[0])?.title ?? ""}`.trim() : `Added ${ids.length} tasks`;
-    const undo = silentUndo(label, async () => {
-      for (const id of ids) await props.store.deleteTask(props.store.serverId(id));
-      props.store.attachments.stop(uploads);
+    made = ids.map((id) => ({ id, edited: taskEditedSince(props.store, id) }));
+    const task = (id: string) => props.store.tasks.get(props.store.serverId(id));
+    const label = (tasks: (Task | undefined)[]) => (tasks.length === 1 ? `Added task ${tasks[0]?.title ?? ""}`.trim() : `Added ${tasks.length} tasks`);
+    let undone: { of: MadeTask; task: Task }[] = [];
+    const undo = silentUndo(label(ids.map(task)), async () => {
+      const before = new Map(made.map((m) => [m, task(m.id)]));
+      const deleted = await deleteMade(props.store, made);
+      undone = deleted.flatMap((of) => { const task = before.get(of); return task ? [{ of, task }] : []; });
+      // A task that stays keeps its files.
+      if (deleted.length === made.length) props.store.attachments.stop(uploads);
+      return new Partly(made.length - deleted.length, label(deleted.map((m) => before.get(m))));
+      // Undo gave up files on their way, so a task with some isn't made again.
+    }, uploads.length ? undefined : async () => {
+      for (const { of, task } of undone) {
+        await props.store.remakeTask(task);
+        of.edited = taskEditedSince(props.store, of.id);
+      }
     });
     land(to, { kind: "task", ids, undo });
     return true;
@@ -491,7 +510,7 @@ export function DayTray(props: {
     const attrs = eventAttrs(props.store, r.event!);
     let id = "";
     if (!(await attempt(() => { id = props.store.createEvent(attrs); }))) return false;
-    const undo = silentUndo(`Added event ${attrs.title}`, () => props.store.deleteEvent(props.store.serverId(id)));
+    const undo = silentUndo(`Added event ${attrs.title}`, undoEvent(props.store, id));
     land(to, { kind: "event", id, attrs, undo });
     return true;
   }

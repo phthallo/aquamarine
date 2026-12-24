@@ -502,10 +502,11 @@ export abstract class StoreOutbox extends StoreSync {
     });
   }
 
-  // The id a record has on the server, for one made on this device.
+  // The id a record has on the server, for one made on this device, and the
+  // id of the task made again from a deleted one.
   serverId(id: string) {
     let current = id;
-    while (this.adopted.has(current)) current = this.adopted.get(current)!;
+    for (let next: string | undefined = id; next; next = this.remade.get(current) ?? this.adopted.get(current)) current = next;
     return current;
   }
 

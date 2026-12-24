@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { File as NodeFile } from "node:buffer";
 import { strToU8, zipSync } from "fflate";
-import { previewFiles, toChangeSet } from "../src/importers";
+import { applyPlan, previewFiles, toChangeSet, undoApplied } from "../src/importers";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
 import { emptyPreview, type ImportPreview } from "../src/importers/types";
 import { plannedViews } from "../src/importers/blueprint_views";
 import { validateManifest } from "../src/extensions/manifest";
@@ -115,6 +117,23 @@ describe("importers", () => {
       ]);
       expect(p.rejected.map((r) => r.reason)).toEqual(["canceled", "no-title"]);
     }
+  });
+
+  it("keeps on Undo a task edited since the import, with its project, and takes back the rest", async () => {
+    const server = fakeServer({ tasks: [], projects: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const project = (title: string, task: string) => ({ type: "project", attributes: { title, items: [{ type: "to-do", attributes: { title: task } }] } });
+    const p = await read([file("things.json", JSON.stringify([project("Move house", "Book van"), project("Garden", "Buy seeds")]))]);
+    const plan = await toChangeSet(p, await store.importWorkspace());
+    const undo = undoApplied(store, await applyPlan(store, plan, plan.rows.map((r) => r.id)), "Added 2 tasks");
+    await store.flush();
+    await store.updateTask([...store.tasks.values()].find((t) => t.title === "Book van")!.id, { due_on: "2027-01-05" });
+    await undo();
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Book van"]);
+    expect([...store.projects.values()].map((x) => x.name)).toEqual(["Move house"]);
+    store.stop();
   });
 
   it("reads plain Markdown: UTF-16 and byte order marks, macOS file names made NFC, and what is not text skipped", async () => {

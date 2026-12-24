@@ -39,7 +39,6 @@ import type { DirEntry, LocalFs } from "./platform";
 import { notice, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 import { fileName } from "./note_links";
-import { restoredFields } from "./task_restore";
 import { isClosed } from "./task_status";
 import { isSnoozed } from "./views/task_meta";
 import { dayOf, instant } from "./zone";
@@ -1329,12 +1328,7 @@ export class Vault extends EventTarget {
     const store = this.store;
     const made = new Map<string, string>();
     const restore = async (task: Task, parent?: string) => {
-      const attrs = restoredFields(task);
-      if (parent) attrs.parent_id = parent;
-      const copy = await store.createTask({ ...attrs, status: isClosed(task) ? "inbox" : task.status });
-      if (task.status === "done") await store.completeTask(copy.id);
-      else if (task.status === "wont_do") await store.wontDoTask(copy.id);
-      made.set(task.id, copy.id);
+      made.set(task.id, (await store.remakeTask(task, parent ? { parent_id: parent } : {})).id);
     };
     for (const { task } of deleted) await restore(task);
     for (const { subtasks } of deleted) {

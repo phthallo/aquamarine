@@ -6,7 +6,7 @@ import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
 import { entryLinks, LINK_LINE, linkEntry } from "./journal_links";
-import { errorText, notice } from "./notify";
+import { deleteMade, errorText, notice, Partly, taskEditedSince } from "./notify";
 import { parseCoreRef } from "./references";
 import { embedMarkdown, replaceLink, withFileBack, withFileLine, type Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
@@ -363,6 +363,7 @@ export class CaptureChat {
     this.onDisk.clear();
     this.runningWaiting = false;
     this.phoneTasks = [];
+    this.quickEdited.clear();
     this.channel?.close();
     this.channel = null;
     this.channelKey = null;
@@ -1454,6 +1455,7 @@ export class CaptureChat {
       return this.update(message);
     }
     message.quick = quickIds;
+    this.quickMade(message);
     const page = from && store.serverId(from.pageId);
     const journal = {
       ...(page && !isLocal(page) ? { journal_page_id: page, ...(from.anchor && { journal_anchor: from.anchor }) } : {}),
@@ -1669,6 +1671,8 @@ export class CaptureChat {
     }
     await this.settle(message, generation, before);
     if (store.stale(generation)) return;
+    // What the AI changed in them doesn't count as an edit.
+    this.quickMade(message);
     if (!message.workflow) await this.nothingToStart(message.id);
     await this.endRun(message);
   }
@@ -1733,19 +1737,26 @@ export class CaptureChat {
   }
 
   private saidTasks(added: { message: CaptureMessage; ids: string[] }[]) {
-    const count = added.reduce((n, { ids }) => n + ids.length, 0);
-    notice({ text: count === 1 ? "Added 1 task" : `Added ${count} tasks`, undo: { run: async () => {
-      for (const { message, ids } of added) await this.removeQuick(message, ids);
+    const said = (n: number) => (n === 1 ? "Added 1 task" : `Added ${n} tasks`);
+    const made = added.flatMap(({ message, ids }) => ids.map((id) => ({ id, message, edited: () => this.quickEdited.get(this.store.serverId(id))?.() ?? false })));
+    notice({ text: said(made.length), undo: { run: async () => {
+      // A create still being sent would otherwise be dropped from the queue
+      // here and saved on the server anyway.
+      if (made.some(({ id }) => isLocal(this.store.serverId(id)))) await this.store.flush();
+      const deleted = await deleteMade(this.store, made);
+      for (const { message } of added) {
+        const gone = made.filter((m) => m.message === message && deleted.includes(m)).length;
+        message.tasks = Math.max(0, message.tasks - gone);
+        this.update(message);
+      }
+      return new Partly(made.length - deleted.length, said(deleted.length));
     } } });
   }
-
-  private async removeQuick(message: CaptureMessage, ids: string[]) {
-    // A create still being sent would otherwise be dropped from the queue
-    // here and saved on the server anyway.
-    if (ids.some((id) => isLocal(this.store.serverId(id)))) await this.store.flush();
-    for (const id of ids) await this.store.deleteTask(this.store.serverId(id));
-    message.tasks = Math.max(0, message.tasks - ids.length);
-    this.update(message);
+  // By the id of a checkbox line's task: whether it was edited since the
+  // server, and then the AI, filled it in.
+  private quickEdited = new Map<string, () => boolean>();
+  private quickMade(message: CaptureMessage) {
+    for (const id of message.quick) this.quickEdited.set(id, taskEditedSince(this.store, id));
   }
 
   // Takes the message's text back out of the daily note. `openNote` adds an

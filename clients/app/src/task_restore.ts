@@ -6,6 +6,15 @@ const RESTORED_FIELDS = [
   "snoozed_until", "blocked_by"
 ] as const satisfies readonly (keyof Task)[];
 
+// The fields of a new task that an edit since would show in. The position
+// changes when others move, and the server picks the person when none was sent.
+export function madeFields(task: Task): Partial<Task> {
+  const fields: Partial<Task> = {};
+  for (const key of RESTORED_FIELDS) if (key !== "position") (fields as Record<string, unknown>)[key] = task[key] ?? null;
+  if (task.assignee_id) fields.assignee_id = task.assignee_id;
+  return fields;
+}
+
 // The fields a deleted task is made again with. The server gives the new
 // task its own id, and a done task is made open first, then completed.
 export function restoredFields(task: Task): Partial<Task> {

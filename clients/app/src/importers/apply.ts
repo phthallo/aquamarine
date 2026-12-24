@@ -5,6 +5,7 @@
 // subtasks, routines and workflows through the usual writes; saved views
 // last, in one write to the member's preference.
 import { renameLinks } from "../attachments";
+import { Partly, taskEditedSince } from "../notify";
 import type { Store } from "../store";
 import { addViews, removeViews } from "../views/generic/saved";
 import type { NewPage } from "../store/imports";
@@ -95,15 +96,22 @@ export async function applyPlan(store: Store, plan: ChangeSetPlan, ticked: strin
   return done;
 }
 
-// Takes back what `applyPlan` made: notes before the folders that hold
-// them, inner ones first. Workflows are paused, as only uninstalling an
-// extension deletes its workflows. Files added as attachments stay; a later
-// import of the same files adds nothing.
-export async function undoApplied(store: Store, done: Applied, pauseWorkflow?: (id: string) => Promise<unknown>) {
-  for (const id of done.workflows) await pauseWorkflow?.(id);
-  for (const id of done.routines) await store.deleteRoutine(store.serverId(id));
-  for (const id of done.tasks) await store.deleteTask(store.serverId(id));
-  for (const id of done.projects) await store.deleteProject(store.serverId(id));
-  for (const id of [...done.pages].reverse()) await store.archivePage(id);
-  await removeViews(store, done.views);
+// Called right after `applyPlan`: answers how to take back what it made,
+// notes before the folders that hold them, inner ones first. A task edited
+// since stays, with its project. Workflows are paused, as only uninstalling
+// an extension deletes its workflows. Files added as attachments stay; a
+// later import of the same files adds nothing.
+export function undoApplied(store: Store, done: Applied, text: string, pauseWorkflow?: (id: string) => Promise<unknown>) {
+  const tasks = done.tasks.map((id) => ({ id, edited: taskEditedSince(store, id) }));
+  return async () => {
+    const kept = tasks.filter((t) => t.edited());
+    const used = new Set(kept.map((t) => store.serverId(store.tasks.get(store.serverId(t.id))?.project_id ?? "")));
+    for (const id of done.workflows) await pauseWorkflow?.(id);
+    for (const id of done.routines) await store.deleteRoutine(store.serverId(id));
+    for (const { id } of tasks.filter((t) => !kept.includes(t))) await store.deleteTask(store.serverId(id));
+    for (const id of done.projects) if (!used.has(store.serverId(id))) await store.deleteProject(store.serverId(id));
+    for (const id of [...done.pages].reverse()) await store.archivePage(id);
+    await removeViews(store, done.views);
+    return new Partly(kept.length, text);
+  };
 }

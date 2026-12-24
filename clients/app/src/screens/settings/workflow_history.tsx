@@ -12,7 +12,7 @@ import type { Workflow, WorkflowAttrs } from "../../types";
 import { diffText } from "../../text_diff";
 import { fmtDay, fmtTime, noteTitle } from "../../format";
 import { dayOf } from "../../zone";
-import { attempt, EditedSince, errorText, notice, Refused, undoNote } from "../../notify";
+import { attempt, EditedSince, errorText, notice, Partly, Refused, runAll, undoNote } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { blocksHint, type Names } from "./workflow_blocks";
@@ -137,9 +137,16 @@ export async function importWorkflows(store: Store, reload: () => unknown) {
   }
   if (made.length) {
     void reload();
-    undoNote(made.length === 1 ? `Added ${made[0].name}` : `Added ${made.length} workflows`, async () => {
-      for (const w of made) await store.api.deleteWorkflow(w.id);
+    const added = (list: Workflow[]) => (list.length === 1 ? `Added ${list[0].name}` : `Added ${list.length} workflows`);
+    undoNote(added(made), async () => {
+      const current = new Map((await store.api.workflows()).map((w) => [w.id, settingsOf(w)]));
+      const deleted = await runAll(made, async (w) => {
+        const now = current.get(w.id);
+        if (now && changedKeys(now, settingsOf(w)).length) throw new EditedSince("undo");
+        await store.api.deleteWorkflow(w.id);
+      });
       await reload();
+      return new Partly(made.length - deleted.length, added(deleted), "workflow");
     });
   }
   if (refused.length) notice({ kind: "failed", text: `Not added: ${refused.join("; ")}` });

@@ -93,6 +93,36 @@ describe("paste offers", () => {
     t.done();
   });
 
+  it("keep on Undo a task and an event edited since, and take back the others", async () => {
+    const before = "- book flights\n- pack charger";
+    const t = await setUp(before);
+    await t.open(before);
+    pick("2 tasks");
+    await vi.waitFor(() => expect(t.note.body).toContain("task-"));
+    await t.store.flush();
+    const linked = t.note.body.split("\n");
+    const task = fromNote(t.server.state.tasks).find((x) => x.title === "pack charger") as Made & { id: string };
+    await t.store.updateTask(task.id, { due_on: "2026-12-22" });
+    await undoLast();
+    await t.store.flush();
+    expect(document.getElementById("note")!.firstChild!.textContent).toBe("Undone, except 1 task edited since.");
+    expect(t.note.body).toBe(["- book flights", linked[1]].join("\n"));
+    expect(fromNote(t.server.state.tasks).map((x) => x.title)).toEqual(["pack charger"]);
+
+    await t.open("Dentist on Monday at 3pm");
+    pick(chips()[1]!);
+    await t.store.flush();
+    const event = fromNote(t.server.state.events)[0] as Made & { id: string };
+    await t.store.calendar("2026-12-21", "2026-12-21");
+    await t.store.updateEvent(event.id, { title: "Dentist, bring x-rays" });
+    await t.store.flush();
+    await undoLast();
+    await t.store.flush();
+    expect(document.getElementById("note")!.firstChild!.textContent).toBe("This was edited after the change, so undo would lose that edit.");
+    expect(fromNote(t.server.state.events).map((e) => e.title)).toEqual(["Dentist, bring x-rays"]);
+    t.done();
+  });
+
   it("make one task of a line that names several days", async () => {
     const t = await setUp("- pay rent friday, call mum monday\n- milk");
     await t.open("- pay rent friday, call mum monday\n- milk");

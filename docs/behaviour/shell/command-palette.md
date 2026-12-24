@@ -87,7 +87,7 @@ Enter or a click closes the palette, then runs the row. When Enter is pressed on
 
 **Other devices and members.** None.
 
-**History and undo.** "Undo" and "Redo" walk the same list of changes as Mod+Z and Mod+Shift+Z outside a text field, and say "Nothing to undo" or "Nothing to redo" at its end.
+**History and undo.** "Undo" and "Redo" walk the same list of changes as Mod+Z and Mod+Shift+Z outside a text field, and say "Nothing to undo" or "Nothing to redo" at its end. In a note they reach only that note's changes, as the keys do ([actions and input](../foundations/actions-and-input.md)).
 
 **Containers.** "Switch to <name>" for each other workspace and "New workspace", kind "Workspace".
 
