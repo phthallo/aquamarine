@@ -520,12 +520,12 @@ export class EditedSince extends Error {
 }
 
 // What the undo or redo of a set of changes answers: how many it left as
-// they were, each edited since, and the words for the others.
-class Partly {
-  constructor(readonly kept: number, readonly text: string) {}
+// they were, each edited since, the words for the others, and what they are.
+export class Partly {
+  constructor(readonly kept: number, readonly text: string, readonly unit = "task") {}
 }
 
-export const exceptText = (done: "Undone" | "Redone", kept: number) => `${done}, except ${kept === 1 ? "1 task" : `${kept} tasks`} edited since.`;
+export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task") => `${done}, except ${kept === 1 ? `1 ${unit}` : `${kept} ${unit}s`} edited since.`;
 
 // `attempt` for an undo or redo, which answers what to say, or null when it
 // did nothing. A change that failed goes back on `list` to be tried again.
@@ -534,10 +534,11 @@ export const exceptText = (done: "Undone" | "Redone", kept: number) => `${done},
 async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[], at: number, change: Change) {
   let refused = false;
   let kept = 0;
+  let unit: string | undefined;
   const ran = await attempt(async () => {
     try {
       const answer = await run();
-      if (answer instanceof Partly) ({ kept, text: change.text } = answer);
+      if (answer instanceof Partly) ({ kept, unit, text: change.text } = answer);
     } catch (e) {
       refused = e instanceof EditedSince;
       throw e;
@@ -545,7 +546,7 @@ async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[
   });
   if (!ran && !refused) list.splice(Math.min(at, list.length), 0, change);
   if (!ran) return null;
-  return kept ? exceptText(done, kept) : `${done}: ${change.text}`;
+  return kept ? exceptText(done, kept, unit) : `${done}: ${change.text}`;
 }
 
 // Several changes as one: undone newest first, redone in order. One edited

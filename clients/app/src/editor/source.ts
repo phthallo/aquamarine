@@ -1,7 +1,8 @@
-import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, type Extension } from "@codemirror/state";
+import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, Transaction, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, keymap, placeholder, type DecorationSet, type KeyBinding, type ViewUpdate } from "@codemirror/view";
 import { regions } from "../columns";
 import { calloutHeader, calloutType } from "../callout";
+import { lines, matches } from "../text_merge";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { indentUnit, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -169,15 +170,43 @@ export function createSource(parent: HTMLElement, doc: string, options: { placeh
   });
 }
 
-// Replaces the text with `doc` by changing only the span that differs, so
-// the cursor stays put when the property fields change the frontmatter.
+// The part of `old`, which starts at `at`, that differs from `next`.
+function changed(at: number, old: string, next: string) {
+  let start = 0;
+  while (start < old.length && start < next.length && old[start] === next[start]) start++;
+  let endA = old.length;
+  let endB = next.length;
+  while (endA > start && endB > start && old[endA - 1] === next[endB - 1]) { endA--; endB--; }
+  return { from: at + start, to: at + endA, insert: next.slice(start, endB) };
+}
+
+// Replaces the text with `doc` by changing only what differs in each run of
+// changed lines, so the cursor and the match that find shows stay put. The
+// editor keeps every line break as \n.
 export function syncSource(view: EditorView, doc: string) {
   const current = view.state.doc.toString();
-  if (current === doc) return;
-  let start = 0;
-  while (start < current.length && start < doc.length && current[start] === doc[start]) start++;
-  let endA = current.length;
-  let endB = doc.length;
-  while (endA > start && endB > start && current[endA - 1] === doc[endB - 1]) { endA--; endB--; }
-  view.dispatch({ changes: { from: start, to: endA, insert: doc.slice(start, endB) } });
+  const text = doc.replace(/\r\n?/g, "\n");
+  if (current === text) return;
+  const a = lines(current);
+  const b = lines(text);
+  // Null for texts too different to compare by line: then it is one run.
+  const kept = matches(a, b) ?? new Map<number, number>();
+  const changes: ReturnType<typeof changed>[] = [];
+  let old = "";
+  let at = 0;
+  let next = 0;
+  const run = (end: number) => {
+    const insert = b.slice(next, end).join("");
+    if (old || insert) changes.push(changed(at, old, insert));
+  };
+  a.forEach((line, i) => {
+    const same = kept.get(i);
+    if (same === undefined) { old += line; return; }
+    run(same);
+    at += old.length + line.length;
+    old = "";
+    next = same + 1;
+  });
+  run(b.length);
+  view.dispatch({ changes, annotations: Transaction.remote.of(true) });
 }

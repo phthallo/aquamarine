@@ -1,0 +1,53 @@
+/* Find and replace in a note (screens/note_find.tsx). The slot takes no room;
+   its card hangs under the note's toolbar and stays 8px from the top of the
+   pane once the note is scrolled. */
+.find-slot { position: sticky; top: calc(var(--find-stick, 8px) - var(--find-under, 0px)); z-index: var(--z-sticky); height: 0; }
+.find-card { position: absolute; top: var(--find-under, 0px); display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--bg); box-shadow: var(--shadow); }
+/* Below the button that leaves writing mode. */
+:root[data-writing] .find-slot { --find-stick: calc(48px + var(--safe-top)); }
+.find-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.find-row > :is(button, .icon-btn) { flex: none; }
+.find-row > input, .find-field { flex: 1; min-width: 0; }
+.find-row input { padding-inline: 8px 0; }
+.find-field { position: relative; display: flex; align-items: center; border-radius: var(--radius); background: var(--field-fill); }
+.find-field:focus-within { background: var(--field-fill-on); }
+.find-field input { flex: 1; width: auto; min-width: 0; background: none; }
+.find-count { flex: none; padding: 0 4px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.note-find .icon-btn:disabled { opacity: 0.4; }
+.prose[tabindex="-1"]:focus { outline: none; }
+
+/* Above the keyboard or the bottom bar. */
+.find-sheet.uc-sheet-panel[data-side] { bottom: max(var(--kb-inset), var(--bnav-h, 0px), var(--safe-bottom)); gap: 8px; padding: 16px 12px 12px; border-top: 1px solid var(--line); }
+/* The editor's toolbar takes the same place, over the sheet. */
+:root:has(.find-sheet) .format-menu.docked { display: none; }
+.find-sheet .uc-sheet-head { align-items: center; gap: 4px; }
+.find-sheet .find-row { gap: 4px; }
+@media (pointer: coarse) {
+  .note-find :is(button, .icon-btn, input) { min-height: 44px; }
+  .note-find .icon-btn { min-width: 44px; }
+}
+
+.find-hit { background: color-mix(in srgb, var(--warn) 24%, transparent); }
+.find-hit.find-now { background: var(--accent); }
+/* Over a link's own colours, which are too faint on both. */
+.doc .find-hit.find-hit:not(.find-now), .find-hit:not(.find-now) *, .raw-block[data-find] :is(a, code) { color: var(--ink); }
+.doc .find-hit.find-hit.find-now, .find-hit.find-now * { color: var(--accent-ink, #fff); text-decoration-color: currentColor; }
+/* The two backgrounds are close to each other in dark mode. */
+:is(.find-now, .url-label:has(+ .find-now)) { outline: 2px solid var(--ink); }
+::highlight(find-hit) { background-color: color-mix(in srgb, var(--warn) 24%, transparent); color: var(--ink); }
+::highlight(find-now) { background-color: var(--accent); color: var(--accent-ink, #fff); text-decoration: underline 2px; }
+/* Text the editor can't mark: a link shown by its readable label, a block
+   shown from its Markdown, and a callout's title. */
+.url-label:has(+ .find-hit) { background: color-mix(in srgb, var(--warn) 24%, transparent); color: var(--ink); }
+.url-label:has(+ .find-now) { background: var(--accent); color: var(--accent-ink, #fff); }
+:is(.raw-block[data-find], [data-find] > .callout-title .callout-name) { background: color-mix(in srgb, var(--warn) 24%, transparent); color: var(--ink); }
+:is(.raw-block[data-find="now"], [data-find="now"] > .callout-title .callout-name) { outline: 2px solid var(--ink); outline-offset: 2px; }
+@supports not (color: color-mix(in srgb, red, red)) {
+  :is(.find-hit:not(.find-now), .url-label:has(+ .find-hit:not(.find-now)), .raw-block[data-find], [data-find] > .callout-title .callout-name) { background: var(--warn-bg); }
+  ::highlight(find-hit) { background-color: var(--warn-bg); }
+}
+:root[data-eink="on"] :is(.find-hit:not(.find-now), .url-label:has(+ .find-hit:not(.find-now))) { background: none; text-decoration: underline 2px; text-underline-offset: 3px; }
+:root[data-eink="on"] :is(.find-now, .url-label:has(+ .find-now)) { background: var(--ink); }
+:root[data-eink="on"] :is(.doc .find-hit.find-hit.find-now, .find-hit.find-now *, .url-label:has(+ .find-now)) { color: var(--bg); }
+:root[data-eink="on"] ::highlight(find-hit) { background-color: transparent; text-decoration: underline 2px; }
+:root[data-eink="on"] ::highlight(find-now) { background-color: var(--ink); color: var(--bg); }

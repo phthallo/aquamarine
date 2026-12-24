@@ -8,6 +8,8 @@ import { active, createState, createView, insertBlock, markRange, replaceState, 
 import { markPulse } from "../editor/pulse";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersPlugin } from "../editor/paste_rich";
+import type { Finder } from "../editor/find";
+import { richFinder } from "../editor/find_rich";
 import { slashAt, slashHint, textBeforeCaret, triggerHint } from "../editor/slash";
 import { triggerInsert } from "../editor/triggers";
 import { codeHighlight } from "../editor/code_highlight_rich";
@@ -114,7 +116,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -255,10 +257,18 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     inCode: () => !!view?.state.selection.$from.parent.type.spec.code,
     focus: () => view?.focus()
   });
+  // The name shown for a link to a record until its own is read.
+  const savedPill = (href: string, saved: string) => {
+    const ref = parseAnyRef(href);
+    return ref && props.references ? props.references.saved(ref.extensionId, ref.recordId, saved) : { text: saved, icon: null };
+  };
+  // Auto makes no records from lines that a replacement changed.
+  const find = richFinder((node) => savedPill(node.attrs.href, node.attrs.label).text, (change) => suggestions.outside(change));
   const options = {
     placeholder: "Start writing",
     exists: (title: string) => props.exists(title),
     plugins: [
+      find.plugin,
       pasteOffersPlugin(paste),
       richSuggestions(suggestions.hooks),
       slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } }),
@@ -356,12 +366,14 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     if (!shown) requestAnimationFrame(() => { if (view && menu() && menuEl?.isConnected) place(view); });
   }
 
-  // Scrolls the caret above the docked toolbar when it would sit under it.
+  // Scrolls the caret above the docked toolbar, or the find sheet that takes
+  // its place, when it would sit under it.
   function clearCaret(v: RichView) {
-    if (!menuEl || !v.hasFocus()) return;
+    const bar = document.querySelector(".find-sheet") ?? menuEl;
+    if (!bar || !v.hasFocus()) return;
     let caret: { bottom: number };
     try { caret = v.coordsAtPos(v.state.selection.head); } catch { return; }
-    const over = caret.bottom + 8 - menuEl.getBoundingClientRect().top;
+    const over = caret.bottom + 8 - bar.getBoundingClientRect().top;
     if (over <= 0) return;
     const parent = scrollParent(v.dom);
     if (parent) parent.scrollTop += over;
@@ -681,10 +693,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         const ref = parseAnyRef(href);
         return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve({ text: saved, icon: null });
       },
-      referenceSaved: (href, saved) => {
-        const ref = parseAnyRef(href);
-        return ref && props.references ? props.references.saved(ref.extensionId, ref.recordId, saved) : { text: saved, icon: null };
-      }
+      referenceSaved: savedPill
     });
     view.dom.addEventListener("blur", (e) => {
       picker.close();
@@ -731,6 +740,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const stopEditing = props.attachments?.editing(noteEdit);
     if (stopEditing) onCleanup(stopEditing);
     props.ref?.(() => view?.focus());
+    props.findRef?.(find.finder);
+    onCleanup(() => props.findRef?.(null));
   });
 
   // A body changed outside the editor (the property fields, a sync) is
