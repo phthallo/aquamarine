@@ -1125,6 +1125,8 @@ export interface AiRun {
   prompt: string;
   reply: string | null;
   status: "running" | "done" | "failed" | "cancelled";
+  // What a running run is doing now, such as "Reading 3 notes".
+  step?: string | null;
   error: string | null;
   // Only on a failed run, and not on one from before it was saved.
   failure?: RunFailure;

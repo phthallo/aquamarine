@@ -27,6 +27,8 @@ export interface WorkItem {
   // The summaries of the changes the run has made, oldest first.
   steps: string[];
   step_count: number;
+  // What a run is doing now, such as "Reading 3 notes".
+  step?: string | null;
   // Only on a task in the member's own browser.
   browser?: BrowserTask | null;
 }

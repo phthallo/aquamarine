@@ -136,6 +136,8 @@ fn working_notice(env: &Env) -> Outcome {
     next_is(&mut scoped, "changes")?;
     next_is(&mut lee, "changes")?;
 
+    env.exec(sqlx::query("UPDATE ai_runs SET step = 'Reading a note' WHERE id = $1").bind(run))?;
+    next_is(&mut mine, "working")?;
     env.exec(
         sqlx::query(
             "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, \

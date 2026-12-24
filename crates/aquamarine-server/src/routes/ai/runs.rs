@@ -120,7 +120,7 @@ const FILE_AUTONOMY: &[&str] = &["off", "suggest", "ask", "auto"];
 const DESTINATIONS_LIMIT: usize = 500;
 const DESTINATION_TITLE_LIMIT: usize = 200;
 
-const COLUMNS: &str = "id, conversation_id, prompt, reply, status, error, failure, question, context, blocks, created_at";
+const COLUMNS: &str = "id, conversation_id, prompt, reply, status, error, failure, step, question, context, blocks, created_at";
 
 text_column! {
     /// Where an AI run stands.
@@ -141,6 +141,7 @@ struct AiRun {
     status: RunStatus,
     error: Option<String>,
     failure: Option<Value>,
+    step: Option<String>,
     question: Option<Value>,
     context: Value,
     blocks: Value,
@@ -181,6 +182,13 @@ impl AiRun {
         out.insert("error".into(), json!(self.error));
         if let Some(failure) = &self.failure {
             out.insert("failure".into(), failure.clone());
+        }
+        if let Some(step) = self
+            .step
+            .as_ref()
+            .filter(|_| self.status == RunStatus::Running)
+        {
+            out.insert("step".into(), json!(step));
         }
         out.insert("question".into(), json!(question));
         let mut answer = blocks::answer(

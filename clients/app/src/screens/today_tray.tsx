@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
 import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
-import { groupActions, isSentNotification, sentText } from "../ai_session";
+import { busyLine, groupActions, isSentNotification, sentText } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -181,8 +181,8 @@ export function DayTray(props: {
     }
   });
   // The folded reply as one line: what became of its changes, else what it is.
-  const summaryOf = (run: AiRun): { text: string; error?: boolean } => {
-    if (run.status === "running") return { text: "Working…" };
+  const summaryOf = (run: AiRun): Summary => {
+    if (run.status === "running") return { text: "Working…", step: busyLine(run) };
     if (run.status === "failed") return { text: "Not finished", error: true };
     const latest = run.actions.map((a) => store().ai.latest(a));
     const actions = latest.filter((a) => !isSentNotification(a));
@@ -757,12 +757,16 @@ function WorkflowLine(props: { store: Store; nav: Pick<Nav, "go">; id: string; a
 // or task box, and shows a link as its words.
 const LIST_MARKER = /^[-*+]\s+(?:\[[ xX]\]\s+)?/;
 
+// `step` is what a running reply shows in place of `text`. The log is a live
+// region, so a screen reader gets the text, which stays the same.
+type Summary = { text: string; step?: string; error?: boolean };
+
 // Whether an entry's reply shows under it, and the line that stands for it
 // while folded.
 interface Fold {
   open: () => boolean;
   toggle: () => void;
-  summary: () => { text: string; error?: boolean };
+  summary: () => Summary;
   undo: () => { label: string; run: () => Promise<void> } | null;
 }
 
@@ -878,7 +882,11 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
             const entry = e.currentTarget.closest(".tray-entry");
             if (f().open()) requestAnimationFrame(() => entry?.scrollIntoView?.({ block: "nearest" }));
           }}>
-            <Show when={f().open()} fallback={<><span class="sr-only">Reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}: </span>{f().summary().text}</>}>
+            <Show when={f().open()} fallback={<><span class="sr-only">Reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}: </span>
+              <Show when={f().summary().step} fallback={f().summary().text}>{(step) => (
+                <><span class="sr-only">{f().summary().text}</span><span class="tray-ai-step" aria-hidden="true" title={step()}>{step()}</span></>
+              )}</Show>
+            </>}>
               Hide<span class="sr-only"> reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}</span>
             </Show>
             <ChevronDown size={14} aria-hidden="true" />

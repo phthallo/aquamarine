@@ -59,6 +59,8 @@
 .uc-work-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .uc-work-steps > li { overflow-wrap: anywhere; }
 .uc-work-steps > li[aria-current="step"] { color: var(--ink); }
+/* One line in the widget, whose rows keep their height as the step changes. */
+.working-widget .uc-work-steps > li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Runs that ended (FinishedRow). */
 .uc-work-ended { width: calc(100% + 2 * var(--uc-work-inset)); height: var(--uc-ended-one); padding-block: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; align-content: center; }

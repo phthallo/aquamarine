@@ -88,6 +88,9 @@ fn steps_run_on_device(env: &Env) -> Outcome {
     )?;
     let first = ws.post(&calls, step_call(0, "tasks_create", venue.clone(), &[]))?;
     first.same("/results/0/is_error", json!(false))?;
+    // The device's model works on, and nothing tells the server when.
+    ws.get(&format!("/ai/runs/{run}"))?
+        .same("/step", Value::Null)?;
     let made = first
         .at("/results/0/content")
         .as_str()

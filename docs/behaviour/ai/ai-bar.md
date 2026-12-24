@@ -56,7 +56,7 @@ An empty input does nothing on Enter. Shift+Enter adds a line. Leaving ask mode 
 
 ### Becoming extended
 
-Enter sends the prompt, the chosen context and the records to the user's model provider through the server. The card shows "Working…" with a "Stop" button. The run is stored on the server as part of a conversation of at most 30 messages; past that the server refuses with "This conversation is long enough; start a new one." A prompt is cut to 8,000 characters. A user can send 30 run requests a minute, refused ones included; past that the server answers 429 "Too many requests. Try again in a minute."
+Enter sends the prompt, the chosen context and the records to the user's model provider through the server. The card shows "Working…" with a "Stop" button. While the model uses a tool, that line says what it is doing, such as "Searching Gmail…" or "Reading 3 notes…", and never what it searches for. Each step replaces the one before, and "Working…" comes back when the model writes, and in a run on this device as soon as the tool has answered. A step too long for the line is cut with an ellipsis, and "Stop" stays in its place. A screen reader hears the line at most once in 4 seconds. The run is stored on the server as part of a conversation of at most 30 messages; past that the server refuses with "This conversation is long enough; start a new one." A prompt is cut to 8,000 characters. A user can send 30 run requests a minute, refused ones included; past that the server answers 429 "Too many requests. Try again in a minute."
 
 ### While extended
 

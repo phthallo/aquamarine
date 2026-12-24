@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor } from "solid-js";
 import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -6,7 +6,7 @@ import { keepEnd } from "~/lib/keep_end";
 import type { Store } from "../store";
 import type { AiRun } from "../types";
 import type { Nav } from "./shell";
-import type { Thread } from "../ai_session";
+import { busyLine, type Thread } from "../ai_session";
 import { useStore } from "../solid";
 import { Answer, AnswerAnnouncer, QueuedList, RunError, type ContextPart } from "./ai_bar";
 import { screenContext } from "../screen_context";
@@ -29,6 +29,29 @@ function titleOf(store: Store, kind: string, id: string) {
   if (kind === "event") return store.cachedEvents().find((e) => e.id === id)?.title;
   const page = kind === "page" && store.pages.get(id);
   return page ? noteTitle(page) : undefined;
+}
+
+const STEP_GAP_MS = 4000;
+
+// Reads out what the run is doing, at most once in STEP_GAP_MS, and nothing
+// once it ended: the answer is read out then.
+function StepAnnouncer(props: { line: () => string }) {
+  const [text, setText] = createSignal("");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = -Infinity;
+  const say = () => {
+    timer = undefined;
+    if (untrack(text) === props.line()) return;
+    last = Date.now();
+    setText(props.line());
+  };
+  const cancel = () => { clearTimeout(timer); timer = undefined; };
+  createEffect(on(createMemo(() => props.line()), (line) => {
+    if (!line) { cancel(); setText(""); }
+    else if (!timer) timer = setTimeout(say, Math.max(0, last + STEP_GAP_MS - Date.now()));
+  }));
+  onCleanup(cancel);
+  return <p class="sr-only" role="status">{text()}</p>;
 }
 
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
@@ -74,8 +97,9 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         </div>
       )}</Show>
       <AnswerAnnouncer run={() => runs().at(-1)} />
+      <StepAnnouncer line={() => busy() ? busyLine(runs().at(-1)) : ""} />
       <Show when={busy()}>
-        <p class="ai-busy" role="status">Working… <Show when={!props.whole}><Button variant="ghost" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(props.thread.id)}>Stop</Button></Show></p>
+        <p class="ai-busy"><span class="ai-step" title={busyLine(runs().at(-1))}>{busyLine(runs().at(-1))}</span><Show when={!props.whole}><Button variant="ghost" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(props.thread.id)}>Stop</Button></Show></p>
       </Show>
       <QueuedList store={props.store} thread={props.thread} />
       <Show when={(store(), props.thread.error)}>{(error) => <p class="ai-error" role="alert">{error()}</p>}</Show>

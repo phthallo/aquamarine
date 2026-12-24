@@ -44,7 +44,7 @@ use super::toolbox::call_tool::CALL_TOOL;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::workspace::versions::{self, Overwrite};
 use super::{
-    actions, ask, executor, existing_records, extension_tools, fixed_step, servers, workspace,
+    actions, ask, executor, existing_records, extension_tools, fixed_step, servers, step, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -1510,6 +1510,15 @@ impl Calls<'_> {
         let (pool, ws, run, reads) = (self.pool, self.ws, self.run, self.reads);
         // From here on, a `call_tool` is the call of the tool it names.
         let made: Vec<Call> = made.into_iter().map(|c| self.tools.meant(c)).collect();
+        let doing: Vec<_> = made
+            .iter()
+            .map(|call| {
+                let tool = self.tools.find(&call.name)?;
+                (!blocks::is_display(&tool.name)).then(|| (tool, step::about(&call.input)))
+            })
+            .collect();
+        let doing = step::lines(&doing);
+        let mut written: Option<&String> = None;
         let mut calls: Vec<(usize, &Call)> = made.iter().enumerate().collect();
         // A keyed run's reads of a turn run first, so that a search or a
         // save asked for in the same turn is judged as made after them.
@@ -1523,6 +1532,10 @@ impl Calls<'_> {
         for (at, call) in calls {
             order.push(at);
             still_running(pool, run.id).await?;
+            if let Some(line) = doing[at].as_ref().filter(|line| written != Some(line)) {
+                step::store(&mut conn, run.id, line).await;
+                written = Some(line);
+            }
             if call.name == FIND_TOOLS {
                 let (text, error) = self.tools.find_tools(&call.input);
                 results.push(result(&call.id, text, error));
@@ -1910,7 +1923,8 @@ pub(crate) async fn device_calls(
         });
         sqlx::query(
             "UPDATE ai_runs SET context = jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
-             '{device_saved_after_read}', $4), updated_at = $3 WHERE id = $1 AND status = 'running'",
+             '{device_saved_after_read}', $4), step = NULL, updated_at = $3 \
+             WHERE id = $1 AND status = 'running'",
         )
         .bind(id)
         .bind(calls.seen.notes.stored_json())
@@ -2214,9 +2228,13 @@ async fn request(
     let provider = provider.clone();
     let (sender, receiver) = watch::channel(String::new());
     let (ended, end) = oneshot::channel();
-    let writer = partial
-        .live
-        .then(|| tokio::spawn(write_partial(pool.clone(), run, receiver, end)));
+    let writer = tokio::spawn(write_partial(
+        pool.clone(),
+        run,
+        partial.live,
+        receiver,
+        end,
+    ));
     let stop = Arc::new(AtomicBool::new(false));
     let watcher = tokio::spawn(watch_cancel(pool.clone(), run, stop.clone()));
     let stopped = stop.clone();
@@ -2251,9 +2269,7 @@ async fn request(
     // The writer is awaited, not aborted, so that none of its writes can
     // land after the ones below.
     let _ = ended.send(());
-    if let Some(writer) = writer {
-        let _ = writer.await;
-    }
+    let _ = writer.await;
     let answer = match answer {
         Ok(Ok(turn)) => return Ok(turn),
         Ok(Err(_)) if stopped.load(Ordering::Relaxed) => return Err(Stop::Cancelled),
@@ -2333,11 +2349,14 @@ async fn watch_cancel(pool: PgPool, run: Uuid, stop: Arc<AtomicBool>) {
     }
 }
 
-/// Stores the turn's reply text so far until `end` fires. A failed write is
-/// skipped: the next one, or the run's final update, replaces it.
+/// Stores the turn's reply text so far until `end` fires. The first text also
+/// ends the step, and that is all it does when the text is not shown `live`.
+/// A failed write is skipped: the next one, or the run's final update,
+/// replaces it.
 async fn write_partial(
     pool: PgPool,
     run: Uuid,
+    live: bool,
     mut receiver: watch::Receiver<String>,
     mut end: oneshot::Receiver<()>,
 ) {
@@ -2359,15 +2378,18 @@ async fn write_partial(
             conn = pool.acquire() => conn,
         };
         if let Ok(mut conn) = conn {
-            let _ = sqlx::query(
-                "UPDATE ai_runs SET reply = $2, updated_at = $3 \
+            let written = sqlx::query(
+                "UPDATE ai_runs SET reply = COALESCE($2, reply), step = NULL, updated_at = $3 \
                  WHERE id = $1 AND status = 'running'",
             )
             .bind(run)
-            .bind(&text)
+            .bind(live.then_some(&text))
             .bind(time::now())
             .execute(&mut *conn)
             .await;
+            if !live && written.is_ok() {
+                return;
+            }
         }
         tokio::select! {
             _ = &mut end => return,

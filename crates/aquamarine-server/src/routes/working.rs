@@ -175,7 +175,7 @@ async fn index(
                WHEN r.workflow_id IS NOT NULL THEN 'workflow' ELSE 'run' END AS kind, \
              r.id, r.created_at AS at, r.prompt, r.context, w.name AS workflow, ag.name AS agent, \
              (SELECT count(*) FROM ai_runs s WHERE s.session_id = r.session_id) AS number, \
-             NULL::timestamp AS next_at \
+             NULL::timestamp AS next_at, r.step \
            FROM ai_runs r \
            LEFT JOIN workflows w ON w.id = r.workflow_id \
            LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
@@ -183,7 +183,7 @@ async fn index(
            UNION ALL \
            SELECT 'waiting', w.id, w.session_next_at, '', '{{}}'::jsonb, w.name, ag.name, \
              (SELECT count(*) FROM ai_runs s WHERE s.session_id = w.session_id) + 1, \
-             w.session_next_at \
+             w.session_next_at, NULL \
            FROM workflows w \
            LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
            WHERE {waiting} \
@@ -279,6 +279,7 @@ async fn index(
         lines.reverse();
         item["steps"] = json!(lines);
         item["step_count"] = json!(count);
+        item["step"] = json!(row.try_get::<Option<String>, _>("step")?);
         items.push(item);
     }
     let next = more

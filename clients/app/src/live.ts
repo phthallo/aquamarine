@@ -16,6 +16,8 @@ export interface RunPiece {
   error: string | null;
   // How many changes the run has proposed or made so far.
   actions: number;
+  // What it is doing now, in the server's words; null while it writes.
+  step?: string | null;
   at: number;
   text: string;
 }
