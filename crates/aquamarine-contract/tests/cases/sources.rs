@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::ai::{enabled, finished, free_port, listen_raw};
 use super::notifications::listed;
+use super::settings::Delivery;
 use super::slack::http;
 use super::{Case, case};
 
@@ -44,20 +45,23 @@ const MESSAGE: &str = "https://studio.slack.com/archives/C0STUDIO/p1766350000000
 const LUNCH: &str = "https://www.google.com/calendar/event?eid=bHVuY2gxIG1vbmFAZXhhbXBsZS5jb20";
 const NOTICE: &str = "workflow_notice";
 
-type Calls = Vec<(String, Value)>;
+pub(super) type Calls = Vec<(String, Value)>;
 
 /// What the services answer.
 #[derive(Default)]
-struct World {
+pub(super) struct World {
     pulls: Vec<Value>,
     threads: HashMap<String, Value>,
     /// What follows the first line of the Slack thread.
     said: String,
+    /// A service that answers its tool calls with this HTTP status.
+    pub(super) refuses: Option<(&'static str, u16)>,
 }
 
 /// The services' tool servers and the model, on one port.
-struct Services {
+pub(super) struct Services {
     port: u16,
+    requests: Arc<Mutex<Vec<Delivery>>>,
     world: Arc<Mutex<World>>,
     /// What the model calls next, one entry for each turn.
     script: Arc<Mutex<VecDeque<Calls>>>,
@@ -75,29 +79,29 @@ impl Drop for Services {
 }
 
 /// The connections, as a run names their tools.
-struct Servers {
-    github: Uuid,
-    gmail: Uuid,
-    slack: Uuid,
+pub(super) struct Servers {
+    pub(super) github: Uuid,
+    pub(super) gmail: Uuid,
+    pub(super) slack: Uuid,
 }
 
 impl Servers {
-    fn tool(server: Uuid, service: &str, tool: &str) -> String {
+    pub(super) fn tool(server: Uuid, service: &str, tool: &str) -> String {
         let short: String = server.simple().to_string().chars().take(4).collect();
         format!("{service}_{short}__{tool}")
     }
 
-    fn pulls(&self) -> Calls {
+    pub(super) fn pulls(&self) -> Calls {
         let name = Self::tool(self.github, "github", "github_search_pull_requests");
         vec![(name, json!({ "query": "is:open review-requested:@me" }))]
     }
 
-    fn mail(&self, thread: &str) -> Calls {
+    pub(super) fn mail(&self, thread: &str) -> Calls {
         let name = Self::tool(self.gmail, "gmail", "gmail_get_thread");
         vec![(name, json!({ "threadId": thread }))]
     }
 
-    fn message(&self) -> Calls {
+    pub(super) fn message(&self) -> Calls {
         let name = Self::tool(self.slack, "slack", "slack_read_thread");
         let arguments = json!({ "channel_id": "C0STUDIO", "message_ts": "1766350000.000100" });
         vec![(name, arguments)]
@@ -227,15 +231,16 @@ fn turn(script: &Mutex<VecDeque<Calls>>, request: &Value) -> Value {
 }
 
 impl Services {
-    fn start() -> Result<Self, String> {
+    pub(super) fn start() -> Result<Self, String> {
         let port = free_port()?;
+        let requests: Arc<Mutex<Vec<Delivery>>> = Arc::default();
         let mut first = World::default();
         first.comment("2026-12-22T09:10:00Z", "2026-12-22T09:10:40Z");
         let world = Arc::new(Mutex::new(first));
         let script: Arc<Mutex<VecDeque<Calls>>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         let (next, now) = (script.clone(), world.clone());
-        let listener = listen_raw(port, Arc::default(), stop.clone(), move |request, _| {
+        let listener = listen_raw(port, requests.clone(), stop.clone(), move |request, _| {
             let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
             let line = request.head.lines().next().unwrap_or("");
             if line.contains("/chat/completions") {
@@ -251,11 +256,19 @@ impl Services {
             if !line.starts_with("POST") {
                 return http(&json!({})).replacen("200 OK", "404 Not Found", 1);
             }
-            let result = now.lock().unwrap().called(&body["params"]);
+            let now = now.lock().unwrap();
+            if let Some((service, status)) = now.refuses
+                && line.contains(service)
+                && body["method"] == "tools/call"
+            {
+                return http(&json!({})).replacen("200 OK", &format!("{status} Refused"), 1);
+            }
+            let result = now.called(&body["params"]);
             http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
         })?;
         Ok(Self {
             port,
+            requests,
             world,
             script,
             stop,
@@ -264,45 +277,77 @@ impl Services {
     }
 
     /// Connects the model and the services, whose reads need no answer.
-    fn connect(&self, ws: &Workspace) -> Result<Servers, String> {
+    pub(super) fn connect(&self, ws: &Workspace) -> Result<Servers, String> {
         let base = format!("http://127.0.0.1:{}", self.port);
         ws.create(
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": format!("{base}/v1"), "model": "llama3", "selected": true }),
         )?;
-        let connected = |name: &str, preset: &str, read: &str| -> Result<Uuid, String> {
-            let id = ws.create(
-                "/ai/servers",
-                json!({ "name": name, "url": format!("{base}/{preset}"), "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
-            )?;
-            let row = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
-            ws.env.exec(
-                sqlx::query("UPDATE remote_mcp_servers SET preset = $2 WHERE id = $1")
-                    .bind(row)
-                    .bind(preset.to_string()),
-            )?;
-            ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?
-                .same("/status", json!("ready"))?;
-            ws.patch(
-                &format!("/ai/servers/{id}"),
-                json!({ "allowed_tools": [read] }),
-            )?
-            .ok()?;
-            Ok(row)
-        };
         Ok(Servers {
-            github: connected("GitHub", "github", "github_search_pull_requests")?,
-            gmail: connected("Gmail", "gmail", "gmail_get_thread")?,
-            slack: connected("Slack", "slack", "slack_read_thread")?,
+            github: self.add(ws, "GitHub", true, "github_search_pull_requests")?,
+            gmail: self.add(ws, "Gmail", true, "gmail_get_thread")?,
+            slack: self.add(ws, "Slack", true, "slack_read_thread")?,
         })
     }
 
-    fn change(&self, change: impl FnOnce(&mut World)) {
+    /// Connects a server whose tool `read` needs no answer: a listed
+    /// service, or one that the member added by its address.
+    pub(super) fn add(
+        &self,
+        ws: &Workspace,
+        name: &str,
+        listed: bool,
+        read: &str,
+    ) -> Result<Uuid, String> {
+        let path = name.to_lowercase();
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": name, "url": format!("http://127.0.0.1:{}/{path}", self.port), "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        let row = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+        if listed {
+            ws.env.exec(
+                sqlx::query("UPDATE remote_mcp_servers SET preset = $2 WHERE id = $1")
+                    .bind(row)
+                    .bind(path),
+            )?;
+        }
+        ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?
+            .same("/status", json!("ready"))?;
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "allowed_tools": [read] }),
+        )?
+        .ok()?;
+        Ok(row)
+    }
+
+    pub(super) fn change(&self, change: impl FnOnce(&mut World)) {
         change(&mut self.world.lock().unwrap());
     }
 
+    /// The last request the model got.
+    pub(super) fn last_asked(&self) -> Value {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .rev()
+            .filter(|r| r.head.contains("/chat/completions"))
+            .find_map(|r| serde_json::from_str(&r.body).ok())
+            .unwrap_or_default()
+    }
+
+    /// What the run was told of its last tool call.
+    pub(super) fn told(&self) -> String {
+        let last = self.last_asked();
+        let messages = last["messages"].as_array().into_iter().flatten();
+        let mut tools = messages.filter(|m| m["role"] == "tool");
+        let answer = tools.next_back().and_then(|m| m["content"].as_str());
+        answer.unwrap_or_default().to_string()
+    }
+
     /// Runs `workflow` once with these turns of the model.
-    fn run(&self, ws: &Workspace, workflow: &str, turns: Vec<Calls>) -> Outcome {
+    pub(super) fn run(&self, ws: &Workspace, workflow: &str, turns: Vec<Calls>) -> Outcome {
         *self.script.lock().unwrap() = turns.into();
         let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
         started.ok()?;
@@ -329,7 +374,12 @@ impl Services {
 }
 
 /// A workflow that may use every service, one after another.
-fn workflow(ws: &Workspace, servers: &Servers, name: &str, level: &str) -> Result<String, String> {
+pub(super) fn workflow(
+    ws: &Workspace,
+    servers: &Servers,
+    name: &str,
+    level: &str,
+) -> Result<String, String> {
     let all = [servers.github, servers.gmail, servers.slack].map(|id| id.to_string());
     ws.create(
         "/workflows",
