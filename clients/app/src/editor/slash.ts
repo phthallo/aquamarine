@@ -43,12 +43,13 @@ export function caretHint(options: { name: string; text: string; at: (state: Edi
     key,
     state: {
       init: () => null,
-      apply(tr, dismissed, _old, state) {
+      // Until the trigger is deleted, so no later edit brings its hint back.
+      apply(tr, dismissed) {
         const meta = tr.getMeta(key) as number | null | undefined;
         if (meta !== undefined) return meta;
         if (dismissed == null) return null;
-        const at = tr.mapping.map(dismissed);
-        return options.at(state) === at ? at : null;
+        const { pos, deletedAfter } = tr.mapping.mapResult(dismissed);
+        return deletedAfter ? null : pos;
       }
     },
     props: {
@@ -62,7 +63,7 @@ export function caretHint(options: { name: string; text: string; at: (state: Edi
           span.setAttribute("aria-hidden", "true");
           return span;
         };
-        return DecorationSet.create(state.doc, [Decoration.widget(from + 1, hint, { side: 1, key: `${options.name}-hint`, ignoreSelection: true })]);
+        return DecorationSet.create(state.doc, [Decoration.widget(state.selection.from, hint, { side: 1, key: `${options.name}-hint`, ignoreSelection: true })]);
       },
       handleKeyDown(view, event) {
         const from = active(view.state);
@@ -82,14 +83,16 @@ export function caretHint(options: { name: string; text: string; at: (state: Edi
   });
 }
 
-export function slashHint(options: { shown: () => boolean; onOpen: (from: number) => void }) {
+// `matches` tells whether the insert menu has a row for what follows the
+// slash; with none the slash is text, as in "/etc".
+export function slashHint(options: { shown: () => boolean; matches: (query: string) => boolean; onOpen: (from: number) => void }) {
   return caretHint({
     ...options,
     name: "slash",
     text: "Tab to insert",
     at: (state) => {
       const slash = slashAt(state);
-      return slash && slash.query === "" ? slash.from : null;
+      return slash && (!slash.query || (slash.query === slash.query.trim() && options.matches(slash.query))) ? slash.from : null;
     }
   });
 }
